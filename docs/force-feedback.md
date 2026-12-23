@@ -197,6 +197,12 @@ Off by default; `force_feedback = rumble` and `ff_gain` in the settings
   calls) and on a pad disconnect event. The event loop's timer stops the motors when no game
   frame has come for 150 ms (`Run::watch`: a network game that waits, a hidden window). The pad is seat 1's, else the last one used.
 
+- `crates/romset/src/bumps.rs` and `games/bumps.rs`: *bumps* the game knows of but does not
+  send as an event, read from its RAM once a frame while the rumble or `--ff-log` is on. A `Bump` is an address, what its
+  value does (`Becomes` a value, `Starts` from 0, `Restarts` a count of frames), an optional value
+  that must not be 0, and a strength (`LIGHT` is `daytona`'s car). Read-only, so no state or hash changes.
+  `no_jolts`: the list covers the game's contacts, so jolts in its force are not played.
+
 **The rule (2026-12-23): events rumble, levels do not.** A steady force holds a
 wheel; on a pad it would only buzz. So:
 
@@ -233,7 +239,24 @@ motors get the same strength (before 2026-12-23 the "other side" was turned down
 (`MIN_LEVEL`, GUESS: small drive may not start a motor and gilrs zeroes under 5%). Gain: `ff_gain` (auto: 100 percent
 times the controller family's multiplier).
 
-Before and after, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
+**What is felt, by game** (bumps; "not reported": the game has no value for it that was found):
+
+| Game | Wall, hard | Wall, brushed | Car | Off the road | Silent |
+|---|---|---|---|---|---|
+| `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Only water is known to be told to the drive board (`0x15`); not played | Steering, water, stage loads |
+
+`srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
+for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
+
+| Run | Touches the game counts (wall / rub / car) | Rumbles before | After |
+|---|---|---|---|
+| Five clumsy ones | 32/23/3, 29/19/4, 27/20/0, 28/21/2, 31/18/7 | 32, 30, 28, 26, 30 | 41, 42, 35, 37, 45 |
+| Careful, `0x60`, 4,608 frames | 2/0/0 | 2, both at the first touch | 2, one a touch; the 53 s between them silent |
+| Careful, `0x80`, 3,552 frames | 8/5/0 | 5 | 10, each at a touch |
+
+(Touches close together make one rumble.) Not felt on a pad yet.
+
+Before and after the rule of events, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
 
 | Game | Before: rumbles, share of the time | After | What sets it off now |
@@ -434,7 +457,9 @@ right a steady `0xD4`. The decoder has the sides this way since 2026-12-23.
 | Racing | (`0x5D8C40`) the front tyres' force and slip, less a part of the wheel's change when it moves fast; through a 64-step curve |
 | Level 0 | Never silent: the smallest push, three frames left (`0xC0`), one right (`0x80`; `0x7E` in a race, where the sum comes out one lower, which looks like a slip in the game's code) |
 | A crash (`0x2142C8` = 1) | Full level (`0x9F` or `0xDF` in most) to one side for as many frames as the blow is hard (its size / 8: 1 to 49 seen) |
-| Rubbing along something, and one kind of ground under the wheels (= 2) | `0x15` once; `0x10` when it ends (= 3). Which ground is [unconfirmed] |
+| Rubbing along something: a wall touched again within 30 frames (`0x21396C` = 1); or a wheel on ground of kind 6 (= 2) | `0x15` once, the steering force again from the next frame; `0x10` when it ends (= 3). Kind 6 is water where it was looked at (a pool, frames 4452 and 5332 of the crash run) [seen]; other places not looked at |
+| A light touch: also `0x2142C8` = 1 | The same rule, but the level is the blow's size times about 0.6 and it lasts size / 8 frames: for a brush 1 to 6 frames under full level, which in the bytes looks like steering |
+| Another car | Nothing. The game plays its bump sound and restarts `0x20AFA4` |
 | Boot, attract | `0x00`: the wheel is free, whatever it is turned to |
 
 All levels are scaled by a setting (`0x20201F` / 8; 4 by default) [code], taken to be the game's STEERING FORCE [unconfirmed].
@@ -502,7 +527,8 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | Daytona, driving into walls and cars | `daytona`, `coin-start,$G,wheel=0x20@3600-3900,wheel=0xe0@4200-4500`, 9000, `v=0x505198:i32 wall=0x50521d:i8 hit=0x505270:i8 car=0x505401:i8 left=0x50533e:u16 right=0x505340:u16` |
 | Daytona's test, ROLL RIGHT 1-3 | `daytona`, `test@1300-1330`, `view4@` at 1400, 1420, 1440, 1460, 1480 (3 frames each), `start@1520-1523,view4@1600-1612,view3@1900-1912,view3@1940-1952,view3@1980-1992`, 2300; one more `view4` of 13 frames, 40 apart, per item up |
 | Sega Rally's servo | `srallyc`, `coin-start,wheel=0x20@1500-1700,wheel=0xe0@1800-2000`, 3000 |
-| Sega Rally's crashes | `srallyc`, `coin-start,$G`, 9000, `fx=0x2142c8:u32 frames=0x2142cc:i32 size=0x2142d0:i32` |
+| Sega Rally's crashes | `srallyc`, `coin-start,$G`, 9000, `fx=0x2142c8:u32 frames=0x2142cc:i32 size=0x2142d0:i32 rub=0x21396c:u32 car=0x20afa4:u32 water=0x2138c0:u32` |
+| Sega Rally, cars | the same with `coin-start,gas=0xb8@2300-9000,wheel=0x7a@2800-3400`: hits at 4069, 4192-4285 (leaning on one), 6040, 6940 |
 | STCC, a slalom | `stcc`, `coin-start,$G,wheel=0x60@3940-4000,wheel=0xa0@4060-4120`, 5000, `slide=0x20ac74:f32` |
 | Indy 500's layers | `indy500`, `coin-start,$G,wheel=0x20@3600-3900`, 9000, `turn=0x53c2b0:u32 ground=0x53c600:u32 wall=0x544150:u8 kick=0x521b90:i32` |
 | OverRev, Super GT 24h | `overrev` or `sgt24h`, `coin-start,wheel=0x40@3720-3780,wheel=0xc0@3840-3900`, 4300; the `lamps` column |

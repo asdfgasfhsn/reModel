@@ -5486,7 +5486,7 @@ impl Play {
             }
             return;
         };
-        let run = ff::Run::new(proto, values.force_feedback, values.ff_gain);
+        let run = ff::Run::new(proto, romset::games::bumps::bumps(s.game.id), values.force_feedback, values.ff_gain);
         println!("ff            {}", run.describe(s.game.id));
         if want {
             self.ff_ensure_host();
@@ -5507,11 +5507,12 @@ impl Play {
         let bus = &mut s.machine.bus;
         let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
+        let bump = run.bump(|at, n| bus.peek(at, n));
         let wheel = s.game.controls.analogs.iter().find(|a| a.steering);
         let wheel = wheel.map_or(0.0, |a| (bus.analog[a.channel as usize] as f32 - a.centre as f32) / 127.5);
         let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
-        let (step, sink) = run.frame(host, pad, &cmds, wheel);
-        if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {
+        let (step, sink) = run.frame(host, pad, &cmds, bump, wheel);
+        if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty() && bump.is_none()) {
             use std::io::Write;
             let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
         }
