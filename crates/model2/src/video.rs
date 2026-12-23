@@ -3179,7 +3179,7 @@ impl Shifts {
         match &self.slid {
             Some((mask, view)) => match mask[y * WIDTH + x] {
                 0 => standing,
-                n => view.slides.band(n).shift(view, x, standing),
+                n => view.slides.band(n).shift(view, standing),
             },
             None => standing,
         }
@@ -3252,8 +3252,7 @@ impl HudLayout {
             let of = b.bounds();
             let element = boxes.iter().position(|e| b.settles() && within(of, centre(e.0)));
             let standing = element.map_or(view.pad, |i| boxes.swap_remove(i).1 + view.pad);
-            let x = centre(of).0.max(0.0) as usize;
-            boxes.push((of, b.shift(view, x, standing.round() as usize) as f32 - view.pad));
+            boxes.push((of, b.shift(view, standing.round() as usize) as f32 - view.pad));
         }
         HudLayout { boxes }
     }

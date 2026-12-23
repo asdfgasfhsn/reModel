@@ -87,14 +87,9 @@ pub struct Band {
     /// which it follows by steps ([`REDRAWN`]) when the game changes
     /// the text on the way.
     middle: i16,
-    /// Where it stood before it slid, which counts while `begun`, how far it is
-    /// into the slide, is below [`BEGIN`]: the columns, from its left, at which
-    /// its parts that stood in the middle and in the right third begin (two
-    /// words may have stood apart).
-    from: [i16; 2],
-    /// Its parts did not stand side by side like that: until it is on its way
-    /// it is left to the elements.
-    mixed: bool,
+    /// The third whose shift it had standing, before it slid; it counts while
+    /// `begun`, how far it is into the slide, is below [`BEGIN`].
+    from: u8,
     begun: u8,
     /// How far it has settled since it stopped, up to [`SETTLE`]; 0 while it
     /// slides.
@@ -114,20 +109,20 @@ impl Band {
     /// is the same but for a ramp ([`RAMP`]) over each boundary. So it never
     /// jumps, comes in at the wide picture's side, and one that stops away
     /// from a boundary is where it would be drawn standing.
-    fn offset(&self, view: &View, x: usize) -> f32 {
+    fn offset(&self, view: &View) -> f32 {
         let ramp = |mid: f32| {
             let past = |edge: f32| ((mid - edge) / RAMP + 0.5).clamp(0.0, 1.0);
             past(WIDTH as f32 / 3.0 - THIRD_MARGIN) + past(WIDTH as f32 * 2.0 / 3.0 + THIRD_MARGIN)
         };
         let sliding = ramp(self.middle as f32 / 2.0);
-        let from = self.from.iter().filter(|&&c| x as i32 - self.left as i32 >= c as i32).count() as f32;
+        let from = self.from as f32;
         view.pad * (from + (sliding - from) * self.begun as f32 / BEGIN as f32)
     }
 
     /// [`Band::offset`] for what would have the shift `standing`, which it
     /// reaches as it settles.
-    pub(super) fn shift(&self, view: &View, x: usize, standing: usize) -> usize {
-        let (from, part) = (self.offset(view, x), self.settled as f32 / SETTLE as f32);
+    pub(super) fn shift(&self, view: &View, standing: usize) -> usize {
+        let (from, part) = (self.offset(view), self.settled as f32 / SETTLE as f32);
         (from + (standing as f32 - from) * part).round() as usize
     }
 
@@ -398,16 +393,15 @@ impl Tracker {
         self.begin(&was, kept, tiles, palette, view);
     }
 
-    /// Gives the pieces found (those after the first `kept`) the thirds they
-    /// started from: those of the piece it was in the last frame, or those of
-    /// the elements its parts were in, standing (a row of a table goes with
-    /// the table).
+    /// Gives the pieces found (those after the first `kept`) the third they
+    /// started from: that of the piece it was in the last frame, or that of
+    /// the element it was part of, standing (a row of a table goes with the
+    /// table).
     fn begin(&mut self, was: &Slides, kept: usize, tiles: &[u8], palette: &[u8], view: &View) {
         let place = |b: &Band| (b.left + b.right) / 2;
         // The frame with every line that moves where it stood, and where each
-        // cell goes in a view a cell wider at each side: 0, 8 or 16; and where
-        // the HUD has something drawn (blank cells go nowhere).
-        let mut standing: Option<(Vec<u8>, Vec<usize>, Vec<bool>)> = None;
+        // cell goes in a view a cell wider at each side: 0, 8 or 16.
+        let mut standing: Option<(Vec<u8>, Vec<usize>)> = None;
         let slides = self.slides;
         for (n, band) in slides.bands().enumerate().skip(kept) {
             let round = self.lines[band.plane as usize * HEIGHT + band.top as usize].at.unwrap().1 as i32;
@@ -422,8 +416,9 @@ impl Tracker {
                 let there = b.middle as i32 + 2 * went;
                 let most = REDRAWN + went.abs();
                 let on = band.middle as i32 - there;
-                // (Further off it is another, come in.)
-                if on.abs() < round {
+                // (Not another one of the line, come in.)
+                let (left, right) = (b.left as i32 + went, b.right as i32 + went);
+                if left < band.right as i32 && (band.left as i32) < right {
                     found.middle = (there + on.clamp(-most, most)) as i16;
                 }
             }
@@ -431,27 +426,18 @@ impl Tracker {
                 continue;
             }
             if let Some(b) = before {
-                // The same places on the surface.
-                let on = |b: &Band| b.left as i32 - b.scroll as i32;
-                let by = near(on(b) - on(band));
-                found.from = b.from.map(|c| if c.abs() == FAR { c } else { (c as i32 + by) as i16 });
-                found.mixed = b.mixed;
-                if found.mixed && found.begun == 0 {
-                    found.settled = SETTLE;
-                }
+                found.from = b.from;
                 continue;
             }
             let lines = &self.lines;
-            let (tiles, cells, drawn) = standing.get_or_insert_with(|| {
+            let (tiles, cells) = standing.get_or_insert_with(|| {
                 let mut tiles = tiles.to_vec();
                 for (i, line) in lines.iter().enumerate().filter(|l| l.1.slides && l.1.begun < BEGIN) {
                     set_scroll(&mut tiles, i / HEIGHT, i % HEIGHT, line.stood);
                 }
                 let view = View { pad: 8.0, slides: Slides::default(), ..*view };
-                let planes = Planes::of(&tiles, palette, &view);
-                let cells = hud_shifts(&view, true, || planes.elements(&view));
-                let drawn = planes.hud.iter().map(|p| p.is_some()).collect();
-                (tiles, cells, drawn)
+                let cells = hud_shifts(&view, true, || Planes::of(&tiles, palette, &view).elements(&view));
+                (tiles, cells)
             });
             let line = lines[band.plane as usize * HEIGHT + band.top as usize];
             let (stood, width) = (line.stood, line.at.unwrap().1);
@@ -459,17 +445,11 @@ impl Tracker {
                 (stood.wrapping_sub(band.scroll).wrapping_add(width / 2) & (width - 1)) as i16 - (width / 2) as i16;
             let there = Band { scroll: stood, left: band.left + back, right: band.right + back, ..*band };
             let mask = Slides::from([there].as_slice()).mask(tiles).unwrap_or_default();
-            // Per column, how many of its pixels stood in each third.
-            let mut thirds = vec![[0u32; 3]; WIDTH];
-            for i in (0..mask.len()).filter(|&i| mask[i] != 0 && drawn[i]) {
-                thirds[i % WIDTH][cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8] / 8] += 1;
+            let mut thirds = [0; 3];
+            for i in (0..mask.len()).filter(|&i| mask[i] != 0) {
+                thirds[cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8] / 8] += 1;
             }
-            let (from, mixed) = parts(&thirds);
-            found.from = from.map(|c| if c.abs() == FAR { c } else { c - there.left });
-            found.mixed = mixed;
-            if mixed && found.begun == 0 {
-                found.settled = SETTLE;
-            }
+            found.from = (0..3).max_by_key(|&t| thirds[t]).unwrap() as u8;
         }
     }
 
@@ -592,8 +572,7 @@ impl Tracker {
                         right: right as i16,
                         scroll,
                         middle: (left + right) as i16,
-                        from: [0; 2],
-                        mixed: false,
+                        from: 0,
                         begun: line.begun,
                         settled: line.settled,
                     };
@@ -608,45 +587,6 @@ impl Tracker {
             }
         }
     }
-}
-
-/// A column past every piece, for [`Band::from`].
-const FAR: i16 = i16::MAX;
-
-/// The columns at which the middle and the right third's parts begin, by how
-/// many pixels each column of the screen has of each third, and whether any
-/// pixel is not in the part of its third then.
-fn parts(thirds: &[[u32; 3]]) -> ([i16; 2], bool) {
-    let some = |t: &[u32; 3]| t.iter().any(|&n| n > 0);
-    let (Some(first), Some(last)) = (thirds.iter().position(some), thirds.iter().rposition(some)) else {
-        return ([FAR; 2], false);
-    };
-    // The best pair of cuts: the most pixels left of both in the left third,
-    // between them in the middle one, right of both in the right one.
-    let mut sums = [0i64; 3];
-    let total: i64 = thirds.iter().map(|t| t[2] as i64).sum();
-    let mut one = (i64::MIN, 0);
-    let mut best = (i64::MIN, 0, 0);
-    let columns = thirds[first..=last].iter().map(Some).chain([None]);
-    for (x, column) in (first..).zip(columns) {
-        if sums[0] - sums[1] > one.0 {
-            one = (sums[0] - sums[1], x);
-        }
-        let right = one.0 + sums[1] + total - sums[2];
-        if right > best.0 {
-            best = (right, one.1, x);
-        }
-        if let Some(column) = column {
-            (0..3).for_each(|t| sums[t] += column[t] as i64);
-        }
-    }
-    // (What was off the screen goes with what was next to it.)
-    let place = |x: usize| match x {
-        x if x == first => -FAR,
-        x if x > last => FAR,
-        x => x as i16,
-    };
-    ([place(best.1), place(best.2)], best.0 < sums.iter().sum())
 }
 
 /// The pieces of `lines`, which have one scroll, that have something on
@@ -1002,52 +942,26 @@ mod tests {
         }
     }
 
-    /// Two words on one line that stand apart, in two thirds, shaken: each
-    /// moves as the game moves it.
+    /// A second piece comes in on a line where one slides already
+    /// (`skytargt`'s names and scores): each goes by its own place.
     #[test]
-    fn words_that_stand_apart_stay_so_when_shaken() {
+    fn a_piece_coming_in_behind_another_goes_by_its_own_place() {
         for view in views() {
-            let mut s = Scene::new();
-            s.text(10, 20, 5, 1);
-            s.text(21, 20, 14, 2);
-            let (red, green) = (s.draw(&view, 20, RED).unwrap(), s.draw(&view, 20, GREEN).unwrap());
-            assert!(green.0 - red.0 > 88, "apart");
-            for h in [3, -3, 2, 0, 9, -14, 0].into_iter().chain([0; 30]) {
-                s.scroll(20..21, h);
-                assert_eq!(s.next(&view, 20, RED), Some((red.0 + h, red.1 + h)), "at {h}");
-                assert_eq!(s.draw(&view, 20, GREEN), Some((green.0 + h, green.1 + h)), "at {h}");
+            let mut both = Scene::new();
+            both.text(0, 20, 14, 1);
+            both.text(24, 20, 30, 2);
+            let mut alone = Scene::new();
+            alone.text(24, 20, 30, 2);
+            let mut seen = 0;
+            for h in (0..40).map(|i| 520 - 32 * i) {
+                both.scroll(20..21, h);
+                alone.scroll(20..21, h);
+                let (a, b) = (both.next(&view, 20, GREEN), alone.next(&view, 20, GREEN));
+                assert_eq!(a, b, "at {h}");
+                seen += a.is_some() as u32;
             }
-            // And off together, without a jump.
-            let mut last = [red, green];
-            for h in (1..60).map(|i| -4 * i) {
-                s.scroll(20..21, h);
-                let now = [s.next(&view, 20, RED), s.draw(&view, 20, GREEN)];
-                for (was, now) in last.iter_mut().zip(now) {
-                    let Some(now) = now.filter(|n| n.1 - n.0 == was.1 - was.0) else { continue };
-                    let most = (4.0 * (1.0 + view.pad / RAMP + 2.0 * view.pad / BEGIN as f32)).ceil() as i32 + 1;
-                    assert!((was.0 - now.0).abs() <= most, "{was:?} {now:?} at {h}");
-                    *was = now;
-                }
-            }
+            assert!(seen > 20);
         }
-    }
-
-    #[test]
-    fn parts_are_where_the_thirds_change() {
-        let columns = |of: &[(usize, [u32; 3])]| {
-            let mut c = vec![[0; 3]; 40];
-            of.iter().for_each(|&(x, n)| c[x] = n);
-            parts(&c)
-        };
-        assert_eq!(columns(&[]), ([FAR; 2], false));
-        assert_eq!(columns(&[(5, [4, 0, 0]), (9, [4, 0, 0])]), ([FAR; 2], false));
-        assert_eq!(columns(&[(5, [0, 4, 0]), (9, [0, 4, 0])]), ([-FAR, FAR], false));
-        assert_eq!(columns(&[(5, [0, 0, 4]), (9, [0, 0, 4])]), ([-FAR; 2], false));
-        let ([middle, right], mixed) = columns(&[(5, [4, 0, 0]), (9, [0, 4, 0]), (12, [0, 0, 2])]);
-        assert!((6..=9).contains(&middle) && (10..=12).contains(&right) && !mixed);
-        // Not side by side.
-        assert!(columns(&[(5, [0, 4, 0]), (9, [4, 0, 0])]).1);
-        assert!(columns(&[(5, [4, 4, 0])]).1);
     }
 
     /// A letter's top is on a line of its own, which comes on screen later than
