@@ -48,7 +48,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         }
         pen.text(&side.version, dim, At::Left, edge, foot - 14.0 * s, Some(room), Role::Other, panel);
     }
-    let top = if side.lead.is_empty() { 84.0 } else { 108.0 };
+    let top = if side.lead.is_empty() { 80.0 } else { 108.0 };
     let area = Rect::from_min_max(
         pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (top - LIST_PAD) * s),
         pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - 36.0 * s),
@@ -60,11 +60,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
             cx.st.focus.origin = Some(ui.cursor().min);
             for (i, block) in side.blocks.iter().enumerate() {
                 if i > 0 {
-                    let gap = parts::take(ui, 17.0 * s);
+                    let gap = parts::take(ui, 11.0 * s);
                     let pen = Pen::new(ui, s, cx.log);
                     pen.hline(gap.shrink2(egui::vec2(2.0 * s, 0.0)).x_range(), gap.center().y);
                 }
-                for entry in block {
+                for (j, entry) in block.iter().enumerate() {
+                    if j > 0 {
+                        parts::take(ui, grid::SIDE_ROW_GAP * s);
+                    }
                     parts::entry(cx, ui, entry, Style::Side);
                 }
             }

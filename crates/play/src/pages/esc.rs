@@ -161,14 +161,19 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
     });
     middle.push(Entry::Row(settings));
-    let reset = act(out, Row::action("reset", "Reset game", "", true), || Action::Reset);
-    // Started straight into the game, the way out is out of the player.
-    let leave = if view.quit_row {
-        act(out, Row::action("quit", "Quit reModel", "", false), || Action::Quit)
-    } else {
-        act(out, Row::action("games", "Back to games", "", false), || Action::Games)
-    };
-    vec![top, middle, vec![reset, leave]]
+    let mut last = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
+    out.wired.push(Wired {
+        id: "report".into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.report |= matches!(did, Did::Activate)),
+    });
+    last.push(Entry::Row(Row::link("report", "Report a problem", "")));
+    // Started straight into the game, the player can be left too.
+    if view.quit_row {
+        last.push(act(out, Row::action("quit", "Quit reModel", "", false), || Action::Quit));
+    }
+    last.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
+    vec![top, middle, last]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {

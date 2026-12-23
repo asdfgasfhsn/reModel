@@ -18,7 +18,7 @@ but no window and no ROM.
 
 | Layout | Use it for | Not for |
 |---|---|---|
-| Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 12 rows in 3 blocks | help text, tuning |
+| Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 13 rows in 3 blocks | help text, tuning |
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, 3 actions | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
@@ -184,9 +184,10 @@ all six sizes from what was painted.
 
 ## What goes on a page
 
-- **A section only where it has a job.** From the launcher there is no Game
-  unless the game plays linked; the rows for testing then stand at the foot
-  of System.
+- **A section only where it has a job.** Over a game there is no System (the
+  Esc panel has Report a problem). From the launcher there is no Game unless
+  the game plays linked; the rows for testing then stand at the foot of
+  System.
 - **Hide what can't apply here** (link play rows outside a link game, frame
   rows with no art). Grey out only what the player can make available from the
   settings, and say how ("Needs Shimmer reduction").
@@ -224,7 +225,9 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
 Save slots, Photo mode, Cheats; Picture style, Volume, Settings; Reset game,
-Back to games. Save slots and Cheats are pages of the same panel.
+Report a problem, Quit reModel (a `--game` start), Back to games: at most 13
+rows, 4 apart so the focus ring stays off their text. Save slots and Cheats
+are pages of the same panel.
 
 - Picture style and Volume are the settings' own rows, borrowed, so they
   change the same way in both places.

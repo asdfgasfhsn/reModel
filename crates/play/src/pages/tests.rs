@@ -144,7 +144,7 @@ fn a_section_shows_only_where_it_has_a_job() {
     };
     let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
     for from in [From::Game, From::Link(2), From::Network] {
-        assert_eq!(tried(from, "daytona"), Section::ALL.to_vec(), "{from:?}");
+        assert_eq!(tried(from, "daytona"), but(System), "{from:?}");
     }
     assert_eq!(tried(From::Launcher, "daytona"), but(Game));
     // A game's page in the launcher: Game for what a link game starts with.

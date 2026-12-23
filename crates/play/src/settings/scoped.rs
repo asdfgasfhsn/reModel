@@ -100,6 +100,9 @@ pub struct Saved {
     pub kept_for: Vec<Scope>,
     /// The parent whose file a version goes on reading.
     pub follows: Option<&'static str>,
+    /// Games whose run-ahead a style saved wider put back to 0: the one the
+    /// old style recommended for each, which no line can keep.
+    pub ahead_lost: usize,
 }
 
 fn every_game() -> &'static [&'static Game] {
@@ -349,6 +352,12 @@ impl Settings {
                 about.push(k);
             }
         }
+        let others: Vec<&str> = if speed.contains(&"run_ahead") {
+            let games = romset::games::ALL.iter().map(|g| g.id).filter(|id| *id != out.set);
+            games.filter(|id| self.resolve(id).0.run_ahead > 0).collect()
+        } else {
+            Vec::new()
+        };
         // The wider file first: a failure between the two loses nothing.
         self.put_noted(scope, now, &about, &mut out)?;
         if let Some(s) = own_scope.filter(|_| clear_narrower) {
@@ -370,6 +379,7 @@ impl Settings {
             };
             out.not_cleared = cleared.err();
         }
+        out.ahead_lost = others.into_iter().filter(|id| self.resolve(id).0.run_ahead == 0).count();
         if from.is_some() {
             let cli = self.cli.clone();
             drop_keys(&mut self.cli, &keys, true);
@@ -1022,7 +1032,8 @@ mod tests {
         keys.extend(PICTURE_KEYS);
         let r = s.save_at(DAYTONA, Scope::Default, &keys, &v, true).unwrap();
         // (Another game's run-ahead here was Smooth modern's recommendation
-        // for that game, which no one line can keep.)
+        // for that game, which no one line can keep: it is counted.)
+        assert!(r.ahead_lost >= 1 && speed(&mut s, "vf2").1 == 0);
         assert_eq!((speed(&mut s, "daytona"), speed(&mut s, "vf2").0), (mine, other.0));
         assert_eq!(s.resolve("daytona").0.aa, v.aa);
         assert!(s.undo(&r).unwrap().is_empty());

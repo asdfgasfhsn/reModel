@@ -7,7 +7,9 @@ use egui::Rect;
 
 /// Row heights: on a page and in a step, in the side panel, in an overlay.
 pub const ROW_H: f32 = 48.0;
-pub const SIDE_ROW_H: f32 = 40.0;
+pub const SIDE_ROW_H: f32 = 38.0;
+/// Between a side panel's rows: the focus ring's room.
+pub const SIDE_ROW_GAP: f32 = 4.0;
 pub const OVER_ROW_H: f32 = 44.0;
 /// An Info row in a step's column.
 pub const STEP_INFO_H: f32 = 42.0;

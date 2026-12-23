@@ -56,7 +56,7 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Esc menu > Settings > System > Report a problem** (in the launcher: Settings >
+**Esc menu > Report a problem** (in the launcher: Settings >
 System > Report a problem) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
@@ -3546,13 +3546,13 @@ The rows, in three blocks:
   (the settings screen, below), marked while a device waits to be set up, and
   then it opens on Controls.
 - **Reset game** (press it twice: the game starts again from power-on,
-  keeping its EEPROM) and **Back to games** (**Quit reModel** instead for a
-  game started with `--game`).
+  keeping its EEPROM), **Report a problem** (below, "Reporting a problem"),
+  **Quit reModel** (for a game started with `--game`) and **Back to games**.
 
 The other things the menu once listed are in the settings, over a game too:
 **Operator menu** under Game (it asks for a second press; it ends the game in
-progress), **Players** under Controls > This device (a game with more than one
-seat, not a network game) and **Report a problem** under System > Help.
+progress) and **Players** under Controls > This device (a game with more than
+one seat, not a network game).
 
 On the panel, up and down move, left and right change Picture style and
 Volume, A or Enter presses, B or Esc goes back a page and from the first page
@@ -3586,7 +3586,7 @@ synthetic and scripted (`--nav`) events only, not yet with a real pad.
   loading one resumes the sound exactly where it was. The one thing not saved
   is a replacement soundtrack voice that's playing (`docs/mods.md`). The
   thumbnails are described under "Files" below.
-- **Cheats**: a page of the panel (and of Settings > Game > Play) with one
+- **Cheats**: a page of the panel with one
   switch for each of the game's cheats, under a line saying they are off each
   time a game starts. Cheats
   come from the game's poke table (`crates/romset/src/games/pokes/GAME.txt`,
@@ -3632,7 +3632,8 @@ with what it did: where a place in between says otherwise, its own copy stays
 parent's settings goes on doing so. A picture style saved leaves the Speed
 rows it also sets (in-between frames, run-ahead) as they are. (One
 exception: where the style it replaces was Smooth modern, other games lose
-the run-ahead that it recommended for each of them.) Other games' own
+the run-ahead that it recommended for each of them, and the message says in
+how many.) Other games' own
 settings are not changed. With several rows marked on the page they can be
 saved together, and the list's last line takes the row's value out, as Del
 does. After a save or a removal the message has **Undo** (Ctrl+Z, a click, or

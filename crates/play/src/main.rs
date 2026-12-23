@@ -2631,7 +2631,9 @@ impl Play {
         (self.menu.waiting, self.launcher.waiting) = (waiting, waiting);
         let shown = self.menu.on_pages() && self.menu.pages.panel().is_none();
         if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), shown) {
-            self.menu.notify(format!("{text}: open Settings, then Controls"));
+            // (While devices wait, Settings opens on Controls.)
+            let them = if waiting.unwrap_or(0) > 1 { "them" } else { "it" };
+            self.menu.notify(format!("{text}: open Settings to set {them} up"));
         }
     }
 
@@ -10025,7 +10027,7 @@ mod menu_close_tests {
         r.play.launcher_bindings = Some(settings::load_bindings(game, r.play.joy.profile(game.cabinet)));
         for _ in 0..3 {
             r.play.tell_devices(true);
-            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Settings, then Controls"]);
+            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Settings to set them up"]);
             assert_eq!(r.play.menu.waiting, Some(3));
         }
         // The launcher, with whatever plays behind it, counts as its Settings do.
@@ -10038,7 +10040,7 @@ mod menu_close_tests {
         // One more: the count goes on, and a name is only for one alone.
         press(&mut r, 84);
         r.play.tell_devices(true);
-        assert_eq!(r.play.menu.notice_texts().last(), Some(&"4 devices are not set up: open Settings, then Controls"));
+        assert_eq!(r.play.menu.notice_texts().last(), Some(&"4 devices are not set up: open Settings to set them up"));
     }
 
     /// The notice leads to Controls once, onto the first card; from then on

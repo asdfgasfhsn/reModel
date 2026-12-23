@@ -116,7 +116,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 }
                 Control::List { .. } => h.push(one(Press::Accept, "Choose", Rank::Normal)),
                 Control::Link { chevron, .. } => {
-                    h.push(one(Press::Accept, if *chevron { "Open" } else { "Do it" }, Rank::Normal))
+                    h.push(one(Press::Accept, if *chevron { "Open" } else { "Select" }, Rank::Normal))
                 }
                 Control::Binding { options, .. } => {
                     h.push(one(Press::Accept, "Set", Rank::Normal));

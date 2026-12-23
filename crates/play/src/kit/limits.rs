@@ -10,7 +10,7 @@ pub const PAGE_ROWS: usize = 12;
 pub const PAGE_GROUPS: usize = 4;
 pub const GROUP_ROWS: usize = 6;
 /// The side panel.
-pub const SIDE_ROWS: usize = 12;
+pub const SIDE_ROWS: usize = 13;
 pub const SIDE_BLOCKS: usize = 3;
 /// The dock.
 pub const DOCK_CELLS: usize = 6;

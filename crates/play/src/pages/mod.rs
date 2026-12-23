@@ -74,11 +74,13 @@ impl Section {
         Section::System,
     ];
 
-    /// The sections that have something to do here: Game only over a game or
-    /// for one that plays linked.
+    /// The sections that have something to do here: no System over a game
+    /// (the Esc panel has Report a problem), and Game only over a game or for
+    /// one that plays linked.
     fn shown(view: &View) -> Vec<Section> {
         let show = |s: &Section| match s {
             Section::Game => game::has_own_rows(view),
+            Section::System => view.playing.is_none(),
             _ => true,
         };
         Section::ALL.into_iter().filter(show).collect()
@@ -171,9 +173,11 @@ struct Target<'a, 'p> {
     fine: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
-    /// Go to one of the side panel's pages, or to the settings screen.
+    /// Go to one of the side panel's pages, to the settings screen or to
+    /// Report a problem.
     panel: Option<Panel>,
     settings: bool,
+    report: bool,
 }
 
 /// What the player did with a row.
@@ -381,8 +385,9 @@ fn style_cards() -> Vec<Card> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
     Back,
-    /// From the Esc panel to the settings screen.
+    /// From the Esc panel to the settings screen, or to Report a problem.
     Settings,
+    Report,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -440,8 +445,6 @@ pub struct Pages {
     section: Section,
     /// The side panel's page that shows, in the settings screen's place.
     panel: Option<Panel>,
-    /// The cheats were opened from Game: Back returns there.
-    from_game: bool,
     /// The slot whose list is open, and the save slots' thumbnails.
     slot: Option<u8>,
     thumbs: Thumbs,
@@ -513,7 +516,7 @@ impl Pages {
     /// Open on `section`, the hint bar naming the pad's buttons or the keys.
     pub fn open(&mut self, section: Section, pad: bool) {
         self.section = section;
-        (self.panel, self.slot, self.from_game) = (None, None, false);
+        (self.panel, self.slot) = (None, None);
         self.fine = None;
         self.asking = false;
         self.controls.fresh();
@@ -525,7 +528,7 @@ impl Pages {
     /// just opened) from its first row.
     pub fn show_panel(&mut self, fresh: bool, pad: bool) {
         if fresh {
-            (self.panel, self.slot, self.from_game) = (Some(Panel::Esc), None, false);
+            (self.panel, self.slot) = (Some(Panel::Esc), None);
             self.kit.focus(esc::RESUME);
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
@@ -603,7 +606,7 @@ impl Pages {
     /// opened).
     pub fn hide(&mut self) {
         self.kit.hide();
-        (self.panel, self.slot, self.from_game) = (None, None, false);
+        (self.panel, self.slot) = (None, None);
         self.thumbs.clear();
         self.pad.clear();
         self.asking = false;
@@ -720,10 +723,6 @@ impl Pages {
                 actions.extend(esc::slot_list(n, info).1.into_iter().nth(*i));
             }
             Event::Close if self.slot.is_some() => self.slot = None,
-            Event::Back if self.panel == Some(Panel::Cheats) && self.from_game => {
-                (self.panel, self.from_game) = (None, false);
-                self.kit.focus(game::CHEATS);
-            }
             Event::Back if self.panel != Some(Panel::Esc) => {
                 let from = if self.panel == Some(Panel::Slots) { "slots" } else { "cheats" };
                 self.panel = Some(Panel::Esc);
@@ -1159,6 +1158,7 @@ impl Pages {
             ask_factory: false,
             panel: None,
             settings: false,
+            report: false,
         };
         let mut changed = false;
         for event in events {
@@ -1251,11 +1251,13 @@ impl Pages {
             self.fine = Some(0);
         }
         if let Some(panel) = target.panel {
-            self.from_game = self.panel.is_none();
             self.panel = Some(panel);
         }
         if target.settings {
             leave = Some(Leave::Settings);
+        }
+        if target.report {
+            leave = Some(Leave::Report);
         }
         self.asking |= target.ask_factory;
         // The next frame shows what changed. With nothing done, egui rests.

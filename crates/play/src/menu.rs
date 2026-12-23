@@ -770,6 +770,7 @@ impl Menu {
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
                 Some(Leave::Back) if self.page == Page::Pause => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
+                Some(Leave::Report) => self.go_to(Page::Report),
                 Some(Leave::Settings) => {
                     self.go_to(Page::Pages);
                     if self.waiting.is_some_and(|n| n > 0) {
@@ -1610,11 +1611,9 @@ mod tests {
             self
         }
 
-        /// Report a problem, from the panel's Settings and System's Help.
+        /// Report a problem, from the panel.
         fn open_report(&mut self) {
-            self.take("settings");
-            self.menu.pages.open(crate::pages::Section::System, true);
-            self.run(&[&[], &[]]).take("report");
+            self.run(&[&[]]).take("report");
         }
     }
 
@@ -1646,8 +1645,10 @@ mod tests {
     #[test]
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
-        let rows =
-            ["resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "games"];
+        let rows = [
+            "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
+            "games",
+        ];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
         assert_eq!(r.on(), "resume", "the menu opens on Resume");
@@ -1795,14 +1796,6 @@ mod tests {
         r.cheats[0].on = true;
         r.run(&[&[], &[Nav::Back], &[], &[]]);
         assert!(r.shows("1 on"), "{:?}", r.texts);
-        // Game > Play opens the same page, and Back returns there.
-        r.actions.clear();
-        r.take("settings");
-        r.menu.pages.open(crate::pages::Section::Game, true);
-        r.run(&[&[], &[]]).take("game-cheats");
-        assert_eq!(r.menu.pages.panel(), Some(crate::pages::Panel::Cheats));
-        r.run(&[&[Nav::Back], &[], &[]]);
-        assert_eq!((r.menu.page, r.menu.pages.panel(), r.on()), (Page::Pages, None, "game-cheats"));
         // Greyed in a network game.
         let mut r = Rig::with_cheats("topskatr");
         r.running = true;
@@ -1827,11 +1820,11 @@ mod tests {
     }
 
     #[test]
-    fn a_game_started_from_the_command_line_quits_in_back_to_games_place() {
+    fn a_game_started_from_the_command_line_can_quit_or_go_to_the_games() {
         let mut r = Rig::new("topskatr");
         r.quit_row = true;
         r.run(&[&[]]);
-        assert!(r.shows("Quit reModel") && !r.shows("Back to games"), "{:?}", r.texts);
+        assert!(r.shows("Quit reModel") && r.shows("Back to games"), "{:?}", r.texts);
         r.take("quit");
         assert_eq!(r.names(), ["quit"]);
     }
@@ -1854,15 +1847,20 @@ mod tests {
     /// nothing is drawn once it is closed.
     #[test]
     fn the_panel_fits_and_leaves_nothing_behind() {
+        // (With every row: cheats, and started straight into the game.)
         let mut r = Rig::with_cheats("topskatr");
         r.size = egui::vec2(1280.0, 720.0);
+        r.quit_row = true;
         r.run(&[&[], &[]]);
-        for id in ["resume", "cheats", "preset", "sfx_db", "settings", "reset", "games"] {
+        for id in [
+            "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
+            "quit", "games",
+        ] {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");
         }
         // The other ways in are gone from it.
-        for gone in ["Report a problem", "Operator menu", "Controls"] {
+        for gone in ["Operator menu", "Controls"] {
             assert!(!r.shows(gone), "{gone}");
         }
         r.menu.open = false;
@@ -1881,7 +1879,7 @@ mod tests {
     fn the_panels_hints_agree_with_its_keys() {
         let mut r = Rig::new("topskatr");
         r.run(&[&[], &[Nav::Down], &[]]);
-        assert!(r.shows("Resume") && r.shows("Do it"), "{:?}", r.texts);
+        assert!(r.shows("Resume") && r.shows("Select"), "{:?}", r.texts);
         r.take("slots");
         assert!(r.shows("Back"), "{:?}", r.texts);
     }
@@ -1900,7 +1898,6 @@ mod tests {
     fn help_has_report_a_problem_and_its_pages_follow() {
         use super::report::Step;
         let mut r = Rig::new("topskatr");
-        // System's Help, over a game too.
         r.open_report();
         assert_eq!(r.menu.page, Page::Report);
         assert!(r.shows("WHAT WENT WRONG"));
@@ -1915,11 +1912,12 @@ mod tests {
             assert!(r.shows(file), "{file}");
         }
         assert!(r.shows("Nothing is sent"));
-        // Back goes to the kinds, and Back from there to the settings.
+        // Back goes to the kinds, and Back from there to the panel.
         r.run(&[&[Nav::Back], &[]]);
         assert_eq!(r.menu.report.step, Step::Kind);
         r.run(&[&[Nav::Back], &[]]);
-        assert_eq!(r.menu.page, Page::Pages);
+        r.run(&[&[]]);
+        assert_eq!((r.menu.page, r.on()), (Page::Pause, "report"));
     }
 
     #[test]

@@ -262,6 +262,11 @@ fn saved_text(place: Option<&Place>, saved: &Saved) -> String {
         let title = romset::games::find(parent).ok().map_or(parent, |g| g.title);
         text.push_str(&format!(" This version still follows {title}'s own setting."));
     }
+    match saved.ahead_lost {
+        0 => {}
+        1 => text.push_str(" Run-ahead went back to 0 in 1 game."),
+        n => text.push_str(&format!(" Run-ahead went back to 0 in {n} games.")),
+    }
     if saved.not_cleared.is_some() {
         text.push_str(" This game's own line could not be cleared.");
     } else if !saved.kept_for.is_empty() {
@@ -438,5 +443,8 @@ mod text_tests {
         saved.kept_for.clear();
         saved.follows = Some("daytona");
         assert_eq!(saved_text(None, &saved), "for this game. This version still follows Daytona USA's own setting.");
+        saved.follows = None;
+        saved.ahead_lost = 2;
+        assert_eq!(saved_text(None, &saved), "for this game. Run-ahead went back to 0 in 2 games.");
     }
 }
