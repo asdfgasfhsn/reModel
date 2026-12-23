@@ -2067,9 +2067,12 @@ counted in.
   wide picture's edge, and there it moves faster than in the game: 2.5 times at 21:9.
 - *Starting* from where it stood on screen, it keeps the shift it had there for 16
   pixels (a shaken HUD moves as the game moves it) and goes over to the one above in
-  the next 96. A row of a table so starts from where the table stood.
+  the next 96. A row of a table so starts from where the table stood, and two words
+  of one line that stood in different thirds each start from their own.
 - *Stopping*, at any scroll, it goes in 20 frames to where it is drawn standing, by
   the rules above. For a piece that stops inside a third that is mostly no way at all.
+- *Redrawn on the way* (a word added, or one cleared past the side), its centre goes
+  over to the new one in steps, not at once.
 
 What stands on other lines, or on the other plane, stays where it was, unless it was
 in one element with what slid. Pieces taller than 96 lines (a page, a shake of the
