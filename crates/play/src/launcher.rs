@@ -149,8 +149,6 @@ pub enum Action {
     GameSettings,
     /// Close it (Esc, Start).
     CloseSettings,
-    /// Look for games in this ROM folder.
-    Rescan(String),
     /// The player's name for network link play was edited.
     SetPlayerName(String),
     Quit,
@@ -215,7 +213,6 @@ pub struct View<'a> {
     /// When its resume state was saved, if it has one.
     pub resume: Option<SystemTime>,
     /// Sets in the ROM folder reModel doesn't support yet.
-    pub unsupported: usize,
     /// The quick resume: the last game played and its latest state.
     pub cont: Option<Continue>,
     /// The menu is open over the launcher (Settings).
@@ -363,10 +360,6 @@ pub struct Launcher {
     blurs: HashMap<String, egui::TextureHandle>,
     art: Option<crate::art::Loader>,
     logo: Option<egui::TextureHandle>,
-    /// The ROM folder being edited (no games found).
-    pub rom_text: String,
-    /// The ROM folder's field had the keys in the last frame.
-    typing: bool,
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
 }
@@ -423,8 +416,6 @@ impl Default for Launcher {
             blurs: HashMap::new(),
             art: None,
             logo: None,
-            rom_text: String::new(),
-            typing: false,
             player_name: String::new(),
         }
     }
@@ -803,13 +794,7 @@ impl Launcher {
             }
         }
         if self.cur.is_none() {
-            // (The ROM folder's field has Esc first: it ends typing there.)
-            let esc = !self.typing && ctx.input_mut(|i| consume_press(i, egui::Key::Escape));
-            if !view.menu_open && (esc || navs.contains(&Nav::Back)) {
-                (self.pad_used, self.keys_used) = (!esc, esc);
-                actions.push(Action::AskQuit);
-            }
-            self.empty(ctx, &l, view, &mut actions);
+            // No games: the start page (`pages::start`) is up instead.
             return actions;
         }
 
@@ -1823,61 +1808,6 @@ impl Launcher {
     pub fn show_net(&mut self, page: crate::netpage::NetPage) {
         self.net_page = Some(page);
     }
-
-    /// No games: say where reModel looked, and let another folder be typed in.
-    fn empty(&mut self, ctx: &egui::Context, l: &Layout, view: &View, actions: &mut Vec<Action>) {
-        let u = l.u;
-        egui::Area::new(Id::unique("launcher empty")).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_max_width(700.0 * u);
-            ui.vertical_centered(|ui| {
-                if let Some(logo) = &self.logo {
-                    let [w, h] = logo.size();
-                    let lh = 90.0 * u;
-                    ui.add(egui::Image::new((logo.id(), vec2(lh * w as f32 / h as f32, lh))));
-                }
-                ui.add_space(24.0 * u);
-                ui.label(theme::heading(ctx, "No games found", 34.0));
-                ui.add_space(10.0 * u);
-                ui.label(
-                    egui::RichText::new(
-                        "reModel looks for MAME sets (zips, 7z archives or folders, e.g. topskatr.zip) in this folder:",
-                    )
-                    .size(18.0 * u)
-                    .color(theme::TEXT_2),
-                );
-                ui.add_space(14.0 * u);
-                ui.horizontal(|ui| {
-                    let edit = egui::TextEdit::singleline(&mut self.rom_text)
-                        .font(FontId::new(18.0 * u, FontFamily::Monospace))
-                        .desired_width(480.0 * u);
-                    let r = ui.add(edit);
-                    self.typing = r.has_focus();
-                    let scan = ui.add(egui::Button::new(egui::RichText::new("Scan").size(18.0 * u)));
-                    if scan.clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                        actions.push(Action::Rescan(self.rom_text.trim().to_string()));
-                    }
-                });
-                if view.unsupported > 0 {
-                    ui.add_space(8.0 * u);
-                    ui.label(
-                        egui::RichText::new(format!("{} other sets there aren't supported yet", view.unsupported))
-                            .size(18.0 * u)
-                            .color(DIM),
-                    );
-                }
-                ui.add_space(20.0 * u);
-                if ui.add(egui::Button::new(egui::RichText::new("Quit").size(18.0 * u))).clicked() {
-                    actions.push(Action::AskQuit);
-                }
-            });
-        });
-    }
-}
-
-/// Take a press of `key`, not a held one's repeat.
-fn consume_press(i: &mut egui::InputState, key: egui::Key) -> bool {
-    let repeat = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, repeat: true, .. } if *k == key));
-    i.consume_key(egui::Modifiers::NONE, key) && !repeat
 }
 
 /// A horizontal gradient over `r`.
@@ -1921,7 +1851,6 @@ mod tests {
             progress: None,
             no_preview: None,
             resume: None,
-            unsupported: 0,
             cont,
             menu_open,
             capturing: false,
@@ -2336,17 +2265,15 @@ mod tests {
             repeat,
             modifiers: Default::default(),
         };
-        // The first page, and the one with no ROMs found.
-        for ids in [&SET[..], &[]] {
-            let mut r = Rig::new(ids, &[]);
-            r.press(1, Nav::Back);
-            assert_eq!(asks(&r), 1, "{ids:?}");
-            r.frame(&[], vec![esc(false)]);
-            for _ in 0..4 {
-                r.frame(&[], vec![esc(true)]);
-            }
-            assert_eq!(asks(&r), 2, "{ids:?}");
+        // (With no games the start page asks: `pages::start`.)
+        let mut r = Rig::new(&SET[..], &[]);
+        r.press(1, Nav::Back);
+        assert_eq!(asks(&r), 1);
+        r.frame(&[], vec![esc(false)]);
+        for _ in 0..4 {
+            r.frame(&[], vec![esc(true)]);
         }
+        assert_eq!(asks(&r), 2);
     }
 
     #[test]
@@ -2563,11 +2490,6 @@ mod tests {
         r.l.set_mode(ViewMode::Carousel);
         r.frame(&[], Vec::new());
         assert!(r.shows("1 game") && !r.shows("1 games"));
-        // No games: the ROM folder prompt.
-        r.l.set_games(&[], &[]);
-        r.frame(&[], Vec::new());
-        r.frame(&[], Vec::new());
-        assert!(r.shows("NO GAMES FOUND"));
     }
 
     #[test]
@@ -2658,15 +2580,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_empty_launcher_asks_for_a_rom_folder() {
-        let mut r = Rig::new(&[], &[]);
-        r.l.rom_text = "/roms".into();
-        r.frame(&[], Vec::new());
-        assert!(r.shows("NO GAMES FOUND"));
-        assert!(r.texts().iter().all(|(_, size)| *size >= 17.99), "{:?}", r.texts());
     }
 
     fn versions(r: &Rig) -> Vec<&'static str> {

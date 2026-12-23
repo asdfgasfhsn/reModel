@@ -25,6 +25,7 @@ mod save_tests;
 mod screen;
 mod sound;
 mod speed;
+pub mod start;
 mod system;
 #[cfg(test)]
 mod tests;

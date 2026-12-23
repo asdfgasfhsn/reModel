@@ -29,8 +29,8 @@ the ROM folder, roms in the data folder (see Files):
     macOS     ~/Library/Application Support/remodel/roms
     Windows   %APPDATA%\remodel\roms
 
-or start the player: with no supported set found, its start screen says
-where it looked, and another folder can be typed in there (Scan).
+or start the player: with no supported set found, its start screen asks
+where your games are (Choose folder), by pad, keyboard or mouse.
 `remodel-play --rom DIR` sets the folder from the command line.
 
     ./remodel-play            the start screen: choose a game (arrows or

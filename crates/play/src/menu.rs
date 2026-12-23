@@ -57,8 +57,8 @@ pub enum Action {
     Load(u8),
     /// Leave the game for the launcher.
     Games,
-    /// System settings: a folder was chosen (None: the default again).
-    SetFolder(Folder, Option<String>),
+    /// System settings: open the folder chooser.
+    ChooseFolder(Folder),
     /// Start the game again from power-on.
     Reset,
     /// Operator mode: the pad walks the game's test menu (`operator`).
@@ -1256,7 +1256,7 @@ mod tests {
                 Action::Save(_) => "save",
                 Action::Load(_) => "load",
                 Action::Games => "games",
-                Action::SetFolder(..) => "set-folder",
+                Action::ChooseFolder(..) => "choose-folder",
                 Action::Reset => "reset",
                 Action::Operator => "operator",
                 Action::Factory => "factory",

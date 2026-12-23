@@ -2,15 +2,15 @@
 //! Game.
 
 use super::{Cx, Did, Out};
+use crate::folders::shown;
 use crate::kit::spec::{Entry, Row};
-use crate::kit::Value;
-use crate::menu::{expand, Action, Folder, Page};
+use crate::menu::{Action, Folder, Page};
+use std::path::Path;
 
 /// What a folder's row shows when none is chosen.
 const DEFAULT: &str = "The default";
 
-/// A folder's path, typed. Empty goes back to the default (the ROM folder has
-/// none to go back to).
+/// A folder's row: it opens the chooser.
 fn folder(
     cx: &Cx,
     out: &mut Out,
@@ -20,18 +20,12 @@ fn folder(
     note: &str,
     help: &str,
 ) -> Entry {
-    let mut row = Row::text(id, name, path.unwrap_or(DEFAULT)).every_game().help(help);
-    // ("The default" is what is shown, not a path to edit.)
-    row.starts_empty = path.is_none();
+    let path = path.map_or_else(|| DEFAULT.to_string(), |p| shown(Path::new(p), 28));
+    let mut row = Row::link(id, name, &path).every_game().help(help);
     row.scope_line = Some(note.to_string());
     out.row(cx, row, &[], move |t, did| {
-        if let Did::Set(Value::Text(text)) = did {
-            let text = expand(text.trim());
-            match (folder, text.is_empty()) {
-                (Folder::Roms, true) => {}
-                (_, true) => t.actions.push(Action::SetFolder(folder, None)),
-                (_, false) => t.actions.push(Action::SetFolder(folder, Some(text))),
-            }
+        if let Did::Activate = did {
+            t.actions.push(Action::ChooseFolder(folder));
         }
     })
 }
@@ -48,7 +42,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 ("roms", "ROM folder"),
                 Some(&v.rom),
                 &count(v.games, " found"),
-                "MAME sets, zips or folders. Type the folder's path, then Enter.",
+                "MAME sets, zips or folders.",
             ),
             folder(
                 cx,
@@ -57,7 +51,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 ("packs", "Texture packs"),
                 v.packs.as_deref(),
                 &format!("{} with a pack here. The default: {}", count(v.packs_found, ""), v.packs_default),
-                "Each game's pack is in its own folder here. Empty goes back to the default.",
+                "Each game's pack is in its own folder here.",
             ),
             folder(
                 cx,
@@ -66,7 +60,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 ("photos", "Photos"),
                 v.photos.as_deref(),
                 &format!("The default: {}", v.photos_default),
-                "Each game's photos go in its own folder here. Empty goes back to the default.",
+                "Each game's photos go in its own folder here.",
             ),
         ];
         out.group("Folders", rows);

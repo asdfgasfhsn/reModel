@@ -99,11 +99,12 @@ sound in the native player; the details, and what each game needed, are in
 
 ## Quick start
 
-From a [release](https://github.com/asdfgasfhsn/reModel/releases): put
-your ROM sets in the ROM folder its `README.txt` names, then run
-`remodel-play` (the launcher) or `remodel-play --game daytona` (straight
-into one game, for a shortcut; a Steam Deck has its own guide,
-[docs/steam-deck.md](docs/steam-deck.md)).
+From a [release](https://github.com/asdfgasfhsn/reModel/releases): run
+`remodel-play` and choose the folder that holds your ROM sets (**Choose
+folder**, by pad, keyboard or mouse), or put them in the ROM folder its
+`README.txt` names. `remodel-play --game daytona` goes straight into one
+game, for a shortcut; a Steam Deck has its own guide,
+[docs/steam-deck.md](docs/steam-deck.md).
 
 From source: requires a Rust toolchain (stable) and `make`.
 

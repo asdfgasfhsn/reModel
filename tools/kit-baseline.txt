@@ -37,10 +37,6 @@ crates/play/src/launcher.rs	(Color32::from_black_alpha(245), Color32::from_black
 crates/play/src/launcher.rs	(game.board.name().to_string(), Color32::from_white_alpha(26), theme::TEXT_2),
 crates/play/src/launcher.rs	(game.genre.to_string(), Color32::from_rgba_unmultiplied(34, 229, 255, 41), theme::CYAN_LIGHT),
 crates/play/src/launcher.rs	(game.year.to_string(), Color32::from_white_alpha(26), theme::TEXT_2),
-crates/play/src/launcher.rs	.color(theme::TEXT_2),
-crates/play/src/launcher.rs	.font(FontId::new(18.0 * u, FontFamily::Monospace))
-crates/play/src/launcher.rs	.size(18.0 * u)
-crates/play/src/launcher.rs	.size(18.0 * u)
 crates/play/src/launcher.rs	Color32::TRANSPARENT,
 crates/play/src/launcher.rs	Color32::from_black_alpha((140.0 * alpha) as u8),
 crates/play/src/launcher.rs	Color32::from_rgb(185, 195, 214),
@@ -56,8 +52,6 @@ crates/play/src/launcher.rs	Stroke::new(1.0 * u, Color32::from_rgba_unmultiplied
 crates/play/src/launcher.rs	Stroke::new(2.0 * u, Color32::from_white_alpha(110)),
 crates/play/src/launcher.rs	Stroke::new(2.0 * u, Color32::from_white_alpha(120)),
 crates/play/src/launcher.rs	const PANEL: Color32 = Color32::from_rgb(8, 12, 22);
-crates/play/src/launcher.rs	egui::RichText::new(
-crates/play/src/launcher.rs	egui::RichText::new(format!("{} other sets there aren't supported yet", view.unsupported))
 crates/play/src/launcher.rs	egui::Shape::Text(t) => {
 crates/play/src/launcher.rs	egui::epaint::RectShape::filled(pr, 12.0 * u, Color32::WHITE)
 crates/play/src/launcher.rs	fn fit_text(p: &Painter, text: &str, font: &FontId, width: f32) -> String {
@@ -66,7 +60,6 @@ crates/play/src/launcher.rs	fn vgradient(p: &Painter, r: Rect, top: Color32, bot
 crates/play/src/launcher.rs	for (family, chars) in [(theme::bold(), "←→↑↓·…"), (theme::semibold(), "·…"), (FontFamily::Proportional, "·…")]
 crates/play/src/launcher.rs	if let egui::Shape::Text(t) = &c.shape {
 crates/play/src/launcher.rs	if let egui::Shape::Text(t) = &c.shape {
-crates/play/src/launcher.rs	if ui.add(egui::Button::new(egui::RichText::new("Quit").size(18.0 * u))).clicked() {
 crates/play/src/launcher.rs	let (_, space) = ui.allocate_space(vec2(area.width(), total));
 crates/play/src/launcher.rs	let caption_font = FontId::new(18.0 * u, theme::semibold());
 crates/play/src/launcher.rs	let cg = p.layout_no_wrap(caption, caption_font.clone(), theme::CYAN_LIGHT);
@@ -88,8 +81,6 @@ crates/play/src/launcher.rs	let name_font = FontId::new(18.0 * u, theme::semibol
 crates/play/src/launcher.rs	let p = ui.painter().clone();
 crates/play/src/launcher.rs	let p = ui.painter().clone();
 crates/play/src/launcher.rs	let para = p.layout(line, FontId::new(22.0 * u, theme::semibold()), FG, info_w);
-crates/play/src/launcher.rs	let r = ui.add(edit);
-crates/play/src/launcher.rs	let scan = ui.add(egui::Button::new(egui::RichText::new("Scan").size(18.0 * u)));
 crates/play/src/launcher.rs	let shown = Color32::from_white_alpha(if dim { 90 } else { 255 });
 crates/play/src/launcher.rs	let tint = Color32::from_white_alpha((alpha * 255.0) as u8);
 crates/play/src/launcher.rs	let title = p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), FG, info_w);
@@ -129,10 +120,6 @@ crates/play/src/launcher.rs	theme::TEXT_DIM,
 crates/play/src/launcher.rs	theme::TEXT_DIM,
 crates/play/src/launcher.rs	theme::TEXT_DIM,
 crates/play/src/launcher.rs	theme::TEXT_DIM,
-crates/play/src/launcher.rs	ui.add(egui::Image::new((logo.id(), vec2(lh * w as f32 / h as f32, lh))));
-crates/play/src/launcher.rs	ui.label(
-crates/play/src/launcher.rs	ui.label(
-crates/play/src/launcher.rs	ui.label(theme::heading(ctx, "No games found", 34.0));
 crates/play/src/launcher/page.rs	(Color32::from_rgba_unmultiplied(31, 107, 255, 150), FG)
 crates/play/src/launcher/page.rs	(Color32::from_white_alpha(26), theme::TEXT_2)
 crates/play/src/launcher/page.rs	(DIM, Color32::from_rgb(110, 118, 135))

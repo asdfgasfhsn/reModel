@@ -3791,9 +3791,9 @@ link game the sections that lose some say so. B or Esc goes back one level.
   (not in a network game; only with a game running) and, for testing, the
   geometrizer and the catalogue.
 - **System** (from the launcher, not over a game): the ROM folder (`--rom`, remembered), the
-  texture packs folder and the photos folder. A opens a text field with the
-  path (`~/` is your home folder): Enter saves it, B or Esc cancels; an empty
-  packs or photos folder is the default again. With a packs folder set, a
+  texture packs folder and the photos folder. A opens the folder chooser
+  ([below](#choosing-the-rom-folder)); **Use the default** there puts the
+  packs or photos folder back. With a packs folder set, a
   game's pack is `<folder>/<set>/texpack/` (a clone's falls back to its
   parent's); with a photos folder, photo mode saves to `<folder>/<set>/`
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
@@ -3908,8 +3908,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `docs/usage.md`, "ROM folder layouts"), one card
   a title, and a supported variant is a version of its parent's card when its
   chips are in the parent's (`overrevb` in `overrev.zip`, `topskatrj` in
-  `topskatr.zip`'s `topskatrj/` folder). With none found, it says where
-  it looked and a ROM folder can be typed in. The ROM folder defaults to
+  `topskatr.zip`'s `topskatrj/` folder). With none found, the start page
+  comes up ([Choosing the ROM folder](#choosing-the-rom-folder)). The ROM folder defaults to
   `rom/` in the source tree (or wherever the current directory has a
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
@@ -3920,6 +3920,34 @@ link game the sections that lose some say so. B or Esc goes back one level.
   closes. A line says what becomes of the game: your place is kept for
   Continue, or in a network game the others play on without you. Link play
   and a scripted run keep no place, and it says nothing.
+
+### Choosing the ROM folder
+
+With no games, the launcher's place is taken by a page that asks for them:
+**Choose folder**, **Look again** (after copying sets in) and **Quit**. After
+a folder with nothing playable it says where it looked and what was there,
+and adds **Which games work?**, the list of supported games.
+
+The folder chooser is reModel's own, the same by pad, keyboard and mouse:
+
+| Pad | Keys | Does |
+|---|---|---|
+| A | Enter | open the highlighted folder (a click too) |
+| X | S | use the highlighted folder; on **Up**, the folder that is listed |
+| Y | T | type a path (`~/` is your home folder); it is listed, not yet used |
+| B | Esc | back to where the chooser was opened |
+
+The keys' and buttons' hints at the foot can be clicked. It lists the
+folder's own folders (hidden ones left out), and **Places**: your home
+folder, Downloads and mounted drives (the drive letters on Windows,
+`/Volumes` on macOS). "Looks like 31 games" goes by the names of the zips,
+7z files and folders there; the scan that follows looks inside them. Nothing
+in the folder is changed.
+
+**The scan** runs beside the window. If it takes more than a moment, a page
+shows the file being read and how many there are; **Stop** (B, Esc) leaves
+the folder and the games as they were. `--game`, a replay and a `--frames`
+run wait for the scan instead, and show no page.
 
 ### The look
 
@@ -4812,4 +4840,4 @@ refuses `RECOMP=1`.
 
 Unpacked anywhere outside the source tree, it keeps its files in the
 data folder (above) and looks for sets in `roms/` there; with none
-found it opens the launcher, where another ROM folder can be typed in.
+found it opens the start page, where another ROM folder can be chosen.

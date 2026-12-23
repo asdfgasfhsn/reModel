@@ -21,8 +21,9 @@ and that entry boots straight into the game.
 3. Put your ROM sets in `~/.local/share/remodel/roms/`, as MAME keeps them:
    `daytona.zip` or a `daytona/` folder. No game data is included
    ([roms.md](roms.md) lists the sets).
-   - **ROMs on an SD card or elsewhere:** start the AppImage once and type the
-     folder in on its start screen (Scan); the folder is remembered.
+   - **ROMs on an SD card or elsewhere:** start the AppImage once and pick the
+     folder on its start screen (**Choose folder**; the card is under
+     **Places**); it is remembered.
      `--rom DIR` in an entry's Launch Options also works.
    - **Everything beside the AppImage:** an empty `portable.txt` next to it
      makes reModel keep its files (ROMs in `data/roms/`, saves) in a `data/`

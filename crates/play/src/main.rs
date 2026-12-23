@@ -43,6 +43,7 @@ mod factory;
 mod ff;
 mod figure;
 mod focus;
+mod folders;
 mod gpustart;
 mod gputime;
 mod gundump;
@@ -2151,9 +2152,10 @@ struct Play {
     applied: GameSettings,
     values_for: String,
     session: Option<Session>,
-    /// Playable games in the ROM folder, and how many sets aren't supported.
+    /// Playable games in the ROM folder.
     games: Vec<&'static romset::Game>,
-    unsupported: usize,
+    /// The start page, the folder chooser and the scan in flight.
+    start: pages::start::Start,
     menu: menu::Menu,
     /// The save slots as the menu lists them, read when it opens and
     /// after a save (None: read again).
@@ -2554,17 +2556,44 @@ struct FfTest {
 }
 
 impl Play {
-    /// Find the playable games in the ROM folder.
+    /// Find the playable games in the ROM folder, here and now.
     fn scan(&mut self) {
-        let started = Instant::now();
-        let sets = romset::sets_with_clones(&self.settings.rom);
-        eprintln!("scan: {} sets in {:.2?} ({})", sets.len(), started.elapsed(), self.settings.rom.display());
-        self.games = sets.iter().filter_map(|s| romset::games::playable(s)).collect();
-        self.unsupported = sets.len() - self.games.len();
-        self.launcher.rom_text = self.settings.rom.display().to_string();
+        if let Some(found) = folders::scan_now(&self.settings.rom, &mut |_| true) {
+            self.start.scanned(&found);
+            self.apply_found(found);
+        }
+    }
+
+    /// Use what a scan found, and its folder from now on.
+    fn apply_found(&mut self, found: folders::Found) {
+        if found.root != self.settings.rom {
+            self.settings.rom = found.root;
+            self.settings.save();
+        }
+        self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+    }
+
+    /// Do what the start page or the folder chooser asked for.
+    fn folder_chosen(&mut self, out: pages::start::Out) {
+        use menu::Folder;
+        use pages::start::Out;
+        match out {
+            Out::Use(Folder::Roms, path) => {
+                if let Some(p) = path {
+                    self.start.scan(p);
+                }
+                return;
+            }
+            Out::Use(Folder::Packs, path) => self.settings.packs_root = path,
+            Out::Use(Folder::Photos, path) => self.settings.photos_root = path,
+            Out::Rescan => return self.start.scan(self.settings.rom.clone()),
+            Out::Quit => return,
+        }
+        self.settings.use_folders();
+        self.settings.save();
     }
 
     /// Use `set`'s settings (resolved from the layers) from now on.
@@ -2768,25 +2797,6 @@ impl Play {
             },
             keepers,
         }
-    }
-
-    /// A folder System settings chose (None: the default again).
-    fn set_folder(&mut self, folder: menu::Folder, path: Option<String>) {
-        let path = path.map(PathBuf::from);
-        match folder {
-            menu::Folder::Roms => {
-                if let Some(p) = path {
-                    self.settings.rom = p;
-                    self.settings.save();
-                    self.scan();
-                }
-                return;
-            }
-            menu::Folder::Packs => self.settings.packs_root = path,
-            menu::Folder::Photos => self.settings.photos_root = path,
-        }
-        self.settings.use_folders();
-        self.settings.save();
     }
 
     /// Open the launcher, leaving the game (if any) where it was.
@@ -6965,7 +6975,7 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::SetFolder(..) => {}
+                menu::Action::ChooseFolder(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7214,7 +7224,6 @@ impl Play {
                     self.menu.open_pages();
                 }
                 launcher::Action::CloseSettings => self.set_menu(false),
-                launcher::Action::Rescan(rom) => self.set_folder(menu::Folder::Roms, Some(rom)),
                 launcher::Action::Quit => self.quit(el),
             }
         }
@@ -7333,6 +7342,9 @@ impl Play {
         t0: Instant,
         fresh: bool,
     ) -> Vec<launcher::Action> {
+        if let Some(found) = self.start.poll() {
+            self.apply_found(found);
+        }
         let now = Instant::now();
         let secs = (now - self.started).as_secs_f64();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
@@ -7425,7 +7437,6 @@ impl Play {
             progress: progress.filter(|_| preview_view.is_none()),
             no_preview: failed.as_deref(),
             resume,
-            unsupported: self.unsupported,
             cont,
             menu_open: self.menu.open,
             capturing: self.menu.pages_listen(),
@@ -7500,7 +7511,11 @@ impl Play {
             pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
+        let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        let rom = self.settings.rom.clone();
+        let default_rom = rom == Settings::default().rom;
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
+        let start = &mut self.start;
         let joy = &mut self.joy;
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
@@ -7510,7 +7525,8 @@ impl Play {
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
-        let mut folders = Vec::new();
+        let mut choose = None;
+        let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
@@ -7523,6 +7539,19 @@ impl Play {
             } else {
                 pad.clone()
             };
+            // The start page and the folder chooser have the window while they are up.
+            if covered {
+                chosen = start.ui(ctx, &pad, &pages::start::Facts { rom: &rom, default_rom });
+                launcher.pad_used = start.kit.source() == kit::Source::Pad;
+                splash.ui(ctx);
+                if animating {
+                    ctx.request_repaint();
+                }
+                let quit = chosen.contains(&pages::start::Out::Quit);
+                return Vec::from_iter(quit.then_some(launcher::Action::Quit));
+            }
+            // (While a scan has not yet shown, nothing is started under it.)
+            let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             let prefs =
@@ -7530,7 +7559,7 @@ impl Play {
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
-                    menu::Action::SetFolder(folder, path) => folders.push((folder, path)),
+                    menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7557,8 +7586,16 @@ impl Play {
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
         self.set_vrr(vrr_pref);
-        for (folder, path) in folders {
-            self.set_folder(folder, path);
+        if let Some(folder) = choose {
+            let now = match folder {
+                menu::Folder::Roms => Some(self.settings.rom.clone()).filter(|r| *r != Settings::default().rom),
+                menu::Folder::Packs => self.settings.packs_root.clone(),
+                menu::Folder::Photos => self.settings.photos_root.clone(),
+            };
+            self.start.choose(folder, now.as_deref(), self.launcher.pad_used || self.menu.pad_used);
+        }
+        for out in chosen {
+            self.folder_chosen(out);
         }
         if system_mode {
             self.keep_system_values(values, &before);
@@ -7731,6 +7768,7 @@ impl Play {
     fn launcher_should_rest(&self, now: Instant) -> bool {
         self.launcher.open
             && !self.launcher.net_open()
+            && !self.start.busy()
             && (!self.focused || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
     }
 
@@ -9046,7 +9084,7 @@ impl Play {
             values_for: String::new(),
             session: None,
             games: Vec::new(),
-            unsupported: 0,
+            start: Default::default(),
             menu: menu::Menu::default(),
             slot_cache: None,
             launcher: {
@@ -9337,7 +9375,14 @@ fn main() {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);
     }
-    play.scan();
+    play.start.kit.set_source(kit::Source::Pad);
+    // A named game, a scripted run or a replay waits for the games; else the
+    // window opens and the scan shows its progress.
+    if play.opts.game.is_some() || play.opts.frames.is_some() || play.live.is_some() {
+        play.scan();
+    } else {
+        play.start.scan(play.settings.rom.clone());
+    }
     // `--game`: straight into it (an in-progress game too, which the
     // launcher doesn't list); else the launcher.
     let in_progress = |set: &str| {
@@ -9814,7 +9859,7 @@ mod menu_close_tests {
             }
         }
 
-        /// The settings screen, on System's first row (a folder's path).
+        /// The settings screen, on System's first row.
         fn open(&mut self) {
             self.play.set_menu(true);
             self.play.menu.system = true;
@@ -9826,9 +9871,9 @@ mod menu_close_tests {
 
         fn open_field(&mut self) {
             self.open();
-            self.frame(Some(egui::Key::Enter));
+            self.frame(Some(egui::Key::Slash));
             self.frame(None);
-            assert!(self.play.menu.holds_keys(), "the folder's field is open");
+            assert!(self.play.menu.holds_keys(), "the search's field is open");
         }
 
         fn pad(&mut self, b: Button) {
