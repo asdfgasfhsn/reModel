@@ -51,43 +51,29 @@ const SPEED: Option<u32> = Some(0x20_b0b4);
 /// down: `0x20ACC8` for a wall, `0x20ACCC` for another car. A lighter touch
 /// or a new one within the 10 frames sets nothing. No size is kept, so a
 /// hard wall is told from a light one by the jolt in the force, which stays.
-/// `0x2022EC` is the race clock, 0 in the attract loop.
+/// Both stay 0 in the attract loop. The race clock is no gate: it is 0 while
+/// the car still rolls after time runs out.
 const STCC: Bumps = Bumps {
     list: &[
-        Bump { name: "wall", at: 0x20_acc8, size: 4, when: When::Starts, only_while: STCC_CLOCK, strength: LIGHT },
-        Bump { name: "car", at: 0x20_accc, size: 4, when: When::Starts, only_while: STCC_CLOCK, strength: LIGHT },
+        Bump { name: "wall", at: 0x20_acc8, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
+        Bump { name: "car", at: 0x20_accc, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
     ],
     no_jolts: false,
 };
-const STCC_CLOCK: Option<u32> = Some(0x20_22ec);
 
 /// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
 /// `0x595A96` is how many frames a wall shakes the car (6 to 13 seen; from
-/// the angle of the hit and the speed), counted down. `0x595CE0` is the
-/// race clock, 0 in the attract loop.
+/// the angle of the hit and the speed), counted down. Neither happens in the
+/// attract loop. The race clock is no gate: it is 0 while the car still
+/// rolls, and hits walls, after time runs out.
 const OVERREV: Bumps = Bumps {
     list: &[
-        Bump {
-            name: "hit",
-            at: 0x59_5a45,
-            size: 1,
-            when: When::Becomes(2),
-            only_while: OVERREV_CLOCK,
-            strength: LIGHT,
-        },
-        Bump { name: "wall", at: 0x59_5a96, size: 1, when: When::Reaches(8), only_while: OVERREV_CLOCK, strength: 0.7 },
-        Bump {
-            name: "crash",
-            at: 0x59_5a96,
-            size: 1,
-            when: When::Reaches(10),
-            only_while: OVERREV_CLOCK,
-            strength: 1.0,
-        },
+        Bump { name: "hit", at: 0x59_5a45, size: 1, when: When::Becomes(2), only_while: None, strength: LIGHT },
+        Bump { name: "wall", at: 0x59_5a96, size: 1, when: When::Reaches(8), only_while: None, strength: 0.7 },
+        Bump { name: "crash", at: 0x59_5a96, size: 1, when: When::Reaches(10), only_while: None, strength: 1.0 },
     ],
     no_jolts: false,
 };
-const OVERREV_CLOCK: Option<u32> = Some(0x59_5ce0);
 
 /// The player's car record (the 14th of 14, at `0x52B8C8`). Its word
 /// `+0x7B0` is what the game's own steering force shakes for: 3 a wall on

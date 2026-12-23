@@ -179,7 +179,7 @@ The player's car record is at `0x595A40` (car 0, `0x2BC` bytes a car). *Confirme
   counted down to 0. A wall takes a quarter of the speed whatever its size. A car sets no shake.
 - `0x595A94` is set to 30 with the hit's sound (one of four by speed) and counts down; a car makes no new sound before 0.
 - In 8,000 frames of the attract loop there was no shake and no sound; the byte at `0x595A45` does take the value 4, with the clock
-  `0x595CE0` at 0.
+  `0x595CE0` at 0. The clock is also 0 while the car rolls on after time runs out, and it still hits walls then.
 - *Unconfirmed:* a car door to door (not reached in a run); `overrevb`, whose addresses differ and were not looked for.
 
 ## Surround signals
