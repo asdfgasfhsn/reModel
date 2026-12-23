@@ -68,6 +68,8 @@ pub struct Frame {
     pub events: Vec<Event>,
     /// Where the detail panel kept room for a device figure.
     pub figure: Option<Rect>,
+    /// The dock's strip as drawn (none while hidden).
+    pub dock: Option<Rect>,
 }
 
 /// One frame's drawing.
@@ -86,6 +88,7 @@ struct Cx<'a> {
     figure: Option<Rect>,
     /// Typing ended this frame: keep what was typed, or drop it.
     typed: Option<bool>,
+    dock: Option<Rect>,
 }
 
 impl Cx<'_> {
@@ -461,6 +464,7 @@ impl Kit {
             time,
             covered: shown.is_some(),
             figure: None,
+            dock: None,
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
         };
@@ -487,7 +491,7 @@ impl Kit {
             }
             draw(&mut cx, ui, layout, over, full);
         });
-        let Cx { mut out, figure, typed, .. } = cx;
+        let Cx { mut out, figure, dock, typed, .. } = cx;
         // A drag ends with the button, whether or not its slider is still there.
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.st.drag = None;
@@ -520,7 +524,7 @@ impl Kit {
         if waiting || !self.st.toasts.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        Frame { events: out, figure }
+        Frame { events: out, figure, dock }
     }
 }
 

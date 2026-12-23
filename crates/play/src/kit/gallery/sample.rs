@@ -433,6 +433,7 @@ fn dock(cells: Vec<Row>, pattern: bool, tab: usize, hidden: bool) -> Layout {
         pattern: pattern.then(|| "Turn down until the two darkest steps just merge.".into()),
         actions: vec![("Compare".into(), None), ("Save for…".into(), Some(Press::SaveFor))],
         hidden,
+        ..Dock::default()
     })
 }
 

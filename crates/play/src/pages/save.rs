@@ -166,7 +166,10 @@ pub(super) fn value_of(row: &Row) -> String {
             _ if s.unit == "%" => format!("{:.*}%", s.decimals, s.value),
             _ => format!("{:.*} {}", s.decimals, s.value, s.unit),
         },
-        Control::Link { value, .. } | Control::Info { value } | Control::Text { value } => value.clone(),
+        Control::Link { value, .. }
+        | Control::Info { value }
+        | Control::Text { value }
+        | Control::Strip { value, .. } => value.clone(),
         Control::Binding { input, .. } => input.clone(),
         Control::Nothing => String::new(),
     }

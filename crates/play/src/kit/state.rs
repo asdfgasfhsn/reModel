@@ -72,6 +72,8 @@ pub struct State {
     /// Keys still down from a listening wait: presses are ignored until they
     /// are all up.
     pub swallow: HashSet<egui::Key>,
+    /// A mouse press held on a dock cell's arrow, and its repeats so far.
+    pub hold: Option<(String, i64)>,
     /// The slider the mouse is dragging.
     pub drag: Option<String>,
     /// A row, device or slot the caller asked to focus.

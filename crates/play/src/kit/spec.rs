@@ -180,6 +180,10 @@ pub enum Control {
     Nothing,
     /// One of 2 to 6 named starting points.
     Presets { cards: Vec<Card>, at: usize },
+    /// The dock's time strip: the frame shown (`at`, 0 to 1 along what is
+    /// kept, `oldest` to live), over `span` cells' width. Left and right are
+    /// a step (`Index` 0 back, 2 on); the mouse sets `Number`.
+    Strip { oldest: String, at: f32, value: String, span: usize },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -423,8 +427,13 @@ pub struct Dock {
     pub game: String,
     pub tabs: Vec<String>,
     pub tab: usize,
-    /// Up to 6 cells: rows with a Stepper, Switch or Slider.
+    /// Up to 6 cells: rows with a Stepper, Switch or Slider; a Link is a
+    /// button, its value the key that does it too.
     pub cells: Vec<Row>,
+    /// Keep the cells in one row at 4:3 too (photo mode's).
+    pub one_row: bool,
+    /// What the keys do just now, over the dock (Compare's divider).
+    pub hint: Option<String>,
     /// A test pattern in the place of three cells, with its caption.
     pub pattern: Option<String>,
     /// Up to 3 actions, each with the press that also does it.

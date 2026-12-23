@@ -115,6 +115,8 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                     }
                 }
                 Control::List { .. } => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+                // (Only the dock has one, and it shows no hint bar.)
+                Control::Strip { .. } => {}
                 Control::Link { chevron, .. } => {
                     h.push(one(Press::Accept, if *chevron { "Open" } else { "Select" }, Rank::Normal))
                 }
