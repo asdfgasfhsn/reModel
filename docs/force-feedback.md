@@ -201,9 +201,12 @@ Off by default; `force_feedback = rumble` and `ff_gain` in the settings
 wheel; on a pad it would only buzz. So:
 
 - A *kick* (and `daytona`'s UNCENTERING) is an event: played at the level the game
-  gives, for as long as the game sends it, 6 frames (about 100 ms, GUESS; gilrs
-  updates every 50 ms) at least. `daytona` sends each once, so there it is 6 frames, and
-  a weaker one that follows (`0x57`, then `0x53`) does not cut it short.
+  gives, for as long as the game sends it, 12 frames (0.2 s) at least. `daytona` sends each
+  once, so there it is 12 frames, and a hard one (a wall) fades out over 12 more; a weaker
+  one that follows (`0x57`, then `0x53`) does not cut its first 12 short.
+- *What is felt* (one person, one DualShock 4 over USB on Linux, 2026-12-23): of 0.43 for
+  0.1 s, what a car's hit was until then, almost nothing. So a level is mapped to 0.65 to 1
+  (`FELT_MIN`): a car's 0.43 plays at 0.8. Other pads are not tried.
 - *Centring, spring, clutch* are states of a wheel: nothing.
 - A *steering force* is a level: nothing, however strong. Only a **jolt** in it plays: the
   signed force (full left to full right is 2) moves by 0.4 or more one way and then as much
@@ -227,8 +230,8 @@ wheel; on a pad it would only buzz. So:
 The push is the direction of the force; the obstacle is on the other side. A pad does not use it: both
 motors get the same strength (before 2026-12-23 the "other side" was turned down by half, with the sides of
 `srallyc` the wrong way round). Strength times gain, a non-zero request raised to 25%
-(`MIN_LEVEL`, GUESS: small drive may not start a motor and gilrs zeroes under 5%). Gain: `ff_gain` (auto: 70 percent
-times the controller family's multiplier; a judgement call, not from a source).
+(`MIN_LEVEL`, GUESS: small drive may not start a motor and gilrs zeroes under 5%). Gain: `ff_gain` (auto: 100 percent
+times the controller family's multiplier).
 
 Before and after, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
@@ -312,9 +315,9 @@ macOS rumble ("Later: macOS rumble", below).
   any non-zero level as on/off, and take writes at most every 30-50 ms.
   8BitDo pads in X-input mode go through xpad, in Switch mode have no rumble
   (UNVERIFIED for each model). [src]
-- No source gives the smallest level or shortest pulse that is felt. The
-  25% minimum level and 100 ms pulse are engineering guesses to tune on
-  hardware. The 70% default gain is a judgement call. Xbox Accessibility
+- No source gives the smallest level or shortest pulse that is felt. On
+  a DualShock 4 43% for 100 ms was almost not felt (section 6). The 25%
+  minimum level is an engineering guess. Xbox Accessibility
   Guideline 110 (off switch, strength slider) is why the feature is off by
   default with a range. [doc]
 - Steam Input's handling of rumble from a non-Steam-API app is not in the

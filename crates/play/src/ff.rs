@@ -50,8 +50,8 @@ impl Mode {
 }
 
 /// The gain when `ff_gain` is `auto`, in percent, before the family's
-/// multiplier. A judgement call, not from a source.
-pub const GAIN_DEFAULT: u8 = 70;
+/// multiplier: the levels below as they were chosen by feel.
+pub const GAIN_DEFAULT: u8 = 100;
 
 /// The smallest strength a non-zero request is raised to (with a non-zero
 /// gain): small motor drive may not start the motor, and gilrs zeroes
@@ -190,9 +190,28 @@ pub fn motors(strength: f32, gain: u8) -> Motors {
     Motors { strong: u, weak: u }
 }
 
-/// How long an event is felt at least, in frames: 6 is 100 ms. gilrs
-/// updates every 50 ms, so shorter ones are lost. GUESS, to tune.
-pub const PULSE_FRAMES: u32 = 6;
+/// How long an event is felt at least, in frames: 12 is 0.2 s. Of a pulse
+/// of 0.1 s at 43% almost nothing was felt on a DualShock 4 (2026-12-23):
+/// its motors have hardly started by then.
+pub const PULSE_FRAMES: u32 = 12;
+
+/// The motors' level for the weakest event; a full one gets 1. A light hit
+/// has to turn a motor too, so a game's 0.43 (a car in `daytona`) is 0.8.
+pub const FELT_MIN: f32 = 0.65;
+
+/// A hard hit the game sends once (from `HARD_HIT` up: a wall in
+/// `daytona`) fades out over this many frames more.
+pub const TAIL_FRAMES: u32 = 12;
+pub const HARD_HIT: f32 = 0.8;
+
+/// The motors' level for an event of `strength`.
+fn felt(strength: f32) -> f32 {
+    if strength > 0.0 {
+        FELT_MIN + (1.0 - FELT_MIN) * strength.min(1.0)
+    } else {
+        0.0
+    }
+}
 
 /// A jolt in a steering force: it moves by at least `JOLT_SWING` (full left
 /// to full right is 2) one way and then at least as much back, all within
@@ -272,13 +291,30 @@ impl Driver {
     /// One sent once is not cut short by a weaker one after it (`daytona`
     /// sends a wall's `0x57` and a car's `0x53` a frame apart).
     /// `playing`: the last event was still felt in the frame before.
+    /// A hard one ends in a tail, which any other hit may take over.
     fn event(&mut self, strength: f32, playing: bool) {
         let (now, left) = self.event;
-        if !self.protocol.restated() && left > 0 && strength < now {
+        let tail = |s| if self.has_tail(s) { TAIL_FRAMES } else { 0 };
+        if !self.protocol.restated() && left > tail(now) && strength < now {
             return;
         }
         let goes_on = self.protocol.restated() && playing && strength <= now;
-        self.event = (strength, if goes_on { left.max(1) } else { PULSE_FRAMES });
+        self.event = (strength, if goes_on { left.max(1) } else { PULSE_FRAMES + tail(strength) });
+    }
+
+    fn has_tail(&self, strength: f32) -> bool {
+        !self.protocol.restated() && strength >= HARD_HIT
+    }
+
+    /// What is left of the event's level: 1, less in a hard hit's tail.
+    fn fade(&self) -> f32 {
+        let (strength, left) = self.event;
+        match left {
+            _ if !self.has_tail(strength) => 1.0,
+            l if l > TAIL_FRAMES => 1.0,
+            l if l > TAIL_FRAMES / 2 => 0.6,
+            _ => 0.35,
+        }
     }
 
     /// Whether the wheel, now at `wheel`, is or was just being turned fast.
@@ -327,7 +363,7 @@ impl Driver {
             }
         }
         let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
-        Step { raw: cmds.to_vec(), decoded, now, motors: motors(now, gain) }
+        Step { raw: cmds.to_vec(), decoded, now, motors: motors(felt(now) * self.fade(), gain) }
     }
 
     /// Paused, left or quitting: everything stops and nothing is held.
@@ -625,7 +661,9 @@ mod tests {
         let mut d = Driver::new(FfProtocol::Indy500);
         let s = play(&mut d, &[0x54, 0x53, 0x53, 0x52, 0x52, 0x51, 0x51, 0x50, 0xb0, 0xa0, 0x35].map(Some));
         assert!(s[0] > s[1] && s[1] > s[3] && s[3] > s[5] && s[6] > 0.0);
-        assert_eq!(s[7..], [0.0; 4]);
+        // The game's fade ends before the shortest pulse does.
+        assert!(s[7..].iter().all(|&x| x == s[6]));
+        assert!(play(&mut d, &[Some(0x35); 4])[1..].iter().all(|&x| x == 0.0));
         // Its layers alone, grass or road, play nothing.
         let s = play(&mut d, &[0xb7, 0xa3, 0x40, 0x40, 0xb0, 0xa0, 0x35, 0x35].map(Some));
         assert!(s.iter().all(|&x| x == 0.0));
@@ -636,15 +674,32 @@ mod tests {
         let mut d = Driver::new(FfProtocol::Daytona);
         let s = play(&mut d, &[0x27, 0x24, 0x20, 0x38, 0x3c, 0x10, 0x32].map(Some));
         assert!(s.iter().all(|&x| x == 0.0));
+        const LONG: usize = (PULSE_FRAMES + TAIL_FRAMES) as usize;
         let mut hit = vec![Some(0x57), Some(0x38)];
-        hit.extend([None; 10]);
+        hit.extend([None; LONG]);
         let s = play(&mut d, &hit);
-        assert_eq!(s[..PULSE_FRAMES as usize], [1.0; PULSE_FRAMES as usize]);
-        assert_eq!(s[PULSE_FRAMES as usize], 0.0);
+        assert_eq!(s[..LONG], [1.0; LONG]);
+        assert_eq!(s[LONG..], [0.0; 2]);
         // A car: both of its commands.
         assert!(play(&mut d, &[Some(0x52), Some(0x42)]).iter().all(|&x| x > 0.0));
         // The ground command with level 0 is nothing.
         assert_eq!(play(&mut Driver::new(FfProtocol::Daytona), &[Some(0x60)]), [0.0]);
+    }
+
+    #[test]
+    fn a_light_hit_turns_the_motors_and_a_hard_one_fades() {
+        let level = |cmd: u8| {
+            let mut d = Driver::new(FfProtocol::Daytona);
+            let mut out = vec![d.frame(&[cmd], 0.0, 100).motors.strong as f32 / 65535.0];
+            out.extend((0..30).map(|_| d.frame(&[], 0.0, 100).motors.strong as f32 / 65535.0));
+            out.into_iter().take_while(|&m| m > 0.0).collect::<Vec<_>>()
+        };
+        let car = level(0x53);
+        assert_eq!(car.len(), PULSE_FRAMES as usize);
+        assert!(car.iter().all(|m| (m - 0.8).abs() < 0.01), "{car:?}");
+        let wall = level(0x57);
+        assert_eq!(wall.len(), (PULSE_FRAMES + TAIL_FRAMES) as usize);
+        assert!(wall[0] == 1.0 && wall[PULSE_FRAMES as usize] < 0.61 && *wall.last().unwrap() < 0.36, "{wall:?}");
     }
 
     #[test]
@@ -660,11 +715,10 @@ mod tests {
         for weak in [0x53, 0x42] {
             let mut d = Driver::new(FfProtocol::Daytona);
             let mut cmds = vec![Some(0x57), Some(weak)];
-            cmds.extend([None; 8]);
+            cmds.extend([None; PULSE_FRAMES as usize - 2]);
             let s = play(&mut d, &cmds);
-            assert_eq!(s[..PULSE_FRAMES as usize], [1.0; PULSE_FRAMES as usize], "{weak:#x}");
-            assert_eq!(s[PULSE_FRAMES as usize..], [0.0; 4]);
-            // Once it is over the weak one plays, and a stronger one takes over at once.
+            assert_eq!(s, [1.0; PULSE_FRAMES as usize], "{weak:#x}");
+            // In its tail the weak one plays, and a stronger one takes over at once.
             let s = play(&mut d, &[Some(weak), Some(0x57)]);
             assert!(s[0] > 0.0 && s[0] < 0.5 && s[1] == 1.0);
         }
@@ -705,7 +759,7 @@ mod tests {
             r.frame(None, None, &[0x57], 0.0);
         }
         assert!(r.watch(Instant::now()).is_some());
-        for _ in 0..PULSE_FRAMES {
+        for _ in 0..PULSE_FRAMES + TAIL_FRAMES {
             r.frame(None, None, &[], 0.0);
         }
         assert_eq!(r.watch(Instant::now()), None);
