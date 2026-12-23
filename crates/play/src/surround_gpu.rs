@@ -1136,7 +1136,7 @@ fn upload_sources(device: &wgpu::Device, queue: &wgpu::Queue, s: &crate::bezel_f
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod frame_tests;

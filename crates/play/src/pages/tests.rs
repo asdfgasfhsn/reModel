@@ -37,7 +37,9 @@ fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
-    let system = SystemView { rom: "roms".into(), games: 12, packs_default: "packs".into(), ..Default::default() };
+    let keepers = std::array::from_fn(|page| vec![format!("Keeper{page}")]);
+    let system =
+        SystemView { rom: "roms".into(), games: 12, packs_default: "packs".into(), keepers, ..Default::default() };
     let cheats = [CheatRow { label: "Infinite time".into(), on: true }];
     let inherit = Inherit {
         system: GameSettings::default(),
@@ -545,4 +547,107 @@ fn back_closes_the_factory_question_and_a_quiet_page_rests() {
     pages.kit.hold_slider("volume");
     pages.hide();
     assert!(!pages.dragging() && !pages.shows_picture());
+}
+
+/// Each section of the system's settings names the games that keep their own
+/// values for what is on it.
+#[test]
+fn a_sections_note_names_its_own_keepers() {
+    use crate::menu::page_keys;
+    assert!(page_keys(1).contains(&"wide") && !page_keys(0).contains(&"wide"));
+    let game = romset::games::playable("daytona").unwrap();
+    let scene =
+        Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    // (Game is no section of the system's settings.)
+    let sections = [(Section::Picture, 0), (Section::Screen, 1), (Section::Speed, 2), (Section::Sound, 3)];
+    for (section, page) in sections {
+        let mut pages = Pages { section, ..Pages::default() };
+        let (screen, _) = build(&mut pages, &scene, (section, None));
+        let said = format!("{screen:?}");
+        for other in 0..5 {
+            assert_eq!(said.contains(&format!("Keeper{other} keeps")), other == page, "{section:?} {other}");
+        }
+    }
+}
+
+/// With nothing pressed no section of the launcher's settings asks to be
+/// drawn again at once, so the launcher can rest under it. (Controls
+/// measures the devices.)
+#[test]
+fn a_quiet_section_asks_for_no_frames() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene =
+        Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    for section in [Section::Picture, Section::Screen, Section::Speed, Section::Sound, Section::Game, Section::System] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut pages = Pages { section, ..Pages::default() };
+        let mut delay = std::time::Duration::ZERO;
+        for i in 0..5 {
+            delay = one_frame(&ctx, &mut pages, &scene, 1.0 + f64::from(i), None).1;
+        }
+        assert!(delay > std::time::Duration::from_secs(1), "{section:?} {delay:?}");
+    }
+}
+
+/// A page that had the game's picture and is closed wants none.
+#[test]
+fn a_closed_page_wants_no_picture() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut pages = Pages { section: Section::Picture, ..Pages::default() };
+    pages.has_game = true;
+    pages.live = Some(Live {
+        texture: egui::TextureId::User(1),
+        uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        aspect: 4.0 / 3.0,
+    });
+    for i in 0..2 {
+        one_frame(&ctx, &mut pages, &scene, 1.0 + f64::from(i), None);
+    }
+    assert!(pages.wants_picture() && pages.shows_picture());
+    pages.hide();
+    assert!(!pages.wants_picture() && !pages.shows_picture() && pages.live.is_none());
+}
+
+/// A style's value is said to be the style's, not "not changed".
+#[test]
+fn a_styles_value_is_said_to_be_the_styles() {
+    let game = romset::games::playable("daytona").unwrap();
+    let preset = KEYS.iter().position(|k| *k == "preset").unwrap();
+    let mut inherit = Inherit {
+        system: GameSettings::default(),
+        own: [false; KEYS.len()],
+        origins: [crate::settings::Source::Default; KEYS.len()],
+    };
+    inherit.own[preset] = true;
+    for k in PRESET_KEYS {
+        if let Some(i) = KEYS.iter().position(|x| *x == k) {
+            inherit.origins[i] = crate::settings::Source::Game;
+        }
+    }
+    let s = GameSettings { preset: Preset::Crt, ..GameSettings::default() };
+    let scene = Scene { from: From::Game, game, s, own: inherit.own, inherit: Some(inherit) };
+    let (screen, _) = build(&mut Pages::default(), &scene, (Section::Picture, Some(0)));
+    assert!(format!("{screen:?}").contains("From the picture style."));
+}
+
+/// Taking the game's own style back leaves what was set by hand on Speed,
+/// though a style sets it too.
+#[test]
+fn removing_the_style_keeps_smooth_motion_set_by_hand() {
+    let mut s = Settings::for_test();
+    let mut v = s.system_for("daytona");
+    v.apply_preset(Preset::Crt, romset::games::find("daytona").ok());
+    s.edit("daytona", &v);
+    let mut v = s.resolve("daytona").0;
+    let hand = !v.smooth;
+    v.smooth = hand;
+    s.edit("daytona", &v);
+    assert!(s.removal_changes("daytona", "preset"));
+    s.reset_keys("daytona", picture::style_keys());
+    let after = s.resolve("daytona").0;
+    assert_eq!((after.preset, after.smooth), (Preset::Original, hand));
 }

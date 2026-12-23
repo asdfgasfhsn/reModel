@@ -293,7 +293,7 @@ pub struct GameJob {
     pub compare: Option<Compare>,
     /// A second copy of the picture, the window's size, for the settings
     /// screen's preview.
-    pub live: Option<(wgpu::TextureView, model2::video::View)>,
+    pub live: Option<wgpu::TextureView>,
     /// Link play: each machine's view and its top-left corner in the target,
     /// machine 0's first (drawn from `Core::frame`, the others from
     /// `Core::views`); `view` and `origin` of the job are not used.
@@ -414,12 +414,12 @@ fn draw_game_on(
         let before = r.wipe_source(c.size.0, c.size.1, format);
         r.with_quality(c.before, |r| r.present_board(f, None, None, view, &before, format, origin));
     }
-    if let Some((texture, small)) = &job.live {
-        // The settings screen covers the window: the game is drawn for its
-        // preview alone, at the preview's size.
+    if let Some(texture) = &job.live {
+        // The settings screen covers the window: the game is drawn once, as
+        // the window would show it, for its preview alone.
         r.clear(target);
         if !f.is_empty() {
-            r.present_board(f, None, None, small, texture, format, (0, 0));
+            r.present_board(f, None, None, view, texture, format, origin);
         }
     } else if f.is_empty() {
         // Nothing captured yet: the black frame present_board would draw
@@ -645,7 +645,10 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     if let Some(p) = &job.photo {
         crate::photo::draw(core, p, &target, &job.view, job.origin, job.config.format);
     }
-    let sj = job.surround.as_ref().filter(|_| job.photo.is_none());
+    // (With the picture drawn for the settings screen's preview alone, the
+    // surround has none to read: it keeps its last light for the way back.)
+    let preview = job.game.as_ref().is_some_and(|g| g.live.is_some());
+    let sj = job.surround.as_ref().filter(|_| job.photo.is_none() && !preview);
     match (&job.overlay, sj) {
         // The surround pass shares the overlay's command buffer.
         (Some(o), sj) => paint_overlay_after(core, o, &target, sj.map(|j| (j, &frame.texture))),

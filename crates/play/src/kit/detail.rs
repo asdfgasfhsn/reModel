@@ -148,7 +148,7 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         let mut pen = Pen::new(ui, s, cx.log);
         let pic = Rect::from_min_size(pos2(r.left(), y), vec2(w, w * 9.0 / 16.0));
         pen.p.rect_filled(pic, 0.0, Color32::BLACK);
-        cx.st.picture_box = Some(pic);
+        cx.st.picture_box = true;
         if let Some((t, uv, aspect)) = picture {
             let fitted = match aspect {
                 a if a > pic.width() / pic.height() => vec2(pic.width(), pic.width() / a),

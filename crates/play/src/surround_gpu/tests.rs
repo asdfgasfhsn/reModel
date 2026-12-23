@@ -7,7 +7,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// A device for a test, or None (said on stderr) where there is no GPU or
 /// `REMODEL_GPU_TESTS=0`.
-pub(super) fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
+pub(crate) fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
     if std::env::var("REMODEL_GPU_TESTS").is_ok_and(|v| v == "0") {
         eprintln!("GPU tests off (REMODEL_GPU_TESTS=0): skipped");
         return None;
