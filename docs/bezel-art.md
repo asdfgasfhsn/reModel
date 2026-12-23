@@ -263,7 +263,9 @@ span inside the window's columns:
 
 Give the top and the bottom each at least one span; a frame missing either stays as made. Use
 fold for plain metal, concrete, wood; tile for a pattern that repeats exactly (checker squares,
-a speaker and the beam to the next). Keep lamps and images wholly inside or outside a span,
+a speaker and the beam to the next). For a pattern that runs from post to post (a checker strip)
+give its rows a band of their own and two tile spans, one starting at the left post and one ending
+at the right, each whole periods: what does not make a whole period is then cut at the posts (a third span would be cut between them). Keep lamps and images wholly inside or outside a span,
 and on the same side of every span in the rows they cover. Leave a plain stretch of the top
 beam and of the deck either side of the centre feature, and draw floors without perspective
 lines, so the folds do not show. `extend_max = 21:9` caps the shape. `remodel bezel check FRAME
@@ -368,7 +370,7 @@ The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
 | `capped` | the picture was held short of the shape asked for (by more than two art pixels of the window's height): As made, no spans, or past the widening limit |
 | `extension` | only with `fit` `follow`: `art_px` (art pixels added to the window's width), `scale` (window pixels an art pixel), `window_shape` (the widened window, width over height) and `rows`, each `{y: [top, bottom], art_y: [top, bottom], edges: [[x, art x], ...]}`: the pieces a row of art is drawn in, left to right (art x running backwards is a folded span; two edges at one x are a jump) |
 | `wings` | the wings are drawn: the fill is Wings (Side fill, else the sidecar's `wide = wings`), a wing loaded and its shape accepted, and the picture capped or at least 5% of the width free each side |
-| `marquee` | the marquee is drawn (wings, and capped or 20% free each side) |
+| `marquee` | the marquee is drawn (wings, and capped or 20% free each side; where the picture is asked to fill the window, or the frame leaves under 5% each side, only if the frame leaves the height free) |
 | `top` | pixels reserved above the frame for the marquee (0 without one); `frame` and `picture` are laid out below it |
 | `frame`, `picture` | the frame's outer rectangle and the game picture |
 | `lamps`, `images` | name to rectangle; a lamp the picture overlaps is cut as the player cuts it, one wholly inside it is left out; none with `fit` `plain` |

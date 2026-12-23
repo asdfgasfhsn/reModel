@@ -170,21 +170,31 @@ fn zigzag(a: f32, b: f32, mut e: f32, out: &mut Vec<Piece>) {
     out.push(Piece { u: [q, b], len: b - q + (e - 2.0 * h) });
 }
 
-/// Each tile span's part of the part period `rem` (indexed like `spans`, 0 for folds): whole
-/// pixels by largest remainder, so they total `rem` exactly and none is wider than its tile.
-fn tile_parts(spans: &[Span], rem: f32) -> Vec<f32> {
-    let per: f32 = spans.iter().filter(|s| s.tile).map(|s| s.b - s.a).sum();
-    let ideal: Vec<f32> = spans.iter().map(|s| if s.tile { rem * (s.b - s.a) / per } else { 0.0 }).collect();
-    let mut parts: Vec<f32> = ideal.iter().map(|x| x.floor()).collect();
-    let mut left = rem - parts.iter().sum::<f32>();
-    let mut order: Vec<usize> = (0..spans.len()).filter(|&i| spans[i].tile).collect();
-    order.sort_by(|&i, &j| (ideal[j] - parts[j]).total_cmp(&(ideal[i] - parts[i])));
-    while left >= 1.0 {
-        let Some(&i) = order.iter().find(|&&i| parts[i] < spans[i].b - spans[i].a) else { break };
-        parts[i] += 1.0;
-        left -= 1.0;
-    }
-    parts
+/// The part of a tile each span of a band of tiles only draws beside its whole ones, left of
+/// them and right of them, when `rem` pixels (under a period) are left over. Each span takes a
+/// share by its width, as the running total rounded, so what stands between two spans moves
+/// at most a pixel for each pixel of widening. The first span is cut at its left and the last
+/// at its right: with two spans only whole tiles meet between them. Spans between those are
+/// cut at both ends, half each (whole tiles there would make the posts jump by a tile).
+fn tile_parts(spans: &[Span], rem: f32) -> Vec<(f32, f32)> {
+    let per: f32 = spans.iter().map(|s| s.b - s.a).sum();
+    let (mut width, mut given) = (0.0, 0.0);
+    let last = spans.len().saturating_sub(1);
+    spans
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            width += s.b - s.a;
+            let to = (rem * width / per).round();
+            let part = to - given;
+            given = to;
+            match (i == 0, i == last) {
+                (true, false) => (part, 0.0),
+                (false, true) => (0.0, part),
+                _ => ((part / 2.0).floor(), part - (part / 2.0).floor()),
+            }
+        })
+        .collect()
 }
 
 /// Each fold span's share of `rem` pixels, whole and never negative, totalling `rem`: in pairs
@@ -239,7 +249,8 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
         .find_map(|(n, rem)| Some((n, rem, fold_shares(spans, rem)?)))?;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut x = 0.0f32;
-    let parts = if fold > 0.0 || per <= 0.0 { vec![0.0; spans.len()] } else { tile_parts(spans, rem) };
+    // (With a fold span the folds take what whole tiles leave.)
+    let parts = if fold > 0.0 || per <= 0.0 { vec![(0.0, 0.0); spans.len()] } else { tile_parts(spans, rem) };
     let mut fi = 0;
     for (i, s) in spans.iter().enumerate() {
         let w = s.b - s.a;
@@ -247,11 +258,9 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
             pieces.push(Piece { u: [x, s.a], len: s.a - x });
         }
         if s.tile {
-            // A band with no fold span takes the part period at the ends of each run.
-            let part = parts[i];
-            let first = (part / 2.0).floor();
-            if first > 0.0 {
-                pieces.push(Piece { u: [s.b - first, s.b], len: first });
+            let (left, right) = parts[i];
+            if left > 0.0 {
+                pieces.push(Piece { u: [s.b - left, s.b], len: left });
             }
             for _ in 0..=n {
                 pieces.push(Piece { u: [s.a, s.b], len: w });
@@ -259,8 +268,8 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
                     return None;
                 }
             }
-            if part - first > 0.0 {
-                pieces.push(Piece { u: [s.a, s.a + part - first], len: part - first });
+            if right > 0.0 {
+                pieces.push(Piece { u: [s.a, s.a + right], len: right });
             }
         } else {
             zigzag(s.a, s.b, shares[fi], &mut pieces);
@@ -605,39 +614,37 @@ mod tests {
     const TS: &str =
         "extend = top 492-552, 1110-1158\nextend = top 556-680, 932-1056 tile\nextend = bottom 405-525, 1115-1225\n";
     /// The driving frame's: its own band for the checker strip.
-    const DR: &str = "extend = top 520-650, 1022-1152\nextend = top 753-920 tile\nextend = 725-772 725-876 tile\nextend = bottom 622-738, 934-974\n";
+    const DR: &str = "extend = top 520-650, 1022-1152\nextend = top 753-920 tile\nextend = 725-736 520-650, 1022-1152\nextend = 736-772 390-541, 1131-1282 tile\nextend = bottom 622-738, 934-974\n";
 
     fn total(p: &[Piece]) -> f32 {
         p.iter().map(|p| p.len).sum()
     }
 
-    /// Every built-in frame with `extend` spans reaches 16:9 and, at Fill on a 3440x1440
-    /// display, fills it (kind-driving's deck stops at about 2.03:1).
+    /// Every built-in frame has `extend` spans, reaches 16:9 and, at Fill on a 3440x1440
+    /// display, fills it (kind-driving's deck stops at about 2.03:1, kind-gun's at 16:9).
     #[test]
     fn every_built_in_frame_with_spans_reaches_the_common_shapes() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
-        let mut seen = 0;
         for name in ["kind-driving", "kind-gun", "rchase2", "topskatr", "vf2"] {
-            let (a, side, _) = crate::frame::load_art_notes(&dir.join(format!("{name}.webp"))).unwrap();
-            if a.extend.is_empty() {
-                continue;
-            }
-            seen += 1;
+            let (a, _, _) = crate::frame::load_art_notes(&dir.join(format!("{name}.webp"))).unwrap();
+            assert!(can_follow(&a), "{name} has spans for Follow picture");
             let (ww, wh) = (a.win.x1 - a.win.x0, a.win.y1 - a.win.y0);
             let slack = 2.0 / wh;
             for (size, solve) in [((1920, 1080), false), ((3440, 1440), false)] {
-                let (fit, aspect, _) = fit_follow(&a, side.stretch, Wide::Follow, 16.0 / 9.0, solve, size).unwrap();
+                let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 16.0 / 9.0, solve, size).unwrap();
                 assert!(fit == Fit::Follow && aspect >= 16.0 / 9.0 - slack, "{name} 16:9 at {size:?}: {aspect}");
             }
-            let (_, aspect, want) =
-                fit_follow(&a, side.stretch, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
-            let least = if name == "kind-driving" { want.min(2.02) } else { want };
+            let (_, aspect, want) = fit_follow(&a, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
+            let least = match name {
+                "kind-driving" => want.min(2.02),
+                "kind-gun" => want.min(16.0 / 9.0),
+                _ => want,
+            };
             assert!(aspect >= least - slack, "{name} Fill at 3440x1440: {aspect}, wanted {want}");
             // No run of unreachable widths longer than the tolerance, up to the widest.
             let gaps = reach_gaps(&a, (32.0 / 9.0 * wh - ww).floor());
             assert!(gaps.is_empty(), "{name}: {gaps:?}");
         }
-        assert!(seen >= 4, "{seen}");
     }
 
     /// A tile period that is odd must not stop a band from taking an even-only width: the
@@ -698,6 +705,72 @@ mod tests {
         assert!((total(&p) - 650.0).abs() < 1e-3);
     }
 
+    fn tiles(spans: &[[f32; 2]]) -> Vec<Span> {
+        spans.iter().map(|s| Span { a: s[0], b: s[1], tile: true }).collect()
+    }
+
+    /// A checker strip between two posts (two tile spans): at every width a cut tile is only at
+    /// the band's two ends, and every join between them goes from a tile's end to its start.
+    #[test]
+    fn a_band_of_two_tile_spans_is_cut_only_at_its_ends() {
+        for spans in [[[390.0, 541.0], [1131.0, 1282.0]], [[400.0, 440.0], [1000.0, 1130.0]]] {
+            let sp = tiles(&spans);
+            for e in 0..700 {
+                let p = band_pieces(&sp, 1672.0, e as f32, true).unwrap();
+                let joins: Vec<[f32; 2]> =
+                    p.windows(2).map(|w| [w[0].u[1], w[1].u[0]]).filter(|j| (j[0] - j[1]).abs() > 1e-3).collect();
+                for (i, j) in joins.iter().enumerate() {
+                    let whole = sp.iter().any(|s| *j == [s.b, s.a]);
+                    let left_end = i == 0 && j[0] == sp[0].a;
+                    let right_end = i + 1 == joins.len() && j[1] == sp[1].b;
+                    assert!(whole || left_end || right_end, "{e}: a cut tile inside the band at {j:?}: {joins:?}");
+                }
+            }
+        }
+    }
+
+    /// What stands between tile spans moves with the window: at most a pixel for each pixel of
+    /// widening, never back, and an evenly spaced band stays centred.
+    #[test]
+    fn the_posts_between_tile_spans_never_jump() {
+        let bands: [(&[[f32; 2]], bool); 8] = [
+            (&[[400.0, 500.0], [1000.0, 1100.0]], true),
+            (&[[390.0, 541.0], [1131.0, 1282.0]], true),
+            (&[[400.0, 500.0], [700.0, 800.0], [1000.0, 1100.0]], true),
+            (&[[400.0, 440.0], [600.0, 900.0], [1060.0, 1100.0]], true),
+            (&[[400.0, 405.0], [600.0, 900.0], [1095.0, 1100.0]], true),
+            (&[[300.0, 400.0], [500.0, 600.0], [900.0, 1000.0], [1100.0, 1200.0]], true),
+            (&[[400.0, 440.0], [700.0, 830.0], [1000.0, 1055.0]], false),
+            (&[[300.0, 390.0], [500.0, 570.0], [700.0, 800.0], [1000.0, 1110.0]], false),
+        ];
+        for (spans, even) in bands {
+            let sp = tiles(spans);
+            let mut before = vec![0.0f32; sp.len() - 1];
+            for e in 0..700 {
+                let p = band_pieces(&sp, 1672.0, e as f32, true).unwrap();
+                assert_eq!(total(&p), 1672.0 + e as f32);
+                assert!(p.iter().all(|p| p.len == p.u[1] - p.u[0]), "{spans:?} {e}: nothing is scaled: {p:?}");
+                // How far each post (the art between two spans) is from where the art has it.
+                let moved: Vec<f32> = sp
+                    .windows(2)
+                    .map(|w| {
+                        let at = p.iter().position(|p| p.u == [w[0].b, w[1].a]).expect("the post is drawn whole");
+                        p[..at].iter().map(|p| p.len).sum::<f32>() - w[0].b
+                    })
+                    .collect();
+                for (m, b) in moved.iter().zip(&before) {
+                    assert!((0.0..=1.0).contains(&(m - b)), "{spans:?} {e}: a post jumps from {b} to {m}");
+                }
+                if even {
+                    for (l, r) in moved.iter().zip(moved.iter().rev()) {
+                        assert!((l + r - e as f32).abs() <= 1.0, "{spans:?} {e}: off centre: {moved:?}");
+                    }
+                }
+                before = moved;
+            }
+        }
+    }
+
     #[test]
     fn tiles_repeat_whole_periods_and_the_rest_goes_to_the_folds() {
         let sp = [
@@ -742,12 +815,12 @@ mod tests {
     fn a_frame_with_no_spans_or_a_band_missing_is_as_made() {
         let a = art("");
         assert!(!can_follow(&a));
-        assert_eq!(fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).map(|f| f.0), Some(Fit::Made));
+        assert_eq!(fit_follow(&a, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).map(|f| f.0), Some(Fit::Made));
         let top_only = art("extend = top 492-552\n");
         assert!(!can_follow(&top_only), "the rows below the window would stretch");
         // Made is the same as the layout of the art as authored.
         let l = layout(&a, Fit::Made, 3440.0, 1440.0, 4.0 / 3.0);
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 4.0 / 3.0, true, (3440, 1440)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 4.0 / 3.0, true, (3440, 1440)).unwrap();
         assert_eq!(layout(&a, fit, 3440.0, 1440.0, aspect), l);
         assert!(l.follow.is_empty());
     }
@@ -755,7 +828,7 @@ mod tests {
     #[test]
     fn fit_solves_the_shape_that_fills_the_display() {
         let a = art(TS);
-        let (fit, aspect, want) = fit_follow(&a, true, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
+        let (fit, aspect, want) = fit_follow(&a, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
         assert_eq!(fit, Fit::Follow);
         assert!((aspect - 2.18).abs() < 0.01, "{aspect}");
         assert!((want - aspect).abs() < 0.01, "not capped: {want} {aspect}");
@@ -763,15 +836,15 @@ mod tests {
         assert!((l.fr[2] - 3440.0).abs() < 2.0 && (l.fr[3] - 1440.0).abs() < 1.0, "no bars, no side fill: {:?}", l.fr);
         assert!((l.pic[2] - 2266.0).abs() < 6.0 && (l.pic[3] - 1039.0).abs() < 2.0, "{:?}", l.pic);
         // A 16:9 display is the art's own shape: nothing to add.
-        assert_eq!(fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, true, (1920, 1080)).map(|f| f.0), Some(Fit::Made));
+        assert_eq!(fit_follow(&a, Wide::Follow, 16.0 / 9.0, true, (1920, 1080)).map(|f| f.0), Some(Fit::Made));
         // Aspect 16:9 on 3440x1440: 3021 wide, about 209 px a side.
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
         assert_eq!(fit, Fit::Follow);
         let l = layout(&a, fit, 3440.0, 1440.0, aspect);
         assert!((l.fr[2] - 3021.0).abs() < 5.0 && (l.fr[0] - 209.0).abs() < 4.0, "{:?}", l.fr);
         assert!((l.pic[2] / l.pic[3] - 16.0 / 9.0).abs() < 0.01);
         // Aspect 16:9 on a 16:9 display draws the widened frame smaller, with bars above and below.
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (1920, 1080)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 16.0 / 9.0, false, (1920, 1080)).unwrap();
         let l = layout(&a, fit, 1920.0, 1080.0, aspect);
         assert!((l.pic[2] - 1174.0).abs() < 4.0 && (l.pic[3] - 660.0).abs() < 3.0, "{:?}", l.pic);
         assert!(l.fr[1] > 20.0, "bars above and below");
@@ -781,7 +854,7 @@ mod tests {
     fn past_the_limit_the_picture_is_held_and_the_rest_is_side_fill() {
         let a = art(TS);
         // 32:9 wants more than the deck's 690: held to 2.35, capped.
-        let (fit, aspect, want) = fit_follow(&a, true, Wide::Follow, 32.0 / 9.0, false, (5120, 1440)).unwrap();
+        let (fit, aspect, want) = fit_follow(&a, Wide::Follow, 32.0 / 9.0, false, (5120, 1440)).unwrap();
         assert_eq!(fit, Fit::Follow);
         assert!((aspect - 2.35).abs() < 0.01 && want > 3.5, "{aspect} {want}");
         let l = layout(&a, fit, 5120.0, 1440.0, aspect);
@@ -792,7 +865,7 @@ mod tests {
     #[test]
     fn rigid_pieces_move_apart_and_boxes_follow_them() {
         let a = art(TS);
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
         let l = layout(&a, fit, 3440.0, 1440.0, aspect);
         let e = (aspect * 679.0 - 905.0).round();
         let s = l.fr[3] / 941.0;
@@ -826,7 +899,7 @@ mod tests {
     #[test]
     fn an_image_over_a_span_keeps_its_shape_where_a_lamp_grows() {
         let a = art(TS);
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
         let l = layout(&a, fit, 3440.0, 1440.0, aspect);
         let s = l.fr[3] / 941.0;
         // Over the 556-680 tile in the top band, and in the window's columns in a window row.
@@ -848,7 +921,7 @@ mod tests {
     fn every_row_covers_the_frame_and_reaches_its_ends() {
         for (side, wh) in [(TS, 679.0), (DR, 678.0)] {
             let a = art_h(side, wh);
-            let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 2.0, false, (3440, 1440)).unwrap();
+            let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 2.0, false, (3440, 1440)).unwrap();
             let l = layout(&a, fit, 3440.0, 1440.0, aspect);
             let rows = l.rows();
             assert!(rows.len() >= 3);
@@ -869,7 +942,7 @@ mod tests {
         // The driving frame's own band: the checker strip repeats whole periods.
         let a = art_h(DR, 678.0);
         let segs = segments(&a).unwrap();
-        assert!(segs.iter().any(|s| s.y == [725.0, 772.0]), "{segs:?}");
+        assert!(segs.iter().any(|s| s.y == [736.0, 772.0]), "{segs:?}");
     }
 
     /// The source column each window pixel of a row is drawn from, as the shader's piecewise map
@@ -877,7 +950,7 @@ mod tests {
     #[test]
     fn a_folded_row_reads_every_source_column_in_steps_of_one() {
         let a = art(TS);
-        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 2.3, false, (1672 * 2, 941 * 2)).unwrap();
+        let (fit, aspect, _) = fit_follow(&a, Wide::Follow, 2.3, false, (1672 * 2, 941 * 2)).unwrap();
         let l = layout(&a, fit, 3344.0, 1882.0, aspect);
         let top = &l.rows()[0];
         let aw = 1672.0;
@@ -988,8 +1061,8 @@ mod tests {
         let sp = [Span { a: 10.0, b: 11.0, tile: true }, Span { a: 100.0, b: 400.0, tile: true }];
         for rem in 0..300 {
             let t = tile_parts(&sp, rem as f32);
-            assert_eq!(t.iter().sum::<f32>(), rem as f32);
-            assert!(t[0] <= 1.0 && t[1] <= 300.0, "{rem}: {t:?}");
+            assert_eq!(t.iter().map(|p| p.0 + p.1).sum::<f32>(), rem as f32);
+            assert!(t[0].0 <= 1.0 && t[1].1 <= 300.0, "{rem}: {t:?}");
         }
     }
 

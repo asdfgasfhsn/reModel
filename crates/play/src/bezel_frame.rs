@@ -21,8 +21,6 @@ pub use bezel::frame::{files, load_art, resample, Art};
 #[cfg(test)]
 pub use bezel::frame::{find_window, from_pixels, stems};
 pub use bezel::frame::{MARQUEE_SHAPE, MIN_SIDE, WING_SHAPE};
-#[cfg(test)]
-pub use bezel::layout::STRETCH_LIMIT;
 pub use bezel::layout::{keep_shape, layout_top, outside, picture_top, Fit, Layout, Wide, PARKED};
 #[cfg(test)]
 pub use bezel::sidecar::MAX_KEEP;
@@ -251,8 +249,10 @@ pub struct Plan {
     pub fill: Fill,
     /// What does when `fill` is wings but the frame is below its limit.
     pub base: Fill,
-    /// The picture was held to the stretch limit (the display is wider).
+    /// The picture was held short of the shape asked for (the display is wider).
     pub capped: bool,
+    /// The picture is asked to fill the window: a marquee takes nothing from it.
+    pub fills: bool,
 }
 
 #[cfg(test)]
@@ -620,10 +620,8 @@ pub fn listed(dir: &Path, game: &romset::scopes::GameKey) -> Vec<String> {
 
 impl Frame {
     /// How the frame is drawn for a picture of aspect `pa`: as authored
-    /// where the picture has the window's shape, else by `wide` (and the
-    /// frame's own `stretch = no`). A stretched picture is at most
-    /// `STRETCH_LIMIT` times wider than the art's window; the space beyond
-    /// is the fill's. None: no frame (Hide).
+    /// where the picture has the window's shape, else by `wide`; the space
+    /// beyond is the fill's. None: no frame (Hide).
     #[cfg(test)]
     pub fn plan(&self, wide: Wide, pa: f32, surround: crate::surround::Mode) -> Option<Plan> {
         self.plan_fill(wide, pa, surround, None)
@@ -655,7 +653,7 @@ impl Frame {
         surround: crate::surround::Mode,
         choice: Option<Fill>,
     ) -> Option<Plan> {
-        let (fit, aspect, asked) = bezel::layout::fit_follow(&self.art, self.sidecar.stretch, wide, pa, solve, size)?;
+        let (fit, aspect, asked) = bezel::layout::fit_follow(&self.art, wide, pa, solve, size)?;
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
         Some(Plan {
             fit,
@@ -663,6 +661,7 @@ impl Frame {
             fill: self.fill_for(surround, choice),
             base,
             capped: bezel::layout::held_short(&self.art, aspect, asked),
+            fills: bezel::layout::asks_to_fill(pa, solve, size),
         })
     }
 
@@ -688,7 +687,7 @@ impl Frame {
     /// The fill in effect in a `w` x `h` window: wings whenever the frame
     /// leaves room on its sides (at least `WING_ROOM` of the width each; a
     /// side narrower than the wing shows the wing's inner part) or the
-    /// picture has been held to the stretch cap; else the plan's base fill. The room is judged from the window alone, so the
+    /// picture has been held short of the shape asked for; else the plan's base fill. The room is judged from the window alone, so the
     /// same size always gives the same answer and a resize cannot flicker
     /// between two.
     fn fill_in(&self, plan: Plan, w: u32, h: u32) -> Fill {
@@ -702,7 +701,18 @@ impl Frame {
     /// Pixels reserved above the frame for the marquee (`bezel::layout::marquee_top`).
     fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
         let m = self.sources.marquee.as_ref().map(|m| [m.size[0] as usize, m.size[1] as usize]);
-        bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fill == Fill::Wings, m)
+        let wings = plan.fill == Fill::Wings;
+        bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fills, wings, m)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn art_for_test(&self) -> &Art {
+        &self.art
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sidecar_for_test(&self) -> &Sidecar {
+        &self.sidecar
     }
 
     #[cfg(test)]
@@ -732,15 +742,27 @@ impl Frame {
         if w < MIN_SIDE || h < MIN_SIDE {
             return None;
         }
+        let top = self.top(plan, w, h);
+        let l = layout_top(&self.art, plan.fit, w as f32, h as f32, plan.aspect, top);
+        let pic = picture_top(&self.art, plan.fit, w, h, plan.aspect, top);
+        self.draw_laid(plan, w, h, backdrop_too, (l, pic, top))
+    }
+
+    /// `draw` with the layout, the picture and the marquee's height given (the shader's
+    /// reference pictures have a layout of their own).
+    pub(crate) fn draw_laid(
+        &self,
+        plan: Plan,
+        w: u32,
+        h: u32,
+        backdrop_too: bool,
+        (l, pic, top): (Layout, [u32; 4], f32),
+    ) -> Option<Draw> {
         let (wf, hf) = (w as f32, h as f32);
         let fill = self.fill_in(plan, w, h);
-        let top = self.top(plan, w, h);
-        let l = layout_top(&self.art, plan.fit, wf, hf, plan.aspect, top);
-        let pic = picture_top(&self.art, plan.fit, w, h, plan.aspect, top).map(|v| v as f32);
-        let bands = l.bands.iter().flatten().flatten();
+        let pic = pic.map(|v| v as f32);
         let follow = l.follow.iter().flat_map(|r| r.y.iter().chain(&r.v).chain(&r.x).chain(&r.u));
-        let all =
-            [&l.pic, &l.fr, &l.x, &l.y, &l.u, &l.v].into_iter().flatten().chain(bands).chain(follow).chain([&l.rad]);
+        let all = [&l.pic, &l.fr, &l.x, &l.y, &l.u, &l.v].into_iter().flatten().chain(follow).chain([&l.rad]);
         if !all.clone().all(|v| v.is_finite() && v.abs() < 1.0e7) {
             return None;
         }
@@ -1014,7 +1036,7 @@ impl Frame {
     }
 
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
-    /// same slices as the art (`keep` spans, stretch).
+    /// same slices as the art.
     fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]], images: bool) -> Vec<[f32; 4]> {
         let l = self.layout(plan, w, h);
         if images {
@@ -1108,8 +1130,6 @@ pub(crate) mod testkit {
         let (sidecar, bad) = Sidecar::parse(sidecar);
         assert!(bad.is_empty(), "{bad:?}");
         let mut art = art(size[0], size[1]);
-        let k = art.size[0] as f32 / size[0] as f32;
-        art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
         art.extend = sidecar.extend.clone();
         art.extend_max = sidecar.extend_max;
         let extras = Extras {
@@ -1148,15 +1168,7 @@ mod tests {
     fn art(w: usize, h: usize, win: (usize, usize, usize, usize)) -> Art {
         let px = frame(w, h, win);
         let win = find_window(w, h, &px).unwrap();
-        Art {
-            size: [w, h],
-            rgba: px,
-            win,
-            avg: [50.0; 3],
-            keep: Default::default(),
-            extend: Vec::new(),
-            extend_max: None,
-        }
+        Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
     }
 
     #[test]
@@ -1219,17 +1231,9 @@ mod tests {
         }
         let win = find_window(w, h, &px).unwrap();
         assert!(win.r <= (win.y1 - win.y0) / 2.0, "{win:?}");
-        let a = Art {
-            size: [w, h],
-            rgba: px,
-            win,
-            avg: [50.0; 3],
-            keep: Default::default(),
-            extend: Vec::new(),
-            extend_max: None,
-        };
+        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None };
         for (ww, hh, pa) in [(1920.0, 1080.0, 2.0), (1920.0, 1080.0, 21.0 / 9.0)] {
-            let l = layout(&a, Fit::Stretch, ww, hh, pa);
+            let l = layout(&a, Fit::Made, ww, hh, pa);
             assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
         }
         // A radius larger than the window is held to half of it.
@@ -1259,24 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn kept_spans_hold_their_size() {
-        let mut a = art(1600, 900, (200, 100, 1400, 800));
-        a.keep[1] = vec![[600.0, 1000.0]];
-        let s = (1920.0f32 / 1600.0).min(1080.0 / 900.0);
-        for (w, h, pa) in [(1920.0, 1080.0, 16.0 / 9.0), (2560.0, 1080.0, 21.0 / 9.0)] {
-            let l = layout(&a, Fit::Stretch, w, h, pa);
-            let (x, u) = l.columns(2);
-            assert_eq!((x.len(), u.len()), (6, 6));
-            assert!(x.windows(2).all(|p| p[1] >= p[0]), "{x:?}");
-            // The kept span: its art width at the borders' scale, never more than the fit's.
-            let kept = x[3] - x[2];
-            let border = (l.pic[1] - l.fr[1]) / 100.0;
-            assert!((kept - 400.0 * border).abs() < 0.5 && border <= s + 1e-3, "{kept} {border}");
-            assert_eq!((u[2], u[3]), (600.0 / 1600.0, 1000.0 / 1600.0));
-            // The top band still stretches evenly.
-            assert_eq!(l.columns(0).0.len(), 4);
-            assert_eq!(*x.last().unwrap(), l.fr[0] + l.fr[2]);
-        }
+    fn keep_spans_still_read() {
         let (sc, bad) =
             Sidecar::parse("keep = bottom 470-1100, 1150-1230\nkeep = top 5-9\nkeep = middle 1-2\nkeep = bottom 9-3\n");
         assert_eq!(sc.keep, [vec![[5.0, 9.0]], vec![[470.0, 1100.0], [1150.0, 1230.0]]]);
@@ -1284,25 +1271,8 @@ mod tests {
     }
 
     #[test]
-    fn nine_slices_fit_every_shape() {
+    fn the_made_fit_contains_the_picture() {
         let a = art(1600, 900, (200, 100, 1400, 800));
-        let s = (1920.0f32 / 1600.0).min(1080.0 / 900.0);
-        for (w, h, pa) in [(1920.0, 1080.0, 4.0 / 3.0), (1920.0, 1080.0, 16.0 / 9.0), (2560.0, 1080.0, 21.0 / 9.0)] {
-            let l = layout(&a, Fit::Stretch, w, h, pa);
-            assert!((l.pic[2] / l.pic[3] - pa).abs() < 0.01, "shape {pa}");
-            assert!(l.fr[0] >= -0.5 && l.fr[0] + l.fr[2] <= w + 0.5 && l.fr[1] + l.fr[3] <= h + 0.5, "inside {pa}");
-            // The slice edges run left to right, top to bottom, and tile the frame.
-            assert!(l.x.windows(2).all(|p| p[1] >= p[0]) && l.y.windows(2).all(|p| p[1] >= p[0]), "{pa}");
-            assert_eq!((l.x[0], l.x[3]), (l.fr[0], l.fr[0] + l.fr[2]));
-            // The border widths are the art's, scaled by at most the fit's own scale and at least half.
-            let left = l.pic[0] - l.fr[0];
-            assert!(left <= 200.0 * s + 0.5 && left >= 100.0 * s - 0.5, "{pa}: left border {left}");
-            // The source slices are the art's own, whatever the shape.
-            assert_eq!((l.u[0], l.u[3]), (0.0, 1.0));
-        }
-        // 4:3 in a 16:9 window: the middle column is narrower than the art's.
-        let l = layout(&a, Fit::Stretch, 1920.0, 1080.0, 4.0 / 3.0);
-        assert!(l.x[2] - l.x[1] < (l.u[2] - l.u[1]) * 1600.0 * s);
         // The made fit keeps the art's shape and contains the picture in its window.
         let m = layout(&a, Fit::Made, 1920.0, 1080.0, 4.0 / 3.0);
         assert!((m.fr[2] / m.fr[3] - 1600.0 / 900.0).abs() < 0.01);
@@ -1311,22 +1281,14 @@ mod tests {
 
     #[test]
     fn plan_follows_the_picture_shape_the_setting_and_the_sidecar() {
-        let mk = |stretch| {
-            let sidecar = Sidecar { stretch, ..Default::default() };
-            Frame::new("f.png".into(), art(1600, 900, (200, 100, 1400, 800)), sidecar, Extras::default(), None)
-        };
         let win = 1200.0 / 700.0;
-        let f = mk(true);
-        assert_eq!(f.plan(Wide::Stretch, win, Mode::Art).unwrap().fit, Fit::Made);
-        assert_eq!(
-            f.plan(Wide::Hide, win, Mode::Art).unwrap().fit,
-            Fit::Made,
-            "a picture of its shape needs no stretch"
-        );
-        assert_eq!(f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Stretch);
+        let a = art(1600, 900, (200, 100, 1400, 800));
+        let f = Frame::new("f.png".into(), a, Sidecar::default(), Extras::default(), None);
+        assert_eq!(f.plan(Wide::AsMade, win, Mode::Art).unwrap().fit, Fit::Made);
+        assert_eq!(f.plan(Wide::Hide, win, Mode::Art).unwrap().fit, Fit::Made, "a picture of its shape is as made");
+        assert_eq!(f.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Made);
         assert_eq!(f.plan(Wide::Frame, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Procedural);
         assert_eq!(f.plan(Wide::Hide, 21.0 / 9.0, Mode::Art), None);
-        assert_eq!(mk(false).plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Procedural);
     }
 
     fn wide_frame(sidecar: &str) -> Frame {
@@ -1339,7 +1301,9 @@ mod tests {
             images: None,
         };
         // A frame with a 4:3 window (1200 x 900 inside 1600 x 1100).
-        Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), sidecar, extras, None)
+        let mut a = art(1600, 1100, (200, 100, 1400, 1000));
+        a.extend = sidecar.extend.clone();
+        Frame::new("f.png".into(), a, sidecar, extras, None)
     }
 
     /// The player's Side fill beats the sidecar's `wide`; Auto (None) leaves
@@ -1349,7 +1313,7 @@ mod tests {
     fn the_players_wide_fill_beats_the_sidecar_and_wings_need_a_wing() {
         let f = wide_frame("wide = spill\n");
         let win = 32.0 / 9.0;
-        let plan = |f: &Frame, c| f.plan_fill(Wide::Stretch, win, Mode::Art, c).unwrap();
+        let plan = |f: &Frame, c| f.plan_fill(Wide::AsMade, win, Mode::Art, c).unwrap();
         assert_eq!(plan(&f, None).fill, Fill::Spill, "Auto: the frame's own");
         assert_eq!(plan(&f, Some(Fill::Dark)).fill, Fill::Dark);
         // Wings with none loaded: as Auto, here the sidecar's spill.
@@ -1363,7 +1327,7 @@ mod tests {
         assert_eq!(plan(&w, None).fill, Fill::Dark);
         assert_eq!(plan(&w, Some(Fill::Wings)).fill, Fill::Wings);
         // `plan` is Auto.
-        assert_eq!(f.plan(Wide::Stretch, win, Mode::Art), Some(plan(&f, None)));
+        assert_eq!(f.plan(Wide::AsMade, win, Mode::Art), Some(plan(&f, None)));
         // The layout changes with the choice.
         let (pw, ph) = (3840, 1080);
         let key = |c| f.draw(plan(&f, c), pw, ph, true).unwrap().params.to_vec();
@@ -1374,42 +1338,18 @@ mod tests {
     }
 
     #[test]
-    fn the_stretch_limit_holds_and_the_sides_are_clear_on_every_display() {
-        let f = wide_frame("");
-        for (w, h) in [(1440u32, 1080u32), (1920, 1080), (2560, 1080), (3440, 1440), (3840, 1080)] {
-            let pa = (w as f32 / h as f32).clamp(4.0 / 3.0, 32.0 / 9.0);
-            let plan = f.plan(Wide::Stretch, pa, Mode::Art).unwrap();
-            // The picture is never wider than the limit lets the window stretch.
-            assert!(plan.aspect <= 4.0 / 3.0 * STRETCH_LIMIT + 1e-3 || plan.fit == Fit::Made, "{w}x{h}");
-            if pa <= 16.0 / 9.0 + 1e-3 {
-                assert!((plan.aspect - pa).abs() < 1e-4 || plan.fit == Fit::Made, "{w}x{h} unchanged to 16:9");
-            } else {
-                assert!(plan.aspect < pa, "{w}x{h} capped");
-            }
-            let l = f.layout(plan, w, h);
-            let pic = f.picture(plan, w, h).map(|v| v as f32);
-            // Inside the window, the picture inside its frame, the frame centred.
-            assert!(l.fr[0] >= -0.5 && l.fr[0] + l.fr[2] <= w as f32 + 0.5, "{w}x{h}");
-            assert!(pic[0] >= l.fr[0] && pic[0] + pic[2] <= l.fr[0] + l.fr[2] + 1.0, "{w}x{h}");
-            assert!((l.fr[0] - (w as f32 - l.fr[0] - l.fr[2])).abs() < 1.5, "{w}x{h} centred");
-            // The view the game draws has the capped shape.
-            assert!((pic[2] / pic[3] - plan.aspect).abs() < 0.01, "{w}x{h}");
-            assert!((f.side_space(plan, w, h) - l.fr[0]).abs() < 1e-3);
-        }
-        let narrow = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
-        assert!(f.side_space(narrow, 3840, 1080) > 1500.0 * 0.5, "32:9 leaves wide sides");
-    }
-
-    #[test]
     fn wings_and_the_marquee_come_with_side_room() {
         let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
-        // 16:9 on a 4:3-window frame is below the limit and fills its window:
+        // A frame that follows the picture to 16:9 and is as wide as the window:
         // no room at the sides, no wings, no marquee.
-        let plan = f.plan(Wide::Stretch, 16.0 / 9.0, Mode::Art).unwrap();
+        let text = "wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n";
+        let spans = wide_frame(&format!("{text}extend = top 500-1100\nextend = bottom 500-1100\n"));
+        let plan = spans.plan_sized(Wide::Follow, 16.0 / 9.0, true, (1920, 1080), Mode::Art, None).unwrap();
+        assert_eq!(plan.fit, Fit::Follow);
         assert!(!plan.capped);
-        assert_eq!(f.fill_in(plan, 1920, 1080), Fill::Dark);
-        assert_eq!(f.top(plan, 1920, 1080), 0.0);
-        // A plain (unstretched) 16:9 frame on a 2:1 display is below the
+        assert_eq!(spans.fill_in(plan, 1920, 1080), Fill::Dark);
+        assert_eq!(spans.top(plan, 1920, 1080), 0.0);
+        // A plain 16:9 frame on a 2:1 display is below the
         // cap, but leaves 5.5% each side: the wings are drawn there, the
         // marquee (which would shrink the picture) is not.
         let (sc, _) = Sidecar::parse("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
@@ -1421,7 +1361,14 @@ mod tests {
         };
         let g = Frame::new("g.png".into(), art(1600, 900, (0, 0, 1600, 900)), sc, extras, None);
         // The art as authored (Made), centred, leaves the rest of a wider window.
-        let made = Plan { fit: Fit::Made, aspect: 16.0 / 9.0, fill: Fill::Wings, base: Fill::Dark, capped: false };
+        let made = Plan {
+            fit: Fit::Made,
+            aspect: 16.0 / 9.0,
+            fill: Fill::Wings,
+            base: Fill::Dark,
+            capped: false,
+            fills: false,
+        };
         let room = g.side_space(made, 3680, 1600);
         assert!(room > 3680.0 * WING_ROOM && room < 3680.0 * MARQUEE_ROOM, "{room}");
         assert_eq!(g.fill_in(made, 3680, 1600), Fill::Wings);
@@ -1433,18 +1380,37 @@ mod tests {
         assert!(room > 0.0 && room < 3000.0 * WING_ROOM, "{room}");
         assert_eq!(g.fill_in(made, 3000, 1600), Fill::Dark);
         // Past it they are in effect, and with the spill the base is spill.
-        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Both).unwrap();
+        let plan = f.plan(Wide::AsMade, 32.0 / 9.0, Mode::Both).unwrap();
         assert!(plan.capped);
         assert_eq!(f.fill_in(plan, 3840, 1080), Fill::Wings);
-        let low = f.plan(Wide::Stretch, 16.0 / 9.0, Mode::Both).unwrap();
-        assert_eq!(f.fill_in(low, 1920, 1080), Fill::Spill);
+        let low = spans.plan_sized(Wide::Follow, 16.0 / 9.0, true, (1920, 1080), Mode::Both, None).unwrap();
+        assert_eq!(spans.fill_in(low, 1920, 1080), Fill::Spill);
+    }
+
+    /// Fill the screen (`solve`): a marquee takes nothing from the picture, as the player draws it.
+    #[test]
+    fn a_marquee_does_not_shrink_a_picture_that_fills_the_screen() {
+        let text = "wide = wings\nwing = both Wing.png\n";
+        let (plain, sign) = (wide_frame(text), wide_frame(&format!("{text}marquee = Sign.png\n")));
+        for (w, h) in [(1920u32, 1080u32), (2560, 1080), (3840, 1080)] {
+            let pa = w as f32 / h as f32;
+            let plan = |f: &Frame, pa, solve| f.plan_sized(Wide::Follow, pa, solve, (w, h), Mode::Art, None).unwrap();
+            let p = plan(&sign, pa, true);
+            assert!(p.capped && p.fill == Fill::Wings, "{w}x{h}: held short, with wings");
+            assert_eq!(sign.top(p, w, h), 0.0, "{w}x{h}");
+            assert_eq!(sign.picture(p, w, h), plain.picture(plan(&plain, pa, true), w, h), "{w}x{h}");
+            assert_eq!(sign.draw(p, w, h, true).unwrap().params[3] as u32 & 2, 0, "{w}x{h}: no sign");
+        }
+        // 16:9 on a 32:9 display is not asked to fill it: the sign is drawn.
+        let p = sign.plan_sized(Wide::Follow, 16.0 / 9.0, false, (3840, 1080), Mode::Art, None).unwrap();
+        assert!(sign.top(p, 3840, 1080) > 0.0);
     }
 
     /// `wide = mirror` (removed) is said, and leaves the default fill.
     #[test]
     fn a_sidecar_wide_mirror_is_said_and_falls_back() {
         let (s, bad) = Sidecar::parse("wide = mirror\nstretch = no\n");
-        assert_eq!((s.wide, s.stretch), (None, false), "the rest of the file still reads");
+        assert_eq!(s.wide, None);
         assert_eq!(bad.len(), 1, "{bad:?}");
         assert!(bad[0].contains("mirror") && bad[0].contains("removed"), "{bad:?}");
     }
@@ -1495,16 +1461,13 @@ mod tests {
     fn sidecar_reads_its_keys() {
         let (s, bad) = Sidecar::parse("# a frame\nstretch = no\nwindow = 10, 20, 300,200\nLighting = Cabinet\n");
         assert!(bad.is_empty(), "{bad:?}");
-        assert_eq!(
-            (s.stretch, s.window, s.lighting),
-            (false, Some([10.0, 20.0, 300.0, 200.0]), Some(Lighting::Cabinet))
-        );
+        assert_eq!((s.window, s.lighting), (Some([10.0, 20.0, 300.0, 200.0]), Some(Lighting::Cabinet)));
         let (d, _) = Sidecar::parse("");
         assert_eq!(d, Sidecar::default());
-        assert!(d.stretch && d.window.is_none() && d.lighting.is_none());
+        assert!(d.window.is_none() && d.lighting.is_none());
         let (s, bad) = Sidecar::parse("stretch = maybe\nwindow = 1,2,3\nlighting = off\nsurprise = 1\njunk\n");
         assert_eq!(bad.len(), 4, "{bad:?}");
-        assert_eq!((s.stretch, s.window, s.lighting), (true, None, Some(Lighting::Off)));
+        assert_eq!((s.window, s.lighting), (None, Some(Lighting::Off)));
     }
 
     #[test]
@@ -1549,7 +1512,7 @@ mod tests {
     // Composition off the main thread, settling, stills and guards.
 
     fn plan_of(f: &Frame, w: u32, h: u32) -> Plan {
-        f.plan(Wide::Stretch, w as f32 / h as f32, Mode::Both).unwrap()
+        f.plan(Wide::AsMade, w as f32 / h as f32, Mode::Both).unwrap()
     }
 
     #[test]
@@ -1687,13 +1650,11 @@ mod tests {
     }
 
     /// An image is placed as a lamp over the same box is, whatever the window's
-    /// shape (stretch, made, keep spans; not Follow picture, where a lamp over a span
-    /// grows and an image keeps its shape): through the `keep` spans and the stretch,
-    /// so it is never distorted relative to a lamp (and a kept span keeps its proportions).
+    /// shape (not Follow picture, where a lamp over a span grows and an image keeps its
+    /// shape), so it is never distorted relative to a lamp.
     #[test]
     fn an_image_is_placed_where_a_lamp_with_its_box_is() {
-        let text = "keep = top 100-300\nkeep = bottom 450-750\n\
-            lamp = ta 120,10,160,40 #fff\nimage = ia a.png 120,10,160,40\n\
+        let text = "lamp = ta 120,10,160,40 #fff\nimage = ia a.png 120,10,160,40\n\
             lamp = tb 400,10,100,40 #fff\nimage = ib a.png 400,10,100,40\n\
             lamp = ba 500,450,200,40 #fff\nimage = ic a.png 500,450,200,40\n";
         let f = testkit::frame([800, 500], text);
@@ -1710,14 +1671,6 @@ mod tests {
             let draw = f.draw(plan, w, h, true).unwrap();
             assert_eq!(draw.images.iter().map(|p| p.rect).collect::<Vec<_>>(), images);
         }
-        // Stretched wide, the kept span (a deck) keeps its proportions as the border does, while
-        // the box outside it is carried by the stretch but keeps its shape.
-        let (w, h) = (2400, 600);
-        let r = f.image_rects(plan_of(&f, w, h), w, h)[0];
-        assert!((r[2] / r[3] - 4.0).abs() < 0.2, "kept: {r:?}");
-        // The box outside it is carried by the stretch but drawn at its own shape: 100 x 40 stays 2.5:1.
-        let r = f.image_rects(plan_of(&f, w, h), w, h)[1];
-        assert!((r[2] / r[3] - 2.5).abs() < 0.05, "stretched but not distorted: {r:?}");
     }
 
     #[test]
@@ -1768,22 +1721,10 @@ mod tests {
         }
     }
 
-    /// A lamp's or an image's drawn box keeps the art box's shape when the frame
-    /// stretches, wherever the window is wide: the smaller factor, centred.
+    /// A box carried by slices that scale the two axes apart keeps its shape: the smaller
+    /// factor, centred.
     #[test]
-    fn a_lamp_and_an_image_keep_their_shape_when_the_frame_stretches() {
-        // A round lamp (a square box) and an image 3:1, both in the top border.
-        let text = "lamp = round 350,20,40,40 #fff\nimage = sign a.png 100,10,150,50\n";
-        let f = testkit::frame([800, 500], text);
-        for (w, h) in [(1000u32, 500u32), (1500, 500), (2400, 600), (3200, 500)] {
-            let plan = f.plan(Wide::Stretch, w as f32 / h as f32, Mode::Both).unwrap();
-            assert_eq!(plan.fit, Fit::Stretch, "{w}x{h}");
-            let lamp = f.lamp_rects(plan, w, h)[0];
-            assert!((lamp[2] - lamp[3]).abs() < 0.01, "{w}x{h}: the lamp is square, not {lamp:?}");
-            let img = f.image_rects(plan, w, h)[0];
-            assert!((img[2] / img[3] - 3.0).abs() < 0.01, "{w}x{h}: the image is 3:1, not {img:?}");
-        }
-        // The helper: the smaller factor, centred on the mapped centre.
+    fn a_box_keeps_its_shape_centred_where_it_was_carried() {
         let r = keep_shape([10.0, 10.0], [100.0, 0.0, 40.0, 20.0]);
         assert_eq!(r, [110.0, 0.0, 20.0, 20.0]);
     }
@@ -1843,7 +1784,7 @@ mod tests {
                     lamp = ll 10,20,20,40 #fff on left\nlamp = lr 10,20,20,40 #fff on right\n";
         let f = wide_frame(text);
         for (aspect, w, h) in [(21.0 / 9.0, 2560u32, 1080u32), (32.0 / 9.0, 3840, 1080)] {
-            let plan = f.plan(Wide::Stretch, aspect, Mode::Art).unwrap();
+            let plan = f.plan(Wide::AsMade, aspect, Mode::Art).unwrap();
             assert_eq!(plan.fill, Fill::Wings);
             let l = f.layout(plan, w, h);
             let (s0, s1) = (l.fr[0].round(), (l.fr[0] + l.fr[2]).round());
@@ -1887,7 +1828,7 @@ mod tests {
         }
         // `mirror` on a right wing: the box is the other way round.
         let g = wide_frame("wide = wings\nwing = right W.png mirror\nimage = r f.png 10,20,20,40 on right\n");
-        let plan = g.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        let plan = g.plan(Wide::AsMade, 32.0 / 9.0, Mode::Art).unwrap();
         let (w, h) = (3840u32, 1080u32);
         let s1 = (g.layout(plan, w, h).fr[0] + g.layout(plan, w, h).fr[2]).round();
         let kx = 40.0 / (40.0 * h as f32 / 100.0);
@@ -1905,7 +1846,7 @@ mod tests {
              lamp = lp 36,20,4,40 #fff on left\n",
         );
         let (w, h) = (2200u32, 1080u32);
-        let plan = f.plan(Wide::Stretch, 2200.0 / 1080.0, Mode::Art).unwrap();
+        let plan = f.plan(Wide::AsMade, 2200.0 / 1080.0, Mode::Art).unwrap();
         assert_eq!(f.fill_in(plan, w, h), Fill::Wings);
         let s0 = f.layout(plan, w, h).fr[0].round();
         let n = f.geos_of(plan, w, h)[0].expect("a wing").n;
@@ -1927,17 +1868,17 @@ mod tests {
         };
         // Side fill dark, whatever the room.
         let f = wide_frame(&format!("wide = dark\n{text}"));
-        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        let plan = f.plan(Wide::AsMade, 32.0 / 9.0, Mode::Art).unwrap();
         check(&f, plan, 3840, 1080, "dark fill");
         // Wings but no room (a 4:3 window).
         let f = wide_frame(&format!("wide = wings\n{text}"));
-        let plan = f.plan(Wide::Stretch, 4.0 / 3.0, Mode::Art).unwrap();
+        let plan = f.plan(Wide::AsMade, 4.0 / 3.0, Mode::Art).unwrap();
         check(&f, plan, 1440, 1080, "no room");
         // Wings, but none loaded on the left.
         let f = wide_frame(
             "wide = wings\nwing = right W.png\nimage = i f.png 1,2,3,4 on left\nlamp = l 1,2,3,4 #fff on right\n",
         );
-        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        let plan = f.plan(Wide::AsMade, 32.0 / 9.0, Mode::Art).unwrap();
         assert_eq!(f.image_places(plan, 3840, 1080)[0].rect, NOWHERE, "no wing on the left");
         assert_ne!(f.lamp_rects(plan, 3840, 1080)[0], PARKED, "but the right has one");
     }
@@ -2046,10 +1987,10 @@ mod tests {
     #[test]
     fn a_streaks_only_frame_keeps_the_dark_wall_and_its_spill_choices() {
         let f = wide_frame("layer = streaks\n");
-        assert_eq!(f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Dark);
+        assert_eq!(f.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Dark);
         let w = wide_frame("layer = streaks\nwide = spill\n");
-        assert_eq!(w.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Spill);
-        assert_eq!(f.plan_fill(Wide::Stretch, 21.0 / 9.0, Mode::Art, Some(Fill::Spill)).unwrap().fill, Fill::Spill);
+        assert_eq!(w.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Spill);
+        assert_eq!(f.plan_fill(Wide::AsMade, 21.0 / 9.0, Mode::Art, Some(Fill::Spill)).unwrap().fill, Fill::Spill);
     }
 
     /// A `seamless` wing continues the frame's art: it is scaled to the frame's height and
@@ -2060,7 +2001,7 @@ mod tests {
         let (w, h) = (2560u32, 1080u32);
         for (line, seamless) in [("wing = both Wing.png\n", false), ("wing = both Wing.png seamless\n", true)] {
             let f = wide_frame(&format!("wide = wings\n{line}marquee = Sign.png\n"));
-            let plan = f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap();
+            let plan = f.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap();
             let l = f.layout(plan, w, h);
             assert!(l.fr[1] > 1.0, "the marquee leaves the frame below the top: {:?}", l.fr);
             let g = f.geos_of(plan, w, h)[0].expect("a wing");
@@ -2077,7 +2018,7 @@ mod tests {
     #[test]
     fn wings_sit_beside_the_frame_and_a_marquee_above_it_without_touching_the_picture() {
         let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
-        let plan = f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap();
+        let plan = f.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap();
         assert_eq!(plan.fill, Fill::Wings);
         let (w, h) = (2560u32, 1080u32);
         let top = f.top(plan, w, h);
@@ -2104,7 +2045,7 @@ mod tests {
         let g = wide_frame("wide = wings\n");
         assert_eq!(g.fill(Mode::Art), Fill::Dark);
         assert_eq!(g.fill(Mode::Both), Fill::Spill);
-        assert_eq!(g.top(g.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap(), w, h), 0.0);
+        assert_eq!(g.top(g.plan(Wide::AsMade, 21.0 / 9.0, Mode::Art).unwrap(), w, h), 0.0);
     }
 
     #[test]
@@ -2138,7 +2079,14 @@ mod tests {
         let ex = Extras { wings: [None, Some((wing, true, false))], marquee: None, images: None };
         let f = Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), Sidecar::default(), ex, None);
         // A plain frame 60 pixels narrower than the window: 30 pixels a side.
-        let plan = Plan { fit: Fit::Procedural, aspect: 1.0624, fill: Fill::Wings, base: Fill::Dark, capped: true };
+        let plan = Plan {
+            fit: Fit::Procedural,
+            aspect: 1.0624,
+            fill: Fill::Wings,
+            base: Fill::Dark,
+            capped: true,
+            fills: false,
+        };
         let draw = f.draw(plan, 1200, 1080, true).unwrap();
         assert_eq!(draw.params[2], 2.0, "the right wing only");
         assert!((draw.params[8] - 30.0).abs() < 1.0, "{:?}", &draw.params[8..12]);
@@ -2196,7 +2144,7 @@ mod tests {
     fn a_tiny_window_draws_nothing_and_nothing_hostile_reaches_the_shader() {
         let a = art(1600, 900, (200, 100, 1400, 800));
         let f = Frame::new("a.png".into(), a, Sidecar::default(), Extras::default(), None);
-        for wide in [Wide::Stretch, Wide::Frame] {
+        for wide in [Wide::AsMade, Wide::Frame] {
             let plan = f.plan(wide, 21.0 / 9.0, Mode::Art).unwrap();
             for (w, h) in [(0u32, 0u32), (1, 1), (10, 10), (15, 400), (400, 15), (31, 31), (32, 32), (33, 40), (40, 33)]
             {
@@ -2211,11 +2159,10 @@ mod tests {
         let (side, _) = Sidecar::parse(
             "keep = top 0-1e30, 5-6, 5-1e30\nkeep = bottom 1e9-1e30, 0-0.5, 10-20, 15-1600, 3-4, 100-110, 120-130, 140-150, 160-170, 180-190, 200-210, 220-230, 240-250, 260-270, 280-290, 300-310, 320-330, 340-350\n",
         );
-        let mut a = art(1600, 900, (200, 100, 1400, 800));
-        a.keep = side.keep.clone();
+        let a = art(1600, 900, (200, 100, 1400, 800));
         let f = Frame::new("a.png".into(), a, side, Extras::default(), None);
         for (w, h) in [(640u32, 360u32), (2560, 1080), (3840, 1080), (100, 3000)] {
-            let plan = f.plan(Wide::Stretch, w as f32 / h as f32, Mode::Both).unwrap();
+            let plan = f.plan(Wide::AsMade, w as f32 / h as f32, Mode::Both).unwrap();
             let d = f.draw(plan, w, h, false);
             assert!(d.is_none_or(|d| d.params.iter().all(|v| v.is_finite() && v.abs() < 1e8)), "{w}x{h}");
         }
@@ -2223,7 +2170,14 @@ mod tests {
         let mut a = art(1600, 900, (200, 100, 1400, 800));
         a.win.x0 = f32::NAN;
         let f = Frame::new("n.png".into(), a, Sidecar::default(), Extras::default(), None);
-        let plan = Plan { fit: Fit::Stretch, aspect: 16.0 / 9.0, fill: Fill::Dark, base: Fill::Dark, capped: false };
+        let plan = Plan {
+            fit: Fit::Made,
+            aspect: 16.0 / 9.0,
+            fill: Fill::Dark,
+            base: Fill::Dark,
+            capped: false,
+            fills: false,
+        };
         assert!(f.draw(plan, 1920, 1080, false).is_none());
     }
 

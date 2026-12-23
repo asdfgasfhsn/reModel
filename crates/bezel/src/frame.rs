@@ -47,8 +47,6 @@ pub struct Art {
     pub win: Window,
     /// Average colour of the opaque pixels.
     pub avg: [f32; 3],
-    /// The sidecar's `keep` spans (top, bottom), in these pixels.
-    pub keep: [Vec<[f32; 2]>; 2],
     /// The sidecar's `extend` lines and `extend_max`, in these pixels.
     pub extend: Vec<ExtendLine>,
     pub extend_max: Option<f32>,
@@ -283,7 +281,6 @@ pub fn load_art_bytes(
     let decoded_w = pic.size[0].max(1) as f32;
     let mut art = from_pixels(name, pic.size, pic.rgba, sidecar.window)?;
     let k = art.size[0] as f32 / decoded_w;
-    art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
     art.extend = sidecar
         .extend
         .iter()
@@ -349,7 +346,7 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
         n += 1.0;
     }
     let avg = [0, 1, 2].map(|i| (sum[i] / n.max(1.0)) as f32);
-    Ok(Art { size, rgba, win, avg, keep: Default::default(), extend: Vec::new(), extend_max: None })
+    Ok(Art { size, rgba, win, avg, extend: Vec::new(), extend_max: None })
 }
 
 /// The names a game's frame may have, best first, without extension: the
