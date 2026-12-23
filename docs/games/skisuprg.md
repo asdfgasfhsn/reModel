@@ -134,7 +134,7 @@ Two to four machines of `skisuprg` ski down the slope together: `make link-run G
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
 run and an attract run, and by eye at 21:9):* the skier's marker on the course
 map is at depth 10, in window 2 with the scene, and moves with the map, which
 is tiles.

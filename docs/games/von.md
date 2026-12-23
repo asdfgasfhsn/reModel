@@ -185,7 +185,7 @@ in `docs/hw/link-board.md` section 15; in short:
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
 run and an attract run, and by eye at 21:9):* the time box, the PLAYER and
 ENEMY bars and the three weapon bars are flat polygons at depth 1, in the last
 window (4, 7 or 8). The labels are tiles; a weapon bar is longer than its label

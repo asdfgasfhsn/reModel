@@ -119,7 +119,7 @@ bezel). The third game on the original Model 2 board
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
 run and an attract run, and by eye at 21:9):* the armour and gun temperature
 bars are at depth 0.2 and the map's markers at 0.552 (0.556 on the second map
 seen), all in window 0 with the scene. The bars have no tiles under them and go

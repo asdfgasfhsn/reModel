@@ -140,7 +140,7 @@ shading (no pictures recorded as better); smooth motion; run-ahead 0
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
 run and an attract run, and by eye at 21:9):* the map's two markers are at
 depth 0.1 and the rev needle at 0.5, in window 2 with the scene. The map and
 the dial are tiles, and they move with them.

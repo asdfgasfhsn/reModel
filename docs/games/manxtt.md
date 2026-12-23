@@ -114,7 +114,7 @@ lap.
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
 run and an attract run, and by eye at 21:9):* the course map, its markers and
 the rev needle are at depth 128, in window 2, and the transmission select's
 coloured frame is at 20, in window 0. The map and its markers go by the third
