@@ -18,7 +18,7 @@
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
 use gilrs::{GamepadId, Gilrs};
-use romset::{Feedback, FfKind, FfProtocol};
+use romset::{Feedback, FfKind, FfProtocol, Ground, Under};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -229,6 +229,60 @@ pub const TURN: f32 = 0.1;
 pub const TURN_FRAMES: usize = 5;
 pub const TURN_MUTE: u32 = 20;
 
+/// The ground rumble: the small motor alone, from `GROUND_SLOW` just moving
+/// to `GROUND_FAST` at speed, times the ground's own level (`romset::Ground`),
+/// and times `GROUND_ONE_SIDE` with only one side's wheels on it. Not felt on
+/// a pad yet: tune here.
+pub const GROUND_SLOW: f32 = 0.35;
+pub const GROUND_FAST: f32 = 0.65;
+pub const GROUND_ONE_SIDE: f32 = 0.7;
+/// A touch lasts this many frames at least (0.1 s): a motor takes about
+/// that long to start, and a kerb crossed at speed is shorter. A longer
+/// stretch ends with the frame the wheels leave it.
+pub const GROUND_LEAST_FRAMES: u32 = 6;
+
+/// The small motor's level for what the wheels are on.
+fn ground_level(u: &Under) -> f32 {
+    let level = |s: Option<&romset::Surface>| s.map_or(0.0, |s| s.level);
+    let (l, r) = (level(u.left), level(u.right));
+    let sides = if l > 0.0 && r > 0.0 { 1.0 } else { GROUND_ONE_SIDE };
+    (GROUND_SLOW + (GROUND_FAST - GROUND_SLOW) * u.speed) * l.max(r) * sides
+}
+
+/// A game's ground rumble from frame to frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct GroundRumble {
+    table: Option<&'static Ground>,
+    under: Option<Under>,
+    level: f32,
+    /// Frames this stretch has been felt.
+    frames: u32,
+}
+
+impl GroundRumble {
+    fn frame(&mut self, under: Option<Under>) {
+        self.under = under;
+        match under {
+            Some(u) => {
+                self.level = ground_level(&u);
+                self.frames += 1;
+            }
+            None if self.level > 0.0 && self.frames < GROUND_LEAST_FRAMES => self.frames += 1,
+            None => self.forget(),
+        }
+    }
+
+    fn forget(&mut self) {
+        *self = GroundRumble { table: self.table, ..GroundRumble::default() };
+    }
+
+    /// The motors with the ground under an event's: the big one is the
+    /// event's alone.
+    fn under_event(&self, m: Motors, gain: u8) -> Motors {
+        Motors { weak: m.weak.max(motors(self.level, gain).weak), ..m }
+    }
+}
+
 /// With no game frame for this long the motors stop: a network game that
 /// waits for another machine, or a window that is not redrawn.
 pub const SILENCE: Duration = Duration::from_millis(150);
@@ -281,11 +335,21 @@ pub struct Driver {
     wheel: VecDeque<f32>,
     /// Frames for which a jolt is still the driver's turning.
     turning: u32,
+    /// The ground rumble is on, and says what UNCENTERING would.
+    on_ground: bool,
 }
 
 impl Driver {
     pub fn new(protocol: FfProtocol) -> Driver {
-        Driver { protocol, forces: VecDeque::new(), event: (0.0, 0), sent: false, wheel: VecDeque::new(), turning: 0 }
+        Driver {
+            protocol,
+            forces: VecDeque::new(),
+            event: (0.0, 0),
+            sent: false,
+            wheel: VecDeque::new(),
+            turning: 0,
+            on_ground: false,
+        }
     }
 
     /// An event the game sent. One that is restated follows the game's
@@ -349,6 +413,7 @@ impl Driver {
             let Some(f) = d else { continue };
             match f.kind {
                 FfKind::Force => force = f.signed(),
+                FfKind::Uncenter if self.on_ground => {}
                 FfKind::Kick | FfKind::Uncenter if f.strength > 0.0 => self.event(f.strength, playing),
                 _ => {}
             }
@@ -437,6 +502,7 @@ impl Drop for Output {
 /// One game's rumble: the decoder state, the pad it plays on and the gain.
 pub struct Run {
     driver: Driver,
+    ground: GroundRumble,
     mode: Mode,
     /// The `ff_gain` setting (`None`: by the pad's family).
     gain_setting: Option<u8>,
@@ -454,6 +520,7 @@ impl Run {
     pub fn new(protocol: FfProtocol, mode: Mode, gain: Option<u8>) -> Run {
         Run {
             driver: Driver::new(protocol),
+            ground: GroundRumble::default(),
             mode,
             gain_setting: gain,
             gain: gain.unwrap_or(GAIN_DEFAULT),
@@ -487,6 +554,29 @@ impl Run {
         self.until
     }
 
+    /// The game's ground table, if it has one.
+    pub fn set_ground(&mut self, table: Option<&'static Ground>) {
+        self.ground.table = table;
+    }
+
+    /// Read what the wheels are on in the game frame that ended, before
+    /// [`Run::frame`]; `peek` reads the game's RAM.
+    pub fn read_ground(&mut self, peek: impl Fn(u32, usize) -> Option<u32>) {
+        let under = self.ground.table.and_then(|t| t.under(peek));
+        self.ground.frame(under);
+        self.driver.on_ground = self.ground.level > 0.0 && self.ground.table.is_some_and(|t| t.covers_uncenter);
+    }
+
+    /// The ground part of a `--ff-log` line, empty on the road.
+    pub fn ground_note(&self) -> String {
+        if self.ground.level == 0.0 {
+            return String::new();
+        }
+        let name = |s: Option<&romset::Surface>| s.map_or("-", |s| s.name);
+        let u = self.ground.under.unwrap_or_default();
+        format!(" ground={}/{} level={:.2}", name(u.left), name(u.right), self.ground.level)
+    }
+
     /// One game frame with the commands the game wrote in it and the wheel
     /// it ran with (-1 to 1); `pad` is the pad that drives the cabinet. Returns the step and where the
     /// motors went (`off`: the setting is off, `none`: no usable pad,
@@ -511,7 +601,8 @@ impl Run {
                 self.output = None;
             }
         }
-        let step = self.driver.frame(cmds, wheel, self.gain);
+        let mut step = self.driver.frame(cmds, wheel, self.gain);
+        step.motors = self.ground.under_event(step.motors, self.gain);
         self.until = (step.motors != Motors::OFF).then(|| Instant::now() + SILENCE);
         if let Some(o) = &mut self.output {
             o.set(step.motors);
@@ -549,6 +640,8 @@ impl Run {
     /// quitting).
     pub fn stop(&mut self) {
         let m = self.driver.pause();
+        self.ground.forget();
+        self.driver.on_ground = false;
         self.until = None;
         if let Some(o) = &mut self.output {
             o.set(m);
@@ -715,6 +808,78 @@ mod tests {
         let wall = level(0x57);
         assert_eq!(wall.len(), (PULSE_FRAMES + TAIL_FRAMES) as usize);
         assert!(wall[0] == 1.0 && wall[PULSE_FRAMES as usize] < 0.61 && *wall.last().unwrap() < 0.36, "{wall:?}");
+    }
+
+    const SURFACE: romset::Surface = romset::Surface { name: "rough", bits: 4, level: 1.0 };
+
+    fn on(left: bool, right: bool, speed: f32) -> Option<Under> {
+        let s = |on: bool| on.then_some(&SURFACE);
+        Some(Under { left: s(left), right: s(right), speed })
+    }
+
+    #[test]
+    fn ground_grows_with_speed_and_one_side_is_lighter() {
+        let level = |u: Option<Under>| ground_level(&u.unwrap());
+        assert_eq!(level(on(true, true, 0.0)), GROUND_SLOW);
+        assert_eq!(level(on(true, true, 1.0)), GROUND_FAST);
+        assert!(level(on(true, false, 1.0)) < GROUND_FAST);
+        assert_eq!(level(on(true, false, 1.0)), level(on(false, true, 1.0)));
+    }
+
+    #[test]
+    fn ground_drives_the_small_motor_and_stops_on_the_road() {
+        let mut g = GroundRumble::default();
+        for _ in 0..30 {
+            g.frame(on(true, true, 1.0));
+        }
+        let m = g.under_event(Motors::OFF, 100);
+        assert_eq!((m.strong, m.weak), (0, motors(GROUND_FAST, 100).weak));
+        // A hit over it is as it was without it.
+        let hit = motors(1.0, 100);
+        assert_eq!(g.under_event(hit, 100), hit);
+        g.frame(None);
+        assert_eq!(g.under_event(Motors::OFF, 100), Motors::OFF);
+    }
+
+    #[test]
+    fn a_short_touch_of_ground_is_held_to_be_felt() {
+        let mut g = GroundRumble::default();
+        g.frame(on(true, false, 1.0));
+        let felt = (0..20).filter(|_| {
+            g.frame(None);
+            g.level > 0.0
+        });
+        assert_eq!(felt.count() as u32, GROUND_LEAST_FRAMES - 1);
+    }
+
+    #[test]
+    fn the_games_ground_taps_are_not_played_over_the_ground() {
+        static TABLE: Ground = Ground {
+            left: &[(0, 4)],
+            right: &[(4, 4)],
+            surfaces: &[SURFACE],
+            speed: (8, 4),
+            moving: 1,
+            fast: 100,
+            only_while: ((12, 4), 1, 1),
+            covers_uncenter: true,
+        };
+        let mut r = Run::new(FfProtocol::Daytona, Mode::Rumble, None);
+        r.set_ground(Some(&TABLE));
+        let mut go = |ground: u32, cmds: &[u8]| {
+            r.read_ground(|at, _| Some([ground, 0, 100, 1][at as usize / 4]));
+            r.frame(None, None, cmds, 0.0).0
+        };
+        let s = go(4, &[0x42]);
+        assert_eq!((s.now, s.motors.strong), (0.0, 0));
+        assert!(s.motors.weak > 0);
+        // A wall is played over it.
+        assert_eq!(go(4, &[0x57]).motors, motors(1.0, 100));
+        // On the road the command plays as before (a car contact's).
+        r.stop();
+        assert_eq!(r.frame(None, None, &[], 0.0).0.motors, Motors::OFF);
+        r.read_ground(|_, _| Some(0));
+        assert!(r.frame(None, None, &[0x42], 0.0).0.now > 0.0);
     }
 
     #[test]

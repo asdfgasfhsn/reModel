@@ -411,6 +411,39 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   blinks (32 frames on, 32 off) in parts of attract with no credit and stops
   once a coin is in; its purpose there is not known.
 
+## The ground
+
+What the wheels are on, read for the controller's ground rumble
+(`crates/romset/src/games/ground.rs`; docs/force-feedback.md, section 6). The car's
+record is at `0x505180` (the pointer at `0x501220` read that in every run, all three
+courses).
+
+- *Confirmed (from the code, `0x11CD8` and `0x11C28`, and by running it):* a ground
+  word a wheel, +0x1BE front left, +0x1C0 front right, +0x1C2 rear left, +0x1C4 rear
+  right (16 bits): one bit, `1 << type`, the type being the low nibble of the byte of
+  the course polygon under the wheel. The wheels' world positions are at +0xF8,
+  +0x104, +0x110, +0x11C (x, y, z floats), which is how left and front were told.
+- *Confirmed (by running it):* the types on the three courses, found by putting the car
+  at a grid of places over each and reading the words, and by pictures at some:
+
+| Bit | Ground | How sure |
+|---|---|---|
+| 0 | No polygon: beyond the walls | seen on the maps |
+| 1 | The road, the pit lane among it | pictures |
+| 2 | Grass (infield and verges); the only rough ground | pictures on Beginner |
+| 5 | The band under a wall or barrier: the game's collision takes it | maps and the code (`0x16574`) |
+| 8 | The kerb: a thin raised strip between road and grass | picture on Beginner; the other courses have it in the same place on the maps |
+| 10 | Pale paved run-off at junctions and crossings (Advanced, Expert); the game gives it the road's grip (`0xF908`) | pictures |
+
+  Bit 3, which the code treats as bit 2, is on no course.
+- *Confirmed (by running it):* in the attract demo the words stay 0.
+- What else a driver might feel: the car's roll (+0x2C) and pitch (+0x28) follow
+  banking and slopes, smoothly; the road has one type, so no seams or bumps are in the
+  ground data. *Unconfirmed:* whether the game has a jump (none seen); a word that says
+  the tyres are sliding (none found: +0x26A, a timer set in hard road cornering by the
+  code at `0x10CB0`, stayed 0 in scripted hard cornering); +0xD2 (the drive board gets
+  SPRING while it is set, taken to be damage) read 0 in every run.
+
 ## Cheats
 
 Pokes in `crates/romset/src/games/pokes/daytona.txt` (`make ram-pokes
