@@ -244,6 +244,7 @@ times the controller family's multiplier).
 | Game | Wall, hard | Wall, brushed | Car | Off the road | Silent |
 |---|---|---|---|---|---|
 | `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Only water is known to be told to the drive board (`0x15`); not played | Steering, water, stage loads |
+| `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass is told to the drive board (section 7.3); not played | Steering (no command for it), road, grass |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -255,6 +256,14 @@ for a line that touches nothing (gas at `0x60` and `0x80`), the same commands be
 | Careful, `0x80`, 3,552 frames | 8/5/0 | 5 | 10, each at a touch |
 
 (Touches close together make one rumble.) Not felt on a pad yet.
+
+`indy500`, *a long scrape*: along a wall the kicks come for 24 frames of about every 28, which was an almost unbroken
+rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
+0.42 to 0.51, until there have been 20 frames without a kick; a GUESS, not felt. Four runs of 9,000 frames that scrape a lot
+(gas and wheel `0xFF`/`0x80`, `0xC0`/`0x7C`, `0x90`/`0x78`, `0xD8`/`0x70`): rumbles 102, 88, 87, 167 before the car bump and
+103, 88, 87, 168 after; of the time 27, 24, 15, 32% rumbles, now 5, 8, 6, 7% of it at the full level. No frame of
+them rumbles more than 12 frames after a touch. One search for cars, 690 frames: 6 car contacts, rumbles 4 before, 6 after.
+A car hit during a scrape is not felt apart from it.
 
 Before and after the rule of events, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):

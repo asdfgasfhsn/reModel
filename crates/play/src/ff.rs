@@ -204,6 +204,14 @@ pub const FELT_MIN: f32 = 0.65;
 pub const TAIL_FRAMES: u32 = 12;
 pub const HARD_HIT: f32 = 0.8;
 
+/// Held against a wall, `indy500` kicks for 24 frames of about every 28, for
+/// as long as the car is there. After `SCRAPE_FRAMES` of that, with no pause
+/// of `SCRAPE_PAUSE` frames or more, the motors go down to `SCRAPE_LEVEL` of
+/// their level until there is one. A GUESS, not felt on a pad.
+pub const SCRAPE_FRAMES: u32 = 60;
+pub const SCRAPE_PAUSE: u32 = 20;
+pub const SCRAPE_LEVEL: f32 = 0.6;
+
 /// The motors' level for an event of `strength`.
 fn felt(strength: f32) -> f32 {
     if strength > 0.0 {
@@ -276,6 +284,9 @@ pub struct Driver {
     /// A jolt in the steering force is not played: the game's bumps
     /// (`romset::Bumps`) say all it knows of contacts.
     no_jolts: bool,
+    /// The frames since a kick after a pause, and since the last kick, for a
+    /// game that repeats them along a wall.
+    scrape: (u32, u32),
     /// The steering force of the last frames, signed, oldest first.
     forces: VecDeque<f32>,
     /// The event playing and the frames it has left.
@@ -293,6 +304,7 @@ impl Driver {
         Driver {
             protocol,
             no_jolts: false,
+            scrape: (0, SCRAPE_PAUSE),
             forces: VecDeque::new(),
             event: (0.0, 0),
             sent: false,
@@ -344,6 +356,18 @@ impl Driver {
         }
     }
 
+    /// The part of its level a kick plays at: less in a long scrape.
+    fn scraping(&mut self) -> f32 {
+        let (since, pause) = &mut self.scrape;
+        *pause = if self.sent { 0 } else { (*pause + 1).min(SCRAPE_PAUSE) };
+        *since = if *pause < SCRAPE_PAUSE { *since + 1 } else { 0 };
+        if self.protocol == FfProtocol::Indy500 && *since > SCRAPE_FRAMES {
+            SCRAPE_LEVEL
+        } else {
+            1.0
+        }
+    }
+
     /// Whether the wheel, now at `wheel`, is or was just being turned fast.
     fn turned(&mut self, wheel: f32) -> bool {
         if self.wheel.len() > TURN_FRAMES {
@@ -377,6 +401,7 @@ impl Driver {
                 _ => {}
             }
         }
+        let level = self.scraping();
         if let Some(b) = bump {
             self.bump(b.strength);
         }
@@ -394,7 +419,7 @@ impl Driver {
             }
         }
         let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
-        Step { raw: cmds.to_vec(), decoded, bump, now, motors: motors(felt(now) * self.fade(), gain) }
+        Step { raw: cmds.to_vec(), decoded, bump, now, motors: motors(felt(now) * self.fade() * level, gain) }
     }
 
     /// Paused, left or quitting: everything stops and nothing is held.
@@ -402,6 +427,7 @@ impl Driver {
         self.forces.clear();
         self.wheel.clear();
         self.turning = 0;
+        self.scrape = (0, SCRAPE_PAUSE);
         self.event = (0.0, 0);
         Motors::OFF
     }
@@ -749,6 +775,24 @@ mod tests {
         // Its layers alone, grass or road, play nothing.
         let s = play(&mut d, &[0xb7, 0xa3, 0x40, 0x40, 0xb0, 0xa0, 0x35, 0x35].map(Some));
         assert!(s.iter().all(|&x| x == 0.0));
+    }
+
+    /// Along a wall the kicks go on; the rumble goes down after a second and
+    /// is whole again for the next wall.
+    #[test]
+    fn a_long_scrape_in_indy500_goes_down() {
+        let mut d = Driver::new(FfProtocol::Indy500);
+        let mut go = |c: u8| d.frame(&[c], None, 0.0, 100).motors.strong;
+        let mut frame = |i: u32| go(if i % 28 < 24 { 0x54 } else { 0x35 });
+        let first = frame(0);
+        // (Silent in the four frames without a kick.)
+        assert!((1..SCRAPE_FRAMES).all(|i| [0, first].contains(&frame(i))));
+        let later: Vec<u16> = (SCRAPE_FRAMES..300).map(&mut frame).collect();
+        assert!(later[1..].iter().all(|&m| m < first / 3 * 2) && later.iter().any(|&m| m > 0), "{later:?}");
+        (0..40).for_each(|_| {
+            go(0x35);
+        });
+        assert_eq!(go(0x54), first);
     }
 
     #[test]
