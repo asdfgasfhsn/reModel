@@ -290,6 +290,12 @@ impl Kit {
         self.log.texts.iter().any(|t| t.text == text)
     }
 
+    /// Where the last frame painted `text`.
+    #[cfg(test)]
+    pub fn text_at(&self, text: &str) -> Option<Rect> {
+        self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
+    }
+
     /// The texts the last frame cut short: names, values, reasons, help and
     /// headings, for the tests of the pages.
     #[cfg(test)]

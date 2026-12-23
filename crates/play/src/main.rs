@@ -7513,7 +7513,7 @@ impl Play {
         let mut fullscreen = self.settings.fullscreen;
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
         let rom = self.settings.rom.clone();
-        let default_rom = rom == Settings::default().rom;
+        let default_rom = covered && rom == settings::default_rom();
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
         let start = &mut self.start;
         let joy = &mut self.joy;
@@ -7588,7 +7588,7 @@ impl Play {
         self.set_vrr(vrr_pref);
         if let Some(folder) = choose {
             let now = match folder {
-                menu::Folder::Roms => Some(self.settings.rom.clone()).filter(|r| *r != Settings::default().rom),
+                menu::Folder::Roms => Some(self.settings.rom.clone()).filter(|r| *r != settings::default_rom()),
                 menu::Folder::Packs => self.settings.packs_root.clone(),
                 menu::Folder::Photos => self.settings.photos_root.clone(),
             };

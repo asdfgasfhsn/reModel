@@ -31,9 +31,14 @@ impl Rig {
     }
 
     fn frame(&mut self, pad: &[Nav]) -> Vec<Out> {
+        self.run(pad, Vec::new())
+    }
+
+    fn run(&mut self, pad: &[Nav], events: Vec<egui::Event>) -> Vec<Out> {
         self.frames += 1;
         let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
-        let input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
+        let mut input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
+        input.events = events;
         let (start, facts) = (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom });
         let mut out = Vec::new();
         let mut drawn = self.ctx.run_ui(input, |ui| out = start.ui(ui.ctx(), &pad, &facts));
@@ -59,6 +64,45 @@ impl Rig {
         out.extend(self.frame(&[]));
         self.settle();
         out
+    }
+
+    fn events(&mut self, events: Vec<egui::Event>) -> Vec<Out> {
+        let mut out = self.run(&[], events);
+        out.extend(self.frame(&[]));
+        self.settle();
+        out
+    }
+
+    fn key(&mut self, key: egui::Key) -> Vec<Out> {
+        let event = |pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        self.events(vec![event(true), event(false)])
+    }
+
+    fn click_at(&mut self, pos: egui::Pos2) -> Vec<Out> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut out = self.run(&[], vec![egui::Event::PointerMoved(pos), button(true)]);
+        out.extend(self.run(&[], vec![button(false)]));
+        // (A hint's press is acted on in the next frame.)
+        out.extend(self.frame(&[]));
+        out.extend(self.frame(&[]));
+        self.settle();
+        out
+    }
+
+    fn click(&mut self, row: &str) -> Vec<Out> {
+        let at = self.start.kit.row_rect(row).expect("the row is drawn").center();
+        self.click_at(at)
     }
 
     fn shows(&self, text: &str) -> bool {
@@ -205,5 +249,38 @@ fn a_short_scan_shows_no_page_and_a_folder_for_photos_counts_no_games() {
     // The last row of its own group.
     r.press(Nav::Down);
     assert_eq!(r.press(Nav::Accept), [Out::Use(Folder::Photos, None)]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn keys_and_mouse_do_what_the_pad_does() {
+    let root = tmp("keys");
+    fs::create_dir_all(root.join("games/inner")).unwrap();
+    let mut r = Rig::new(root.join("games"), false);
+    r.start.choose(Folder::Roms, Some(&root.join("games")), false);
+    r.settle();
+    assert_eq!(r.at(), (root.clone(), "d0".into()));
+    // S uses the highlighted folder.
+    assert_eq!(r.key(egui::Key::S), [Out::Use(Folder::Roms, Some(root.join("games")))]);
+    // A click on a row opens it; one on the hint uses the folder then listed.
+    r.start.choose(Folder::Roms, Some(&root.join("games")), false);
+    r.settle();
+    r.click("d0");
+    assert_eq!(r.at().0, root.join("games"));
+    let hint = r.start.kit.text_at("Use this folder").expect("the hint is shown");
+    assert_eq!(r.click_at(hint.center()), [Out::Use(Folder::Roms, Some(root.join("games")))]);
+    // T opens a field for a path; Enter lists it, and the field goes.
+    r.start.choose(Folder::Roms, Some(&root.join("games")), false);
+    r.settle();
+    r.key(egui::Key::T);
+    assert!(r.start.kit.holds_keys(), "the field is open");
+    let typed = format!("{}inner", std::path::MAIN_SEPARATOR);
+    r.events(vec![egui::Event::Text(format!("{}{typed}", std::path::MAIN_SEPARATOR))]);
+    r.key(egui::Key::Enter);
+    assert!(!r.start.kit.holds_keys() && !r.shows("Path"));
+    assert_eq!(r.at().0, PathBuf::from(format!("{}{}{typed}", root.display(), std::path::MAIN_SEPARATOR)));
+    // Esc goes back.
+    r.key(egui::Key::Escape);
+    assert!(r.start.chooser.is_none());
     fs::remove_dir_all(&root).unwrap();
 }
