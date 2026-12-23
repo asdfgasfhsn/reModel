@@ -1865,25 +1865,38 @@ fn preview_quality() -> gpu::Quality {
     gpu::Quality { render: gpu::RenderRes::Board(1), ..gpu::Quality::default() }
 }
 
-/// The settings screen's picture of the running game: a texture the size
-/// of the room the page has for it (`room`, pixels), with the game's `view`
-/// scaled into it. None wanted (`room` None): the texture goes.
-fn live_picture(g: &mut Gpu, room: Option<egui::Vec2>, view: &model2::video::View) -> Option<pages::Live> {
+/// The settings screen's picture of the running game: a texture of the
+/// window's `size`, the game in it at `view` and `origin` as in the window,
+/// so it is what the window would show. None wanted (`size` None): the
+/// texture goes.
+fn live_picture(
+    g: &mut Gpu,
+    size: Option<[u32; 2]>,
+    view: &model2::video::View,
+    origin: (u32, u32),
+) -> Option<pages::Live> {
     let format = g.config.format;
-    let size = room.map(|room| {
-        let aspect = view.width as f32 / view.height.max(1) as f32;
-        let (w, h) = if room.x / room.y > aspect { (room.y * aspect, room.y) } else { (room.x, room.x / aspect) };
-        [w.round().max(1.0) as u32, h.round().max(1.0) as u32]
-    });
     let core = g.drawer.core();
-    if g.live.as_ref().is_some_and(|t| Some(t.0.size) != size) {
-        if let Some((old, _)) = g.live.take() {
-            core.egui.free_texture(&old.id);
+    live_slot(&mut g.live, core.renderer.device(), &mut core.egui, format, size, view, origin)
+}
+
+/// [`live_picture`]'s texture, kept in `slot`.
+fn live_slot(
+    slot: &mut Option<PreviewTarget>,
+    device: &wgpu::Device,
+    egui: &mut egui_wgpu::Renderer,
+    format: wgpu::TextureFormat,
+    size: Option<[u32; 2]>,
+    view: &model2::video::View,
+    origin: (u32, u32),
+) -> Option<pages::Live> {
+    if slot.as_ref().is_some_and(|t| Some(t.size) != size) {
+        if let Some(old) = slot.take() {
+            egui.free_texture(&old.id);
         }
     }
     let size = size?;
-    if g.live.is_none() {
-        let device = core.renderer.device();
+    if slot.is_none() {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("settings preview"),
             size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -1895,20 +1908,16 @@ fn live_picture(g: &mut Gpu, room: Option<egui::Vec2>, view: &model2::video::Vie
             view_formats: &[],
         });
         let tv = texture.create_view(&Default::default());
-        let id = core.egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
-        g.live = Some((PreviewTarget { _texture: texture, view: tv, id, size }, *view));
+        let id = egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
+        *slot = Some(PreviewTarget { _texture: texture, view: tv, id, size });
     }
-    let (target, game) = g.live.as_mut()?;
-    // As in the window, in fewer pixels (re-made each time: it may have
-    // changed its shape or its HUD).
-    let (sx, sy) = (size[0] as f32 / view.width as f32, size[1] as f32 / view.height as f32);
-    *game = *view;
-    (game.width, game.height) = (size[0] as usize, size[1] as usize);
-    (game.sx, game.sy) = (view.sx * sx, view.sy * sy);
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let at = egui::pos2(origin.0 as f32 / w, origin.1 as f32 / h);
+    let part = egui::vec2(view.width as f32 / w, view.height as f32 / h);
     Some(pages::Live {
-        texture: target.id,
-        uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-        aspect: size[0] as f32 / size[1] as f32,
+        texture: slot.as_ref()?.id,
+        uv: egui::Rect::from_min_size(at, part),
+        aspect: view.width as f32 / view.height as f32,
     })
 }
 
@@ -1930,7 +1939,7 @@ struct Gpu {
     overlay: Overlay,
     preview: Option<PreviewTarget>,
     /// The settings screen's preview of the running game, while it is up.
-    live: Option<(PreviewTarget, model2::video::View)>,
+    live: Option<PreviewTarget>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -3886,9 +3895,9 @@ impl Play {
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let alone = s.link.is_none() && !s.preview;
             self.menu.pages.has_game = self.menu.on_pages() && alone;
-            let preview = self.menu.pages.picture_px().filter(|_| self.menu.pages.has_game);
-            self.menu.pages.live = live_picture(g, preview, &view);
-            let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| (t.0.view.clone(), t.1));
+            let size = self.menu.pages.wants_picture().then_some([w, h]);
+            self.menu.pages.live = live_picture(g, size, &view, origin);
+            let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
@@ -3930,9 +3939,9 @@ impl Play {
                 match &live {
                     // The page covers the window: the game is drawn for its
                     // preview alone.
-                    Some((texture, small)) => {
+                    Some(texture) => {
                         r.clear(&target);
-                        r.present_bus(&mut s.shown().bus, None, small, texture, format, (0, 0));
+                        r.present_bus(&mut s.shown().bus, None, &view, texture, format, origin);
                     }
                     None => r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin),
                 }
@@ -6730,11 +6739,14 @@ impl Play {
             let no_surface_copy = self.gpu.as_ref().is_some_and(|g| !g.copy_src_offered);
             let frame_loading = self.surround.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
-            let keeps = match self.session.as_ref().map(|s| s.game.id) {
+            // Only the menu shows these, and working them out reads every
+            // layer of the settings again: not for a strip or a crosshair.
+            let of_menu = self.session.as_ref().map(|s| s.game.id).filter(|_| self.menu.open);
+            let keeps = match of_menu {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
                 None => menu::Keeps::default(),
             };
-            let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
+            let inherit = of_menu.map(|id| self.inherit_for(id));
             if self.menu.on_pages() {
                 self.menu.pages.refresh(&mut self.settings, self.session.as_ref().map(|s| s.game.id));
             }
@@ -6802,9 +6814,8 @@ impl Play {
             let scale = g.window.scale_factor() as f32;
             let size = [g.config.width, g.config.height];
             menu.pages.has_game = menu.on_pages() && alone;
-            let preview = menu.pages.picture_px().filter(|_| menu.pages.has_game);
-            let gview = g.view;
-            menu.pages.live = live_picture(g, preview, &gview);
+            let (gview, gorigin) = (g.view, g.origin);
+            menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(size), &gview, gorigin);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
@@ -6881,12 +6892,12 @@ impl Play {
         let mut game = game;
         let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
         if !self.menu.on_pages() && g.live.is_some() {
-            let view = g.view;
-            live_picture(g, None, &view);
+            let (view, origin) = (g.view, g.origin);
+            live_picture(g, None, &view, origin);
         }
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
-            gj.live = g.live.as_ref().filter(|_| shows).map(|t| (t.0.view.clone(), t.1));
+            gj.live = g.live.as_ref().filter(|_| shows).map(|t| t.view.clone());
         }
         let job = draw::Job {
             game,
@@ -7839,11 +7850,30 @@ impl Play {
         }
     }
 
+    /// Save what the settings screen still holds for a slider being dragged.
+    fn let_slider_go(&mut self) {
+        let system = self.menu.system;
+        let before = if system { self.settings.system_for("") } else { self.values.clone() };
+        let mut values = before.clone();
+        if !self.menu.pages.let_go(&mut values, &mut self.joy) {
+            return;
+        }
+        // (The screen is closing: nothing is being dragged any more.)
+        self.menu.pages.hide();
+        if system {
+            self.keep_system_values(values, &before);
+        } else if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
+            self.keep_values(set, values);
+        }
+    }
+
     fn set_menu(&mut self, open: bool) {
         if open != self.menu.open {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
         }
         self.menu.open = open;
+        // A Controls slider closed in the middle of its drag is kept.
+        self.let_slider_go();
         // Whatever opens or closes the menu, the settings screen starts afresh.
         self.menu.pages.hide();
         self.menu.pages.close_devices(&mut self.joy);
@@ -9874,6 +9904,47 @@ mod menu_close_tests {
         r.play.menu.pages.open(pages::Section::System, false);
         r.frame(None);
         assert!(!has(&r, Art::PadOffset) && !has(&r, Art::Wheel));
+    }
+
+    /// Left alone, the launcher rests under Settings as it does without it.
+    #[test]
+    fn the_launcher_rests_under_settings() {
+        let mut r = Rig::new();
+        open_settings(&mut r);
+        (r.play.launcher.open, r.play.focused) = (true, true);
+        let now = Instant::now();
+        r.play.last_input = now;
+        assert!(!r.play.launcher_should_rest(now));
+        assert!(r.play.launcher_should_rest(now + LAUNCHER_REST));
+        r.play.focused = false;
+        assert!(r.play.launcher_should_rest(now));
+    }
+
+    /// The preview's texture: the window's size while a page wants it, freed
+    /// once none does.
+    #[test]
+    fn the_previews_texture_goes_when_no_page_wants_it() {
+        let Some((device, _)) = surround_gpu::tests::gpu(false) else { return };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut egui = egui_wgpu::Renderer::new(&device, format, Default::default());
+        let view = model2::video::View::new(384, 4.0 / 3.0, model2::video::Hud::Center);
+        let mut slot = None;
+        let mut frame = |size| {
+            let live = live_slot(&mut slot, &device, &mut egui, format, size, &view, (64, 0));
+            let held = slot.as_ref().map(|t| (t.id, t.size));
+            (live, held, held.is_some_and(|(id, _)| egui.texture(&id).is_some()))
+        };
+        let (live, held, known) = frame(Some([640, 384]));
+        let (live, id) = (live.unwrap(), held.unwrap().0);
+        assert!(known && held.unwrap().1 == [640, 384] && live.texture == id);
+        assert_eq!(live.uv.min, egui::pos2(0.1, 0.0));
+        // The same size keeps it; a new one takes its place.
+        assert_eq!(frame(Some([640, 384])).1.unwrap().0, id);
+        let second = frame(Some([800, 384])).1.unwrap().0;
+        assert_ne!(second, id);
+        let (live, held, _) = frame(None);
+        assert!(live.is_none() && held.is_none());
+        assert!(egui.texture(&id).is_none() && egui.texture(&second).is_none());
     }
 
     /// The notice of a device leads to its card, and that to its set-up;

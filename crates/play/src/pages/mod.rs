@@ -28,7 +28,7 @@ use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question
 use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
 use crate::menu::{self, Action, PictureState, Prefs, View};
-use crate::settings::{GameSettings, Preset, Settings};
+use crate::settings::{GameSettings, Preset, Settings, Source as From, PRESET_KEYS};
 use controls::{Controls, Outcome, Rumble};
 use romset::bindings::Capture;
 use romset::scopes::Scope;
@@ -112,6 +112,13 @@ impl Cx<'_> {
         self.view.playing.is_some() && self.view.link.is_none()
     }
 
+    /// The game's picture style gives the value of one of `keys` (it has no
+    /// line of its own).
+    fn styled(&self, keys: Keys) -> bool {
+        let Some(i) = self.view.inherit else { return false };
+        self.s.preset != Preset::Custom && keys.iter().any(|k| PRESET_KEYS.contains(k) && i.origin(k) == From::Game)
+    }
+
     /// The game's own value for any of `keys`.
     fn own(&self, keys: Keys) -> bool {
         let Some(i) = self.view.inherit else { return false };
@@ -169,7 +176,11 @@ impl Out {
             row.changed = Some("This game".into());
         }
         if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
-            let line = if cx.own(keys) { "This game has its own." } else { "Not changed for this game." };
+            let line = match () {
+                _ if cx.own(keys) => "This game has its own.",
+                _ if cx.styled(keys) => "From the picture style.",
+                _ => "Not changed for this game.",
+            };
             row.scope_line = Some(line.into());
         }
         self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
@@ -373,8 +384,8 @@ pub struct Pages {
     pub live: Option<Live>,
     /// A game is running whose picture can be had, if a page asks.
     pub has_game: bool,
-    /// The room the page shown has for it, in pixels.
-    picture_px: Option<egui::Vec2>,
+    /// The page shown has room for it (not at 4:3).
+    room: bool,
 }
 
 impl Pages {
@@ -444,7 +455,23 @@ impl Pages {
         self.caught.clear();
         self.back = None;
         self.held = None;
-        (self.live, self.has_game, self.picture_px) = (None, false, None);
+        (self.live, self.has_game, self.room) = (None, false, false);
+    }
+
+    /// What Controls holds back for a slider still being dragged, as if it
+    /// had been let go: the values in `settings`, the keys in `kept`. For
+    /// the caller to save before [`Pages::hide`]. The devices' own file is
+    /// written here.
+    pub fn let_go(&mut self, settings: &mut GameSettings, joy: &mut Joy) -> bool {
+        if std::mem::take(&mut self.save_devices) {
+            if let Err(e) = joy.save() {
+                eprintln!("warning: the devices could not be saved: {e}");
+            }
+        }
+        let Some(h) = self.held.take() else { return false };
+        controls::lend(&h.values, settings);
+        self.kept.extend(h.keys);
+        true
     }
 
     /// Nothing is listened for or measured any more (with [`Pages::hide`]).
@@ -513,13 +540,12 @@ impl Pages {
 
     /// The page shown has the game's picture on it, so it is to be drawn.
     pub fn shows_picture(&self) -> bool {
-        self.live.is_some() && self.section == Section::Picture && self.picture_px.is_some()
+        self.live.is_some() && self.section == Section::Picture && self.room
     }
 
-    /// How big to draw the game's picture for the page shown, in pixels;
-    /// none where no preview is up.
-    pub fn picture_px(&self) -> Option<egui::Vec2> {
-        self.picture_px
+    /// A preview is up for the game's picture, so there is to be a texture.
+    pub fn wants_picture(&self) -> bool {
+        self.has_game && self.room
     }
 
     /// Every key is the screen's: the caller acts on none.
@@ -682,11 +708,10 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
-        let ppp = ctx.pixels_per_point();
-        let had = self.picture_px;
-        self.picture_px = self.kit.picture_box().filter(|_| self.section == Section::Picture).map(|r| r.size() * ppp);
+        let had = self.room;
+        self.room = self.kit.has_picture_box() && self.section == Section::Picture;
         // The first frame with room for the picture: the next one draws it.
-        if self.picture_px != had {
+        if self.room != had {
             ctx.request_repaint();
         }
         // While Controls is up it measures and waits, with no input to wake it.

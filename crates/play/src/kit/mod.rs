@@ -263,9 +263,9 @@ impl Kit {
         self.st.pictures.remove(&id);
     }
 
-    /// Where the last frame's detail panel had its preview, in points; none
-    /// at 4:3, where there is no panel.
-    pub fn picture_box(&self) -> Option<egui::Rect> {
+    /// Whether the last frame's detail panel had a preview: none at 4:3,
+    /// where there is no panel.
+    pub fn has_picture_box(&self) -> bool {
         self.st.picture_box
     }
 
@@ -365,7 +365,7 @@ impl Kit {
         let s = theme::scale(ctx);
         let time = ctx.input(|i| i.time);
         self.log = log::Log::default();
-        self.st.picture_box = None;
+        self.st.picture_box = false;
         let narrow = full.width() / s < grid::NARROW;
         let layout = &screen.layout;
 

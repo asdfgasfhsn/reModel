@@ -7,7 +7,7 @@ use crate::kit::spec::Preview;
 use crate::kit::spec::{Control, Entry, Row, Slider, Tab};
 use crate::kit::Value;
 use crate::menu::{self, custom_relief, render_choices, render_help, render_label, CREASES, RELIEF};
-use crate::settings::{Preset, PRESET_KEYS};
+use crate::settings::{Preset, PICTURE_KEYS};
 
 /// The row that opens Fine tuning.
 pub(super) const FINE: &str = "fine";
@@ -43,10 +43,12 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
 }
 
 /// The settings a style card sets: what dropping the game's own style
-/// removes. (Not the light or the frame: those are rows of their own.)
-fn style_keys() -> Keys {
+/// removes. (Not the light or the frame: those are rows of their own; nor
+/// smooth motion and run-ahead, which a style sets but the player may have
+/// set by hand on Speed.)
+pub(super) fn style_keys() -> Keys {
     static KEYS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| ["preset"].into_iter().chain(PRESET_KEYS).collect())
+    KEYS.get_or_init(|| ["preset"].into_iter().chain(PICTURE_KEYS).collect())
 }
 
 /// The first sentence, for a table's help that runs long.

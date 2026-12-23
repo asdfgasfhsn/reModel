@@ -1768,7 +1768,7 @@ impl Settings {
             return false;
         }
         if key == "preset" {
-            own.retain(|k, _| !PRESET_KEYS.contains(&k.as_str()));
+            own.retain(|k, _| !PICTURE_KEYS.contains(&k.as_str()));
         }
         let now = self.resolve(set).0;
         let mut layers = self.inherited_layers(set);
