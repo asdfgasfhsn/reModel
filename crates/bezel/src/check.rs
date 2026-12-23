@@ -301,6 +301,19 @@ fn extend_report(r: &mut Report, art: &frame::Art, sidecar: &Sidecar, k: f32) {
         let spans: Vec<String> = l.spans.iter().map(|s| format!("{}-{}", s[0], s[1])).collect();
         r.info(format!("extend: {band} {}{}", spans.join(", "), if l.tile { " (tile)" } else { " (fold)" }));
     }
+    // (Lines that name the same band are one band: a fold span in any of them takes the rest.)
+    let cut = sidecar.extend.iter().enumerate().any(|(i, l)| {
+        let band = || sidecar.extend.iter().filter(|o| o.band == l.band);
+        sidecar.extend[..i].iter().all(|o| o.band != l.band)
+            && band().all(|o| o.tile)
+            && band().map(|o| o.spans.len()).sum::<usize>() > 2
+    });
+    if cut {
+        r.warn(
+            "extend: a band with three or more tile spans and no fold span cuts tiles beside the parts between \
+             them; with two tile spans the cuts are only at the band's ends",
+        );
+    }
     if let Some(m) = sidecar.extend_max {
         r.info(format!("extend_max: shape {m:.2}"));
     }
@@ -447,7 +460,8 @@ fn extras(r: &mut Report, path: &Path, side: &Sidecar) {
     if side.marquee.is_some() {
         r.info(
             "marquee: drawn only with wings, and when the picture is held short of its shape or the frame leaves 20% \
-             of the width free each side; at Fill the screen, only in height the frame leaves free",
+             of the width free each side; at Fill the screen, or with under 5% free each side, only in height the \
+             frame leaves free",
         );
     }
     if let Some(w) = side.wide {
@@ -922,6 +936,21 @@ mod tests {
         assert!(r.mentions("a <- input.p1.btn3: none of the "), "said at once: {}", r.render());
         assert!(r.mentions("b <- game.rpm: none of the "), "said at once: {}", r.render());
         assert!(!r.mentions("b <- input.fire1: none of"), "guns have triggers: {}", r.render());
+    }
+
+    #[test]
+    fn three_tile_spans_with_nothing_to_fold_are_a_warning() {
+        let d = dir("tile-cuts");
+        let png = frame_png(400, 300, [60, 30, 340, 240]);
+        let says = |name: &str, extend: &str| {
+            put(&d, &format!("{name}.txt"), extend.as_bytes());
+            check(&put(&d, &format!("{name}.png"), &png), None).mentions("three or more tile spans")
+        };
+        let bottom = "extend = bottom 100-200\n";
+        assert!(says("three", &format!("extend = top 80-100, 180-200, 280-300 tile\n{bottom}")));
+        assert!(says("lines", &format!("extend = top 80-100, 180-200 tile\nextend = top 280-300 tile\n{bottom}")));
+        assert!(!says("two", &format!("extend = top 80-100, 280-300 tile\n{bottom}")));
+        assert!(!says("fold", &format!("extend = top 80-100, 180-200, 280-300 tile\nextend = top 220-260\n{bottom}")));
     }
 
     #[test]
