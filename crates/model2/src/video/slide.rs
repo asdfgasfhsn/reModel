@@ -12,6 +12,10 @@
 //! the way, to the one it has when it stands again, which is always the
 //! elements' own.
 //!
+//! The pieces' pixels on the screen are picked from the tile planes
+//! ([`Slides::mask`]); what a piece has past the screen's sides, which a wide
+//! view has room for, is read from its lines ([`Slides::past`]).
+//!
 //! That a line moves takes the frames before to tell ([`Tracker`], part of
 //! [`super::PanTracker`]); a frame drawn on its own has no sliding lines.
 
@@ -133,6 +137,32 @@ impl Band {
     }
 }
 
+/// A pixel of a piece past the screen's sides, where it goes in the extended
+/// HUD layer (`at`: `y * ext_w + ex`).
+pub(super) struct Past {
+    pub(super) at: usize,
+    pub(super) plane: usize,
+    /// Its map and cell there (`cy * 64 + cx`), the cell's entry, the row and
+    /// column in the tile, and the palette index there.
+    pub(super) map: usize,
+    pub(super) cell: usize,
+    pub(super) entry: usize,
+    pub(super) row: usize,
+    pub(super) col: usize,
+    pub(super) colour: usize,
+}
+
+/// Which of a frame's hits each of `past` goes in, one for each place, after
+/// the screen's [`WIDTH`] x [`HEIGHT`].
+pub(super) fn past_hits(past: &[Past]) -> impl Iterator<Item = (&Past, usize)> {
+    let (mut next, mut at) = (WIDTH * HEIGHT, usize::MAX);
+    past.iter().map(move |p| {
+        next += (p.at != at) as usize;
+        at = p.at;
+        (p, next - 1)
+    })
+}
+
 /// The frame's sliding pieces ([`super::PanTracker::slides`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slides([Band; SLIDES]);
@@ -196,6 +226,56 @@ impl Slides {
             }
         }
         Some(mask)
+    }
+
+    /// The high-priority tile pixels the pieces have past the screen's sides
+    /// (within their own `left..right`, so not what else the plane holds
+    /// there) that fall in an extended layer `ext_w` wide. `shift(n, y,
+    /// right)` is band `n`'s shift on line `y` at that side. They are sorted
+    /// by place, drawn before pen 0 and then plane A first: the first at a
+    /// place counts.
+    ///
+    /// None on a 512-pixel surface: the screen is nearly as wide, so what is
+    /// past one side of it is the piece's other end or its copy one surface
+    /// round, which would show beside it.
+    pub(super) fn past(&self, tiles: &[u8], ext_w: usize, shift: impl Fn(u8, usize, bool) -> usize) -> Vec<Past> {
+        let mut past = Vec::new();
+        for plane in 0..2 {
+            for (n, band) in self.bands().enumerate().filter(|b| b.1.plane as usize == plane) {
+                let (left, right) = (band.left as i32, band.right as i32);
+                for y in band.top as usize..band.bottom as usize {
+                    if line_scroll(tiles, plane, y).is_none_or(|(h, _)| h != band.scroll) {
+                        continue;
+                    }
+                    let line = Line::of(tiles, plane, y);
+                    if line.width == 512 {
+                        continue;
+                    }
+                    for (side, xs) in [(false, left..right.min(0)), (true, left.max(WIDTH as i32)..right)] {
+                        if xs.is_empty() {
+                            continue;
+                        }
+                        let by = shift(n as u8 + 1, y, side) as i32;
+                        for x in xs.filter(|x| (0..ext_w as i32).contains(&(x + by))) {
+                            let Some((map, cell, entry, col)) = line.tile(tiles, x) else { continue };
+                            let row = line.row & 7;
+                            past.push(Past {
+                                at: y * ext_w + (x + by) as usize,
+                                plane,
+                                map,
+                                cell,
+                                entry,
+                                row,
+                                col,
+                                colour: (entry & 0x7f80) >> 3 | pen(tiles, entry, row, col) as usize,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        past.sort_by_key(|p| (p.at, p.colour & 0xf == 0));
+        past
     }
 }
 
@@ -282,10 +362,17 @@ impl Line {
     /// The high-priority tile at screen column `x` (which may be off the
     /// screen): whether it has a drawn pixel there; None for none.
     fn high(&self, tiles: &[u8], x: i32) -> Option<bool> {
+        self.tile(tiles, x).map(|(_, _, entry, col)| pen(tiles, entry, self.row & 7, col) != 0)
+    }
+
+    /// The high-priority tile there: its map, cell and entry, and the column
+    /// in it.
+    fn tile(&self, tiles: &[u8], x: i32) -> Option<(usize, usize, usize, usize)> {
         let u = (x - self.scroll).rem_euclid(self.width) as usize;
         let map = self.maps[u / 512];
-        let entry = rd16(tiles, map * 0x2000 + ((self.row / 8) * 64 + u % 512 / 8) * 2) as usize;
-        (entry & 0x8000 != 0).then(|| pen(tiles, entry, self.row & 7, u & 7) != 0)
+        let cell = (self.row / 8) * 64 + u % 512 / 8;
+        let entry = rd16(tiles, map * 0x2000 + cell * 2) as usize;
+        (entry & 0x8000 != 0).then_some((map, cell, entry, u & 7))
     }
 }
 
@@ -725,6 +812,11 @@ mod tests {
                 s.scroll(20..21, x);
                 if let Some((l, r)) = s.next(&view, 20, RED) {
                     seen += 1;
+                    // Ended by the wide picture's sides only, never by the
+                    // screen's.
+                    if x < WIDTH as i32 && x + width > 0 {
+                        assert!(r - l == width || l == -pad || r >= WIDTH as i32 + pad, "{l}..{r} at {x}, {pad}");
+                    }
                     if let Some((was_l, was_r)) = last {
                         // Never back, never more than the ramp's step.
                         let most = (v as f32 * (1.0 + view.pad / RAMP)).ceil() as i32 + 1;
@@ -864,6 +956,101 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// The wide picture's columns (0 at the 4:3 left edge) of `row`'s HUD in
+    /// a colour.
+    fn columns(s: &mut Scene, view: &View, row: usize, colour: [u8; 3]) -> Vec<i32> {
+        let slides = s.tracker.slides(s.frame, &s.tiles, &s.palette, view);
+        let l = layers_2d(&s.tiles, &s.palette, &view.with_slides(slides), true);
+        (0..l.ext_w)
+            .filter(|&x| l.hud[((row * 8 + 4) * l.ext_w + x) * 4..][..4] == [colour[0], colour[1], colour[2], 255])
+            .map(|x| x as i32 - view.pad.round() as i32)
+            .collect()
+    }
+
+    /// On a 512-pixel surface the piece's copy, one surface further round, is
+    /// past a side of the screen as the piece leaves it: neither is drawn
+    /// there, only what the screen shows.
+    #[test]
+    fn no_copy_shows_beside_a_piece_on_a_512_pixel_surface() {
+        for view in views() {
+            let mut s = Scene::new();
+            put(&mut s.tiles, VSCROLL, 0x2000);
+            s.text(0, 20, 30, 1);
+            for x in (0..64).map(|i| 500 - 8 * i) {
+                s.scroll(20..21, x & 511);
+                s.frame += 1;
+                let on_screen = (0..WIDTH as i32).filter(|c| (c - x).rem_euclid(512) < 240).count();
+                assert_eq!(columns(&mut s, &view, 20, RED).len(), on_screen, "at {x}");
+            }
+        }
+    }
+
+    /// What the plane holds past a side and is no part of the piece (kept off
+    /// screen) stays unseen.
+    #[test]
+    fn only_the_piece_shows_past_the_sides() {
+        for view in views() {
+            let mut s = Scene::new();
+            s.text(0, 20, 30, 1);
+            // Another block, 10 cells behind it.
+            s.text(40, 20, 4, 2);
+            for x in (0..60_i32).map(|i| 470 - 8 * i) {
+                s.scroll(20..21, x);
+                s.frame += 1;
+                assert!(columns(&mut s, &view, 20, RED).len() <= 240, "at {x}");
+                // While its own place is off the screen.
+                if (WIDTH as i32..992).contains(&(x + 320).rem_euclid(1024)) {
+                    assert_eq!(columns(&mut s, &view, 20, GREEN), [] as [i32; 0], "at {x}");
+                }
+            }
+        }
+    }
+
+    /// Past the sides too, a tile's replacement is drawn: by the software
+    /// compose, and in the map a GPU draws from.
+    #[test]
+    fn a_tile_replaced_past_a_side() {
+        struct Green;
+        impl crate::enhance::Enhance for Green {
+            fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+                None
+            }
+            fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+            fn tile(&mut self, _: &TileInfo) -> Option<Arc<Rgba>> {
+                Some(Arc::new(Rgba { width: 8, height: 8, data: [0, 255, 0, 255].repeat(64) }))
+            }
+        }
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let mut s = Scene::new();
+        s.text(0, 20, 63, 1);
+        for x in [-60, -68] {
+            s.scroll(20..21, x);
+            s.next(&view, 20, RED);
+        }
+        let past: Vec<i32> = columns(&mut s, &view, 20, RED);
+        assert!(past.len() > WIDTH - 60, "{}", past.len());
+        let view = view.with_slides(s.slides());
+        let black = vec![0; view.width * view.height * 3];
+        let covered = vec![true; view.width * view.height];
+        let out = compose_enhanced(&s.tiles, &s.palette, Some((&black, &covered)), &view, &mut Green);
+        let plain = compose(&s.tiles, &s.palette, Some((&black, &covered)), &view);
+        let row = |px: &[u8], colour: [u8; 3]| -> Vec<usize> {
+            let row = &px[164 * view.width * 3..][..view.width * 3];
+            (0..view.width).filter(|&x| row[x * 3..][..3] == colour).collect()
+        };
+        assert!(row(&plain, RED).len() >= past.len());
+        assert_eq!(row(&out, GREEN), row(&plain, RED));
+        // The map: each of those columns has a hit of its own, replaced.
+        let l = layers_2d_replaced(&s.tiles, &s.palette, &view, true, &mut |_| Some(3), None);
+        let map = l.tiles.unwrap();
+        let cells = (0..l.ext_w).filter_map(|x| {
+            let src = map.hud_src[164 * l.ext_w + x] as usize;
+            (src != u32::MAX as usize).then(|| (map.hits[src * 2 + 1] >> 12) & 0xfff)
+        });
+        assert_eq!(cells.clone().count(), past.len());
+        assert!(cells.clone().all(|c| c == 3));
     }
 
     /// A line the window mask cuts between two maps is not one surface.

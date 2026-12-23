@@ -2064,7 +2064,12 @@ Games slide such lines by the scroll of a tile plane, so a line of a plane whose
 scroll moves (by at most 48 pixels a frame; a larger step is a jump) is known to be
 sliding, and the high-priority tiles on it are taken out of the elements above and
 moved as pieces of their own, whole, with what they carry past the screen's sides
-counted in.
+counted in and drawn: a piece is cut by the wide picture's edge only, never where
+the game's 4:3 screen ended. Only the piece's own extent shows out there (its
+words, with gaps of at most 64 pixels), not what else the plane holds. On a
+512-pixel surface nothing past the sides is drawn, since the piece's copy one
+surface round would show beside it, so those lines (`dynabb97`'s ticker, part of
+`stcc`'s help) end where the screen did.
 
 - *On the way* a piece has the shift of the third its centre is in, but goes from
   one third's to the next over 124 pixels around the boundary. So it comes in at the
@@ -2074,6 +2079,7 @@ counted in.
   the next 96. A row of a table so starts from where the table stood.
 - *Stopping*, at any scroll, it goes in 20 frames to where it is drawn standing, by
   the rules above. For a piece that stops inside a third that is mostly no way at all.
+  Once it has settled, what it had past the 4:3 screen's sides is no longer drawn.
 - *Redrawn on the way* (a word added, or one cleared past the side), its centre goes
   over to the new one in steps, not at once.
 
