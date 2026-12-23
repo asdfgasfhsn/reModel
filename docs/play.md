@@ -3769,7 +3769,6 @@ link game the sections that lose some say so. B or Esc goes back one level.
   SHARC blocks; 6.8 ms now) would run it dry
   every few seconds, modelled from its frame costs; the title bar counts
   underruns.
-- **Controls**: remap the game's keys and gamepad bindings, below.
 - **Quit reModel** (only in a game started with `--game`, until the
   launcher has been shown): quit straight from the game, keeping its EEPROM
   and a resume state as Back to games does; for a shortcut or a Steam Deck
@@ -3841,8 +3840,7 @@ and says so; the next sample is taken at once).
 
 ## Remapping
 
-**Settings > Controls** (the Esc menu's **Controls** row opens it too) has
-four tabs:
+**Settings > Controls** has four tabs:
 
 - **The game's own controls**, named by its kind ("Wheel and pedals", "Light
   guns", "Twin sticks", ...): wheels, sticks and other devices
@@ -4112,7 +4110,7 @@ set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
 trigger. It does nothing until something is bound to it (the player says so once
 for each model, when a menu is open and not over a running game; the Esc
-menu's Controls row and the launcher count the devices that wait), never moves the
+menu's Settings row and the launcher count the devices that wait), never moves the
 menus, takes no seat, and plays for the player whose input it is bound to
 (in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.
@@ -4414,8 +4412,9 @@ driver, under the user's cache folder).
   `board-model2a`, `board-model2b`, `board-model2c`) or with one kind of
   cabinet (`kind-driving`, `-handlebar`, `-ride-on`, `-gun`, `-twin-stick`,
   `-stick-and-buttons`, `-flight-stick`, `-special`). They are the same
-  `key = value` lines as a game's file, with only the keys set there. The
-  player has no page for them yet: they are for writing by hand. A data folder without a `scopes` folder (every folder
+  `key = value` lines as a game's file, with only the keys set there. **Save for…** in the
+  settings writes the cabinet kind's file, and the hardware's once it holds a
+  value for that setting; they can be written by hand too. A data folder without a `scopes` folder (every folder
   made so far) plays as before, and a player of an earlier version ignores
   the folder.
 
