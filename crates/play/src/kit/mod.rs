@@ -258,6 +258,17 @@ impl Kit {
         self.st.pictures.insert(id, (texture, uv, aspect));
     }
 
+    /// The picture `id` is gone (its texture is freed).
+    pub fn clear_picture(&mut self, id: u64) {
+        self.st.pictures.remove(&id);
+    }
+
+    /// Where the last frame's detail panel had its preview, in points; none
+    /// at 4:3, where there is no panel.
+    pub fn picture_box(&self) -> Option<egui::Rect> {
+        self.st.picture_box
+    }
+
     /// Whether the last frame painted `text` as a piece of its own.
     #[cfg(test)]
     pub fn painted(&self, text: &str) -> bool {
@@ -320,6 +331,7 @@ impl Kit {
     pub fn hide(&mut self) {
         self.st.frame = None;
         self.st.holds = false;
+        self.st.drag = None;
     }
 
     /// Show a toast (one with the same id is replaced).
@@ -353,6 +365,7 @@ impl Kit {
         let s = theme::scale(ctx);
         let time = ctx.input(|i| i.time);
         self.log = log::Log::default();
+        self.st.picture_box = None;
         let narrow = full.width() / s < grid::NARROW;
         let layout = &screen.layout;
 

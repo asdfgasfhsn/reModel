@@ -1660,6 +1660,18 @@ impl Settings {
         }
     }
 
+    /// Settings for a test: kept nowhere, read from nowhere.
+    #[cfg(test)]
+    pub fn for_test() -> Settings {
+        let nowhere = std::env::temp_dir().join("remodel-nowhere");
+        Settings { no_write: true, root: Some(nowhere), ..Settings::default() }
+    }
+
+    #[cfg(test)]
+    pub fn holds_writes(&self) -> bool {
+        self.holding
+    }
+
     /// Keep edits back from the files while `hold`; write them when it ends.
     /// What the settings resolve to changes at once either way.
     pub fn hold_writes(&mut self, hold: bool) {
@@ -1745,6 +1757,25 @@ impl Settings {
         }
         let own_now = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
         (self.defaults != all_before, own_now != own_before)
+    }
+
+    /// Whether taking `key` out of `set`'s own settings would change its
+    /// value: not so for a value its picture style gives, which has no line
+    /// of its own to take. (A style goes with all it sets.)
+    pub fn removal_changes(&mut self, set: &str, key: &str) -> bool {
+        let mut own = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
+        if own.remove(key).is_none() {
+            return false;
+        }
+        if key == "preset" {
+            own.retain(|k, _| !PRESET_KEYS.contains(&k.as_str()));
+        }
+        let now = self.resolve(set).0;
+        let mut layers = self.inherited_layers(set);
+        layers.push((own, Source::Game));
+        layers.push((self.cli.clone(), Source::CommandLine));
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        Self::stack(&layers, set).0.get(key) != now.get(key)
     }
 
     /// Drop `keys` from `set`'s own settings (a row's "reset to system").

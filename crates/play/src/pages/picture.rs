@@ -7,7 +7,7 @@ use crate::kit::spec::Preview;
 use crate::kit::spec::{Control, Entry, Row, Slider, Tab};
 use crate::kit::Value;
 use crate::menu::{self, custom_relief, render_choices, render_help, render_label, CREASES, RELIEF};
-use crate::settings::{Preset, BEZEL_KEYS, PICTURE_KEYS, SCREEN_KEYS};
+use crate::settings::{Preset, PRESET_KEYS};
 
 /// The row that opens Fine tuning.
 pub(super) const FINE: &str = "fine";
@@ -42,11 +42,11 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     }
 }
 
-/// The settings a style card sets: what dropping the game's own picture
-/// removes.
+/// The settings a style card sets: what dropping the game's own style
+/// removes. (Not the light or the frame: those are rows of their own.)
 fn style_keys() -> Keys {
     static KEYS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).chain(BEZEL_KEYS).collect())
+    KEYS.get_or_init(|| ["preset"].into_iter().chain(PRESET_KEYS).collect())
 }
 
 /// The first sentence, for a table's help that runs long.
@@ -334,8 +334,12 @@ fn look_value(cx: &Cx, out: &mut Out, name: &str) -> Entry {
         }
     };
     if let Entry::Row(row) = &mut row {
-        // One key holds every value: the mark is for the values tuned.
-        row.changed = row.changed.take().filter(|_| cx.s.look_tuning.contains_key(name));
+        // One key holds every value: the mark is for the values that differ.
+        let system = cx.view.inherit.map(|i| i.system.look_tuning.get(name));
+        row.changed = row.changed.take().filter(|_| system != Some(cx.s.look_tuning.get(name)));
+        if row.changed.is_none() && row.scope_line.as_deref() == Some("This game has its own.") {
+            row.scope_line = Some("Not changed for this game.".into());
+        }
     }
     row
 }

@@ -115,6 +115,9 @@ pub enum Scope {
 /// One row, or (with [`Control::Presets`]) a set of preset cards.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
+    /// A text row whose value is words, not text to edit: typing starts
+    /// with nothing.
+    pub starts_empty: bool,
     pub id: String,
     pub name: String,
     pub control: Control,

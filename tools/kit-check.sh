@@ -26,6 +26,20 @@ now() {
         grep -E "$PAT" "$f" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | sed "s|^|$f\t|" || true
     done | sort
 }
+# A test's folders stay in test code: a player that read one would find no
+# devices and write its own to it.
+strays=$(git ls-files --cached --others --exclude-standard "$SRC" | grep '\.rs$' | grep -v '[/_]tests\.rs$' |
+    xargs awk 'FNR == 1 { t = 0; p = 0 }
+        /^#\[cfg\(test\)\]$/ { p = 1; next }
+        p && /^(pub(\([a-z]+\))? )?mod [a-z_]+ \{/ { t = 1 }
+        { p = 0 }
+        !t && /remodel-test|no-such-folder/ { print FILENAME ":" FNR ": " $0 }
+        /^}/ { t = 0 }')
+if [ -n "$strays" ]; then
+    echo "kit-check: a test's folder is named outside test code:"
+    printf '%s\n' "$strays" | sed 's/^/    /'
+    exit 1
+fi
 found=$(now)
 count() { sed '/^$/d' | wc -l; }
 if [ "${1:-}" = --update ]; then

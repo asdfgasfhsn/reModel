@@ -293,7 +293,7 @@ pub struct GameJob {
     pub compare: Option<Compare>,
     /// A second copy of the picture, the window's size, for the settings
     /// screen's preview.
-    pub live: Option<wgpu::TextureView>,
+    pub live: Option<(wgpu::TextureView, model2::video::View)>,
     /// Link play: each machine's view and its top-left corner in the target,
     /// machine 0's first (drawn from `Core::frame`, the others from
     /// `Core::views`); `view` and `origin` of the job are not used.
@@ -409,12 +409,19 @@ fn draw_game_on(
     // Compare: the original's picture first, so what the renderer keeps of
     // the last frame drawn (shading and texture pack counts) is the chosen
     // one's.
-    let compare = job.compare.filter(|_| !f.is_empty());
+    let compare = job.compare.filter(|_| !f.is_empty() && job.live.is_none());
     if let Some(c) = &compare {
         let before = r.wipe_source(c.size.0, c.size.1, format);
         r.with_quality(c.before, |r| r.present_board(f, None, None, view, &before, format, origin));
     }
-    if f.is_empty() {
+    if let Some((texture, small)) = &job.live {
+        // The settings screen covers the window: the game is drawn for its
+        // preview alone, at the preview's size.
+        r.clear(target);
+        if !f.is_empty() {
+            r.present_board(f, None, None, small, texture, format, (0, 0));
+        }
+    } else if f.is_empty() {
         // Nothing captured yet: the black frame present_board would draw
         // of empty memory.
     } else if f.late() {
@@ -456,9 +463,6 @@ fn draw_game_on(
     }
     if let Some(c) = &compare {
         r.wipe(target, format, c.rect);
-    }
-    if let Some(live) = job.live.as_ref().filter(|_| !f.is_empty()) {
-        r.present_board(f, None, None, view, live, format, origin);
     }
     // Smooth shading: what the frame was drawn as, and its cost (a repeat
     // of a frame costs nothing: the renderer keeps its shading).

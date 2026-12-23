@@ -24,12 +24,12 @@ fn folder(
     help: &str,
 ) -> Entry {
     let mut row = Row::text(id, name, path.unwrap_or(DEFAULT)).every_game().help(help);
+    // ("The default" is what is shown, not a path to edit.)
+    row.starts_empty = path.is_none();
     row.scope_line = Some(note.to_string());
     out.row(cx, row, &[], move |t, did| {
         if let Did::Set(Value::Text(text)) = did {
-            // The field starts with what the row shows.
-            let text = text.trim();
-            let text = expand(text.strip_prefix(DEFAULT).unwrap_or(text).trim());
+            let text = expand(text.trim());
             match (folder, text.is_empty()) {
                 (Folder::Roms, true) => {}
                 (_, true) => t.actions.push(Action::SetFolder(folder, None)),

@@ -1865,19 +1865,19 @@ fn preview_quality() -> gpu::Quality {
     gpu::Quality { render: gpu::RenderRes::Board(1), ..gpu::Quality::default() }
 }
 
-/// The settings screen's picture of the running game: a texture of the
-/// window's `size`, the game in it at `view` and `origin` as in the window.
-/// None wanted (`size` None): the texture goes.
-fn live_picture(
-    g: &mut Gpu,
-    size: Option<[u32; 2]>,
-    view: &model2::video::View,
-    origin: (u32, u32),
-) -> Option<pages::Live> {
+/// The settings screen's picture of the running game: a texture the size
+/// of the room the page has for it (`room`, pixels), with the game's `view`
+/// scaled into it. None wanted (`room` None): the texture goes.
+fn live_picture(g: &mut Gpu, room: Option<egui::Vec2>, view: &model2::video::View) -> Option<pages::Live> {
     let format = g.config.format;
+    let size = room.map(|room| {
+        let aspect = view.width as f32 / view.height.max(1) as f32;
+        let (w, h) = if room.x / room.y > aspect { (room.y * aspect, room.y) } else { (room.x, room.x / aspect) };
+        [w.round().max(1.0) as u32, h.round().max(1.0) as u32]
+    });
     let core = g.drawer.core();
-    if g.live.as_ref().is_some_and(|t| Some(t.size) != size) {
-        if let Some(old) = g.live.take() {
+    if g.live.as_ref().is_some_and(|t| Some(t.0.size) != size) {
+        if let Some((old, _)) = g.live.take() {
             core.egui.free_texture(&old.id);
         }
     }
@@ -1896,15 +1896,19 @@ fn live_picture(
         });
         let tv = texture.create_view(&Default::default());
         let id = core.egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
-        g.live = Some(PreviewTarget { _texture: texture, view: tv, id, size });
+        g.live = Some((PreviewTarget { _texture: texture, view: tv, id, size }, *view));
     }
-    let (w, h) = (size[0] as f32, size[1] as f32);
-    let at = egui::pos2(origin.0 as f32 / w, origin.1 as f32 / h);
-    let part = egui::vec2(view.width as f32 / w, view.height as f32 / h);
+    let (target, game) = g.live.as_mut()?;
+    // As in the window, in fewer pixels (re-made each time: it may have
+    // changed its shape or its HUD).
+    let (sx, sy) = (size[0] as f32 / view.width as f32, size[1] as f32 / view.height as f32);
+    *game = *view;
+    (game.width, game.height) = (size[0] as usize, size[1] as usize);
+    (game.sx, game.sy) = (view.sx * sx, view.sy * sy);
     Some(pages::Live {
-        texture: g.live.as_ref()?.id,
-        uv: egui::Rect::from_min_size(at, part),
-        aspect: view.width as f32 / view.height as f32,
+        texture: target.id,
+        uv: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+        aspect: size[0] as f32 / size[1] as f32,
     })
 }
 
@@ -1926,7 +1930,7 @@ struct Gpu {
     overlay: Overlay,
     preview: Option<PreviewTarget>,
     /// The settings screen's preview of the running game, while it is up.
-    live: Option<PreviewTarget>,
+    live: Option<(PreviewTarget, model2::video::View)>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -2716,7 +2720,7 @@ impl Play {
     fn inherit_for(&mut self, set: &str) -> menu::Inherit {
         let system = self.settings.system_for(set);
         let own = std::array::from_fn(|i| {
-            self.sources[i] == settings::Source::Game && self.values.get(KEYS[i]) != system.get(KEYS[i])
+            self.sources[i] == settings::Source::Game && self.settings.removal_changes(set, KEYS[i])
         });
         menu::Inherit { system, own, origins: self.sources }
     }
@@ -3881,8 +3885,10 @@ impl Play {
             let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let alone = s.link.is_none() && !s.preview;
-            self.menu.pages.live = live_picture(g, (self.menu.on_pages() && alone).then_some([w, h]), &view, origin);
-            let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
+            self.menu.pages.has_game = self.menu.on_pages() && alone;
+            let preview = self.menu.pages.picture_px().filter(|_| self.menu.pages.has_game);
+            self.menu.pages.live = live_picture(g, preview, &view);
+            let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| (t.0.view.clone(), t.1));
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
@@ -3921,9 +3927,14 @@ impl Play {
                 r.set_light_rules(&s.game.shading, hud_mask(s.game));
                 r.set_quality(quality);
                 r.set_look(look_now.clone());
-                r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
-                if let Some(live) = &live {
-                    r.present_bus(&mut s.shown().bus, None, &view, live, format, origin);
+                match &live {
+                    // The page covers the window: the game is drawn for its
+                    // preview alone.
+                    Some((texture, small)) => {
+                        r.clear(&target);
+                        r.present_bus(&mut s.shown().bus, None, small, texture, format, (0, 0));
+                    }
+                    None => r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin),
                 }
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
@@ -6790,8 +6801,10 @@ impl Play {
             let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
             let scale = g.window.scale_factor() as f32;
             let size = [g.config.width, g.config.height];
-            let (gview, gorigin) = (g.view, g.origin);
-            menu.pages.live = live_picture(g, (menu.on_pages() && alone).then_some(size), &gview, gorigin);
+            menu.pages.has_game = menu.on_pages() && alone;
+            let preview = menu.pages.picture_px().filter(|_| menu.pages.has_game);
+            let gview = g.view;
+            menu.pages.live = live_picture(g, preview, &gview);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
@@ -6866,9 +6879,14 @@ impl Play {
         let vrr = self.vrr_active();
         let g = self.gpu.as_mut().unwrap();
         let mut game = game;
+        let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
+        if !self.menu.on_pages() && g.live.is_some() {
+            let view = g.view;
+            live_picture(g, None, &view);
+        }
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
-            gj.live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
+            gj.live = g.live.as_ref().filter(|_| shows).map(|t| (t.0.view.clone(), t.1));
         }
         let job = draw::Job {
             game,
@@ -7575,11 +7593,13 @@ impl Play {
         if system_mode {
             self.keep_system_values(values, &before);
         } else if let Some(set) = selected.map(|g| g.id) {
+            // (In this order, as in a game: what the menu changed, then
+            // what it takes out.)
+            self.keep_values(set, values);
             for keys in reset_keys {
                 self.settings.reset_keys(set, &keys);
                 self.use_values(set);
             }
-            self.keep_values(set, values);
         }
         // The Players screen's way out: Start plays the game it was opened for.
         if let Some(out) = players_out {
@@ -7827,6 +7847,8 @@ impl Play {
         // Whatever opens or closes the menu, the settings screen starts afresh.
         self.menu.pages.hide();
         self.menu.pages.close_devices(&mut self.joy);
+        // A drag it was closed in the middle of has ended.
+        self.settings.hold_writes(false);
         // The Esc menu opening, or a game reset, ends operator mode.
         self.operator = None;
         self.operator_armed = None;
@@ -9147,6 +9169,23 @@ fn menu_frame(
     menu.ui_with(ctx, values, prefs, view, bindings, Some(joy), &launcher::Nav::view_as_back(&presses(pad)))
 }
 
+/// The devices and kind profiles kept in `dir` (the data folder), as the
+/// player starts with them; says which files it could not use.
+fn start_joy(dir: std::path::PathBuf) -> joy::Joy {
+    let joy = joy::Joy::load(dir);
+    for (file, state) in joy.files() {
+        match state {
+            joy::FileState::Ok => {}
+            joy::FileState::OtherSystem(os) => {
+                let os = if os.is_empty() { "another system" } else { &os };
+                println!("controller    {file} was made on {os}: its devices are not used here")
+            }
+            joy::FileState::Unreadable(e) => println!("controller    {file} could not be read: {e}"),
+        }
+    }
+    joy
+}
+
 fn main() {
     // Hidden: a graphics probe in a child process (`gpustart`).
     {
@@ -9267,18 +9306,7 @@ fn main() {
     // A rumble wanted later builds a second gilrs then (`ff::Host`).
     let ff_main = settings.any_rumble();
     let gilrs = joy::source::builder().with_force_feedback(ff_main).build().ok();
-    // (A folder that doesn't exist: no test reads the player's.)
-    let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-test-no-such-folder"));
-    for (file, state) in joy.files() {
-        match state {
-            joy::FileState::Ok => {}
-            joy::FileState::OtherSystem(os) => {
-                let os = if os.is_empty() { "another system" } else { &os };
-                println!("controller    {file} was made on {os}: its devices are not used here")
-            }
-            joy::FileState::Unreadable(e) => println!("controller    {file} could not be read: {e}"),
-        }
-    }
+    let mut joy = start_joy(settings::data_dir());
     if let Some(g) = &gilrs {
         for (id, p) in g.gamepads() {
             joy.event(joy::source::SrcEvent::Connected(joy::source::seen(id, &p)), Instant::now());
@@ -10165,6 +10193,30 @@ mod menu_close_tests {
             assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());
             assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
         }
+    }
+
+    /// The player starts with the devices of the folder it is given.
+    #[test]
+    fn the_start_up_load_reads_the_folder_it_is_given() {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/start-joy");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let name = start_joy(d.clone()).files()[0].0.clone();
+        // (Not text: it can't be read, which only a look in there finds out.)
+        std::fs::write(d.join(&name), [0xff, 0xfe]).unwrap();
+        let state = start_joy(d.clone()).files()[0].1.clone();
+        assert!(matches!(state, joy::FileState::Unreadable(_)), "{state:?}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Settings closed in the middle of a drag holds nothing back.
+    #[test]
+    fn closing_the_menu_ends_a_held_write() {
+        let mut r = Rig::new();
+        r.play.set_menu(true);
+        r.play.settings.hold_writes(true);
+        r.play.set_menu(false);
+        assert!(!r.play.settings.holds_writes());
     }
 
     /// A slider being dragged is the caller's once it is let go: no file and
