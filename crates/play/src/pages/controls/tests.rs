@@ -1460,6 +1460,57 @@ fn what_is_pressed_is_lit_while_a_row_listens() {
     assert_eq!(lit(&mut d).len(), 1);
 }
 
+/// The same on the sticks: the focused row's part, and what is held on the
+/// other side only while a row listens.
+#[test]
+fn the_sticks_light_the_row_and_what_is_pressed() {
+    use crate::figure::{ArcadePart as A, Part, TwinPart as T};
+    use romset::controls::{Dir, RoleKind as K};
+    // (The game, the row, its part, the action whose button is held, its part.)
+    let cases = [
+        ("von", "device.lshot", Part::Twin(true, T::Trigger), K::RightButton(1), Part::Twin(false, T::Trigger)),
+        ("von", "device.rdash", Part::Twin(false, T::Top), K::LeftLever(Dir::Up), Part::Twin(true, T::Stick)),
+        ("vf2", "device.up", Part::Arcade(A::Stick), K::Button(2), Part::Arcade(A::Button(2))),
+        ("vf2", "device.guard", Part::Arcade(A::Button(3)), K::Start, Part::Arcade(A::MenuRight)),
+    ];
+    for (game, on, part, other, pressed) in cases {
+        let mut d = Desk::new(game);
+        d.bind_all();
+        d.focused = Some(on.into());
+        let lit = |d: &mut Desk| -> std::collections::HashSet<Part> {
+            d.figure().unwrap().marks.into_iter().filter(|m| m.lit).map(|m| m.part).collect()
+        };
+        let rows = d.rig.j.bindings(&d.rig.b);
+        let slot = rows
+            .iter()
+            .filter(|r| r.in_game && !r.analog)
+            .position(|r| r.role == crate::joy::RoleRef::Role(other))
+            .unwrap_or_else(|| panic!("{game}: no {other:?}"));
+        d.rig.set(super::scenes::STICK, Element::button(0x120 + slot as u16), 1.0);
+        assert_eq!(lit(&mut d), [part].into(), "{game}: {on}");
+        d.act(Event::Listen(on.into()));
+        assert_eq!(lit(&mut d), [part, pressed].into(), "{game}: {on} with {other:?}");
+        d.act(Event::CancelListen(on.into()));
+        assert_eq!(lit(&mut d), [part].into(), "{game}: {on}");
+    }
+}
+
+/// The note under the sticks is one row in the narrowest panel.
+#[test]
+fn the_sticks_note_is_one_row() {
+    for game in ["von", "vf2"] {
+        let f = Desk::new(game).figure().unwrap();
+        for size in crate::kit::gallery::SIZES {
+            let ctx = crate::kit::gallery::context(egui::vec2(size.0 as f32, size.1 as f32));
+            let s = crate::theme::scale_for(size.1 as f32);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                assert_eq!(f.note_rows(ui.painter(), 420.0 * s, s), 1, "{game} {size:?}");
+            });
+            out.textures_delta.clear();
+        }
+    }
+}
+
 /// At 4:3 the Pad tab gives the meters' room to the list, whatever has focus;
 /// they come while a row waits, and stay on the tuning pages.
 #[test]

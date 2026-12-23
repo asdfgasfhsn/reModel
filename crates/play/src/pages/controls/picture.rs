@@ -197,7 +197,7 @@ fn device(v: &View, art: Art, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listen
             None => {}
         }
     }
-    let note = matches!(art, Art::Twin | Art::Arcade).then_some("The buttons on your stick may be elsewhere.");
+    let note = matches!(art, Art::Twin | Art::Arcade).then_some("The game's actions; your buttons may sit elsewhere.");
     Figure { art: Some(art), marks: marks.marks(), loose: runs(loose), note, ..Figure::default() }
 }
 

@@ -700,12 +700,16 @@ impl Figure {
     /// Two lines of text.
     const LINE_H: f32 = 50.0;
     /// The note's one.
-    const NOTE_H: f32 = 28.0;
+    const NOTE_H: f32 = 22.0;
 
     /// The room of the lines under the picture.
     fn foot(&self) -> f32 {
-        let loose = if self.loose.is_empty() { 0.0 } else { Self::LINE_H };
-        loose + if self.note.is_some() { Self::NOTE_H } else { 0.0 }
+        // (Alone, the note has the room of the other line: one gap below both.)
+        match (self.note.is_some(), !self.loose.is_empty()) {
+            (false, false) => 0.0,
+            (true, true) => Self::NOTE_H + Self::LINE_H,
+            _ => Self::LINE_H,
+        }
     }
 
     /// The room it wants, design points.
@@ -755,6 +759,12 @@ impl Figure {
         Laid { picture, tags, placed, line }
     }
 
+    /// The rows the note takes at this width.
+    #[cfg(test)]
+    pub fn note_rows(&self, p: &Painter, width: f32, s: f32) -> usize {
+        self.note.map_or(0, |n| line(p, n.into(), width, s).rows.len())
+    }
+
     /// The line of what has no place, two rows at most.
     pub fn loose_line(&self, p: &Painter, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
         line(p, format!("Not on the picture: {}", self.loose.join(", ")), width, s)
@@ -785,7 +795,7 @@ impl Figure {
         let mut y = 8.0;
         for g in note.into_iter().chain(loose) {
             p.galley(laid.line.min + vec2(0.0, y * s), g, theme::TEXT_DIM);
-            y += Self::NOTE_H - 6.0;
+            y += Self::NOTE_H;
         }
     }
 }
