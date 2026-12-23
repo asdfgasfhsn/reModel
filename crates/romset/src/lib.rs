@@ -14,6 +14,7 @@ pub mod controls;
 pub mod datadir;
 pub mod feedback;
 pub mod games;
+pub mod ground;
 pub mod gun_cal;
 pub mod kept;
 pub mod link_port;
@@ -46,6 +47,7 @@ pub use controls::{
     Shifter, StickDirs, ViewCycle,
 };
 pub use feedback::{Feedback, FfProtocol, Kind as FfKind};
+pub use ground::{Ground, Surface, Under};
 pub use kept::Kept;
 pub use sha1::sha1_hex;
 pub use variants::{ChipSwap, Variant, VariantKind};

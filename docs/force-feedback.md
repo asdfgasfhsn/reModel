@@ -294,6 +294,38 @@ felt either. In the runs above, whose wheel is turned over 14 frames, about a th
 
 **No pad was used: how any of this feels is untested.**
 
+### The ground (`daytona`)
+
+Rough ground is a state of the car, not an event, but it is one a driver feels, so it
+rumbles beside the events. It is read from the game's RAM, not from the commands: the
+drive board is told of grass only as a tap of UNCENTERING every 40 frames, and of the
+kerb with level 0, which plays nothing (section 7.2).
+
+- A game states its ground in `crates/romset/src/games/ground.rs` (`romset::Ground`):
+  the ground words of the left and of the right wheels, the grounds that are felt (a
+  name, the word's bits, a level), the speed word, the speeds from which the car moves
+  and from which the rumble grows no more, the word and range that say the game is
+  being driven, and whether the game's UNCENTERING taps say the same thing
+  (`covers_uncenter`). A game whose ground is not listed has no ground rumble.
+- **Motors** (`crates/play/src/ff.rs`): the small motor alone, 0.45 just moving to 0.8
+  at `fast` (`GROUND_SLOW`, `GROUND_FAST`), times the ground's level (`daytona`: grass
+  1, kerb 0.8), times 0.8 with one side only (`GROUND_ONE_SIDE`), at the gain. A hit
+  plays over it as before: the big motor is the hit's alone, the small one takes the
+  higher of the two.
+- A touch lasts 6 frames at least (`GROUND_LEAST_FRAMES`, 0.1 s), so a kerb crossed at
+  speed reaches the motor; a longer stretch ends with the frame the wheels leave it.
+  It stops with the car standing (under 5 km/h), the game not driven, and wherever the
+  event rumble stops (paused, state load, 150 ms without a frame).
+- While it plays, `daytona`'s UNCENTERING is not (the taps would be a hit every 40
+  frames over it). On the road it plays as before (after a car contact).
+- `--ff-log` writes a line for every frame with ground, ending
+  `ground=LEFT/RIGHT level=N`.
+
+Measured (`remodel-play --ff-log`, Beginner course, a scripted driver's inputs, 2026-12-23):
+a lap kept on the road (3,400 frames, frames 2400-5800, 225 km/h) had no ground rumble; one
+driven 8 units further to the inside had 258 frames of it (7.6%) in three stretches, exactly
+the frames on which a wheel's word had grass or kerb. **Not felt on a pad.**
+
 Built since: the menu rows (Rumble, Rumble strength, Test rumble: Settings >
 Controls > Pad > Rumble, docs/play.md "Rumble"). Not built: wheels (constant
 force, spring), the trigger motors, slew limiting beyond the 6-frame pulse,
@@ -411,7 +443,7 @@ The sender (`0x1BD5C`, once a frame in play) takes the first line that applies. 
 | `+0xD8` is -112 or 400 | `0x27` | [code], never seen |
 | Hard hit on a wall (`+0xF0` is 32 or 10) | `0x57` (wall on the right), `0x67` (left) | [code]; pictures |
 | Scrape along a wall (`+0x9D` is 16 or 10) | `0x53` (right), `0x63` (left) | [code]; pictures |
-| Bit 8 of the left wheels' ground word (`+0x1BE`), of the right's (`+0x1C0`) | `0x60`, `0x50`, at most every 32 frames | [code]; which ground is [unconfirmed] |
+| Bit 8 of the left wheels' ground word (`+0x1BE`), of the right's (`+0x1C0`) | `0x60`, `0x50`, at most every 32 frames | [code]; the ground is the kerb (pictures; docs/games/daytona.md, "The ground") |
 | Bits 2-3 of either (rough ground) | `0x42`, 20 frames later `0x32`, over and over; standing still `0x10` | [code] |
 | Otherwise, speed `v` (`+0x18`, km/h) under 64 | `0x20 + (63 - v) / 8`: CLUTCH 7 standing, 0 at 56-63 | [code], all matched |
 | Otherwise | `0x38 + (v - 63) / 64`: CENTERING 8 and up with speed | [code], all matched |

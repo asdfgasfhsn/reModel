@@ -1379,7 +1379,12 @@ left out. `overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
 a new set-up, or `overrev`'s next one; the others are silent. `srallyc`'s own
 force setting scales what it sends: below its default the pad misses more
 crashes, and at 0 nearly all. The rule and the numbers are in
-docs/force-feedback.md, section 6. Other games
+docs/force-feedback.md, section 6.
+
+`daytona` also has a **ground rumble**: while the wheels are on grass or on a
+kerb and the car moves, the small motor runs, stronger with speed and lighter
+with one side's wheels than with both. It stops on the road (the road itself is
+silent), with the car standing, and wherever the other rumble stops. Other games
 with the setting on print an `ff` line saying their commands are not decoded.
 How it feels is not tested: tune with `--ff-log FILE`, a
 line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
