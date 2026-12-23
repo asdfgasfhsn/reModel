@@ -28,6 +28,12 @@ Japanese release), which is supported too ("`sfight`" below).
 - *Confirmed (by the input test, then by running it):* the same ports as
   `fvipers`: bit 0 punch, 1 kick, 2 barrier; directions, coins and starts
   as there (one coin a credit).
+- *Chosen, not a finding:* on an arcade stick the buttons are barrier, punch,
+  kick from the left (the manifest's roles `Button(1)` to `Button(3)`), as in
+  `doa`, so one stick profile fits all five fighting games (`docs/play.md`,
+  "The picture"). The project's owner chose this order; the cabinet's own
+  panel is *unconfirmed*. The port bits above and the bezel signals
+  `input.p1.btn1` to `btn3` (punch, kick, barrier) do not follow it.
 - *Confirmed (by running it):* `make run GAME=schamp INPUT=coin-start`
   boots, attracts (the story, the character line-up and a fight demo),
   coins up, takes Sonic and fights Knuckles through rounds and replays

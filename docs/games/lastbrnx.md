@@ -81,6 +81,12 @@ which aren't supported as sets of their own.
   kick and guard, player 2's punch, down and right, coin 1, start 1 and
   test; *unconfirmed:* coin 2, start 2, service and player 2's other
   bits (assumed from the layout).
+- *Chosen, not a finding:* on an arcade stick the buttons are guard, punch,
+  kick from the left (the manifest's roles `Button(1)` to `Button(3)`), as in
+  `doa`, so one stick profile fits all five fighting games (`docs/play.md`,
+  "The picture"). The project's owner chose this order; the cabinet's own
+  panel is *unconfirmed*. The port bits above and the bezel signals
+  `input.p1.btn1` to `btn3` (punch, kick, guard) do not follow it.
 - *Confirmed (by running it):* `make run GAME=lastbrnx INPUT=coin-start`
   boots (the warning, the SEGA logo, "INSERT COIN(S)"), attracts (a fight
   demo in Cross Street with the title), coins up, takes the first fighter
