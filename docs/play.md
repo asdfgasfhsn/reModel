@@ -2877,7 +2877,7 @@ The player's own keys are the same for every game:
 | F5, F9 | quick save, quick load (in photo mode, F5 saves the frame shown, also one scrubbed back to: `docs/photo-mode.md`, "Time") |
 | F6 | the steering feel, or Direct and back (A/B; "Steering feel", below): a notice says which is on; kept for the game being played, not saved |
 | F7 | the performance overlay: Off, Compact, Full, Off ("Performance overlay", below); saved |
-| F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, the red shutter takes the photo, B leaves), never a panel over the picture |
+| F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, Take photo or A takes the photo, B leaves), never a panel over the picture |
 | F11 | fullscreen |
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).

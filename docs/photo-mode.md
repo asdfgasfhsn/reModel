@@ -23,7 +23,7 @@ F8 (or **Photo mode** in the Esc menu, **Select + Y** on a gamepad (hold
 Select, press Y), or `--photo` for scripted runs) opens it on the frame shown. The game, its sound and its clock pause; a
 compact dock along the bottom edge holds the settings (never a panel over the
 picture), and the window shows the photo as it will be taken, at the
-window's size. Enter, Space, the dock's red shutter button or the pad's A
+window's size. Enter, Space, the dock's **Take photo** button or the pad's A
 takes it: drawn at the chosen size, read back and
 written on another thread to
 `reModel/<set>/<set>-<time>-<frame>.png` in your pictures folder (on
@@ -46,17 +46,17 @@ photo mode and the game goes on.
 | Zoom (field of view) | Z, X | LT, RT |
 | Focus on a point | double-click it | |
 | HUD on or off | Tab | X |
-| Dock on or off (Hide UI: only the picture is left, and a small "Show controls") | H | Y |
+| Dock on or off (Hide UI: only the picture is left, and a small "Show" button) | H | Y |
 | Reset the camera | Backspace | Select |
 | Tabs | `[` `]`, or click | LB, RB |
 | The dock's cells | PageUp, PageDown to walk them, `,` `.` to change one; or click its arrows (held, they repeat) | d-pad up and down walk the cells (down off the last goes to the tab bar, up comes back), left and right change the one focused (held, they repeat) or move along the bar |
-| Take a photo | Enter, Space, the shutter button | A (on a value; on a button A presses it) |
-| Leave | Esc, F8, **Leave** | B, Start, Guide |
+| Take a photo | Enter, Space, **Take photo** | A (on a value; on a button A presses it) |
+| Leave | Esc, F8, **Back** | B, Start, Guide |
 
 The dock shows one tab at a time, as a row of cells (name, value, `<` `>`;
 text is never under 14 points at 720p), with the tab bar under it: **Hide**
 (Y), the tabs, **Grid** (a rule-of-thirds grid over the picture, inside the
-letterbox; it is not in the photo), **Leave** (B) and the shutter. The dock
+letterbox; it is not in the photo), **Take photo** and **Back**. The dock
 and its margin take at most 140 points of a 720-point window; the photo is
 drawn on its own, so none of it is ever in a shot. When a photo is written, a
 notice at the top names the file. A setting that does nothing as things are is

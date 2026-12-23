@@ -1,5 +1,7 @@
 use super::*;
 use crate::photo::{saved_notice, Options, Res};
+use crate::theme;
+use egui::{pos2, vec2};
 
 fn options() -> Options {
     Options {
@@ -111,8 +113,10 @@ impl Rig {
         self.frame(vec![button(false)])
     }
 
-    fn bar_y(&self) -> f32 {
-        self.m.dock.top + (PAD_Y + CELLS + GAP + BAR / 2.0) * theme::scale_for(self.size.y)
+    /// Which cell has the pad's focus (none: the bar).
+    fn cell(&self) -> Option<usize> {
+        let on = self.m.dock.focused.as_ref()?;
+        self.m.dock.cells.iter().position(|c| c == on)
     }
 
     /// The pad's focus on the bar's far end (`nav` Left or Right).
@@ -169,7 +173,7 @@ fn tabs_with_nothing_to_set_are_left_out() {
 #[test]
 fn the_pad_walks_a_tab_and_changes_values() {
     let mut r = Rig::new();
-    assert!(r.m.dock.focus.focused().is_some_and(|id| r.m.dock.cells.first() == Some(&id)), "on the first cell");
+    assert_eq!(r.cell(), Some(0), "on the first cell");
     let zoom = r.m.camera.zoom;
     r.press(Nav::Right);
     assert!(r.m.camera.zoom > zoom, "right on Field of view zooms");
@@ -182,15 +186,15 @@ fn the_pad_walks_a_tab_and_changes_values() {
     // Reset is a button: A presses it.
     r.m.camera.zoom = 3.0;
     r.presses(2, Nav::Down);
-    assert_eq!(r.m.dock.focus.focused(), r.m.dock.cells.last().copied());
+    assert_eq!(r.cell(), Some(r.m.dock.cells.len() - 1));
     r.press(Nav::Accept);
     assert_eq!(r.m.camera.zoom, 1.0, "Reset camera");
     assert!(r.actions.is_empty());
     // Down again is the bar; up comes back to the cell it left.
     r.press(Nav::Down);
-    assert!(r.m.dock.focus.focused().is_some_and(|id| !r.m.dock.cells.contains(&id)), "on the bar");
+    assert_eq!(r.cell(), None, "on the bar");
     r.press(Nav::Up);
-    assert_eq!(r.m.dock.focus.focused(), r.m.dock.cells.last().copied());
+    assert_eq!(r.cell(), Some(r.m.dock.cells.len() - 1));
     // A on a value takes the photo, as it always did.
     r.press(Nav::Up);
     r.press(Nav::Accept);
@@ -199,22 +203,22 @@ fn the_pad_walks_a_tab_and_changes_values() {
 
 #[test]
 fn the_bar_is_reached_from_the_pad() {
-    // Right along the bar ends on the shutter: A takes the photo.
+    // Right along the bar ends on Back, which leaves; before it the shutter.
     let mut r = Rig::new();
     r.go_end(Nav::Right).press(Nav::Accept);
+    assert!(matches!(r.actions.as_slice(), [Action::Leave]), "{:?}", r.actions);
+    let mut r = Rig::new();
+    r.go_end(Nav::Right).press(Nav::Left).press(Nav::Accept);
     assert!(matches!(r.actions.as_slice(), [Action::Take]), "the shutter: {:?}", r.actions);
     // The left end is Hide UI.
     let mut r = Rig::new();
     r.go_end(Nav::Left).press(Nav::Accept);
     assert!(!r.m.ui, "Hide UI");
     assert!(r.actions.is_empty());
-    // Between them: the tab buttons, and Leave.
+    // Between them: the tab buttons, and the grid.
     let mut r = Rig::new();
     r.go_end(Nav::Left).presses(3, Nav::Right).press(Nav::Accept);
     assert_eq!(r.m.tab, Tab::Focus, "Hide, Camera, Time, then Focus");
-    let mut r = Rig::new();
-    r.go_end(Nav::Right).press(Nav::Left).press(Nav::Accept);
-    assert!(matches!(r.actions.as_slice(), [Action::Leave]), "{:?}", r.actions);
     let mut r = Rig::new();
     r.go_end(Nav::Right).presses(2, Nav::Left).press(Nav::Accept);
     assert!(r.m.dock.grid, "the thirds grid");
@@ -223,23 +227,23 @@ fn the_bar_is_reached_from_the_pad() {
 #[test]
 fn hiding_the_dock_leaves_the_picture() {
     let mut r = Rig::new();
-    assert!(r.shows("Camera") && r.shows("Hide (Y)") && r.shows("PHOTO"));
+    assert!(r.shows("Camera") && r.shows("Hide") && r.shows("PHOTO"));
     r.m.ui = false;
     r.frame(vec![]).frame(vec![]);
     assert!(!r.shows("Camera") && !r.shows("Field of view") && !r.shows("PHOTO"));
     assert_eq!(r.m.dock.height, 0.0, "no dock");
-    assert!(r.shows("Show controls (Y)"), "a small way back");
+    assert!(r.shows("Show"), "a small way back");
     // The way back works with the mouse, and the pad's presses are not kept.
     r.m.press(Nav::Right);
     r.frame(vec![]);
-    let at = r.at("Show controls (Y)");
+    let at = r.at("Show");
     r.click(at + vec2(20.0, 10.0));
     assert!(r.m.ui);
     r.frame(vec![]);
     assert!(r.shows("Camera"));
     assert_eq!(r.m.camera.zoom, 1.0, "the press made while hidden did nothing");
     // The Hide button hides.
-    let at = r.at("Hide (Y)");
+    let at = r.at("Hide");
     r.click(at + vec2(20.0, 10.0));
     assert!(!r.m.ui);
 }
@@ -256,30 +260,31 @@ fn the_mouse_reaches_everything() {
     // An arrow: Exposure's right arrow, a cell's right edge.
     r.frame(vec![]);
     let s = 1.0;
-    let (left, width) = (50.0 + PAD_X, WIDTH - 2.0 * PAD_X);
+    let (left, width) = (50.0 + 14.0, WIDTH - 28.0);
     let cell = (width - 8.0 * 5.0) / 6.0;
-    let arrow = pos2(left + cell - 18.0 * s, r.m.dock.top + (PAD_Y + 30.0) * s);
+    let arrow = pos2(left + cell - 15.0 * s, r.m.dock.top + (8.0 + 42.0) * s);
     let before = r.m.look.exposure;
     r.click(arrow);
     assert!(r.m.look.exposure > before, "{} > {before}", r.m.look.exposure);
     // The shutter and Leave.
-    let at = r.at("Leave (B)");
+    let at = r.at("Back");
     r.actions.clear();
     r.click(at + vec2(10.0, 8.0));
     assert!(matches!(r.actions.as_slice(), [Action::Leave]));
     r.actions.clear();
-    r.click(pos2(left + width - 24.0, r.bar_y()));
+    let at = r.at("Take photo");
+    r.click(at + vec2(10.0, 8.0));
     assert!(matches!(r.actions.as_slice(), [Action::Take]), "{:?}", r.actions);
     // The thirds grid.
     let at = r.at("Grid");
     r.click(at + vec2(10.0, 8.0));
     assert!(r.m.dock.grid);
-    // A switch toggles from the middle of its cell.
+    // A switch toggles from a click on its value's line.
     r.m.tab = Tab::Frame;
     r.frame(vec![]).frame(vec![]);
     let hud = r.at("HUD");
     assert!(!r.m.opts.hud);
-    r.click(hud + vec2(40.0, 20.0));
+    r.click(hud + vec2(40.0, 26.0));
     assert!(r.m.opts.hud);
 }
 
