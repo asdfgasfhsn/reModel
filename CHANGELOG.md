@@ -13,13 +13,9 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.23.0-rc2 (2026-12-24): settings on one screen, controller set-up and rumble
 
-- Rumble: a long scrape along a wall in `sgt24h` goes down after a second, as in `indy500`. Crashes keep their full strength.
-
-## 0.23.0-rc1 (2026-12-24): settings on one screen, controller set-up and rumble
-
-This is a release candidate, for trying out before 0.23.0. Changes to the menus are still to come.
+This is a release candidate, for trying out before 0.23.0, and the first one with files to download. Changes to the menus are still to come.
 
 **Wheels, pedals, shifters and other controllers without a gamepad's layout have to be set up again** (Settings > Controls, **Set up**). Until 0.22 they were read as if they were gamepads, so a pedal could arrive as a trigger or not at all. Gamepads work as before.
 
@@ -45,13 +41,17 @@ This is a release candidate, for trying out before 0.23.0. Changes to the menus 
 - **Rumble in six driving games, on by default for gamepads** (#25; Settings > Controls > Pad > Rumble turns it off, or sets the strength). Tried with one pad, a DualShock 4 on Linux; macOS has none.
   - Walls and other cars are felt in `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and `sgt24h`, light touches too, and hard crashes more in all but `indy500`. Where a game does not send a touch to the cabinet's wheel, it is read from the game's memory; the game itself runs as before.
   - Grass rumbles lightly while a wheel is on it, more with speed, in all of those but `overrev`; in `daytona` kerbs do too.
-  - Steering and the plain road are silent: `stcc` and `srallyc` no longer buzz through corners. A long scrape along a wall in `indy500` goes down after a second.
+  - Steering and the plain road are silent: `stcc` and `srallyc` no longer buzz through corners. A long scrape along a wall in `indy500` and `sgt24h` goes down after a second; crashes keep their full strength.
   - Hits are stronger and last longer than in 0.22, since a light one was hardly felt, and Auto strength is now 100%. The motors stop when no game frame has run for 150 ms (a network game that waits, a hidden window) and when a state is loaded.
   - If you had turned rumble on in 0.22 and off again, turn it off once more: the older version did not save "off", as that was the default.
   - Of the other revisions, `srallycb`, `srallyp` and `overrevb` do the same; the rest play only what the game sends its wheel. Other games have no rumble yet.
 - `remodel-play --gun-dump` records what light guns and mice send (#22) and writes it to `gun-dump.txt` in the data folder, for a report. Device paths, addresses and your user name are left out. Steps, also for Windows: docs/play.md. Guns themselves work as before.
 - Built-in frames: the light-gun frame widens with the picture, up to 16:9; the driving frame's checker strip keeps whole squares at every width; the frame lighting no longer has a step where a side panel meets the wall.
 - Your own frames: a sign above the frame (`marquee`) no longer makes the picture smaller to fit. It is drawn only where the frame leaves the height free, so a 16:9 frame on a 16:9 display with Screen shape on Fill the screen, which showed its sign in 0.22.0, no longer does. `remodel bezel check` says when a sign is drawn. A strip with two repeating (`tile`) spans is cut only at its two ends.
+
+## 0.23.0-rc1 (2026-12-24): tagged, never published
+
+Its macOS package could not be built, so it has no files. Its changes are listed under 0.23.0-rc2, which adds the packaging fix and the gentler scrape in `sgt24h`.
 
 ## 0.22.0 (2026-12-23): bezels
 
