@@ -133,7 +133,9 @@ pub fn f(v: u32) -> f64 {
 
 /// `x` rounded to a float word: single precision (computing in `f64` and
 /// rounding once gives IEEE single's results, so in range nothing changes),
-/// using exponent 255 as an ordinary binade and saturating beyond it.
+/// using exponent 255 as an ordinary binade and saturating beyond it. What is
+/// no number (0/0, the only way to one) saturates too, with the sign set, as an
+/// x86's has it (*unconfirmed*), and not the host's, which an ARM's is not.
 pub fn word(x: f64) -> u32 {
     let r = x as f32;
     if r.is_finite() {
@@ -143,7 +145,7 @@ pub fn word(x: f64) -> u32 {
     if h.is_finite() && (h.to_bits() >> 23) & 0xff == 0xfe {
         h.to_bits() + (1 << 23)
     } else {
-        (if x.is_sign_negative() { 0x8000_0000 } else { 0 }) | 0x7fff_ffff
+        (if x.is_sign_negative() || x.is_nan() { 0x8000_0000 } else { 0 }) | 0x7fff_ffff
     }
 }
 

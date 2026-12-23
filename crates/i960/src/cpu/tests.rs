@@ -249,6 +249,100 @@ fn single_precision_add() {
     assert_eq!(f32::from_bits(cpu.r[G2 as usize]), 3.75);
 }
 
+/// The NaN an operation gives is the same on every host: a new one is one
+/// fixed pattern, an operand's own goes on, and of two the one with the greater
+/// fraction (80960KB manual, "Operations on NaNs").
+#[test]
+fn nans_do_not_depend_on_the_host() {
+    const NEW: u32 = 0xffc0_0000;
+    const INF: u32 = 0x7f80_0000;
+    let one = 1.0f32.to_bits();
+    let single = |op: u32, a: u32, b: u32| {
+        let (mut cpu, mut ram) = setup(&[reg(op, G0, G1, G2, false)]);
+        (cpu.r[G0 as usize], cpu.r[G1 as usize]) = (a, b);
+        run(&mut cpu, &mut ram, 1);
+        cpu.r[G2 as usize]
+    };
+    let (div, mul, sub, add, rem) = (0x78b, 0x78c, 0x78d, 0x78f, 0x683);
+    // New ones: 0/0, inf/inf, inf*0, inf-inf, inf + -inf, 0 rem 0.
+    for (op, a, b) in [
+        (div, 0, 0),
+        (div, 0x8000_0000, 0),
+        (div, INF, INF),
+        (mul, INF, 0),
+        (mul, 0, INF | 1 << 31),
+        (sub, INF, INF),
+        (add, INF, INF | 1 << 31),
+        (rem, 0, one),
+    ] {
+        assert_eq!(single(op, a, b), NEW, "{op:x} {a:x} {b:x}");
+    }
+    for op in [div, mul, sub, add, rem, 0x680, 0x681, 0x682] {
+        // One operand's, either way round, its sign and fraction kept.
+        for nan in [0x7fc0_0000, 0xffc0_0000, 0x7fff_ffff, 0xffd2_3456] {
+            assert_eq!(single(op, nan, one), nan, "{op:x} {nan:x}, 1");
+            assert_eq!(single(op, one, nan), nan, "{op:x} 1, {nan:x}");
+            // A new NaN's operands do not count beside it.
+            assert_eq!(single(op, INF, nan), nan, "{op:x} inf, {nan:x}");
+        }
+        // A signalling one is quieted.
+        assert_eq!(single(op, 0xff80_0001, one), 0xffc0_0001, "{op:x}");
+        // Of two, the greater fraction, whatever the signs; a signalling one's
+        // is the smaller.
+        for (a, b, want) in [
+            (0x7fc0_0001, 0xffc0_0002, 0xffc0_0002),
+            (0xffc0_0002, 0x7fc0_0001, 0xffc0_0002),
+            (0x7fbf_ffff, 0xffc0_0001, 0xffc0_0001),
+            (0xffc0_0001, 0x7fbf_ffff, 0xffc0_0001),
+        ] {
+            assert_eq!(single(op, a, b), want, "{op:x} {a:x} {b:x}");
+        }
+    }
+    // One operand: sqrt(-1), sin, cos and tan of infinity, log2(-1) by logr.
+    let unary = |op: u32, a: u32| {
+        let (mut cpu, mut ram) = setup(&[reg(op, G0, 0, G2, false)]);
+        cpu.r[G0 as usize] = a;
+        run(&mut cpu, &mut ram, 1);
+        cpu.r[G2 as usize]
+    };
+    assert_eq!(unary(0x688, (-1.0f32).to_bits()), NEW);
+    for op in [0x68c, 0x68d, 0x68e] {
+        assert_eq!(unary(op, INF), NEW, "{op:x}");
+    }
+    assert_eq!(single(0x682, (-1.0f32).to_bits(), one), NEW);
+    for op in 0x688..=0x68e {
+        assert_eq!(unary(op, 0xffd2_3456), 0xffd2_3456, "{op:x}");
+    }
+    // To an integer (cvtri, cvtzri): 0, as before.
+    for op in [0x6c0, 0x6c2] {
+        assert_eq!(unary(op, NEW), 0, "{op:x}");
+        assert_eq!(unary(op, 0x7fc0_0000), 0, "{op:x}");
+    }
+    // scaler: infinity times 2^-5000, and a NaN.
+    let scaled = |v| single(0x677, (-5000i32) as u32, v);
+    assert_eq!((scaled(INF), scaled(0xffd2_3456)), (NEW, 0xffd2_3456));
+}
+
+#[test]
+fn long_real_nans_do_not_depend_on_the_host() {
+    let long = |op: u32, a: u64, b: u64| {
+        let (mut cpu, mut ram) = setup(&[reg(op, G0, G2, G4, false)]);
+        for (r, v) in [(G0, a), (G2, b)] {
+            (cpu.r[r as usize], cpu.r[r as usize + 1]) = (v as u32, (v >> 32) as u32);
+        }
+        run(&mut cpu, &mut ram, 1);
+        u64::from(cpu.r[G5 as usize]) << 32 | u64::from(cpu.r[G4 as usize])
+    };
+    let one = 1.0f64.to_bits();
+    assert_eq!(long(0x79b, 0, 0), 0xfff8_0000_0000_0000);
+    for nan in [0x7ff8_0000_0000_0000, 0xfff8_0000_0000_0001] {
+        assert_eq!(long(0x79f, nan, one), nan);
+        assert_eq!(long(0x79d, one, nan), nan);
+    }
+    assert_eq!(long(0x79c, 0x7ff8_0000_0000_0001, 0xfff8_0000_0000_0002), 0xfff8_0000_0000_0002);
+    assert_eq!(long(0x79c, 0xfff8_0000_0000_0002, 0x7ff8_0000_0000_0001), 0xfff8_0000_0000_0002);
+}
+
 /// `scaler` (0x677) scales a single real, leaving the next register alone
 /// (`daytona`'s camera eases toward a new view with it: as a long real it
 /// changed the next register and the view flew off).
