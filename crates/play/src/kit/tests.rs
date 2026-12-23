@@ -624,8 +624,7 @@ fn every_pad_action_has_a_key() {
     let shift = egui::Modifiers::SHIFT;
     let ctrl = egui::Modifiers::COMMAND;
     let save = vec![Event::SaveFor("s".into())];
-    // (A changed row: the pad's X takes it back until Save for… is here.)
-    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("s".into())]);
+    assert_eq!(r.pad(Nav::Saves), save);
     assert_eq!(r.press(egui::Key::S), save);
     let tune = vec![Event::Tune("s".into())];
     assert_eq!(r.pad(Nav::Continue), tune);
@@ -644,25 +643,32 @@ fn every_pad_action_has_a_key() {
 }
 
 #[test]
-fn a_pads_x_takes_back_a_changed_value_and_nothing_else() {
+fn a_pads_x_opens_save_for_or_takes_back_what_cant_be_saved() {
+    let mut binding = Row::switch("d", "Bound", ["Off", "On"], 0).changed("This game");
+    binding.scope = super::spec::Scope::None;
     let mut r = Rig::page(vec![
         Row::switch("a", "Every", ["Off", "On"], 0).every_game(),
         Row::switch("b", "Off", ["Off", "On"], 0).saved_per_game().unavailable("No"),
         Row::switch("c", "Changed", ["Off", "On"], 0).changed("Driving games"),
+        binding,
     ]);
-    let hinted = |r: &Rig| r.kit.log.texts.iter().any(|t| t.text == "Remove");
+    let hinted = |r: &Rig, what: &str| r.kit.log.texts.iter().any(|t| t.text == what);
+    let neither = |r: &Rig| !hinted(r, "Remove") && !hinted(r, "Save for…");
     assert_eq!(r.pad(Nav::Saves), vec![]);
-    assert!(!hinted(&r));
+    assert!(neither(&r));
     r.pad(Nav::Down);
     assert_eq!(r.pad(Nav::Saves), vec![]);
     assert_eq!(r.pad(Nav::Right), vec![]);
-    assert!(!hinted(&r));
+    assert!(neither(&r));
     r.pad(Nav::Down);
-    assert!(hinted(&r));
-    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("c".into())]);
+    assert!(hinted(&r, "Save for…"));
+    assert_eq!(r.pad(Nav::Saves), vec![Event::SaveFor("c".into())]);
     // The keyboard's note names where the value is set.
     r.press(egui::Key::ArrowLeft);
-    assert!(r.kit.log.texts.iter().any(|t| t.text == "Del: remove driving games' setting"));
+    assert!(hinted(&r, "Del: remove driving games' setting"));
+    r.pad(Nav::Down);
+    assert!(hinted(&r, "Remove") && !hinted(&r, "Save for…"));
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("d".into())]);
 }
 
 #[test]

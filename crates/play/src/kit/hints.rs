@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, StepBack};
+use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope, StepBack};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -131,8 +131,9 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),
                 Control::Info { .. } | Control::Nothing => {}
             }
-            // (Save for… is not here yet: X takes a changed value back.)
-            if row.changed.is_some() && pad {
+            if row.scope == Scope::PerGame {
+                h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+            } else if row.changed.is_some() && pad {
                 h.push(one(Press::SaveFor, "Remove", Rank::Normal));
             }
             if row.dock && !matches!(layout, Layout::Dock(_)) {
@@ -143,7 +144,16 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 out.note = remove_note(place);
             }
         }
-        Focused::Row(_) | Focused::Nothing => {}
+        // (One that can't be changed now can still be taken back.)
+        Focused::Row(row) => {
+            if row.changed.is_some() && pad {
+                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            }
+            if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
+                out.note = remove_note(place);
+            }
+        }
+        Focused::Nothing => {}
         Focused::Device(_) | Focused::Slot => h.push(one(Press::Accept, "Select", Rank::Normal)),
         Focused::Button(label) => {
             h.push(one(Press::Accept, label, Rank::Normal));

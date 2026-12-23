@@ -1,14 +1,16 @@
 //! Settings kept at a chosen scope: where a value comes from, saving it for
 //! this game, a kind of cabinet, a board or every game, and going back to
-//! what is inherited. (No page uses it yet.)
+//! what is inherited.
 //!
 //! [`Settings::chain`] and [`Settings::places`] go through every game: they
 //! are for opening a list, not for every frame.
 #![allow(dead_code)]
 
 use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PRESET_KEYS};
+use crate::joy::devices::{remove_whole, write_whole};
 use romset::scopes::{self, Scope};
 use romset::{Board, Game};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// A scope as plain facts. `label` is a plain wording of them.
@@ -92,6 +94,8 @@ pub struct Saved {
     cli: Vec<(String, String, String)>,
     /// The variant whose file this made, and what it read from its parent's.
     made: Option<(&'static str, Layer)>,
+    /// Each file it may have written, as it was and as it left it.
+    files: Vec<(Scope, Option<String>, Option<String>)>,
 }
 
 fn every_game() -> &'static [&'static Game] {
@@ -190,9 +194,10 @@ fn says(layer: &Layer, key: &str, game: Option<&Game>) -> Option<(String, Option
     PRESET_KEYS.contains(&key).then(|| (style(p, game).get(key), Some(p)))
 }
 
-/// Drop `keys` from a layer: a picture style with the rows kept beside it.
-fn drop_keys(layer: &mut Layer, keys: &[&'static str]) {
-    let style = keys.contains(&"preset");
+/// Drop `keys` from a layer; `rows`: with a picture style, the rows kept
+/// beside it too.
+fn drop_keys(layer: &mut Layer, keys: &[&'static str], rows: bool) {
+    let style = rows && keys.contains(&"preset");
     layer.retain(|k, _| !keys.contains(&k.as_str()) && !(style && PRESET_KEYS.contains(&k.as_str())));
 }
 
@@ -299,9 +304,13 @@ impl Settings {
         self.refresh(scope).map_err(|e| e.to_string())?;
         let own_scope = game.map(|g| Scope::Game(g.id)).filter(|s| *s != scope);
         let own_read = own_scope.map_or(Ok(()), |s| self.refresh(s));
+        let touched: Vec<Scope> = std::iter::once(scope).chain(own_scope.filter(|_| clear_narrower)).collect();
+        let before: Vec<_> = touched.iter().map(|s| self.file_text(*s)).collect();
         let was = self.layer_at(scope);
         let mut now = was.clone();
-        drop_keys(&mut now, &keys);
+        // (A style saved takes the old one's rows; one removed takes the
+        // keys named, and leaves what else was set by hand.)
+        drop_keys(&mut now, &keys, from.is_some());
         let styled = keys.contains(&"preset");
         if let Some(from) = from {
             let like = style(from.preset, game);
@@ -321,7 +330,7 @@ impl Settings {
         if let Some(s) = own_scope.filter(|_| clear_narrower) {
             let own = self.layer_at(s);
             let mut rest = own.clone();
-            drop_keys(&mut rest, &keys);
+            drop_keys(&mut rest, &keys, true);
             let cleared = match own_read {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if rest == own => Ok(()),
@@ -331,7 +340,7 @@ impl Settings {
         }
         if from.is_some() {
             let cli = self.cli.clone();
-            drop_keys(&mut self.cli, &keys);
+            drop_keys(&mut self.cli, &keys, true);
             let ended = cli.into_iter().filter(|(k, _)| !self.cli.contains_key(k)).collect::<Vec<_>>();
             let plays = self.resolve(&out.set).0;
             out.cli = ended.into_iter().map(|(k, v)| (k.clone(), v, plays.get(&k))).collect();
@@ -340,6 +349,7 @@ impl Settings {
             out.hidden = self.hidden(&out.set.clone(), scope, &about);
         }
         out.written = keys;
+        out.files = touched.iter().zip(before).map(|(s, b)| (*s, b, self.file_text(*s))).collect();
         Ok(out)
     }
 
@@ -392,6 +402,8 @@ impl Settings {
             }
         }
         let plays = self.resolve(&saved.set).0;
+        // Nothing wrote to the files since: they can go back to the byte.
+        let untouched = !self.no_write && saved.files.iter().all(|(s, _, after)| self.file_text(*s) == *after);
         let mut kept = Vec::new();
         for scope in scopes {
             // The file it made is gone already (an undo before this one): the
@@ -427,12 +439,63 @@ impl Settings {
                 self.put(scope, l, &back.iter().map(|c| c.key).collect::<Vec<_>>())?;
             }
         }
+        if untouched && kept.is_empty() {
+            for (scope, before, _) in &saved.files {
+                self.put_back(*scope, before.as_deref())?;
+            }
+        }
         for (k, v, then) in &saved.cli {
             if plays.get(k) == *then && !kept.iter().any(|s| s.1 == k) {
                 self.cli.entry(k.clone()).or_insert(v.clone());
             }
         }
         Ok(kept)
+    }
+
+    fn file_of(&self, scope: Scope) -> PathBuf {
+        match scope {
+            Scope::Default => self.at("play-settings.txt"),
+            Scope::Game(id) => self.game_file(id),
+            s => self.scope_file(&s.name()),
+        }
+    }
+
+    /// The scope's file as it is; None: none, or it can't be read.
+    fn file_text(&self, scope: Scope) -> Option<String> {
+        if self.no_write {
+            return None;
+        }
+        super::keep::read(&self.file_of(scope)).ok().flatten()
+    }
+
+    /// Make the scope's file `text` again (None: no file). What it says is
+    /// what was just put there.
+    fn put_back(&mut self, scope: Scope, text: Option<&str>) -> Result<(), String> {
+        let file = self.file_of(scope);
+        let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+        if self.file_text(scope).as_deref() == text {
+            return Ok(());
+        }
+        match text {
+            Some(t) => {
+                write_whole(&file, t).map_err(fail)?;
+                let takes = |k: &str| match scope {
+                    Scope::Default | Scope::Game(_) => true,
+                    s => super::scope_takes(source(s), k),
+                };
+                self.kept.read(&file, super::held(t, takes));
+            }
+            None => {
+                remove_whole(&file).map_err(fail)?;
+                self.kept.forget(&file);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the scope's own settings have a line for `key`.
+    pub fn says_at(&mut self, scope: Scope, key: &str) -> bool {
+        self.layer_at(scope).contains_key(key)
     }
 
     /// The set's file has nothing but settings and the player's own first line.
@@ -655,7 +718,8 @@ mod tests {
         assert_eq!((s.resolve("daytona").0.get("aa"), r.hidden.len()), ("8".into(), 0));
         s.undo(&r).unwrap();
         assert_eq!(s.resolve("daytona"), was);
-        assert_eq!(text(&d, "daytona/settings.txt"), "# mine\nsfx_db = 4\naa = 0\n");
+        // To the byte.
+        assert_eq!(text(&d, "daytona/settings.txt"), "# mine\naa = 0\nsfx_db = 4\n");
         assert_eq!(text(&d, "play-settings.txt"), "rom = x\naa = 4\n");
         // A variant that reads its parent's file does so again.
         let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;

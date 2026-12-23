@@ -1,0 +1,405 @@
+//! "Save for…", Remove, Undo and the search, on real files: for every row and
+//! every place, what is written and that Undo puts it back to the byte.
+
+use super::tests::{inherit_of, with_view, From, Scene};
+use super::*;
+use crate::settings::{KEYS, PRESET_KEYS};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+const SEED: [(&str, &str); 4] = [
+    ("play-settings.txt", "rom = x\ngamma = 1.10\n"),
+    ("daytona/settings.txt", "# mine\naa = 0\nsfx_db = 3\nbrightness = 1\n"),
+    ("scopes/kind-driving.txt", "pedal_dead = 5\ngear_lever = gate\nblack_level = 32\n"),
+    ("scopes/board-model2.txt", "music_db = 2\n"),
+];
+
+fn seed(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    for (file, text) in SEED {
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name)
+}
+
+/// Every settings file and what it holds.
+fn files(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (sub, _) in [("", 0), ("daytona", 0), ("scopes", 0)] {
+        for e in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
+            if let Ok(t) = std::fs::read_to_string(e.path()) {
+                out.insert(e.path().strip_prefix(dir).unwrap().display().to_string(), t);
+            }
+        }
+    }
+    out
+}
+
+/// The keys two versions of a file say differently.
+fn differing(a: &str, b: &str) -> BTreeSet<String> {
+    let read = |t: &str| {
+        let pairs = t.lines().filter_map(|l| l.split_once(" = "));
+        pairs.map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>()
+    };
+    let (a, b) = (read(a), read(b));
+    a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect()
+}
+
+/// The screen as the player runs it, over files.
+struct Player {
+    ctx: egui::Context,
+    pages: Pages,
+    s: Settings,
+    joy: Joy,
+    from: From,
+    time: f64,
+}
+
+impl Player {
+    fn new(dir: &Path, from: From) -> Player {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut joy = Joy::load(dir.join("no-devices"));
+        joy.no_write = true;
+        Player { ctx, pages: Pages::default(), s: Settings::for_test_in(dir), joy, from, time: 1.0 }
+    }
+
+    /// The game whose settings the screen is about.
+    fn set(&self) -> Option<&'static str> {
+        (self.from != From::Launcher).then_some("daytona")
+    }
+
+    fn scene(&mut self) -> Scene {
+        let game = romset::games::playable("daytona").unwrap();
+        let (s, inherit) = match self.set() {
+            Some(set) => (self.s.resolve(set).0, Some(inherit_of(&mut self.s))),
+            None => {
+                let mut s = self.s.system_for("");
+                controls::lend(&self.s.kind_values(controls::STAND_IN), &mut s);
+                (s, None)
+            }
+        };
+        let own = inherit.as_ref().map_or([false; KEYS.len()], |i| i.own);
+        Scene { from: self.from, game, s, own, inherit }
+    }
+
+    /// One frame with `key` pressed, and what the player does after it.
+    fn frame(&mut self, key: Option<egui::Key>, modifiers: egui::Modifiers) {
+        let set = self.set();
+        self.pages.refresh(&mut self.s, set);
+        let scene = self.scene();
+        self.time += 0.05;
+        let events = key.into_iter().flat_map(|key| {
+            [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers })
+        });
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            time: Some(self.time),
+            events: events.collect(),
+            ..Default::default()
+        };
+        let (mut values, mut fullscreen, mut picture) = (scene.s.clone(), false, PictureState::default());
+        let (pages, joy, ctx) = (&mut self.pages, &mut self.joy, &self.ctx);
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(raw, |ui| {
+            let mut prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
+            with_view(&scene, |view| {
+                let devices = Devices { joy: &mut *joy, bindings: None };
+                let ctx = ui.ctx();
+                pages.show(ctx, &mut values, &mut prefs, view, Some(devices), &mut actions, &mut picture);
+            });
+        });
+        out.textures_delta.clear();
+        self.pages.commit(&mut self.s, set);
+    }
+
+    fn idle(&mut self) {
+        self.frame(None, Default::default());
+    }
+
+    fn send(&mut self, event: Event) {
+        self.pages.replay = Some(event);
+        self.idle();
+    }
+
+    /// Show the row `at`, with the focus on it.
+    fn go(&mut self, at: &Found) {
+        (self.pages.section, self.pages.fine) = (at.section, at.fine);
+        if let Some(c) = at.controls {
+            self.pages.controls.go(c);
+        }
+        self.pages.stale = true;
+        self.idle();
+        self.pages.kit.focus(&at.id);
+        self.idle();
+        self.idle();
+        assert_eq!(self.pages.focused.as_deref(), Some(at.id.as_str()), "{at:?}");
+    }
+
+    /// Every row of every section, as the search has them.
+    fn rows(&mut self) -> Vec<Found> {
+        self.idle();
+        self.idle();
+        self.send(Event::Find);
+        let rows = self.pages.find.take().expect("the search opened").rows;
+        self.idle();
+        rows
+    }
+
+    /// Open "Save for…" on the focused row; its lines.
+    fn save_for(&mut self) -> Option<(crate::kit::spec::List, Vec<Line>)> {
+        self.frame(Some(egui::Key::S), Default::default());
+        self.idle();
+        self.idle();
+        self.pages.save.as_ref().and_then(SaveList::list)
+    }
+
+    fn place_of(&self, line: &Line) -> Option<save::Place> {
+        let Line::Place(i) = line else { return None };
+        self.pages.save.as_ref()?.places.as_ref()?.get(*i).cloned()
+    }
+}
+
+/// The settings of the rows there are, one of each.
+fn saved_rows(p: &mut Player) -> Vec<(Found, Vec<&'static str>)> {
+    let mut out = Vec::new();
+    for row in p.rows() {
+        p.go(&row);
+        if p.save_for().is_some() {
+            let keys = p.pages.save.as_ref().unwrap().keys.clone();
+            out.push((row, keys));
+        }
+        p.send(Event::Close);
+    }
+    out
+}
+
+#[test]
+fn every_row_saves_its_value_alone_at_the_place_chosen_and_undo_puts_it_back() {
+    for (from, name) in [(From::Game, "game"), (From::GamePage, "page"), (From::Launcher, "all"), (From::Link(2), "l")]
+    {
+        let dir = folder(&format!("save-for-{name}"));
+        seed(&dir);
+        let rows = saved_rows(&mut Player::new(&dir, from));
+        assert_eq!(files(&dir).len(), SEED.len(), "looking writes nothing");
+        assert!(rows.len() > 15, "{from:?}: {}", rows.len());
+        let mut tried = 0;
+        for (row, keys) in rows {
+            seed(&dir);
+            let mut p = Player::new(&dir, from);
+            p.idle();
+            p.go(&row);
+            let (_, lines) = p.save_for().expect("it opened before");
+            let count = lines.iter().filter(|l| matches!(l, Line::Place(_))).count();
+            assert!(count >= 2, "{from:?} {}", row.id);
+            for (i, line) in lines.iter().enumerate().filter(|l| matches!(l.1, Line::Place(_))) {
+                seed(&dir);
+                let mut p = Player::new(&dir, from);
+                p.idle();
+                p.go(&row);
+                p.save_for().unwrap();
+                let place = p.place_of(line).unwrap();
+                let shown = p.scene().s;
+                let before = files(&dir);
+                p.send(Event::Choose(i));
+                let after = files(&dir);
+                let at = format!("{from:?} {} at {}", row.id, place.name);
+                assert_eq!(p.pages.undo.len(), 1, "{at}");
+                // Only that value, only there; this game's own copy goes.
+                let allowed: BTreeSet<String> = if keys.contains(&"preset") {
+                    keys.iter().chain(&PRESET_KEYS).map(|k| k.to_string()).collect()
+                } else {
+                    keys.iter().map(|k| k.to_string()).collect()
+                };
+                let target = match place.scope {
+                    Scope::Default => "play-settings.txt".to_string(),
+                    Scope::Game(id) => format!("{id}/settings.txt"),
+                    s => format!("scopes/{}.txt", s.name()),
+                };
+                let names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+                for file in names {
+                    let (a, b) = (before.get(file), after.get(file));
+                    let changed = differing(a.map_or("", |t| t), b.map_or("", |t| t));
+                    assert!(changed.is_subset(&allowed), "{at}: {file} {changed:?}");
+                    let own = p.set().map(|s| format!("{s}/settings.txt"));
+                    assert!(*file == target || Some(file) == own.as_ref() || a == b, "{at}: {file} changed");
+                    if Some(file) == own.as_ref() && *file != target {
+                        assert!(keys.iter().all(|k| !b.map_or("", |t| t).contains(&format!("\n{k} = "))), "{at}");
+                    }
+                }
+                // And it is what the screen showed.
+                for key in &keys {
+                    let chain = p.s.chain(p.set(), key).unwrap();
+                    let step = chain.steps.iter().find(|x| x.place.scope == place.scope).unwrap();
+                    assert_eq!(step.value.as_deref(), Some(shown.get(key).as_str()), "{at}: {key}");
+                }
+                p.send(Event::Undo);
+                assert_eq!(files(&dir), before, "{at}: undone");
+                assert!(p.pages.undo.is_empty(), "{at}");
+                tried += 1;
+            }
+        }
+        assert!(tried > 40, "{from:?}: {tried}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// The row `id` of `rows`.
+fn find<'a>(rows: &'a [Found], id: &str) -> &'a Found {
+    rows.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no row {id}"))
+}
+
+#[test]
+fn del_takes_a_value_from_where_it_is_marked_and_undo_puts_it_back() {
+    let dir = folder("save-for-del");
+    for (id, file, mark) in [
+        ("brightness", "daytona/settings.txt", "This game"),
+        ("black_level", "scopes/kind-driving.txt", "Driving games"),
+        ("pedal_dead", "scopes/kind-driving.txt", "Driving games"),
+    ] {
+        seed(&dir);
+        let mut p = Player::new(&dir, From::Game);
+        let rows = p.rows();
+        p.go(find(&rows, id));
+        let (list, lines) = p.save_for().unwrap();
+        // The list's last line is what Del does, and it is named for the mark.
+        assert_eq!(lines.last(), Some(&Line::Remove), "{id}");
+        let said = format!("{:?}", list.items.last());
+        assert!(said.to_lowercase().contains(&mark.to_lowercase()), "{id}: {said}");
+        p.send(Event::Close);
+        let before = files(&dir);
+        p.frame(Some(egui::Key::Delete), Default::default());
+        p.idle();
+        let after = files(&dir);
+        let changed: Vec<_> = before.keys().filter(|f| before.get(*f) != after.get(*f)).collect();
+        assert_eq!(changed, [file], "{id}");
+        assert_eq!(p.pages.undo.len(), 1, "{id}");
+        p.frame(Some(egui::Key::Z), egui::Modifiers::COMMAND);
+        assert_eq!(files(&dir), before, "{id}: undone");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn all_the_changed_rows_of_a_page_go_together() {
+    let dir = folder("save-for-all");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "brightness"));
+    let (list, lines) = p.save_for().unwrap();
+    assert_eq!(lines[0], Line::Switch, "{list:?}");
+    let before = files(&dir);
+    p.send(Event::Set(save::ALL.into(), Value::Index(1)));
+    let every = lines.iter().rposition(|l| matches!(l, Line::Place(_))).unwrap();
+    p.send(Event::Choose(every));
+    let defaults = std::fs::read_to_string(dir.join("play-settings.txt")).unwrap();
+    assert!(defaults.contains("brightness = 1") && defaults.contains("black_level = 32"), "{defaults}");
+    p.send(Event::Undo);
+    assert_eq!(files(&dir), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_that_cant_be_written_is_said_and_nothing_claims_otherwise() {
+    let dir = folder("save-for-fail");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "brightness"));
+    let (_, lines) = p.save_for().unwrap();
+    let kind = lines.iter().position(|l| p.place_of(l).is_some_and(|x| matches!(x.scope, Scope::Cabinet(_))));
+    // A folder where the file should be: it can't be read or written.
+    std::fs::remove_file(dir.join("scopes/kind-driving.txt")).unwrap();
+    std::fs::create_dir(dir.join("scopes/kind-driving.txt")).unwrap();
+    let before = files(&dir);
+    p.send(Event::Choose(kind.unwrap()));
+    let said = p.pages.toasts.last().expect("a toast");
+    assert_eq!((said.word.as_str(), said.button.as_deref()), ("Failed:", None), "{said:?}");
+    assert!(p.pages.undo.is_empty());
+    p.send(Event::Undo);
+    assert_eq!(files(&dir), before);
+    // And an undo that can't write says so.
+    std::fs::remove_dir(dir.join("scopes/kind-driving.txt")).unwrap();
+    p.go(find(&rows, "brightness"));
+    p.save_for().unwrap();
+    p.send(Event::Choose(kind.unwrap()));
+    assert_eq!(p.pages.undo.len(), 1);
+    std::fs::remove_file(dir.join("scopes/kind-driving.txt")).unwrap();
+    std::fs::create_dir(dir.join("scopes/kind-driving.txt")).unwrap();
+    p.send(Event::Undo);
+    let said = p.pages.toasts.last().expect("a toast");
+    assert_eq!(said.word, "Failed:", "{said:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn undo_is_gone_once_anything_else_is_changed() {
+    let dir = folder("save-for-later");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "brightness"));
+    let (_, lines) = p.save_for().unwrap();
+    p.send(Event::Choose(lines.iter().position(|l| matches!(l, Line::Place(_))).unwrap()));
+    assert_eq!(p.pages.undo.len(), 1);
+    p.send(Event::Set("brightness".into(), Value::Number(2.0)));
+    assert!(p.pages.undo.is_empty());
+    let before = files(&dir);
+    p.send(Event::Undo);
+    assert_eq!(files(&dir), before);
+    // A file changed from outside: what was changed since stays.
+    p.go(find(&rows, "brightness"));
+    p.save_for().unwrap();
+    p.send(Event::Choose(lines.iter().rposition(|l| matches!(l, Line::Place(_))).unwrap()));
+    let file = dir.join("play-settings.txt");
+    let text = std::fs::read_to_string(&file).unwrap().replace("brightness = 1", "brightness = 3");
+    std::fs::write(&file, text).unwrap();
+    p.send(Event::Undo);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("brightness = 3"));
+    assert_eq!(p.pages.toasts.last().unwrap().word, "Failed:");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn search_finds_rows_by_name_old_name_and_help_and_only_those_shown() {
+    let dir = folder("save-for-find");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    p.idle();
+    p.idle();
+    p.frame(Some(egui::Key::Slash), Default::default());
+    p.idle();
+    assert!(p.pages.find.is_some(), "/ opens it");
+    p.send(Event::Query("smooth motion".into()));
+    p.idle();
+    let found: Vec<_> = p.pages.find.as_ref().unwrap().matches().iter().map(|f| f.id.clone()).collect();
+    assert_eq!(found.first().map(String::as_str), Some("smooth"), "{found:?}");
+    p.frame(Some(egui::Key::Enter), Default::default());
+    p.idle();
+    p.idle();
+    assert!(p.pages.find.is_none());
+    assert_eq!((p.pages.section, p.pages.focused.as_deref()), (Section::Speed, Some("smooth")));
+    // Controls' rows, a tuning page's too; and Fine tuning's.
+    let rows = p.rows();
+    let pedal = find(&rows, "pedal_dead").name.clone();
+    for (words, id, section) in
+        [(pedal.as_str(), "pedal_dead", Section::Controls), ("edge smoothing", "aa", Section::Picture)]
+    {
+        p.send(Event::Find);
+        p.send(Event::Query(words.into()));
+        p.send(Event::Choose(0));
+        p.idle();
+        p.idle();
+        assert_eq!((p.pages.section, p.pages.focused.as_deref()), (section, Some(id)), "{words}");
+    }
+    // A link game has no in-between frames row, and the search none either.
+    let ids = |p: &mut Player| p.rows().into_iter().map(|r| r.id).collect::<Vec<_>>();
+    assert!(ids(&mut p).contains(&"smooth".to_string()));
+    assert!(!ids(&mut Player::new(&dir, From::Link(2))).contains(&"smooth".to_string()));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -11,6 +11,7 @@
 
 mod binds;
 mod devices;
+mod find;
 mod picture;
 #[cfg(test)]
 pub mod scenes;
@@ -18,7 +19,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 mod tune;
-pub use tune::lend;
+pub use tune::{lend, KEYS as TUNED};
 
 use crate::controls::PadLive;
 use crate::figure::Figure;

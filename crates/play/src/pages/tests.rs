@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the screen is open from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum From {
+pub(super) enum From {
     /// The launcher's Settings: the defaults for every game.
     Launcher,
     /// A game's page in the launcher.
@@ -23,17 +23,17 @@ enum From {
 /// A driving, a gun and a fighting game, and one that can be linked.
 const GAMES: [&str; 4] = ["daytona", "hotd", "vf2", "srallyc"];
 
-struct Scene {
-    from: From,
-    game: &'static romset::Game,
-    s: GameSettings,
+pub(super) struct Scene {
+    pub from: From,
+    pub game: &'static romset::Game,
+    pub s: GameSettings,
     /// Which settings the game has its own value for.
-    own: [bool; KEYS.len()],
+    pub own: [bool; KEYS.len()],
     /// What the game really inherits, in place of the sample.
-    inherit: Option<Inherit>,
+    pub inherit: Option<Inherit>,
 }
 
-fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
+pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -45,6 +45,7 @@ fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
         system: GameSettings::default(),
         own: scene.own,
         origins: [crate::settings::Source::Default; KEYS.len()],
+        wider: [None; KEYS.len()],
     };
     let inherit = scene.inherit.clone().unwrap_or(inherit);
     let files = ["mine.png".to_string()];
@@ -152,7 +153,7 @@ fn a_section_shows_only_where_it_has_a_job() {
 }
 
 /// On every row of every section, the pad's X does what the hint bar says:
-/// "Remove" where the value is the game's own, and nothing anywhere else.
+/// "Save for…" where the row can be saved, and nothing anywhere else.
 #[test]
 fn what_x_is_said_to_do_is_what_it_does() {
     let ctx = egui::Context::default();
@@ -171,11 +172,13 @@ fn what_x_is_said_to_do_is_what_it_does() {
             .iter()
             .flat_map(|g| &g.entries)
             .filter_map(|e| match e {
-                Entry::Row(r) => Some((r.id.clone(), r.changed.is_some())),
+                Entry::Row(r) => {
+                    Some((r.id.clone(), r.scope == crate::kit::spec::Scope::PerGame && r.unavailable.is_none()))
+                }
                 _ => None,
             })
             .collect();
-        for (id, changed) in rows {
+        for (id, saved) in rows {
             kit.focus(&id);
             let mut got = Vec::new();
             for (i, pad) in [None, Some(Nav::Saves), None].into_iter().enumerate() {
@@ -190,13 +193,14 @@ fn what_x_is_said_to_do_is_what_it_does() {
                 });
                 out.textures_delta.clear();
             }
-            let hinted = kit.painted("Remove");
-            let removes = got.contains(&Event::Remove(id.clone()));
-            assert_eq!((hinted, removes), (changed, changed), "{place:?} {id}: {got:?}");
-            tried[changed as usize] += 1;
+            let hinted = kit.painted("Save for…");
+            let opens = got.contains(&Event::SaveFor(id.clone()));
+            assert_eq!((hinted, opens), (saved, saved), "{place:?} {id}: {got:?}");
+            assert!(!kit.painted("Remove") && !got.contains(&Event::Remove(id.clone())), "{place:?} {id}");
+            tried[saved as usize] += 1;
         }
     }
-    assert!(tried[0] > 10 && tried[1] >= 4, "{tried:?}");
+    assert!(tried[0] >= 4 && tried[1] > 20, "{tried:?}");
 }
 
 #[test]
@@ -348,6 +352,42 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         with_view(&scene, |view| dress(Section::Game, p, view, None));
     }
     out.push(("real-game-factory".into(), screen));
+    pages.asking = false;
+    // "Save for…" over Picture, and the search with what it found.
+    let mut screen = build(&mut pages, &scene, (Section::Picture, None)).0;
+    if let Layout::Page(p) = &mut screen.layout {
+        with_view(&scene, |view| dress(Section::Picture, p, view, None));
+    }
+    let mut settings = Settings::for_test();
+    let places = save::places(&mut settings, Some("daytona"), &["brightness"], None);
+    let worded = Some(vec!["2".to_string(), "Not set".into(), "Not set".into()]);
+    let list = SaveList {
+        row: "brightness".into(),
+        name: "Brightness".into(),
+        keys: vec!["brightness"],
+        changed: (vec!["brightness", "hud_edges"], 2),
+        all: false,
+        marked: Some("This game".into()),
+        places: Some(places),
+        worded,
+    };
+    let (list, _) = list.list().expect("looked up and worded");
+    out.push(("real-save-for".into(), Screen { over: Some(Over::List(list)), ..screen.clone() }));
+    let found = |id: &str, name: &str, place: &str| Found {
+        id: id.into(),
+        name: name.into(),
+        help: String::new(),
+        section: Section::Speed,
+        fine: None,
+        controls: None,
+        place: place.into(),
+    };
+    let rows = vec![
+        found("smooth", "In-between frames", "Speed and input lag"),
+        found("temporal", "Shimmer reduction", "Picture · Fine tuning"),
+    ];
+    let find = Find { query: "smooth".into(), rows };
+    out.push(("real-search".into(), Screen { over: Some(Over::List(find.list())), ..screen }));
     out
 }
 
@@ -380,12 +420,19 @@ fn all_of_its_own() -> Settings {
     s
 }
 
-fn inherit_of(s: &mut Settings) -> Inherit {
+pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
     let system = s.system_for("daytona");
     let origins = s.resolve("daytona").1;
     let own =
         std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes("daytona", KEYS[i]));
-    Inherit { system, own, origins }
+    let scopes = romset::scopes::chain(romset::games::find("daytona").unwrap());
+    let wider = std::array::from_fn(|i| {
+        use crate::settings::Source;
+        use romset::scopes::Scope;
+        let at = *scopes.iter().find(|x| matches!(x, Scope::Cabinet(_)) && origins[i] == Source::Cabinet)?;
+        s.says_at(at, KEYS[i]).then_some(at)
+    });
+    Inherit { system, own, origins, wider }
 }
 
 /// `key` pressed and let go (egui takes a second press for a repeat else).
@@ -429,6 +476,7 @@ fn remove_takes_back_one_rows_value() {
         for id in marked {
             let mut s = all_of_its_own();
             let scene = scene(&mut s);
+            let mut files = s.clone();
             let before = scene.s.clone();
             let mut pages = Pages::default();
             (pages.section, pages.fine) = place;
@@ -454,21 +502,19 @@ fn remove_takes_back_one_rows_value() {
                     });
                 });
                 out.textures_delta.clear();
+                pages.commit(&mut files, Some("daytona"));
             }
-            // (As the player does: what the menu changed, then what it takes out.)
+            // (As the player does: what the menu changed; what it took out is
+            // written already.)
+            assert!(actions.is_empty(), "{place:?} {id}");
+            let done = pages.undo.len();
+            s = files;
             if values != before {
                 s.edit("daytona", &values);
             }
-            let mut done = Vec::new();
-            for a in actions {
-                if let Action::ResetKeys(keys) = a {
-                    done.push(keys.clone());
-                    s.reset_keys("daytona", &keys);
-                }
-            }
             let after = s.resolve("daytona").0;
             let diff: Vec<&str> = KEYS.into_iter().filter(|k| before.get(k) != after.get(k)).collect();
-            let at = format!("{place:?} {id}: {diff:?} {done:?}");
+            let at = format!("{place:?} {id}: {diff:?} {done}");
             assert!(!diff.is_empty(), "{at}: said Removed and changed nothing");
             match id.as_str() {
                 "preset" => assert!(diff.iter().all(|k| *k == "preset" || PRESET_KEYS.contains(k)), "{at}"),
@@ -621,6 +667,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
         system: GameSettings::default(),
         own: [false; KEYS.len()],
         origins: [crate::settings::Source::Default; KEYS.len()],
+        wider: [None; KEYS.len()],
     };
     inherit.own[preset] = true;
     for k in PRESET_KEYS {

@@ -2634,26 +2634,17 @@ impl Play {
         }
     }
 
-    /// Take back the settings the player removed in Controls, each where it was
-    /// set, and say which.
-    fn drop_values(&mut self, set: Option<&str>) -> Vec<&'static str> {
-        let dropped = std::mem::take(&mut self.menu.pages.dropped);
-        for (scope, key) in &dropped {
-            match self.settings.inherit_at(set, *scope, &[key]) {
-                Ok(_) => println!("settings      {}: {key} removed", scope.name()),
-                Err(e) => self.menu.error(format!("Settings not saved: {e}")),
-            }
-        }
-        dropped.into_iter().map(|d| d.1).collect()
-    }
-
     /// Keep what the launcher's Settings changed from `before`, the defaults
     /// for all games. What Controls changed is for the kind its page is
     /// about ([`pages::controls::STAND_IN`]), and its other values, which are
     /// that kind's too, are no change to the defaults.
     fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
         self.settings.hold_writes(self.menu.pages.dragging());
-        self.drop_values(None);
+        // What was saved or taken out is in the files: the values shown are
+        // read again, not written back.
+        if self.menu.pages.commit(&mut self.settings, None) {
+            return;
+        }
         let keys = std::mem::take(&mut self.menu.pages.kept);
         if !keys.is_empty() {
             let kind = romset::scopes::Scope::Cabinet(pages::controls::STAND_IN);
@@ -2676,12 +2667,9 @@ impl Play {
     /// keeps its own.
     fn keep_values(&mut self, set: &str, mut v: GameSettings) {
         self.settings.hold_writes(self.menu.pages.dragging());
-        let dropped = self.drop_values(Some(set));
-        if !dropped.is_empty() {
+        if self.menu.pages.commit(&mut self.settings, Some(set)) {
             self.use_values(set);
-            for k in dropped {
-                v.set(k, &self.values.get(k));
-            }
+            return;
         }
         let mut keys = std::mem::take(&mut self.menu.pages.kept);
         let own =
@@ -2731,7 +2719,18 @@ impl Play {
         let own = std::array::from_fn(|i| {
             self.sources[i] == settings::Source::Game && self.settings.removal_changes(set, KEYS[i])
         });
-        menu::Inherit { system, own, origins: self.sources }
+        let scopes = romset::games::find(set).map(romset::scopes::chain).unwrap_or_default();
+        let wider = std::array::from_fn(|i| {
+            use romset::scopes::Scope;
+            let at = *scopes.iter().find(|s| match s {
+                Scope::Cabinet(_) => self.sources[i] == settings::Source::Cabinet,
+                Scope::BoardRevision(_) => self.sources[i] == settings::Source::BoardRevision,
+                Scope::BoardFamily(_) => self.sources[i] == settings::Source::BoardFamily,
+                _ => false,
+            })?;
+            self.settings.says_at(at, KEYS[i]).then_some(at)
+        });
+        menu::Inherit { system, own, origins: self.sources, wider }
     }
 
     /// What System settings' pages say besides the settings: the folders,
@@ -10250,15 +10249,26 @@ mod menu_close_tests {
             r.frame(None);
             r.play.menu.pages.focus("wheel_dead");
             r.frame(None);
-            // (X on a pad.)
+            let keep = |r: &mut Rig| {
+                let v = r.values.clone();
+                match game {
+                    Some(_) => r.play.keep_values("daytona", v),
+                    None => r.play.keep_system_values(v, &before),
+                }
+            };
+            // Del; or on a pad X, and the list's last line.
             if pad {
-                r.play.navs = vec![(launcher::Nav::Saves, false)];
-            }
-            r.frame((!pad).then_some(egui::Key::Delete));
-            let v = r.values.clone();
-            match game {
-                Some(_) => r.play.keep_values("daytona", v),
-                None => r.play.keep_system_values(v, &before),
+                use launcher::Nav::{Accept, Down, Saves};
+                for nav in [Saves, Down, Down, Accept] {
+                    r.play.navs = vec![(nav, false)];
+                    r.frame(None);
+                    keep(&mut r);
+                    r.frame(None);
+                    keep(&mut r);
+                }
+            } else {
+                r.frame(Some(egui::Key::Delete));
+                keep(&mut r);
             }
             let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
             assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());

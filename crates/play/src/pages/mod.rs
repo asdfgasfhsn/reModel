@@ -11,8 +11,12 @@
 //! A setting's one home is its row here.
 
 pub(crate) mod controls;
+mod find;
 mod game;
 mod picture;
+mod save;
+#[cfg(test)]
+mod save_tests;
 mod screen;
 mod sound;
 mod speed;
@@ -24,6 +28,7 @@ pub use tests::gallery_screens;
 
 use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
+use crate::kit::spec::Scope as Scoping;
 use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
@@ -34,6 +39,9 @@ use romset::bindings::Capture;
 use romset::scopes::Scope;
 use romset::Bindings;
 use std::time::Instant;
+
+use find::{Find, Found};
+use save::{Line, SaveList, Todo};
 
 /// The sections, in their order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,7 +124,21 @@ impl Cx<'_> {
     /// line of its own).
     fn styled(&self, keys: Keys) -> bool {
         let Some(i) = self.view.inherit else { return false };
-        self.s.preset != Preset::Custom && keys.iter().any(|k| PRESET_KEYS.contains(k) && i.origin(k) == From::Game)
+        self.s.preset != Preset::Custom && keys.iter().any(|k| PRESET_KEYS.contains(k) && i.origin(k) != From::Default)
+    }
+
+    /// The kind's or a board's scope that says one of `keys` (a style's row:
+    /// the style alone).
+    fn wider(&self, keys: Keys) -> Option<Scope> {
+        let i = self.view.inherit?;
+        let keys = if keys.first() == Some(&"preset") { &keys[..1] } else { keys };
+        keys.iter().find_map(|k| i.wider(k))
+    }
+
+    /// The value is the one kept for every game.
+    fn kept_for_all(&self, keys: Keys) -> bool {
+        let Some(i) = self.view.inherit else { return false };
+        keys.first().is_some_and(|k| i.origin(k) == From::AllGames)
     }
 
     /// The game's own value for any of `keys`.
@@ -172,16 +194,23 @@ impl Out {
     /// player changes or follows it. A row the game has its own value for is
     /// marked.
     fn row(&mut self, cx: &Cx, mut row: Row, keys: Keys, act: impl Fn(&mut Target, &Did) + 'static) -> Entry {
-        if cx.own(keys) && row.unavailable.is_none() {
-            row.changed = Some("This game".into());
+        if !keys.is_empty() && row.unavailable.is_none() {
+            row.scope = Scoping::PerGame;
+            // The mark and the line name the place the value comes from.
+            let place = if cx.own(keys) { Some("This game".to_string()) } else { cx.wider(keys).map(place_name) };
+            row.changed = place;
         }
         if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = match () {
-                _ if cx.own(keys) => "This game has its own.",
-                _ if cx.styled(keys) => "From the picture style.",
-                _ => "Not changed for this game.",
+                _ if cx.own(keys) => "This game has its own.".to_string(),
+                _ if cx.wider(keys).is_some() => {
+                    format!("Set for {}.", row.changed.as_deref().unwrap_or_default().to_lowercase())
+                }
+                _ if cx.styled(keys) => "From the picture style.".to_string(),
+                _ if cx.kept_for_all(keys) => "Set for every game.".to_string(),
+                _ => "Not changed for this game.".to_string(),
             };
-            row.scope_line = Some(line.into());
+            row.scope_line = Some(line);
         }
         self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
         Entry::Row(row)
@@ -286,6 +315,42 @@ impl Out {
     }
 }
 
+/// How the mark names a kind's or a board's scope.
+fn place_name(scope: Scope) -> String {
+    match scope {
+        Scope::Cabinet(c) => {
+            let mut n = c.name().chars();
+            let first: String = n.next().into_iter().flat_map(char::to_uppercase).collect();
+            format!("{first}{} games", n.as_str())
+        }
+        _ => "Games like this".to_string(),
+    }
+}
+
+/// The settings a row of the page stands for: a section's by what it wired,
+/// Controls' by its id.
+fn keys_of(wired: &[Wired], id: &str, controls: bool) -> Vec<&'static str> {
+    if !controls {
+        return wired.iter().find(|w| w.id == id).map(|w| w.keys.to_vec()).unwrap_or_default();
+    }
+    let key = controls::TUNED.iter().find(|k| **k == id);
+    let mut keys: Vec<&'static str> = key.into_iter().copied().collect();
+    // (Custom takes its rates along.)
+    if id == "steer_feel" {
+        keys.extend(["steer_turn", "steer_back"]);
+    }
+    keys
+}
+
+/// The row `id` of a page.
+fn row_of<'a>(screen: &'a Screen, id: &str) -> Option<&'a Row> {
+    let Layout::Page(p) = &screen.layout else { return None };
+    p.groups.iter().flat_map(|g| &g.entries).find_map(|e| match e {
+        Entry::Row(r) if r.id == id => Some(r),
+        _ => None,
+    })
+}
+
 /// The preset cards of the picture's styles.
 fn style_cards() -> Vec<Card> {
     Preset::ALL
@@ -386,6 +451,18 @@ pub struct Pages {
     pub has_game: bool,
     /// The page shown has room for it (not at 4:3).
     room: bool,
+    /// The "Save for…" list, the search, and what waits for [`Pages::commit`].
+    save: Option<SaveList>,
+    find: Option<Find>,
+    todo: Option<Todo>,
+    /// The place of the save that waits, for what is said of it.
+    picked: Option<save::Place>,
+    /// What the last save or removal did, for Undo.
+    undo: Vec<crate::settings::scoped::Saved>,
+    /// What Controls said it removed, for the toast with Undo.
+    removed_text: Option<String>,
+    /// An event for the next frame (the list's Remove).
+    replay: Option<Event>,
 }
 
 impl Pages {
@@ -456,6 +533,8 @@ impl Pages {
         self.back = None;
         self.held = None;
         (self.live, self.has_game, self.room) = (None, false, false);
+        (self.save, self.find, self.todo, self.picked, self.replay) = (None, None, None, None, None);
+        self.forget_undo();
     }
 
     /// What Controls holds back for a slider still being dragged, as if it
@@ -553,6 +632,14 @@ impl Pages {
         self.kit.holds_keys()
     }
 
+    /// The row is marked for the game itself.
+    fn own_row(&self, i: &menu::Inherit, keys: Keys) -> bool {
+        match keys {
+            ["preset", ..] => i.is_own("preset"),
+            _ => keys.iter().any(|k| i.is_own(k)),
+        }
+    }
+
     fn build(&self, s: &GameSettings, prefs: &Prefs, view: &View) -> (Screen, Vec<Wired>) {
         let cx = Cx {
             s,
@@ -632,8 +719,10 @@ impl Pages {
         let (built, wired) = self.build(settings, prefs, view);
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
+        // (Held here, so that the pages can still be built meanwhile.)
+        let mut stand_in = self.stand_in.take();
         if let (Some(joy), None) = (&joy, &bindings) {
-            bindings = Some(self.stand_in.get_or_insert_with(|| controls::stand_in(joy)));
+            bindings = Some(stand_in.get_or_insert_with(|| controls::stand_in(joy)));
         }
         let focused = self.focused.take();
         macro_rules! lent {
@@ -677,6 +766,49 @@ impl Pages {
             waiting = Controls::attention(v.joy, v.b);
         }
         let mut screen = screen.unwrap_or(built);
+        // Only the settings' own rows can be saved: a binding is not one.
+        if on_controls {
+            if let Layout::Page(p) = &mut screen.layout {
+                for entry in p.groups.iter_mut().flat_map(|g| &mut g.entries) {
+                    if let Entry::Row(row) = entry {
+                        if row.scope == Scoping::PerGame && keys_of(&wired, &row.id, true).is_empty() {
+                            row.scope = Scoping::None;
+                        }
+                    }
+                }
+            }
+        }
+        // What each place of the list holds, in the row's own words.
+        if let Some(list) = self.save.as_ref().filter(|l| l.places.is_some() && l.worded.is_none()) {
+            let places = list.places.clone().unwrap_or_default();
+            let id = list.row.clone();
+            let mut worded = Vec::new();
+            for place in &places {
+                let text = match SaveList::held(place, settings, view.game) {
+                    None => "Not set".to_string(),
+                    Some(mut v) => {
+                        let shown = if on_controls {
+                            lent!(&mut v).map(|v| self.controls.screen(&v))
+                        } else {
+                            Some(self.build(&v, prefs, view).0)
+                        };
+                        shown.as_ref().and_then(|s| row_of(s, &id)).map_or("Set".into(), save::value_of)
+                    }
+                };
+                worded.push(text);
+            }
+            if let Some(list) = &mut self.save {
+                list.worded = Some(worded);
+            }
+        }
+        let mut lines = Vec::new();
+        if let Some((list, l)) = self.save.as_ref().and_then(SaveList::list) {
+            screen.over = Some(Over::List(list));
+            lines = l;
+        }
+        if let Some(find) = &self.find {
+            screen.over = Some(Over::List(find.list()));
+        }
         self.kit.set_figure(figure.map(|f| {
             // (The art is loaded once.)
             let art = f.art.and_then(|a| {
@@ -699,6 +831,7 @@ impl Pages {
             if let Some(b) = base {
                 *settings = b;
             }
+            self.stand_in = stand_in;
             return None;
         }
         for t in self.toasts.drain(..) {
@@ -722,8 +855,9 @@ impl Pages {
 
         // What Controls makes of it; the rest is for the rows below.
         let mut events = Vec::new();
-        for event in shown.events {
-            match lent!(settings) {
+        let over_ours = self.save.is_some() || self.find.is_some();
+        for event in shown.events.into_iter().chain(self.replay.take()) {
+            match lent!(settings).filter(|_| !over_ours) {
                 Some(mut v) if event == Event::ToastButton(controls::NOTICE.into()) => {
                     self.section = Section::Controls;
                     outcomes.extend(self.controls.open_noticed(&mut v));
@@ -742,9 +876,15 @@ impl Pages {
             self.back = None;
         }
         let mut keep = Vec::new();
+        let dropping = outcomes.iter().any(|o| matches!(o, Outcome::Drop(..)));
+        if outcomes.iter().any(|o| matches!(o, Outcome::Keep(_) | Outcome::KeepBindings | Outcome::SaveDevices)) {
+            self.forget_undo();
+        }
         for o in outcomes {
             match o {
                 Outcome::Focus(id) => self.kit.focus(&id),
+                // (Said with Undo on it, once it is taken out.)
+                Outcome::Toast(t) if dropping && t.id == "controls-removed" => self.removed_text = Some(t.text),
                 Outcome::Toast(t) => self.kit.toast(ctx, t),
                 Outcome::Keep(keys) => keep.extend(keys),
                 Outcome::Drop(scope, keys) => {
@@ -759,6 +899,115 @@ impl Pages {
                 Outcome::Pass(e) => events.push(e),
             }
         }
+        // The screen's own lists, Undo and the search.
+        let mut rest = Vec::new();
+        for event in events {
+            match event {
+                Event::Close if self.save.is_some() || self.find.is_some() => (self.save, self.find) = (None, None),
+                Event::SaveFor(id) => {
+                    let Layout::Page(p) = &screen.layout else { continue };
+                    let Some(row) = row_of(&screen, &id) else { continue };
+                    let keys = keys_of(&wired, &id, on_controls);
+                    if keys.is_empty() {
+                        continue;
+                    }
+                    let mut changed = (Vec::new(), 0);
+                    for e in p.groups.iter().flat_map(|g| &g.entries) {
+                        if let Entry::Row(r) = e {
+                            let k = keys_of(&wired, &r.id, on_controls);
+                            if r.changed.is_some() && r.scope == Scoping::PerGame && !k.is_empty() {
+                                changed.0.extend(k);
+                                changed.1 += 1;
+                            }
+                        }
+                    }
+                    changed.0.sort_unstable();
+                    changed.0.dedup();
+                    let name = row.name.clone();
+                    let marked = row.changed.clone();
+                    let (places, worded, all) = (None, None, false);
+                    self.save = Some(SaveList { row: id, name, keys, changed, all, marked, places, worded });
+                }
+                Event::Set(id, value) if self.save.is_some() && id == save::ALL => {
+                    if let Some(list) = &mut self.save {
+                        list.all = value == Value::Index(1);
+                    }
+                }
+                Event::Choose(i) if self.save.is_some() => {
+                    let list = self.save.as_ref().expect("just looked");
+                    match lines.get(i) {
+                        Some(Line::Remove) => self.replay = Some(Event::Remove(list.row.clone())),
+                        Some(line @ Line::Place(at)) => {
+                            self.todo = list.save(line, settings);
+                            self.picked = list.places.as_ref().and_then(|p| p.get(*at).cloned());
+                        }
+                        _ => continue,
+                    }
+                    self.save = None;
+                }
+                Event::Undo if !self.undo.is_empty() => self.todo = Some(Todo::Undo),
+                Event::ToastButton(id) if id == save::UNDO => self.todo = Some(Todo::Undo),
+                Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking => {
+                    let (section, fine) = (self.section, self.fine);
+                    let mut rows = Vec::new();
+                    for s in sections.iter().filter(|s| **s != Section::Controls) {
+                        let tabs: &[Option<usize>] =
+                            if *s == Section::Picture { &[None, Some(0), Some(1), Some(2), Some(3)] } else { &[None] };
+                        for tab in tabs {
+                            (self.section, self.fine) = (*s, *tab);
+                            let built = self.build(settings, prefs, view).0;
+                            let Layout::Page(p) = built.layout else { continue };
+                            let place = match &p.sub_page {
+                                Some(sub) => format!("{} · {sub}", s.label()),
+                                None => s.label().to_string(),
+                            };
+                            for e in p.groups.iter().flat_map(|g| &g.entries) {
+                                let Entry::Row(r) = e else { continue };
+                                // (A tab past the last shows the last again.)
+                                if !rows.iter().any(|f: &Found| f.section == *s && f.id == r.id) {
+                                    let (id, name, help) = (r.id.clone(), r.name.clone(), r.help.clone());
+                                    let (section, fine, controls, place) = (*s, *tab, None, place.clone());
+                                    rows.push(Found { id, name, help, section, fine, controls, place });
+                                }
+                            }
+                        }
+                    }
+                    (self.section, self.fine) = (section, fine);
+                    if let Some(v) = lent!(settings) {
+                        rows.extend(self.controls.index(&v).into_iter().map(|r| Found {
+                            id: r.id,
+                            name: r.name,
+                            help: r.help,
+                            section: Section::Controls,
+                            fine: None,
+                            controls: Some(r.at),
+                            place: r.place,
+                        }));
+                    }
+                    self.find = Some(Find { query: String::new(), rows });
+                }
+                Event::Query(q) => {
+                    if let Some(find) = &mut self.find {
+                        find.query = q;
+                    }
+                }
+                Event::Choose(i) if self.find.is_some() => {
+                    let find = self.find.take().expect("just looked");
+                    let Some(to) = find.matches().get(i).map(|f| (*f).clone()) else { continue };
+                    (self.section, self.chosen, self.fine) = (to.section, to.section, to.fine);
+                    if let Some(at) = to.controls {
+                        if let Some(joy) = joy.as_deref_mut() {
+                            self.controls.close(joy);
+                        }
+                        self.controls.go(at);
+                    }
+                    self.stale = true;
+                    self.kit.focus(&to.id);
+                }
+                e => rest.push(e),
+            }
+        }
+        let events = rest;
         let was = settings.preset;
         let game = view.game;
         let mut target =
@@ -803,28 +1052,33 @@ impl Pages {
                 Event::Remove(id) => {
                     let w = wired.iter().find(|w| w.id == id);
                     let (Some(w), Some(inherit)) = (w, view.inherit) else { continue };
+                    let wider = if w.keys.first().is_some_and(|_| self.own_row(inherit, w.keys)) {
+                        None
+                    } else {
+                        let keys = if w.keys.first() == Some(&"preset") { &w.keys[..1] } else { w.keys };
+                        keys.iter().find_map(|k| inherit.wider(k))
+                    };
+                    let what = match wider {
+                        Some(s) => format!("the setting for {}", place_name(s).to_lowercase()),
+                        None => "this game's own setting".into(),
+                    };
                     match w.keys {
                         [] => continue,
                         // One key holds every value of the look: only this
                         // row's goes back.
-                        ["look_tuning"] => {
+                        ["look_tuning"] if wider.is_none() => {
+                            let mut values = Box::new(target.s.clone());
                             match inherit.system.look_tuning.get(&id) {
-                                Some(v) => target.s.look_tuning.insert(id.clone(), v.clone()),
-                                None => target.s.look_tuning.remove(&id),
+                                Some(v) => values.look_tuning.insert(id.clone(), v.clone()),
+                                None => values.look_tuning.remove(&id),
                             };
-                            changed = true;
+                            let empty = values.look_tuning == inherit.system.look_tuning;
+                            self.todo = Some(Todo::Look { values, empty });
                         }
                         // Taken out, not written back: the value is then
-                        // what the layers under the game's give.
-                        keys => target.actions.push(Action::ResetKeys(keys.to_vec())),
+                        // what the layers under it give.
+                        keys => self.todo = Some(Todo::Remove { scope: wider, keys: keys.to_vec(), what }),
                     }
-                    let toast = Toast {
-                        id: "removed".into(),
-                        word: "Removed".into(),
-                        text: "This game's own setting".into(),
-                        button: None,
-                    };
-                    self.kit.toast(ctx, toast);
                     continue;
                 }
                 _ => continue,
@@ -833,6 +1087,9 @@ impl Pages {
                 (w.act)(&mut target, &did);
                 changed = true;
             }
+        }
+        if changed || !keep.is_empty() {
+            self.forget_undo();
         }
         if changed {
             // A style whose picture rows no longer all match is Custom, from
@@ -880,6 +1137,7 @@ impl Pages {
                 self.controls.close(joy);
             }
         }
+        self.stand_in = stand_in;
         leave
     }
 }

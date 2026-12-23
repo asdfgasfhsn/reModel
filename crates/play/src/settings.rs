@@ -1667,6 +1667,15 @@ impl Settings {
         Settings { no_write: true, root: Some(nowhere), ..Settings::default() }
     }
 
+    /// Settings for a test, kept in `dir` and read from its files.
+    #[cfg(test)]
+    pub fn for_test_in(dir: &Path) -> Settings {
+        let text = std::fs::read_to_string(dir.join("play-settings.txt")).unwrap_or_default();
+        let s = Settings { root: Some(dir.to_path_buf()), ..Settings::parse(&text) };
+        s.kept.read(&dir.join("play-settings.txt"), s.held(&text));
+        s
+    }
+
     #[cfg(test)]
     pub fn holds_writes(&self) -> bool {
         self.holding

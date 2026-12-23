@@ -3613,10 +3613,25 @@ events only, not yet with a real pad.
 One full screen with up to seven sections along the top, opened by **Settings** in
 the Esc menu and in the launcher (LB and RB, Q and E, or a click change
 section). The focused row's description is in the panel beside the list.
-Left and right change a row, and a list opens with A. For one game, each row
-says whether the game has its own value ("This game") or follows the
-system's; **Del** on the keyboard, or **X** on a pad, on an own row gives it
-back to the system (the hint bar names it only on such rows). A dragged
+Left and right change a row, and a list opens with A. A row whose value is set
+for this game, its kind of cabinet or games like it is marked with that place,
+and the panel names where the value comes from. **Del** takes it out from
+there.
+
+**Save for…** (**X** on a pad, **S** on the keyboard) keeps a row's value for
+this game, for games of its kind, or for every game (and for games on the same
+hardware, once they have a value of their own), showing what each place holds
+and how many games keep their own. Saving wider takes out this game's own
+copy; other games' own settings are not changed. With several rows marked on
+the page they can be saved together, and the list's last line takes the value
+out, as Del does. After a save or a removal the message has **Undo** (View,
+Ctrl+Z or a click), which puts the settings files back as they were, until
+something else is changed. Bindings are not saved or undone this way.
+
+**"/"** on the keyboard finds a setting by its name, its help or a name it had
+before ("smooth motion"), and goes to it.
+
+A dragged
 slider is saved when it is let go. Rows that can't apply are left out; in a
 link game the sections that lose some say so. B or Esc goes back one level.
 

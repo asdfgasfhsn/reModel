@@ -802,16 +802,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             cx.out.push(Event::SubTab(turn(dock.tab, d, dock.tabs.len())))
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
-        // Until "Save for…" is here, the pad's X takes a changed value back,
-        // as the keyboard's Del does.
-        (Press::SaveFor, _) if cx.st.source == Source::Pad && row.is_some_and(|r| r.changed.is_some()) => {
-            if let Some(r) = row {
-                cx.out.push(Event::Remove(r.id.clone()));
-            }
-        }
+        // X or S: "Save for…", whose last line removes. On a row that can't
+        // be saved, the pad's X takes a changed value back, as Del does.
         (Press::SaveFor, _) => {
             if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
                 cx.out.push(Event::SaveFor(r.id.clone()));
+            } else if let Some(r) = row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad) {
+                cx.out.push(Event::Remove(r.id.clone()));
             }
         }
         (Press::Extra | Press::Options, _) if matches!(usable.map(|r| &r.control), Some(Control::Binding { options, .. }) if !options.is_empty()) => {

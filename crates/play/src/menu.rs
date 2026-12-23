@@ -204,12 +204,20 @@ pub struct Inherit {
     pub own: [bool; KEYS.len()],
     /// Where each setting's value comes from (`KEYS` order).
     pub origins: [crate::settings::Source; KEYS.len()],
+    /// The kind's or board's scope with a line for it (`KEYS` order), where
+    /// the value comes from there.
+    pub wider: [Option<romset::scopes::Scope>; KEYS.len()],
 }
 
 impl Inherit {
     /// Where setting `key`'s value comes from.
     pub fn origin(&self, key: &str) -> crate::settings::Source {
         KEYS.iter().position(|k| *k == key).map_or(crate::settings::Source::Default, |i| self.origins[i])
+    }
+
+    /// The kind's or board's scope that setting `key` is set at.
+    pub fn wider(&self, key: &str) -> Option<romset::scopes::Scope> {
+        KEYS.iter().position(|k| *k == key).and_then(|i| self.wider[i])
     }
 
     /// The game has its own value for setting `key`.
@@ -2716,6 +2724,7 @@ mod tests {
             system: GameSettings::default(),
             own: [false; KEYS.len()],
             origins: [crate::settings::Source::Default; KEYS.len()],
+            wider: [None; KEYS.len()],
         });
         r.open_picture();
         assert!(r.shows("Saved for Top Skater. The system uses Sharp."), "{:?}", r.texts);
@@ -2731,6 +2740,7 @@ mod tests {
             system: GameSettings::default(),
             own: [false; KEYS.len()],
             origins: [crate::settings::Source::Default; KEYS.len()],
+            wider: [None; KEYS.len()],
         };
         i.own[0] = true;
         r.inherit = Some(i);

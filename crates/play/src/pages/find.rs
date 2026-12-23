@@ -1,0 +1,70 @@
+//! "/": find a setting by its name, its help or a name it had before, and go
+//! to its row. Only the rows the screen has now are found.
+
+use super::Section;
+use crate::kit::spec::{List, ListItem};
+
+/// The names rows had, for those who know them.
+const OLD_NAMES: [(&str, &str); 6] = [
+    ("temporal", "temporal smoothing"),
+    ("smooth", "smooth motion"),
+    ("hud_edges", "wide screens"),
+    ("steer_smooth", "smoothing"),
+    ("net_delay", "input delay (hosting)"),
+    ("fine", "advanced"),
+];
+
+/// The most rows listed.
+const MOST: usize = 30;
+
+/// A row and where it is.
+#[derive(Clone, Debug)]
+pub(super) struct Found {
+    pub id: String,
+    pub name: String,
+    pub help: String,
+    pub section: Section,
+    /// Picture's Fine tuning tab.
+    pub fine: Option<usize>,
+    /// Controls' tab and sub-page.
+    pub controls: Option<(usize, Option<usize>)>,
+    /// "Picture · Fine tuning".
+    pub place: String,
+}
+
+pub(super) struct Find {
+    pub query: String,
+    pub rows: Vec<Found>,
+}
+
+impl Find {
+    /// The rows that match: by name (or an old one) first, then by help.
+    pub fn matches(&self) -> Vec<&Found> {
+        let q = self.query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let named = |f: &&Found| {
+            f.name.to_lowercase().contains(&q) || OLD_NAMES.iter().any(|o| o.0 == f.id && o.1.contains(&q))
+        };
+        let by_name = self.rows.iter().filter(named);
+        let by_help = self.rows.iter().filter(|f| !named(f) && f.help.to_lowercase().contains(&q));
+        by_name.chain(by_help).take(MOST).collect()
+    }
+
+    pub fn list(&self) -> List {
+        let found = self.matches();
+        let note = match (self.query.trim().is_empty(), found.is_empty()) {
+            (true, _) => "Type a setting's name.",
+            (false, true) => "Nothing found.",
+            _ => "",
+        };
+        List {
+            title: "Find a setting".into(),
+            lead: String::new(),
+            query: Some(self.query.clone()),
+            items: found.iter().map(|f| ListItem::choice(&f.name, &f.place, false)).collect(),
+            note: note.into(),
+        }
+    }
+}
