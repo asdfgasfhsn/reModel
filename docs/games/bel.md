@@ -138,6 +138,14 @@ the lag measured above (one measurement).
   a 600M-instruction coin-start run (`make bench`) fast-forwards 65.5%
   of its instructions through it, and the state hash is unchanged.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the title and the mission briefings are pages:
+tiles over the whole 4:3 screen with a model turning on them. Their INSERT COIN(S),
+CREDIT and briefing text stay in the picture. (`--aspect 21:9 --hud edges`;
+`docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* wide views draw the sides of map 2

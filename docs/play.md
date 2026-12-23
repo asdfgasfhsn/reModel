@@ -2058,6 +2058,29 @@ third, as in `daytona`'s ranking where a row scrolling in is cut short, those
 joins are undone. A game's HUD split column (`daytona`'s POSITION box and speed
 gauge) still parts pieces on either side of it.
 
+Text that is larger, or spaced wider, than those gaps is one line when it looks
+like one: words at most six blank cells apart whose facing ends share their colours
+and have the same top and bottom ("RING OUT", "TIME IS UP", a clock whose 1 leaves
+a gap). A word that belongs to such a line is cut from a block it only stands near
+(`daytona`'s INSERT COIN(S), right above the SEGA logo). If its words would
+part, a line wider than a third of the screen is centred, with the labels right
+above it, and a narrower one goes where its first word goes, which is its label mostly
+("CREDIT      0"). The middle third is taken half a cell wider on each side, so
+text a game puts right on its edge does not jump as it changes.
+
+A table (a ranking, a results list) is one piece: columns with at least three lines at
+the same heights, or three rows with a common edge, with the columns' heads and
+the marks at the ends of its rows. One with columns, wider than a third, is centred; rows
+held together only by their edge go by the third their own centre is in. Two panels
+that mirror each other close to the middle (`manxtt`'s AT and MT) stay together.
+
+A page (a title, a select screen, a briefing: a picture in the tiles from one side
+edge of the 4:3 screen to the other, in at least half its height, with 3D models on
+it but none across the sides) keeps its whole HUD in the middle, as `--hud
+center` does; its parts belong to the picture, not to the screen's edges. The 3D counts as a
+scene, and the HUD goes to the edges, from a third of the added sides covered.
+(`video::frame_view`, taken anew in each frame, by every renderer.)
+
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the
 F5/F9 save format, sound boards included), unless it was a scripted

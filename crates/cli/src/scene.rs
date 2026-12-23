@@ -895,6 +895,7 @@ pub fn draw_frame(
     }
     let src = f.sources(rom);
     let mut polys = raster::build_shaded_near(&f.stream, &src, side.as_ref(), light.as_ref(), near);
+    let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
     video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
     let mut placed = raster::place(&mut polys, &view);
     if hide_hud {
@@ -1396,6 +1397,12 @@ pub fn render_scene(
         ans = ans.warn(w);
     }
     Ok((ans, text))
+}
+
+/// The view a captured frame is drawn in ([`video::frame_view`]), for the
+/// tools that build its polygons more than once.
+pub fn frame_view(f: &Frame, src: &raster::Sources, view: &View) -> View {
+    video::frame_view(&f.tiles, &f.palette, &raster::build(&f.stream, src), view)
 }
 
 #[cfg(test)]

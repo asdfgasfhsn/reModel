@@ -98,6 +98,12 @@ and the window's clip box moves with the polygon, or the needle is clipped away 
 identically at 16:9 and 21:9). *Unconfirmed:* `overrevb` (the 2B clone) at a wide view, and
 the other courses.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table, in the middle; the car
+and gear selects are pages. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

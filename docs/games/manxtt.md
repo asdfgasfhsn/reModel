@@ -123,6 +123,13 @@ needle stays in the middle with its dial; the frame goes with the choice it is
 around.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the transmission select's AT and MT panels mirror
+each other about the middle and stay together. The title is a page. (`--aspect 21:9
+--hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

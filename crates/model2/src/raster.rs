@@ -2037,6 +2037,45 @@ fn band_points(p: &Poly, view: &View) -> Vec<SVtx> {
         .collect()
 }
 
+/// The share of a wide view's two sides (what it shows beyond the game's own
+/// 4:3) that polygons cover, from sample points, as [`place`] would put them.
+/// For `polys` as built, before any is moved with the HUD.
+pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
+    const COLUMNS: usize = 4;
+    const ROWS: usize = 24;
+    let mut covered = [false; 2 * COLUMNS * ROWS];
+    if view.pad <= 0.0 {
+        return 0.0;
+    }
+    let at = |i: usize| {
+        let out = (((i % ROWS) as f32 + 0.5) * HEIGHT as f32 / ROWS as f32, i / ROWS);
+        let x = (out.1 % COLUMNS) as f32 + 0.5;
+        let x = x * view.pad / COLUMNS as f32;
+        (if out.1 < COLUMNS { -x } else { WIDTH as f32 + x }, out.0)
+    };
+    for p in polys.iter().filter(|p| p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0) {
+        let band = is_edge_band(p).then(|| band_points(p, view));
+        let points = band.as_deref().unwrap_or(&p.points);
+        if !points.iter().any(|v| v.x < 0.0 || v.x > WIDTH as f32) {
+            continue;
+        }
+        for (i, c) in covered.iter_mut().enumerate().filter(|(_, c)| !**c) {
+            let (x, y) = at(i);
+            if y < p.clip.1 || y >= p.clip.3 {
+                continue;
+            }
+            // Inside a convex polygon: on one side of all its edges.
+            let mut sides = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) > 0.0);
+            let first = sides.next();
+            *c = points.len() >= 3 && sides.all(|s| Some(s) == first);
+        }
+    }
+    covered.iter().filter(|&&c| c).count() as f32 / covered.len() as f32
+}
+
 /// Why a polygon is drawn in the game's order with the depth buffer on
 /// ([`Placed::background`]), or None if it is depth tested.
 pub fn background_reason(p: &Poly) -> Option<&'static str> {

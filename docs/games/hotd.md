@@ -127,6 +127,13 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 - *Confirmed:* **player 1 bullets**, byte `0x51ec41`, 6 when full. In the `fire` tour (a shot every 20 frames, on screen) the only byte reading 6, 4, 2, 0 at frames 2250, 2290, 2330, 2370. Poke `hold-ammo-p1` writes 6; tour `ammo-held` (with life held too) shows 6 bullets and 3 torches at frame 3000 and later, shots landing and the game advancing to the street, with no reload. Only meaningful in play.
 - Player 2's counterparts were not looked for.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table, in the middle, and
+stays there while the credits message covers its last rows as it blinks. (`--aspect 21:9
+--hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the clouds and the

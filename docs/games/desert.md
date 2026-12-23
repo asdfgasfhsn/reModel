@@ -127,6 +127,14 @@ by their third, the side their labels go to; the markers move with the map,
 which is tiles.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* SCORE and its number are one line on the left:
+the number is two cells from the compass but far from its label. The VICTORS table is in
+the middle, and the title is a page. (`--aspect 21:9 --hud edges`; `docs/play.md` has
+the rules.)
+
 ## Wide views: the sky
 
 - *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* `SkySpec { map: 2, slots:

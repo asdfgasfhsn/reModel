@@ -140,6 +140,13 @@ map is at depth 10, in window 2 with the scene, and moves with the map, which
 is tiles.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table, in the middle; the
+select's three buttons stay together in the middle, and CREDIT keeps its number.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

@@ -332,6 +332,7 @@ fn bench(
         let mut t = [0.0f64; 3];
         for f in frames {
             let src = f.sources(texture_rom);
+            let view = super::scene::frame_view(f, &src, &view);
             let layers = video::layers_2d(&f.tiles, &f.palette, &view, true);
             let side = f.light_frame();
             for (k, level) in levels.into_iter().enumerate() {
@@ -490,6 +491,7 @@ pub fn run(
         let t = Instant::now();
         let flat_polys = raster::build(&f.stream, &src);
         let t_flat = t.elapsed().as_secs_f32() * 1e3;
+        let view = video::frame_view(&f.tiles, &f.palette, &flat_polys, &view);
         let t = Instant::now();
         let lit_polys = raster::build_with(
             &f.stream,

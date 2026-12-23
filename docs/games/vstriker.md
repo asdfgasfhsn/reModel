@@ -195,6 +195,13 @@ run-ahead 0 (input lag 0).
   `vstriker` state saved before this keeps running at 60 Hz, as the mode
   was never recorded in it.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table with its heads, in the
+middle; the logo and the copyright line, two cells under it, are not part of it and keep
+their sides. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 16:9, a coin-start match, the replay after a goal, issue #13):* the replay's black bars above and below the picture are not tiles: plane B's sky map shows at those rows. They are two black rectangles (a textured, black pair) of the geometrizer's window 0 (496 x 32 game pixels, at y 0 and y 352, sort key 1000, clip the whole frame), drawn over the 3D window below them. Drawn for 4:3 they end at the frame's edges, so a wide view showed the sky past them at the corners. `raster::place` now runs the side edges of such a band (axis-aligned, spanning the whole width against the top or bottom of the frame, at most a quarter of its height) out to the view's edges.

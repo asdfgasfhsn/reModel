@@ -117,6 +117,12 @@ What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "
 4. ALU code 3 (XOR) checked against more of the program than the one
    use (`0xB09`).
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ACE PILOTS ranking is one table, in the
+middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900):* **no tile-map sky.** The sky and clouds are a 3D textured dome, the sea and islands 3D too; the tile maps are unscrolled (all scroll registers 0) and hold HUD and screen art. No hard seam seen in the sky; a faint vertical line in the clouds near the 4:3 frame's left part in one frame (a 3D texture seam, not a tile map) was not investigated. A survey only.

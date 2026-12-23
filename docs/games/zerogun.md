@@ -133,6 +133,12 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
 3. What the protection device computes, and what `0x4B660` does.
 4. The 2A and Japanese clones.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the craft select is a page. (`--aspect 21:9 --hud
+edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

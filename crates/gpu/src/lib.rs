@@ -628,6 +628,8 @@ struct Drawn3d {
     key: Drawn3dKey,
     /// It had polygons.
     has_3d: bool,
+    /// Where its HUD went (`video::frame_view`).
+    hud: Option<model2::video::Hud>,
 }
 
 /// The rest of it, by value.
@@ -1760,6 +1762,13 @@ impl Renderer {
         }
         let planes = self.tile_cache(tiles, palette, view.black_lift).planes.clone();
         model2::video::HudLayout::with_planes(&planes, view)
+    }
+
+    /// `video::frame_view` from the cached tile planes.
+    fn frame_view(&mut self, tiles: &[u8], palette: &[u8], polys: &[Poly], view: &View) -> View {
+        model2::video::frame_view_with(tiles, palette, polys, view, || {
+            self.tile_cache(tiles, palette, view.black_lift).planes.clone()
+        })
     }
 
     /// [`Renderer::layers_2d`] for the draws: the layers of the last frame
@@ -3609,6 +3618,7 @@ impl Renderer {
             self.build_polys(stream, src, m_in.as_ref(), Some(b.versions.0))
         };
         let t = self.tick();
+        let view = &self.frame_view(b.tiles, b.palette, &polys, view);
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
         let placed = model2::raster::place(&mut polys, view);
         self.lap(t, |p| &mut p.place);
@@ -3649,9 +3659,11 @@ impl Renderer {
             && self.photo_depth.is_none()
             && self.photo_near == 0.0;
         let last = self.drawn3d.take().filter(|_| plain);
-        let layers = last.as_ref().map(|d| self.layers_cached(b.tiles, b.palette, view, d.has_3d));
+        let wanted = view;
+        let last_view = View { hud: last.as_ref().and_then(|d| d.hud).unwrap_or(view.hud), ..*view };
+        let layers = last.as_ref().map(|d| self.layers_cached(b.tiles, b.palette, &last_view, d.has_3d));
         let key = |r: &Self| {
-            r.layers_generation.map(|g| Drawn3dKey::of(b.versions, g, r.quality, view, &src)).filter(|_| plain)
+            r.layers_generation.map(|g| Drawn3dKey::of(b.versions, g, r.quality, wanted, &src)).filter(|_| plain)
         };
         if let (Some(d), Some(layers), Some(key)) = (&last, &layers, key(self)) {
             if d.key == key && d.stream == stream && d.points == points && d.z_low == z_low {
@@ -3661,25 +3673,26 @@ impl Renderer {
                 self.drawn3d = last;
                 self.reuse3d = true;
                 self.phases.reused3d += self.profile as u32;
-                return self.submit_frame(&[], &[], &src, view, layers, target, format, origin);
+                return self.submit_frame(&[], &[], &src, &last_view, layers, target, format, origin);
             }
         }
         let (mut polys, _) = self.build_polys(stream, &src, None, Some(b.versions.0));
         let t = self.tick();
+        let view = &self.frame_view(b.tiles, b.palette, &polys, view);
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
         let mut placed = model2::raster::place(&mut polys, view);
         self.photo_drop_hud(&polys, &mut placed, view);
         self.lap(t, |p| &mut p.place);
         let t = self.tick();
         let layers = match (layers, &last) {
-            (Some(l), Some(d)) if d.has_3d != placed.is_empty() => l,
+            (Some(l), Some(d)) if d.has_3d != placed.is_empty() && last_view.hud == view.hud => l,
             _ => self.layers_cached(b.tiles, b.palette, view, !placed.is_empty()),
         };
         self.lap(t, |p| &mut p.layers);
         // The buffers of the frame before, for this one's copies.
         let drawn = key(self).map(|key| {
             let mut d = last.unwrap_or_default();
-            (d.key, d.has_3d) = (key, !placed.is_empty());
+            (d.key, d.has_3d, d.hud) = (key, !placed.is_empty(), Some(view.hud));
             d.stream.clear();
             d.stream.extend_from_slice(stream);
             d.points.clear();

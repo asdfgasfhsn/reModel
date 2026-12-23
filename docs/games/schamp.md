@@ -154,6 +154,13 @@ poster and bezel and finds its other chips in `schamp.zip` or `schamp/`.
   hardware. Not run on a real cabinet, and `make state-check`,
   `make lockstep` and the recompiled build haven't been run for it.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* STAGE 1 CLEAR is one line of large letters, wider
+than a third, in the middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900: the Green Hill and the Pyramid rings):* **no tile-map sky.** The sky, scenery and ring are 3D; the tile maps hold the round and HUD cards and some leftover art, not a backdrop (plane B's scroll registers are 0 or the line-scroll flag in fights). No seam or repeat in the top half. A survey only; not investigated further.

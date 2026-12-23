@@ -124,6 +124,7 @@ pub fn run(root: &Path, out_dir: &Path, o: &Options) -> Result<(), String> {
         if polys.is_empty() {
             continue;
         }
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let placed = raster::place(&mut polys, &view);
         // The pack's tile images (HUD, menus) in place of the patterns, from

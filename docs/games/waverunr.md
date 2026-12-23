@@ -146,6 +146,12 @@ depth 0.1 and the rev needle at 0.5, in window 2 with the scene. The map and
 the dial are tiles, and they move with them.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* TIME IS UP is one line and stays in one place.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Done (`widen_base`, `crates/model2/src/video.rs`; no per-game data):* when plane B's vscroll

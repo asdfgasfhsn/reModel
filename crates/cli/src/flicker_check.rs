@@ -276,6 +276,7 @@ struct Drawn {
 fn draw(f: &Frame, rom: &[u16], view: &View, o: (Option<Rule>, bool), gpu: Option<&mut gpu::Renderer>) -> Drawn {
     let src = f.sources(rom);
     let mut polys = raster::build(&f.stream, &src);
+    let view = &video::frame_view(&f.tiles, &f.palette, &polys, view);
     video::HudLayout::new(&f.tiles, &f.palette, view).anchor(&mut polys, view);
     let ids = identify(&f.stream, &f.z_low);
     if let Some(rule) = o.0 {

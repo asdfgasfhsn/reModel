@@ -176,6 +176,13 @@ no tiles under it. It goes with the hearts beside it (which the tutorial card
 keeps in the middle), else to the left.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* GAME OVER is one line, in the middle; the message
+about reloading stays on its panel. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
