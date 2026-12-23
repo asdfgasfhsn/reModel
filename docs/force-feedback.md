@@ -258,7 +258,7 @@ for a line that touches nothing (gas at `0x60` and `0x80`), the same commands be
 (Touches close together make one rumble.) Not felt on a pad yet.
 
 `indy500`, *a long scrape*: along a wall the kicks come for 24 frames of about every 28, which was an almost unbroken
-rumble at 0.7 to 0.85 of the motors for up to 18 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
+rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
 0.42 to 0.51, until there have been 20 frames without a kick; a GUESS, not felt. Four runs of 9,000 frames that scrape a lot
 (gas and wheel `0xFF`/`0x80`, `0xC0`/`0x7C`, `0x90`/`0x78`, `0xD8`/`0x70`): rumbles 102, 88, 87, 167 before the car bump and
 103, 88, 87, 168 after; of the time 27, 24, 15, 32% rumbles, now 5, 8, 6, 7% of it at the full level. No frame of
