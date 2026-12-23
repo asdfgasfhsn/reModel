@@ -3922,9 +3922,9 @@ has no picture.
   trigger is the shot and the top button the dash. On the arcade stick the
   game's buttons are the upper row from the left, in the order of the tab's
   rows, and the two small buttons are Coin and Start. The order is reModel's:
-  guard (or hold), punch, kick in Virtua Fighter 2, Fighting Vipers and Dead
-  or Alive, so one set-up stick fits all three. It is not confirmed from any
-  cabinet's panel. Both players share one picture.
+  guard (or hold, or barrier), punch, kick in Virtua Fighter 2, Fighting
+  Vipers, Dead or Alive, Last Bronx and Sonic Championship, so one set-up
+  stick fits all five. It is not confirmed from any cabinet's panel. Both players share one picture.
 - Player 2's rows have player 1's names under their own heading; elsewhere
   (Start and Coin, messages, a device's card) "(player 2)" follows the name.
 - Keys the drawing doesn't have (F1, the numeric pad) are listed under it.

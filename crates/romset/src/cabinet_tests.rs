@@ -142,6 +142,11 @@ fn guard_punch_and_kick_are_the_same_buttons() {
         ("vf2b", "guard"),
         ("fvipers", "guard"),
         ("doa", "hold"),
+        ("lastbrnx", "guard"),
+        ("lastbrnxj", "guard"),
+        ("lastbrnxu", "guard"),
+        ("schamp", "barrier"),
+        ("sfight", "barrier"),
     ] {
         let c = &games::find(id).unwrap().controls;
         for (n, name) in [guard, "punch", "kick"].into_iter().enumerate() {

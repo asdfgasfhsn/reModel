@@ -186,7 +186,7 @@ play out round after round.
   backup RAM defaults, not DIP switches; nothing needs setting.
 - *Chosen, not a finding:* on an arcade stick the buttons are guard, punch,
   kick from the left (the manifest's roles `Button(1)` to `Button(3)`), as in
-  `doa`, so one stick profile fits `vf2`, `fvipers` and `doa`. The project's
+  `doa`, so one stick profile fits them, `lastbrnx` and `schamp`. The project's
   owner chose this order; the cabinet's own panel is *unconfirmed*. The port
   bits above and the bezel signals `input.p1.btn1` to `btn3` (punch, kick,
   guard) do not follow it.

@@ -36,7 +36,7 @@ Model 2B, with early Sega 2B SHARC programs.
   0 punch, 1 kick, 2 guard, 4 down, 5 up, 6 right, 7 left.
 - *Chosen, not a finding:* on an arcade stick the buttons are guard, punch,
   kick from the left (the manifest's roles `Button(1)` to `Button(3)`), as in
-  `doa`, so one stick profile fits `vf2`, `fvipers` and `doa`. The project's
+  `doa`, so one stick profile fits them, `lastbrnx` and `schamp`. The project's
   owner chose this order; the cabinet's own panel is *unconfirmed*. The port
   bits above and the bezel signals `input.p1.btn1` to `btn3` (punch, kick,
   guard) do not follow it.
