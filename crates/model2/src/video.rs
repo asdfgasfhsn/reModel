@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod slide;
-pub use slide::Slides; // SCRATCH
+pub use slide::Slides;
 
 pub const WIDTH: usize = 496;
 pub const HEIGHT: usize = 384;
