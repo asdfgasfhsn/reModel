@@ -96,6 +96,8 @@ EOF
     printf 'APPL????' >"$app/Contents/PkgInfo"
     # Ad-hoc: Apple silicon runs nothing unsigned, and the bundle needs a
     # signature of its own. Not notarised (docs/usage.md).
+    # From here each command is in the log, so that a failure has a name.
+    set -x
     codesign --force --sign - --timestamp=none "$app"
     codesign --verify --strict "$app"
 
@@ -107,7 +109,20 @@ EOF
     rm -f "$stage.zip"
     ditto -c -k "$stage" "$stage.zip"
     ln -s /Applications "$stage/Applications"
-    hdiutil create -quiet -volname reModel -srcfolder "$stage" -ov -format UDZO "$stage.dmg"
+    # Its output only when it fails, and then with what tells a full disk from
+    # a busy image.
+    hdiutil create -volname reModel -srcfolder "$stage" -ov -format UDZO "$stage.dmg" >"$DIST_OUT/hdiutil.log" 2>&1 ||
+        {
+            code=$?
+            cat "$DIST_OUT/hdiutil.log" >&2
+            df -h "$DIST_OUT" >&2 || true
+            du -sh "$stage" >&2 || true
+            sw_vers >&2 || true
+            hdiutil info >&2 || true
+            die "hdiutil create failed (exit $code)"
+        }
+    rm -f "$DIST_OUT/hdiutil.log"
+    set +x
     # The two single-architecture builds were only the slices.
     rm -rf "${stage:?}" "${arm:?}" "$arm.tar.gz" "${x86:?}" "$x86.tar.gz"
     echo "built $stage.dmg ($(du -h "$stage.dmg" | cut -f1)) and $stage.zip"
