@@ -257,6 +257,12 @@ for a line that touches nothing (gas at `0x60` and `0x80`), the same commands be
 
 (Touches close together make one rumble.) Not felt on a pad yet.
 
+*Other sets:* `srallycb` and `srallyp` share `srallyc`'s list. `srallycb`'s program differs in a few words, and the run at gas `0xB8` hits
+the same cars at the same frames. `srallyp` has the same bump code at the same addresses, and
+its walls were counted in a run (28); none of eleven runs hit a car, so that is from the code only.
+`indy500d` and `indy500to` have no list: they are other builds with other addresses, not looked for. Their wall kicks
+are commands, and are played as before.
+
 `indy500`, *a long scrape*: along a wall the kicks come for 24 frames of about every 28, which was an almost unbroken
 rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
 0.42 to 0.51, until there have been 20 frames without a kick; a GUESS, not felt. Four runs of 9,000 frames that scrape a lot

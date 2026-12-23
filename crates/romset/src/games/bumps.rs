@@ -1,7 +1,8 @@
 //! Each game's bumps for the rumble (`crate::bumps`; docs/force-feedback.md,
 //! section 6). Only what the game itself knows of a contact, found by
 //! reading its code and running it; the evidence is in docs/games/<set>.md.
-//! By the set's own id: another revision has other addresses.
+//! By the set's own id: another revision may have other addresses, and has
+//! no list until that is checked (docs/force-feedback.md says which are).
 
 use crate::bumps::{Bump, Bumps, When, LIGHT};
 
@@ -9,7 +10,7 @@ use crate::bumps::{Bump, Bumps, When, LIGHT};
 pub fn bumps(id: &str) -> Bumps {
     match id {
         "indy500" => INDY500,
-        "srallyc" => SRALLYC,
+        "srallyc" | "srallycb" | "srallyp" => SRALLYC,
         _ => Bumps::NONE,
     }
 }
@@ -43,3 +44,25 @@ const SRALLYC: Bumps = Bumps {
     no_jolts: true,
 };
 const SPEED: Option<u32> = Some(0x20_b0b4);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lists are for sets that exist and rumble, and hold sane entries.
+    #[test]
+    fn lists_belong_to_games_that_rumble() {
+        let all = || crate::games::ALL.iter().chain(crate::games::IN_PROGRESS);
+        for id in ["srallyc", "srallycb", "srallyp", "indy500"] {
+            assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
+            assert!(!bumps(id).list.is_empty(), "{id}");
+        }
+        for g in all() {
+            for b in bumps(g.id).list {
+                assert!([1, 2, 4].contains(&b.size) && b.at % b.size as u32 == 0, "{} {}", g.id, b.name);
+                assert!(b.strength > 0.0 && b.strength <= 1.0 && b.only_while.is_some(), "{} {}", g.id, b.name);
+            }
+        }
+        assert_eq!(bumps("indy500d"), Bumps::NONE, "another build, other addresses");
+    }
+}
