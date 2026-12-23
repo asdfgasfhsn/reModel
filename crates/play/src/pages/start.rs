@@ -21,10 +21,9 @@ const FAILED: &str = "folder-failed";
 /// What the player asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Out {
-    /// This folder from now on (None: the default again).
+    /// This folder from now on (None: the default again). The ROM folder is
+    /// scanned, also when it is the one in use.
     Use(Folder, Option<PathBuf>),
-    /// Scan the ROM folder again.
-    Rescan,
     Quit,
 }
 
@@ -34,6 +33,8 @@ pub struct Facts<'a> {
     pub rom: &'a Path,
     /// It is the one the player never chose.
     pub default_rom: bool,
+    /// The launcher's logo.
+    pub logo: Option<&'a egui::TextureHandle>,
 }
 
 enum ListMsg {
@@ -51,8 +52,6 @@ struct Chooser {
     places: Vec<Place>,
     places_job: Option<Job<Vec<Place>>>,
     counts: HashMap<PathBuf, Count>,
-    /// The highlighted folder's count, asked for ahead of its turn.
-    single: Option<(PathBuf, Job<Count>)>,
     /// A path is being typed; whether the field has opened.
     typing: Option<bool>,
     /// The folder to come back to, once it is listed.
@@ -68,7 +67,10 @@ fn listing(dir: PathBuf, purpose: Folder) -> Job<ListMsg> {
             return;
         }
         for (_, path) in dirs {
-            let count = folders::count(&path, stop);
+            if private(&path) {
+                continue;
+            }
+            let count = folders::list(&path, stop).here;
             if tx.send(ListMsg::Count(path, count)).is_err() {
                 return;
             }
@@ -76,15 +78,26 @@ fn listing(dir: PathBuf, purpose: Folder) -> Job<ListMsg> {
     })
 }
 
+/// Folders a Mac asks the user about before a program may look in them: not
+/// counted until they are opened.
+fn private(path: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && path.parent().is_some_and(|p| Some(p) == dirs::home_dir().as_deref())
+        && ["Desktop", "Documents", "Downloads"].iter().any(|n| path.ends_with(n))
+}
+
+/// "3 files", "500+ folders".
+fn counted(n: usize, more: bool, one: &str) -> String {
+    format!("{n}{} {one}{}", if more { "+" } else { "" }, if n == 1 { "" } else { "s" })
+}
+
 /// A row's value: what the folder looks to hold.
 fn value(c: &Count) -> String {
-    let n =
-        |n: usize, one: &str| format!("{n}{} {one}{}", if c.more { "+" } else { "" }, if n == 1 { "" } else { "s" });
     match () {
         () if !c.readable => "can't be read".into(),
-        () if !c.games.is_empty() => format!("looks like {}", n(c.games.len(), "game")),
-        () if c.folders > 0 => n(c.folders, "folder"),
-        () if c.files > 0 => n(c.files, "file"),
+        () if !c.games.is_empty() => format!("looks like {}", counted(c.games.len(), c.more, "game")),
+        () if c.folders > 0 => counted(c.folders, c.more, "folder"),
+        () if c.files > 0 => counted(c.files, c.more, "file"),
         () => String::new(),
     }
 }
@@ -105,8 +118,15 @@ fn about(c: Option<&Count>) -> String {
         c.games.iter().take(5).filter_map(|id| romset::games::find(id).ok()).map(|g| g.title).collect();
     let rest = c.games.len() - titles.len();
     let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
-    let s = if c.games.len() == 1 { "" } else { "s" };
-    format!("Looks like {} game{s}: {}{rest}.", c.games.len(), titles.join(", "))
+    format!("Looks like {}: {}{rest}.", counted(c.games.len(), c.more, "game"), titles.join(", "))
+}
+
+/// The row a folder's page opens on.
+fn first_row(dir: &Path) -> &'static str {
+    match dir.parent() {
+        Some(_) => "up",
+        None => "here",
+    }
 }
 
 impl Chooser {
@@ -122,7 +142,6 @@ impl Chooser {
                 let _ = tx.send(folders::places());
             })),
             counts: HashMap::new(),
-            single: None,
             typing: None,
             from,
         }
@@ -132,7 +151,7 @@ impl Chooser {
     fn go(&mut self, kit: &mut Kit, dir: PathBuf, from: Option<PathBuf>) {
         self.job = listing(dir.clone(), self.purpose);
         (self.dir, self.listing, self.listed, self.from) = (dir, None, false, from);
-        kit.focus(if self.dir.parent().is_some() { "up" } else { "d0" });
+        kit.focus(first_row(&self.dir));
     }
 
     /// Take what the threads have sent.
@@ -154,22 +173,23 @@ impl Chooser {
                 ListMsg::Count(path, count) => {
                     self.counts.insert(path, count);
                 }
-                ListMsg::Listing(l) => {
-                    let back = self.from.take().and_then(|f| l.dirs.iter().position(|d| d.1 == f));
-                    match back {
-                        Some(i) => kit.focus(&format!("d{i}")),
-                        None if self.dir.parent().is_none() => kit.focus("d0"),
-                        None => {}
+                ListMsg::Listing(mut l) => {
+                    if let Some(from) = self.from.take() {
+                        let at = l.dirs.iter().position(|d| d.1 == from).or_else(|| {
+                            // (Past the most that are listed: kept, at the end.)
+                            let name = from.file_name()?.to_string_lossy().into_owned();
+                            (l.more && from.parent() == Some(&self.dir)).then(|| {
+                                l.dirs.push((name, from.clone()));
+                                l.dirs.len() - 1
+                            })
+                        });
+                        if let Some(i) = at {
+                            kit.focus(&format!("d{i}"));
+                        }
                     }
                     self.counts.insert(self.dir.clone(), l.here.clone());
                     self.listing = Some(l);
                 }
-            }
-        }
-        if let Some((path, job)) = &self.single {
-            if let Ok(Some(c)) = job.poll() {
-                self.counts.insert(path.clone(), c);
-                self.single = None;
             }
         }
     }
@@ -184,29 +204,9 @@ impl Chooser {
         }
     }
 
-    /// Count the highlighted folder now, dropping the one asked for before.
-    fn highlight(&mut self, path: Option<PathBuf>) {
-        if self.purpose != Folder::Roms {
-            return;
-        }
-        let wanted = path.filter(|p| !self.counts.contains_key(p));
-        if self.single.as_ref().map(|s| &s.0) == wanted.as_ref() {
-            return;
-        }
-        self.single = wanted.map(|p| {
-            let at = p.clone();
-            (
-                p,
-                Job::start(move |tx, stop| {
-                    let _ = tx.send(folders::count(&at, stop));
-                }),
-            )
-        });
-    }
-
     /// Whether a thread's word is still awaited.
     fn waiting(&self) -> bool {
-        !self.listed || self.places_job.is_some() || self.single.is_some()
+        !self.listed || self.places_job.is_some()
     }
 
     fn screen(&self, pad: bool) -> Screen {
@@ -218,9 +218,9 @@ impl Chooser {
             _ => format!("Press {key} to use this folder."),
         };
         let roms = self.purpose == Folder::Roms;
-        let folder = |id: String, name: &str, value_text: &str, c: Option<&Count>| {
+        let folder = |id: String, name: &str, value_text: &str, help: String| {
             let mut row = Row::link(&id, &cut(name, 40), value_text);
-            row.help = if roms { about(c) } else { "A folder.".into() };
+            row.help = help;
             row.scope_line = Some(use_it.clone());
             Entry::Row(row)
         };
@@ -229,24 +229,29 @@ impl Chooser {
             let path = self.dir.display().to_string();
             rows.push(Entry::Row(Row::text("path", "Path", &path).help("A folder's path, then Enter.")));
         }
-        if let Some(parent) = self.dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-            let mut row = Row::link("up", &format!("Up to {}", shown(parent, 32)), "");
-            let here = self.dir.file_name().map_or_else(|| shown(&self.dir, 32), |n| n.to_string_lossy().into_owned());
-            let c = self.counts.get(&self.dir);
-            row.help = match roms {
-                true => format!("This folder, {}: {}", cut(&here, 30), about(c)),
-                false => format!("This folder is {}.", cut(&here, 30)),
-            };
-            row.scope_line = Some(use_it.clone());
-            rows.push(Entry::Row(row));
-        }
+        // The folder itself: the way up, or where there is none, its own row.
+        let (id, name) = match self.dir.parent() {
+            Some(up) => ("up", format!("Up to {}", shown(up, 32))),
+            None => ("here", "This folder".into()),
+        };
+        let here = self.dir.file_name().map_or_else(|| shown(&self.dir, 32), |n| n.to_string_lossy().into_owned());
+        let help = match roms {
+            true => format!("This folder, {}: {}", cut(&here, 30), about(self.counts.get(&self.dir))),
+            false => format!("This folder is {}.", cut(&here, 30)),
+        };
+        rows.push(folder(id.into(), &name, "", help));
         let info = |id: &str, name: &str| Entry::Row(Row::info(id, name, "").help(name));
         match &self.listing {
             None => rows.push(info("wait", "Reading the folder…")),
             Some(l) => {
                 for (i, (name, path)) in l.dirs.iter().enumerate() {
                     let c = self.counts.get(path);
-                    rows.push(folder(format!("d{i}"), name, &c.map(value).unwrap_or_default(), c));
+                    let help = match c {
+                        _ if !roms => "A folder.".into(),
+                        None if private(path) => "Open it to see what it holds.".into(),
+                        c => about(c),
+                    };
+                    rows.push(folder(format!("d{i}"), name, &c.map(value).unwrap_or_default(), help));
                 }
                 if !l.here.readable {
                     rows.push(info("bad", "This folder can't be read"));
@@ -259,10 +264,11 @@ impl Chooser {
         if !roms {
             rows.push(Entry::Row(Row::link("default", "Use the default", "").help("Back to reModel's own folder.")));
         }
-        let places = self.places.iter().enumerate().map(|(i, p)| {
-            let c = self.counts.get(&p.path);
-            folder(format!("p{i}"), &p.name, &cut(&p.value, 24), c)
-        });
+        let places = self
+            .places
+            .iter()
+            .enumerate()
+            .map(|(i, p)| folder(format!("p{i}"), &p.name, &cut(&p.value, 24), "Open it to look inside.".into()));
         let heading = match self.purpose {
             Folder::Roms => "Choose the ROM folder",
             Folder::Packs => "Choose the texture packs folder",
@@ -278,6 +284,27 @@ impl Chooser {
     }
 }
 
+/// Drop what presses or types from `events` (releases and the pointer's moves
+/// pass): for the input that comes while a scan is [`Start::quiet`].
+pub fn hold_back(events: &mut Vec<egui::Event>) {
+    use egui::Event as E;
+    events.retain(|e| {
+        !matches!(
+            e,
+            E::Key { pressed: true, .. }
+                | E::PointerButton { pressed: true, .. }
+                | E::Touch { phase: egui::TouchPhase::Start, .. }
+                | E::MouseWheel { .. }
+                | E::Text(_)
+                | E::Paste(_)
+        )
+    });
+}
+
+fn toast(word: &str, text: String) -> crate::kit::Toast {
+    crate::kit::Toast { id: FAILED.into(), word: word.into(), text, button: None }
+}
+
 /// `text`, its end cut off past `max` characters.
 fn cut(text: &str, max: usize) -> String {
     match text.chars().count() > max {
@@ -291,12 +318,13 @@ pub struct Start {
     pub kit: Kit,
     chooser: Option<Chooser>,
     scan: Option<Scan>,
-    /// The last scan's folder, file count and whether it could be read.
-    last: Option<(PathBuf, usize, bool)>,
+    /// What the last scan found.
+    last: Option<Found>,
+    /// A toast's word and text, for the next frame.
+    pub notice: Option<(&'static str, String)>,
     /// "Which games work?" is open.
     which: bool,
     quitting: bool,
-    logo: Option<egui::TextureHandle>,
 }
 
 impl Start {
@@ -310,46 +338,52 @@ impl Start {
         self.scan.is_some()
     }
 
-    /// The scan that ended since the last call.
-    pub fn poll(&mut self) -> Option<Found> {
+    /// A scan too young to have a page: nothing shows it, and nothing is
+    /// pressed under it.
+    pub fn quiet(&self) -> bool {
+        self.scan.as_ref().is_some_and(|s| s.started.elapsed() < QUIET)
+    }
+
+    /// The scan that ended since the last call; Err if it died.
+    pub fn poll(&mut self) -> Option<Result<Found, ()>> {
         let done = self.scan.as_mut()?.poll()?;
         self.scan = None;
-        let found = done.ok()?;
-        self.scanned(&found);
-        Some(found)
+        if let Ok(found) = &done {
+            self.scanned(found);
+        }
+        Some(done)
     }
 
     /// What a scan found, for the words of the start page.
     pub fn scanned(&mut self, found: &Found) {
-        self.last = Some((found.root.clone(), found.files, found.readable));
+        self.last = Some(found.clone());
     }
 
     /// Open the chooser for `purpose`, where `now` is the folder in use
     /// (None: the default).
     pub fn choose(&mut self, purpose: Folder, now: Option<&Path>, pad: bool) {
         let home = || dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-        let (dir, from) = match now.and_then(|p| Some((p.parent()?, p))) {
-            Some((up, p)) if !up.as_os_str().is_empty() => (up.to_path_buf(), Some(p.to_path_buf())),
-            _ => (home(), None),
+        let now = now.and_then(|p| std::path::absolute(p).ok());
+        let (dir, from) = match now.as_deref().and_then(Path::parent) {
+            Some(up) => (up.to_path_buf(), now.clone()),
+            None => (now.clone().unwrap_or_else(home), None),
         };
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
-        self.kit.focus(if dir.parent().is_some() { "up" } else { "d0" });
+        self.kit.focus(first_row(&dir));
         self.chooser = Some(Chooser::new(purpose, dir, from));
     }
 
     /// Whether these screens have the window: `no_games` to show, `menu_open`
     /// over the launcher.
     pub fn covers(&self, no_games: bool, menu_open: bool) -> bool {
-        self.chooser.is_some()
-            || self.scan.as_ref().is_some_and(|s| s.started.elapsed() >= QUIET)
-            || (no_games && !menu_open)
+        self.chooser.is_some() || (self.busy() && !self.quiet()) || (no_games && !menu_open)
     }
 
     fn start_page(&self, facts: &Facts) -> Screen {
         let mut page = StartPage { logo: Some(LOGO), ..StartPage::default() };
         if let Some(scan) = &self.scan {
             // (Nothing but the logo until it has taken a moment.)
-            if scan.started.elapsed() >= QUIET {
+            if !self.quiet() {
                 page.heading = "Looking for games".into();
                 page.lead = vec![("In ".into(), false), (shown(&scan.root, 48), true)];
                 let (done, total) = (scan.done, scan.total);
@@ -367,19 +401,20 @@ impl Start {
             }
             return Screen { layout: Layout::Start(page), over: None };
         }
-        let last = self.last.as_ref().filter(|l| l.0 == facts.rom);
+        let last = self.last.as_ref().filter(|l| l.root == facts.rom);
         // Never chosen and nothing in it: the question. Else what was there.
-        let asked = last.is_none_or(|l| facts.default_rom && l.1 == 0 && l.2);
+        let asked = last.is_none_or(|l| facts.default_rom && l.files == 0 && l.readable);
         page.lead = match last.filter(|_| !asked) {
             None => vec![(
                 "reModel plays Sega Model 2 games from MAME ROM sets: .zip or .7z files, or folders. Choose the folder that holds yours."
                     .into(),
                 false,
             )],
-            Some(&(_, files, readable)) => {
-                let rest = match files {
-                    _ if !readable => ". It isn't there, or can't be read.".into(),
-                    0 => ". It is empty.".into(),
+            Some(l) => {
+                let rest = match l.files {
+                    _ if !l.readable => ". It isn't there, or can't be read.".into(),
+                    _ if l.empty => ". It is empty.".into(),
+                    0 => ". There is no game in it.".into(),
                     1 => ". It holds 1 file, but it is no game that reModel plays.".into(),
                     n => format!(". It holds {n} files, but none is a game that reModel plays."),
                 };
@@ -410,25 +445,18 @@ impl Start {
         Screen { layout: Layout::Start(page), over }
     }
 
-    fn logo(&mut self, ctx: &egui::Context) {
-        if self.logo.is_none() {
-            if let Ok(image) = png::decode(crate::splash::LOGO) {
-                let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
-                self.logo = Some(ctx.load_texture("start logo", image, egui::TextureOptions::LINEAR));
-            }
-        }
-        if let Some(logo) = &self.logo {
+    /// One frame of whichever screen is up.
+    pub fn ui(&mut self, ctx: &egui::Context, pad: &[(Nav, bool)], facts: &Facts) -> Vec<Out> {
+        if let Some(logo) = facts.logo {
             let [w, h] = logo.size();
             let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
             self.kit.set_picture_part(LOGO, logo.id(), all, w as f32 / h as f32);
         }
-    }
-
-    /// One frame of whichever screen is up.
-    pub fn ui(&mut self, ctx: &egui::Context, pad: &[(Nav, bool)], facts: &Facts) -> Vec<Out> {
-        self.logo(ctx);
+        if let Some((word, text)) = self.notice.take() {
+            self.kit.toast(ctx, toast(word, text));
+        }
         // (A scan hides the chooser it was asked from, and the start page.)
-        let scanning = self.scan.as_ref().is_some_and(|s| s.started.elapsed() >= QUIET);
+        let scanning = self.busy() && !self.quiet();
         if let Some(c) = &mut self.chooser {
             c.poll(&mut self.kit);
         }
@@ -439,7 +467,8 @@ impl Start {
         let events = self.kit.show(ctx, &screen, &Input { pad, back_held: 0.0 }).events;
         let mut out = Vec::new();
         if self.scan.is_some() {
-            if events.contains(&Event::Back) {
+            // (Stop is offered once the page shows: an earlier B is not one.)
+            if scanning && events.contains(&Event::Back) {
                 self.scan = None;
             }
             ctx.request_repaint();
@@ -466,7 +495,7 @@ impl Start {
                         self.choose(Folder::Roms, now, pad);
                         ctx.request_repaint();
                     }
-                    "again" => out.push(Out::Rescan),
+                    "again" => out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf()))),
                     "which" => self.which = true,
                     "quit" => self.quitting = true,
                     _ => {}
@@ -481,21 +510,20 @@ impl Start {
         let Some(c) = &mut self.chooser else { return };
         let focused = self.kit.focused_row(screen).map(String::from);
         let highlighted = focused.as_deref().and_then(|id| c.folder_of(id)).map(Path::to_path_buf);
-        c.highlight(highlighted.clone());
         let mut close = false;
         for event in events {
             match event {
                 Event::Back => close = true,
                 Event::PageAction(0) => {
                     let target = highlighted.clone().unwrap_or_else(|| c.dir.clone());
-                    if c.counts.get(&target).is_some_and(|n| !n.readable) {
-                        let toast = crate::kit::Toast {
-                            id: FAILED.into(),
-                            word: "Failed:".into(),
-                            text: "that folder can't be read".into(),
-                            button: None,
-                        };
-                        self.kit.toast(ctx, toast);
+                    // (Settings are saved as text.)
+                    let why = match () {
+                        () if c.counts.get(&target).is_some_and(|n| !n.readable) => Some("that folder can't be read"),
+                        () if target.to_str().is_none() => Some("that folder's name can't be saved"),
+                        () => None,
+                    };
+                    if let Some(why) = why {
+                        self.kit.toast(ctx, toast("Failed:", why.into()));
                     } else {
                         out.push(Out::Use(c.purpose, Some(target)));
                         close = true;
@@ -508,8 +536,9 @@ impl Start {
                 Event::Set(id, Value::Text(text)) if id == "path" => {
                     c.typing = None;
                     let text = expand(text.trim());
-                    if !text.is_empty() {
-                        c.go(&mut self.kit, PathBuf::from(text), None);
+                    // (A relative path has a way up once it is absolute.)
+                    if let Ok(path) = std::path::absolute(text) {
+                        c.go(&mut self.kit, path, None);
                     }
                 }
                 Event::Activate(id) if id == "up" => {

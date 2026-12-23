@@ -659,6 +659,12 @@ const COST_FRAMES: u32 = 120;
 /// A game started from the launcher fades in from black.
 const GAME_FADE: Duration = Duration::from_millis(400);
 
+/// Whether the games must be known before the window opens: a game is named,
+/// or the run is scripted (`--frames`, `--nav`) or a replay.
+fn waits_for_games(opts: &Options, replay: bool) -> bool {
+    opts.game.is_some() || opts.frames.is_some() || !opts.nav.is_empty() || replay
+}
+
 /// Options for this run only (the game settings go into the settings'
 /// command-line layer).
 struct Options {
@@ -1872,6 +1878,8 @@ struct Overlay {
     /// When the last pass asked to be run again (egui's repaint delay:
     /// zero for at once, an animation or a hover; long for never).
     repaint: Duration,
+    /// Presses are dropped from the next pass's input.
+    hold: bool,
 }
 
 /// What the launcher's preview draws with: the attract loop at the board's
@@ -2597,6 +2605,25 @@ impl Play {
         self.launcher.set_games(&self.games, &self.settings.recent);
     }
 
+    /// Take what the scan's thread has found, wherever the player is.
+    fn poll_scan(&mut self) {
+        match self.start.poll() {
+            Some(Ok(found)) => {
+                self.apply_found(found);
+                self.redraw();
+            }
+            Some(Err(())) => {
+                let why = "the scan of the ROM folder stopped unexpectedly";
+                match self.games.is_empty() {
+                    true => self.start.notice = Some(("Failed:", why.into())),
+                    false => self.menu.error(format!("Failed: {why}")),
+                }
+                self.redraw();
+            }
+            None => {}
+        }
+    }
+
     /// Do what the start page or the folder chooser asked for.
     fn folder_chosen(&mut self, out: pages::start::Out) {
         use menu::Folder;
@@ -2610,7 +2637,6 @@ impl Play {
             }
             Out::Use(Folder::Packs, path) => self.settings.packs_root = path,
             Out::Use(Folder::Photos, path) => self.settings.photos_root = path,
-            Out::Rescan => return self.start.scan(self.settings.rom.clone()),
             Out::Quit => return,
         }
         self.settings.use_folders();
@@ -7357,9 +7383,6 @@ impl Play {
         t0: Instant,
         fresh: bool,
     ) -> Vec<launcher::Action> {
-        if let Some(found) = self.start.poll() {
-            self.apply_found(found);
-        }
         let now = Instant::now();
         let secs = (now - self.started).as_secs_f64();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
@@ -7543,6 +7566,8 @@ impl Play {
         let mut choose = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
+        // (A scan too young to show: nothing is pressed under it.)
+        g.overlay.hold = start.quiet();
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -7556,7 +7581,9 @@ impl Play {
             };
             // The start page and the folder chooser have the window while they are up.
             if covered {
-                chosen = start.ui(ctx, &pad, &pages::start::Facts { rom: &rom, default_rom });
+                let logo = launcher.logo(ctx);
+                let facts = pages::start::Facts { rom: &rom, default_rom, logo: logo.as_ref() };
+                chosen = start.ui(ctx, &pad, &facts);
                 launcher.pad_used = start.kit.source() == kit::Source::Pad;
                 splash.ui(ctx);
                 if animating {
@@ -8293,6 +8320,9 @@ fn run_overlay<T: Default>(
 ) -> (draw::OverlayPaint, T) {
     let o = &mut g.overlay;
     let mut raw = o.state.take_egui_input(&g.window);
+    if std::mem::take(&mut o.hold) {
+        pages::start::hold_back(&mut raw.events);
+    }
     let ppp = ppp.unwrap_or(g.window.scale_factor() as f32);
     raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
     raw.screen_rect =
@@ -8527,6 +8557,7 @@ impl ApplicationHandler<Wake> for Play {
     /// unless it wakes the loop first.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         watch::run!(watch::MAIN, "event loop housekeeping");
+        self.poll_scan();
         // A fallback API got a picture on screen: keep it.
         if let Some(b) = gpustart::take_save() {
             println!("gpu           {} works; saved as gpu_backend in play-settings.txt", b.name());
@@ -8846,7 +8877,7 @@ impl ApplicationHandler<Wake> for Play {
                 if window.fullscreen().is_some() { ", fullscreen" } else { "" }
             );
         }
-        let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
+        let overlay = Overlay { ctx, state, repaint: Duration::ZERO, hold: false };
         let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
@@ -9432,7 +9463,7 @@ fn main() {
     play.start.kit.set_source(kit::Source::Pad);
     // A named game, a scripted run or a replay waits for the games; else the
     // window opens and the scan shows its progress.
-    if play.opts.game.is_some() || play.opts.frames.is_some() || play.live.is_some() {
+    if waits_for_games(&play.opts, play.live.is_some()) {
         play.scan();
     } else {
         play.start.scan(play.settings.rom.clone());
@@ -9472,7 +9503,12 @@ fn main() {
         }
         Some(set) => {
             println!("no {set} in {}: choose a game", play.settings.rom.display());
-            play.menu.error(format!("No {set} in {}", play.settings.rom.display()));
+            let why = format!("No {set} in {}", play.settings.rom.display());
+            // (With no games the start page is up, and hides the menu's.)
+            if play.games.is_empty() {
+                play.start.notice = Some(("Not found:", format!("no {set} in {}", play.settings.rom.display())));
+            }
+            play.menu.error(why);
             play.launcher.open = true;
             play.launcher_seen = true;
         }
@@ -9578,6 +9614,26 @@ mod shot_option_tests {
         assert!(super::shot_frames_need_fast(true, true).is_ok());
         let e = super::shot_frames_need_fast(true, false).unwrap_err();
         assert!(e.contains("--shot-frames needs --fast"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod scan_wait_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_game_and_a_scripted_run_wait_for_the_games() {
+        assert!(!waits_for_games(&default_options(), false));
+        assert!(waits_for_games(&default_options(), true));
+        let mut o = default_options();
+        o.nav.push_back((1.0, pad::Event::Pressed(gilrs::Button::South)));
+        assert!(waits_for_games(&o, false), "--nav");
+        let mut o = default_options();
+        o.frames = Some(1);
+        assert!(waits_for_games(&o, false), "--frames");
+        let mut o = default_options();
+        o.game = Some("daytona".into());
+        assert!(waits_for_games(&o, false), "--game");
     }
 }
 

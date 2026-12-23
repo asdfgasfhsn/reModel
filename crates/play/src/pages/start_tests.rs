@@ -39,7 +39,7 @@ impl Rig {
         let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
         let mut input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
         input.events = events;
-        let (start, facts) = (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom });
+        let (start, facts) = (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, logo: None });
         let mut out = Vec::new();
         let mut drawn = self.ctx.run_ui(input, |ui| out = start.ui(ui.ctx(), &pad, &facts));
         drawn.textures_delta.clear();
@@ -124,7 +124,7 @@ fn the_start_page_by_pad_alone() {
     assert!(r.shows("WHERE ARE YOUR GAMES?"));
     // Look again is the second row.
     r.press(Nav::Down);
-    assert_eq!(r.press(Nav::Accept), [Out::Rescan]);
+    assert_eq!(r.press(Nav::Accept), [Out::Use(Folder::Roms, Some(root.clone()))]);
     // Back asks first, on Stay.
     assert_eq!(r.press(Nav::Back), []);
     assert_eq!(r.press(Nav::Accept), []);
@@ -139,7 +139,7 @@ fn the_start_page_by_pad_alone() {
 fn a_folder_with_nothing_to_play_says_where_it_looked_and_lists_what_works() {
     let root = tmp("wrong");
     let mut r = Rig::new(root.clone(), false);
-    r.start.scanned(&Found { root: root.clone(), sets: Vec::new(), files: 14, readable: true });
+    r.start.scanned(&Found { root: root.clone(), sets: Vec::new(), files: 14, readable: true, empty: false });
     r.settle();
     assert!(r.shows("NO GAMES FOUND HERE"));
     assert!(r.shows("Choose another folder"));
@@ -223,7 +223,7 @@ fn stop_drops_the_scan_and_a_new_scan_takes_the_old_ones_place() {
     let from = Instant::now();
     let found = loop {
         if let Some(found) = r.start.poll() {
-            break found;
+            break found.unwrap();
         }
         assert!(from.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(2));
@@ -282,5 +282,82 @@ fn keys_and_mouse_do_what_the_pad_does() {
     // Esc goes back.
     r.key(egui::Key::Escape);
     assert!(r.start.chooser.is_none());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_folder_with_no_way_up_has_its_own_row_and_that_is_the_one_used() {
+    let top = PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
+    let mut r = Rig::new(top.clone(), false);
+    // (A place under it, so that the chooser starts at the top, on it.)
+    r.start.choose(Folder::Roms, Some(&top), true);
+    r.settle();
+    assert_eq!(r.at(), (top.clone(), "here".into()));
+    assert!(r.shows("This folder"));
+    assert_eq!(r.press(Nav::Saves), [Out::Use(Folder::Roms, Some(top))]);
+}
+
+#[test]
+fn a_typed_relative_path_is_made_absolute_and_has_a_way_up() {
+    let root = tmp("relative");
+    let mut r = Rig::new(root.clone(), false);
+    r.start.choose(Folder::Roms, Some(&root), false);
+    r.settle();
+    r.key(egui::Key::T);
+    let all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    r.events(vec![all, egui::Event::Text("no-such-folder".into())]);
+    r.key(egui::Key::Enter);
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(r.at(), (cwd.join("no-such-folder"), "up".into()));
+    // And one in use given relative (`--rom sets`).
+    r.start.choose(Folder::Roms, Some(Path::new("no-such-folder")), false);
+    assert_eq!(r.start.chooser.as_ref().unwrap().dir, cwd);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nothing_pressed_before_a_scan_shows_counts() {
+    let root = tmp("early");
+    let mut r = Rig::new(root.clone(), false);
+    r.start.scan(root.clone());
+    assert!(r.start.quiet() && !r.start.covers(false, false));
+    r.frame(&[Nav::Back]);
+    assert!(r.start.busy(), "Stop is not offered yet, so B is not it");
+    // The keys and the mouse's buttons under it are dropped; releases pass.
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: egui::Pos2::ZERO,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let moved = egui::Event::PointerMoved(egui::Pos2::ZERO);
+    let mut events =
+        vec![key(true), key(false), button(true), button(false), egui::Event::Text("a".into()), moved.clone()];
+    hold_back(&mut events);
+    assert_eq!(events, [key(false), button(false), moved]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_notice_shows_on_the_start_page() {
+    let root = tmp("notice");
+    let mut r = Rig::new(root.clone(), false);
+    r.start.notice = Some(("Not found:", "no daytona in that folder".into()));
+    r.frame(&[]);
+    r.frame(&[]);
+    assert!(r.shows("WHERE ARE YOUR GAMES?") && r.shows("Not found: no daytona in that folder"));
     fs::remove_dir_all(&root).unwrap();
 }

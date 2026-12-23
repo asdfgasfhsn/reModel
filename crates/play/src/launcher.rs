@@ -212,7 +212,6 @@ pub struct View<'a> {
     pub no_preview: Option<&'a str>,
     /// When its resume state was saved, if it has one.
     pub resume: Option<SystemTime>,
-    /// Sets in the ROM folder reModel doesn't support yet.
     /// The quick resume: the last game played and its latest state.
     pub cont: Option<Continue>,
     /// The menu is open over the launcher (Settings).
@@ -778,6 +777,17 @@ impl Launcher {
         }
     }
 
+    /// The logo, loaded the first time: the top bar's, and the start page's.
+    pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if self.logo.is_none() {
+            if let Ok(image) = png::decode(crate::splash::LOGO) {
+                let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
+                self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
+            }
+        }
+        self.logo.clone()
+    }
+
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
     /// the keyboard's and mouse's are read here.
     pub fn ui(&mut self, ctx: &egui::Context, navs: Vec<Nav>, view: &View) -> Vec<Action> {
@@ -787,12 +797,7 @@ impl Launcher {
         self.last_frame = Some(now);
         self.art(ctx);
         let l = layout(ctx.content_rect());
-        if self.logo.is_none() {
-            if let Ok(image) = png::decode(crate::splash::LOGO) {
-                let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
-                self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
-            }
-        }
+        self.logo(ctx);
         if self.cur.is_none() {
             // No games: the start page (`pages::start`) is up instead.
             return actions;

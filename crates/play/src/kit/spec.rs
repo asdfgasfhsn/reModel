@@ -3,14 +3,14 @@
 //! draws it and reports what the player did as [`super::Event`]s, and the
 //! caller applies them. Ids are the caller's own; the kit never reads one.
 
-/// A screen, one of the four layouts, with what may lie over it.
+/// A screen, one of the five layouts, with what may lie over it.
 #[derive(Clone, Debug)]
 pub struct Screen {
     pub layout: Layout,
     pub over: Option<Over>,
 }
 
-/// The four layouts.
+/// The five layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
     /// The screens before there are games ([`StartPage`]).
@@ -129,9 +129,6 @@ pub enum Scope {
 /// One row, or (with [`Control::Presets`]) a set of preset cards.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
-    /// A text row whose value is words, not text to edit: typing starts
-    /// with nothing.
-    pub starts_empty: bool,
     pub id: String,
     pub name: String,
     pub control: Control,
