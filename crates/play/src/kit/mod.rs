@@ -571,6 +571,8 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         None => focused,
     };
     let mut bar = hints::bar(layout, over, about, cx.st.source, waiting);
+    // (Before the hint bar, which names what a toast offers.)
+    cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
     let undo = cx.st.toasts.iter().any(|t| t.0.button.as_deref() == Some(hints::UNDO));
     if undo && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
         bar = bar.with_undo(cx.st.source);
@@ -612,8 +614,6 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
-    let time = cx.time;
-    cx.st.toasts.retain(|t| time - t.1 < t.0.life());
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,

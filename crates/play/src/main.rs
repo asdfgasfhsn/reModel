@@ -1715,7 +1715,7 @@ impl Session {
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, data));
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| saves::replace(&path, &data));
         if let Err(e) = written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
         }
@@ -2342,6 +2342,8 @@ struct Play {
     live_exit: Option<i32>,
     /// [`Play::quit`] ran, and [`Play::shut_down`].
     quitting: bool,
+    /// `exiting` has saved the place and the memory: not a second time.
+    kept: bool,
     shut: bool,
     /// `--record-tour`: the inputs played so far, from power-on.
     tour_rec: Option<model2::input::Recorder>,
@@ -2862,7 +2864,9 @@ impl Play {
                 println!("perf log      {}", path.display());
             }
         }
-        s.save_eeprom();
+        if !self.kept {
+            s.save_eeprom();
+        }
         s.save_jit_list();
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
@@ -2877,7 +2881,9 @@ impl Play {
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
-        s.save_resume();
+        if !self.kept {
+            s.save_resume();
+        }
     }
 
     /// Set the i960 up on `machine` the way the options say: the
@@ -8621,6 +8627,7 @@ impl ApplicationHandler<Wake> for Play {
         if let Some(s) = &mut self.session {
             s.save_eeprom();
             s.save_resume();
+            self.kept = true;
         }
         self.quit(el);
         self.shut_down();
@@ -9179,6 +9186,7 @@ impl Play {
             live,
             live_exit: None,
             quitting: false,
+            kept: false,
             shut: false,
             tour_rec: None,
             tour_rec_stopped: false,

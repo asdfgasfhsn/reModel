@@ -61,8 +61,8 @@ the ROM folder, if it isn't the one above or the one chosen last.
     macOS             open -a reModel --args --game daytona
 
 A shortcut, menu entry or front-end entry for one game is that command.
-Such a game has Quit reModel in its Esc menu (Start and Select together
-on a pad), above Back to games. For a Steam Deck, a Steam entry per game:
+To leave, choose Quit reModel, the last row of the Esc menu (Start and
+Select together on a pad). For a Steam Deck, a Steam entry per game:
 https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
 Picture too bright or too dark
@@ -78,14 +78,14 @@ to every game; from a game's menu, to that game. For one run:
 Operator (test) menu
 --------------------
 The cabinet's test menu: coins, difficulty, free play, records. Choose
-Operator menu in the Esc menu, or press Select + X twice on a pad, or
+Operator menu in Settings > Game, or press Select + X twice on a pad, or
 press F2 (the cabinet's Test switch) in the attract screens. A bar along
 the bottom says how to move in it: on a pad d-pad down is Next, A is
 Choose, B is Done; on the keyboard F1 (Service), F2 (Test), Esc. What is
 changed there is kept between sessions. Leave the gun calibration, link
 and cabinet settings alone: a changed link setting can stop a game
-starting on its own. Factory settings (Esc menu, More page, press it
-twice) puts a game's settings and records back to how it left the
+starting on its own. Factory settings (Settings > Game; it asks
+first) puts a game's settings and records back to how it left the
 factory and restarts it; save slots and controls are kept.
 More: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#operator-test-menu
 

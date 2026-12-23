@@ -408,7 +408,7 @@ the same formula): turn the black level up until the two darkest steps just
 merge. Compare shows the arcade original without the adjustment on its
 left side.
 
-"Game's" is the game's own black, as corrected: some games build their
+"As the game" is the game's own black, as corrected: some games build their
 colour tables over a floor that a monitor set up for them shows as black
 (the original board's `daytona`, `vcop`, `desert`, and from the tables of
 `vf2` and `fvipers` on the 2A and 2B, a floor of about 64 of 255; issue #3,
@@ -1814,7 +1814,7 @@ the resume state, the quick save or a slot, whichever was written last, or
 from the start if it has none; the pill says which and how long ago; a card
 in the carousel, one line beside the logo in the grid) and the view switch.
 The hint bar along the foot shows what each button does, the pad's chips
-(Choose, A Open, Y Continue, LB RB View, and in the grid LT RT Filter) or, once
+(Choose, A Open, Y Continue if there is a game to continue, LB RB View, and in the grid LT RT Filter) or, once
 the keyboard was used, its keys (arrows, Enter, C, Q E, [ ]). Each entry can be
 clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
@@ -1971,8 +1971,9 @@ the hint bar's **Quit** there (the button of that name where no ROMs are
 found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
 and B or Esc closes the question, so pressing twice never quits; anywhere
 deeper in the launcher they go back a level. In a game it is the Esc menu's
-last row. The window's close button, a desktop shortcut and a signal quit
-without asking. The browser build has no quit: close the tab.
+last row. The window's close button, a desktop shortcut, a signal, and on a
+Mac Cmd+Q, the Dock's Quit and logging out quit without asking; the place and
+the game's saved memory are kept then too. The browser build has no quit: close the tab.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
