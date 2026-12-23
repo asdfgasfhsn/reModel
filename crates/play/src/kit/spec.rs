@@ -24,6 +24,8 @@ pub enum Layout {
 pub struct SidePanel {
     pub game: String,
     pub heading: String,
+    /// One line under the heading (empty: none).
+    pub lead: String,
     /// Up to 3 blocks of rows, a rule between them.
     pub blocks: Vec<Vec<Entry>>,
     pub version: String,

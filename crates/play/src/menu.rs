@@ -35,7 +35,6 @@ use crate::pages::Leave;
 use crate::saves::{self, SlotInfo};
 use crate::settings::{GameSettings, Preset, KEYS};
 
-mod cheats;
 mod controls;
 pub use controls::conflict_text;
 mod picture;
@@ -49,7 +48,7 @@ pub(crate) use picture::{
 };
 use romset::bindings::{Bindings, Slot};
 use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 pub(crate) use system::expand;
 pub use system::{page_keys, Folder, RumblePad, RumbleView, SystemView};
 
@@ -79,8 +78,6 @@ pub enum Action {
     Photo,
     /// Open the Players screen: who plays which seat.
     Players,
-    /// Exchange the two controllers of one model ([`Menu::swap`]).
-    Swap,
     /// Turn the game's `n`th cheat (`View::cheats`) on or off.
     Cheat(usize),
     /// The game's bindings changed (save them).
@@ -94,8 +91,8 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     #[default]
+    /// The Esc panel and its pages ([`crate::pages::Panel`]).
     Pause,
-    SaveLoad,
     /// The picture styles, and Compare.
     Picture,
     /// Each picture setting.
@@ -105,8 +102,6 @@ pub enum Page {
     /// Steering and rumble: the tuning every controller has (steering feel,
     /// pedals, sticks) and rumble; a game's own from its Controls page.
     Steering,
-    /// The game's cheats (`cheats`).
-    Cheats,
     /// Help > Report a problem (`report`).
     Report,
     /// The settings screen ([`crate::pages`]).
@@ -118,9 +113,6 @@ pub struct Menu {
     /// Devices that wait to be set up: the Controls row says so.
     pub waiting: Option<u32>,
     pub open: bool,
-    /// The controllers of one model that the running game uses for different
-    /// things, by name: the pause menu can exchange them.
-    pub swap: Option<String>,
     /// The corner notices.
     toasts: Toasts,
     /// The menu was open last frame (opening it dismisses error toasts).
@@ -145,10 +137,7 @@ pub struct Menu {
     /// The last input came from the keyboard's navigation keys: the focus
     /// ring shows.
     keys_used: bool,
-    /// The focus on each screen.
-    pause_focus: Focus,
-    slots_focus: Focus,
-    cheats_focus: Focus,
+    /// The focus on the old Picture and Steering pages.
     settings_focus: Focus,
     /// The Picture and Advanced pages' state.
     picture: picture::State,
@@ -156,16 +145,6 @@ pub struct Menu {
     ctl: controls::State,
     /// The Report a problem pages' state.
     report: report::State,
-    /// The slot the slots page has selected.
-    slot_sel: u8,
-    /// The slots' thumbnails as textures, loaded as the slots page opens,
-    /// and pictures just taken, waiting to become textures.
-    thumbs: HashMap<u8, Thumb>,
-    fresh: HashMap<u8, egui::ColorImage>,
-    /// Reset game was selected once, and wants a second.
-    reset_armed: Option<Instant>,
-    /// Operator menu was selected once, and wants a second.
-    operator_armed: Option<Instant>,
     /// The menu was opened straight onto a page (the launcher's game page
     /// does that): going back from it closes the menu instead of showing
     /// the pause menu.
@@ -175,14 +154,6 @@ pub struct Menu {
     pub pages: crate::pages::Pages,
     /// The page shown was opened from the settings screen: Back returns there.
     from_pages: bool,
-}
-
-/// A slot's thumbnail on the GPU: of the save made at `saved`, read from
-/// the PNG written at `stamp` (None: taken just now, the PNG not yet seen).
-struct Thumb {
-    saved: SystemTime,
-    stamp: Option<SystemTime>,
-    tex: egui::TextureHandle,
 }
 
 /// Player-wide settings the menu changes besides the game's.
@@ -635,19 +606,6 @@ fn fit_text(p: &egui::Painter, text: &str, font: &FontId, w: f32) -> String {
     }
 }
 
-/// "Paused", a pill at the game's top left while the menu is up.
-fn paused_pill(ctx: &egui::Context) {
-    let s = theme::scale(ctx);
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("remodel-paused-pill")));
-    let galley = p.layout_no_wrap("Paused".into(), FontId::new(17.0 * s, theme::semibold()), theme::TEXT);
-    let size = vec2(galley.size().x + 52.0 * s, galley.size().y + 16.0 * s);
-    let rect = Rect::from_min_size(pos2(24.0 * s, 24.0 * s), size);
-    p.rect_filled(rect, 999.0, Color32::from_rgba_unmultiplied(4, 6, 11, 204));
-    let dot = Rect::from_center_size(pos2(rect.left() + 21.0 * s, rect.center().y), vec2(10.0 * s, 10.0 * s));
-    p.rect_filled(dot, 2.0 * s, theme::YELLOW);
-    p.galley(pos2(rect.left() + 36.0 * s, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
-}
-
 /// The keyboard's navigation keys this frame as `Nav`s, taken out of egui's
 /// input (so its own focus and the widgets don't see them again).
 fn menu_keys(ctx: &egui::Context) -> Vec<Nav> {
@@ -769,7 +727,8 @@ impl Menu {
         navs: &[Nav],
     ) -> Vec<Action> {
         let mut actions = Vec::new();
-        if self.open && !self.was_open {
+        let was_open = self.was_open;
+        if self.open && !was_open {
             self.toasts.dismiss_errors();
         }
         self.was_open = self.open;
@@ -780,17 +739,11 @@ impl Menu {
         if !self.open {
             self.capture = None;
             self.page = Page::Pause;
-            self.pause_focus = Focus::default();
-            self.slots_focus = Focus::default();
-            self.cheats_focus = Focus::default();
             self.settings_focus = Focus::default();
             self.ctl = controls::State::default();
             self.picture = picture::State::default();
             self.sys = system::State::default();
             self.report = report::State::default();
-            self.thumbs.clear();
-            self.reset_armed = None;
-            self.operator_armed = None;
             self.direct = false;
             self.close_asked = false;
             self.own_focused = false;
@@ -799,13 +752,30 @@ impl Menu {
             return actions;
         }
         self.picture.wipe_rect = None;
-        // The settings screen reads its own keys and presses (`Pages::feed`).
-        if self.page == Page::Pages {
+        // The Esc panel and the settings screen read their own keys and
+        // presses (`Pages::feed`).
+        if matches!(self.page, Page::Pause | Page::Pages) {
+            // Start resumes from any of the panel's pages.
+            if self.page == Page::Pause && view.playing.is_some() && navs.contains(&Nav::Start) {
+                actions.push(Action::Resume);
+                return actions;
+            }
+            if self.page == Page::Pause {
+                self.pages.show_panel(!was_open, self.pad_used);
+            }
+            self.pages.waiting = self.waiting;
             let mut prefs = prefs;
             let devices = joy.map(|joy| crate::pages::Devices { joy, bindings });
             match self.pages.show(ctx, settings, &mut prefs, view, devices, &mut actions, &mut self.picture) {
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
+                Some(Leave::Back) if self.page == Page::Pause => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
+                Some(Leave::Settings) => {
+                    self.go_to(Page::Pages);
+                    if self.waiting.is_some_and(|n| n > 0) {
+                        self.pages.open(crate::pages::Section::Controls, self.pad_used);
+                    }
+                }
                 Some(Leave::To(page)) => {
                     self.go_to(page);
                     self.from_pages = true;
@@ -817,10 +787,6 @@ impl Menu {
                 None => {}
             }
             return actions;
-        }
-        if view.playing.is_some() && !view.running && !self.picture.comparing(self.page) && self.page != Page::Controls
-        {
-            paused_pill(ctx);
         }
         let keys = if self.capture.is_none() && !self.checking() { menu_keys(ctx) } else { Vec::new() };
         self.note_input(ctx, navs, &keys);
@@ -847,14 +813,11 @@ impl Menu {
             }
         }
         match self.page {
-            Page::Pause => self.pause_page(ctx, settings, view, navs, &mut actions),
-            Page::SaveLoad => self.save_page(ctx, view, navs, &mut actions),
             Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
             Page::Advanced => self.advanced_page(ctx, settings, view, navs),
             Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
-            Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
-            Page::Controls | Page::Pages => {}
+            Page::Controls | Page::Pause | Page::Pages => {}
         }
         if std::mem::take(&mut self.close_asked) {
             actions.push(Action::Resume);
@@ -886,9 +849,10 @@ impl Menu {
         Default::default()
     }
 
-    /// The settings screen is up: keys and presses are its own.
+    /// The settings screen or the Esc panel is up: keys and presses are its
+    /// own.
     pub fn on_pages(&self) -> bool {
-        self.open && self.page == Page::Pages
+        self.open && matches!(self.page, Page::Pause | Page::Pages)
     }
 
     /// The settings screen's Controls waits for an input to bind.
@@ -914,226 +878,19 @@ impl Menu {
             return;
         }
         self.page = Page::Pause;
-        self.pause_focus = Focus::default();
         if self.direct {
             self.close_asked = true;
         }
     }
 
-    /// The pause menu: what to do (the top rows), then where the settings
-    /// are, each with its value.
-    fn pause_page(
-        &mut self,
-        ctx: &egui::Context,
-        settings: &GameSettings,
-        view: &View,
-        navs: &[Nav],
-        actions: &mut Vec<Action>,
-    ) {
-        let controls = match self.waiting {
-            Some(1) => "1 device to set up ›".to_string(),
-            Some(n) => format!("{n} devices to set up ›"),
-            None => "›".into(),
-        };
-        let mut to_controls = false;
-        let focus = &mut self.pause_focus;
-        focus.show = self.pad_used || self.keys_used;
-        focus.row_h = Some(theme::PAUSE_ROW_H);
-        for nav in focus.begin(navs) {
-            // B resumes the game, or from the launcher closes the menu.
-            if nav == Nav::Back {
-                actions.push(Action::Resume);
-            }
-        }
-        if self.reset_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
-            self.reset_armed = None;
-        }
-        if self.operator_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
-            self.operator_armed = None;
-        }
-        let playing = view.playing.is_some();
-        let armed = self.reset_armed.is_some();
-        let operator_armed = self.operator_armed.is_some();
-        let mut arm_operator = false;
-        let used = view.saves.iter().flatten().count();
-        let (picture, _, _) = summary(settings, view.game);
-        let mut go: Option<Page> = None;
-        let mut arm = false;
-        let s = theme::scale(ctx);
-        let way_out = if playing { "Resume" } else { "Close" };
-        // The way out is the pad's B or the keyboard's Esc, by what is in use.
-        let hints = if self.pad_used {
-            [(Chip::A, "Select"), (Chip::B, way_out)]
-        } else {
-            [(Chip::Key("Enter"), "Select"), (Chip::Key("Esc"), way_out)]
-        };
-        let spec = PanelSpec {
-            game: view.playing.or(view.game.map(|g| g.title)).unwrap_or("reModel"),
-            heading: if playing && !view.running { "Paused" } else { "Menu" },
-            back: false,
-            extra_h: 0.0,
-        };
-        side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                focus.scroll_area("pause").tight().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.spacing_mut().interact_size.y = 0.0;
-                    if playing {
-                        if focus.menu_row(ui, "Resume", "Esc") {
-                            actions.push(Action::Resume);
-                        }
-                        if focus.menu_row(ui, "Quick save", "F5") {
-                            actions.push(Action::Save(0));
-                        }
-                        if focus.menu_row(ui, "Quick load", "F9") {
-                            actions.push(Action::Load(0));
-                        }
-                        if focus.menu_row(ui, "Save slots", &format!("{used} used ›")) {
-                            go = Some(Page::SaveLoad);
-                        }
-                        // Not in link play (one machine's picture) or a network game (the others would wait).
-                        if view.link.is_none() && !view.running && focus.menu_row(ui, "Photo mode", "F8") {
-                            actions.push(Action::Photo);
-                        }
-                        // A game with cheats: the page of them (not in link play, whose machines are
-                        // one window's; greyed in a network game, where every machine must run the same).
-                        if !view.cheats.is_empty() && view.link.is_none() {
-                            if view.running {
-                                ui.add_enabled_ui(false, |ui| {
-                                    theme::menu_row_h(ui, "Cheats", cheats::NET_NOTE, false, theme::PAUSE_ROW_H);
-                                });
-                            } else {
-                                let on = view.cheats.iter().filter(|c| c.on).count();
-                                let value = if on > 0 { format!("{on} on ›") } else { "off ›".to_string() };
-                                if focus.menu_row(ui, "Cheats", &value) {
-                                    go = Some(Page::Cheats);
-                                }
-                            }
-                        }
-                        // Who plays which seat, for a game with more than one (not a network game's).
-                        let seated = view.link.is_some()
-                            || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
-                        if seated && !view.running && focus.menu_row(ui, "Players", "›") {
-                            actions.push(Action::Players);
-                        }
-                        if focus.menu_row(ui, "Reset game", if armed { "again to confirm" } else { "" }) {
-                            if armed {
-                                actions.push(Action::Reset);
-                            } else {
-                                arm = true;
-                            }
-                        }
-                        // Walk the game's test menu with the pad: ends the game in progress. Not in link
-                        // play (several machines in one window) or a network game (the others would wait).
-                        if view.running || view.link.is_some() {
-                            let note = if view.running { OPERATOR_NET_NOTE } else { OPERATOR_LINK_NOTE };
-                            ui.add_enabled_ui(false, |ui| {
-                                theme::menu_row_h(ui, "Operator menu", note, false, theme::PAUSE_ROW_H);
-                            });
-                        } else {
-                            let hint = if operator_armed { OPERATOR_ARMED } else { "" };
-                            if focus.menu_row(ui, "Operator menu", hint) {
-                                if operator_armed {
-                                    actions.push(Action::Operator);
-                                } else {
-                                    arm_operator = true;
-                                }
-                            }
-                        }
-                    }
-                    if playing && view.quit_row && focus.menu_row(ui, "Quit reModel", "") {
-                        actions.push(Action::Quit);
-                    }
-                    if playing && focus.menu_row(ui, "Back to games", "") {
-                        actions.push(Action::Games);
-                    }
-                    ui.add_space(6.0 * s);
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0 * s);
-                        ui.label(
-                            egui::RichText::new("SETTINGS")
-                                .font(FontId::new(13.0 * s, theme::semibold()))
-                                .color(theme::TEXT_DIM),
-                        );
-                    });
-                    ui.add_space(5.0 * s);
-                    if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
-                        go = Some(Page::Picture);
-                    }
-                    // (From the launcher the game is the one selected.)
-                    if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", &controls) {
-                        (go, to_controls) = (Some(Page::Pages), true);
-                    }
-                    if focus.menu_row(ui, "Settings", "›") {
-                        go = Some(Page::Pages);
-                    }
-                    ui.add_space(6.0 * s);
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0 * s);
-                        ui.label(
-                            egui::RichText::new("HELP")
-                                .font(FontId::new(13.0 * s, theme::semibold()))
-                                .color(theme::TEXT_DIM),
-                        );
-                    });
-                    ui.add_space(5.0 * s);
-                    if focus.menu_row(ui, "Report a problem", "›") {
-                        go = Some(Page::Report);
-                    }
-                    // (Last: a row more above HELP would not fit at 720 points.)
-                    if let Some(name) = self.swap.as_ref().filter(|_| playing) {
-                        if focus.menu_row(ui, "Swap the two controllers", name) {
-                            actions.push(Action::Swap);
-                        }
-                    }
-                    if !playing && focus.menu_row(ui, "Quit reModel", "") {
-                        actions.push(Action::Quit);
-                    }
-                    ui.add_space(2.0 * s);
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0 * s);
-                        ui.label(
-                            egui::RichText::new(format!("reModel {}", remodel_version::VERSION))
-                                .font(FontId::new(14.0 * s, FontFamily::Proportional))
-                                .color(theme::TEXT_DIM),
-                        );
-                    });
-                });
-            });
-            false
-        });
-        self.pause_focus.end();
-        if arm {
-            self.reset_armed = Some(Instant::now());
-            self.operator_armed = None;
-            self.warn("Select Reset game again to confirm");
-        }
-        if arm_operator {
-            self.operator_armed = Some(Instant::now());
-            self.reset_armed = None;
-            self.warn("Select Operator menu again: it ends the game in progress");
-        }
-
-        if let Some(page) = go {
-            self.go_to(page);
-        }
-        if to_controls {
-            self.pages.open(crate::pages::Section::Controls, self.pad_used);
-        }
-    }
-
     /// Go to `page` with its state fresh.
     fn go_to(&mut self, page: Page) {
-        self.reset_armed = None;
-        self.operator_armed = None;
         self.from_pages = false;
         self.page = page;
         if page == Page::Pages {
             // (Controls has a row of its own beside it.)
             self.pages.open(self.pages.chosen(), self.pad_used);
         }
-        self.slots_focus = Focus::default();
-        self.cheats_focus = Focus::default();
         self.settings_focus = Focus::default();
         self.picture = picture::State::default();
         self.ctl = controls::State::default();
@@ -1152,114 +909,9 @@ impl Menu {
         view.playing.or(view.game.map(|g| g.title)).unwrap_or("reModel")
     }
 
-    /// Bring the slots' thumbnails up to date: a picture just taken, or
-    /// the PNG beside a state read when it is new to the menu (a page
-    /// at a time, as the slots page opens, not every frame).
-    fn sync_thumbs(&mut self, ctx: &egui::Context, saves: &[Option<SlotInfo>]) {
-        for slot in 0..SLOTS {
-            let Some(info) = saves.get(slot as usize).and_then(|i| i.as_ref()) else {
-                self.thumbs.remove(&slot);
-                self.fresh.remove(&slot);
-                continue;
-            };
-            let stamp = info.thumb.as_ref().map(|t| t.1);
-            let image = if let Some(img) = self.fresh.remove(&slot) {
-                Some(img)
-            } else if let Some((path, _)) =
-                info.thumb.as_ref().filter(|(_, t)| self.thumbs.get(&slot).is_none_or(|k| k.stamp != Some(*t)))
-            {
-                saves::read_thumb(path).map(|(size, rgba)| egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
-            } else {
-                // Nothing new; a picture of an older save with none now.
-                if self.thumbs.get(&slot).is_some_and(|k| k.saved != info.time && stamp.is_none()) {
-                    self.thumbs.remove(&slot);
-                }
-                continue;
-            };
-            match image {
-                Some(img) => {
-                    let tex = ctx.load_texture(format!("slot-{slot}"), img, egui::TextureOptions::LINEAR);
-                    self.thumbs.insert(slot, Thumb { saved: info.time, stamp, tex });
-                }
-                None => {
-                    self.thumbs.remove(&slot);
-                }
-            }
-        }
-    }
-
-    /// The picture of the state just saved to `slot`, for the slots page
-    /// (its PNG is being written beside the state).
+    /// The picture of the state just saved to `slot`, for the slots page.
     pub fn fresh_thumb(&mut self, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
-        if rgba.len() == size[0] * size[1] * 4 {
-            self.fresh.insert(slot, egui::ColorImage::from_rgba_unmultiplied(size, &rgba));
-        }
-    }
-
-    /// The save slots: a card each, then Load, Save here and Back.
-    fn save_page(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav], actions: &mut Vec<Action>) {
-        self.sync_thumbs(ctx, view.saves);
-        let focus = &mut self.slots_focus;
-        focus.show = self.pad_used || self.keys_used;
-        let mut back = focus.begin(navs).contains(&Nav::Back);
-        let mut sel = self.slot_sel.min(SLOTS - 1);
-        let thumbs = &self.thumbs;
-        let s = theme::scale(ctx);
-        let hints = [(Chip::A, "Select"), (Chip::B, "Back"), (Chip::Key("Esc"), "Resume")];
-        let spec =
-            PanelSpec { game: view.playing.unwrap_or("reModel"), heading: "Save slots", back: true, extra_h: 68.0 };
-        let mut jump = None;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            let (load_id, save_id) =
-                (ui.make_persistent_id(("pill", "Load")), ui.make_persistent_id(("pill", "Save here")));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(24.0 * s, 0.0))), |ui| {
-                focus.scroll_area("slots").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0 * s;
-                    ui.add_space(12.0 * s);
-                    for slot in 0..SLOTS {
-                        let id = ui.make_persistent_id(("slot-card", slot));
-                        let info = view.saves.get(slot as usize).and_then(|i| i.as_ref());
-                        let name = if slot == 0 { "Quick save".to_string() } else { format!("Slot {slot}") };
-                        if slot_card(ui, focus, id, &name, sel == slot, info, thumbs.get(&slot).map(|t| &t.tex)) {
-                            // Selected: on to what's done with it.
-                            sel = slot;
-                            jump = Some(if info.is_some_and(|i| i.loads) { load_id } else { save_id });
-                        }
-                    }
-                    ui.add_space(16.0 * s);
-                });
-            });
-            // Load, Save here, Back.
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
-            let (pad, gap, h) = (20.0 * s, 8.0 * s, 44.0 * s);
-            let top = foot.center().y - h / 2.0;
-            let back_w = 84.0 * s;
-            let w = (foot.width() - 2.0 * pad - 2.0 * gap - back_w) / 2.0;
-            let at = |x: f32, w: f32| Rect::from_min_size(pos2(x, top), vec2(w, h));
-            let info = view.saves.get(sel as usize).and_then(|i| i.as_ref());
-            let can_load = info.is_some_and(|i| i.loads);
-            let x = foot.left() + pad;
-            if pill(ui, focus, at(x, w), "Load", Some(theme::BLUE), can_load) {
-                actions.push(Action::Load(sel));
-            }
-            if pill(ui, focus, at(x + w + gap, w), "Save here", Some(theme::RAISED), true) {
-                actions.push(Action::Save(sel));
-            }
-            let mut back = false;
-            if pill(ui, focus, at(x + 2.0 * (w + gap), back_w), "Back", None, true) {
-                back = true;
-            }
-            back
-        });
-        self.slot_sel = sel;
-        if let Some(id) = jump {
-            self.slots_focus.focus_to(id);
-        }
-        self.slots_focus.end();
-        if back {
-            self.back_to_pause();
-        }
+        self.pages.fresh_thumb(slot, size, rgba);
     }
 }
 
@@ -1268,14 +920,6 @@ impl Menu {
 const PANEL_W: f32 = 380.0;
 const HEADER_H: f32 = 84.0;
 const FOOTER_H: f32 = 48.0;
-/// Reset game (and Operator menu, and Factory settings) want a second
-/// selection within this long.
-const RESET_CONFIRM: Duration = Duration::from_secs(4);
-
-/// The Operator menu row's hint: armed, and where it is off.
-const OPERATOR_ARMED: &str = "again to confirm";
-const OPERATOR_NET_NOTE: &str = "Not in a network game";
-const OPERATOR_LINK_NOTE: &str = "Not in link play";
 
 /// The panel's rectangle and the regions in it, tiling it top to bottom:
 /// header, body, extra (a page's own footer, `extra_h` design points, maybe
@@ -1807,7 +1451,10 @@ mod tests {
 
         fn frame(&mut self, navs: &[Nav], events: Vec<egui::Event>) {
             let saved = SlotInfo {
-                time: SystemTime::now(),
+                time: {
+                    static AT: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
+                    *AT.get_or_init(std::time::SystemTime::now)
+                },
                 made_by: Some("v0.9.0".into()),
                 loads: true,
                 thumb: None,
@@ -1852,6 +1499,10 @@ mod tests {
                 ..Default::default()
             };
             let Rig { menu, s, b, actions, fullscreen, overlay, vrr, .. } = self;
+            // (As the player feeds the pad's presses.)
+            if menu.on_pages() || menu.open && menu.page == Page::Pause {
+                menu.pages.feed(&navs.iter().map(|&n| (n, false)).collect::<Vec<_>>());
+            }
             let mut out = self.ctx.run_ui(input, |ui| {
                 let prefs = Prefs { fullscreen, overlay: Some(overlay), vrr: Some(vrr) };
                 actions.extend(menu.ui(ui.ctx(), s, prefs, &view, Some(&mut *b), navs));
@@ -1890,7 +1541,8 @@ mod tests {
 
         /// Into the Picture page, onto its first widget (the first style).
         fn open_picture(&mut self) -> &mut Rig {
-            self.press(8, Nav::Down).run(&[&[Nav::Accept], &[]]);
+            self.menu.go_to(Page::Picture);
+            self.run(&[&[], &[]]);
             assert_eq!(self.menu.page, Page::Picture);
             self
         }
@@ -1905,6 +1557,64 @@ mod tests {
 
         fn names(&self) -> Vec<&'static str> {
             names(&self.actions)
+        }
+
+        /// The row of the panel or the settings with the focus.
+        fn on(&self) -> &str {
+            self.menu.pages.focused_id().unwrap_or("")
+        }
+
+        /// Down to the row `id` (the lists wrap).
+        fn go(&mut self, id: &str) -> &mut Rig {
+            for _ in 0..30 {
+                if self.on() == id {
+                    return self;
+                }
+                self.run(&[&[Nav::Down], &[]]);
+            }
+            panic!("no row {id}: {:?}", self.texts);
+        }
+
+        /// Press A on the panel's row `id`, and let the frames settle.
+        fn take(&mut self, id: &str) -> &mut Rig {
+            self.go(id).run(&[&[Nav::Accept], &[], &[]]);
+            self
+        }
+
+        fn key(&mut self, key: egui::Key) -> &mut Rig {
+            let events = [true, false].map(|pressed| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+            self.frame(&[], events.to_vec());
+            self.frame(&[], Vec::new());
+            self.frame(&[], Vec::new());
+            self
+        }
+
+        fn click_row(&mut self, id: &str) -> &mut Rig {
+            let at = self.menu.pages.row_rect(id).unwrap_or_else(|| panic!("no row {id}")).center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            self.frame(&[], vec![egui::Event::PointerMoved(at)]);
+            self.frame(&[], vec![button(true)]);
+            self.frame(&[], vec![button(false)]);
+            self.frame(&[], Vec::new());
+            self
+        }
+
+        /// Report a problem, from the panel's Settings and System's Help.
+        fn open_report(&mut self) {
+            self.take("settings");
+            self.menu.pages.open(crate::pages::Section::System, true);
+            self.run(&[&[], &[]]).take("report");
         }
     }
 
@@ -1923,7 +1633,6 @@ mod tests {
                 Action::Factory => "factory",
                 Action::Photo => "photo",
                 Action::Players => "players",
-                Action::Swap => "swap",
                 Action::Cheat(_) => "cheat",
                 Action::Bindings => "bindings",
                 Action::TestRumble(_) => "test-rumble",
@@ -1932,168 +1641,267 @@ mod tests {
             .collect()
     }
 
+    /// The panel's rows, top to bottom, and what each does: by pad, by key
+    /// and by a click.
     #[test]
-    fn opens_on_resume() {
-        for nav in [Nav::Accept, Nav::Start, Nav::Back] {
+    fn every_esc_entry_by_pad_keys_and_mouse() {
+        use crate::pages::Panel;
+        let rows =
+            ["resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "games"];
+        let mut r = Rig::with_cheats("topskatr");
+        r.run(&[&[]]);
+        assert_eq!(r.on(), "resume", "the menu opens on Resume");
+        for id in &rows[1..] {
+            r.run(&[&[Nav::Down], &[]]);
+            assert_eq!(&r.on(), id);
+        }
+        r.run(&[&[Nav::Down], &[]]);
+        assert_eq!(r.on(), "resume", "and round");
+        for (id, action) in
+            [("resume", "resume"), ("qsave", "save"), ("qload", "load"), ("photo", "photo"), ("games", "games")]
+        {
+            let mut by_pad = Rig::with_cheats("topskatr");
+            by_pad.run(&[&[]]).take(id);
+            assert_eq!(by_pad.names(), [action], "{id} by pad");
+            let mut by_key = Rig::with_cheats("topskatr");
+            by_key.run(&[&[]]).go(id).key(egui::Key::Enter);
+            assert_eq!(by_key.names(), [action], "{id} by key");
+            let mut by_mouse = Rig::with_cheats("topskatr");
+            by_mouse.run(&[&[]]).click_row(id);
+            assert_eq!(by_mouse.names(), [action], "{id} by a click");
+        }
+        for (id, panel) in [("slots", Panel::Slots), ("cheats", Panel::Cheats)] {
+            for how in 0..3 {
+                let mut r = Rig::with_cheats("topskatr");
+                r.run(&[&[]]);
+                match how {
+                    0 => r.take(id),
+                    1 => r.go(id).key(egui::Key::Enter),
+                    _ => r.click_row(id),
+                };
+                assert_eq!(r.menu.pages.panel(), Some(panel), "{id}");
+                // And back to where it was.
+                match how {
+                    0 => r.run(&[&[Nav::Back], &[], &[]]),
+                    _ => r.key(egui::Key::Escape),
+                };
+                assert_eq!((r.menu.pages.panel(), r.on()), (Some(Panel::Esc), id));
+                assert!(r.actions.is_empty());
+            }
+        }
+        for how in 0..3 {
             let mut r = Rig::new("topskatr");
-            r.run(&[&[nav]]);
+            r.run(&[&[]]);
+            match how {
+                0 => r.take("settings"),
+                1 => r.go("settings").key(egui::Key::Enter),
+                _ => r.click_row("settings"),
+            };
+            assert_eq!(r.menu.page, Page::Pages);
+            match how {
+                0 => r.run(&[&[Nav::Back], &[], &[]]),
+                _ => r.key(egui::Key::Escape),
+            };
+            assert_eq!((r.menu.page, r.on()), (Page::Pause, "settings"), "back on the row");
+        }
+        // Back, Start and Esc all resume.
+        for nav in [Nav::Back, Nav::Start, Nav::View] {
+            let mut r = Rig::new("topskatr");
+            r.run(&[&[], &[nav]]);
             assert_eq!(r.names(), ["resume"], "{nav:?}");
         }
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).key(egui::Key::Escape);
+        assert_eq!(r.names(), ["resume"]);
     }
 
-    /// A game with a second player's controls has a Players row after Reset game, which asks
-    /// for the Players screen; a game of one player's has none.
+    /// Picture style and Volume are the settings' own rows, changed where
+    /// they stand.
     #[test]
-    fn the_pause_menu_of_a_cabinet_of_two_offers_the_players_screen() {
-        let mut r = Rig::new("vf2");
-        // Resume, Quick save, Quick load, Save slots, Photo mode, Players.
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.names(), ["players"]);
-        let mut r = Rig::new("vf2");
-        r.frame(&[], Vec::new());
-        assert!(r.shows("Players"), "{:?}", r.texts);
-        let r = Rig::new("topskatr");
-        assert!(!r.shows("Players"), "{:?}", r.texts);
+    fn the_panels_style_and_volume_change_the_settings() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).go("preset");
+        let was = r.s.preset;
+        r.run(&[&[Nav::Right], &[]]);
+        assert_ne!(r.s.preset, was);
+        r.go("sfx_db");
+        let was = r.s.sfx_db;
+        r.run(&[&[Nav::Right], &[]]);
+        assert_eq!(r.s.sfx_db, was + 1.0);
+        assert!(r.shows("Effects"), "a game with a music board: {:?}", r.texts);
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]);
+        assert!(r.shows("Effects") || r.shows("Volume"), "{:?}", r.texts);
     }
 
-    /// A network game's menu offers no photo mode (it would hold up the
-    /// others) and no Players screen.
     #[test]
-    fn a_network_games_menu_has_no_photo_mode() {
-        let mut r = Rig::new("vf2");
-        r.frame(&[], Vec::new());
-        assert!(r.shows("Photo mode"), "{:?}", r.texts);
-        r.running = true;
-        r.frame(&[], Vec::new());
-        assert!(!r.shows("Photo mode"), "{:?}", r.texts);
-        assert!(!r.shows("Players"), "{:?}", r.texts);
-        assert!(r.shows("Resume"), "{:?}", r.texts);
+    fn the_save_slots_page_loads_and_saves_from_a_list() {
+        // The quick slot is saved: its list starts on Load.
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).take("slots");
+        assert!(r.shows("SAVE SLOTS") && r.shows("Quick save") && r.shows("Slot 4"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert!(r.shows("Load") && r.shows("Save over this slot"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[]]);
+        assert!(matches!(&r.actions[..], [Action::Load(0)]), "{:?}", r.names());
+        // Slot 1 is empty: Save here is all there is, and B closes the list.
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).take("slots").run(&[&[Nav::Down], &[], &[Nav::Accept], &[], &[]]);
+        assert!(r.shows("Save here") && !r.shows("Load"), "{:?}", r.texts);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert!(!r.shows("Save here") && r.actions.is_empty(), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[], &[], &[Nav::Accept], &[]]);
+        assert!(matches!(&r.actions[..], [Action::Save(1)]), "{:?}", r.names());
+        // B goes back to the panel, which B then closes; Start resumes from
+        // here too.
+        r.actions.clear();
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.pages.panel(), r.on()), (Some(crate::pages::Panel::Esc), "slots"));
+        r.run(&[&[Nav::Back]]);
+        assert_eq!(r.names(), ["resume"]);
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).take("slots").run(&[&[Nav::Start]]);
+        assert_eq!(r.names(), ["resume"]);
     }
 
-    /// Two controllers of one model with different uses can be exchanged, only then.
     #[test]
-    fn the_swap_row_is_there_for_two_of_one_model_only() {
-        let mut r = Rig::new("von");
-        assert!(!r.shows("Swap the two controllers"), "{:?}", r.texts);
-        r.menu.swap = Some("Example Arcade Stick".into());
-        r.frame(&[], Vec::new());
-        assert!(r.shows("Swap the two controllers") && r.shows("Example Arcade Stick"), "{:?}", r.texts);
-        // It is the last row, after Report a problem, and a pad reaches it.
-        let reached = (5..20).any(|n| {
-            let mut r = Rig::new("von");
-            r.menu.swap = Some("Example Arcade Stick".into());
-            r.press(n, Nav::Down).run(&[&[Nav::Accept]]);
-            r.names() == ["swap"]
-        });
-        assert!(reached);
+    fn a_picture_just_taken_is_on_its_slots_card() {
+        let mut r = Rig::new("topskatr");
+        // For the quick slot (saved), slot 3 (not saved: dropped), and one
+        // that is not a picture.
+        r.menu.fresh_thumb(0, [2, 2], vec![200; 16]);
+        r.menu.fresh_thumb(3, [2, 2], vec![200; 16]);
+        r.menu.fresh_thumb(1, [2, 2], vec![200; 3]);
+        assert!(!r.menu.pages.has_thumb(0), "nothing is loaded before the page opens");
+        r.run(&[&[]]).take("slots");
+        assert!(r.menu.pages.has_thumb(0) && !r.menu.pages.has_thumb(3) && !r.menu.pages.has_thumb(1));
+        // Gone with the menu.
+        r.menu.open = false;
+        r.run(&[&[]]);
+        assert!(!r.menu.pages.has_thumb(0));
     }
 
-    /// A game with a poke table of cheats has a Cheats row after Photo mode,
-    /// saying how many are on; a game without has none.
     #[test]
-    fn the_cheats_row_is_there_for_a_game_with_a_table_only() {
+    fn the_cheats_row_and_its_page() {
         let r = Rig::new("topskatr");
         assert!(!r.shows("Cheats"), "{:?}", r.texts);
         let mut r = Rig::with_cheats("topskatr");
-        assert!(r.shows("Cheats") && r.shows("off ›"), "{:?}", r.texts);
-        r.cheats[0].on = true;
-        r.frame(&[], Vec::new());
-        assert!(r.shows("1 on ›") && !r.shows("off ›"), "{:?}", r.texts);
-        // Resume, Quick save, Quick load, Save slots, Photo mode, Cheats: opens its page.
-        let mut r = Rig::with_cheats("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.menu.page, Page::Cheats);
-        assert!(r.actions.is_empty());
+        r.run(&[&[]]);
+        assert!(r.shows("Cheats") && r.shows("off"), "{:?}", r.texts);
+        r.take("cheats");
         assert!(r.shows("Time never runs out") && r.shows("off each time a game starts"), "{:?}", r.texts);
-        assert!(r.shows("never changes the game's own settings or EEPROM"), "{:?}", r.texts);
-        // Reset game follows it on the pause menu.
-        let mut r = Rig::with_cheats("topskatr");
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Accept]]);
-        assert_eq!(r.names(), ["reset"]);
-    }
-
-    /// A row toggles its cheat (the action names its index), and B goes back
-    /// to the pause menu.
-    #[test]
-    fn cheats_toggle_from_their_page() {
-        let mut r = Rig::with_cheats("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[], &[Nav::Accept]]);
+        r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(r.actions[..], [Action::Cheat(0)]), "{:?}", r.names());
+        r.cheats[0].on = true;
+        r.run(&[&[], &[Nav::Back], &[], &[]]);
+        assert!(r.shows("1 on"), "{:?}", r.texts);
+        // Game > Play opens the same page, and Back returns there.
         r.actions.clear();
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Pause);
-        assert!(r.actions.is_empty(), "back leaves it as it is");
-    }
-
-    /// In a network game the row is there but greyed, with why, and cannot be
-    /// opened.
-    #[test]
-    fn cheats_are_greyed_in_a_network_game() {
+        r.take("settings");
+        r.menu.pages.open(crate::pages::Section::Game, true);
+        r.run(&[&[], &[]]).take("game-cheats");
+        assert_eq!(r.menu.pages.panel(), Some(crate::pages::Panel::Cheats));
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.page, r.menu.pages.panel(), r.on()), (Page::Pages, None, "game-cheats"));
+        // Greyed in a network game.
         let mut r = Rig::with_cheats("topskatr");
         r.running = true;
-        r.frame(&[], Vec::new());
-        assert!(r.shows("Cheats") && r.shows("Not in a network game"));
-        r.press(1, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_ne!(r.menu.page, Page::Cheats);
-        // Asked for anyway (a page left open when a game started): back to the menu.
-        r.menu.page = Page::Cheats;
-        r.frame(&[], Vec::new());
-        assert_eq!(r.menu.page, Page::Pause);
+        r.run(&[&[]]);
+        assert!(r.shows("Not in a network game"), "{:?}", r.texts);
+        r.take("cheats");
+        assert_eq!(r.menu.pages.panel(), Some(crate::pages::Panel::Esc));
+    }
+
+    /// A network game runs on under the menu: it is not said to be paused,
+    /// and has no photo mode.
+    #[test]
+    fn a_network_games_menu_is_not_paused_and_has_no_photo_mode() {
+        let mut r = Rig::new("vf2");
+        r.run(&[&[]]);
+        assert!(r.shows("PAUSED") && r.shows("Photo mode"), "{:?}", r.texts);
+        r.running = true;
+        r.run(&[&[]]);
+        assert!(r.shows("MENU") && !r.shows("PAUSED") && !r.shows("Photo mode"), "{:?}", r.texts);
+        r.take("games");
+        assert_eq!(r.names(), ["games"]);
     }
 
     #[test]
-    fn a_game_started_from_the_command_line_can_quit_from_its_menu() {
-        // Quit reModel takes Back to games' place, which moves down one.
-        let at = |downs: usize| {
-            let mut r = Rig::new("topskatr");
-            r.quit_row = true;
-            r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
-            r
-        };
-        assert_eq!(at(7).names(), ["quit"]);
-        assert_eq!(at(8).names(), ["games"]);
-        assert_eq!(at(9).menu.page, Page::Picture);
-        // From the launcher: no Quit row while playing.
+    fn a_game_started_from_the_command_line_quits_in_back_to_games_place() {
         let mut r = Rig::new("topskatr");
-        r.frame(&[], Vec::new());
-        assert!(!r.shows("Quit reModel"));
         r.quit_row = true;
-        r.frame(&[], Vec::new());
-        assert!(r.shows("Quit reModel"));
+        r.run(&[&[]]);
+        assert!(r.shows("Quit reModel") && !r.shows("Back to games"), "{:?}", r.texts);
+        r.take("quit");
+        assert_eq!(r.names(), ["quit"]);
     }
 
     #[test]
-    fn the_pause_menu_lists_what_to_do_then_the_settings() {
-        // Resume, Quick save, Quick load, Save slots, Photo mode, Reset
-        // game, Operator menu, Back to games; then Picture, Controls,
-        // Settings.
-        let at = |downs: usize| {
-            let mut r = Rig::new("topskatr");
-            r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
-            r
-        };
-        assert_eq!(at(1).names(), ["save"]);
-        assert_eq!(at(2).names(), ["load"]);
-        assert_eq!(at(3).menu.page, Page::SaveLoad);
-        assert_eq!(at(4).names(), ["photo"]);
-        assert_eq!(at(7).names(), ["games"]);
-        assert_eq!(at(8).menu.page, Page::Picture);
-        assert_eq!((at(9).menu.on_pages(), at(9).menu.pages.on().0), (true, crate::pages::Section::Controls));
-        assert_eq!(at(10).menu.page, Page::Pages);
-        // Report a problem, under HELP, is the last row.
-        for downs in [11, 30] {
-            assert_eq!(at(downs).menu.page, Page::Report, "{downs}");
+    fn reset_game_asks_twice() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).take("reset");
+        assert!(r.actions.is_empty(), "the first only asks");
+        assert!(r.shows("again to confirm"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[]]);
+        assert_eq!(r.names(), ["reset"]);
+        // Anything else disarms it.
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]).take("reset").run(&[&[Nav::Up], &[Nav::Down], &[Nav::Accept], &[]]);
+        assert!(r.actions.is_empty(), "{:?}", r.names());
+    }
+
+    /// The panel with every row fits 720 points without scrolling, and
+    /// nothing is drawn once it is closed.
+    #[test]
+    fn the_panel_fits_and_leaves_nothing_behind() {
+        let mut r = Rig::with_cheats("topskatr");
+        r.size = egui::vec2(1280.0, 720.0);
+        r.run(&[&[], &[]]);
+        for id in ["resume", "cheats", "preset", "sfx_db", "settings", "reset", "games"] {
+            let rect = r.menu.pages.row_rect(id).expect("drawn");
+            assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");
         }
+        // The other ways in are gone from it.
+        for gone in ["Report a problem", "Operator menu", "Controls"] {
+            assert!(!r.shows(gone), "{gone}");
+        }
+        r.menu.open = false;
+        r.run(&[&[], &[]]);
+        assert!(r.texts.is_empty(), "{:?}", r.texts);
+        assert_eq!(r.menu.pages.panel(), None);
+        assert!(!r.menu.on_pages() && !r.menu.holds_keys());
+        // Opened again, it starts on Resume.
+        r.menu.open = true;
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "resume");
+    }
+
+    /// The hint bar names the keys that do what it says.
+    #[test]
+    fn the_panels_hints_agree_with_its_keys() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[], &[Nav::Down], &[]]);
+        assert!(r.shows("Resume") && r.shows("Do it"), "{:?}", r.texts);
+        r.take("slots");
+        assert!(r.shows("Back"), "{:?}", r.texts);
+    }
+
+    #[test]
+    fn a_waiting_device_marks_settings_and_opens_on_controls() {
+        let mut r = Rig::new("srallyc");
+        r.menu.waiting = Some(3);
+        r.run(&[&[], &[]]);
+        assert!(r.shows("to set up"), "{:?}", r.texts);
+        r.take("settings");
+        assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, crate::pages::Section::Controls));
     }
 
     #[test]
     fn help_has_report_a_problem_and_its_pages_follow() {
         use super::report::Step;
         let mut r = Rig::new("topskatr");
-        // The last row, in a HELP group under SETTINGS.
-        r.run(&[&[]]);
-        assert!(r.shows("HELP") && r.shows("Report a problem"));
-        r.press(11, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        // System's Help, over a game too.
+        r.open_report();
         assert_eq!(r.menu.page, Page::Report);
         assert!(r.shows("WHAT WENT WRONG"));
         for kind in ["Crash or freeze", "Slow or stuttering", "Picture", "Sound", "Controls or input", "Something else"]
@@ -2107,18 +1915,18 @@ mod tests {
             assert!(r.shows(file), "{file}");
         }
         assert!(r.shows("Nothing is sent"));
-        // Back goes to the kinds, and Back from there to the pause menu.
+        // Back goes to the kinds, and Back from there to the settings.
         r.run(&[&[Nav::Back], &[]]);
         assert_eq!(r.menu.report.step, Step::Kind);
         r.run(&[&[Nav::Back], &[]]);
-        assert_eq!(r.menu.page, Page::Pause);
+        assert_eq!(r.menu.page, Page::Pages);
     }
 
     #[test]
     fn the_controls_kind_runs_the_controller_check() {
         use super::report::Step;
         let mut r = Rig::new("topskatr");
-        r.press(12, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        r.open_report();
         // Controls or input, then Next.
         r.press(4, Nav::Down).run(&[&[Nav::Accept], &[]]);
         r.press(2, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
@@ -2132,29 +1940,6 @@ mod tests {
         r.run(&[&[Nav::Back], &[]]);
         assert!(!r.menu.checking() && r.menu.report.step == Step::Items);
         assert!(!crate::inputcheck::with(|l| l.on));
-    }
-
-    /// The Esc menu with every optional row showing (Cheats, Players, Operator menu, Quit reModel)
-    /// fits the 720-point panel's body without scrolling down to its HELP group: everything above
-    /// it is on screen at rest, and the group (a header and a row) is a scroll away.
-    #[test]
-    fn the_pause_menu_with_every_row_fits_at_720() {
-        let id = romset::games::ALL
-            .iter()
-            .find(|g| !romset::pokes::cheats(g).is_empty() && crate::seats::cabinet_players(&g.controls) > 1)
-            .expect("a game with cheats and two players")
-            .id;
-        let mut r = Rig::with_cheats(id);
-        r.size = egui::vec2(1280.0, 720.0);
-        r.quit_row = true;
-        r.run(&[&[], &[]]);
-        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Settings"] {
-            assert!(r.shows(row), "{row}: {:?}", r.texts);
-        }
-        let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
-        let help = 68.0; // the HELP header, its spacing and one row
-        assert!(content <= view + help, "the Esc menu's rows are {content} points in a view of {view}");
-        assert!(r.shows("Report a problem"), "the HELP row: {:?}", r.texts);
     }
 
     /// The help the Advanced page and the Picture page's Screen rows show under the focused row runs
@@ -2201,101 +1986,6 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(long.is_empty(), "Advanced help over {HELP_MAX_LINES} lines:\n{}", long.join("\n"));
-    }
-
-    #[test]
-    fn reset_game_asks_twice() {
-        let mut r = Rig::new("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert!(r.actions.is_empty(), "the first only asks");
-        r.run(&[&[Nav::Accept]]);
-        assert_eq!(r.names(), ["reset"]);
-        // Moving the focus about does not disarm it.
-        let mut r = Rig::new("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[Nav::Up], &[Nav::Down], &[Nav::Accept]]);
-        assert_eq!(r.names(), ["reset"], "moving the focus doesn't");
-        let mut r = Rig::new("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept]]);
-        r.menu.reset_armed = r.menu.reset_armed.map(|t| t - RESET_CONFIRM * 2);
-        r.run(&[&[Nav::Accept]]);
-        assert!(r.actions.is_empty(), "too late: it asks again");
-    }
-
-    #[test]
-    fn operator_menu_asks_twice_after_reset_game() {
-        let mut r = Rig::new("topskatr");
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert!(r.actions.is_empty(), "the first only asks");
-        assert!(r.shows("again to confirm"), "{:?}", r.texts);
-        r.run(&[&[Nav::Accept]]);
-        assert_eq!(r.names(), ["operator"]);
-        // Moving the focus about does not disarm it, and the row is where Reset game ends.
-        let mut r = Rig::new("topskatr");
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Up], &[Nav::Down], &[Nav::Accept]]);
-        assert_eq!(r.names(), ["operator"]);
-        // Too late: it asks again.
-        let mut r = Rig::new("topskatr");
-        r.press(6, Nav::Down).run(&[&[Nav::Accept]]);
-        r.menu.operator_armed = r.menu.operator_armed.map(|t| t - RESET_CONFIRM * 2);
-        r.run(&[&[Nav::Accept]]);
-        assert!(r.actions.is_empty());
-        // Arming one disarms the other.
-        let mut r = Rig::new("topskatr");
-        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[Nav::Down], &[Nav::Accept]]);
-        assert!(r.actions.is_empty() && r.menu.reset_armed.is_none() && r.menu.operator_armed.is_some());
-    }
-
-    #[test]
-    fn operator_menu_is_greyed_in_a_network_game_and_in_link_play() {
-        let mut r = Rig::new("topskatr");
-        r.running = true;
-        r.run(&[&[]]);
-        assert!(r.shows("Operator menu") && r.shows("Not in a network game"), "{:?}", r.texts);
-        // Not reachable: the focus skips it, so a press never arms it.
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Accept]]);
-        assert!(!r.names().contains(&"operator"));
-        assert!(r.menu.operator_armed.is_none());
-    }
-
-    #[test]
-    fn save_and_load_slots() {
-        let mut r = Rig::new("topskatr");
-        // Down to Save slots, in. A on the quick slot (saved) selects it
-        // and goes on to Load.
-        r.press(3, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.menu.page, Page::SaveLoad);
-        r.run(&[&[Nav::Accept], &[Nav::Accept]]);
-        assert!(matches!(&r.actions[..], [Action::Load(0)]));
-        // Slot 1 is empty: A selects it and goes on to Save here (Load
-        // can't be focused).
-        let mut r = Rig::new("topskatr");
-        r.press(3, Nav::Down).run(&[&[Nav::Accept], &[], &[Nav::Down], &[Nav::Accept], &[Nav::Accept]]);
-        assert!(matches!(&r.actions[..], [Action::Save(1)]));
-        assert_eq!(r.menu.slot_sel, 1);
-        // B goes back to the pause menu, which B then closes.
-        r.run(&[&[Nav::Back], &[]]);
-        assert_eq!(r.menu.page, Page::Pause);
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.names(), ["save", "resume"]);
-    }
-
-    #[test]
-    fn thumbnails_become_textures_when_the_slots_page_opens() {
-        let mut r = Rig::new("topskatr");
-        // A picture just taken for the quick slot (saved), another for slot
-        // 3 (not saved: dropped).
-        r.menu.fresh_thumb(0, [2, 2], vec![200; 16]);
-        r.menu.fresh_thumb(3, [2, 2], vec![200; 16]);
-        r.menu.fresh_thumb(1, [2, 2], vec![200; 3]);
-        assert!(r.menu.thumbs.is_empty(), "nothing is loaded before the page opens");
-        r.press(3, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.menu.page, Page::SaveLoad);
-        assert!(r.menu.thumbs.contains_key(&0));
-        assert!(!r.menu.thumbs.contains_key(&3) && !r.menu.thumbs.contains_key(&1));
-        // Closing the menu frees them.
-        r.menu.open = false;
-        r.run(&[&[]]);
-        assert!(r.menu.thumbs.is_empty());
     }
 
     #[test]
@@ -2995,6 +2685,8 @@ mod tests {
     #[test]
     fn focus_glows_for_the_pad_and_keys_only() {
         let mut r = Rig::new("topskatr");
+        // (The Picture page, on the egui menu's own focus.)
+        r.menu.go_to(Page::Picture);
         let glow = |r: &mut Rig, navs: &[Nav], events: Vec<egui::Event>| {
             let before = r.ctx.cumulative_frame_nr();
             let saves = [None, None, None, None, None];
@@ -3094,21 +2786,6 @@ mod tests {
         fn first_slot(&self) -> romset::bindings::Slot {
             controls::rows(&self.b, controls::Device::Keys, crate::controls::PadStyle::Offset, false).0[0].slot
         }
-    }
-
-    /// The Controls row opens Controls, and says how many devices wait there;
-    /// Settings beside it says nothing and opens where the player was.
-    #[test]
-    fn the_controls_row_opens_controls_and_has_the_count() {
-        use crate::pages::Section;
-        let mut r = Rig::new("srallyc");
-        r.menu.waiting = Some(3);
-        r.run(&[&[], &[]]);
-        assert!(r.shows("3 devices to set up ›"), "{:?}", r.texts);
-        r.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
-        assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, Section::Controls));
-        r.menu.go_to(Page::Pages);
-        assert_eq!(r.menu.pages.on().0, Section::Picture);
     }
 
     #[test]
@@ -3362,6 +3039,7 @@ mod tests {
         // B goes back to the pause menu, on Controls; B there resumes.
         r.run(&[&[Nav::Back]]);
         assert_eq!(r.menu.page, Page::Pause);
+        r.run(&[&[]]);
         r.run(&[&[Nav::Back]]);
         assert_eq!(r.names(), ["resume"]);
     }

@@ -144,7 +144,7 @@ fn a_section_shows_only_where_it_has_a_job() {
     };
     let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
     for from in [From::Game, From::Link(2), From::Network] {
-        assert_eq!(tried(from, "daytona"), but(System), "{from:?}");
+        assert_eq!(tried(from, "daytona"), Section::ALL.to_vec(), "{from:?}");
     }
     assert_eq!(tried(From::Launcher, "daytona"), but(Game));
     // A game's page in the launcher: Game for what a link game starts with.
@@ -388,6 +388,20 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     ];
     let find = Find { query: "smooth".into(), rows };
     out.push(("real-search".into(), Screen { over: Some(Over::List(find.list())), ..screen }));
+    // The Esc panel and its pages.
+    pages.waiting = Some(2);
+    let panels = [
+        ("real-esc", From::Game, Panel::Esc, None),
+        ("real-esc-network", From::Network, Panel::Esc, None),
+        ("real-slots", From::Game, Panel::Slots, None),
+        ("real-slot-list", From::Game, Panel::Slots, Some(0)),
+        ("real-cheats", From::Game, Panel::Cheats, None),
+    ];
+    for (name, from, panel, slot) in panels {
+        (pages.panel, pages.slot) = (Some(panel), slot);
+        let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
+        out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
+    }
     out
 }
 

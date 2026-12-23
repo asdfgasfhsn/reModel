@@ -43,10 +43,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
             Role::Other,
             panel,
         );
+        if !side.lead.is_empty() {
+            pen.text(&side.lead, dim, At::Left, edge, panel.top() + 96.0 * s, Some(room), Role::Other, panel);
+        }
         pen.text(&side.version, dim, At::Left, edge, foot - 14.0 * s, Some(room), Role::Other, panel);
     }
+    let top = if side.lead.is_empty() { 84.0 } else { 108.0 };
     let area = Rect::from_min_max(
-        pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (84.0 - LIST_PAD) * s),
+        pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (top - LIST_PAD) * s),
         pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - 36.0 * s),
     );
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {

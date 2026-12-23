@@ -89,6 +89,7 @@ mod surround;
 mod surround_gpu;
 mod sync;
 mod theme;
+mod thumbs;
 mod watch;
 
 use gilrs::Gilrs;
@@ -2628,10 +2629,9 @@ impl Play {
             }
         }
         (self.menu.waiting, self.launcher.waiting) = (waiting, waiting);
-        if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), self.menu.on_pages()) {
-            // (The game's menu has a Controls row; the launcher only Settings.)
-            let way = if self.launcher.open { "open Settings, then Controls" } else { "open Controls" };
-            self.menu.notify(format!("{text}: {way}"));
+        let shown = self.menu.on_pages() && self.menu.pages.panel().is_none();
+        if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), shown) {
+            self.menu.notify(format!("{text}: open Settings, then Controls"));
         }
     }
 
@@ -5307,7 +5307,6 @@ impl Play {
         let running = self.session.as_ref().filter(real);
         let ask = !self.menu.open && self.photo.is_none();
         let ids = self.joy.playing(running.map(|s| &s.bindings), ask);
-        self.menu.swap = running.filter(|_| self.menu.open).and_then(|s| self.joy.swappable(&s.bindings)).map(|w| w.1);
         let pads = self.gilrs.iter().flat_map(|g| g.gamepads()).map(|(id, _)| id);
         self.hub.claim(pads.filter(|id| ids.contains(&usize::from(*id))).collect());
     }
@@ -6988,15 +6987,6 @@ impl Play {
                     }
                 }
                 menu::Action::Players => self.open_players_in_game(),
-                menu::Action::Swap => {
-                    let of = self.session.as_ref().and_then(|s| self.joy.swappable(&s.bindings));
-                    if let Some((model, name)) = of {
-                        match self.joy.swap(model) {
-                            Ok(()) => self.menu.notify(format!("Swapped the two: {name}")),
-                            Err(e) => self.menu.warn(e.to_string()),
-                        }
-                    }
-                }
                 menu::Action::Cheat(i) => {
                     let changed = self.session.as_mut().and_then(|s| {
                         let on = s.toggle_cheat(i)?;
@@ -10035,7 +10025,7 @@ mod menu_close_tests {
         r.play.launcher_bindings = Some(settings::load_bindings(game, r.play.joy.profile(game.cabinet)));
         for _ in 0..3 {
             r.play.tell_devices(true);
-            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Controls"]);
+            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Settings, then Controls"]);
             assert_eq!(r.play.menu.waiting, Some(3));
         }
         // The launcher, with whatever plays behind it, counts as its Settings do.

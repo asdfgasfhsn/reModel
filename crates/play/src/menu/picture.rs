@@ -74,11 +74,6 @@ impl State {
             self.base = None;
         }
     }
-
-    /// Whether Compare's divider is up on `page`.
-    pub fn comparing(&self, page: Page) -> bool {
-        self.compare && page == Page::Picture
-    }
 }
 
 /// The picture page's footer: Compare, Advanced and where it's saved, in

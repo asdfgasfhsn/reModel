@@ -44,7 +44,6 @@ pub const ROW_RADIUS: f32 = 12.0;
 /// A menu row's height in design points.
 pub const ROW_H: f32 = 40.0;
 /// The Esc menu's rows: a little closer, so all of them fit at 720 high.
-pub const PAUSE_ROW_H: f32 = 36.0;
 pub const CARD_RADIUS: f32 = 16.0;
 
 /// The heading family (Exo 2 Black Italic); semibold and bold Inter.

@@ -4,13 +4,18 @@
 //! module shows the page and applies what the player did. The sections draw
 //! nothing themselves (docs/ui-kit.md).
 //!
-//! The Esc menu's Picture page and its Advanced page
+//! The Esc menu is the kit's side panel, from here too ([`Panel`]): it is
+//! drawn and driven as the settings screen is, and its Picture style and
+//! Volume are the settings' own rows.
+//!
+//! The menu's old Picture page and its Advanced page
 //! ([`menu::Page::Picture`], [`menu::Page::Advanced`]) repeat rows of the
 //! Picture, Screen and Speed sections: they are how the picture is tuned over
 //! the game until the live dock takes over, and go away with it (stage K5).
 //! A setting's one home is its row here.
 
 pub(crate) mod controls;
+mod esc;
 mod find;
 mod game;
 mod picture;
@@ -40,6 +45,8 @@ use romset::scopes::Scope;
 use romset::Bindings;
 use std::time::Instant;
 
+use crate::thumbs::Thumbs;
+pub use esc::Panel;
 use find::{Find, Found};
 use save::{Line, SaveList, Todo};
 
@@ -67,13 +74,11 @@ impl Section {
         Section::System,
     ];
 
-    /// The sections that have something to do here: no System over a game
-    /// (the Esc menu has its rows), and Game only over a game or for one that
-    /// plays linked.
+    /// The sections that have something to do here: Game only over a game or
+    /// for one that plays linked.
     fn shown(view: &View) -> Vec<Section> {
         let show = |s: &Section| match s {
             Section::Game => game::has_own_rows(view),
-            Section::System => view.playing.is_none(),
             _ => true,
         };
         Section::ALL.into_iter().filter(show).collect()
@@ -166,6 +171,9 @@ struct Target<'a, 'p> {
     fine: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
+    /// Go to one of the side panel's pages, or to the settings screen.
+    panel: Option<Panel>,
+    settings: bool,
 }
 
 /// What the player did with a row.
@@ -373,6 +381,8 @@ fn style_cards() -> Vec<Card> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
     Back,
+    /// From the Esc panel to the settings screen.
+    Settings,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -428,6 +438,15 @@ impl ViewTap {
 pub struct Pages {
     kit: Kit,
     section: Section,
+    /// The side panel's page that shows, in the settings screen's place.
+    panel: Option<Panel>,
+    /// The cheats were opened from Game: Back returns there.
+    from_game: bool,
+    /// The slot whose list is open, and the save slots' thumbnails.
+    slot: Option<u8>,
+    thumbs: Thumbs,
+    /// Devices that wait to be set up, as the menu has them.
+    pub waiting: Option<u32>,
     /// Picture's Fine tuning is open, on this tab.
     fine: Option<usize>,
     /// Factory settings is asking.
@@ -494,11 +513,49 @@ impl Pages {
     /// Open on `section`, the hint bar naming the pad's buttons or the keys.
     pub fn open(&mut self, section: Section, pad: bool) {
         self.section = section;
+        (self.panel, self.slot, self.from_game) = (None, None, false);
         self.fine = None;
         self.asking = false;
         self.controls.fresh();
         (self.stand_in, self.stale) = (None, true);
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+    }
+
+    /// The Esc panel is what shows: as it was left, or with `fresh` (the menu
+    /// just opened) from its first row.
+    pub fn show_panel(&mut self, fresh: bool, pad: bool) {
+        if fresh {
+            (self.panel, self.slot, self.from_game) = (Some(Panel::Esc), None, false);
+            self.kit.focus(esc::RESUME);
+            self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+        }
+        self.panel.get_or_insert(Panel::Esc);
+    }
+
+    /// The row with the focus, and a row's place on the screen.
+    #[cfg(test)]
+    pub fn focused_id(&self) -> Option<&str> {
+        self.focused.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn row_rect(&self, id: &str) -> Option<egui::Rect> {
+        self.kit.row_rect(id)
+    }
+
+    #[cfg(test)]
+    pub fn has_thumb(&self, slot: u8) -> bool {
+        self.thumbs.get(slot).is_some()
+    }
+
+    /// The side panel's page that shows, if one does.
+    pub fn panel(&self) -> Option<Panel> {
+        self.panel
+    }
+
+    /// The picture of the state just saved to `slot`, for the slots' page.
+    pub fn fresh_thumb(&mut self, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
+        self.thumbs.fresh(slot, size, rgba);
     }
 
     #[cfg(test)]
@@ -546,6 +603,8 @@ impl Pages {
     /// opened).
     pub fn hide(&mut self) {
         self.kit.hide();
+        (self.panel, self.slot, self.from_game) = (None, None, false);
+        self.thumbs.clear();
         self.pad.clear();
         self.asking = false;
         self.caught.clear();
@@ -579,7 +638,7 @@ impl Pages {
 
     /// Controls waits for an input: keys and presses go to [`Pages::caught`].
     pub fn listens(&self) -> bool {
-        self.section == Section::Controls && self.controls.listens()
+        self.panel.is_none() && self.section == Section::Controls && self.controls.listens()
     }
 
     /// The input waited for may be a pad's.
@@ -651,6 +710,32 @@ impl Pages {
         self.kit.holds_keys()
     }
 
+    /// What the side panel does with `event` itself; false: it is for a row.
+    fn panel_event(&mut self, event: &Event, view: &View, actions: &mut Vec<Action>) -> bool {
+        match event {
+            Event::Slot(id) => self.slot = esc::slot_of(id),
+            Event::Choose(i) if self.slot.is_some() => {
+                let n = self.slot.take().expect("just looked");
+                let info = view.saves.get(n as usize).and_then(Option::as_ref);
+                actions.extend(esc::slot_list(n, info).1.into_iter().nth(*i));
+            }
+            Event::Close if self.slot.is_some() => self.slot = None,
+            Event::Back if self.panel == Some(Panel::Cheats) && self.from_game => {
+                (self.panel, self.from_game) = (None, false);
+                self.kit.focus(game::CHEATS);
+            }
+            Event::Back if self.panel != Some(Panel::Esc) => {
+                let from = if self.panel == Some(Panel::Slots) { "slots" } else { "cheats" };
+                self.panel = Some(Panel::Esc);
+                self.kit.focus(from);
+            }
+            // (No search over the panel.)
+            Event::Find => {}
+            _ => return false,
+        }
+        true
+    }
+
     /// The row is marked for the game itself.
     fn own_row(&self, i: &menu::Inherit, keys: Keys) -> bool {
         match keys {
@@ -670,6 +755,12 @@ impl Pages {
             live: self.has_game,
         };
         let mut out = Out::default();
+        if let Some(panel) = self.panel {
+            let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
+            let side = esc::build(&cx, panel, &esc::Facts { waiting: self.waiting, pictures }, &mut out);
+            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            return (Screen { layout: Layout::Side(side), over }, out.wired);
+        }
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
             Section::Screen => screen::build(&cx, &mut out),
@@ -730,7 +821,17 @@ impl Pages {
             Some(l) => self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect),
             None => self.kit.clear_picture(LIVE),
         }
-        let on_controls = self.section == Section::Controls;
+        if self.panel == Some(Panel::Slots) {
+            self.thumbs.sync(ctx, view.saves);
+            for n in 0..crate::menu::SLOTS {
+                let picture = esc::SLOT_PICTURE + u64::from(n);
+                match self.thumbs.get(n) {
+                    Some(t) => self.kit.set_picture(picture, t),
+                    None => self.kit.clear_picture(picture),
+                }
+            }
+        }
+        let on_controls = self.panel.is_none() && self.section == Section::Controls;
         let base = (on_controls || self.held.is_some()).then(|| settings.clone());
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
@@ -785,6 +886,9 @@ impl Pages {
             waiting = Controls::attention(v.joy, v.b);
         }
         let mut screen = screen.unwrap_or(built);
+        if on_controls {
+            players_row(&mut screen, view);
+        }
         // Only the settings' own rows can be saved: a binding is not one.
         if on_controls {
             if let Layout::Page(p) = &mut screen.layout {
@@ -858,7 +962,13 @@ impl Pages {
         }
         let mut pad = std::mem::take(&mut self.pad);
         // The pad's View undoes only while the toast that offers it shows.
-        pad.retain(|p| p.0 != Nav::View || self.kit.has_toast(save::UNDO));
+        if !self.kit.has_toast(save::UNDO) {
+            // (On the panel View still goes back, as it does in the menus.)
+            if self.panel.is_some() {
+                pad.iter_mut().filter(|p| p.0 == Nav::View).for_each(|p| p.0 = Nav::Back);
+            }
+            pad.retain(|p| p.0 != Nav::View);
+        }
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
@@ -878,6 +988,10 @@ impl Pages {
         let mut events = Vec::new();
         let over_ours = self.save.is_some() || self.find.is_some();
         for event in shown.events.into_iter().chain(self.replay.take()) {
+            if event == Event::Activate(PLAYERS.into()) {
+                actions.push(Action::Players);
+                continue;
+            }
             match lent!(settings).filter(|_| !over_ours) {
                 Some(mut v) if event == Event::ToastButton(controls::NOTICE.into()) => {
                     self.section = Section::Controls;
@@ -1028,11 +1142,24 @@ impl Pages {
                 e => rest.push(e),
             }
         }
-        let events = rest;
+        let mut events = rest;
+        if self.panel.is_some() {
+            events.retain(|e| !self.panel_event(e, view, actions));
+        }
         let was = settings.preset;
         let game = view.game;
-        let mut target =
-            Target { s: settings, prefs, actions, picture, game, goto: None, fine: false, ask_factory: false };
+        let mut target = Target {
+            s: settings,
+            prefs,
+            actions,
+            picture,
+            game,
+            goto: None,
+            fine: false,
+            ask_factory: false,
+            panel: None,
+            settings: false,
+        };
         let mut changed = false;
         for event in events {
             let (id, did) = match event {
@@ -1123,6 +1250,13 @@ impl Pages {
         if target.fine {
             self.fine = Some(0);
         }
+        if let Some(panel) = target.panel {
+            self.from_game = self.panel.is_none();
+            self.panel = Some(panel);
+        }
+        if target.settings {
+            leave = Some(Leave::Settings);
+        }
         self.asking |= target.ask_factory;
         // The next frame shows what changed. With nothing done, egui rests.
         if acted || changed {
@@ -1176,6 +1310,29 @@ fn note_link(section: Section, page: &mut Page, view: &View) {
     });
     if let Some(row) = first {
         row.help = format!("{} Some settings are fixed during link play.", row.help).trim_start().into();
+    }
+}
+
+/// The row that opens the Players screen.
+const PLAYERS: &str = "players";
+
+/// Who plays which seat, on Controls' This device: over a game with more than
+/// one seat (not a network game's).
+fn players_row(screen: &mut Screen, view: &View) {
+    let seated = view.link.is_some() || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
+    let Layout::Page(page) = &mut screen.layout else { return };
+    if view.playing.is_none() || view.running || !seated {
+        return;
+    }
+    let Some(group) = page.groups.iter_mut().find(|g| matches!(g.title.as_deref(), Some("This device" | "Devices")))
+    else {
+        return;
+    };
+    let row = Row::link(PLAYERS, "Players", "").help("Who plays which seat.");
+    if group.entries.len() < crate::kit::limits::GROUP_ROWS {
+        group.entries.push(Entry::Row(row));
+    } else {
+        page.groups.push(Group::new("", vec![Entry::Row(row)]));
     }
 }
 

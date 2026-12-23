@@ -284,6 +284,12 @@ impl Kit {
         self.log.texts.iter().filter(cut).map(|t| format!("{:?} {:?}", t.role, t.text)).collect()
     }
 
+    /// Where the row `id` was drawn in the last frame.
+    #[cfg(test)]
+    pub fn row_rect(&self, id: &str) -> Option<Rect> {
+        self.log.rows.iter().find(|r| r.id == id).map(|r| r.rect)
+    }
+
     /// The input used last: which caps the screen shows.
     pub fn source(&self) -> Source {
         self.st.source

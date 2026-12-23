@@ -5,6 +5,9 @@ use super::{Cx, Did, Out};
 use crate::kit::spec::Row;
 use crate::menu::{Action, View};
 
+/// The Cheats row.
+pub(super) const CHEATS: &str = "game-cheats";
+
 /// The section has more than the rows for testing, or a game to test.
 pub(super) fn has_own_rows(view: &View) -> bool {
     view.playing.is_some() || view.game.and_then(|g| crate::link::play_for(g.id)).is_some()
@@ -15,6 +18,20 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     let playing = view.playing.is_some();
     let alone = !view.running && view.link.is_none();
     let link = view.game.and_then(|g| crate::link::play_for(g.id));
+    // (Link play's machines are one window's: no cheats there.)
+    if playing && view.link.is_none() && !view.cheats.is_empty() {
+        let row = if view.running {
+            Row::link(CHEATS, "Cheats", "").unavailable("Not in a network game")
+        } else {
+            Row::link(CHEATS, "Cheats", &super::esc::cheats_value(cx))
+        };
+        let row = out.row(cx, row.help("This game's cheats. Off each time a game starts."), &[], |t, did| {
+            if matches!(did, Did::Activate) {
+                t.panel = Some(super::Panel::Cheats);
+            }
+        });
+        out.group("Play", vec![row]);
+    }
     let mut rows = Vec::new();
     if playing && alone {
         let (id, help) = (("operator", "Operator menu"), "The arcade's own test menu. It ends the game in progress.");

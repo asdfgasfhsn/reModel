@@ -184,10 +184,9 @@ all six sizes from what was painted.
 
 ## What goes on a page
 
-- **A section only where it has a job.** Over a game there is no System (the
-  Esc menu has Report a problem and the version). From the launcher there is
-  no Game unless the game plays linked; the rows for testing then stand at
-  the foot of System.
+- **A section only where it has a job.** From the launcher there is no Game
+  unless the game plays linked; the rows for testing then stand at the foot
+  of System.
 - **Hide what can't apply here** (link play rows outside a link game, frame
   rows with no art). Grey out only what the player can make available from the
   settings, and say how ("Needs Shimmer reduction").
@@ -220,6 +219,20 @@ whole screen, the set-up steps included, and `Pages::show` lends it the
 devices, the bindings and the settings, passes it every event, and carries
 out what it answers (`Outcome`). While a binding listens, the player hands
 keys and pad inputs to `Pages::caught` instead of the menu.
+
+## The Esc panel
+
+A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
+Save slots, Photo mode, Cheats; Picture style, Volume, Settings; Reset game,
+Back to games. Save slots and Cheats are pages of the same panel.
+
+- Picture style and Volume are the settings' own rows, borrowed, so they
+  change the same way in both places.
+- A on a slot's card opens the overlay list titled by the slot: **Load** and
+  **Save over this slot**, or for an empty slot **Save here** alone (Load is
+  left out, not greyed). Focus starts on the first of them. Saving over a
+  used slot does not ask.
+- Cheats' note is the page's one line under the heading (`SidePanel::lead`).
 
 ## Who has the keys
 

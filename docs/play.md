@@ -32,7 +32,7 @@ picture. Details: ["Screen"](#screen), below.
 
 ### The operator (test) menu
 
-Choose **Operator menu** in the Esc menu, press **Select + X** twice on a
+Choose **Operator menu** (Esc menu > Settings > Game), press **Select + X** twice on a
 pad, or press **F2** (the cabinet's Test switch) in the attract screens.
 A bar along the bottom says how to move in it: on a pad d-pad down is
 Next, A is Choose and B is Done; on the keyboard F1 (Service) moves and
@@ -56,7 +56,7 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Esc menu > Help > Report a problem** (in the launcher: Settings >
+**Esc menu > Settings > System > Report a problem** (in the launcher: Settings >
 System > Report a problem) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
@@ -2118,7 +2118,7 @@ player's own there.
 first, and gamepads take the next free seats in the order of their first button
 press (that press is the join, not the game's: the first pad plays P2, and so on
 up to the player count; the Players screen, opened from Play together before the
-start or from the Esc menu, moves, swaps and frees seats). A pad that unplugs
+start or from the Esc menu's settings, moves, swaps and frees seats). A pad that unplugs
 frees its seat, and the same pad (by name and UUID) takes its seat again when it
 is back. Each pad has its own gate (the Start and
 Select menu chord, buttons held in the menu), the bindings are the game's
@@ -2313,8 +2313,9 @@ starts the game: **Play**, or **Start, N players** for Play together (always as
 many machines as were chosen); from the Esc menu it is **Done**. The hint bar:
 LB RB (Q E) move my seat, Y (Delete) leave seat, A (Enter) play, B (Esc) back.
 Left and right choose a seat, down the button. It is opened from the game page
-(**Players** for a cabinet; each count under **Play together**) and from the Esc menu while
-a game runs (a **Players** row, to swap who is P1 without leaving), and from the home screen's Settings → Controls → Players → Seats (for the game selected on the launcher).
+(**Players** for a cabinet; each count under **Play together**) and over a
+running game (Esc menu > Settings > Controls > Players, to swap who is P1
+without leaving), and from the home screen's Settings → Controls → Players → Seats (for the game selected on the launcher).
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
@@ -3000,8 +3001,7 @@ takes too.
 #### From the pad: operator mode
 
 A pad has no Service or Test switch, so the player has a mode for it. Start
-it from the Esc menu's **Operator menu** row (just after Reset game; select
-it twice within four seconds), or hold Select and press X twice (the second
+it from **Operator menu** (Esc menu > Settings > Game; press it twice), or hold Select and press X twice (the second
 within about 3 seconds of the first). Either **ends the game in progress**:
 the test menu is the cabinet's and the game stops being played. Greyed out
 in a network game and in link play, where Select+X says so.
@@ -3523,12 +3523,10 @@ pointer is. One coin is one credit and a one-player ride costs two.
 
 ## The menu
 
-Esc opens the pause menu (and closes it again). The game stays on screen,
-paused, with a small "Paused" pill at its top left, and the menu is a panel
-docked on the right edge (380 points at 720p, scaled with the window like
-the rest of the look), full height, over a soft shadow. Its header has the
-game's name and the page's heading; its foot the button hints (A Select, B
-Back, Esc Resume).
+Esc opens the pause menu (and closes it again): a side panel docked on the
+right edge, over the paused game, with the game's name, the heading
+("Paused"; "Menu" in a network game, which runs on underneath), the rows,
+the version at the foot and under it the hints.
 
 While the menu is open over a paused game the player keeps redrawing, a
 frame per refresh like a game frame (the paused game frame drawn again with
@@ -3536,55 +3534,61 @@ the menu over it). It used to stop redrawing when nothing changed, and the
 GPU rested: see "Frame pacing after a pause". Photo mode still stops
 redrawing when nothing changes (`docs/photo-mode.md`).
 
-The first page lists what to do: **Resume**, **Quick save** (F5), **Quick
-load** (F9), **Save slots** (how many are used), **Photo mode** (F8:
-`docs/photo-mode.md`; not in link play or a network game), **Cheats** (for a game whose poke table has cheats, saying how many are on: "1 on ›" or "off ›"; "Cheats", below; greyed in a network game, absent in link play), **Players** (for a game with more than one: the Players screen, to swap who is P1; not in a network game), **Reset game** (select it twice within four seconds:
-the game starts again from power-on, keeping its EEPROM), **Operator menu**
-(select it twice within four seconds: the pad walks the game's test menu, ending
-the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
-games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come three rows: **Picture** (the
-style; the picture tuned over the paused game, "Picture styles" below),
-**Controls** and **Settings** (the settings screen, below). The version is at the foot of the list. The rows are 36 points high
-and the page is built to fit 720 points with every optional row showing
-(Photo mode, Cheats, Players, Quit reModel), so nothing scrolls at rest; a
-unit test holds it to that.
+The rows, in three blocks:
+
+- **Resume** (Esc), **Quick save** (F5), **Quick load** (F9), **Save slots**
+  (how many are used), **Photo mode** (F8: `docs/photo-mode.md`; not in link
+  play or a network game) and **Cheats** (for a game whose poke table has
+  cheats, saying "1 on" or "off"; greyed in a network game, absent in link
+  play).
+- **Picture style** and **Volume** ("Effects" for a game with a music board),
+  changed where they stand, the same rows as in the settings; **Settings**
+  (the settings screen, below), marked while a device waits to be set up, and
+  then it opens on Controls.
+- **Reset game** (press it twice: the game starts again from power-on,
+  keeping its EEPROM) and **Back to games** (**Quit reModel** instead for a
+  game started with `--game`).
+
+The other things the menu once listed are in the settings, over a game too:
+**Operator menu** under Game (it asks for a second press; it ends the game in
+progress), **Players** under Controls > This device (a game with more than one
+seat, not a network game) and **Report a problem** under System > Help.
+
+On the panel, up and down move, left and right change Picture style and
+Volume, A or Enter presses, B or Esc goes back a page and from the first page
+resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
 Every list that can scroll keeps a little room round its rows, so the focus
 ring is not cut at the edges, fades its top or bottom edge only where more of
-it lies beyond, and scrolls the focused row fully into view. On the Picture and Steering and
-rumble pages of the side panel the
-help line has up to four lines; its region is as tall as that page's longest
-help, so it does not jump as the focus moves (a unit test holds every help line
-to four lines at the panel's width, so detail belongs in this file). The Advanced page's value column is as wide as its widest value.
+it lies beyond, and scrolls the focused row fully into view. On the Picture
+and Steering and rumble side pages the help line has up to four lines; its
+region is as tall as that page's longest help, so it does not jump as the
+focus moves (a unit test holds every help line to four lines at the panel's
+width, so detail belongs in this file). The Advanced page's value column is
+as wide as its widest value.
 
-From a gamepad: the d-pad or left stick moves between the buttons and rows
-as they're laid out (repeating while held, as in the launcher), A presses
-the one that glows cyan, left and right change a settings row, LB and RB
-switch tabs, B or Select goes back one screen (from the pause menu
-it resumes) and Start resumes from anywhere. The menu opens on Resume. The
-keyboard does the same: the arrow keys, Enter or Space for A, Q and E
-(or Tab and Shift+Tab) for the tabs, Backspace for B; Esc closes the whole
-menu. The focus ring shows while the pad or those keys are in use, and the foot
-shows the pad's buttons while the pad is. `crates/play/src/focus.rs` does
-it for any egui page; the menu's tests (`menu.rs`) drive it with `Nav`s
-headless. *Unconfirmed:* tested with synthetic and scripted (`--nav`)
-events only, not yet with a real pad.
+On those older pages, the d-pad or left stick moves between the buttons and
+rows as they're laid out (repeating while held), A presses the one that glows
+cyan, left and right change a row, LB and RB switch tabs and B goes back.
+`crates/play/src/focus.rs` does it for any egui page; the menu's tests
+(`menu.rs`) drive it with `Nav`s headless. *Unconfirmed:* tested with
+synthetic and scripted (`--nav`) events only, not yet with a real pad.
 
-- **Save slots**: a page of its own with a card for the quick slot (F5/F9)
+- **Save slots**: a page of the panel with a card for the quick slot (F5/F9)
   and four more: a thumbnail of the game as it was (or "Empty"), the name,
   when it was saved ("Yesterday 21:08 · 14 h ago", in the computer's time
   zone where the platform tells it) and which reModel saved it and whether
-  this version loads it. A click, or A, selects a card (the pad's focus
-  then goes on to Load, or to Save here for an empty slot); **Load**,
-  **Save here** and **Back** are at the foot. Quick save and Quick load on
-  the first page, F5 and F9 do the same as the quick card. Saves and loads
-  say so in a toast at the screen's bottom left. A save holds the whole
-  machine, both sound boards included, so loading one resumes the sound
-  exactly where it was. The one thing not saved is a replacement soundtrack
-  voice that's playing (`docs/mods.md`). The thumbnails are described under
-  "Files" below.
-- **Cheats**: a page with one switch for each of the game's cheats, its
-  name over a small line on what it does, and a note at the foot. Cheats
+  this version loads it. A or a click on a card lists **Load** and **Save
+  over this slot**, or only **Save here** for an empty one (saving over a slot
+  does not ask). Quick save and Quick load on the first page, F5 and F9 do the
+  same as the quick card. Saves and loads say so in a toast at the screen's
+  bottom left. A save holds the whole machine, both sound boards included, so
+  loading one resumes the sound exactly where it was. The one thing not saved
+  is a replacement soundtrack voice that's playing (`docs/mods.md`). The
+  thumbnails are described under "Files" below.
+- **Cheats**: a page of the panel (and of Settings > Game > Play) with one
+  switch for each of the game's cheats, under a line saying they are off each
+  time a game starts. Cheats
   come from the game's poke table (`crates/romset/src/games/pokes/GAME.txt`,
   a line with a last `|cheat: LABEL` field; the table's other lines are
   for tours only), found by running the game, and a game without such a

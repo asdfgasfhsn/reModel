@@ -436,10 +436,3 @@ fn fade(p: &egui::Painter, r: Rect, top: bool, behind: egui::Color32) {
 pub fn glow(p: &egui::Painter, r: Rect) {
     crate::theme::focus_ring(p, r, crate::theme::scale(p.ctx()), crate::theme::ROW_RADIUS);
 }
-
-/// How tall the list `salt` (`Focus::scroll_area`) was last drawn, and how
-/// tall its view was: it scrolls when the first is more than the second.
-#[cfg(test)]
-pub fn list_extent(ctx: &egui::Context, salt: &str) -> Option<(f32, f32)> {
-    ctx.data(|d| d.get_temp(Id::unique(("remodel-list", salt))))
-}

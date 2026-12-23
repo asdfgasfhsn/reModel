@@ -359,7 +359,7 @@ fn controls_page(cards: &[&str]) -> Page {
 fn side(heading: &str, blocks: Vec<Vec<Entry>>) -> Layout {
     let back = if heading == "Paused" { BackTo::Resume } else { BackTo::Back };
     let version = "reModel 0.0.0".into();
-    Layout::Side(SidePanel { game: GAME.into(), heading: heading.into(), blocks, version, back })
+    Layout::Side(SidePanel { game: GAME.into(), heading: heading.into(), blocks, version, back, lead: String::new() })
 }
 
 fn esc() -> Layout {
