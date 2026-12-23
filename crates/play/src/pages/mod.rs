@@ -40,6 +40,7 @@ use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
 use crate::menu::{self, Action, PictureState, Prefs, View};
 use crate::settings::{GameSettings, Preset, Settings, Source as From, PRESET_KEYS};
+use crate::tooslow::Slow;
 use controls::{Controls, Outcome, Rumble};
 use romset::bindings::Capture;
 use romset::scopes::Scope;
@@ -117,6 +118,8 @@ struct Cx<'a> {
     fine: Option<usize>,
     /// There is a picture of the running game to show.
     live: bool,
+    /// The screen filters turned off for being too slow.
+    slow: &'a [Slow],
 }
 
 impl Cx<'_> {
@@ -179,11 +182,23 @@ struct Target<'a, 'p> {
     /// Ask before erasing the game's records.
     ask_factory: bool,
     ask_quit: bool,
+    /// Open the screen filters' list.
+    filters: bool,
+    /// A screen filter was chosen (one turned off as too slow is tried
+    /// again).
+    chose: Option<gpu::Filter>,
     /// Go to one of the side panel's pages, to the settings screen or to
     /// Report a problem.
     panel: Option<Panel>,
     settings: bool,
     report: bool,
+}
+
+impl Target<'_, '_> {
+    fn choose_filter(&mut self, f: gpu::Filter) {
+        self.s.shader = f;
+        self.chose = Some(f);
+    }
 }
 
 /// What the player did with a row.
@@ -391,7 +406,6 @@ fn style_cards() -> Vec<Card> {
                 Preset::Original => "As the cabinet",
                 Preset::Sharp => "Clean and crisp",
                 Preset::Enhanced => "Recommended",
-                Preset::Crt => "Arcade monitor",
                 Preset::Comic => "Ink and dots",
                 Preset::Custom => "Your own mix",
             };
@@ -480,6 +494,10 @@ pub struct Pages {
     pub waiting: Option<u32>,
     /// Picture's Fine tuning is open, on this tab.
     fine: Option<usize>,
+    /// The screen filters' list is up.
+    filters: bool,
+    /// The screen filters turned off for this run as too slow.
+    slow: Vec<Slow>,
     /// Factory settings is asking.
     asking: bool,
     /// "Quit reModel?" is up.
@@ -550,7 +568,7 @@ impl Pages {
         self.section = section;
         self.tune = None;
         (self.panel, self.slot) = (None, None);
-        self.fine = None;
+        (self.fine, self.filters) = (None, false);
         (self.asking, self.quitting) = (false, None);
         self.controls.fresh();
         (self.stand_in, self.stale) = (None, true);
@@ -567,6 +585,17 @@ impl Pages {
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
         self.panel.get_or_insert(Panel::Esc);
+    }
+
+    /// `filter` was too slow: it stays off until it is chosen again.
+    pub fn turn_off_slow(&mut self, slow: Slow) {
+        self.slow.retain(|s| s.filter != slow.filter);
+        self.slow.push(slow);
+    }
+
+    /// Whether `filter` was turned off as too slow.
+    pub fn is_slow(&self, filter: gpu::Filter) -> bool {
+        self.slow.iter().any(|s| s.filter == filter)
     }
 
     /// The row with the focus, and a row's place on the screen.
@@ -650,6 +679,7 @@ impl Pages {
         self.held = None;
         (self.live, self.has_game, self.room) = (None, false, false);
         (self.save, self.find, self.todo, self.picked, self.replay) = (None, None, None, None, None);
+        self.filters = false;
         self.forget_undo();
     }
 
@@ -830,6 +860,7 @@ impl Pages {
             vrr: prefs.vrr.as_deref().copied(),
             fine: self.fine,
             live: self.has_game,
+            slow: &self.slow,
         };
         let mut out = Out::default();
         if let Some(t) = &self.tune {
@@ -1034,6 +1065,9 @@ impl Pages {
         if let Some(find) = &self.find {
             screen.over = Some(Over::List(find.list()));
         }
+        if self.filters {
+            screen.over = Some(Over::List(picture::filter_list(settings.shader, view.game)));
+        }
         self.kit.set_figure(figure.map(|f| {
             // (The art is loaded once.)
             let art = f.art.and_then(|a| {
@@ -1109,7 +1143,7 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
-        picture.over = if self.save.is_some() { Some(ctx.content_rect()) } else { shown.dock };
+        picture.over = if self.save.is_some() || self.filters { Some(ctx.content_rect()) } else { shown.dock };
         if let (Some(t), Some(row)) = (&mut self.tune, &self.focused) {
             t.last = row.clone();
         }
@@ -1127,7 +1161,7 @@ impl Pages {
 
         // What Controls makes of it; the rest is for the rows below.
         let mut events = Vec::new();
-        let over_ours = self.save.is_some() || self.find.is_some();
+        let over_ours = self.save.is_some() || self.find.is_some() || self.filters;
         for event in shown.events.into_iter().chain(self.replay.take()) {
             // The question has all there is to do while it is up.
             if let Some(over) = self.quitting {
@@ -1192,8 +1226,15 @@ impl Pages {
         }
         // The screen's own lists, Undo and the search.
         let mut rest = Vec::new();
+        let mut picked_filter = None;
         for event in events {
             match event {
+                // (The filters' list has its own choices and nothing else.)
+                Event::Choose(i) if self.filters => {
+                    picked_filter = gpu::Filter::ALL.get(i).copied();
+                    self.filters = false;
+                }
+                Event::Close | Event::Back if self.filters => self.filters = false,
                 Event::Close if self.save.is_some() || self.find.is_some() => (self.save, self.find) = (None, None),
                 Event::SaveFor(id) => {
                     let Some(row) = row_of(&screen, &id) else { continue };
@@ -1324,12 +1365,18 @@ impl Pages {
             fine: false,
             ask_factory: false,
             ask_quit: false,
+            filters: false,
+            chose: None,
             tune: None,
             panel: None,
             settings: false,
             report: false,
         };
         let mut changed = false;
+        if let Some(f) = picked_filter {
+            changed |= target.s.shader != f;
+            target.choose_filter(f);
+        }
         for event in events {
             let (id, did) = match event {
                 // (B or Esc on the question closes it: the kit says Close.)
@@ -1425,6 +1472,13 @@ impl Pages {
         }
         if target.fine {
             self.fine = Some(0);
+        }
+        if let Some(f) = target.chose {
+            self.slow.retain(|s| s.filter != f);
+        }
+        if target.filters {
+            self.filters = true;
+            ctx.request_repaint();
         }
         if target.ask_quit {
             self.quitting = Some(Quitting::Game);

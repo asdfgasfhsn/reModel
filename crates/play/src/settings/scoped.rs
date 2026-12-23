@@ -791,7 +791,7 @@ mod tests {
     #[test]
     fn a_place_says_which_of_its_games_keep_their_own() {
         let d = folder("scoped-own");
-        for (set, text) in [("daytona", "aa = 8\n"), ("srallyc", "preset = crt\n"), ("vf2", "aa = 0\n")] {
+        for (set, text) in [("daytona", "aa = 8\n"), ("srallyc", "preset = comic\n"), ("vf2", "aa = 0\n")] {
             std::fs::create_dir_all(d.join(set)).unwrap();
             std::fs::write(d.join(set).join("settings.txt"), text).unwrap();
         }
@@ -815,16 +815,16 @@ mod tests {
         let mut s = Settings { no_write: true, ..Settings::default() };
         let game = romset::games::find("daytona").ok();
         let mut v = GameSettings::default();
-        v.apply_preset(Preset::Crt, game);
+        v.apply_preset(Preset::Comic, game);
         let crt = v.clone();
         s.save_at(DAYTONA, DRIVING, &["aa"], &with(&[("aa", "8")]), true).unwrap();
         v.smooth = !v.smooth;
         let r = s.save_at(DAYTONA, DRIVING, &["preset"], &v, true).unwrap();
         let l = s.layer_at(DRIVING);
         assert_eq!(l.keys().collect::<Vec<_>>(), ["preset"], "the Speed rows are not the style's to save");
-        assert_eq!((r.hidden.len(), s.resolve("daytona").0.preset), (0, Preset::Crt));
-        let c = s.chain(DAYTONA, "crt").unwrap();
-        assert_eq!((c.steps[1].from_preset, c.steps[1].value.clone()), (Some(Preset::Crt), Some(crt.get("crt"))));
+        assert_eq!((r.hidden.len(), s.resolve("daytona").0.preset), (0, Preset::Comic));
+        let c = s.chain(DAYTONA, "look").unwrap();
+        assert_eq!((c.steps[1].from_preset, c.steps[1].value.clone()), (Some(Preset::Comic), Some(crt.get("look"))));
         v.preset = Preset::Custom;
         s.save_at(DAYTONA, DRIVING, &["preset"], &v, true).unwrap();
         assert_eq!(s.layer_at(DRIVING).len(), 1 + PICTURE_KEYS.len(), "Custom keeps them all");
@@ -925,8 +925,8 @@ mod tests {
         s.save_at(DAYTONA, own, &["aa"], &with(&[("aa", "8")]), true).unwrap();
         let game = romset::games::find("daytona").ok();
         let styled = |p| style(p, game);
-        let r = s.save_at(DAYTONA, own, &["preset"], &styled(Preset::Crt), true).unwrap();
-        let other = Preset::ALL.into_iter().find(|p| ![Preset::Crt, Preset::Custom].contains(p)).unwrap();
+        let r = s.save_at(DAYTONA, own, &["preset"], &styled(Preset::Comic), true).unwrap();
+        let other = Preset::ALL.into_iter().find(|p| ![Preset::Comic, Preset::Custom].contains(p)).unwrap();
         s.save_at(DAYTONA, own, &["preset"], &styled(other), true).unwrap();
         let was = s.layer_at(own);
         assert!(s.undo(&r).unwrap().contains(&(own, "preset")));
@@ -969,21 +969,21 @@ mod tests {
         let mut s = Settings { no_write: true, ..Settings::default() };
         let own = Scope::Game("daytona");
         let game = romset::games::find("daytona").ok();
-        let crt = style(Preset::Crt, game);
+        let crt = style(Preset::Comic, game);
         s.save_at(DAYTONA, own, &["preset"], &crt, true).unwrap();
         // A row under a game's own style; the same value there is not worth a word.
-        let off = &GameSettings::default().get("crt");
-        assert_ne!(crt.get("crt"), *off);
-        let r = s.save_at(DAYTONA, DRIVING, &["crt"], &with(&[("crt", off)]), false).unwrap();
-        assert_eq!(r.hidden, [Hidden { key: "crt", by: Source::Game, style: Some(Preset::Crt) }]);
-        assert!(s.save_at(DAYTONA, DRIVING, &["crt"], &crt, false).unwrap().hidden.is_empty());
+        let off = &GameSettings::default().get("look");
+        assert_ne!(crt.get("look"), *off);
+        let r = s.save_at(DAYTONA, DRIVING, &["look"], &with(&[("look", off)]), false).unwrap();
+        assert_eq!(r.hidden, [Hidden { key: "look", by: Source::Game, style: Some(Preset::Comic) }]);
+        assert!(s.save_at(DAYTONA, DRIVING, &["look"], &crt, false).unwrap().hidden.is_empty());
         // Going back to what is inherited is hidden the same way.
-        assert_eq!(s.inherit_at(DAYTONA, DRIVING, &["crt"]).unwrap().hidden.len(), 1);
+        assert_eq!(s.inherit_at(DAYTONA, DRIVING, &["look"]).unwrap().hidden.len(), 1);
         // A style for every game, under one row of the kind's.
         s.inherit_at(DAYTONA, own, &["preset"]).unwrap();
-        s.save_at(DAYTONA, DRIVING, &["crt"], &with(&[("crt", off)]), true).unwrap();
+        s.save_at(DAYTONA, DRIVING, &["look"], &with(&[("look", off)]), true).unwrap();
         let r = s.save_at(DAYTONA, Scope::Default, &["preset"], &crt, true).unwrap();
-        assert_eq!(r.hidden, [Hidden { key: "crt", by: Source::Cabinet, style: None }]);
+        assert_eq!(r.hidden, [Hidden { key: "look", by: Source::Cabinet, style: None }]);
     }
 
     #[test]
@@ -1087,14 +1087,14 @@ mod tests {
         }
     }
 
-    /// The game's own CRT, driving games with run-ahead: CRT saved for them
+    /// The game's own Comic, driving games with run-ahead: Comic saved for them
     /// brings theirs, and lines set by hand stay.
     #[test]
     fn a_style_saved_for_a_kind_keeps_what_was_set_by_hand() {
         let d = folder("scoped-speed-kind");
         let mut s = kept_in(&d);
         let mut v = GameSettings::default();
-        v.apply_preset(Preset::Crt, None);
+        v.apply_preset(Preset::Comic, None);
         s.save_at(DAYTONA, DRIVING, &["run_ahead"], &with(&[("run_ahead", "2")]), false).unwrap();
         s.save_at(DAYTONA, Scope::Game("daytona"), &["run_ahead"], &with(&[("run_ahead", "1")]), true).unwrap();
         let r = s.save_at(DAYTONA, DRIVING, &all_picture(), &v, true).unwrap();

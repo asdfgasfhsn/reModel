@@ -15,19 +15,12 @@ pub fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
     out
 }
 
-/// The CRT row's choices (strength in percent, label).
-pub const CRT: [(u8, &str); 4] = [(0, "Off"), (30, "Light"), (60, "Medium"), (100, "Strong")];
-
-/// The CRT row's help line.
-pub const CRT_HELP: &str = "Scanlines, a soft tube edge and a slight curve, like an arcade monitor.";
-
 /// A style's one plain sentence in the picture menu, for `game` (what
 /// Smooth modern turns on is the game's: `GameSettings::apply_preset`).
 pub fn style_line(p: Preset, game: Option<&romset::Game>) -> String {
     match p {
         Preset::Original => "The picture as the arcade board draws it: nothing added.".into(),
         Preset::Sharp => "Clean edges and crisp textures. The same picture, crisper.".into(),
-        Preset::Crt => "Scanlines and a soft tube edge, like an arcade monitor.".into(),
         Preset::Comic => "Ink outlines, flat bands of light and halftone dots: the game as a comic.".into(),
         Preset::Custom => "Your own mix of the advanced settings.".into(),
         Preset::Enhanced => {

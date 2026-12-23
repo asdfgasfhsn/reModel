@@ -260,6 +260,18 @@ fn nothing_on_a_page_is_cut_short() {
 /// Settings with no row on these pages, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
     ("table_black", "no row anywhere: the settings file and --table-black"),
+    ("shader.arcade-crt.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.arcade-crt.mask", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.arcade-crt.curve", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.arcade-crt.glow", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.studio-crt.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.studio-crt.mask", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.studio-crt.curve", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.studio-crt.glow", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.lines-only.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.lines-only.mask", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.lines-only.curve", "the dock's Filter tab; kept with the Screen filter row"),
+    ("shader.lines-only.glow", "the dock's Filter tab; kept with the Screen filter row"),
     ("wheel_dead", "Controls' pages"),
     ("wheel_curve", "Controls' pages"),
     ("steer_lock", "Controls' pages"),
@@ -714,7 +726,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
             inherit.origins[i] = crate::settings::Source::Game;
         }
     }
-    let s = GameSettings { preset: Preset::Crt, ..GameSettings::default() };
+    let s = GameSettings { preset: Preset::Comic, ..GameSettings::default() };
     let scene = Scene { from: From::Game, game, s, own: inherit.own, inherit: Some(inherit) };
     let (screen, _) = build(&mut Pages::default(), &scene, (Section::Picture, Some(0)));
     assert!(format!("{screen:?}").contains("From the picture style."));
@@ -726,7 +738,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
 fn removing_the_style_keeps_smooth_motion_set_by_hand() {
     let mut s = Settings::for_test();
     let mut v = s.system_for("daytona");
-    v.apply_preset(Preset::Crt, romset::games::find("daytona").ok());
+    v.apply_preset(Preset::Comic, romset::games::find("daytona").ok());
     s.edit("daytona", &v);
     let mut v = s.resolve("daytona").0;
     let hand = !v.smooth;

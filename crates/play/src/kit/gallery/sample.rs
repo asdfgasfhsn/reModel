@@ -87,7 +87,6 @@ fn presets() -> Row {
         Card::new("Arcade original", "as the cabinet"),
         Card::new("Sharp", ""),
         Card::new("Smooth modern", "recommended"),
-        Card::new("CRT", ""),
         Card::new("Comic", ""),
         Card::new("Custom", "your fine tuning"),
     ];
@@ -377,7 +376,7 @@ fn esc() -> Layout {
                 Row::link("cheats", "Cheats", "1 on"),
             ]),
             entries(vec![
-                Row::stepper("style", "Picture style", &["Sharp", "Smooth modern", "CRT"], 1),
+                Row::stepper("style", "Picture style", &["Sharp", "Smooth modern", "Comic"], 1),
                 Row::new("volume", "Volume", Control::Slider(volume)),
                 Row::link("settings", "Settings", ""),
             ]),
@@ -445,7 +444,7 @@ fn rendering_cells() -> Vec<Row> {
         s("edges", "Edge smoothing", &["Off", "4x", "8x"], 1).changed("This game"),
         s("lighting", "Lighting", &["Flat", "Smooth"], 1),
         s("glow", "Glow", &["Off", "Light"], 0).unavailable("Needs Sharp"),
-        s("crt", "CRT", &["Off", "Light", "Strong"], 0),
+        s("mask", "Mask", &["None", "Slot", "Grille"], 0),
     ]
 }
 

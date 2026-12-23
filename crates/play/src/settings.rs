@@ -44,8 +44,6 @@ pub enum Preset {
     /// documentation says is right for it, with smooth motion and
     /// run-ahead. Kept in files as `enhanced`.
     Enhanced,
-    /// Sharp, with the CRT look (`CRT_STYLE_STRENGTH`).
-    Crt,
     /// Sharp, smooth-lit and drawn as a comic: ink outlines, toon lighting
     /// in bands and halftone dots in the shadows (`model2::look`, the
     /// default look, or the texture pack's `look.txt`).
@@ -55,8 +53,7 @@ pub enum Preset {
 
 impl Preset {
     /// Every preset, in the order the menu offers them.
-    pub const ALL: [Preset; 6] =
-        [Preset::Original, Preset::Sharp, Preset::Enhanced, Preset::Crt, Preset::Comic, Preset::Custom];
+    pub const ALL: [Preset; 5] = [Preset::Original, Preset::Sharp, Preset::Enhanced, Preset::Comic, Preset::Custom];
 
     /// The style's name for players ("Smooth modern" for Enhanced).
     pub fn label(self) -> &'static str {
@@ -64,7 +61,6 @@ impl Preset {
             Preset::Original => "Arcade original",
             Preset::Sharp => "Sharp",
             Preset::Enhanced => "Smooth modern",
-            Preset::Crt => "CRT",
             Preset::Comic => "Comic",
             Preset::Custom => "Custom",
         }
@@ -75,7 +71,6 @@ impl Preset {
             Preset::Original => "original",
             Preset::Sharp => "sharp",
             Preset::Enhanced => "enhanced",
-            Preset::Crt => "crt",
             Preset::Comic => "comic",
             Preset::Custom => "custom",
         }
@@ -89,7 +84,7 @@ impl Preset {
 /// The rows a preset describes the picture by: a preset matches when all
 /// of them are what it sets. Changing one of them under a preset makes it
 /// Custom.
-pub const PICTURE_KEYS: [&str; 16] = [
+pub const PICTURE_KEYS: [&str; 15] = [
     "aa",
     "temporal",
     "stipple",
@@ -103,14 +98,13 @@ pub const PICTURE_KEYS: [&str; 16] = [
     "materials",
     "materials_relief",
     "bloom",
-    "crt",
     "look",
     "look_tuning",
 ];
 
 /// The rows choosing a preset sets: the picture's, smooth motion and
 /// run-ahead (the last two don't count against a preset matching).
-pub const PRESET_KEYS: [&str; 18] = [
+pub const PRESET_KEYS: [&str; 17] = [
     "aa",
     "temporal",
     "stipple",
@@ -124,7 +118,6 @@ pub const PRESET_KEYS: [&str; 18] = [
     "materials",
     "materials_relief",
     "bloom",
-    "crt",
     "look",
     "look_tuning",
     "smooth",
@@ -205,8 +198,96 @@ pub fn parse_gamma(v: &str) -> Option<u8> {
     ((80.0..=140.0).contains(&n) && n as i32 % 5 == 0 && (x * 100.0 - n).abs() < 0.01).then_some(n as u8)
 }
 
-/// The CRT style's strength in percent.
-pub const CRT_STYLE_STRENGTH: u8 = 60;
+/// The screen filter's keys: `shader` (which one), then each CRT filter's
+/// controls, kept when another filter is chosen and back. Saved as one thing
+/// by the Screen filter row.
+macro_rules! filter_keys {
+    ($name:literal) => {
+        [
+            concat!("shader.", $name, ".scanlines"),
+            concat!("shader.", $name, ".mask"),
+            concat!("shader.", $name, ".curve"),
+            concat!("shader.", $name, ".glow"),
+        ]
+    };
+}
+
+/// The filters with controls, and the keys of each: scanlines, mask, curve,
+/// screen glow.
+pub const TUNED_FILTERS: [(gpu::Filter, [&str; 4]); 3] = [
+    (gpu::Filter::ArcadeCrt, filter_keys!("arcade-crt")),
+    (gpu::Filter::StudioCrt, filter_keys!("studio-crt")),
+    (gpu::Filter::Lines, filter_keys!("lines-only")),
+];
+
+/// `shader` and the keys of `filter`'s controls: what the Screen filter row
+/// stands for while `filter` is chosen.
+pub fn filter_row_keys(filter: gpu::Filter) -> &'static [&'static str] {
+    static ROWS: std::sync::OnceLock<Vec<(gpu::Filter, Vec<&'static str>)>> = std::sync::OnceLock::new();
+    let rows = ROWS.get_or_init(|| {
+        let keys = |k: &[&'static str; 4]| std::iter::once("shader").chain(*k).collect();
+        TUNED_FILTERS.iter().map(|(f, k)| (*f, keys(k))).collect()
+    });
+    rows.iter().find(|r| r.0 == filter).map_or(&["shader"], |r| r.1.as_slice())
+}
+
+/// The key of control `n` (0 to 3) of `filter`, if it has controls.
+pub fn filter_key(filter: gpu::Filter, n: usize) -> Option<&'static [&'static str]> {
+    filter_row_keys(filter).get(1 + n..2 + n)
+}
+
+/// Which filter and which control `key` is.
+fn filter_control(key: &str) -> Option<(usize, usize)> {
+    TUNED_FILTERS.iter().enumerate().find_map(|(f, t)| t.1.iter().position(|k| *k == key).map(|n| (f, n)))
+}
+
+/// What the player changed of one CRT filter; None: the filter's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FilterTuning {
+    pub scanlines: Option<u8>,
+    pub mask: Option<gpu::Mask>,
+    pub curve: Option<u8>,
+    pub glow: Option<u8>,
+}
+
+impl FilterTuning {
+    fn get(&self, n: usize) -> String {
+        let auto = || "auto".to_string();
+        match n {
+            0 => self.scanlines.map_or_else(auto, |v| v.to_string()),
+            1 => self.mask.map_or_else(auto, |m| m.name().to_string()),
+            2 => self.curve.map_or_else(auto, |v| v.to_string()),
+            _ => self.glow.map_or_else(auto, |v| v.to_string()),
+        }
+    }
+
+    fn set(&mut self, n: usize, v: &str) -> bool {
+        let v = v.trim();
+        let auto = v == "auto";
+        if n == 1 {
+            let mask = gpu::Mask::parse(v);
+            if auto || mask.is_some() {
+                self.mask = mask;
+            }
+            return auto || mask.is_some();
+        }
+        let percent = v.parse::<u8>().ok().filter(|n| *n <= 100);
+        let ok = auto || percent.is_some();
+        if ok {
+            match n {
+                0 => self.scanlines = percent,
+                2 => self.curve = percent,
+                _ => self.glow = percent,
+            }
+        }
+        ok
+    }
+}
+
+/// A game aimed at the screen with a light gun.
+pub fn light_guns(game: &romset::Game) -> bool {
+    !game.controls.guns.is_empty()
+}
 
 /// The settings a game is played with.
 #[derive(Clone, Debug, PartialEq)]
@@ -295,9 +376,11 @@ pub struct GameSettings {
     /// bright parts of the 3D layer glow; GPU only, never part of a preset
     /// but Original's "off".
     pub bloom: u8,
-    /// The CRT look (`gpu::Quality::crt`): strength in percent, 0 for none.
-    /// A pass over the finished picture; GPU only.
-    pub crt: u8,
+    /// The screen filter (`gpu::Quality::filter`): a pass over the finished
+    /// picture; GPU only. Not part of a style.
+    pub shader: gpu::Filter,
+    /// The controls changed by hand, of each of [`TUNED_FILTERS`].
+    pub shader_tuning: [FilterTuning; 3],
     /// The Screen section (`gpu::Quality::brightness`): -5 to 5, 0 the
     /// default.
     pub brightness: i8,
@@ -385,7 +468,8 @@ impl Default for GameSettings {
             materials: false,
             materials_relief: gpu::Relief::default(),
             bloom: 0,
-            crt: 0,
+            shader: gpu::Filter::Off,
+            shader_tuning: Default::default(),
             brightness: 0,
             gamma: 100,
             black_level: 0,
@@ -409,7 +493,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 61] = [
+pub const KEYS: [&str; 73] = [
     "preset",
     "wide",
     "bezel",
@@ -436,7 +520,19 @@ pub const KEYS: [&str; 61] = [
     "materials",
     "materials_relief",
     "bloom",
-    "crt",
+    "shader",
+    "shader.arcade-crt.scanlines",
+    "shader.arcade-crt.mask",
+    "shader.arcade-crt.curve",
+    "shader.arcade-crt.glow",
+    "shader.studio-crt.scanlines",
+    "shader.studio-crt.mask",
+    "shader.studio-crt.curve",
+    "shader.studio-crt.glow",
+    "shader.lines-only.scanlines",
+    "shader.lines-only.mask",
+    "shader.lines-only.curve",
+    "shader.lines-only.glow",
     "brightness",
     "gamma",
     "black_level",
@@ -536,10 +632,7 @@ impl GameSettings {
                 0 => "off".to_string(),
                 n => n.to_string(),
             },
-            "crt" => match self.crt {
-                0 => "off".to_string(),
-                n => n.to_string(),
-            },
+            "shader" => self.shader.name().to_string(),
             "brightness" => self.brightness.to_string(),
             "gamma" => format!("{:.2}", self.gamma as f32 / 100.0),
             "black_level" => self.black_level.to_string(),
@@ -575,7 +668,7 @@ impl GameSettings {
             "steer_back" => self.tuning.back.to_string(),
             "force_feedback" => self.force_feedback.name().to_string(),
             "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
-            _ => String::new(),
+            _ => filter_control(key).map_or_else(String::new, |(f, n)| self.shader_tuning[f].get(n)),
         }
     }
 
@@ -660,7 +753,7 @@ impl GameSettings {
             "materials" => flag(v).map(|x| self.materials = x).is_some(),
             "materials_relief" => gpu::Relief::parse(v).map(|r| self.materials_relief = r).is_some(),
             "bloom" => gpu::Quality::parse_bloom(v).map(|n| self.bloom = n).is_some(),
-            "crt" => gpu::Quality::parse_crt(v).map(|n| self.crt = n).is_some(),
+            "shader" => gpu::Filter::parse(v).map(|f| self.shader = f).is_some(),
             "brightness" => {
                 v.trim().parse::<i8>().ok().filter(|n| (-5..=5).contains(n)).map(|n| self.brightness = n).is_some()
             }
@@ -750,8 +843,32 @@ impl GameSettings {
                 }
                 _ => false,
             },
-            _ => false,
+            _ => filter_control(key).is_some_and(|(f, n)| self.shader_tuning[f].set(n, v)),
         }
+    }
+
+    /// [`GameSettings::quality`] for `game`: a light-gun game's picture stays
+    /// flat (the aim does not follow a curve).
+    pub fn quality_for(&self, supported: bool, game: &romset::Game) -> gpu::Quality {
+        let mut q = self.quality(supported);
+        if light_guns(game) {
+            q.filter.curve = 0;
+        }
+        q
+    }
+
+    /// The screen filter as drawn: the chosen one, with its own values where
+    /// none was changed by hand.
+    pub fn screen_filter(&self) -> gpu::ScreenFilter {
+        let mut f = gpu::ScreenFilter::of(self.shader);
+        if let Some(n) = TUNED_FILTERS.iter().position(|t| t.0 == self.shader) {
+            let t = &self.shader_tuning[n];
+            f.scanlines = t.scanlines.unwrap_or(f.scanlines);
+            f.mask = t.mask.unwrap_or(f.mask);
+            f.curve = t.curve.unwrap_or(f.curve);
+            f.glow = t.glow.unwrap_or(f.glow);
+        }
+        f
     }
 
     /// Choose preset `p`: set the rows it describes (all of them, smooth
@@ -771,9 +888,6 @@ impl GameSettings {
         }
         self.aa = 4;
         self.tex_filter = TexFilter::Mip;
-        if p == Preset::Crt {
-            self.crt = CRT_STYLE_STRENGTH;
-        }
         if p == Preset::Comic {
             // The toon bands light smooth-shaded polygons.
             self.shading = gpu::Shading::Vertex;
@@ -884,7 +998,7 @@ impl GameSettings {
             materials: self.materials_on(),
             materials_relief: self.materials_relief,
             bloom: if supported { self.bloom } else { 0 },
-            crt: self.crt,
+            filter: self.screen_filter(),
             brightness: self.brightness,
             gamma: self.gamma,
             black_level: self.black_level,
@@ -1286,21 +1400,62 @@ fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
 /// a warning.
 fn layer<'a>(file: &Path, lines: impl Iterator<Item = (&'a str, &'a str)>) -> Layer {
     let mut out = Layer::new();
+    let lines: Vec<_> = lines.collect();
+    for (k, v) in &lines {
+        if *k == CRT_KEY && crt_filter(v).is_none() {
+            eprintln!("warning: {}: `{k} = {v}` is not a value {k} takes; ignored", file.display());
+        }
+    }
     for (k, v) in lines {
-        if GameSettings::default().set(k, v) {
+        if says_something(k, v) {
             out.insert(k.to_string(), v.to_string());
         } else if KEYS.contains(&k) {
             eprintln!("warning: {}: `{k} = {v}` is not a value {k} takes; ignored", file.display());
         }
     }
     migrate_temporal(&mut out);
+    migrate_crt(&mut out);
     out
+}
+
+/// The CRT look's key in files from before the screen filters.
+pub(crate) const CRT_KEY: &str = "crt";
+/// The CRT style's name in them.
+const CRT_STYLE: &str = "crt";
+
+/// What an old `crt` value reads as.
+fn crt_filter(v: &str) -> Option<gpu::Filter> {
+    gpu::Quality::parse_bloom(v).map(|n| if n > 0 { gpu::Filter::ArcadeCrt } else { gpu::Filter::Off })
+}
+
+/// A file line that says something: a setting, or an old one still read.
+fn says_something(k: &str, v: &str) -> bool {
+    GameSettings::default().set(k, v) || (k == CRT_KEY && crt_filter(v).is_some()) || (k == "preset" && v == CRT_STYLE)
+}
+
+/// Files from before the screen filters had a CRT style (`preset = crt`) and
+/// a CRT strength (`crt = off` or 1 to 100). The style is Sharp with the
+/// Arcade CRT filter; a strength is that filter and no strength. A `shader`
+/// line of the layer's own wins over both. The old `crt` stays in the layer,
+/// to say a Custom style may be Custom only by it ([`Settings::stack`]); it
+/// is left out when the file is next written.
+pub fn migrate_crt(layer: &mut Layer) {
+    let own = layer.contains_key("shader");
+    if layer.get("preset").is_some_and(|p| p == CRT_STYLE) {
+        layer.insert("preset".into(), Preset::Sharp.name().into());
+        if !own && !layer.contains_key(CRT_KEY) {
+            layer.insert("shader".into(), gpu::Filter::ArcadeCrt.name().into());
+        }
+    }
+    if let Some(f) = layer.get(CRT_KEY).and_then(|v| crt_filter(v)).filter(|_| !own) {
+        layer.insert("shader".into(), f.name().into());
+    }
 }
 
 /// The settings in a file's text as they are written there, of those the
 /// player reads from it (`takes`): what [`keep::Kept`] compares with.
 fn held(text: &str, takes: impl Fn(&str) -> bool) -> Layer {
-    let good = lines(text).filter(|(k, v)| takes(k) && GameSettings::default().set(k, v));
+    let good = lines(text).filter(|(k, v)| (takes(k) || *k == CRT_KEY) && says_something(k, v));
     good.map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
@@ -1334,6 +1489,10 @@ fn scope_from_text(file: &Path, text: &str, src: Source) -> Layer {
     let board = matches!(src, Source::BoardFamily | Source::BoardRevision);
     let mut kept = Vec::new();
     for (k, v) in lines(text) {
+        if k == CRT_KEY {
+            kept.push((k, v));
+            continue;
+        }
         let refused =
             (board && key_class(k) == Some(KeyClass::NoBoard)) || GLOBAL_KEYS.contains(&k) || k.starts_with("version.");
         if refused {
@@ -1629,6 +1788,16 @@ impl Settings {
                 }
             }
         }
+        // A style that was Custom only because of the old CRT strength is
+        // that style again, with the filter.
+        let old_crt =
+            layers.iter().any(|(l, _)| l.get(CRT_KEY).is_some_and(|v| crt_filter(v) != Some(gpu::Filter::Off)));
+        if old_crt && v.preset == Preset::Custom {
+            let styles = Preset::ALL.into_iter().filter(|p| *p != Preset::Custom);
+            if let Some(p) = styles.into_iter().find(|p| v.picture_is(*p, game)) {
+                v.preset = p;
+            }
+        }
         (v.settled(game), source)
     }
 
@@ -1730,6 +1899,14 @@ impl Settings {
         let changed_preset = new.preset != old.preset;
         let all_before = self.defaults.clone();
         let own_before = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
+        // A file whose style was Custom only by the old CRT strength (which
+        // the next write leaves out) is written with the style it reads as.
+        if new.preset != Preset::Custom {
+            let layer = if for_all || set.is_empty() { &mut self.defaults } else { self.game_layer(set) };
+            if layer.contains_key(CRT_KEY) && layer.get("preset").is_some_and(|p| p == Preset::Custom.name()) {
+                layer.insert("preset".into(), new.preset.name().into());
+            }
+        }
         for k in KEYS {
             // A new preset sets its rows again, whatever they were.
             let forced = changed_preset && (k == "preset" || PRESET_KEYS.contains(&k));
@@ -1893,6 +2070,7 @@ impl Settings {
             // (The rest of `play-settings.txt` stays as it was read.)
             base.extend(was.iter().filter(|(k, _)| key_class(k).is_none()).map(|(k, v)| (k.clone(), v.clone())));
             migrate_temporal(&mut was);
+            migrate_crt(&mut was);
             for k in KEYS {
                 match here.as_ref().map(|l| l.get(k)).filter(|v| *v != was.get(k)) {
                     Some(Some(v)) => drop(now.insert(k.to_string(), v.clone())),
@@ -2960,34 +3138,135 @@ mod tests {
         s.apply_edit(set, v, for_all);
     }
 
-    /// The CRT style and the `crt` row save and load like the others, the
-    /// old names keep loading, and no other style turns it on.
+    /// The screen filter and its controls save and load like the others;
+    /// no style turns one on or takes it off.
     #[test]
-    fn crt_is_a_setting_and_a_style() {
+    fn the_screen_filter_is_a_setting_and_no_style() {
         let topskatr = romset::games::find("topskatr").ok();
-        for p in [Preset::Original, Preset::Sharp, Preset::Enhanced] {
-            let mut v = GameSettings::default();
-            v.apply_preset(p, topskatr);
-            assert_eq!(v.crt, 0, "{p:?}");
-        }
         let mut v = GameSettings::default();
-        v.apply_preset(Preset::Crt, topskatr);
-        assert_eq!((v.aa, v.crt, v.temporal), (4, CRT_STYLE_STRENGTH, false));
-        assert!(v.picture_is(Preset::Crt, topskatr) && !v.picture_is(Preset::Sharp, topskatr));
-        let mut s = with_game(Settings::parse("preset = crt\n"), "topskatr", &[]);
-        assert_eq!(s.resolve("topskatr").0.crt, CRT_STYLE_STRENGTH);
-        let mut s2 = with_game(Settings::parse("crt = 80\n"), "topskatr", &[]);
-        let (v, _) = s2.resolve("topskatr");
-        assert_eq!((v.crt, v.get("crt")), (80, "80".to_string()));
-        assert!(!GameSettings::default().set("crt", "101") && GameSettings::default().set("crt", "off"));
-        // A style is kept as itself, for one game only.
-        let (mut v, _) = s.resolve("topskatr");
-        v.apply_preset(Preset::Original, topskatr);
-        s.apply_edit("topskatr", &v, false);
-        assert_eq!(s.resolve("topskatr").0.crt, 0);
-        // What the picture menu says about the other games.
-        assert_eq!(s.all_games_preset("stcc"), Preset::Crt);
-        assert_eq!(Preset::parse("enhanced").map(Preset::label), Some("Smooth modern"));
+        assert!(v.set("shader", "arcade-crt") && v.set("shader.arcade-crt.curve", "20"));
+        assert!(v.set("shader.studio-crt.mask", "dots") && v.set("shader.arcade-crt.glow", "auto"));
+        for bad in [("shader", "crt"), ("shader.arcade-crt.curve", "101"), ("shader.lines-only.mask", "x")] {
+            assert!(!v.set(bad.0, bad.1), "{bad:?}");
+        }
+        for p in Preset::ALL {
+            let mut w = v.clone();
+            w.apply_preset(p, topskatr);
+            assert_eq!((w.shader, w.shader_tuning), (v.shader, v.shader_tuning), "{p:?}");
+            assert!(w.picture_is(p, topskatr) || p == Preset::Custom, "a filter makes no style Custom");
+        }
+        let f = v.quality(true).filter;
+        assert_eq!((f.filter, f.scanlines, f.curve, f.glow), (gpu::Filter::ArcadeCrt, 80, 20, 30));
+        // A control changed by hand is kept when another filter is chosen.
+        assert!(v.set("shader", "studio-crt"));
+        assert_eq!((v.screen_filter().mask, v.screen_filter().curve), (gpu::Mask::Dots, 0));
+        assert!(v.set("shader", "arcade-crt"));
+        assert_eq!(v.screen_filter().curve, 20);
+        assert!(v.set("shader", "game-pixels"));
+        assert_eq!(v.screen_filter(), gpu::ScreenFilter::of(gpu::Filter::Pixels));
+        assert_eq!(filter_row_keys(gpu::Filter::Pixels), ["shader"]);
+        assert_eq!(filter_row_keys(gpu::Filter::Lines).len(), 5);
+        assert_eq!(filter_key(gpu::Filter::Lines, 2), Some(&["shader.lines-only.curve"][..]));
+        for (_, keys) in TUNED_FILTERS {
+            assert!(keys.iter().all(|k| KEYS.contains(k) && GameSettings::default().get(k) == "auto"));
+        }
+    }
+
+    /// A light-gun game's picture is not curved; every other keeps the curve.
+    #[test]
+    fn a_light_gun_game_is_flat() {
+        let mut v = GameSettings::default();
+        assert!(v.set("shader", "arcade-crt"));
+        let of = |id| v.quality_for(true, romset::games::find(id).unwrap()).filter;
+        assert_eq!((of("vcop").curve, of("hotd").curve, of("daytona").curve), (0, 0, 40));
+        assert_eq!(of("vcop").scanlines, 80);
+    }
+
+    /// Files from before the screen filters, as they were written: the CRT
+    /// style, a CRT strength, and a style Custom only by it.
+    #[test]
+    fn old_crt_files_read_as_the_filter() {
+        use gpu::Filter::{ArcadeCrt, Off};
+        let read = |all: &str, own: &[(&str, &str)]| {
+            let own: Vec<String> = own.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+            let mut s = Settings::parse(all);
+            s.games.insert("daytona".into(), layer(Path::new("t"), lines(&own.concat())));
+            let v = s.resolve("daytona").0;
+            (v.preset, v.shader)
+        };
+        assert_eq!(read("preset = crt\n", &[]), (Preset::Sharp, ArcadeCrt));
+        assert_eq!(read("", &[("preset", "crt")]), (Preset::Sharp, ArcadeCrt));
+        assert_eq!(read("", &[("preset", "crt"), ("smooth", "true")]), (Preset::Sharp, ArcadeCrt));
+        assert_eq!(read("crt = 80\n", &[]), (Preset::Original, ArcadeCrt));
+        assert_eq!(read("crt = off\n", &[]), (Preset::Original, Off));
+        assert_eq!(read("", &[]), (Preset::Original, Off));
+        let custom = [("preset", "custom"), ("aa", "4"), ("tex_filter", "mip"), ("crt", "30")];
+        assert_eq!(read("", &custom), (Preset::Sharp, ArcadeCrt));
+        assert_eq!(read("", &[("preset", "custom"), ("crt", "30")]), (Preset::Original, ArcadeCrt));
+        let other = [("preset", "custom"), ("aa", "8"), ("crt", "30")];
+        assert_eq!(read("", &other), (Preset::Custom, ArcadeCrt), "Custom for more than the CRT stays");
+        assert_eq!(read("crt = 60\n", &[("crt", "off")]), (Preset::Original, Off));
+        // A filter line wins over the old one.
+        assert_eq!(read("crt = 60\nshader = lines-only\n", &[]), (Preset::Original, gpu::Filter::Lines));
+    }
+
+    /// Reading writes nothing; the first change rewrites the old lines, so
+    /// that a filter taken off stays off.
+    #[test]
+    fn old_crt_lines_go_with_the_first_write() {
+        for old in ["# mine\npreset = crt\n", "# mine\ncrt = 60\n", "# mine\npreset = custom\ncrt = 60\n"] {
+            let d = folder("old-crt");
+            std::fs::create_dir_all(d.join("daytona")).unwrap();
+            let file = d.join("daytona/settings.txt");
+            std::fs::write(&file, old).unwrap();
+            let mut s = kept_in(&d);
+            let mut v = s.resolve("daytona").0;
+            assert_eq!(v.shader, gpu::Filter::ArcadeCrt, "{old}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), old, "reading writes nothing");
+            v.brightness = 2;
+            s.edit("daytona", &v);
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(!text.contains("crt =") && !text.contains("= crt\n"), "{text}");
+            assert!(text.contains("shader = arcade-crt") && text.starts_with("# mine"), "{text}");
+            let mut s = kept_in(&d);
+            let again = s.resolve("daytona").0;
+            assert_eq!((again.preset, again.shader, again.brightness), (v.preset, v.shader, 2), "{text}");
+            let mut v = again;
+            v.shader = gpu::Filter::Off;
+            s.edit("daytona", &v);
+            assert_eq!(kept_in(&d).resolve("daytona").0.shader, gpu::Filter::Off, "{old}");
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// Off chosen straight away over an old file, at each place it can be.
+    #[test]
+    fn a_filter_taken_off_an_old_file_stays_off() {
+        for (file, set) in [("daytona/settings.txt", "daytona"), ("play-settings.txt", "daytona")] {
+            for old in ["preset = crt\n", "crt = 60\n"] {
+                let d = folder("old-crt-off");
+                std::fs::create_dir_all(d.join("daytona")).unwrap();
+                std::fs::write(d.join(file), old).unwrap();
+                let mut s = if file == "play-settings.txt" {
+                    let mut s = Settings::parse(old);
+                    s.root = Some(d.clone());
+                    s.kept.read(&d.join(file), s.held(old));
+                    s
+                } else {
+                    kept_in(&d)
+                };
+                let mut v = s.resolve(set).0;
+                v.shader = gpu::Filter::Off;
+                s.edit(set, &v);
+                let text = std::fs::read_to_string(d.join(file)).unwrap_or_default();
+                let game = std::fs::read_to_string(d.join("daytona/settings.txt")).unwrap_or_default();
+                let mut again =
+                    Settings::parse(&std::fs::read_to_string(d.join("play-settings.txt")).unwrap_or_default());
+                again.root = Some(d.clone());
+                assert_eq!(again.resolve(set).0.shader, gpu::Filter::Off, "{file} {old}: {text} / {game}");
+                std::fs::remove_dir_all(d).unwrap();
+            }
+        }
     }
 
     /// The Screen rows parse, save and layer like the other picture
@@ -3157,7 +3436,7 @@ mod tests {
     /// and read back, and the old scope key is ignored.
     #[test]
     fn styles_count_once_and_folders_round_trip() {
-        let mut s = with_game(Settings::default(), "topskatr", &[("preset", "crt")]);
+        let mut s = with_game(Settings::default(), "topskatr", &[("preset", "comic")]);
         assert_eq!(s.differing("topskatr"), 1);
         let text =
             Settings::parse("scope = game\npacks_root = /data/packs\nphotos_root = /data/photos\nwide = false\n");
@@ -3211,7 +3490,7 @@ mod tests {
         let owns: [&[(&str, &str)]; 4] = [
             &[],
             &[("sfx_db", "6"), ("smooth", "false")],
-            &[("preset", "crt"), ("exact", "false")],
+            &[("preset", "comic"), ("exact", "false")],
             &[("music_db", "3"), ("steer_sens", "60"), ("run_ahead", "1")],
         ];
         for (i, set) in every_set().into_iter().enumerate() {
@@ -3454,9 +3733,9 @@ mod tests {
     fn scope_layers_count_for_rumble_and_the_inherited_style() {
         let mut s = without_scope_files(Settings::default());
         assert!(!s.any_rumble());
-        s.scopes.insert("kind-gun".into(), layer_of(&[("force_feedback", "rumble"), ("preset", "crt")]));
+        s.scopes.insert("kind-gun".into(), layer_of(&[("force_feedback", "rumble"), ("preset", "comic")]));
         assert!(s.any_rumble());
-        assert_eq!(s.all_games_preset("hotd"), Preset::Crt);
-        assert_ne!(s.all_games_preset("daytona"), Preset::Crt);
+        assert_eq!(s.all_games_preset("hotd"), Preset::Comic);
+        assert_ne!(s.all_games_preset("daytona"), Preset::Comic);
     }
 }

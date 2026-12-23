@@ -594,6 +594,8 @@ pub struct Report {
     /// `--perf-log`: GPU milliseconds of the frames whose timestamps were
     /// read during this draw (a few frames old).
     pub gpu: Vec<f32>,
+    /// The screen filter's own GPU milliseconds, likewise (`tooslow`).
+    pub filter_ms: Vec<f32>,
     /// The draw panicked (its message): nothing was presented, and the
     /// core came back for the next one (`run_guarded`).
     pub failed: Option<String>,
@@ -626,6 +628,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 hash: None,
                 acquire,
                 gpu: Vec::new(),
+                filter_ms: Vec::new(),
                 failed: None,
             };
         }
@@ -678,7 +681,8 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     core.renderer.queue().present(frame);
     crate::gpustart::presented();
     spans::end(spans::Kind::Present, span);
-    Report { missed: false, draw, game, hash, acquire, gpu, failed: None }
+    let filter_ms = core.renderer.take_filter_times();
+    Report { missed: false, draw, game, hash, acquire, gpu, filter_ms, failed: None }
 }
 
 /// [`run`], with a panic in it (wgpu, egui-wgpu, the renderer) caught: the
@@ -700,6 +704,7 @@ pub fn run_guarded(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 hash: None,
                 acquire: Duration::ZERO,
                 gpu: Vec::new(),
+                filter_ms: Vec::new(),
                 failed: Some(msg),
             }
         }

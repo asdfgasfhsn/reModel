@@ -822,7 +822,7 @@ enum Wait {
 /// refresh once a game frame (`frame`), so one over a frame and a refresh
 /// (a redraw that missed its frame waits for the next refresh), and a quarter
 /// more, as the overlay judges a late picture (`overlay::Pacing::late_ms`).
-fn gap_limit(refresh: Duration, frame: Duration, vrr: bool) -> Duration {
+pub(crate) fn gap_limit(refresh: Duration, frame: Duration, vrr: bool) -> Duration {
     if vrr {
         (frame + refresh).mul_f64(crate::overlay::LATE_MARGIN)
     } else {

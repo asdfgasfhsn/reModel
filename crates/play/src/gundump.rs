@@ -579,7 +579,7 @@ impl ApplicationHandler<crate::Wake> for App {
                 return el.exit();
             }
         };
-        let o = match crate::try_open_gpu(el, &window, false, false) {
+        let o = match crate::try_open_gpu(el, &window, false) {
             Ok(o) => o,
             Err(e) => {
                 self.failed = Some(e.trim_end_matches([':', ' ']).to_string());

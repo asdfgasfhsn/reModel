@@ -12,7 +12,7 @@
 //! [`sweep`]: the same few frames at each picture setting, and what the
 //! pipelines of each take to build.
 
-use crate::{Quality, RenderRes, Shading, TexFilter};
+use crate::{Filter, Quality, RenderRes, ScreenFilter, Shading, TexFilter};
 use model2::input::InputScript;
 use model2::video::View;
 use romset::RomSet;
@@ -80,7 +80,7 @@ pub fn options(
             "render" => q.render = crate::RenderRes::parse(v).ok_or_else(bad)?,
             "depth" => q.depth = v == "on",
             "bloom" => q.bloom = n()?.min(100) as u8,
-            "crt" => q.crt = n()?.min(100) as u8,
+            "shader" => q.filter = crate::ScreenFilter::of(crate::Filter::parse(v).ok_or_else(bad)?),
             "shading" => {
                 q.shading = match v {
                     "flat" => crate::Shading::Flat,
@@ -440,6 +440,7 @@ fn median(mut v: Vec<f32>) -> f32 {
 fn sweep_settings() -> Vec<(&'static str, usize, Quality, bool)> {
     let q = Quality::default();
     let at = |render| Quality { render, ..q };
+    let filtered = |q, f| Quality { filter: ScreenFilter::of(f), ..q };
     let sharp = Quality { msaa: 4, tex_filter: TexFilter::Mip, ..q };
     let modern = Quality { temporal: 100, depth: true, shading: Shading::Vertex, ..sharp };
     vec![
@@ -452,7 +453,11 @@ fn sweep_settings() -> Vec<(&'static str, usize, Quality, bool)> {
         ("3D at board x2", 1080, at(RenderRes::Board(2)), false),
         ("3D at board x1", 1080, at(RenderRes::Board(1)), false),
         ("sharp", 1080, sharp, false),
-        ("CRT", 1080, Quality { crt: 60, ..sharp }, false),
+        ("Arcade CRT", 1080, filtered(sharp, Filter::ArcadeCrt), false),
+        ("Arcade CRT", 1440, filtered(sharp, Filter::ArcadeCrt), false),
+        ("Studio CRT", 1080, filtered(sharp, Filter::StudioCrt), false),
+        ("Lines only", 1080, filtered(sharp, Filter::Lines), false),
+        ("Game pixels", 1080, filtered(sharp, Filter::Pixels), false),
         ("comic", 1080, Quality { shading: Shading::Vertex, ..sharp }, true),
         ("smooth modern", 1080, modern, false),
         ("smooth modern, 3D at 67%", 1080, Quality { temporal: 67, ..modern }, false),

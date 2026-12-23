@@ -1402,7 +1402,7 @@ mod tests {
     fn a_custom_picture_survives_the_menu_closing() {
         let mut r = Rig::new("topskatr");
         r.s.preset = Preset::Custom;
-        (r.s.aa, r.s.bloom, r.s.crt) = (8, 50, 30);
+        (r.s.aa, r.s.bloom, r.s.depth) = (8, 50, true);
         r.run(&[&[]]).go("preset").run(&[&[Nav::Right], &[]]);
         assert_ne!(r.s.preset, Preset::Custom);
         r.menu.open = false;
@@ -1410,7 +1410,7 @@ mod tests {
         r.menu.open = true;
         r.run(&[&[]]).take("settings").run(&[&[Nav::Back], &[], &[]]).go("preset");
         r.run(&[&[Nav::Left], &[]]);
-        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.crt), (Preset::Custom, 8, 50, 30));
+        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.depth), (Preset::Custom, 8, 50, true));
     }
 
     /// The settings screen's row `id` of `section`.
