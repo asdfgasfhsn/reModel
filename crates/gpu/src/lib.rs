@@ -742,6 +742,7 @@ struct TileCache {
     /// `View::black_lift` they were made with, and `View::pan` the layers.
     lifted: bool,
     pan: model2::video::Pan,
+    slides: model2::video::Slides,
     planes: std::sync::Arc<model2::video::Planes>,
     layers: Option<CachedLayers>,
 }
@@ -1767,15 +1768,18 @@ impl Renderer {
     /// The tile planes of `tiles` and `palette`, worked out again only if
     /// they differ from the last frame's.
     fn tile_cache(&mut self, tiles: &[u8], palette: &[u8], view: &View) -> &mut TileCache {
-        let (lifted, pan) = (view.black_lift, view.pan);
-        let same = |c: &TileCache| c.lifted == lifted && c.pan == pan && c.tiles == tiles && c.palette == palette;
+        let (lifted, pan, slides) = (view.black_lift, view.pan, view.slides);
+        let same = |c: &TileCache| {
+            c.lifted == lifted && c.pan == pan && c.slides == slides && c.tiles == tiles && c.palette == palette
+        };
         if !self.tile_cache.as_ref().is_some_and(same) {
             self.tile_cache = Some(TileCache {
                 tiles: tiles.to_vec(),
                 palette: palette.to_vec(),
                 lifted,
                 pan,
-                planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette, lifted)),
+                slides,
+                planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette, view)),
                 layers: None,
             });
         }
@@ -3636,6 +3640,7 @@ impl Renderer {
         let mut view = view.with_black_lift(b.black > 0.0);
         if view.is_wide() {
             view.pan = self.pan.update(b.frame, b.tiles);
+            view.slides = self.pan.slides();
         }
         let view = &view;
         let others = geo.is_some().then_some((own.engine.0, own.engine.1, own.z_low));

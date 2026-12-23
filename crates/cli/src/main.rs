@@ -3262,8 +3262,9 @@ fn games_json(games: &[&romset::Game], dir: &Path) -> String {
 /// Output view for snapshots (`--height`, `--aspect`, `--hud`); native when unset.
 static VIEW: std::sync::OnceLock<model2::video::View> = std::sync::OnceLock::new();
 /// The rows of the last frame `run` ran that pan past scroll zero
-/// (`video::PanTracker`), for its snapshots.
-static PAN: std::sync::LazyLock<std::sync::Mutex<model2::video::Pan>> = std::sync::LazyLock::new(Default::default);
+/// and the HUD's sliding lines (`video::PanTracker`), for its snapshots.
+static PAN: std::sync::LazyLock<std::sync::Mutex<(model2::video::Pan, model2::video::Slides)>> =
+    std::sync::LazyLock::new(Default::default);
 /// `--aa`: samples a pixel for snapshots (supersampled) and gpu-check.
 static AA: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// `--table-black off`: snapshots draw the 3D colours with the floor of the
@@ -3678,8 +3679,9 @@ fn render(
     stream: Option<&model2::smooth::Drawing>,
     path: &std::path::Path,
 ) -> (model2::video::View, Vec<u8>) {
-    let pan = *PAN.lock().unwrap();
-    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky()).with_pan(pan);
+    let (pan, slides) = *PAN.lock().unwrap();
+    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky());
+    let out_view = out_view.with_pan(pan).with_slides(slides);
     // Anti-aliasing: draw and compose larger, average down at the end.
     let k = supersample_factor(AA.get().copied().unwrap_or(1));
     let view = out_view.supersampled(k);
@@ -4050,7 +4052,7 @@ fn run(
             }
             script.apply(m.frames, &mut m.bus);
             if VIEW.get().is_some_and(|v| v.is_wide()) {
-                *PAN.lock().unwrap() = pan.update(m.frames, m.bus.tile_ram());
+                *PAN.lock().unwrap() = (pan.update(m.frames, m.bus.tile_ram()), pan.slides());
             }
             if let Some(p) = pack_log.as_mut() {
                 p.frame(&mut m);
