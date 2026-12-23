@@ -3527,7 +3527,7 @@ impl Play {
         r.forget_ram();
         r.reset_history();
         r.set_light_rules(&s.game.shading, hud_mask(s.game));
-        let mut quality = self.values.quality_for(self.temporal_supported, s.game);
+        let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
         // A small picture: drawn at its own size.
         quality.render = gpu::RenderRes::Screen;
         if quality.temporal > 0 {
@@ -3914,7 +3914,7 @@ impl Play {
             self.menu.pages.live = live_picture(g, size, &view, origin);
             let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
-            let mut quality = self.values.quality_for(self.temporal_supported, s.game);
+            let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
                 // Link play: each machine in its own view of one target.
                 quality.temporal = 0;
@@ -6294,12 +6294,11 @@ impl Play {
         // rules): the game's settings, not the launcher preview's (flat).
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
-        let mut quality =
-            if s.preview { preview_quality() } else { self.values.quality_for(self.temporal_supported, s.game) };
-        // A filter that was too slow stays off (`tooslow`).
-        if self.menu.pages.is_slow(quality.filter.filter) {
-            quality.filter = gpu::ScreenFilter::OFF;
-        }
+        let mut quality = if s.preview {
+            preview_quality()
+        } else {
+            game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game)
+        };
         self.drawn_filter = quality.filter.filter;
         // Linked and network machines draw without temporal anti-aliasing (no
         // motion data: their recording is never on) and smooth motion.
@@ -8372,6 +8371,16 @@ struct Opened {
     name: String,
     /// The timestamp-query features switched on (`--perf-log`).
     timing: wgpu::Features,
+}
+
+/// What `game` is drawn with: the settings', without a screen filter that
+/// was too slow (`tooslow`).
+fn game_quality(values: &GameSettings, temporal: bool, pages: &pages::Pages, game: &romset::Game) -> gpu::Quality {
+    let mut q = values.quality_for(temporal, game);
+    if pages.is_slow(q.filter.filter) {
+        q.filter = gpu::ScreenFilter::OFF;
+    }
+    q
 }
 
 /// Bring up the graphics: for each candidate API in turn (`gpustart`),
