@@ -275,6 +275,8 @@ pub struct Driver {
     forces: VecDeque<f32>,
     /// The event playing and the frames it has left.
     event: (f32, u32),
+    /// An event was sent in the last frame.
+    sent: bool,
     /// The wheel's last positions, -1 to 1, oldest first.
     wheel: VecDeque<f32>,
     /// Frames for which a jolt is still the driver's turning.
@@ -283,16 +285,18 @@ pub struct Driver {
 
 impl Driver {
     pub fn new(protocol: FfProtocol) -> Driver {
-        Driver { protocol, forces: VecDeque::new(), event: (0.0, 0), wheel: VecDeque::new(), turning: 0 }
+        Driver { protocol, forces: VecDeque::new(), event: (0.0, 0), sent: false, wheel: VecDeque::new(), turning: 0 }
     }
 
     /// An event the game sent. One that is restated follows the game's
     /// level and ends with it, but is felt for `PULSE_FRAMES` at least.
     /// One sent once is not cut short by a weaker one after it (`daytona`
     /// sends a wall's `0x57` and a car's `0x53` a frame apart).
-    /// `playing`: the last event was still felt in the frame before.
+    /// `playing`: an event was sent in the frame before (not merely still
+    /// felt), so this one is the same, restated.
     /// A hard one ends in a tail, which any other hit may take over.
     fn event(&mut self, strength: f32, playing: bool) {
+        self.sent = true;
         let (now, left) = self.event;
         let tail = |s| if self.has_tail(s) { TAIL_FRAMES } else { 0 };
         if !self.protocol.restated() && left > tail(now) && strength < now {
@@ -335,7 +339,7 @@ impl Driver {
     /// frame with no command leaves the force as it was.
     pub fn frame(&mut self, cmds: &[u8], wheel: f32, gain: u8) -> Step {
         let turned = self.turned(wheel);
-        let playing = self.event.1 > 0;
+        let playing = std::mem::take(&mut self.sent);
         self.event.1 = self.event.1.saturating_sub(1);
         let mut force = self.forces.back().copied().unwrap_or(0.0);
         let mut decoded = Vec::with_capacity(cmds.len());
@@ -653,6 +657,17 @@ mod tests {
         // A short one is still felt.
         play(&mut d, &[Some(0xdf)]);
         let s = play(&mut d, &[Some(0xde); 20]);
+        assert_eq!(s.iter().filter(|&&x| x > 0.0).count(), PULSE_FRAMES as usize - 1);
+    }
+
+    #[test]
+    fn a_second_kick_soon_after_the_first_pulses_again() {
+        let mut d = Driver::new(FfProtocol::Rally);
+        play(&mut d, &[Some(0x9e); 20]);
+        play(&mut d, &[Some(0x9f)]);
+        play(&mut d, &[Some(0x9e); 5]);
+        play(&mut d, &[Some(0x9f)]);
+        let s = play(&mut d, &[Some(0x9e); 20]);
         assert_eq!(s.iter().filter(|&&x| x > 0.0).count(), PULSE_FRAMES as usize - 1);
     }
 

@@ -3213,12 +3213,17 @@ of three. **Next view** presses them in turn: the pad's Y (or what it is
 called on the pad) and G on the keyboard, in those two games. The views' own
 buttons are rows too, on the keys (V, B, N, M) and with nothing on the pad
 until you bind one; a View 1 you had bound yourself stays as you set it.
+If you put Y or G on something else, for this game or for all driving games,
+Next view gives it up, so one press never does both.
 
 The next press goes to the view after the one last chosen by any of these.
 `daytona` and `desert` light the chosen view's lamp, which reModel also goes
 by, so the first press is right after a loaded state. It is an ordinary
 press of the game's own view button, held four frames, so recordings,
-replays and other machines in link or network play see nothing else. In the
+replays and other machines in link or network play see nothing else. A
+scripted `--input` can press `nextview@FRAMES` too, in a run of the machine;
+a recording made from a script has no lamps to go by and wants the view's
+own button. In the
 [operator menu](#operator-test-menu) Y is view 1's button, as the test menu
 reads it.
 
@@ -3997,10 +4002,12 @@ has no picture.
 pages, while a pad is connected) shows what the pad sends without it moving
 anything: the meters have every stick and trigger, and what is pressed glows
 on the picture. Until it ends nothing from any controller moves the menu or
-changes a tab, Guide and Start with Select included. Hold B (by the pad's own
-name: Circle on a PlayStation pad) for about a second to end it; a short
-press only shows. Esc on the keyboard ends it too, as do unplugging the pad,
-leaving the window and leaving the page. **Try the device** is the same for a
+changes a tab, Start with Select included. Hold B (by the pad's own name:
+Circle on a PlayStation pad) for about a second to end it; a short press only
+shows. Guide ends it at once, for a pad whose B doesn't work, and it ends by
+itself after 30 seconds with nothing pressed or moved. Esc on the keyboard
+ends it too, as do unplugging the pad, leaving the window and leaving the
+page. **Try the device** is the same for a
 wheel or other named device, on the first tab and on Wheel tuning. (The
 set-up steps need no such thing: what they measure is a named device, which
 never moves the menu.)

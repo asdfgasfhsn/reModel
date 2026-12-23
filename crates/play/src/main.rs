@@ -4937,6 +4937,12 @@ impl Play {
             Src::Pad(id) | Src::Seat(_, id) => Some(usize::from(id)),
             Src::Player => None,
         };
+        // Guide ends a try, for a pad whose B doesn't work.
+        if ev == Event::Pressed(gilrs::Button::Mode) && self.menu.pages_tries() {
+            self.gate.keep(gilrs::Button::Mode);
+            self.menu.pages.end_try();
+            return true;
+        }
         let pages = &mut self.menu.pages;
         match ev {
             // B held cancels: it is the input wanted once let go.
@@ -10407,7 +10413,7 @@ mod menu_close_tests {
         assert!(r.play.menu.pages_tries() && r.play.menu.pages_listen_pad());
         let now = Instant::now();
         let at = r.play.menu.pages.on().2.map(String::from);
-        for b in [Button::LeftTrigger2, Button::RightTrigger, Button::DPadDown, Button::South, Button::Mode] {
+        for b in [Button::LeftTrigger2, Button::RightTrigger, Button::DPadDown, Button::South] {
             give(&mut r, Pressed(b), now);
             give(&mut r, Released(b), now);
         }
@@ -10427,6 +10433,14 @@ mod menu_close_tests {
         give(&mut r, Released(Button::East), now);
         r.frame(None);
         assert!(r.play.menu.on_pages(), "letting go of it is no Back");
+        // Guide ends it too, and doesn't close the menu.
+        r.pad(Button::South);
+        assert!(r.play.menu.pages_tries(), "again");
+        give(&mut r, Pressed(Button::Mode), now);
+        r.frame(None);
+        give(&mut r, Released(Button::Mode), now);
+        r.frame(None);
+        assert!(!r.play.menu.pages_tries() && r.play.menu.on_pages());
     }
 
     #[test]

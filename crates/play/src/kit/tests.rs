@@ -332,6 +332,60 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
     });
 }
 
+#[test]
+fn every_row_of_a_long_page_comes_into_view_whole_with_some_of_the_next() {
+    let rows = |from: usize, n: usize| {
+        (from..from + n)
+            .map(|i| Entry::Row(Row::switch(&format!("r{i}"), &format!("Row {i}"), ["Off", "On"], 0)))
+            .collect()
+    };
+    let groups =
+        vec![Group::new("First", rows(0, 9)), Group::new("Second", rows(9, 9)), Group::new("Third", rows(18, 6))];
+    let sections = vec![Tab::new("One"), Tab::new("Two")];
+    let sub_tabs = vec![Tab::new("A"), Tab::new("B")];
+    let mut all = Vec::new();
+    for size in SIZES {
+        let layout = Layout::Page(Page {
+            sections: sections.clone(),
+            sub_tabs: sub_tabs.clone(),
+            groups: groups.clone(),
+            ..Page::default()
+        });
+        let mut r = Rig::new(Screen { layout, over: None });
+        r.size = vec2(size.0 as f32, size.1 as f32);
+        r.ctx = gallery::context(r.size);
+        r.kit = Kit::default();
+        r.idle().idle();
+        let s = theme::scale_for(size.1 as f32);
+        let mut bad = Vec::new();
+        for (step, nav) in (1..24).map(|i| (i, Nav::Down)).chain((0..23).rev().map(|i| (i, Nav::Up))) {
+            r.pad(nav);
+            for _ in 0..8 {
+                r.idle();
+            }
+            let (item, clip) = r.kit.log.focused[0];
+            let ring = item.expand(crate::focus::LIST_PAD * s - 0.6);
+            // Where the list goes on, the ring is clear of the faded edge,
+            // and the next row starts under it.
+            let fade = crate::focus::FADE_H * s;
+            let (down, up) = (if step < 23 { fade } else { 0.0 }, if step > 0 { fade } else { 0.0 });
+            let cut_below = ring.bottom() > clip.bottom() - down + 0.6;
+            let cut_above = ring.top() < clip.top() + up - 0.6;
+            if cut_below || cut_above {
+                bad.push(format!(
+                    "row {step} {nav:?}: {:.1}..{:.1} in {:.1}..{:.1}",
+                    item.top(),
+                    item.bottom(),
+                    clip.top(),
+                    clip.bottom()
+                ));
+            }
+        }
+        all.extend(bad.into_iter().map(|b| format!("{size:?} {b}")));
+    }
+    assert!(all.is_empty(), "{all:#?}");
+}
+
 // ---- input ----
 
 fn kinds_rows() -> Vec<Row> {

@@ -431,6 +431,10 @@ impl Bindings {
                 }
                 _ => None,
             };
+            if self.role_slot(slot).is_some_and(|r| r.role == RoleKind::NextView) {
+                self.own_view.extend(e.keys.iter().flatten().cloned().map(Input::Key));
+                self.own_view.extend(e.pad.iter().flatten().map(|b| Input::Pad(*b)));
+            }
             if let Some(v) = value {
                 self.slots[i].1 = v.clone();
                 self.defaults[i] = v;
@@ -506,6 +510,36 @@ mod tests {
         assert_eq!(pad(&own, "view1"), [Input::Pad(PadButton::West)]);
         // A game with one view button keeps it on Y.
         assert_eq!(pad(&game("srallyc", "", ""), "view"), [Input::Pad(PadButton::North)]);
+    }
+
+    /// Y or G put on something else by the player is no longer "Next view"'s,
+    /// from the game's lines or from kind-driving.txt.
+    #[test]
+    fn next_view_gives_way_to_what_the_player_bound() {
+        let north = Input::Pad(PadButton::North);
+        let g = Input::Key("KeyG".into());
+        let of = |b: &Bindings| b.get(b.slot_named("nextview").unwrap()).unwrap().inputs().to_vec();
+        for id in ["daytona", "desert"] {
+            for line in ["shiftup = KeyA pad:North\n", "view1 = KeyQ pad:North\n"] {
+                // (Desert is a kind of its own: no kind-driving.txt.)
+                for (profile, own) in [(line, ""), ("", line)] {
+                    if !profile.is_empty() && id == "desert" {
+                        continue;
+                    }
+                    let b = game(id, profile, own);
+                    if b.slot_named(line.split(' ').next().unwrap()).is_none() {
+                        continue;
+                    }
+                    assert_eq!(of(&b), std::slice::from_ref(&g), "{id} {line}");
+                    // Not a change of the player's to "Next view".
+                    assert!(!b.overrides().contains("nextview"), "{id} {line}: {}", b.overrides());
+                }
+            }
+            assert_eq!(of(&game(id, "", "view1 = KeyG\n")), std::slice::from_ref(&north), "{id}");
+            // Asked for by name, it has both.
+            let both = game(id, "", "view1 = pad:North\nnextview = KeyG pad:North\n");
+            assert_eq!(of(&both), [g.clone(), north.clone()], "{id}");
+        }
     }
 
     #[test]

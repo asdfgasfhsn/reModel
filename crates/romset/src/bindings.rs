@@ -240,6 +240,8 @@ pub struct Bindings {
     /// devices, and the slots whose keys or pad bindings it changed.
     profile_joy: Vec<(Slot, Vec<JoyToken>)>,
     from_profile: Vec<Slot>,
+    /// What the player's own and kind lines give "Next view" by name.
+    own_view: Vec<Input>,
 }
 
 fn inputs(keys: &[&str], pad: &[PadButton]) -> Value {
@@ -336,6 +338,7 @@ impl Bindings {
             foreign: Default::default(),
             profile_joy: Vec::new(),
             from_profile: Vec::new(),
+            own_view: Vec::new(),
         }
     }
 
@@ -374,10 +377,40 @@ impl Bindings {
             }
             let Some(slot) = b.slot_named(name.trim()) else { continue };
             if let Some(v) = b.parse_value(slot, value.trim(), reserved) {
+                if Some(slot) == b.view_slot() {
+                    b.own_view.extend_from_slice(v.inputs());
+                }
                 b.set(slot, v);
             }
         }
+        b.yield_next_view();
         b
+    }
+
+    /// "Next view"'s slot, in a game that has one.
+    fn view_slot(&self) -> Option<Slot> {
+        self.slot_named(self.controls.view_cycle.as_ref()?.button)
+    }
+
+    /// "Next view" gives way: an input it only has from the manifest is not
+    /// its own once the player's lines (the game's or the kind's) put it on
+    /// something else, or one press would do both.
+    fn yield_next_view(&mut self) {
+        let Some(view) = self.view_slot() else { return };
+        let Some(at) = self.index(view) else { return };
+        let manifest = Bindings::defaults(self.controls);
+        let taken: Vec<Input> = (self.slots.iter().zip(&manifest.slots))
+            .filter(|(s, _)| s.0 != view)
+            .flat_map(|(s, m)| s.1.inputs().iter().filter(|i| !m.1.inputs().contains(i)))
+            .cloned()
+            .collect();
+        let own = &self.own_view;
+        // (The default too, or it would be written as the player's change.)
+        for v in [&mut self.slots[at].1, &mut self.defaults[at]] {
+            if let Value::Inputs(v) = v {
+                v.retain(|i| own.contains(i) || !taken.contains(i));
+            }
+        }
     }
 
     fn parse_value(&self, slot: Slot, text: &str, reserved: &[&str]) -> Option<Value> {

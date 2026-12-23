@@ -578,12 +578,12 @@ impl Menu {
         self.on_pages() && self.pages.listens()
     }
 
-    /// The same, for what a pad may give (not a key).
     /// Controls has a controller being tried.
     pub fn pages_tries(&self) -> bool {
         self.on_pages() && self.pages.tries()
     }
 
+    /// The same as [`Menu::pages_listen`], for what a pad may give (not a key).
     pub fn pages_listen_pad(&self) -> bool {
         self.pages_listen() && self.pages.listens_to_pads()
     }
