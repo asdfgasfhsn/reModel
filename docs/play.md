@@ -3621,11 +3621,17 @@ there.
 **Save for…** (**X** on a pad, **S** on the keyboard) keeps a row's value for
 this game, for games of its kind, or for every game (and for games on the same
 hardware, once they have a value of their own), showing what each place holds
-and how many games keep their own. Saving wider takes out this game's own
-copy; other games' own settings are not changed. With several rows marked on
-the page they can be saved together, and the list's last line takes the value
-out, as Del does. After a save or a removal the message has **Undo** (View,
-Ctrl+Z or a click), which puts the settings files back as they were, until
+and how many games keep their own. With no game, **Every game** comes first.
+Saving wider takes out this game's own copy, so that the game goes on playing
+with what it did: where a place in between says otherwise, its own copy stays
+("Driving games keep their own"), and a version of a game that reads its
+parent's settings goes on doing so. A picture style saved leaves the Speed
+rows it also sets (in-between frames, run-ahead) as they are. Other games' own
+settings are not changed. With several rows marked on the page they can be
+saved together, and the list's last line takes the row's value out, as Del
+does. After a save or a removal the message has **Undo** (Ctrl+Z, a click, or
+View while the message shows; View acts when let go, so View with Start only
+closes the menu), which puts the settings files back as they were, until
 something else is changed. Bindings are not saved or undone this way.
 
 **"/"** on the keyboard finds a setting by its name, its help or a name it had

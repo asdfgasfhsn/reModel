@@ -6,7 +6,7 @@
 //! are for opening a list, not for every frame.
 #![allow(dead_code)]
 
-use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PRESET_KEYS};
+use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PICTURE_KEYS, PRESET_KEYS};
 use crate::joy::devices::{remove_whole, write_whole};
 use romset::scopes::{self, Scope};
 use romset::{Board, Game};
@@ -96,6 +96,10 @@ pub struct Saved {
     made: Option<(&'static str, Layer)>,
     /// Each file it may have written, as it was and as it left it.
     files: Vec<(Scope, Option<String>, Option<String>)>,
+    /// A place in between that the game's own lines were kept against.
+    pub kept_for: Option<Scope>,
+    /// The parent whose file a version goes on reading.
+    pub follows: Option<&'static str>,
 }
 
 fn every_game() -> &'static [&'static Game] {
@@ -198,7 +202,8 @@ fn says(layer: &Layer, key: &str, game: Option<&Game>) -> Option<(String, Option
 /// beside it too.
 fn drop_keys(layer: &mut Layer, keys: &[&'static str], rows: bool) {
     let style = rows && keys.contains(&"preset");
-    layer.retain(|k, _| !keys.contains(&k.as_str()) && !(style && PRESET_KEYS.contains(&k.as_str())));
+    // (The picture's rows: a style's Speed rows are the player's to keep.)
+    layer.retain(|k, _| !keys.contains(&k.as_str()) && !(style && PICTURE_KEYS.contains(&k.as_str())));
 }
 
 impl Settings {
@@ -315,7 +320,7 @@ impl Settings {
         if let Some(from) = from {
             let like = style(from.preset, game);
             for k in KEYS {
-                let row = styled && PRESET_KEYS.contains(&k);
+                let row = styled && PICTURE_KEYS.contains(&k);
                 let differs = from.preset == Preset::Custom || from.get(k) != like.get(k);
                 if if row { differs } else { keys.contains(&k) } {
                     now.insert(k.to_string(), from.get(k));
@@ -324,13 +329,12 @@ impl Settings {
         }
         // What the change is about: a style's rows too.
         let about: Vec<&'static str> =
-            KEYS.into_iter().filter(|k| keys.contains(k) || styled && PRESET_KEYS.contains(k)).collect();
+            KEYS.into_iter().filter(|k| keys.contains(k) || styled && PICTURE_KEYS.contains(k)).collect();
         // The wider file first: a failure between the two loses nothing.
         self.put_noted(scope, now, &about, &mut out)?;
         if let Some(s) = own_scope.filter(|_| clear_narrower) {
             let own = self.layer_at(s);
-            let mut rest = own.clone();
-            drop_keys(&mut rest, &keys, true);
+            let rest = self.cleared(&out.set.clone(), game, scope, &keys, &about, &own, from, &mut out);
             let cleared = match own_read {
                 Err(e) => Err(e.to_string()),
                 Ok(()) if rest == own => Ok(()),
@@ -351,6 +355,53 @@ impl Settings {
         out.written = keys;
         out.files = touched.iter().zip(before).map(|(s, b)| (*s, b, self.file_text(*s))).collect();
         Ok(out)
+    }
+
+    /// The game's own lines once `keys` are saved at the wider `scope`: they
+    /// go, except where the game would then play with something else than
+    /// `from` has (a place in between says otherwise), and in a version that
+    /// reads its parent's file, which stays as it is.
+    #[allow(clippy::too_many_arguments)]
+    fn cleared(
+        &mut self,
+        set: &str,
+        game: Option<&'static Game>,
+        scope: Scope,
+        keys: &[&'static str],
+        about: &[&'static str],
+        own: &Layer,
+        from: Option<&GameSettings>,
+        out: &mut Saved,
+    ) -> Layer {
+        let mut rest = own.clone();
+        drop_keys(&mut rest, keys, true);
+        if rest == *own {
+            return rest;
+        }
+        if let Some(parent) = super::parent_of(set).filter(|_| !self.game_file(set).exists()) {
+            out.follows = Some(parent);
+            return own.clone();
+        }
+        let Some(from) = from else { return rest };
+        let mut layers = self.inherited_layers(set);
+        layers.push((rest.clone(), Source::Game));
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        let (then, by) = Self::stack(&layers, set);
+        let mut keep: Vec<&str> = about.iter().copied().filter(|k| then.get(k) != from.get(k)).collect();
+        let Some(first) = keep.first() else { return rest };
+        let by = by[KEYS.iter().position(|k| k == first).expect("one of them")];
+        out.kept_for = all_scopes(game).into_iter().find(|s| *s != scope && source(*s) == by);
+        // A style and its rows stay together.
+        let style = |k: &str| k == "preset" || PICTURE_KEYS.contains(&k);
+        let styled = keys.contains(&"preset") && keep.iter().any(|k| style(k));
+        if styled {
+            keep.extend(keys.iter().copied().filter(|k| style(k)));
+            keep.extend(PICTURE_KEYS);
+        }
+        let gone: Vec<&str> = keys.iter().copied().filter(|k| !keep.contains(k)).collect();
+        let mut rest = own.clone();
+        drop_keys(&mut rest, &gone, !styled);
+        rest
     }
 
     /// Which of `keys` the game `set` plays with otherwise than the places up
@@ -420,7 +471,8 @@ impl Settings {
             let styled = all.iter().any(|c| c.key == "preset") && all.iter().any(|c| picture(c) && again(c));
             let (stay, back): (Vec<&Change>, Vec<&Change>) =
                 all.into_iter().partition(|c| again(c) || styled && picture(c));
-            kept.extend(stay.iter().filter(|c| c.before != c.after).map(|c| (scope, c.key)));
+            let changed = |c: &&&Change| c.before != c.after && l.get(c.key) != c.before.as_ref();
+            kept.extend(stay.iter().filter(changed).map(|c| (scope, c.key)));
             for c in &back {
                 match &c.before {
                     Some(v) => drop(l.insert(c.key.to_string(), v.clone())),
@@ -483,7 +535,12 @@ impl Settings {
                     Scope::Default | Scope::Game(_) => true,
                     s => super::scope_takes(source(s), k),
                 };
-                self.kept.read(&file, super::held(t, takes));
+                let held = match scope {
+                    // (With what the player's own file holds besides: recent, VRR...)
+                    Scope::Default => self.held(t),
+                    _ => super::held(t, takes),
+                };
+                self.kept.read(&file, held);
             }
             None => {
                 remove_whole(&file).map_err(fail)?;
@@ -598,10 +655,12 @@ mod tests {
         assert_eq!((r.written.as_slice(), r.hidden.len()), (&["sfx_db"][..], 0));
         assert!(text(&d, "scopes/kind-driving.txt").ends_with(&format!("sfx_db = {built_in}\n")));
         s.save_at(DAYTONA, Scope::Game("daytona"), &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
-        // Every game: this game's own line goes, the kind's still wins.
+        // Every game: the kind's would win over it, so this game keeps its own.
         let r = s.save_at(DAYTONA, Scope::Default, &["sfx_db"], &with(&[("sfx_db", "6")]), true).unwrap();
-        assert_eq!(r.hidden, [Hidden { key: "sfx_db", by: Source::Cabinet, style: None }]);
-        assert!(!d.join("daytona/settings.txt").exists());
+        assert_eq!(r.hidden, [Hidden { key: "sfx_db", by: Source::Game, style: None }]);
+        assert_eq!(r.kept_for, Some(DRIVING));
+        assert_eq!(s.resolve("daytona").0.sfx_db, 4.0);
+        s.inherit_at(DAYTONA, Scope::Game("daytona"), &["sfx_db"]).unwrap();
         // The same as read from the files.
         for mut s in [s.clone(), kept_in(&d)] {
             let c = s.chain(DAYTONA, "sfx_db").unwrap();
@@ -694,13 +753,13 @@ mod tests {
         v.smooth = !v.smooth;
         let r = s.save_at(DAYTONA, DRIVING, &["preset"], &v, true).unwrap();
         let l = s.layer_at(DRIVING);
-        assert_eq!(l.keys().collect::<Vec<_>>(), ["preset", "smooth"], "only what differs from the style");
+        assert_eq!(l.keys().collect::<Vec<_>>(), ["preset"], "the Speed rows are not the style's to save");
         assert_eq!((r.hidden.len(), s.resolve("daytona").0.preset), (0, Preset::Crt));
         let c = s.chain(DAYTONA, "crt").unwrap();
         assert_eq!((c.steps[1].from_preset, c.steps[1].value.clone()), (Some(Preset::Crt), Some(crt.get("crt"))));
         v.preset = Preset::Custom;
         s.save_at(DAYTONA, DRIVING, &["preset"], &v, true).unwrap();
-        assert_eq!(s.layer_at(DRIVING).len(), 1 + PRESET_KEYS.len(), "Custom keeps them all");
+        assert_eq!(s.layer_at(DRIVING).len(), 1 + PICTURE_KEYS.len(), "Custom keeps them all");
     }
 
     #[test]
@@ -726,7 +785,13 @@ mod tests {
         let was = s.resolve(set);
         for scope in [Scope::Game(set), Scope::Default] {
             let r = s.save_at(Some(set), scope, &["aa"], &with(&[("aa", "8")]), true).unwrap();
-            assert!(text(&d, &format!("{set}/settings.txt")).contains("sfx_db = 4"), "its parent's, from now its own");
+            // (Saved wider, it stays its parent's.)
+            if scope == Scope::Game(set) {
+                assert!(text(&d, &format!("{set}/settings.txt")).contains("sfx_db = 4"), "from now its own");
+            } else {
+                assert!(!d.join(set).join("settings.txt").exists());
+                assert_eq!(r.follows, Some("daytona"));
+            }
             assert!(s.undo(&r).unwrap().is_empty());
             assert!(!d.join(set).join("settings.txt").exists());
             assert_eq!(s.resolve(set), was);
@@ -881,5 +946,35 @@ mod tests {
         assert_eq!((s.resolve("daytona"), s.resolve(set)), before);
         assert_eq!(files(), was);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_version_with_no_file_of_its_own_goes_on_following_its_parent() {
+        let d = folder("scoped-follows");
+        let mut s = kept_in(&d);
+        s.save_at(DAYTONA, Scope::Game("daytona"), &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
+        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let r = s.save_at(Some(set), DRIVING, &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
+        assert_eq!(r.follows, Some("daytona"));
+        assert!(!d.join(set).join("settings.txt").exists());
+        assert_eq!(s.resolve(set).0.sfx_db, 4.0);
+    }
+
+    #[test]
+    fn a_style_saved_wider_leaves_the_speed_rows_in_both_files() {
+        let d = folder("scoped-speed");
+        let mut s = kept_in(&d);
+        let own = Scope::Game("daytona");
+        s.save_at(DAYTONA, own, &["smooth", "run_ahead"], &with(&[("smooth", "false"), ("run_ahead", "1")]), true)
+            .unwrap();
+        s.save_at(DAYTONA, DRIVING, &["run_ahead"], &with(&[("run_ahead", "2")]), false).unwrap();
+        let mut v = GameSettings::default();
+        v.apply_preset(Preset::Crt, None);
+        let mut keys = vec!["preset"];
+        keys.extend(PICTURE_KEYS);
+        s.save_at(DAYTONA, DRIVING, &keys, &v, true).unwrap();
+        assert!(text(&d, "daytona/settings.txt").contains("smooth = false"));
+        assert!(text(&d, "daytona/settings.txt").contains("run_ahead = 1"));
+        assert!(text(&d, "scopes/kind-driving.txt").contains("run_ahead = 2"));
     }
 }

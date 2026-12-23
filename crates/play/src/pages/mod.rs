@@ -404,6 +404,25 @@ struct Held {
     values: GameSettings,
 }
 
+/// The pad's View on the settings screen: it is Undo, so it acts when let go,
+/// and not at all if anything else was pressed meanwhile (with Start it is the
+/// menu's chord).
+#[derive(Default)]
+pub struct ViewTap(bool);
+
+impl ViewTap {
+    /// `nav`, which the pad's `event` made, with View held back until then.
+    pub fn take(&mut self, event: crate::pad::Event, nav: Option<Nav>) -> Option<Nav> {
+        use crate::pad::Event;
+        match event {
+            Event::Pressed(b) => self.0 = b == gilrs::Button::Select,
+            Event::Released(gilrs::Button::Select) if std::mem::take(&mut self.0) => return Some(Nav::View),
+            _ => {}
+        }
+        nav.filter(|n| *n != Nav::View)
+    }
+}
+
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
@@ -837,7 +856,9 @@ impl Pages {
         for t in self.toasts.drain(..) {
             self.kit.toast(ctx, t);
         }
-        let pad = std::mem::take(&mut self.pad);
+        let mut pad = std::mem::take(&mut self.pad);
+        // The pad's View undoes only while the toast that offers it shows.
+        pad.retain(|p| p.0 != Nav::View || self.kit.has_toast(save::UNDO));
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);

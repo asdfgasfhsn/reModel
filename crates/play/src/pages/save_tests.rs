@@ -3,14 +3,17 @@
 
 use super::tests::{inherit_of, with_view, From, Scene};
 use super::*;
-use crate::settings::{KEYS, PRESET_KEYS};
+use crate::settings::{KEYS, PICTURE_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const SEED: [(&str, &str); 4] = [
     ("play-settings.txt", "rom = x\ngamma = 1.10\n"),
-    ("daytona/settings.txt", "# mine\naa = 0\nsfx_db = 3\nbrightness = 1\n"),
-    ("scopes/kind-driving.txt", "pedal_dead = 5\ngear_lever = gate\nblack_level = 32\n"),
+    (
+        "daytona/settings.txt",
+        "# mine\naa = 0\nsfx_db = 3\nbrightness = 1\ngamma = 1.20\nmusic_db = 4\nsmooth = false\nrun_ahead = 1\n",
+    ),
+    ("scopes/kind-driving.txt", "pedal_dead = 5\ngear_lever = gate\nblack_level = 32\ngamma = 1.05\nsmooth = true\n"),
     ("scopes/board-model2.txt", "music_db = 2\n"),
 ];
 
@@ -211,7 +214,7 @@ fn every_row_saves_its_value_alone_at_the_place_chosen_and_undo_puts_it_back() {
                 assert_eq!(p.pages.undo.len(), 1, "{at}");
                 // Only that value, only there; this game's own copy goes.
                 let allowed: BTreeSet<String> = if keys.contains(&"preset") {
-                    keys.iter().chain(&PRESET_KEYS).map(|k| k.to_string()).collect()
+                    keys.iter().chain(&PICTURE_KEYS).map(|k| k.to_string()).collect()
                 } else {
                     keys.iter().map(|k| k.to_string()).collect()
                 };
@@ -227,8 +230,24 @@ fn every_row_saves_its_value_alone_at_the_place_chosen_and_undo_puts_it_back() {
                     assert!(changed.is_subset(&allowed), "{at}: {file} {changed:?}");
                     let own = p.set().map(|s| format!("{s}/settings.txt"));
                     assert!(*file == target || Some(file) == own.as_ref() || a == b, "{at}: {file} changed");
-                    if Some(file) == own.as_ref() && *file != target {
-                        assert!(keys.iter().all(|k| !b.map_or("", |t| t).contains(&format!("\n{k} = "))), "{at}");
+                }
+                // The game plays with what it did before, wherever it went.
+                if let Some(set) = p.set() {
+                    let now = p.s.resolve(set).0;
+                    for k in KEYS {
+                        assert_eq!(now.get(k), shown.get(k), "{at}: {k} plays differently");
+                    }
+                    // Its own line goes where nothing in between says
+                    // otherwise.
+                    for k in &keys {
+                        let chain = p.s.chain(Some(set), k).unwrap();
+                        let between = chain
+                            .steps
+                            .iter()
+                            .any(|x| !matches!(x.place.scope, Scope::Game(_) | Scope::Default) && x.value.is_some());
+                        let mine =
+                            after.get(&format!("{set}/settings.txt")).is_some_and(|t| t.contains(&format!("\n{k} = ")));
+                        assert!(place.scope == Scope::Game(set) || between || !mine, "{at}: {k} kept");
                     }
                 }
                 // And it is what the screen showed.
@@ -401,5 +420,120 @@ fn search_finds_rows_by_name_old_name_and_help_and_only_those_shown() {
     let ids = |p: &mut Player| p.rows().into_iter().map(|r| r.id).collect::<Vec<_>>();
     assert!(ids(&mut p).contains(&"smooth".to_string()));
     assert!(!ids(&mut Player::new(&dir, From::Link(2))).contains(&"smooth".to_string()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_value_saved_past_a_place_in_between_stays_this_games_too() {
+    let dir = folder("save-for-between");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "gamma"));
+    let (_, lines) = p.save_for().unwrap();
+    let every = lines.iter().position(|l| p.place_of(l).is_some_and(|x| x.scope == Scope::Default));
+    p.send(Event::Choose(every.unwrap()));
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+    assert!(read("play-settings.txt").contains("gamma = 1.20"));
+    assert!(read("daytona/settings.txt").contains("gamma = 1.20"), "driving games say 1.05");
+    let said = p.pages.toasts.last().or(None).map(|t| t.text.clone());
+    assert!(p.pages.kit.has_toast(save::UNDO) || said.is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_place_is_chosen_by_a_press_and_the_switchs_remove_line_names_its_row() {
+    let dir = folder("save-for-press");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "brightness"));
+    let (_, lines) = p.save_for().unwrap();
+    assert_eq!(lines[0], Line::Switch);
+    p.send(Event::Set(save::ALL.into(), Value::Index(1)));
+    let (list, _) = p.pages.save.as_ref().and_then(SaveList::list).unwrap();
+    let said = format!("{:?}", list.items.last());
+    assert!(said.contains("setting for Brightness"), "{said}");
+    // The list opens on the place in use; down is the next.
+    let before = files(&dir);
+    p.frame(Some(egui::Key::ArrowDown), Default::default());
+    p.frame(Some(egui::Key::Enter), Default::default());
+    p.idle();
+    assert!(p.pages.save.is_none(), "chosen");
+    assert_eq!(p.pages.undo.len(), 1);
+    assert_ne!(files(&dir), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_failed_undo_can_be_tried_again() {
+    let dir = folder("save-for-retry");
+    seed(&dir);
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "brightness"));
+    let before = files(&dir);
+    let (_, lines) = p.save_for().unwrap();
+    let kind = lines.iter().position(|l| p.place_of(l).is_some_and(|x| matches!(x.scope, Scope::Cabinet(_))));
+    p.send(Event::Choose(kind.unwrap()));
+    let file = dir.join("scopes/kind-driving.txt");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    p.send(Event::Undo);
+    assert_eq!(p.pages.undo.len(), 1, "still to undo");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, saved).unwrap();
+    p.send(Event::Undo);
+    let now = files(&dir);
+    for (file, text) in &before {
+        assert!(differing(text, &now[file]).is_empty(), "{file}: {}", now[file]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_pads_view_undoes_only_while_the_toast_offers_it() {
+    for (name, wait, undone) in [("save-for-view", 0.0, true), ("save-for-view-late", 60.0, false)] {
+        let dir = folder(name);
+        seed(&dir);
+        let mut p = Player::new(&dir, From::Game);
+        let rows = p.rows();
+        p.go(find(&rows, "brightness"));
+        let before = files(&dir);
+        let (_, lines) = p.save_for().unwrap();
+        p.send(Event::Choose(lines.iter().rposition(|l| matches!(l, Line::Place(_))).unwrap()));
+        let saved = files(&dir);
+        assert_ne!(saved, before);
+        p.idle();
+        p.time += wait;
+        p.idle();
+        p.idle();
+        p.pages.feed(&[(Nav::View, false)]);
+        p.idle();
+        p.idle();
+        assert_eq!(files(&dir), if undone { before } else { saved }, "after {wait} s");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn undoing_a_style_saved_for_every_game_keeps_what_else_the_file_holds() {
+    let dir = folder("save-for-held");
+    seed(&dir);
+    let file = dir.join("play-settings.txt");
+    std::fs::write(&file, "rom = x\nrecent = daytona\nvrr = true\naa = 2\ngamma = 1.10\n").unwrap();
+    let mut p = Player::new(&dir, From::Game);
+    let rows = p.rows();
+    p.go(find(&rows, "preset"));
+    let before = files(&dir);
+    let (_, lines) = p.save_for().unwrap();
+    let every = lines.iter().position(|l| p.place_of(l).is_some_and(|x| x.scope == Scope::Default));
+    p.send(Event::Choose(every.unwrap()));
+    p.send(Event::Undo);
+    assert_eq!(files(&dir), before);
+    p.s.vrr = false;
+    p.s.save();
+    assert!(!Settings::for_test_in(&dir).vrr, "{}", std::fs::read_to_string(&file).unwrap());
     std::fs::remove_dir_all(dir).unwrap();
 }

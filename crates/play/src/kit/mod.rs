@@ -354,7 +354,6 @@ impl Kit {
     }
 
     /// Whether a toast shows.
-    #[cfg(test)]
     pub fn has_toast(&self, id: &str) -> bool {
         self.st.toasts.iter().any(|t| t.0.id == id)
     }

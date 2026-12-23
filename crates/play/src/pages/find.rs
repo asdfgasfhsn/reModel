@@ -49,14 +49,17 @@ impl Find {
         };
         let by_name = self.rows.iter().filter(named);
         let by_help = self.rows.iter().filter(|f| !named(f) && f.help.to_lowercase().contains(&q));
-        by_name.chain(by_help).take(MOST).collect()
+        by_name.chain(by_help).collect()
     }
 
     pub fn list(&self) -> List {
-        let found = self.matches();
+        let mut found = self.matches();
+        let more = found.len() > MOST;
+        found.truncate(MOST);
         let note = match (self.query.trim().is_empty(), found.is_empty()) {
             (true, _) => "Type a setting's name.",
             (false, true) => "Nothing found.",
+            _ if more => "The first 30 are shown: type more.",
             _ => "",
         };
         List {

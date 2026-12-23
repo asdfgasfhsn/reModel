@@ -29,8 +29,10 @@ pub(super) struct Place {
     said: String,
     /// What it says of the row's keys, as the files write it.
     holds: Vec<(&'static str, String)>,
-    /// How many games under it keep their own.
+    /// How many games under it keep their own, of the row and of every
+    /// changed row.
     own: usize,
+    own_all: usize,
     wins: bool,
 }
 
@@ -65,6 +67,8 @@ pub(super) enum Todo {
         scope: Scope,
         keys: Vec<&'static str>,
         values: Box<GameSettings>,
+        /// Every changed row, not the one.
+        all: bool,
     },
     /// Take these keys out of `scope` (None: the game's own file).
     Remove {
@@ -89,6 +93,14 @@ fn titles<'a>(sets: impl Iterator<Item = &'a &'static str>, but: Option<&str>) -
     all.sort_unstable();
     all.dedup();
     all.len()
+}
+
+/// How many games of `own` keep their own, besides `set`: a title's versions
+/// count once, and a version's parent counts.
+fn keepers(own: &[&'static str], set: Option<&str>) -> usize {
+    let variant = set.is_some_and(|s| romset::games::find(s).is_ok_and(|g| g.parent.is_some()));
+    let others = own.iter().filter(|s| Some(**s) != set);
+    titles(others, set.filter(|_| !variant))
 }
 
 /// The places a row of `keys` can be saved at. With no game: each kind of
@@ -191,7 +203,7 @@ impl SaveList {
             lines.push(Line::Switch);
         }
         for (i, (p, value)) in places.iter().zip(worded).enumerate() {
-            let value = match p.own {
+            let value = match if self.all { p.own_all } else { p.own } {
                 0 => value.clone(),
                 1 => format!("{value} · 1 keeps its own"),
                 n => format!("{value} · {n} keep their own"),
@@ -207,11 +219,13 @@ impl SaveList {
                 "Games like this" => "Remove the setting for games like this".to_string(),
                 other => format!("Remove {}' setting", other.to_lowercase()),
             };
+            // (With the switch on, this line is still about one row.)
+            let name = if self.all { format!("{name} for {}", self.name) } else { name };
             items.push(ListItem::choice(&name, "", false));
             lines.push(Line::Remove);
         }
         let mut note = String::new();
-        if places.iter().any(|p| p.own > 0) {
+        if places.iter().any(|p| (if self.all { p.own_all } else { p.own }) > 0) {
             note = "A game that keeps its own setting is not changed.".into();
         }
         let lead = if self.keys.contains(&"look_tuning") {
@@ -227,7 +241,7 @@ impl SaveList {
         let Line::Place(i) = line else { return None };
         let scope = self.places.as_ref()?.get(*i)?.scope;
         let keys = if self.all { self.changed.0.clone() } else { self.keys.clone() };
-        Some(Todo::Save { scope, keys, values: Box::new(values.clone()) })
+        Some(Todo::Save { scope, keys, values: Box::new(values.clone()), all: self.all })
     }
 }
 
@@ -239,8 +253,19 @@ fn saved_text(place: Option<&Place>, saved: &Saved) -> String {
         1 => text.push_str(" 1 game keeps its own."),
         n => text.push_str(&format!(" {n} games keep their own.")),
     }
+    match saved.refused.len() {
+        0 => {}
+        1 => text.push_str(" 1 setting can't be kept there."),
+        n => text.push_str(&format!(" {n} settings can't be kept there.")),
+    }
+    if let Some(parent) = saved.follows {
+        let title = romset::games::find(parent).ok().map_or(parent, |g| g.title);
+        text.push_str(&format!(" This version still follows {title}'s own setting."));
+    }
     if saved.not_cleared.is_some() {
         text.push_str(" This game's own line could not be cleared.");
+    } else if let Some(between) = saved.kept_for {
+        text.push_str(&format!(" {} keep their own.", super::place_name(between)));
     } else if !saved.hidden.is_empty() {
         text.push_str(" A closer setting still counts here.");
     }
@@ -276,36 +301,58 @@ impl Pages {
         if let Some(list) = self.save.as_mut().filter(|l| l.places.is_none()) {
             // (Controls with no game is about one kind.)
             let only = (self.section == super::Section::Controls).then_some(super::controls::STAND_IN);
-            list.places = Some(places(settings, set, &list.keys, only));
+            let mut found = places(settings, set, &list.keys, only);
+            if list.changed.1 > 1 {
+                let all = places(settings, set, &list.changed.0, only);
+                for p in &mut found {
+                    p.own_all = all.iter().find(|a| a.scope == p.scope).map_or(p.own, |a| a.own);
+                }
+            }
+            list.places = Some(found);
         }
         // What Controls took out, each where it was set.
         if !self.dropped.is_empty() {
-            let mut done = Vec::new();
+            let (mut done, mut failed) = (Vec::new(), None);
             for (scope, key) in std::mem::take(&mut self.dropped) {
                 match settings.inherit_at(set, scope, &[key]) {
                     Ok(saved) => {
                         println!("settings      {}: {key} removed", scope.name());
                         done.push(saved);
                     }
-                    Err(e) => self.say("Failed:", format!("settings not saved: {e}")),
+                    Err(e) => failed = Some(e),
                 }
             }
-            if !done.is_empty() {
-                self.removed(done, None);
+            match failed {
+                // (Undo takes back what did go, never an earlier save.)
+                Some(e) => {
+                    self.undo = done;
+                    self.say("Failed:", format!("settings not saved: {e}"));
+                }
+                None if !done.is_empty() => self.removed(done, None),
+                None => {}
             }
             self.stale = true;
             return true;
         }
         let Some(todo) = self.todo.take() else { return false };
         match todo {
-            Todo::Save { scope, keys, values } => {
+            Todo::Save { scope, keys, values, all } => {
                 let place = self.picked.take();
                 match settings.save_at(set, scope, &keys, &values, true) {
                     Ok(saved) => {
                         println!("settings      {}: {} (saved)", scope.name(), saved.written.join(", "));
-                        let text = saved_text(place.as_ref(), &saved);
-                        self.undo = vec![saved];
-                        self.say("Saved", text);
+                        let mut place = place;
+                        if let Some(p) = place.as_mut().filter(|_| all) {
+                            p.own = p.own_all;
+                        }
+                        if saved.written.is_empty() {
+                            self.undo.clear();
+                            self.say("Failed:", "nothing can be kept there".into());
+                        } else {
+                            let text = saved_text(place.as_ref(), &saved);
+                            self.undo = vec![saved];
+                            self.say("Saved", text);
+                        }
                     }
                     Err(e) => {
                         self.undo.clear();
@@ -335,16 +382,21 @@ impl Pages {
                 };
                 match done {
                     Ok(saved) => self.removed(vec![saved], Some("this game's own setting".into())),
-                    Err(e) => self.say("Failed:", format!("settings not saved: {e}")),
+                    Err(e) => {
+                        self.undo.clear();
+                        self.say("Failed:", format!("settings not saved: {e}"));
+                    }
                 }
             }
             Todo::Undo => {
                 let saved = std::mem::take(&mut self.undo);
                 let mut left = 0;
-                for s in saved.iter().rev() {
+                for (i, s) in saved.iter().enumerate().rev() {
                     match settings.undo(s) {
                         Ok(kept) => left += kept.len(),
                         Err(e) => {
+                            // What is not undone yet can be tried again.
+                            self.undo = saved[..=i].to_vec();
                             self.say("Failed:", format!("not undone: {e}"));
                             self.stale = true;
                             return true;

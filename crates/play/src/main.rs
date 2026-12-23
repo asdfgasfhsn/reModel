@@ -2198,6 +2198,7 @@ struct Play {
     /// The gamepad driving the launcher or menu, and what it asked for
     /// this frame.
     pad_nav: pad::PadNav,
+    view_tap: pages::ViewTap,
     /// The pad's presses for the menu and the launcher, each with whether it
     /// is a held direction repeating.
     navs: Vec<(launcher::Nav, bool)>,
@@ -4990,7 +4991,7 @@ impl Play {
             return;
         }
         if self.launcher.open {
-            self.navs.extend(self.pad_nav.event(ev, now).into_iter().map(|n| (n, false)));
+            self.menu_nav(ev, now);
             return;
         }
         if self.photo.is_some() {
@@ -5021,8 +5022,18 @@ impl Play {
             }
         }
         if self.menu.open {
-            self.navs.extend(self.pad_nav.event(ev, now).into_iter().map(|n| (n, false)));
+            self.menu_nav(ev, now);
         }
+    }
+
+    /// A pad's event as the menu's and the launcher's move. On the settings
+    /// screen View is Undo ([`pages::ViewTap`]).
+    fn menu_nav(&mut self, ev: pad::Event, now: Instant) {
+        let mut nav = self.pad_nav.event(ev, now);
+        if self.menu.on_pages() {
+            nav = self.view_tap.take(ev, nav);
+        }
+        self.navs.extend(nav.into_iter().map(|n| (n, false)));
     }
 
     /// A pad event in operator mode: d-pad down is `service` and A is
@@ -7900,6 +7911,7 @@ impl Play {
         }
         self.cabinet.gates.iter_mut().for_each(|gate| gate.menu_changed());
         self.pad_nav = pad::PadNav::default();
+        self.view_tap = Default::default();
         self.navs.clear();
         self.menu.pad_used = false;
     }
@@ -9086,6 +9098,7 @@ impl Play {
             ff_test: None,
             pad: None,
             pad_nav: pad::PadNav::default(),
+            view_tap: Default::default(),
             navs: Vec::new(),
             gate: pad::Gate::default(),
             operator: None,
@@ -9884,6 +9897,25 @@ mod menu_close_tests {
 
     /// The Controls page draws its picture in the player: the wheel's, then
     /// the pad's, and nothing once another section shows.
+    /// View with Start is the menu's chord: View, which undoes on the
+    /// settings screen, acts only when let go with nothing else pressed.
+    #[test]
+    fn view_then_start_closes_without_undoing() {
+        let now = std::time::Instant::now();
+        let mut r = Rig::new();
+        r.open();
+        let pad = |r: &mut Rig, ev| {
+            r.play.pad_event(ev, true, now);
+            std::mem::take(&mut r.play.navs).into_iter().map(|n| n.0).collect::<Vec<_>>()
+        };
+        use pad::Event::{Pressed, Released};
+        assert_eq!(pad(&mut r, Pressed(Button::Select)), []);
+        assert_eq!(pad(&mut r, Released(Button::Select)), [launcher::Nav::View]);
+        assert_eq!(pad(&mut r, Pressed(Button::Select)), []);
+        assert!(!pad(&mut r, Pressed(Button::Start)).contains(&launcher::Nav::View));
+        assert!(!pad(&mut r, Released(Button::Select)).contains(&launcher::Nav::View));
+    }
+
     #[test]
     fn the_controls_page_draws_its_pictures() {
         use figure::Art;
