@@ -1337,7 +1337,7 @@ or on the command line:
   game can keep its own value.
 - **Rumble strength** (`ff_gain = auto|0..100`, `--ff-gain`), the strength in
   percent: Auto, then 10% to 100% in tens (a value between, from the file, is
-  kept until the row is stepped). `auto` is 70 times the controller family's
+  kept until the row is stepped). `auto` is 100 times the controller family's
   multiplier (`FAMILY_GAINS` in `crates/play/src/ff.rs`, all 1.0 for now).
   Greyed while Rumble is off.
 - **Test rumble**: half a second at the chosen strength on the pad that would
@@ -1389,8 +1389,8 @@ setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
 goes on, as the game does), photo mode and the launcher, when a state is loaded,
 when the game stands still for 150 ms, when the game ends, on quitting and when
 the pad is disconnected.
-A pad with no force feedback gets one `ff` line and no rumble. Not tried with
-a real pad yet (see docs/force-feedback.md).
+A pad with no force feedback gets one `ff` line and no rumble. Tried with one
+pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a
 line each (`topskatr 3144 1234567890 ae`: set, game frame, bus cycle,
