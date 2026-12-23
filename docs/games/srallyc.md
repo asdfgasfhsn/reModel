@@ -271,9 +271,11 @@ car hits of two looked at):*
 - **Cars** (`0x5C17B0`): `0x20AFA4` counts frames; when the player's car touches another and the count is over 30,
   sound `0x48` plays and the count restarts, so leaning on a car gives one every 31 frames. It also
   restarts as a stage is set up, with the speed (`0x20B0B4`) at 0.
-- **Ground:** the player's car has 4 bits a wheel in the 16-bit word at offset `0x12` of its record; kind 6 under any
-  wheel gives the drive board `0x15`, and bits of `0x214208` with it a splash (`0x2138C0` = 1). Kind 6 is water at the two places
-  looked at. *Unconfirmed:* the other kinds (gravel, grass, tarmac), and the record's address.
+- **Ground:** the player's car record is at `0x213B80`; its 16-bit word at +0x12 (`0x213B92`) has 4 bits a wheel,
+  from the lowest left, right, left, right (which pair is the front is not known). By the pictures of 18 places: 0
+  tarmac, 2 sand, 3 dirt, 4 water, 6 grass. 6 under any wheel gives the drive board `0x15`, once: the word
+  says so in 4,749 of 4,781 frames without rubbing, the others at a change. A splash (`0x2138C0` = 1) goes with 4. *Not seen:* 1, 5 and
+  7 up, and the later stages.
 
 ## Lighting (smooth shading's side channel)
 

@@ -47,7 +47,7 @@ pub use controls::{
     Shifter, StickDirs, ViewCycle,
 };
 pub use feedback::{Feedback, FfProtocol, Kind as FfKind};
-pub use ground::{Ground, Surface, Under};
+pub use ground::{Ground, Kinds, Speed, Surface, Under};
 pub use kept::Kept;
 pub use sha1::sha1_hex;
 pub use variants::{ChipSwap, Variant, VariantKind};

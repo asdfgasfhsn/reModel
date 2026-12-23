@@ -243,8 +243,8 @@ times the controller family's multiplier).
 
 | Game | Wall, hard | Wall, brushed | Car | Off the road | Silent |
 |---|---|---|---|---|---|
-| `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Only water is known to be told to the drive board (`0x15`); not played | Steering, water, stage loads |
-| `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass is told to the drive board (section 7.3); not played | Steering (no command for it), road, grass |
+| `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Grass: the ground rumble below | Steering, the stage's own ground (sand, dirt, tarmac), water, stage loads |
+| `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass: the ground rumble below | Steering (no command for it), road |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -300,7 +300,7 @@ felt either. In the runs above, whose wheel is turned over 14 frames, about a th
 
 **No pad was used: how any of this feels is untested.**
 
-### The ground (`daytona`)
+### The ground (`daytona`, `indy500`, `srallyc`)
 
 Rough ground is a state of the car, not an event, but it is one a driver feels, so it
 rumbles beside the events. It is read from the game's RAM, not from the commands: the
@@ -308,6 +308,7 @@ drive board is told of grass only as a tap of UNCENTERING every 40 frames, and o
 kerb with level 0, which plays nothing (section 7.2).
 
 - A game states its ground in `crates/romset/src/games/ground.rs` (`romset::Ground`):
+  how it names a ground (`Kinds`: a bit each, a number, or two wheels' numbers in a byte),
   the ground words of the left and of the right wheels, the grounds that are felt (a
   name, the word's bits, a level), the speed word, the speeds from which the car moves
   and from which the rumble grows no more, the word and range that say the game is
@@ -331,6 +332,19 @@ Measured (`remodel-play --ff-log`, Beginner course, a scripted driver's inputs, 
 a lap kept on the road (3,400 frames, frames 2400-5800, 225 km/h) had no ground rumble; one
 driven 8 units further to the inside had 258 frames of it (7.6%) in three stretches, exactly
 the frames on which a wheel's word had grass or kerb. **Not felt on a pad.**
+
+`srallyc` and `indy500` list grass only, at level 1. In `srallyc` sand, dirt and tarmac are what the stages are made of,
+and water sends the drive board nothing, so they are silent. The share of frames (2791 on, 9,000-frame runs of section 7.8's kind) with a
+wheel on grass, counted from the game's words and not from motors:
+
+| Run | On grass | Stretches, longest |
+|---|---|---|
+| `srallyc`, careful line, gas `0x60`, 4,830 frames, one touch of a wall | 3.6% | 2, 110 frames |
+| `srallyc`, gas `0xA0`, `0xFF`, clumsy | 13.1%, 17.5% | 6, 9; 493, 445 frames |
+| `indy500`, full gas, along the outer wall | 0 | |
+| `indy500`, wheel held a little left (`0x7C`, `0x78`, `0x70`): drives on the infield | 17.5%, 32.2%, 65.9% | 5, 6, 16; 1,328 frames |
+
+`srallycb` and `srallyp` have the same word at the same address (runs). `indy500d` and `indy500to` have no table.
 
 Built since: the menu rows (Rumble, Rumble strength, Test rumble: Settings >
 Controls > Pad > Rumble, docs/play.md "Rumble"). Not built: wheels (constant
@@ -504,7 +518,7 @@ right a steady `0xD4`. The decoder has the sides this way since 2026-12-23.
 | Racing | (`0x5D8C40`) the front tyres' force and slip, less a part of the wheel's change when it moves fast; through a 64-step curve |
 | Level 0 | Never silent: the smallest push, three frames left (`0xC0`), one right (`0x80`; `0x7E` in a race, where the sum comes out one lower, which looks like a slip in the game's code) |
 | A crash (`0x2142C8` = 1) | Full level (`0x9F` or `0xDF` in most) to one side for as many frames as the blow is hard (its size / 8: 1 to 49 seen) |
-| Rubbing along something: a wall touched again within 30 frames (`0x21396C` = 1); or a wheel on ground of kind 6 (= 2) | `0x15` once, the steering force again from the next frame; `0x10` when it ends (= 3). Kind 6 is water where it was looked at (a pool, frames 4452 and 5332 of the crash run) [seen]; other places not looked at |
+| Rubbing along something: a wall touched again within 30 frames (`0x21396C` = 1); or a wheel on grass, kind 6 (= 2) | `0x15` once, the steering force again from the next frame; `0x10` when it ends (= 3). Grass by the pictures (docs/games/srallyc.md, "Contacts") [seen]; water, which this said at first, sends nothing |
 | A light touch: also `0x2142C8` = 1 | The same rule, but the level is the blow's size times about 0.6 and it lasts size / 8 frames: for a brush 1 to 6 frames under full level, which in the bytes looks like steering |
 | Another car | Nothing. The game plays its bump sound and restarts `0x20AFA4` |
 | Boot, attract | `0x00`: the wheel is free, whatever it is turned to |

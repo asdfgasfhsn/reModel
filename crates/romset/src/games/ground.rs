@@ -3,12 +3,14 @@
 //! running it; the evidence is in docs/games/<set>.md. By the set's own id:
 //! another revision has other addresses.
 
-use crate::ground::{Ground, Surface};
+use crate::ground::{Ground, Kinds, Speed, Surface};
 
 /// The ground table of the game with this id.
 pub fn ground(id: &str) -> Option<&'static Ground> {
     match id {
         "daytona" => Some(&DAYTONA),
+        "indy500" => Some(&INDY500),
+        "srallyc" | "srallycb" | "srallyp" => Some(&SRALLYC),
         _ => None,
     }
 }
@@ -20,6 +22,7 @@ pub fn ground(id: &str) -> Option<&'static Ground> {
 /// (the wall's own hits say that). +0x18 is the speed in km/h, `0x5010D0`
 /// the race clock.
 static DAYTONA: Ground = Ground {
+    kinds: Kinds::Bits,
     left: &[(0x50_533e, 2), (0x50_5342, 2)],
     right: &[(0x50_5340, 2), (0x50_5344, 2)],
     surfaces: &[
@@ -27,9 +30,40 @@ static DAYTONA: Ground = Ground {
         Surface { name: "grass", bits: 0x000c, level: 1.0 },
         Surface { name: "kerb", bits: 0x0100, level: 0.8 },
     ],
-    speed: (0x50_5198, 2),
+    speed: Speed::Kmh((0x50_5198, 2)),
     moving: 5,
     fast: 250,
     only_while: ((0x50_10d0, 2), 1, 0xfffe),
     covers_uncenter: true,
+};
+
+/// A number each for a left and a right wheel. The game's table for its
+/// drive board (`0xE8E0`) takes 2 to 5 as grass; 1 is the road. `0x5EE634`
+/// is the race clock.
+static INDY500: Ground = Ground {
+    kinds: Kinds::Number,
+    left: &[(0x53_c600, 4)],
+    right: &[(0x53_c634, 4)],
+    surfaces: &[Surface { name: "grass", bits: 0x003c, level: 1.0 }],
+    speed: Speed::PerFrame(0x53_c5ac),
+    moving: 5,
+    fast: 250,
+    only_while: ((0x5e_e634, 4), 1, 0xffff),
+    covers_uncenter: false,
+};
+
+/// The word at +0x12 of the player's car record (`0x213B80`): four bits a
+/// wheel, left, right, left, right. 0 tarmac, 2 sand, 3 dirt, 4 water and 6
+/// grass; the first ones are what the stages are made of, and 6 is the one
+/// the game tells its drive board of (`0x15`). `0x20B0B0` is the clock.
+static SRALLYC: Ground = Ground {
+    kinds: Kinds::Pair,
+    left: &[(0x21_3b92, 1), (0x21_3b93, 1)],
+    right: &[(0x21_3b92, 1), (0x21_3b93, 1)],
+    surfaces: &[Surface { name: "grass", bits: 1 << 6, level: 1.0 }],
+    speed: Speed::PerFrame(0x20_b0b4),
+    moving: 5,
+    fast: 200,
+    only_while: ((0x20_b0b0, 4), 1, 0xffff),
+    covers_uncenter: false,
 };

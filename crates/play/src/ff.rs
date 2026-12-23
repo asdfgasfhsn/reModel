@@ -959,10 +959,11 @@ mod tests {
     #[test]
     fn the_games_ground_taps_are_not_played_over_the_ground() {
         static TABLE: Ground = Ground {
+            kinds: romset::Kinds::Bits,
             left: &[(0, 4)],
             right: &[(4, 4)],
             surfaces: &[SURFACE],
-            speed: (8, 4),
+            speed: romset::Speed::Kmh((8, 4)),
             moving: 1,
             fast: 100,
             only_while: ((12, 4), 1, 1),

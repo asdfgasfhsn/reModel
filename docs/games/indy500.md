@@ -215,7 +215,8 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
   the drive board. Looked at: frames 2837 (full gas) and 7518 (gas `0xC0`, wheel `0x7C`), both into the back of a car; from
   the side not run.
 - **Walls:** `0x544150` (docs/force-feedback.md, section 7.3), with sound `0xAE0208`.
-- **Ground** under two of the wheels: `0x53C600` and `0x53C634`. The table at `0xE8E0` takes kinds 2 to 5 as grass for the drive board, 0, 1, 6
+- **Ground** under a left wheel (`0x53C600`) and a right one (`0x53C634`; the left reads grass first as the car drifts left).
+  Speed: the `f32` at `0x53C5AC`, metres a frame (1.884 at 254 mph). The table at `0xE8E0` takes kinds 2 to 5 as grass for the drive board, 0, 1, 6
   and 7 not. 1 is the road and 2 grass (pictures); 6 was read with the car on the yellow line at
   the road's edge, *unconfirmed* what it is; 3 to 5 not seen.
 
