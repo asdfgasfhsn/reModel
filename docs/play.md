@@ -21,9 +21,9 @@ monitor was set up to show as black. reModel now takes that floor off by
 default where the game's own colour tables show one (Virtua Fighter 2 and
 Fighting Vipers, and the original Model 2 games), so blacks are black;
 `--table-black off` shows the colours as they were. For your own screen:
-Esc, then the **Picture** page: its **Screen** rows adjust the finished
-picture for the screen you play on. **Black level** (Game's, Deeper,
-Deepest) is for screens that show the game's black as grey; **Gamma**
+Esc, then the **Picture** page: its **Light** rows adjust the finished
+picture for the screen you play on. **Black level** (As the game,
+Deeper, Deepest) is for screens that show the game's black as grey; **Gamma**
 above 1.00 darkens the mid-tones; **Brightness** scales the whole
 picture. They are in Settings, Picture. Set from the launcher at "Every
 game", they apply to every game; set for one game, to that game alone. For one run: `--brightness N`, `--gamma X`,
@@ -394,7 +394,7 @@ Light rows of Settings, Picture adjust the finished picture, 3D, 2D layers and H
 for the screen you play on (issue #3, "too bright"). Brightness, -5 to 5,
 multiplies the light by 1 + 0.06 b. Gamma, 0.80 to 1.40 in steps of 0.05, is
 out = in^gamma on 0 to 1: above 1 darkens the mid-tones, and black and
-white stay put. Black level (Game's, Deeper = 32, Deepest = 64) takes that
+white stay put. Black level (As the game, Deeper = 32, Deepest = 64) takes that
 many output levels off the bottom, out = max(0, v - k) * 255 / (255 - k),
 for screens that lift black. They apply in that order (black level, gamma,
 brightness), then clamp, in the compose pass (`crates/gpu/src/compose.wgsl`,
@@ -408,7 +408,7 @@ the same formula): turn the black level up until the two darkest steps just
 merge. Compare shows the arcade original without the adjustment on its
 left side.
 
-"Game's" is the game's own black, as corrected: some games build their
+"As the game" is the game's own black, as corrected: some games build their
 colour tables over a floor that a monitor set up for them shows as black
 (the original board's `daytona`, `vcop`, `desert`, and from the tables of
 `vf2` and `fvipers` on the 2A and 2B, a floor of about 64 of 255; issue #3,
@@ -1396,7 +1396,10 @@ setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
 goes on, as the game does), photo mode and the launcher, when a state is loaded,
 when the game stands still for 150 ms, when the game ends, on quitting and when
 the pad is disconnected.
-A pad with no force feedback gets one `ff` line and no rumble. Tried with one
+A pad with no force feedback gets one `ff` line and no rumble. On Linux a pad
+needs the rumble effect (`FF_RUMBLE`) and no other; the `ff` line, and the
+`Pad` line of Help > Report a problem, end with what it lists (`; Linux lists
+rumble, gain`: of rumble, periodic, constant and gain). Tried with one
 pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a
@@ -1811,7 +1814,7 @@ the resume state, the quick save or a slot, whichever was written last, or
 from the start if it has none; the pill says which and how long ago; a card
 in the carousel, one line beside the logo in the grid) and the view switch.
 The hint bar along the foot shows what each button does, the pad's chips
-(Choose, A Open, Y Continue, LB RB View, and in the grid LT RT Filter) or, once
+(Choose, A Open, Y Continue if there is a game to continue, LB RB View, and in the grid LT RT Filter) or, once
 the keyboard was used, its keys (arrows, Enter, C, Q E, [ ]). Each entry can be
 clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
@@ -1968,8 +1971,9 @@ the hint bar's **Quit** there (the button of that name where no ROMs are
 found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
 and B or Esc closes the question, so pressing twice never quits; anywhere
 deeper in the launcher they go back a level. In a game it is the Esc menu's
-last row. The window's close button, a desktop shortcut and a signal quit
-without asking. The browser build has no quit: close the tab.
+last row. The window's close button, a desktop shortcut, a signal, and on a
+Mac Cmd+Q, the Dock's Quit and logging out quit without asking; the place and
+the game's saved memory are kept then too. The browser build has no quit: close the tab.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the

@@ -37,7 +37,7 @@ pub struct Kind {
 pub const KINDS: [Kind; 6] = [
     Kind {
         label: "Crash or freeze",
-        sub: "The player closed, or stopped responding.",
+        sub: "It closed, or stopped responding.",
         form: "Crash (the player closed)",
         dumps: true,
         check: false,
@@ -46,7 +46,7 @@ pub const KINDS: [Kind; 6] = [
     },
     Kind {
         label: "Slow or stuttering",
-        sub: "Low frame rate, hitching, uneven pacing.",
+        sub: "Low frame rate, or hitching.",
         form: "Speed or smoothness",
         dumps: false,
         check: false,
@@ -55,7 +55,7 @@ pub const KINDS: [Kind; 6] = [
     },
     Kind {
         label: "Picture",
-        sub: "Missing, wrong or flickering graphics; the picture settings.",
+        sub: "Missing, wrong or flickering.",
         form: "Graphics",
         dumps: false,
         check: false,
@@ -64,7 +64,7 @@ pub const KINDS: [Kind; 6] = [
     },
     Kind {
         label: "Sound",
-        sub: "Missing, crackling or out-of-sync audio.",
+        sub: "Missing, crackling or late.",
         form: "Sound",
         dumps: false,
         check: false,
@@ -73,7 +73,7 @@ pub const KINDS: [Kind; 6] = [
     },
     Kind {
         label: "Controls or input",
-        sub: "A button, stick or wheel does nothing, or is late.",
+        sub: "Something does nothing, or is late.",
         form: "Controls or input",
         dumps: false,
         check: true,
@@ -755,7 +755,7 @@ fn kb(n: usize) -> String {
 
 /// The game's EEPROM and, if it keeps one, its backup RAM or I/O board
 /// record, from its folder in the data folder: binary, as they are.
-fn game_files_item(data: &Path, id: &str, title: &str) -> Item {
+fn game_files_item(data: &Path, id: &str) -> Item {
     let dir = data.join(id);
     let mut names = vec!["eeprom.bin"];
     if let Some(k) = romset::games::find(id).ok().and_then(romset::Kept::of) {
@@ -767,12 +767,8 @@ fn game_files_item(data: &Path, id: &str, title: &str) -> Item {
     let size = files.iter().map(|f| f.1.len()).sum();
     Item {
         id: "nv",
-        name: names.join(" / "),
-        sub: if present {
-            format!("{title}'s own settings: test menu (difficulty, credits, link type) and high scores")
-        } else {
-            "None saved yet: the game has not kept any settings".into()
-        },
+        name: "Saved memory".into(),
+        sub: if present { "Test menu, high scores".into() } else { "None saved yet".into() },
         optional: true,
         present,
         on: false,
@@ -815,18 +811,11 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
             changed,
         }
     };
-    items.push(text_item(
-        "log",
-        "play.log",
-        "This run: start-up, settings in use, warnings".into(),
-        false,
-        true,
-        read_tail(&g.data.join("play.log"), TAIL),
-    ));
+    items.push(text_item("log", "play.log", "This run".into(), false, true, read_tail(&g.data.join("play.log"), TAIL)));
     items.push(text_item(
         "prev",
         "play.prev.log",
-        "The run before this one".into(),
+        "The run before".into(),
         true,
         true,
         read_tail(&g.data.join("play.prev.log"), TAIL),
@@ -840,12 +829,8 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
     let present = !dumps.is_empty();
     items.push(Item {
         id: "dump",
-        name: "crash.dmp / hang.dmp".into(),
-        sub: if present {
-            "Stack and thread dumps of the last crash or hang".into()
-        } else {
-            "Only if the last run crashed or hung".into()
-        },
+        name: "Crash dump".into(),
+        sub: if present { "The last crash or hang".into() } else { "After a crash or hang".into() },
         optional: true,
         present,
         on: present && kind.dumps,
@@ -868,14 +853,14 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
         size,
         changed: 0,
     });
-    if let Some((id, title)) = g.game {
+    if let Some((id, _)) = g.game {
         let text = g.settings.clone().map(|s| format!("[{id}]\n{s}"));
-        items.push(text_item("set", "settings.txt", format!("{title}: the settings in use"), true, true, text));
-        items.push(game_files_item(g.data, id, title));
+        items.push(text_item("set", "settings.txt", "The settings in use".into(), true, true, text));
+        items.push(game_files_item(g.data, id));
         items.push(Item {
             id: "frame",
             name: "frame.png".into(),
-            sub: "A picture of the game screen when the report was opened".into(),
+            sub: "The game's picture".into(),
             optional: true,
             present: g.frame.is_some(),
             on: g.frame.is_some() && kind.frame,
@@ -894,23 +879,9 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
             files: g.frame.iter().map(|p| ("frame.png".to_string(), p.clone())).collect(),
             changed: 0,
         });
-        items.push(text_item(
-            "pace",
-            "pacing.txt",
-            "How this session paced: frame times, slow frames, audio underruns".into(),
-            true,
-            true,
-            g.pacing.clone(),
-        ));
+        items.push(text_item("pace", "pacing.txt", "Speed of this run".into(), true, true, g.pacing.clone()));
         if g.net.is_some() {
-            items.push(text_item(
-                "net",
-                "net.txt",
-                "The network session: the verdict, each machine's held share and lead, the delay's changes, holds, traffic. Other players are P1 to P8; no addresses".into(),
-                true,
-                true,
-                g.net.clone(),
-            ));
+            items.push(text_item("net", "net.txt", "Network play, no addresses".into(), true, true, g.net.clone()));
         }
         let perf = last_perf(g.data, g.game.map(|g| g.0));
         let perf_name = perf.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -919,8 +890,8 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
             "perf",
             "perf.log",
             match &perf_name {
-                Some(n) => format!("perf/{n}, from a --perf-log run of this game"),
-                None => "None yet: run with --perf-log to make one".into(),
+                Some(_) => "The last --perf-log run".into(),
+                None => "Made by --perf-log".into(),
             },
             true,
             kind.perf,
@@ -933,26 +904,8 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
         }
         items.push(it);
     }
-    items.push(text_item(
-        "ctl",
-        "controllers.txt",
-        if g.check.is_some() {
-            "Counters from the controller check".into()
-        } else {
-            "Run the controller check to have it here".into()
-        },
-        true,
-        kind.check,
-        g.check.clone(),
-    ));
-    items.push(text_item(
-        "sys",
-        "system.txt",
-        "Version, OS, CPU, GPU, display, audio, controllers, how started".into(),
-        false,
-        true,
-        Some(g.system.clone()),
-    ));
+    items.push(text_item("ctl", "controllers.txt", "Controller check".into(), true, kind.check, g.check.clone()));
+    items.push(text_item("sys", "system.txt", "This computer".into(), false, true, Some(g.system.clone())));
     items
 }
 
@@ -1248,7 +1201,7 @@ mod tests {
             let items = gather(&game_gather(&dir, kind), &r);
             let nv = items.iter().find(|i| i.id == "nv").unwrap();
             assert!(nv.present && nv.optional && !nv.on, "kind {kind}: unticked by default");
-            assert!(nv.sub.contains("test menu") && nv.sub.contains("high scores"), "{}", nv.sub);
+            assert!(nv.sub.contains("Test menu") && nv.sub.contains("high scores"), "{}", nv.sub);
             assert_eq!(nv.changed, 0);
         }
         let items = gather(&game_gather(&dir, 0), &r);
@@ -1275,7 +1228,7 @@ mod tests {
             assert_eq!(f.on, k.frame);
             assert_eq!(f.on, kind == 2, "only the Picture kind ticks it");
             assert_eq!(f.files, vec![("frame.png".to_string(), png.clone())]);
-            assert!(f.sub.contains("picture of the game screen"), "{}", f.sub);
+            assert!(f.sub.contains("game's picture"), "{}", f.sub);
         }
         let none = gather(&game_gather(&dir, 2), &r);
         let f = none.iter().find(|i| i.id == "frame").unwrap();

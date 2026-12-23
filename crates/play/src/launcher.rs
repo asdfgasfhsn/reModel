@@ -881,9 +881,9 @@ impl Launcher {
                     ViewMode::Grid => self.paint_grid(ui, &p, &l, view, &mut clicks),
                 }
                 self.paint_top(ui, &p, &l, view, &mut clicks);
-                let hints = self.home_hints();
+                let hints = self.home_hints(view.cont.is_some());
                 let count = (self.mode == ViewMode::Grid).then(|| self.counts());
-                Self::paint_bar(ui, &p, &l, view, &mut self.focus, hints, count, &mut clicks);
+                Self::paint_bar(ui, &p, &l, &mut self.focus, hints, count, &mut clicks);
             });
             self.focus.end();
             self.apply_focus();
@@ -1703,10 +1703,10 @@ impl Launcher {
         });
     }
 
-    /// The home screen's hints: Choose, Open, Continue, View (the grid adds
+    /// The home screen's hints: Choose, Open, Continue (with something to continue), View (the grid adds
     /// the filter), System settings and Quit, the pad's buttons or the keys by what
     /// was used last.
-    fn home_hints(&self) -> Vec<Hint> {
+    fn home_hints(&self, cont: bool) -> Vec<Hint> {
         let grid = self.mode == ViewMode::Grid;
         // Text, not the four-way-arrow glyph: none of the bundled fonts has it.
         let choose = "D-pad";
@@ -1720,9 +1720,11 @@ impl Launcher {
             let mut h = vec![
                 hint(Chip::Key(choose), "Choose", None),
                 hint(Chip::A, "Open", Some(Click::OpenPage)),
-                hint(Chip::Y, "Continue", Some(Click::Continue)),
                 hint(Chip::Key("LB RB"), "View", Some(Click::View(self.mode.other()))),
             ];
+            if cont {
+                h.insert(2, hint(Chip::Y, "Continue", Some(Click::Continue)));
+            }
             if grid {
                 h.push(hint(Chip::Key("LT RT"), "Filter", Some(Click::NextFilter)));
             }
@@ -1733,9 +1735,11 @@ impl Launcher {
             let mut h = vec![
                 hint(Chip::Key("← → ↑ ↓"), "Choose", None),
                 hint(Chip::Key("Enter"), "Open", Some(Click::OpenPage)),
-                hint(Chip::Key("C"), "Continue", Some(Click::Continue)),
                 hint(Chip::Key("Q E"), "View", Some(Click::View(self.mode.other()))),
             ];
+            if cont {
+                h.insert(2, hint(Chip::Key("C"), "Continue", Some(Click::Continue)));
+            }
             if grid {
                 h.push(hint(Chip::Key("[ ]"), "Filter", Some(Click::NextFilter)));
             }
@@ -1752,7 +1756,6 @@ impl Launcher {
         ui: &mut Ui,
         p: &Painter,
         l: &Layout,
-        view: &View,
         focus: &mut Focus,
         hints: Vec<Hint>,
         count: Option<(usize, usize)>,
@@ -1769,23 +1772,22 @@ impl Launcher {
             let cw = theme::chip_width_at(p, chip, u, d);
             let g = p.layout_no_wrap(label, font.clone(), theme::TEXT_2);
             let r = Rect::from_min_size(pos2(x, y - 19.0 * u), vec2(cw + 8.0 * u + g.size().x + 18.0 * u, 38.0 * u));
-            let dim = matches!(click, Some(Click::Continue)) && view.cont.is_none();
-            let shown = Color32::from_white_alpha(if dim { 90 } else { 255 });
             if let Some(c) = click {
                 let id = Id::unique(("hint", i));
                 let (resp, hit) = control(focus, ui, id, r);
-                if resp.hovered() && !dim {
+                if resp.hovered() {
                     p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
                 }
                 if focus.is_on(id) {
                     theme::focus_ring(p, r, u, 10.0);
                 }
-                if hit && !dim {
+                if hit {
                     clicks.push(c);
                 }
             }
             theme::paint_chip_at(p, chip, pos2(r.left() + 6.0 * u, y), u, d);
-            p.galley(pos2(r.left() + 6.0 * u + cw + 8.0 * u, y - g.size().y / 2.0), g, shown);
+            // (Its colour is in its layout.)
+            p.galley(pos2(r.left() + 6.0 * u + cw + 8.0 * u, y - g.size().y / 2.0), g, Default::default());
             x = r.right() + 8.0 * u;
         }
         if let Some((shown, of)) = count {
@@ -2443,6 +2445,11 @@ mod tests {
                     .collect()
             };
             let carousel = hints(&r);
+            r.cont = None;
+            r.frame(&[], Vec::new());
+            assert_eq!(hints(&r), ["Choose", "Open", "View"], "pad {pad}: nothing to continue");
+            r.cont = continuing("stcc", Start::New);
+            r.frame(&[], Vec::new());
             assert_eq!(carousel, ["Choose", "Open", "Continue", "View"], "pad {pad}");
             // The keys' caps when the keyboard was last used, the pad's else.
             assert_eq!(r.shows("Enter"), !pad, "pad {pad}");

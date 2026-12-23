@@ -25,14 +25,18 @@ mkdir -p out/scratch
 work=$(mktemp -d out/scratch/virustotal.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
-last=0
+# When the last call was, in a file: vt runs in $(...), a subshell, where a
+# variable set is lost (the calls were not spaced until 0.23.0-rc2).
+echo 0 >"$work/last"
 vt() { # vt CURL-ARGS...: one paced API call, the response on stdout
     local now wait
     now=$(date +%s)
-    wait=$((last + gap - now))
+    wait=$(($(cat "$work/last") + gap - now))
     if ((wait > 0)); then sleep "$wait"; fi
-    last=$(date +%s)
-    curl -sS --fail-with-body --retry 3 --retry-delay 20 -H "x-apikey: $VT_API_KEY" "$@"
+    date +%s >"$work/last"
+    # No retries by curl: it would wait as long as a 429's Retry-After says,
+    # an hour or more.
+    curl -sS --fail-with-body --max-time 300 -H "x-apikey: $VT_API_KEY" "$@"
 }
 
 gh release download "$tag" -D "$work/files"
@@ -57,7 +61,13 @@ pending=("${files[@]}")
 while ((${#pending[@]})) && (($(date +%s) < deadline)); do
     still=()
     for f in "${pending[@]}"; do
-        r=$(vt "$api/analyses/${analysis[$f]}")
+        # A call that fails is asked again on the next round, until the
+        # deadline; the file is then "not finished" in the notes.
+        if ! r=$(vt "$api/analyses/${analysis[$f]}"); then
+            echo "virustotal: no answer for $f yet: $(head -c 200 <<<"$r")" >&2
+            still+=("$f")
+            continue
+        fi
         if [[ $(jq -r .data.attributes.status <<<"$r") == completed ]]; then
             stats[$f]=$(jq -r '.data.attributes.stats
                 | "\((.malicious // 0) + (.suspicious // 0)) / \((.malicious // 0) + (.suspicious // 0) + (.undetected // 0) + (.harmless // 0))"' <<<"$r")

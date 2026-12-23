@@ -1708,6 +1708,20 @@ impl Session {
         }
     }
 
+    /// Keep the place for Continue, unless it's the launcher's preview, a
+    /// scripted run or network play.
+    fn save_resume(&mut self) {
+        if self.preview || self.script.is_some() || self.net.is_some() {
+            return;
+        }
+        let data = self.save_state();
+        let path = resume_path(&self.key());
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| saves::replace(&path, &data));
+        if let Err(e) = written {
+            eprintln!("{}: can't keep the resume state: {e}", path.display());
+        }
+    }
+
     fn save_eeprom(&self) {
         if self.net.is_some() {
             // The session's settings are the master's: nothing of the player's own is touched.
@@ -2328,6 +2342,11 @@ struct Play {
     live: Option<live::Live>,
     /// The replay's end was reported: the exit code (1 if it diverged).
     live_exit: Option<i32>,
+    /// [`Play::quit`] ran, and [`Play::shut_down`].
+    quitting: bool,
+    /// `exiting` has saved the place and the memory: not a second time.
+    kept: bool,
+    shut: bool,
     /// `--record-tour`: the inputs played so far, from power-on.
     tour_rec: Option<model2::input::Recorder>,
     /// `--record-tour` ended early (see where it is sampled).
@@ -2521,11 +2540,13 @@ fn describe_pad(p: &gilrs::Gamepad) -> String {
         ""
     };
     format!(
-        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, {}{steam})",
+        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, force feedback {}{}, {}{steam})",
         p.name(),
         pad_guid(p),
         p.os_name(),
         p.mapping_source(),
+        p.is_ff_supported(),
+        ff::listed_note(p),
         if p.is_connected() { "connected" } else { "not connected" }
     )
 }
@@ -2767,9 +2788,6 @@ impl Play {
     /// and the games that keep their own values.
     fn system_view(&mut self) -> menu::SystemView {
         let ids: Vec<&'static str> = self.games.iter().map(|g| g.id).collect();
-        let mut titles: Vec<&str> = self.games.iter().map(|g| g.title).collect();
-        titles.sort_unstable();
-        titles.dedup();
         let keepers = std::array::from_fn(|page| {
             let kept = self.settings.games_keeping(&ids, &menu::page_keys(page));
             let mut named: Vec<String> =
@@ -2785,7 +2803,8 @@ impl Play {
         let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
-            games: titles.len(),
+            // (As the launcher counts them: a game's versions are one.)
+            games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
             packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
             packs_found,
@@ -2855,7 +2874,9 @@ impl Play {
                 println!("perf log      {}", path.display());
             }
         }
-        s.save_eeprom();
+        if !self.kept {
+            s.save_eeprom();
+        }
         s.save_jit_list();
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
@@ -2870,14 +2891,8 @@ impl Play {
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
-        if s.preview || s.script.is_some() || s.net.is_some() {
-            return;
-        }
-        let data = s.save_state();
-        let path = resume_path(&s.key());
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, data));
-        if let Err(e) = written {
-            eprintln!("{}: can't keep the resume state: {e}", path.display());
+        if !self.kept {
+            s.save_resume();
         }
     }
 
@@ -8071,6 +8086,7 @@ impl Play {
     }
 
     fn quit(&mut self, el: &ActiveEventLoop) {
+        self.quitting = true;
         watch::run!(watch::MAIN, "quit: saving and leaving the game");
         log::reason("quit");
         self.settings.hold_writes(false);
@@ -8096,6 +8112,23 @@ impl Play {
             std::thread::sleep(ff::STOP_REACHES_PAD.saturating_sub(stopped.elapsed()));
         }
         el.exit();
+    }
+
+    /// The last of the run, after the event loop, once: the graphics go, the
+    /// logs end.
+    fn shut_down(&mut self) {
+        if std::mem::replace(&mut self.shut, true) {
+            return;
+        }
+        gpustart::quit();
+        watch::run!(watch::MAIN, "shutting down");
+        // The draw thread's last picture, the frame log's last lines.
+        drop(self.gpu.take());
+        if let Some(mut log) = self.frame_log.take() {
+            use std::io::Write;
+            let _ = log.flush();
+        }
+        log::finish();
     }
 }
 
@@ -8618,6 +8651,24 @@ impl ApplicationHandler<Wake> for Play {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
+    }
+
+    /// The loop ends: after [`Play::quit`], with nothing left to do, or
+    /// because the system ends it. On macOS that is Cmd+Q, the Dock's Quit
+    /// and logging out: the process ends when this returns, not after the
+    /// event loop in `main`. The game first, as there may be little time.
+    fn exiting(&mut self, el: &ActiveEventLoop) {
+        if self.quitting {
+            return;
+        }
+        log::reason("ended by the system");
+        if let Some(s) = &mut self.session {
+            s.save_eeprom();
+            s.save_resume();
+            self.kept = true;
+        }
+        self.quit(el);
+        self.shut_down();
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
@@ -9172,6 +9223,9 @@ impl Play {
             rec_used: false,
             live,
             live_exit: None,
+            quitting: false,
+            kept: false,
+            shut: false,
             tour_rec: None,
             tour_rec_stopped: false,
             steer_filters: Vec::new(),
@@ -9482,15 +9536,7 @@ fn main() {
         }
     }
     event_loop.run_app(&mut play).expect("event loop");
-    gpustart::quit();
-    watch::run!(watch::MAIN, "shutting down");
-    // The draw thread's last picture, the frame log's last lines.
-    drop(play.gpu.take());
-    if let Some(mut log) = play.frame_log.take() {
-        use std::io::Write;
-        let _ = log.flush();
-    }
-    log::finish();
+    play.shut_down();
     if let Some(code) = play.live_exit.filter(|c| *c != 0) {
         std::process::exit(code);
     }

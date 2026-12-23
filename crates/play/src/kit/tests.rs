@@ -898,7 +898,8 @@ fn device_buttons_slots_and_toasts() {
     let toast = Toast { id: "saved".into(), word: "Saved".into(), text: "there.".into(), button: Some("Undo".into()) };
     r.kit.toast(&r.ctx.clone(), toast);
     r.idle().idle();
-    let undo = r.find("Undo");
+    // (The hint bar names it too, drawn before the toast.)
+    let undo = r.kit.log.texts.iter().rfind(|t| t.text == "Undo").expect("the toast's button").ink.center();
     assert_eq!(r.click(undo), vec![Event::ToastButton("saved".into())]);
     assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "pressed, it goes");
     let toast = Toast { id: "saved".into(), word: "Saved".into(), text: "there.".into(), button: Some("Undo".into()) };
@@ -1445,4 +1446,45 @@ fn the_limits_name_what_is_over_them() {
         assert!(got.contains(want), "{want}: {got}");
     }
     assert!(!super::limits::problems(&pages, &["a"]).join("\n").contains("already on"));
+}
+
+#[test]
+fn the_hint_bar_names_undo_while_a_toast_offers_it() {
+    let mut r = Rig::page(vec![Row::switch("a", "A", ["Off", "On"], 0)]);
+    let cap = |r: &Rig, c: &str| r.kit.log.texts.iter().any(|t| t.text == c);
+    let key = if cfg!(target_os = "macos") { "Cmd+Z" } else { "Ctrl+Z" };
+    r.pad(Nav::Down);
+    assert!(!cap(&r, "View") && !cap(&r, key), "nothing to undo");
+    let toast = |button: &str| Toast {
+        id: "t".into(),
+        word: "Saved".into(),
+        text: "there.".into(),
+        button: Some(button.into()),
+    };
+    r.kit.toast(&r.ctx.clone(), toast("Undo"));
+    r.pad(Nav::Down);
+    r.idle();
+    assert!(cap(&r, "View"), "{:?}", r.kit.log.texts);
+    r.key(egui::Key::ArrowDown, egui::Modifiers::NONE);
+    r.idle();
+    assert!(cap(&r, key) && !cap(&r, "View"), "{:?}", r.kit.log.texts);
+    r.kit.toast(&r.ctx.clone(), toast("Set up"));
+    r.idle().idle();
+    assert!(!cap(&r, key), "another button is not Undo");
+}
+
+#[test]
+fn the_side_panel_s_last_row_has_room_for_its_box() {
+    let rows = (0..20).map(|i| Entry::Row(Row::link(&format!("r{i}"), "Row", ""))).collect();
+    let side = SidePanel { blocks: vec![rows], ..SidePanel::default() };
+    let mut r = Rig::new(Screen { layout: Layout::Side(side), over: None });
+    r.pad(Nav::Down);
+    r.pad(Nav::Up);
+    r.pad(Nav::Up);
+    for _ in 0..12 {
+        r.idle();
+    }
+    let (item, clip) = r.kit.log.focused[0];
+    let ring = item.expand(crate::focus::LIST_PAD * theme::scale_for(r.size.y) - 0.6);
+    assert!(ring.bottom() <= clip.bottom() + 0.6 && ring.top() >= clip.top() - 0.6, "{item:?} in {clip:?}");
 }

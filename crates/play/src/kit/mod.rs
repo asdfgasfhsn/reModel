@@ -26,7 +26,7 @@ mod field;
 #[cfg(test)]
 pub mod gallery;
 mod grid;
-mod hints;
+pub(crate) mod hints;
 pub mod limits;
 mod log;
 mod over;
@@ -586,7 +586,13 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Some(Over::Question(_)) => Focused::Nothing,
         None => focused,
     };
-    let bar = hints::bar(layout, over, about, cx.st.source, waiting);
+    let mut bar = hints::bar(layout, over, about, cx.st.source, waiting);
+    // (Before the hint bar, which names what a toast offers.)
+    cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
+    let undo = cx.st.toasts.iter().any(|t| t.0.button.as_deref() == Some(hints::UNDO));
+    if undo && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
+        bar = bar.with_undo(cx.st.source);
+    }
     let row = match focused {
         Focused::Row(r) => Some(r),
         _ => None,
@@ -627,8 +633,6 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
-    let time = cx.time;
-    cx.st.toasts.retain(|t| time - t.1 < t.0.life());
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
@@ -668,6 +672,16 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     for (t, _) in toasts {
         at.y += over::toast(cx, ui, &t, at, room) + 8.0 * cx.s;
     }
+}
+
+/// The texts among `shapes` that end in "…" for want of room.
+#[cfg(test)]
+pub(crate) fn cut_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let cut = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) if t.galley.elided => Some(t.galley.text().to_string()),
+        _ => None,
+    };
+    shapes.iter().filter_map(cut).collect()
 }
 
 /// This frame's presses, from the pad, the keyboard and hint bar clicks,

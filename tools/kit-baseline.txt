@@ -81,7 +81,6 @@ crates/play/src/launcher.rs	let name_font = FontId::new(18.0 * u, theme::semibol
 crates/play/src/launcher.rs	let p = ui.painter().clone();
 crates/play/src/launcher.rs	let p = ui.painter().clone();
 crates/play/src/launcher.rs	let para = p.layout(line, FontId::new(22.0 * u, theme::semibold()), FG, info_w);
-crates/play/src/launcher.rs	let shown = Color32::from_white_alpha(if dim { 90 } else { 255 });
 crates/play/src/launcher.rs	let tint = Color32::from_white_alpha((alpha * 255.0) as u8);
 crates/play/src/launcher.rs	let title = p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), FG, info_w);
 crates/play/src/launcher.rs	p.add(egui::Shape::convex_polygon(arrow, FG, Stroke::NONE));

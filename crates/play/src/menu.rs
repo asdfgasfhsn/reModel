@@ -976,6 +976,8 @@ mod tests {
         size: egui::Vec2,
         /// The text drawn in the last frame.
         texts: Vec<String>,
+        /// The texts of the last frame that end in "…" for want of room.
+        cut: Vec<String>,
         /// A network game's menu (the game runs on under it).
         running: bool,
         /// A same-screen link game's machine count.
@@ -1061,6 +1063,7 @@ mod tests {
                 dropped: false,
                 size: egui::vec2(1920.0, 1080.0),
                 texts: Vec::new(),
+                cut: Vec::new(),
                 running: false,
                 link: None,
                 kept: false,
@@ -1156,6 +1159,7 @@ mod tests {
                 actions.extend(menu.ui(ui.ctx(), s, prefs, &view, Some(&mut *b), navs));
             });
             out.textures_delta.clear();
+            self.cut = crate::kit::cut_texts(&out.shapes);
             self.texts = out
                 .shapes
                 .iter()
@@ -1884,6 +1888,17 @@ mod tests {
             assert!(r.shows(file), "{file}");
         }
         assert!(r.shows("Nothing is sent"));
+        // The hints are the focused row's; on Back and Save report, theirs.
+        let hint = |r: &Rig, what: &str| r.texts.iter().any(|t| t == what);
+        let mut seen = [false; 2];
+        for _ in 0..r.menu.report.items.len() + 2 {
+            r.run(&[&[Nav::Down], &[]]);
+            let on = r.menu.report.on_item();
+            assert_eq!(hint(&r, "Select"), on.is_none(), "{on:?}: {:?}", r.texts);
+            assert!(on.is_some() || !hint(&r, "Tick or untick"), "{:?}", r.texts);
+            seen[usize::from(on.is_some())] = true;
+        }
+        assert_eq!(seen, [true; 2], "the rows and the buttons");
         // Back goes to the kinds, and Back from there to the panel.
         r.run(&[&[Nav::Back], &[]]);
         assert_eq!(r.menu.report.step, Step::Kind);
@@ -1910,6 +1925,39 @@ mod tests {
         r.run(&[&[Nav::Back], &[]]);
         assert!(!r.menu.checking() && r.menu.report.step == Step::Items);
         assert!(!crate::inputcheck::with(|l| l.on));
+    }
+
+    #[test]
+    fn no_line_of_the_report_is_cut() {
+        use super::report::Step;
+        for size in [vec2(1280.0, 720.0), vec2(1600.0, 900.0), vec2(1920.0, 1080.0)] {
+            let mut r = Rig::new("daytona");
+            // (With the player's own fonts: the widths are theirs.)
+            (r.size, r.ctx) = (size, crate::kit::gallery::context(size));
+            r.open_report();
+            assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the kinds");
+            r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            assert_eq!(r.menu.report.step, Step::Items);
+            assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the items as they are here");
+            // Every item there, with a long size before its line.
+            for it in &mut r.menu.report.items {
+                (it.present, it.size) = (true, 888_888);
+            }
+            // (Down through them all: a row scrolled out of view isn't drawn.)
+            let (mut cut, mut seen) = (Vec::new(), Vec::new());
+            for _ in 0..r.menu.report.items.len() + 2 {
+                r.press(1, Nav::Down).run(&[&[] as &[Nav]; 30]);
+                seen.extend(r.texts.clone());
+                cut.extend(r.cut.iter().filter(|c| !cut.contains(*c)).cloned().collect::<Vec<_>>());
+            }
+            for it in &r.menu.report.items {
+                assert!(seen.iter().any(|t| t.ends_with(&it.sub)), "{size:?}: {} never showed: {seen:?}", it.name);
+            }
+            assert_eq!(cut, Vec::<String>::new(), "{size:?}: the items, all there");
+            r.menu.report.step = Step::Saved;
+            r.run(&[&[], &[]]);
+            assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: saved");
+        }
     }
 
     #[test]
