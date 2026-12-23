@@ -129,8 +129,13 @@ pub(super) fn places(s: &mut Settings, set: Option<&str>, keys: &[&'static str],
                 (named.clone(), named)
             }
         };
-        let own = if matches!(p.scope, Scope::Game(_)) { 0 } else { titles(p.own.iter(), set) };
-        out.push(Place { scope: p.scope, name, said, holds, own, wins: steps().any(|x| x.wins) });
+        let own = if matches!(p.scope, Scope::Game(_)) { 0 } else { keepers(&p.own, set) };
+        out.push(Place { scope: p.scope, name, said, holds, own, own_all: own, wins: steps().any(|x| x.wins) });
+    }
+    // With no game, a value for every game is what counts, and the likeliest
+    // choice: it comes first.
+    if set.is_none() {
+        out.sort_by_key(|p| p.scope != Scope::Default);
     }
     out
 }
