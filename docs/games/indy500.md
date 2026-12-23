@@ -198,6 +198,19 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 - *Confirmed (by running it):* **the settings are in the EEPROM** (40 words at first boot, the `S32A` record of the section above). GAME ASSIGNMENTS (seventh row from EXIT) GAME DIFFICULTY HARD and COIN ASSIGNMENTS' (eighth) COIN/CREDIT SETTING # 13 survived a restart from the saved EEPROM alone; the SRAM does not change with a setting. The title is not in `kept.rs`, so the player keeps `eeprom.bin` only: right.
 - *Confirmed (by running it):* other SRAM writes: bytes `0x4`-`0x7` change about once a second in attract (a counter or clock), with `0x0` as its carry; in a race on coin-start nothing else was written (not run to a game over, so any ranking or record is unconfirmed).
 
+## Contacts (for the rumble)
+
+*Confirmed (code read, and by running it):*
+
+- **Cars:** `0xAC230`, once a frame, sets `0x5440B0` to 1 while the player's car touches another and to 0
+  otherwise; the caller (`0xD78C`) then plays sound `0xAE0202`, at most once in 8 frames (`0x521B94`). Nothing goes to
+  the drive board. Looked at: frames 2837 (full gas) and 7518 (gas `0xC0`, wheel `0x7C`), both into the back of a car; from
+  the side not run.
+- **Walls:** `0x544150` (docs/force-feedback.md, section 7.3), with sound `0xAE0208`.
+- **Ground** under two of the wheels: `0x53C600` and `0x53C634`. The table at `0xE8E0` takes kinds 2 to 5 as grass for the drive board, 0, 1, 6
+  and 7 not. 1 is the road and 2 grass (pictures); 6 was read with the car on the yellow line at
+  the road's edge, *unconfirmed* what it is; 3 to 5 not seen.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/indy500.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
