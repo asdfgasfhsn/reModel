@@ -1411,3 +1411,23 @@ fn what_is_pressed_is_lit_while_a_row_listens() {
     d.rig.set(super::scenes::WHEEL, Element::axis(1), 0.4);
     assert_eq!(lit(&mut d).len(), 1);
 }
+
+/// At 4:3 the Pad tab gives the meters' room to the list, whatever has focus;
+/// they come while a row waits, and stay on the tuning pages.
+#[test]
+fn the_pad_tab_has_no_meters_at_4_3_until_a_row_waits() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(PAD));
+    for on in [None, Some("pad.gas.axis"), Some("pad.shiftup"), Some("steering")] {
+        d.focused = on.map(String::from);
+        let p = page(&mut d);
+        assert!(p.meters.is_some() && p.meters_folded_narrow, "{on:?}");
+    }
+    d.act(Event::Listen("pad.gas.axis".into()));
+    assert!(!page(&mut d).meters_folded_narrow);
+    d.act(Event::CancelListen("pad.gas.axis".into()));
+    assert!(page(&mut d).meters_folded_narrow);
+    d.act(Event::Activate("steering".into()));
+    let p = page(&mut d);
+    assert!(p.meters.is_some() && !p.meters_folded_narrow);
+}

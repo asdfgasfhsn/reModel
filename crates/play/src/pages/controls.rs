@@ -421,6 +421,9 @@ impl Controls {
                         p.groups.push(Group::new("Every pad", links));
                     }
                     p.meters = self.pad_meters(v, None);
+                    // At 4:3 they leave too few rows; while one waits they
+                    // show that the pad is heard.
+                    p.meters_folded_narrow = self.listen.is_none();
                 }
                 _ => {
                     self.waiting_group(v, &mut p);
