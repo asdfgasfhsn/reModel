@@ -1473,7 +1473,8 @@ impl crate::Play {
             KeyCode::Escape | KEY => Some(Action::Leave),
             KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter => Some(Action::Take),
             KeyCode::F5 => Some(Action::Save),
-            KeyCode::KeyH => {
+            // (T is what the dock's cap says, as in the other dock.)
+            KeyCode::KeyH | KeyCode::KeyT => {
                 m.ui = !m.ui;
                 None
             }

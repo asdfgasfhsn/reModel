@@ -52,9 +52,11 @@ impl State {
             return;
         }
         let wipe = &mut self.wipe;
-        egui::Area::new(egui::Id::unique("remodel-wipe")).order(egui::Order::Background).fixed_pos(vis.min).show(
-            ctx,
-            |ui| {
+        egui::Area::new(egui::Id::unique("remodel-wipe"))
+            .order(egui::Order::Background)
+            .fixed_pos(vis.min)
+            .fade_in(false)
+            .show(ctx, |ui| {
                 let r = ui.allocate_rect(vis, Sense::click_and_drag());
                 if r.hovered() || r.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -75,7 +77,13 @@ impl State {
                 let c = pos2(x, vis.center().y);
                 p.circle_filled(c, 22.0 * s, theme::TEXT);
                 p.circle_stroke(c, 20.0 * s, Stroke::new(4.0 * s, theme::CYAN));
-                p.text(c, Align2::CENTER_CENTER, "◂▸", FontId::new(16.0 * s, theme::bold()), theme::INK);
+                // (Drawn: the fonts have no small triangles.)
+                for dir in [-1.0, 1.0] {
+                    let tip = c + vec2(11.0 * dir, 0.0) * s;
+                    let back = c + vec2(3.0 * dir, 0.0) * s;
+                    let points = vec![tip, back + vec2(0.0, -6.0) * s, back + vec2(0.0, 6.0) * s];
+                    p.add(egui::Shape::convex_polygon(points, theme::INK, Stroke::NONE));
+                }
                 let tag = |p: &egui::Painter, pos: egui::Pos2, align: Align2, text: String, colour: Color32| {
                     let g = p.layout_no_wrap(text, FontId::new(16.0 * s, theme::semibold()), colour);
                     let size = g.size() + vec2(24.0 * s, 10.0 * s);
@@ -99,8 +107,7 @@ impl State {
                     format!("After: {}", style.label()),
                     theme::CYAN_LIGHT,
                 );
-            },
-        );
+            });
     }
 
     /// Set `wipe_rect` from the divider's place (after the pad moved it this

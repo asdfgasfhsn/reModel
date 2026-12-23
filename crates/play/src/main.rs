@@ -6927,9 +6927,14 @@ impl Play {
                 }
                 menu::Action::Factory => self.factory_settings(),
                 menu::Action::Photo => {
+                    // (Its hints name what opened it.)
+                    let pad = self.menu.pad_used;
                     self.set_menu(false);
                     if let Err(e) = self.enter_photo() {
                         self.menu.error(format!("Photo mode: {e}"));
+                    }
+                    if let Some(m) = &mut self.photo {
+                        m.pad_used = pad;
                     }
                 }
                 menu::Action::Bindings => {

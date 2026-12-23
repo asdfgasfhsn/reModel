@@ -46,7 +46,7 @@ photo mode and the game goes on.
 | Zoom (field of view) | Z, X | LT, RT |
 | Focus on a point | double-click it | |
 | HUD on or off | Tab | X |
-| Dock on or off (Hide UI: only the picture is left, and a small "Show" button) | H | Y |
+| Dock on or off (Hide UI: only the picture is left, and a small "Show" button) | T or H | Y |
 | Reset the camera | Backspace | Select |
 | Tabs | `[` `]`, or click | LB, RB |
 | The dock's cells | PageUp, PageDown to walk them, `,` `.` to change one; or click its arrows (held, they repeat) | d-pad up and down walk the cells (down off the last goes to the tab bar, up comes back), left and right change the one focused (held, they repeat) or move along the bar |

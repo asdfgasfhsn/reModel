@@ -1016,6 +1016,11 @@ impl Pages {
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
         }
+        // Compare's divider over the picture, under the dock.
+        match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
+            Some(t) => picture.show_wipe(ctx, settings.preset, view, !t.hidden),
+            None => picture.compare = false,
+        }
         if self.still {
             // (What the kit makes of the frame is dropped.)
             self.kit.show(ctx, &screen, &Input { pad: &[], back_held: 0.0 });
@@ -1390,11 +1395,6 @@ impl Pages {
         if let Some((tab, from, compare)) = open {
             self.open_tune(tab, &from, compare);
             ctx.request_repaint();
-        }
-        // Compare's divider over the picture, under the dock.
-        match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
-            Some(t) => picture.show_wipe(ctx, settings.preset, view, !t.hidden),
-            None => picture.compare = false,
         }
         // A slider being dragged changes its value many times a second: it is
         // saved, and where it is set looked up, once it is let go.

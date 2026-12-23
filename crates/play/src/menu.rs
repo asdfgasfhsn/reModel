@@ -1519,6 +1519,27 @@ mod tests {
         assert!(r.shows("PICTURE · LIGHT"), "the dock stays: {:?}", r.texts);
     }
 
+    /// The dock by mouse, in a network game (which runs on under it, and is
+    /// sent nothing), and nothing of it is left once the menu closes.
+    #[test]
+    fn the_dock_by_mouse_leaves_nothing_behind() {
+        use crate::pages::Section;
+        let mut r = Rig::new("daytona");
+        r.running = true;
+        r.run(&[&[]]).take("settings");
+        r.menu.pages.open(Section::Picture, true);
+        r.run(&[&[], &[]]).click_row("compare").run(&[&[], &[], &[]]);
+        assert!(r.shows("Compare: on") && r.menu.wipe_rect().is_some(), "{:?}", r.texts);
+        assert!(r.actions.is_empty(), "{:?}", r.names());
+        r.menu.open = false;
+        r.run(&[&[], &[]]);
+        assert_eq!(r.menu.wipe_rect(), None);
+        assert!(!r.shows("Compare") && !r.shows("Before:"), "{:?}", r.texts);
+        r.menu.open = true;
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Resume") && r.menu.wipe_rect().is_none(), "{:?}", r.texts);
+    }
+
     /// With no game's picture there is nothing to tune over.
     #[test]
     fn no_dock_without_a_picture() {
