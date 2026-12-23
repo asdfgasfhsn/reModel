@@ -13,7 +13,9 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.23.0-rc1 (2026-12-24): settings on one screen, controller set-up and rumble
+
+This is a release candidate, for trying out before 0.23.0. Changes to the menus are still to come.
 
 **Wheels, pedals, shifters and other controllers without a gamepad's layout have to be set up again** (Settings > Controls, **Set up**). Until 0.22 they were read as if they were gamepads, so a pedal could arrive as a trigger or not at all. Gamepads work as before.
 
@@ -33,6 +35,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
   - Needles, bars, map markers and ammo cylinders drawn as 3D parts now stay with their dials, labels and maps in `motoraid`, `von`, `desert`, `waverunr`, `sgt24h`, `skisuprg`, `dynamcop`, `manxtt`, `vcop` and `vcop2`.
   - Clocks, messages ("RING OUT", "TIME IS UP", "INSERT COIN(S)") and ranking tables are no longer pulled apart, and select screens keep their labels on their panels.
   - The sides of menus and titles are black where they were bright blue or white (`daytona`, `desert`, `bel`, `vf2`, `schamp`, `motoraid`). Black bars, fades, title cards, dimming and the red flash of a hit reach the edges. Both also with HUD position on Centred.
+  - Text that a game slides across the screen (`daytona`'s ROLLING START banner, `topskatr`'s CREDIT, the rankings in `srallyc`) crosses the wide picture without jumping from side to side. Still open: `skytargt`'s ranking comes in smoothly but jumps once as it leaves, a few such jumps remain in other games, a slow line in `dynabb97` drifts the wrong way for a second, and very wide lines are cut inside the edges on their way.
   - Still open: hard joins in the sky of `doa` and `lastbrnx`, and places where a game's own scenery ends.
 - Model 2A games: polygons at almost the same depth are drawn in one steady order, so the windows of the stone building at Sega Rally's Desert start no longer flicker (#56), nor does a railing in Virtua Cop 2. The rule fits what the games show; the board's own is not confirmed. Other boards are unchanged.
 - **Rumble in six driving games, on by default for gamepads** (#25; Settings > Controls > Pad > Rumble turns it off, or sets the strength). Tried with one pad, a DualShock 4 on Linux; macOS has none.
