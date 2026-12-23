@@ -59,6 +59,14 @@ fn draw(gpu: &Gpu, scene: &Scene, (w, h): (u32, u32)) -> Vec<u8> {
     let mut kit = kit(scene);
     let texture = ctx.load_texture("kit-picture", picture(), egui::TextureOptions::LINEAR);
     kit.set_picture(PICTURE, texture.id());
+    // (Held while it draws.)
+    let _art = scene.figure.clone().map(|f| {
+        let image = f.art.and_then(crate::figure::load);
+        let art = image.map(|i| ctx.load_texture("figure", i, egui::TextureOptions::LINEAR));
+        let id = art.as_ref().map(|t| t.id());
+        kit.set_figure(Some(Box::new(move |p, r, s| f.draw(p, r, s, id))));
+        art
+    });
     let under = |ui: &mut egui::Ui| {
         let r = Rect::from_min_size(egui::Pos2::ZERO, size);
         let p = ui.painter();
@@ -203,6 +211,7 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
             typing: None,
             open: None,
             toasts: Vec::new(),
+            figure: None,
         })
     };
     let scenes = &move || -> Vec<Scene> {

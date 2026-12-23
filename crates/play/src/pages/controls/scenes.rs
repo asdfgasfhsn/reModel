@@ -34,6 +34,7 @@ pub struct PageScene {
     pub on: On,
     /// A binding row with its options open.
     pub options: bool,
+    pub figure: Option<crate::figure::Figure>,
 }
 
 /// The page over a game and its devices.
@@ -81,6 +82,11 @@ impl Desk {
     pub fn screen(&mut self) -> Screen {
         let v = view!(self);
         self.page.screen(&v)
+    }
+
+    pub fn figure(&mut self) -> Option<crate::figure::Figure> {
+        let v = view!(self);
+        self.page.figure(&v)
     }
 
     pub fn view(&mut self) -> View<'_> {
@@ -202,7 +208,8 @@ impl Desk {
 
     fn scene(&mut self, name: &str, on: On) -> PageScene {
         self.focused = if let On::Row(r) = &on { Some(r.clone()) } else { None };
-        PageScene { name: format!("controls-{name}"), screen: self.screen(), on, options: false }
+        let figure = self.figure();
+        PageScene { name: format!("controls-{name}"), screen: self.screen(), on, options: false, figure }
     }
 
     /// The first row of the page, whatever it is.
@@ -326,6 +333,20 @@ pub fn scenes() -> Vec<PageScene> {
             out.push(d.scene(&format!("{kind}-{name}"), On::Row(first)));
         }
     }
+
+    // A Sony pad, its focused row's part lit; then one listening, a button
+    // nothing is on held.
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(PAD));
+    d.pad.style = crate::controls::PadStyle::SideBySide;
+    out.push(d.scene("pad-sony", row("pad.shiftup")));
+    out.push(d.scene("pad-axis", row("pad.gas.axis")));
+    d.act(Event::Listen("pad.shiftup".into()));
+    d.pad.held = 1 << romset::PadButton::ALL.iter().position(|b| *b == romset::PadButton::LeftStick).unwrap();
+    out.push(d.scene("pad-listening", row("pad.shiftup")));
+    d.act(Event::Close);
+    d.act(Event::SubTab(KEYS));
+    out.push(d.scene("keys-focus", row("key.shiftup")));
 
     // From the launcher.
     let mut d = Desk::new("daytona");

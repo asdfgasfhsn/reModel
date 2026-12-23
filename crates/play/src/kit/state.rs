@@ -30,6 +30,8 @@ pub struct Open {
 
 #[derive(Default)]
 pub struct State {
+    /// Draws the page's device figure where the panel keeps room, at a scale.
+    pub figure: Option<super::DrawFigure>,
     pub focus: Focus,
     /// The overlay's own focus, so the page keeps its place beneath.
     pub over: Focus,

@@ -33,6 +33,8 @@ pub struct Scene {
     /// A List or Binding row with its overlay open.
     pub open: Option<(String, bool)>,
     pub toasts: Vec<Toast>,
+    /// The page's device figure.
+    pub figure: Option<crate::figure::Figure>,
 }
 
 /// A context set up as the player's, for a window of `size`.
@@ -48,6 +50,9 @@ pub fn context(size: Vec2) -> Context {
 pub fn kit(scene: &Scene) -> Kit {
     let mut kit = Kit::default();
     kit.st.source = scene.source;
+    if let Some(f) = scene.figure.clone() {
+        kit.set_figure(Some(Box::new(move |p, r, s| f.draw(p, r, s, None))));
+    }
     if let Some(on) = scene.focus {
         kit.st.remember.insert(super::key(&scene.screen.layout), on);
     }

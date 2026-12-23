@@ -159,9 +159,11 @@ next `Screen` says so.
   in `List::query`; the field is the kit's, and `Query` tells you what it
   holds. Matching is yours.
 - `Kit::toast` shows one (three at most). The same id replaces it; a click
-  puts it away.
-- `Page::figure` keeps room in the detail panel; `Frame::figure` says where,
-  and you draw it there. It is absent at 4:3.
+  puts it away. On a page they stand at the foot, over the hint bar (at 4:3
+  over the help); while the focused row is there, at the top.
+- `Page::figure` keeps room at the detail panel's top; what you gave
+  `Kit::set_figure` draws there. It is absent at 4:3. `Page::meters_folded`
+  leaves the meters out of the panel.
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
   names by number.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next

@@ -24,7 +24,7 @@ mod event;
 mod example;
 mod field;
 #[cfg(test)]
-mod gallery;
+pub mod gallery;
 mod grid;
 mod hints;
 pub mod limits;
@@ -59,6 +59,9 @@ pub struct Kit {
     log: log::Log,
 }
 
+/// Draws a figure in a rectangle at a scale.
+pub type DrawFigure = Box<dyn Fn(&egui::Painter, egui::Rect, f32)>;
+
 /// What a frame gave back.
 #[derive(Debug, Default)]
 pub struct Frame {
@@ -78,6 +81,8 @@ struct Cx<'a> {
     time: f64,
     /// Something lies over the page.
     covered: bool,
+    /// Where the page's rows end: toasts stand on it.
+    foot: f32,
     figure: Option<Rect>,
     /// Typing ended this frame: keep what was typed, or drop it.
     typed: Option<bool>,
@@ -326,6 +331,11 @@ impl Kit {
         self.st.toasts.drain(..extra);
     }
 
+    /// What draws the page's figure ([`spec::Page::figure`]) from now on.
+    pub fn set_figure(&mut self, draw: Option<DrawFigure>) {
+        self.st.figure = draw;
+    }
+
     /// Put a toast away.
     pub fn dismiss(&mut self, id: &str) {
         self.st.toasts.retain(|t| t.0.id != id);
@@ -433,6 +443,7 @@ impl Kit {
             time,
             covered: shown.is_some(),
             figure: None,
+            foot: full.bottom() - grid::HINT_H * s,
             typed: None,
         };
         let over = shown.as_deref();
@@ -561,12 +572,36 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Dock(_) => 64.0,
         Layout::Side(_) => grid::TOAST_PAD,
     };
-    let mut at = full.min + egui::vec2(grid::TOAST_PAD, top) * cx.s;
+    let page = matches!(layout, Layout::Page(_));
+    let left = if page { (grid::frame(full, cx.s).0 - full.left()) / cx.s } else { grid::TOAST_PAD };
+    let mut at = full.min + egui::vec2(left, top) * cx.s;
     let room = match layout {
         Layout::Side(_) => full.width() - (grid::SIDE_W + 2.0 * grid::TOAST_PAD) * cx.s,
-        _ => (full.width() - 2.0 * grid::TOAST_PAD * cx.s).min(grid::TOAST_W * cx.s),
+        _ => (full.width() - 2.0 * left * cx.s).min(grid::TOAST_W * cx.s),
     };
-    for (t, _) in cx.st.toasts.clone() {
+    let mut toasts = cx.st.toasts.clone();
+    if page && !toasts.is_empty() {
+        // At the page's foot, or at the top if what has focus is there; as
+        // many as leave it clear, the newest first.
+        let gap = 8.0 * cx.s;
+        let sizes: Vec<_> = toasts.iter().map(|(t, _)| over::toast_size(cx, ui, t, room)).collect();
+        let focus = if over.is_some() { &cx.st.over } else { &cx.st.focus };
+        let on = focus.focused_rect().map(|r| r.expand(8.0 * cx.s));
+        let place = |sizes: &[egui::Vec2]| {
+            let size = sizes.iter().fold(egui::Vec2::ZERO, |a, b| egui::vec2(a.x.max(b.x), a.y + b.y + gap));
+            let ways = [cx.foot - size.y, at.y].map(|y| Rect::from_min_size(egui::pos2(at.x, y), size));
+            ways.into_iter().find(|w| !on.is_some_and(|r| r.intersects(*w))).map(|w| w.top())
+        };
+        let fit = (0..toasts.len()).find_map(|skip| Some((skip, place(&sizes[skip..])?)));
+        match fit {
+            Some((skip, y)) => {
+                toasts.drain(..skip);
+                at.y = y;
+            }
+            None => toasts.clear(),
+        }
+    }
+    for (t, _) in toasts {
         at.y += over::toast(cx, ui, &t, at, room) + 8.0 * cx.s;
     }
 }

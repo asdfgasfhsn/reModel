@@ -233,7 +233,7 @@ fn a_row_name_is_never_truncated() {
 
 #[test]
 fn nothing_that_carries_meaning_is_under_16_points() {
-    every(|at, _, log, painted, s| {
+    every(|at, scene, log, painted, s| {
         for t in &log.texts {
             let least = if t.role == Role::Cap { grid::CAP_SIZE } else { grid::TEXT };
             assert!(t.size >= least, "{at}: {:?} is {} points", t.text, t.size);
@@ -242,10 +242,36 @@ fn nothing_that_carries_meaning_is_under_16_points() {
         // the check above.
         for (text, size) in painted {
             let known = log.texts.iter().any(|t| &t.text == text);
+            // (A page's figure is the caller's, and drawn by it.)
+            let known = known || scene.figure.as_ref().is_some_and(|f| f.draws(text));
             assert!(known, "{at}: {text:?} was painted past the pen");
             assert!(*size >= grid::CAP_SIZE * s - 0.01, "{at}: {text:?} is {size} screen points at scale {s}");
         }
     });
+}
+
+/// What stands under a figure in the detail panel ends over the hint bar.
+#[test]
+fn the_panel_under_a_figure_fits() {
+    let mut seen = 0;
+    for scene in gallery::scenes().into_iter().filter(|s| s.figure.is_some()) {
+        let Layout::Page(p) = &scene.screen.layout else { continue };
+        for size in SIZES {
+            let (log, _, s) = lay(&scene, size);
+            let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0 as f32, size.1 as f32));
+            let Some(panel) = page::columns(full, s, p.stage).1 else { continue };
+            let foot = full.bottom() - grid::HINT_H * s;
+            for t in log
+                .texts
+                .iter()
+                .filter(|t| t.within.left() >= panel.left() && t.within.top() < foot && t.role != Role::Cap)
+            {
+                assert!(t.ink.bottom() <= foot, "{} at {size:?}: {:?} is cut", scene.name, t.text);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0);
 }
 
 #[test]
@@ -338,6 +364,7 @@ fn scene_of(layout: Layout) -> Scene {
         typing: None,
         open: None,
         toasts: Vec::new(),
+        figure: None,
     }
 }
 
@@ -820,6 +847,60 @@ fn device_buttons_slots_and_toasts() {
     r.time += 6.0;
     r.idle();
     assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "a toast goes by itself");
+}
+
+/// Toasts stand at the page's foot, over the hint bar (and the help lines at
+/// 4:3), and never on the row with focus.
+#[test]
+fn toasts_keep_off_the_focused_row() {
+    let rows: Vec<Row> = (0..30)
+        .map(|i| {
+            Row::new(
+                &format!("r{i}"),
+                &format!("Row {i}"),
+                Control::Switch { names: ["Off".into(), "On".into()], at: 0 },
+            )
+        })
+        .collect();
+    let meter =
+        |i| Meter { label: format!("Axis {i}"), value: 0.0, centred: true, reading: "0".into(), watched: false };
+    let meters = Meters { title: "Now".into(), meters: (0..6).map(meter).collect() };
+    let mut fewer = false;
+    for (size, meters) in SIZES.into_iter().flat_map(|s| [(s, None), (s, Some(&meters))]) {
+        let mut r = Rig::page(rows.clone());
+        if let Layout::Page(p) = &mut r.screen.layout {
+            p.meters = meters.cloned();
+        }
+        r.size = vec2(size.0 as f32, size.1 as f32);
+        r.ctx = gallery::context(r.size);
+        r.idle().idle();
+        let s = theme::scale_for(r.size.y);
+        let (mut low, mut high) = (0, 0);
+        for i in 0..30 {
+            let toast =
+                |id: &str| Toast { id: id.into(), word: "New".into(), text: "one.".into(), button: Some("Go".into()) };
+            r.kit.toast(&r.ctx.clone(), toast("a"));
+            r.kit.toast(&r.ctx.clone(), toast("b"));
+            r.kit.toast(&r.ctx.clone(), toast("c"));
+            r.idle().idle();
+            let row = r.kit.log.focused[0].0;
+            let toasts: Vec<Rect> = r.kit.log.texts.iter().filter(|t| t.text == "New one.").map(|t| t.within).collect();
+            assert!(!toasts.is_empty(), "{size:?} row {i}: none shows");
+            fewer |= toasts.len() < 3;
+            for t in &toasts {
+                assert!(!t.intersects(row), "{size:?} row {i}: {t:?} on {row:?}");
+                assert!(t.bottom() <= r.size.y - grid::HINT_H * s, "{size:?} row {i}: {t:?}");
+            }
+            if toasts[0].top() > (page::UNDER_TABS + 1.0) * s {
+                low += 1
+            } else {
+                high += 1
+            }
+            r.pad(Nav::Down);
+        }
+        assert!(low > 0 && high > 0, "{size:?}: {low} at the foot, {high} at the top");
+    }
+    assert!(fewer, "a short list has room for some only");
 }
 
 // ---- who has the keys ----

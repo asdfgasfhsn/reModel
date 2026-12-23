@@ -1,6 +1,6 @@
 # Controller art
 
-The pictures on the player's Controls page (`crates/play/src/menu/figure.rs`):
+The pictures on the player's Controls page (`crates/play/src/figure.rs`):
 a gamepad (two layouts), a light gun, and a wheel with pedals. Original
 images with no text, logos or brand marks, and not modelled on any real
 product.

@@ -367,6 +367,28 @@ impl Bind {
         format!("the binding for {}", games(kind))
     }
 
+    /// Another row has one of its inputs too.
+    pub fn shares(&self) -> bool {
+        self.also.is_some()
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    pub fn tokens(&self) -> &[String] {
+        &self.cell.tokens
+    }
+
+    /// The input it is, if a cabinet's kind has it.
+    pub fn kind(&self) -> Option<K> {
+        if let At::Role(r, _) = self.at {
+            r.role().map(|r| r.1)
+        } else {
+            None
+        }
+    }
+
     /// One of a gear lever's.
     pub fn is_gear(&self) -> bool {
         matches!(self.at, At::Role(RoleRef::Role(K::Gear(_) | K::Neutral), _))

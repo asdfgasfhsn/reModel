@@ -98,6 +98,12 @@ impl Focus {
     }
 
     /// The focused widget.
+    /// Where the focused item was drawn this frame.
+    pub fn focused_rect(&self) -> Option<Rect> {
+        let on = self.focused()?;
+        self.items.iter().find(|i| i.id == on).map(|i| i.rect)
+    }
+
     pub fn focused(&self) -> Option<Id> {
         self.on.map(|o| o.0)
     }

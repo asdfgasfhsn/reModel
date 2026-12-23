@@ -1240,3 +1240,174 @@ fn made_up_devices_count_as_controllers_on_every_system() {
         assert_eq!(cards(&mut d).is_empty(), os == "linux", "{os}");
     }
 }
+
+/// Every part a game binds has one label, inside the panel at every size and
+/// whole; what is lit is the focused row's. Every drawn kind and no other has
+/// a picture.
+#[test]
+fn the_pictures_label_what_the_game_binds() {
+    use crate::controls::PadStyle;
+    use crate::figure::{self, Part};
+    use crate::kit::gallery;
+    use romset::bindings::Input;
+    use std::cell::Cell;
+    use std::collections::HashSet;
+    use std::rc::Rc;
+    for g in romset::games::ALL {
+        let mut d = Desk::new(g.id);
+        for style in [PadStyle::Offset, PadStyle::SideBySide] {
+            d.pad.style = style;
+            for (tab, class) in [(DEVICES, ClassSel::Named), (PAD, ClassSel::Pad), (KEYS, ClassSel::Keyboard)] {
+                d.act(Event::SubTab(tab));
+                d.focused = None;
+                let drawn = tab != DEVICES || matches!(g.cabinet, Cabinet::Driving | Cabinet::Gun);
+                let Some(f) = d.figure() else {
+                    assert!(!drawn, "{} tab {tab}: no picture", g.id);
+                    continue;
+                };
+                assert!(drawn, "{} tab {tab}", g.id);
+                let parts: HashSet<Part> = f.marks.iter().map(|m| m.part).collect();
+                assert_eq!(parts.len(), f.marks.len(), "{} tab {tab}: a part labelled twice", g.id);
+                let rows = binds::rows(&d.view(), class);
+                for r in rows {
+                    d.focused = Some(r.id.clone());
+                    let lit = d.figure().unwrap();
+                    let at = format!("{} {}", g.id, r.id);
+                    let marks: HashSet<Part> = lit.marks.iter().filter(|m| m.lit).map(|m| m.part).collect();
+                    let keys: HashSet<&str> = lit.keys.iter().filter(|k| k.1.lit).map(|k| k.0.as_str()).collect();
+                    let inputs: Vec<Input> = r.tokens().iter().filter_map(|t| Input::parse(t)).collect();
+                    match class {
+                        // Its own inputs' parts and no others.
+                        ClassSel::Pad => {
+                            let mut own: HashSet<Part> = figure::pad_parts(&inputs).into_iter().collect();
+                            for a in r.tokens().iter().filter_map(|t| romset::bindings::Axis::parse(t)) {
+                                own.extend(figure::axis_buttons(a.axis).iter().map(|b| Part::Pad(*b)));
+                            }
+                            assert_eq!(marks, own, "{at}");
+                            assert!(own.is_empty() == r.tokens().is_empty(), "{at}: nowhere");
+                        }
+                        ClassSel::Keyboard => {
+                            for i in &inputs {
+                                let Input::Key(k) = i else { continue };
+                                let listed = f.loose.iter().any(|l| *l == format!("{} ({})", r.name, i.text()));
+                                assert!(keys.contains(k.as_str()) != listed, "{at}: {k}");
+                            }
+                            assert!(keys.iter().all(|k| inputs.contains(&Input::Key(k.to_string()))), "{at}: {keys:?}");
+                        }
+                        // One part, what the row does; none for the rest.
+                        ClassSel::Named => {
+                            use figure::{GunPart as G, WheelPart as W};
+                            let own = match (g.cabinet, r.kind()) {
+                                (Cabinet::Driving, Some(K::Steer)) => Some(Part::Wheel(W::Rim)),
+                                (Cabinet::Driving, Some(K::Gas)) => Some(Part::Wheel(W::Gas)),
+                                (Cabinet::Driving, Some(K::Brake)) => Some(Part::Wheel(W::Brake)),
+                                (Cabinet::Driving, Some(K::ShiftUp)) => Some(Part::Wheel(W::PaddleRight)),
+                                (Cabinet::Driving, Some(K::ShiftDown)) => Some(Part::Wheel(W::PaddleLeft)),
+                                (Cabinet::Gun, Some(K::Trigger)) => Some(Part::Gun(G::Trigger)),
+                                _ => None,
+                            };
+                            assert_eq!(marks, own.into_iter().collect(), "{at}");
+                        }
+                    }
+                }
+                d.focused = None;
+                let screen = d.screen();
+                for size in gallery::SIZES {
+                    let at = format!("{} tab {tab} {style:?} at {size:?}", g.id);
+                    let size = egui::vec2(size.0 as f32, size.1 as f32);
+                    let ctx = gallery::context(size);
+                    let mut kit = crate::kit::Kit::default();
+                    let seen = Rc::new(Cell::new(None));
+                    let (to, fig) = (seen.clone(), f.clone());
+                    kit.set_figure(Some(Box::new(move |p, r, s| {
+                        let laid = fig.lay(p, r, s);
+                        for l in &laid.placed {
+                            let t = &laid.tags[l.index].text;
+                            let font = figure::semibold(s, 16.0);
+                            let w = p.layout_no_wrap(t.clone(), font, egui::Color32::WHITE).size().x;
+                            assert!(r.contains_rect(l.label), "{t}: {:?} out of {r:?}", l.label);
+                            assert!(w <= l.label.width() - 4.0 * s, "{t}: {w} in {}", l.label.width());
+                        }
+                        assert!(r.expand(0.5).contains_rect(laid.picture));
+                        assert!(!fig.loose_line(p, laid.line.width(), s).elided, "{:?} is cut", fig.loose);
+                        to.set(Some((laid.placed.len(), r.height() / s)));
+                    })));
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        kit.show(ui.ctx(), &screen, &crate::kit::Input { pad: &[], back_held: 0.0 });
+                    });
+                    out.textures_delta.clear();
+                    // (At 4:3 there is no detail panel, and no picture.)
+                    let Some((labels, h)) = seen.get() else {
+                        assert!(size.x / size.y < 1.4, "{at}: not drawn");
+                        continue;
+                    };
+                    assert_eq!(labels, f.marks.len(), "{at}");
+                    assert!(h >= f.height() - 0.5, "{at}: only {h}");
+                }
+            }
+        }
+    }
+}
+
+/// Under the wheel two rows are enough for all a driving game can have bound.
+#[test]
+fn what_the_wheel_has_no_place_for_fits_under_it() {
+    use crate::figure::Figure;
+    let mut most = Figure::default();
+    for g in romset::games::ALL.iter().filter(|g| g.cabinet == Cabinet::Driving) {
+        let mut d = Desk::new(g.id);
+        let key = d.wheel();
+        for r in d.rig.j.bindings(&d.rig.b).into_iter().filter(|r| r.in_game && !r.analog).enumerate() {
+            let (n, r) = r;
+            let element = Element::button(0x120 + n as u16);
+            let token = crate::joy::Token::Joy(romset::bindings::joy::JoyToken {
+                device: key,
+                element,
+                part: romset::bindings::joy::Part::Whole,
+            });
+            let at = crate::joy::Target { role: r.role, scope: crate::joy::Scope::Game };
+            let _ = d.rig.j.bind(&at, token, Default::default(), &mut d.rig.b);
+        }
+        let f = d.figure().unwrap();
+        if f.loose.join(", ").len() > most.loose.join(", ").len() {
+            most = f;
+        }
+    }
+    println!("{:?}", most.loose);
+    assert!(most.loose.len() > 3, "{:?}", most.loose);
+    for size in crate::kit::gallery::SIZES {
+        let ctx = crate::kit::gallery::context(egui::vec2(size.0 as f32, size.1 as f32));
+        let s = crate::theme::scale_for(size.1 as f32);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            // (The panel at its narrowest.)
+            assert!(!most.loose_line(ui.painter(), 420.0 * s, s).elided, "{size:?}: {:?}", most.loose);
+        });
+        out.textures_delta.clear();
+    }
+}
+
+/// While a row listens what is pressed is lit, and only then.
+#[test]
+fn what_is_pressed_is_lit_while_a_row_listens() {
+    use crate::figure::Part;
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(PAD));
+    d.pad.held = 1 << PadButton::ALL.iter().position(|b| *b == PadButton::LeftStick).unwrap();
+    let lit = |d: &mut Desk| -> Vec<Part> {
+        d.figure().unwrap().marks.into_iter().filter(|m| m.lit).map(|m| m.part).collect()
+    };
+    assert_eq!(lit(&mut d), []);
+    d.act(Event::Listen("pad.shiftup".into()));
+    assert_eq!(lit(&mut d), [Part::Pad(PadButton::LeftStick)]);
+    // A wheel's part by its role, from what is bound to it.
+    let mut d = Desk::new("daytona");
+    d.set_up();
+    d.act(Event::Listen("device.shiftup".into()));
+    assert_eq!(lit(&mut d), []);
+    d.rig.set(super::scenes::WHEEL, Element::axis(1), 0.4);
+    assert_eq!(lit(&mut d).len(), 1);
+}

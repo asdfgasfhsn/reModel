@@ -15,15 +15,15 @@
 //! "also ...") and the capture says so. The bindings are kept for the game
 //! (`settings::save_bindings`); the summary names whose values the page edits.
 
-use super::figure::{self, Art, GunPart, Part, Placed, Shape, Spot, Tag, WheelPart};
 use super::{pill, regions, side_panel, Menu, Page, PanelSpec, Regions, View};
 use crate::controls::{is_stick, Curve, PadLive, PadStyle, Response};
+use crate::figure::{self, axis_buttons, draw_labels, fit, highlight, semibold, Art, GunPart, Part, Tag, WheelPart};
 use crate::focus::Focus;
 use crate::launcher::Nav;
 use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use crate::theme::{self, Chip};
-use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Rect, Sense, Shape as Mesh, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Rect, Sense, Stroke};
 use romset::bindings::{Accepts, Bindings, Input, Slot, Value};
 use romset::{Game, Kind, PadAxis, PadButton};
 use std::collections::HashMap;
@@ -260,18 +260,6 @@ pub(super) fn clear_device(b: &mut Bindings, slot: Slot, device: Device) -> bool
     }
 }
 
-/// Which parts of the pad a pad axis is.
-fn axis_buttons(a: PadAxis) -> &'static [PadButton] {
-    match a {
-        PadAxis::None => &[],
-        PadAxis::LeftStickX | PadAxis::LeftStickY => &[PadButton::LeftStick],
-        PadAxis::RightStickX | PadAxis::RightStickY => &[PadButton::RightStick],
-        PadAxis::LeftTrigger => &[PadButton::LeftTrigger],
-        PadAxis::RightTrigger => &[PadButton::RightTrigger],
-        PadAxis::Triggers => &[PadButton::LeftTrigger, PadButton::RightTrigger],
-    }
-}
-
 /// An action's part on the wheel or gun picture, by what the manifest calls
 /// it (the names are the cabinet's: `wheel`, `gas`, `brake`, `shiftup`,
 /// `trigger1`); None for those the picture has no part for.
@@ -333,18 +321,7 @@ pub(super) fn part_actions(b: &Bindings, device: Device, art: Art, rows: &[Row])
             Device::Pad => {
                 match value {
                     Some(Value::Inputs(list)) => {
-                        // A stick direction is the stick's part, unless it
-                        // only stands in for the d-pad's.
-                        parts.extend(list.iter().filter_map(|i| match i {
-                            Input::Pad(p) if p.is_stick_dir() => {
-                                let twin = PadButton::ALL.into_iter().find(|t| t.left_stick_of() == Some(*p));
-                                let doubled = twin.is_some_and(|t| list.contains(&Input::Pad(t)));
-                                (!doubled).then_some(Part::Pad(p.part()))
-                            }
-                            Input::Pad(p) => Some(Part::Pad(*p)),
-                            _ => None,
-                        }));
-                        parts.dedup();
+                        parts = figure::pad_parts(list);
                     }
                     Some(Value::Axis(a)) => parts.extend(axis_buttons(a.axis).iter().map(|p| Part::Pad(*p))),
                     None => {}
@@ -469,19 +446,6 @@ fn row_id(b: &Bindings, slot: Slot) -> Id {
     Id::unique(("remodel-controls-row", b.slots().iter().position(|s| s.0 == slot)))
 }
 
-/// `text` cut short with "…" to fit `w`.
-fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
-    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), theme::TEXT).size().x;
-    if wide(text) <= w {
-        return text.to_string();
-    }
-    let mut t: String = text.to_string();
-    while !t.is_empty() && wide(&format!("{t}…")) > w {
-        t.pop();
-    }
-    format!("{}…", t.trim_end())
-}
-
 /// The player's own shortcuts, which no game binds: what the pad does with
 /// Select held (`pad::Hotkey`), or the keyboard's keys. A read-only list,
 /// the Shortcuts tab (docs/play.md, "Gamepad shortcuts").
@@ -527,10 +491,6 @@ fn shortcut_rows(ui: &mut egui::Ui, focus: &mut Focus, s: f32) {
             focus.menu_row_keyed(ui, (heading, *does), does, what);
         }
     }
-}
-
-fn semibold(s: f32, size: f32) -> FontId {
-    FontId::new(size * s, theme::semibold())
 }
 
 fn plain(s: f32, size: f32) -> FontId {
@@ -967,7 +927,7 @@ impl Menu {
                             }
                         }
                         let (x, y) = sp.pin();
-                        tags.push(Tag { at: a.point(at, x, y), text: text.join(" / "), lit });
+                        tags.push(Tag { at: a.point(at, x, y), text: text.join(" / "), lit, set: true });
                     }
                 }
                 if let Some((_, at)) = picture_rect {
@@ -1243,108 +1203,19 @@ fn action_row(
     act
 }
 
-/// The picture's lit part: a faint outline for any with an action, the
-/// focused action's glowing.
-fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) {
-    let c = art.point(at, sp.x, sp.y);
-    let c4 = art.crop();
-    let size = vec2(sp.w * at.width() / (c4[2] - c4[0]), sp.h * at.height() / (c4[3] - c4[1]));
-    let rect = Rect::from_center_size(c, size + vec2(6.0, 6.0) * s);
-    let radius = (rect.width().min(rect.height()) / 2.0).min(if sp.w == sp.h { 999.0 } else { 14.0 * s });
-    let (fill, stroke) = if lit {
-        (Color32::from_rgba_unmultiplied(34, 229, 255, 70), Stroke::new(3.5 * s, theme::CYAN))
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(34, 229, 255, 18),
-            Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 120)),
-        )
-    };
-    match sp.shape {
-        Shape::Round => {
-            if lit {
-                p.rect_stroke(
-                    rect.expand(5.0 * s),
-                    radius + 5.0 * s,
-                    Stroke::new(6.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            p.rect_filled(rect, radius, fill);
-            p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
-        }
-        Shape::Ring => {
-            let r = rect.width() / 2.0 - 2.0 * s;
-            if lit {
-                p.circle_stroke(c, r, Stroke::new(12.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)));
-            }
-            p.circle_stroke(c, r, stroke);
-        }
-    }
-}
-
-/// The labels beside a picture and their leader lines.
-fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
-    for pl in placed {
-        let tag = &tags[pl.index];
-        let colour = if tag.lit { theme::CYAN } else { Color32::from_rgba_unmultiplied(34, 229, 255, 110) };
-        let dir = if pl.left { 1.0 } else { -1.0 };
-        let stub = pos2(pl.from.x + 14.0 * s * dir, pl.from.y);
-        let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
-        p.add(Mesh::line(vec![pl.from, stub, pl.to], stroke));
-        p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
-        let font = semibold(s, TEXT_SIZE);
-        let text = fit(p, &tag.text, &font, pl.label.width() - 4.0 * s);
-        let (align, at) = if pl.left {
-            (Align2::RIGHT_CENTER, pos2(pl.label.right() - 2.0 * s, pl.label.center().y))
-        } else {
-            (Align2::LEFT_CENTER, pos2(pl.label.left() + 2.0 * s, pl.label.center().y))
-        };
-        p.text(at, align, text, font, if tag.lit { theme::TEXT } else { theme::TEXT_2 });
-    }
-}
-
-/// Where the keyboard picture goes in `area`.
-fn keyboard_rect(area: Rect) -> Rect {
-    let (uw, uh) = figure::KEYBOARD_UNITS;
-    let u = (area.width() / uw).min(area.height() / uh);
-    Rect::from_center_size(area.center(), vec2(u * uw, u * uh))
-}
-
-/// The keyboard with the game's keys lit, the focused action's brightest.
+/// The keyboard with the rows' keys lit.
 fn keyboard_picture(p: &Painter, area: Rect, s: f32, b: &Bindings, list: &[Row], focused: Option<Slot>) {
-    let whole = keyboard_rect(area);
-    let u = whole.width() / figure::KEYBOARD_UNITS.0;
-    let conflicts = b.conflicts();
-    let bound = |code: &str| -> Vec<Slot> {
-        list.iter()
-            .filter(|r| matches!(b.get(r.slot), Some(Value::Inputs(l)) if l.iter().any(|i| matches!(i, Input::Key(k) if k == code))))
-            .map(|r| r.slot)
-            .collect()
-    };
-    for cap in figure::keyboard() {
-        let rect =
-            Rect::from_min_size(whole.min + vec2(cap.x * u, cap.row as f32 * u), vec2(cap.w * u, u)).shrink(2.5 * s);
-        let slots = bound(cap.code);
-        let lit = focused.is_some_and(|f| slots.contains(&f));
-        let clash = conflicts.iter().any(|c| matches!(&c.input, Input::Key(k) if k == cap.code));
-        let (fill, ink, stroke) = if lit {
-            (theme::CYAN, theme::INK, Stroke::NONE)
-        } else if clash {
-            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), theme::YELLOW, Stroke::new(2.0 * s, theme::YELLOW))
-        } else if !slots.is_empty() {
-            (
-                Color32::from_rgba_unmultiplied(34, 229, 255, 60),
-                theme::TEXT,
-                Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 150)),
-            )
-        } else {
-            (Color32::from_rgb(34, 42, 64), theme::TEXT_DIM, Stroke::NONE)
-        };
-        p.rect_filled(rect, 7.0 * s, fill);
-        if stroke != Stroke::NONE {
-            p.rect_stroke(rect, 7.0 * s, stroke, egui::StrokeKind::Inside);
-        }
-        p.text(rect.center(), Align2::CENTER_CENTER, figure::cap_text(cap.code), semibold(s, TEXT_SIZE), ink);
+    figure::keyboard_picture(p, area, s, |code| key_mark(b, list, focused, code));
+}
+
+/// How a key is drawn: bound to one of the rows, focused, shared.
+fn key_mark(b: &Bindings, list: &[Row], focused: Option<Slot>, code: &str) -> figure::KeyMark {
+    let has = |r: &&Row| matches!(b.get(r.slot), Some(Value::Inputs(l)) if l.iter().any(|i| matches!(i, Input::Key(k) if k == code)));
+    let slots: Vec<Slot> = list.iter().filter(has).map(|r| r.slot).collect();
+    figure::KeyMark {
+        lit: focused.is_some_and(|f| slots.contains(&f)),
+        clash: b.conflicts().iter().any(|c| matches!(&c.input, Input::Key(k) if k == code)),
+        bound: !slots.is_empty(),
     }
 }
 

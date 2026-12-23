@@ -51,6 +51,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
     let (list, panel) = columns(screen, s, page.stage);
     let body_bottom = if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, foot) } else { foot };
+    cx.foot = body_bottom;
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
     let x = list.x_range();
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {

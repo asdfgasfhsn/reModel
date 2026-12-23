@@ -130,8 +130,18 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     let mut y = r.top() + 4.0 * s;
     let w = r.width();
     let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p).copied());
+    // A picture of the device comes first, and the help under it.
+    if let Some(h) = page.figure {
+        let at = Rect::from_min_size(pos2(r.left(), y), vec2(w, h * s)).intersect(r);
+        if let Some(draw) = &cx.st.figure {
+            draw(ui.painter(), at, s);
+        }
+        cx.figure = Some(at);
+        y = at.bottom() + 14.0 * s;
+    }
+    let stage = page.stage && page.figure.is_none();
     // The stage variant leads with what the devices are doing.
-    if page.stage {
+    if stage {
         y = devices_and_meters(cx, ui, page, r, y);
     }
     if let Some(preview) = &page.preview {
@@ -175,19 +185,17 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             y = paragraph(&mut pen, line, dim, pos2(x, y), r.right() - x, 3, r, Role::Other) + 16.0 * s;
         }
     }
-    if !page.stage {
-        y = devices_and_meters(cx, ui, page, r, y);
-    }
-    if let Some(h) = page.figure {
-        cx.figure = Some(Rect::from_min_size(pos2(r.left(), y), vec2(w, h * s)).intersect(r));
+    if !stage {
+        devices_and_meters(cx, ui, page, r, y);
     }
 }
 
 /// Meters then device cards, or the other way round on the stage.
 fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32) -> f32 {
     let s = cx.s;
+    let shown = page.meters.as_ref().filter(|_| !page.meters_folded);
     if !page.stage {
-        if let Some(m) = &page.meters {
+        if let Some(m) = shown {
             y = meters(cx, ui, m, pos2(r.left(), y), r.width(), 1).bottom() + 16.0 * s;
         }
     }
@@ -199,12 +207,16 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
         let w = (r.width() - gap * (cols - 1) as f32) / cols as f32;
         for (i, d) in page.devices.iter().enumerate() {
             let at = pos2(r.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (DEVICE_H * s + gap));
+            // (Under a figure not all may fit: none is cut.)
+            if at.y + DEVICE_H * s > r.bottom() {
+                break;
+            }
             device(&mut pen, d, Rect::from_min_size(at, vec2(w, DEVICE_H * s)));
         }
         y += page.devices.len().div_ceil(cols) as f32 * (DEVICE_H * s + gap) + 4.0 * s;
     }
     if page.stage {
-        if let Some(m) = &page.meters {
+        if let Some(m) = shown {
             y = meters(cx, ui, m, pos2(r.left(), y), r.width(), 1).bottom() + 16.0 * s;
         }
     }
