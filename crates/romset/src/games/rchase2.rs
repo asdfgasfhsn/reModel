@@ -34,7 +34,7 @@ pub static RCHASE2: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: Some(crate::DriveBoard::RideLink),
-    force_feedback: None,
+    force_feedback: Some(crate::FfProtocol::Ram),
     link_board: None,
     parent: None,
     backup_ram: &[],

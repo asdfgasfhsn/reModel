@@ -37,6 +37,9 @@ pub enum When {
     /// It rises to this or more, from less: the size of a blow the game
     /// keeps, one bump per grade.
     Reaches(u32),
+    /// It goes down, from this or less: a health that is full at this. The
+    /// last blow may take it below 0, which reads as more than full.
+    Falls(u32),
 }
 
 impl When {
@@ -46,6 +49,7 @@ impl When {
             When::Starts => now != 0 && before == 0,
             When::Restarts(from) => now == 0 && before >= from && before != 0,
             When::Reaches(size) => now >= size && before < size,
+            When::Falls(full) => (1..=full).contains(&before) && (now < before || now > full),
         }
     }
 }
@@ -159,6 +163,17 @@ mod tests {
         let mut want = [None; 11];
         (want[1], want[4], want[7], want[10]) = (Some("light"), Some("middle"), Some("hard"), Some("hard"));
         assert_eq!(play(&mut r, &f), want);
+    }
+
+    #[test]
+    fn a_health_that_goes_down() {
+        const HEALTH: Bumps = Bumps { list: &[bump("damage", 4, When::Falls(208), 0.7)], jolts: Jolts::Silent };
+        let mut r = BumpReader::new(HEALTH);
+        // Filled up, hit, the same, healed, and the last blow past 0; then
+        // the count that is no health, and a new game.
+        let f = [0, 208, 202, 202, 208, 5, 0xff, 0xfd, 0, 208].map(|hp| [1, hp, 0, 0]);
+        let felt: Vec<_> = play(&mut r, &f).iter().map(|b| b.is_some()).collect();
+        assert_eq!(felt, [false, false, true, false, false, true, true, false, false, false]);
     }
 
     #[test]

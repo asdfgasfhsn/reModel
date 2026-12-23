@@ -14,6 +14,7 @@ pub fn bumps(id: &str) -> Bumps {
         "stcc" => STCC,
         "overrev" | "overrevb" => OVERREV,
         "sgt24h" => SGT24H,
+        "rchase2" => RCHASE2,
         _ => Bumps::NONE,
     }
 }
@@ -92,6 +93,30 @@ const SGT24H: Bumps = Bumps {
     jolts: Jolts::Silent,
 };
 
+/// `0x501E70` is player 1's health, a byte, 208 when full; half of its falls
+/// move nothing on the ride. `0x501EC8` runs the ride's motion scripts: script
+/// n is 2n - 1 as it is asked for (again and again while a blast lasts) and
+/// 2n while it plays. 1 throws the cart
+/// about (a blast, some of the damage) and 3 shakes it; the others are the
+/// track's bends and drops. `0x501F38` is 1 while player 1 plays: the pad is
+/// theirs, so player 2's damage is not felt.
+const RCHASE2: Bumps = Bumps {
+    list: &[
+        Bump {
+            name: "damage",
+            at: 0x50_1e70,
+            size: 1,
+            when: When::Falls(208),
+            only_while: RIDING,
+            strength: 5.0 / 7.0,
+        },
+        Bump { name: "jolt", at: 0x50_1ec8, size: 4, when: When::Becomes(1), only_while: RIDING, strength: LIGHT },
+        Bump { name: "shake", at: 0x50_1ec8, size: 4, when: When::Becomes(5), only_while: RIDING, strength: LIGHT },
+    ],
+    jolts: Jolts::Silent,
+};
+const RIDING: Option<u32> = Some(0x50_1f38);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,7 +125,7 @@ mod tests {
     #[test]
     fn lists_belong_to_games_that_rumble() {
         let all = || crate::games::ALL.iter().chain(crate::games::IN_PROGRESS);
-        for id in ["srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h"] {
+        for id in ["srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h", "rchase2"] {
             assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
             assert!(!bumps(id).list.is_empty(), "{id}");
         }
@@ -113,7 +138,7 @@ mod tests {
                 // going to 0 must not be one, and then none is needed.
                 match b.when {
                     When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", g.id, b.name),
-                    When::Becomes(v) | When::Reaches(v) => assert!(v > 0, "{} {}", g.id, b.name),
+                    When::Becomes(v) | When::Reaches(v) | When::Falls(v) => assert!(v > 0, "{} {}", g.id, b.name),
                     When::Starts => {}
                 }
             }

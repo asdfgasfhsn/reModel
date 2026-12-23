@@ -165,6 +165,11 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 5. Player 2's pointer (player 2's stick has the same mapping, channels 0
    and 2, *unmeasured*); a real light gun or Wiimote through a pointer.
 
+## Rumble
+
+- *Confirmed (from the code and by running it):* the word `0x501EC8` runs the cart's motion scripts, which make the drive board's bytes; script 1 is a jolt, 3 a shake. The controller plays those two, lighter, and every fall of player 1's health, firmer (`docs/force-feedback.md`, sections 6 and 7.5).
+- To feel it soon: start and do nothing. The first blast comes about 27 seconds after the start button, the first damage 3 seconds later.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/rchase2.txt`. All found by running the game in reModel's own tools (the tours in `crates/romset/src/games/tours/rchase2.txt`, `make ram-search`, `remodel ram show`, states at marks drawn with `run --load-state`), in the first stage at the default settings; *unconfirmed* in the other stages, at other difficulties and in a linked game.

@@ -85,6 +85,9 @@ pub enum FfProtocol {
     /// register 4. Most follow the handlebar and the waves; the blows are
     /// `0x6B`, `0x6D` and `0x68` (hits) and `0x54` (landing on the water).
     WaveRunner,
+    /// No command is decoded: the game's rumble is all in its RAM tables
+    /// (`games/bumps.rs`, `games/ground.rs`).
+    Ram,
 }
 
 impl FfProtocol {
@@ -133,6 +136,7 @@ impl FfProtocol {
                 let push = if cmd & 2 != 0 { 1.0 } else { -1.0 };
                 Some(Feedback::pushing(Kind::Force, (cmd >> 4) as f32 / 15.0, push))
             }
+            FfProtocol::Ram => None,
             // The game grades neither, so the levels are ours. The two sides
             // of a hit are 0x6B and 0x6D, which is which not known.
             FfProtocol::WaveRunner => match !cmd {
@@ -177,6 +181,7 @@ impl FfProtocol {
             FfProtocol::Daytona => "daytona",
             FfProtocol::LampByte { .. } => "lamp-byte",
             FfProtocol::WaveRunner => "waverunner",
+            FfProtocol::Ram => "ram",
         }
     }
 }
