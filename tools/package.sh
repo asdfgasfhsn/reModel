@@ -109,9 +109,13 @@ EOF
     rm -f "$stage.zip"
     ditto -c -k "$stage" "$stage.zip"
     ln -s /Applications "$stage/Applications"
+    # The size of the image it fills first, with room to spare: its own guess
+    # was too small for 0.23.0-rc1 on GitHub's macOS 15 ("No space left on
+    # device", with 42 GB free). The blanks are not in the compressed .dmg.
+    size=$(($(du -sm "$stage" | cut -f1) + 64))
     # Its output only when it fails, and then with what tells a full disk from
     # a busy image.
-    hdiutil create -volname reModel -srcfolder "$stage" -ov -format UDZO "$stage.dmg" >"$DIST_OUT/hdiutil.log" 2>&1 ||
+    hdiutil create -size "${size}m" -volname reModel -srcfolder "$stage" -ov -format UDZO "$stage.dmg" >"$DIST_OUT/hdiutil.log" 2>&1 ||
         {
             code=$?
             cat "$DIST_OUT/hdiutil.log" >&2
