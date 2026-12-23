@@ -12,6 +12,11 @@
 //! the way, to the one it has when it stands again, which is always the
 //! elements' own.
 //!
+//! The pieces' pixels on the screen are picked from the tile planes
+//! ([`Slides::mask`]); what a piece has past the screen's sides, which a wide
+//! view has room for, is read from its lines ([`Slides::past`]). So a piece
+//! that stops with a part out there is kept while it stands as it did.
+//!
 //! That a line moves takes the frames before to tell ([`Tracker`], part of
 //! [`super::PanTracker`]); a frame drawn on its own has no sliding lines.
 
@@ -131,6 +136,27 @@ impl Band {
     pub(super) fn settles(&self) -> bool {
         self.settled > 0
     }
+
+    /// Whether it is where it stands, kept for its part past a side.
+    pub(super) fn stands(&self) -> bool {
+        self.settled >= SETTLE
+    }
+}
+
+/// A pixel of a piece past the screen's sides, where it goes in the extended
+/// HUD layer (`at`: `y * ext_w + ex`).
+pub(super) struct Past {
+    pub(super) at: usize,
+    pub(super) y: usize,
+    pub(super) plane: usize,
+    /// Its map and cell there (`cy * 64 + cx`), the cell's entry, the row and
+    /// column in the tile, and the palette index there.
+    pub(super) map: usize,
+    pub(super) cell: usize,
+    pub(super) entry: usize,
+    pub(super) row: usize,
+    pub(super) col: usize,
+    pub(super) colour: usize,
 }
 
 /// The frame's sliding pieces ([`super::PanTracker::slides`]).
@@ -196,6 +222,49 @@ impl Slides {
             }
         }
         Some(mask)
+    }
+
+    /// The high-priority tile pixels the pieces have past the screen's sides
+    /// (within their own `left..right`, so not what else the plane holds
+    /// there) that fall in an extended layer `ext_w` wide. `shift(n, y,
+    /// right)` is band `n`'s shift on line `y` at that side. Plane A's come
+    /// first, and drawn ones before pen 0: the first at a place counts.
+    pub(super) fn past(&self, tiles: &[u8], ext_w: usize, shift: impl Fn(u8, usize, bool) -> usize) -> Vec<Past> {
+        let mut past = Vec::new();
+        for plane in 0..2 {
+            for (n, band) in self.bands().enumerate().filter(|b| b.1.plane as usize == plane) {
+                let (left, right) = (band.left as i32, band.right as i32);
+                for y in band.top as usize..band.bottom as usize {
+                    if line_scroll(tiles, plane, y).is_none_or(|(h, _)| h != band.scroll) {
+                        continue;
+                    }
+                    let line = Line::of(tiles, plane, y);
+                    for (side, xs) in [(false, left..right.min(0)), (true, left.max(WIDTH as i32)..right)] {
+                        if xs.is_empty() {
+                            continue;
+                        }
+                        let by = shift(n as u8 + 1, y, side) as i32;
+                        for x in xs.filter(|x| (0..ext_w as i32).contains(&(x + by))) {
+                            let Some((map, cell, entry, col)) = line.tile(tiles, x) else { continue };
+                            let row = line.row & 7;
+                            past.push(Past {
+                                at: y * ext_w + (x + by) as usize,
+                                y,
+                                plane,
+                                map,
+                                cell,
+                                entry,
+                                row,
+                                col,
+                                colour: (entry & 0x7f80) >> 3 | pen(tiles, entry, row, col) as usize,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        past.sort_by_key(|p| p.colour & 0xf == 0);
+        past
     }
 }
 
@@ -282,10 +351,17 @@ impl Line {
     /// The high-priority tile at screen column `x` (which may be off the
     /// screen): whether it has a drawn pixel there; None for none.
     fn high(&self, tiles: &[u8], x: i32) -> Option<bool> {
+        self.tile(tiles, x).map(|(_, _, entry, col)| pen(tiles, entry, self.row & 7, col) != 0)
+    }
+
+    /// The high-priority tile there: its map, cell and entry, and the column
+    /// in it.
+    fn tile(&self, tiles: &[u8], x: i32) -> Option<(usize, usize, usize, usize)> {
         let u = (x - self.scroll).rem_euclid(self.width) as usize;
         let map = self.maps[u / 512];
-        let entry = rd16(tiles, map * 0x2000 + ((self.row / 8) * 64 + u % 512 / 8) * 2) as usize;
-        (entry & 0x8000 != 0).then(|| pen(tiles, entry, self.row & 7, u & 7) != 0)
+        let cell = (self.row / 8) * 64 + u % 512 / 8;
+        let entry = rd16(tiles, map * 0x2000 + cell * 2) as usize;
+        (entry & 0x8000 != 0).then_some((map, cell, entry, u & 7))
     }
 }
 
@@ -408,7 +484,7 @@ impl Tracker {
             let near = |by: i32| (by + round / 2).rem_euclid(round) - round / 2;
             let before = was
                 .bands()
-                .filter(|b| b.plane == band.plane && b.top < band.bottom && band.top < b.bottom)
+                .filter(|b| b.plane == band.plane && b.top < band.bottom && band.top < b.bottom && !b.stands())
                 .min_by_key(|b| (place(b) - place(band)).abs());
             let found = &mut self.slides.0[n];
             if let Some(b) = before {
@@ -463,11 +539,20 @@ impl Tracker {
         for (n, band) in was.bands().enumerate() {
             let number = n as u8 + 1;
             let plane = band.plane as usize;
+            if band.stands() {
+                // It stands, and has no lines of its own any more.
+                if parked(tiles, moved, band) {
+                    self.slides.0[kept] = *band;
+                    kept += 1;
+                }
+                continue;
+            }
             let of = |i: &usize| self.lines[*i].band == number;
             let lines: Vec<usize> = (plane * HEIGHT..(plane + 1) * HEIGHT).filter(of).collect();
             // (A line may have several pieces, which move alike; it has the
             // number of the first.)
-            let first = was.bands().position(|b| (b.plane, b.top) == (band.plane, band.top)).unwrap();
+            let same = |b: &Band| (b.plane, b.top) == (band.plane, band.top) && !b.stands();
+            let first = was.bands().position(same).unwrap();
             if !stands[first + 1] {
                 for i in lines.into_iter().filter(|&i| !moved[i]) {
                     self.lines[i] = Followed::stands(self.lines[i].at);
@@ -479,6 +564,11 @@ impl Tracker {
             let shows = |y: usize| Line::of(tiles, plane, y).shows(tiles);
             if settled >= SETTLE || !(band.top as usize..band.bottom as usize).any(shows) {
                 lines.iter().for_each(|&i| self.lines[i] = Followed::stands(self.lines[i].at));
+                let done = Band { settled: SETTLE, ..*band };
+                if settled >= SETTLE && parked(tiles, moved, &done) {
+                    self.slides.0[kept] = done;
+                    kept += 1;
+                }
                 continue;
             }
             self.slides.0[kept] = Band { settled, ..*band };
@@ -587,6 +677,22 @@ impl Tracker {
             }
         }
     }
+}
+
+/// Whether a piece that has stopped goes on being one: it has a part past a
+/// side, its lines have not moved, and they hold it as they did.
+fn parked(tiles: &[u8], moved: &[bool], band: &Band) -> bool {
+    let (plane, mut ys) = (band.plane as usize, band.top as usize..band.bottom as usize);
+    if (band.left >= 0 && band.right as usize <= WIDTH) || ys.clone().any(|y| moved[plane * HEIGHT + y]) {
+        return false;
+    }
+    let lines: Vec<Line> = ys
+        .by_ref()
+        .filter(|&y| line_scroll(tiles, plane, y).is_some_and(|at| at.0 == band.scroll))
+        .map(|y| Line::of(tiles, plane, y))
+        .filter(|l| l.shows(tiles))
+        .collect();
+    !lines.is_empty() && pieces(tiles, &lines).contains(&(band.left as i32, band.right as i32))
 }
 
 /// The pieces of `lines`, which have one scroll, that have something on
@@ -725,6 +831,11 @@ mod tests {
                 s.scroll(20..21, x);
                 if let Some((l, r)) = s.next(&view, 20, RED) {
                     seen += 1;
+                    // Ended by the wide picture's sides only, never by the
+                    // screen's.
+                    if x < WIDTH as i32 && x + width > 0 {
+                        assert!(r - l == width || l == -pad || r >= WIDTH as i32 + pad, "{l}..{r} at {x}, {pad}");
+                    }
                     if let Some((was_l, was_r)) = last {
                         // Never back, never more than the ramp's step.
                         let most = (v as f32 * (1.0 + view.pad / RAMP)).ceil() as i32 + 1;
@@ -864,6 +975,125 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// The wide picture's columns (0 at the 4:3 left edge) of `row`'s HUD in
+    /// a colour.
+    fn columns(s: &mut Scene, view: &View, row: usize, colour: [u8; 3]) -> Vec<i32> {
+        let slides = s.tracker.slides(s.frame, &s.tiles, &s.palette, view);
+        let l = layers_2d(&s.tiles, &s.palette, &view.with_slides(slides), true);
+        (0..l.ext_w)
+            .filter(|&x| l.hud[((row * 8 + 4) * l.ext_w + x) * 4..][..4] == [colour[0], colour[1], colour[2], 255])
+            .map(|x| x as i32 - view.pad.round() as i32)
+            .collect()
+    }
+
+    /// What the plane holds past a side and is no part of the piece (kept off
+    /// screen, or the piece's copy once round a 512-pixel surface) stays
+    /// unseen.
+    #[test]
+    fn only_the_piece_shows_past_the_sides() {
+        for view in views() {
+            for wrap in [false, true] {
+                let mut s = Scene::new();
+                if wrap {
+                    put(&mut s.tiles, VSCROLL, 0x2000);
+                }
+                s.text(0, 20, 30, 1);
+                // Another block, 10 cells behind it.
+                s.text(40, 20, 4, 2);
+                let surface: i32 = if wrap { 512 } else { 1024 };
+                for x in (0..60_i32).map(|i| 470 - 8 * i) {
+                    s.scroll(20..21, x.rem_euclid(surface));
+                    s.frame += 1;
+                    let red = columns(&mut s, &view, 20, RED);
+                    assert!(red.len() <= 240, "once only: {} at {x}, {wrap}", red.len());
+                    // While its own place is off the screen.
+                    if (WIDTH as i32..=surface - 32).contains(&(x + 320).rem_euclid(surface)) {
+                        assert_eq!(columns(&mut s, &view, 20, GREEN), [] as [i32; 0], "at {x}, {wrap}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A piece that stops with part of it off the screen shows the same as
+    /// long as it stands there, goes on without a jump, and is let go when
+    /// the game draws the line anew.
+    #[test]
+    fn a_piece_that_stops_partly_off_screen_keeps_its_end() {
+        for view in views() {
+            let mut s = Scene::new();
+            s.text(0, 20, 63, 1);
+            for x in (0..26).map(|i| 100 - 8 * i) {
+                s.scroll(20..21, x);
+                s.next(&view, 20, RED);
+            }
+            let moving = s.draw(&view, 20, RED).unwrap();
+            let pad = view.pad.round() as i32;
+            let mut last = moving;
+            for i in 0..60 {
+                let now = s.next(&view, 20, RED).unwrap();
+                assert!((now.1 - last.1).abs() <= pad / 10 + 1 && (i < 30 || now == last), "{last:?} {now:?}, {i}");
+                last = now;
+            }
+            // (Its right end is past the screen's side, and shows.)
+            assert!(last.1 - last.0 == 504 || last.0 == -pad || last.1 == WIDTH as i32 + pad, "{last:?} {pad}");
+            assert!(s.slides().bands().all(Band::stands) && !s.slides().is_empty());
+            s.scroll(20..21, -108);
+            let on = s.next(&view, 20, RED).unwrap();
+            assert!((on.1 - last.1).abs() <= 8 + pad / 10 + 1, "{last:?} {on:?}");
+            (0..40).for_each(|_| _ = s.next(&view, 20, RED));
+            s.text(20, 20, 43, 0);
+            s.next(&view, 20, RED);
+            assert!(s.slides().is_empty());
+        }
+    }
+
+    /// Past the sides too, a tile's replacement is drawn: by the software
+    /// compose, and in the map a GPU draws from.
+    #[test]
+    fn a_tile_replaced_past_a_side() {
+        struct Green;
+        impl crate::enhance::Enhance for Green {
+            fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+                None
+            }
+            fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+            fn tile(&mut self, _: &TileInfo) -> Option<Arc<Rgba>> {
+                Some(Arc::new(Rgba { width: 8, height: 8, data: [0, 255, 0, 255].repeat(64) }))
+            }
+        }
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let mut s = Scene::new();
+        s.text(0, 20, 63, 1);
+        for x in [-60, -68] {
+            s.scroll(20..21, x);
+            s.next(&view, 20, RED);
+        }
+        let past: Vec<i32> = columns(&mut s, &view, 20, RED);
+        assert!(past.len() > WIDTH - 60, "{}", past.len());
+        let view = view.with_slides(s.slides());
+        let black = vec![0; view.width * view.height * 3];
+        let covered = vec![true; view.width * view.height];
+        let out = compose_enhanced(&s.tiles, &s.palette, Some((&black, &covered)), &view, &mut Green);
+        let plain = compose(&s.tiles, &s.palette, Some((&black, &covered)), &view);
+        let row = |px: &[u8], colour: [u8; 3]| -> Vec<usize> {
+            let row = &px[164 * view.width * 3..][..view.width * 3];
+            (0..view.width).filter(|&x| row[x * 3..][..3] == colour).collect()
+        };
+        assert!(row(&plain, RED).len() >= past.len());
+        assert_eq!(row(&out, GREEN), row(&plain, RED));
+        // The map: each of those columns has a hit of its own, replaced.
+        let l = layers_2d_replaced(&s.tiles, &s.palette, &view, true, &mut |_| Some(3), None);
+        let map = l.tiles.unwrap();
+        let stride = map.hits.len() / 2 / HEIGHT;
+        let cells = (0..l.ext_w).filter_map(|x| {
+            let src = map.hud_src[164 * l.ext_w + x] as usize;
+            (src != u32::MAX as usize).then(|| (map.hits[(164 * stride + src) * 2 + 1] >> 12) & 0xfff)
+        });
+        assert_eq!(cells.clone().count(), past.len());
+        assert!(cells.clone().all(|c| c == 3));
     }
 
     /// A line the window mask cuts between two maps is not one surface.

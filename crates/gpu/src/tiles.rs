@@ -19,7 +19,7 @@
 use model2::enhance::{Address, Found, PreloadKind, Rgba, TexturePack, TileInfo};
 use model2::packlog::{Fixes, PackLog, TileRec, HOLD_FRAMES};
 use model2::regions::Slice;
-use model2::video::{self, Layers2d, TileMap, TileUses, View, HEIGHT, NO_CELL, WIDTH};
+use model2::video::{self, Layers2d, TileMap, TileUses, View, HEIGHT, NO_CELL};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use wgpu::util::DeviceExt;
@@ -446,7 +446,9 @@ impl Tiles {
             *slot = Some(t.clone());
             t
         };
-        let hits = kept(&mut self.hits, "tile hits", WIDTH as u32, wgpu::TextureFormat::Rg32Uint);
+        // (Wider than the screen where a sliding piece goes past its sides.)
+        let hits_w = map.hits.len() / 2 / HEIGHT;
+        let hits = kept(&mut self.hits, "tile hits", hits_w as u32, wgpu::TextureFormat::Rg32Uint);
         let hud_src = kept(&mut self.hud_src, "tile hud source", ext_w as u32, wgpu::TextureFormat::R32Uint);
         let write = |t: &wgpu::Texture, words: &[u32], per_row: u32| {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -457,7 +459,7 @@ impl Tiles {
                 wgpu::Extent3d { width: t.width(), height: HEIGHT as u32, depth_or_array_layers: 1 },
             );
         };
-        write(&hits, &map.hits, 2 * WIDTH as u32);
+        write(&hits, &map.hits, 2 * hits_w as u32);
         write(&hud_src, &map.hud_src, ext_w as u32);
         let palette = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tile palette"),

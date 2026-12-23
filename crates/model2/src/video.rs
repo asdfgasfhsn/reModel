@@ -1060,8 +1060,17 @@ fn tile_planes(
 /// The HUD placed element by element in an extended game-space layer
 /// `ext_w` pixels wide (the view's width in game pixels). Returns it and
 /// `ext_w`.
-fn place_hud(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: bool) -> (Vec<Option<[u8; 3]>>, usize) {
-    let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+/// `past`: the sliding pieces' pixels past the screen's sides
+/// ([`Shifts::past`]), with their colours from `tt` and `palette`.
+fn place_hud(
+    hud: &[Option<[u8; 3]>],
+    shift: &Shifts,
+    view: &View,
+    has_3d: bool,
+    past: &[slide::Past],
+    (tt, palette): (&TileTable, &[u8]),
+) -> (Vec<Option<[u8; 3]>>, usize) {
+    let ext_w = shift.ext_w;
     let mut hud_ext = vec![None; ext_w * HEIGHT];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -1072,6 +1081,9 @@ fn place_hud(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: bool)
                 }
             }
         }
+    }
+    for p in past.iter().filter(|p| p.colour & 0xf != 0) {
+        hud_ext[p.at] = hud_ext[p.at].or_else(|| Some(tt.rgb(rd16(palette, p.colour * 2))));
     }
     for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
         let out = &mut hud_ext[y * ext_w + ex];
@@ -1172,7 +1184,9 @@ pub struct Layers2d {
 /// `ex` is the high-priority tile pixel of game column `hud_src[ex]` (none:
 /// `u32::MAX`), sampled where in that pixel the output pixel falls.
 pub struct TileMap {
-    /// WIDTH x HEIGHT x 2 words (plane B, then A): see [`HIT_PRESENT`].
+    /// Per game pixel, 2 words (plane B, then A): see [`HIT_PRESENT`]. Rows
+    /// are WIDTH pixels, or wider with a sliding line past the screen's
+    /// sides, whose pixels there follow the screen's.
     pub hits: Vec<u32>,
     /// `ext_w` x HEIGHT game columns.
     pub hud_src: Vec<u32>,
@@ -1699,7 +1713,7 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let (base, hud) = (&planes.base, &planes.hud);
     debug_assert!(planes.slides == view.slides);
     let shift = Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone());
-    let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d);
+    let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d, &shift.past(tiles), (&tt, palette));
     let side = view.side();
     let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     Layers2d {
@@ -1775,32 +1789,28 @@ pub fn layers_2d_replaced_logged(
         }
     }
     let mut slice_cache: HashMap<u32, u16> = HashMap::new();
-    let (base, hud) = tile_planes_runs::<true>(
-        tiles,
-        palette,
-        lifted,
-        &mut hits,
-        &mut |e| match tile_info(tiles, palette, e).and_then(|info| cell(&info)) {
+    let mut cells: HashMap<usize, u16> = HashMap::new();
+    let mut cell_of = |e: usize| {
+        *cells.entry(e).or_insert_with(|| match tile_info(tiles, palette, e).and_then(|info| cell(&info)) {
             Some(c) if c < NO_CELL => {
                 replaced += 1;
                 c
             }
             _ => NO_CELL,
-        },
-        &mut |map, cx, cy| {
-            let (Some((g, set)), Some(f)) = (&grid, slice_cell.as_mut()) else { return NO_CELL };
-            let Some(s) = g.at(map, cx, cy) else { return NO_CELL };
-            *slice_cache.entry(s).or_insert_with(|| match f(&set.slices[s as usize]) {
-                Some(c) if c < NO_CELL => {
-                    region_replaced += 1;
-                    c
-                }
-                _ => NO_CELL,
-            })
-        },
-        uses,
-    );
-    replaced += region_replaced;
+        })
+    };
+    let mut region_cell = |map, cx, cy| {
+        let (Some((g, set)), Some(f)) = (&grid, slice_cell.as_mut()) else { return NO_CELL };
+        let Some(s) = g.at(map, cx, cy) else { return NO_CELL };
+        *slice_cache.entry(s).or_insert_with(|| match f(&set.slices[s as usize]) {
+            Some(c) if c < NO_CELL => {
+                region_replaced += 1;
+                c
+            }
+            _ => NO_CELL,
+        })
+    };
+    let (base, hud) = tile_planes_runs::<true>(tiles, palette, lifted, &mut hits, &mut cell_of, &mut region_cell, uses);
     let slid = match planes {
         Some(p) => p.slid.clone(),
         None => view.slides.mask(tiles).map(std::sync::Arc::new),
@@ -1812,7 +1822,16 @@ pub fn layers_2d_replaced_logged(
     };
     let shift = Shifts::new(view, has_3d, elements, slid.clone());
     debug_assert!(planes.is_none_or(|p| p.hud == hud));
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
+    let past = shift.past(tiles);
+    let past_cells: Vec<u16> = past
+        .iter()
+        .map(|p| match region_cell(p.map, p.cell % 64, p.cell / 64) {
+            NO_CELL => cell_of(p.entry & 0x7fff),
+            c => c,
+        })
+        .collect();
+    replaced += region_replaced;
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
     let side = view.side();
     let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     let map = (replaced > 0).then(|| {
@@ -1831,6 +1850,31 @@ pub fn layers_2d_replaced_logged(
                     hud_src[y * ext_w + ex] = x as u32;
                 }
             }
+        }
+        // The pixels past the sides have no place among the screen's hits:
+        // they go in columns of their own to the right, one for each column of
+        // the extended layer.
+        if !past.is_empty() {
+            let stride = WIDTH + ext_w;
+            let mut wider = vec![0u32; stride * HEIGHT * 2];
+            for (to, from) in wider.chunks_mut(stride * 2).zip(hits.chunks(WIDTH * 2)) {
+                to[..WIDTH * 2].copy_from_slice(from);
+            }
+            for (p, &cell) in past.iter().zip(&past_cells) {
+                let src = (WIDTH + p.at % ext_w) as u32;
+                if hud_src[p.at] != u32::MAX && hud_src[p.at] != src {
+                    continue;
+                }
+                hud_src[p.at] = src;
+                let at = (p.y * stride + src as usize) * 2 + (1 - p.plane);
+                wider[at] = HIT_PRESENT
+                    | HIT_PRIORITY
+                    | (p.col as u32) << 27
+                    | (p.row as u32) << 24
+                    | (cell as u32) << 12
+                    | p.colour as u32;
+            }
+            hits = wider;
         }
         for (y, ex, x) in cover_sides(&hud, &shift, view, has_3d) {
             let src = &mut hud_src[y * ext_w + ex];
@@ -1871,7 +1915,7 @@ fn compose_impl(
         let g = match_regions(tiles, palette, &set);
         g.any.then_some((g, set))
     });
-    let (base, hud, hits, region_reps) = if enhanced {
+    let (base, hud, mut hits, mut region_reps) = if enhanced {
         tile_planes(tiles, palette, lifted, true, regions.as_ref().map(|(g, s)| (g, &**s)))
     } else {
         let (base, hud) = tile_planes_fast(tiles, palette, lifted);
@@ -1881,12 +1925,33 @@ fn compose_impl(
     let slid = view.slides.mask(tiles).map(std::sync::Arc::new);
     let elements = || hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into();
     let shift = Shifts::new(view, has_3d, elements, slid.clone());
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
+    let past = shift.past(tiles);
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
 
     let side = view.side();
     let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     if let Some(hooks) = hooks {
-        let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
+        // The pixels past the sides, as hits after the screen's.
+        let mut past_src: Vec<(usize, u32)> = Vec::new();
+        let mut at_of: HashMap<usize, usize> = HashMap::new();
+        for p in &past {
+            let at = *at_of.entry(p.at).or_insert_with(|| {
+                past_src.push((p.at, hits.len() as u32));
+                hits.push([None; 2]);
+                hits.len() - 1
+            });
+            let slot = &mut hits[at][1 - p.plane];
+            if slot.is_some() {
+                continue;
+            }
+            let region = regions.as_ref().and_then(|(g, set)| Some((g.at(p.map, p.cell % 64, p.cell / 64)?, set)));
+            let rep = region.map_or(NONE, |(s, set)| {
+                region_reps.push(set.slices[s as usize].image.clone());
+                (region_reps.len() - 1) as u16
+            });
+            *slot = Some(Hit { entry: p.entry as u16, row: p.row as u8, col: p.col as u8, rep });
+        }
+        let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side, past: past_src };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
     }
     let wide_w = WIDTH + 2 * side;
@@ -1935,6 +2000,9 @@ struct TileLayers<'a> {
     /// (`widen_base`); the sides draw from it unreplaced.
     wide: Vec<[u8; 3]>,
     side: usize,
+    /// Where the extended HUD layer shows a sliding piece's pixel from past
+    /// the screen's sides, and which of `hits` it is (after the screen's).
+    past: Vec<(usize, u32)>,
 }
 
 impl TileLayers<'_> {
@@ -2000,9 +2068,10 @@ impl TileLayers<'_> {
 
     /// High-priority tiles at game pixel (x, y); pen 0 is transparent on
     /// both planes.
-    fn hud(&self, x: usize, y: usize, fx: f32, fy: f32) -> Option<[u8; 3]> {
+    /// `i`: the pixel's hits.
+    fn hud(&self, i: usize, fx: f32, fy: f32) -> Option<[u8; 3]> {
         let mut c = None;
-        let hits = &self.hits[y * WIDTH + x];
+        let hits = &self.hits[i];
         // Plane A's opaque low-priority pixel hides plane B's high-priority one.
         let a_hides =
             hits[1].filter(|h| h.entry & 0x8000 == 0).is_some_and(|h| self.colour(h, fx, fy, false).is_some());
@@ -2032,7 +2101,7 @@ impl TileLayers<'_> {
         let side = self.side;
         let wide_w = WIDTH + 2 * side;
         self.resolve(hooks);
-        // Extended HUD layer: the source game x of each placed pixel. Pen-0
+        // Extended HUD layer: the source hit of each placed pixel. Pen-0
         // pixels are kept too (a replacement may cover them) unless a
         // drawn pixel lands on the same spot.
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
@@ -2044,13 +2113,16 @@ impl TileLayers<'_> {
                 }
                 let ex = x + shift.at(x, y);
                 if ex < ext_w && (hud[y * WIDTH + x].is_some() || hud_src[y * ext_w + ex] == u32::MAX) {
-                    hud_src[y * ext_w + ex] = x as u32;
+                    hud_src[y * ext_w + ex] = (y * WIDTH + x) as u32;
                 }
             }
         }
-        for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
-            let src = &mut hud_src[y * ext_w + ex];
-            *src = if *src == u32::MAX { x as u32 } else { *src };
+        let covers = cover_sides(hud, shift, view, has_3d);
+        let covers = covers.iter().map(|&(y, ex, x)| (y * ext_w + ex, (y * WIDTH + x) as u32));
+        for (at, i) in self.past.iter().copied().chain(covers) {
+            if hud_src[at] == u32::MAX {
+                hud_src[at] = i;
+            }
         }
         let mut out = vec![0u8; view.width * view.height * 3];
         for oy in 0..view.height {
@@ -2087,7 +2159,7 @@ impl TileLayers<'_> {
                     u32::MAX
                 };
                 if sx != u32::MAX {
-                    if let Some(h) = self.hud(sx as usize, gy, hx - hx.floor(), fy) {
+                    if let Some(h) = self.hud(sx as usize, hx - hx.floor(), fy) {
                         c = h;
                     }
                 }
@@ -3158,6 +3230,8 @@ fn hud_shifts(view: &View, has_3d: bool, elements: impl FnOnce() -> std::sync::A
 /// (by 8x8 cell, [`hud_shifts`]), or with its sliding piece.
 struct Shifts {
     cells: Vec<usize>,
+    /// The extended layer's width.
+    ext_w: usize,
     /// [`Planes`]' mask of sliding pixels, and the bands for their shifts.
     slid: Option<(std::sync::Arc<Vec<u8>>, View)>,
 }
@@ -3171,7 +3245,24 @@ impl Shifts {
     ) -> Self {
         let moves = view.hud == Hud::Edges && has_3d && view.pad > 0.0;
         let slid = slid.filter(|_| moves).map(|m| (m, *view));
-        Shifts { cells: hud_shifts(view, has_3d, elements), slid }
+        let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+        Shifts { cells: hud_shifts(view, has_3d, elements), ext_w, slid }
+    }
+
+    /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]).
+    fn past(&self, tiles: &[u8]) -> Vec<slide::Past> {
+        let Some((mask, view)) = &self.slid else { return Vec::new() };
+        view.slides.past(tiles, self.ext_w, |n, y, right| {
+            let band = view.slides.band(n);
+            // One that settles goes as its pixel nearest that side does.
+            let row = &mask[y * WIDTH..][..WIDTH];
+            let near = band.settles().then(|| {
+                let found = if right { row.iter().rposition(|&m| m == n) } else { row.iter().position(|&m| m == n) };
+                found.map(|x| y * WIDTH + x).or_else(|| mask.iter().position(|&m| m == n))
+            });
+            let standing = near.flatten().map(|i| self.cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8]);
+            band.shift(view, standing.unwrap_or(view.pad.round() as usize))
+        })
     }
 
     fn at(&self, x: usize, y: usize) -> usize {
@@ -3248,7 +3339,7 @@ impl HudLayout {
             .collect();
         // Sliding pieces carry polygons too. (One that settles is an element
         // as well, whose shift it goes to.)
-        for b in planes.slides.bands() {
+        for b in planes.slides.bands().filter(|b| !b.stands()) {
             let of = b.bounds();
             let element = boxes.iter().position(|e| b.settles() && within(of, centre(e.0)));
             let standing = element.map_or(view.pad, |i| boxes.swap_remove(i).1 + view.pad);
@@ -4449,7 +4540,7 @@ mod tests {
             }
         }
         let shift = Shifts::new(view, has_3d, || hud_elements(&hud, view).into(), None);
-        place_hud(&hud, &shift, view, has_3d).0
+        place_hud(&hud, &shift, view, has_3d, &[], (&TileTable::default(), &[])).0
     }
 
     /// Bars, cards and fades that are flat at both side edges go on to a wide

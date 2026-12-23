@@ -157,15 +157,16 @@ fn a_sliding_line_is_where_the_software_draws_it() {
     let Some(mut gpu) = Renderer::for_test() else { return };
     let put = |t: &mut [u8], off: usize, v: u16| t[off..off + 2].copy_from_slice(&v.to_le_bytes());
     let (mut tiles, mut palette) = (vec![0u8; 0x20_0000], vec![0u8; 0x2_0000]);
-    // Plane A one 1024-pixel surface scrolled line by line, plane B off; 12
-    // cells of a red pattern on cell row 20.
+    // Plane A one 1024-pixel surface scrolled line by line, plane B off; 63
+    // cells of a red pattern on cell row 20, longer than the screen is wide,
+    // so an end of it is past a side on the way.
     put(&mut tiles, 0xa000, 0x8000);
     put(&mut tiles, 0xa008, 0x4000);
     put(&mut tiles, 0xa008 + 2, 0x4000);
     put(&mut tiles, 0xa008 + 4, 0x8000);
     put(&mut tiles, 0xa008 + 6, 0x8000);
     tiles[0x80000 + 32..][..32].fill(0x11);
-    (0..12).for_each(|c| put(&mut tiles, (20 * 64 + c) * 2, 0x8001));
+    (0..63).for_each(|c| put(&mut tiles, (c / 64) * 0x2000 + (20 * 64 + c % 64) * 2, 0x8001));
     put(&mut palette, 2, 0x001f);
     for ch in 0..3 {
         for c in 0..32 {
@@ -177,30 +178,40 @@ fn a_sliding_line_is_where_the_software_draws_it() {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let t = texture(&gpu, format, w, h);
     let target = t.create_view(&Default::default());
-    let mut follow = model2::video::PanTracker::default();
-    // The red pixels of a line through the text: the first and how many.
-    let red = |px: &[u8], size: usize| {
+    // The columns of a line through the text where `channel` alone is lit.
+    let lit = |px: &[u8], size: usize, channel: usize| -> Vec<usize> {
         let line = &px[164 * w as usize * size..][..w as usize * size];
-        let is = |p: &[u8]| p[0] > 128 && p[1] < 64 && p[2] < 64;
-        let at: Vec<usize> = line.chunks(size).enumerate().filter(|p| is(p.1)).map(|p| p.0).collect();
-        (at.first().copied(), at.len())
+        let is = |p: &[u8]| (0..3).all(|c| (p[c] > 128) == (c == channel));
+        line.chunks(size).enumerate().filter(|p| is(p.1)).map(|p| p.0).collect()
     };
-    let (mut slid, mut places) = (0, std::collections::HashSet::new());
-    for (n, scroll) in (0..52).map(|i| 520 - 8 * i).chain([112; 30]).enumerate() {
-        (160..168).for_each(|y| put(&mut tiles, 0x8000 + 2 * y, scroll));
-        let frame = BoardFrame::with_tiles(n as u64 + 1, tiles.clone(), palette.clone()).with_quad();
-        gpu.present_board(&frame, None, None, &view, &target, format, (0, 0));
-        let ours = gpu.try_read_texture(&t, w, h).expect("read back");
-        let slides = follow.slides(n as u64 + 1, &tiles, &palette, &view);
-        slid += !slides.is_empty() as u32;
-        let covered = vec![true; (w * h) as usize];
-        let black = vec![0; covered.len() * 3];
-        let theirs = model2::video::compose(&tiles, &palette, Some((&black, &covered)), &view.with_slides(slides));
-        assert_eq!(red(&ours, 4), red(&theirs, 3), "frame {n}, scroll {scroll}");
-        places.insert(red(&ours, 4).0);
+    // Without a texture pack, and with one that paints the tiles green. It
+    // stops with its left end off the screen, and stays there.
+    let green = [0u8, 255, 0, 255].repeat(64);
+    let image = std::sync::Arc::new(model2::enhance::Rgba { width: 8, height: 8, data: green });
+    for channel in [0, 1] {
+        if channel == 1 {
+            gpu.set_pack(Some(Box::new(AllTiles(image.clone()))));
+            gpu.reset_history();
+        }
+        let mut follow = model2::video::PanTracker::default();
+        let (mut slid, mut places) = (0, std::collections::HashSet::new());
+        for (n, scroll) in (0..80_i32).map(|i| (520 - 8 * i).rem_euclid(1024) as u16).chain([912; 40]).enumerate() {
+            (160..168).for_each(|y| put(&mut tiles, 0x8000 + 2 * y, scroll));
+            let frame = BoardFrame::with_tiles(n as u64 + 1, tiles.clone(), palette.clone()).with_quad();
+            gpu.present_board(&frame, None, None, &view, &target, format, (0, 0));
+            let ours = gpu.try_read_texture(&t, w, h).expect("read back");
+            let slides = follow.slides(n as u64 + 1, &tiles, &palette, &view);
+            slid += !slides.is_empty() as u32;
+            let covered = vec![true; (w * h) as usize];
+            let black = vec![0; covered.len() * 3];
+            let theirs = model2::video::compose(&tiles, &palette, Some((&black, &covered)), &view.with_slides(slides));
+            assert_eq!(lit(&ours, 4, channel), lit(&theirs, 3, 0), "frame {n}, scroll {scroll}");
+            places.insert(lit(&ours, 4, channel).first().copied());
+        }
+        // (Kept while it stands: its end is off the screen.)
+        assert!(slid > 100, "{slid}");
+        assert!(places.len() > 50);
     }
-    assert!(slid > 60 && slid < 82, "slides, then stands: {slid}");
-    assert!(places.len() > 50);
 }
 
 #[test]
