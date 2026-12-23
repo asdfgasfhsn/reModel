@@ -216,7 +216,9 @@ bench-changed: ## bench-all and bench-variants when a change since CHANGED_BASE 
 
 web-check: ## Type-check the browser build (remodel-web for wasm32: its wasm-only code, which `lint` and `test` don't compile); skipped with a note where the wasm toolchain isn't installed
 	@if [ -x "$(WASM_RUSTUP)" ] && $(WASM_RUSTUP) target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then \
-		$(LOCK_BUILD) env $(WASM_CARGO) check --quiet --release --target wasm32-unknown-unknown --target-dir target/web -p remodel-web 2>&1 | tee target/web-check.log; \
+		mkdir -p target && \
+		{ $(LOCK_BUILD) env $(WASM_CARGO) check --quiet --release --target wasm32-unknown-unknown --target-dir target/web -p remodel-web > target/web-check.log 2>&1; \
+		  status=$$?; cat target/web-check.log; [ $$status -eq 0 ]; } && \
 		! grep -qE '^(warning|error)' target/web-check.log; \
 	else \
 		echo "web-check: no wasm32 toolchain ($(WASM_RUSTUP)), skipped"; \
