@@ -138,6 +138,14 @@ shading (no pictures recorded as better); smooth motion; run-ahead 0
   machines link in `link-run` and race (the link pair's 1st/4 to 4th/4 with four), in the split-screen player and over the network
   (`make link-net-test GAMES=waverunr`, `link-free-play-test`, `link-record-test`). Not played by hand.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the map's two markers are at
+depth 0.1 and the rev needle at 0.5, in window 2 with the scene. The map and
+the dial are tiles, and they move with them.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 - *Done (`widen_base`, `crates/model2/src/video.rs`; no per-game data):* when plane B's vscroll

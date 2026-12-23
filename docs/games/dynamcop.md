@@ -131,6 +131,14 @@ gets the same matrix from the copro). The cause is not known.
 2. The sound by ear, and its level.
 3. The other missions, two players, and the clones above.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the life bar's fill, its back and
+a divider are at depth 0.05, in window 1 with the scene, and move with the
+frame, which is tiles.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the sea and the

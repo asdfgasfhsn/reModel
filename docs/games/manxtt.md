@@ -112,6 +112,17 @@ lap.
   `.7` and samples at `.32`); not modelled. The main sound board's MIDI
   out (MOBUF) is never written.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the course map, its markers and
+the rev needle are at depth 128, in window 2, and the transmission select's
+coloured frame is at 20, in window 0. The map and its markers go by the third
+the map is in, to the right with their COURSE MAP label, which is tiles; the
+needle stays in the middle with its dial; the frame goes with the choice it is
+around.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
@@ -151,8 +162,6 @@ save states round-trip.
 
 - Steer a race to a finished lap and a checkpoint; play by hand.
 - The sample ROM order, by the sound program and by ear.
-- The speedometer's needle may be 3D (it moves with the HUD only if it
-  is named in `hud_element_windows`): not checked for wide views.
 - The link board (`0x1A14000`) reads as absent; linked play not looked
   at.
 

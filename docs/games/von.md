@@ -183,6 +183,17 @@ in `docs/hw/link-board.md` section 15; in short:
 - *Unconfirmed*: the meaning of the block's fields (a u16 at `0x02` equal in both nodes and changing every frame, an identity byte at `0x04`, a flag at
   `0x554`, floats for the positions), and the Z80 link board program `epr-18643a.7`, which nothing here runs.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the time box, the PLAYER and
+ENEMY bars and the three weapon bars are flat polygons at depth 1, in the last
+window (4, 7 or 8). The labels are tiles; a weapon bar is longer than its label
+and goes with it. The red arrow towards the opponent is on no tile element and
+stays where the game puts it, while the distance under it is a tile text and
+moves.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

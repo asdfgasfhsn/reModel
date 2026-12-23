@@ -31,7 +31,8 @@ pub static DYNAMCOP: Game = Game {
     input_lag: 0,
     run_ahead_max: 1,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the life bar.
+    hud_element_windows: &[crate::hud_depth(50, 50)],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

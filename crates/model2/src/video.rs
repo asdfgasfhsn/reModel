@@ -396,6 +396,10 @@ pub struct View {
     /// game pixel y it holds for); (0, 0): none. Cells
     /// on either side of it never join, however close ([`SPLIT`]).
     pub hud_split: (usize, usize),
+    /// Depths at which the game draws HUD models flat to the screen, in any
+    /// window (`romset::hud_depth` entries; 0: none): see
+    /// [`HudLayout::anchor`].
+    pub hud_depths: [u32; romset::HUD_DEPTHS],
     /// The game's own sky panorama, from its ROM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
@@ -454,6 +458,7 @@ impl View {
             hud_windows: 0,
             hud_element_windows: 0,
             hud_split: (0, 0),
+            hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
             black_lift: false,
         }
@@ -477,6 +482,7 @@ impl View {
             hud_windows: 0,
             hud_element_windows: 0,
             hud_split: (0, 0),
+            hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
             black_lift: false,
         }
@@ -496,8 +502,16 @@ impl View {
     pub fn with_hud_windows(mut self, thirds: &[usize], element: &[usize]) -> View {
         let mask = |w: &[usize]| w.iter().filter(|&&w| w < SPLIT).fold(0, |m, &w| m | 1 << w);
         (self.hud_windows, self.hud_element_windows) = (mask(thirds), mask(element));
-        self.hud_split =
-            element.iter().find(|&&w| w >= SPLIT).map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
+        self.hud_split = element
+            .iter()
+            .find(|&&w| (SPLIT..romset::HUD_DEPTH).contains(&w))
+            .map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
+        self.hud_depths = [0; romset::HUD_DEPTHS];
+        let depths = element.iter().filter(|&&w| w >= romset::HUD_DEPTH);
+        debug_assert!(depths.clone().count() <= romset::HUD_DEPTHS);
+        for (slot, &w) in self.hud_depths.iter_mut().zip(depths) {
+            *slot = w as u32;
+        }
         self
     }
 
@@ -2070,7 +2084,7 @@ impl HudLayout {
     /// Whether `view` moves any polygons with the HUD (else the layout is
     /// empty, and `new` and `with_planes` cost nothing).
     pub fn needed(view: &View) -> bool {
-        view.hud == Hud::Edges && view.pad > 0.0 && view.hud_element_windows != 0
+        view.hud == Hud::Edges && view.pad > 0.0 && (view.hud_element_windows != 0 || view.hud_depths[0] != 0)
     }
 
     /// [`HudLayout::new`] from the frame's [`Planes`].
@@ -2105,11 +2119,92 @@ impl HudLayout {
             .map_or(0.0, |&(_, dx)| dx)
     }
 
-    /// Move the polygons in `view`'s element HUD windows with the HUD element each
+    /// Shift for a HUD model with box `b`: that of the 2D element its centre
+    /// is in, else that of the elements whose centres it covers (a bar longer
+    /// than its label) when they agree, else none.
+    fn shift_under(&self, b: Box2) -> f32 {
+        let (x, y) = centre(b);
+        if self.boxes.iter().any(|(e, _)| within(*e, (x, y))) {
+            return self.shift_at(x, y);
+        }
+        let mut covered = self.boxes.iter().filter(|(e, _)| within(b, centre(*e))).map(|&(_, dx)| dx);
+        let first = covered.next().unwrap_or(0.0);
+        if covered.all(|dx| dx == first) {
+            first
+        } else {
+            0.0
+        }
+    }
+
+    /// Move the HUD models at `view`'s listed depths ([`View::hud_depths`]).
+    /// A model is one object block's polygons at the depth, and is a HUD one
+    /// when any of them is exactly flat to the screen: scenery reaches such a
+    /// depth only tilted, or by a rare chance. It moves whole, by its box, or
+    /// by its window's clip box where that is smaller than the screen (a
+    /// radar's lines run past its frame). One nearly as wide as the screen (a
+    /// fade) stays.
+    fn anchor_depths(&self, polys: &mut [crate::raster::Poly], view: &View) {
+        for &entry in view.hud_depths.iter().take_while(|&&e| e != 0) {
+            let entry = entry as usize;
+            let first = entry & ((1 << romset::HUD_DEPTH_SPAN_SHIFT) - 1);
+            let last = first + (entry >> romset::HUD_DEPTH_SPAN_SHIFT & 63);
+            let at = |p: &crate::raster::Poly| {
+                let k = p.key * 1000.0;
+                k > first as f32 - 0.5 && k < last as f32 + 0.5
+            };
+            // Per model: its box, and whether a polygon of it is flat.
+            let mut models = std::collections::BTreeMap::<(u32, usize), (Box2, bool)>::new();
+            for p in polys.iter().filter(|p| at(p)) {
+                let (m, flat) =
+                    models.entry((p.block, p.window)).or_insert(((f32::MAX, f32::MAX, f32::MIN, f32::MIN), false));
+                let (mut near, mut far) = (f32::MIN, f32::MAX);
+                for v in &p.points {
+                    *m = (m.0.min(v.x), m.1.min(v.y), m.2.max(v.x), m.3.max(v.y));
+                    (near, far) = (near.max(v.iz), far.min(v.iz));
+                }
+                *flat |= near - far <= near * FLAT_TOLERANCE;
+                if !full_width(p.clip) {
+                    *m = p.clip;
+                }
+            }
+            models.retain(|_, (b, flat)| *flat && b.2 - b.0 < WIDTH as f32 * HUD_MODEL_MAX_WIDTH);
+            // The part on the screen counts: a marker at a map's bottom edge
+            // may reach below it.
+            for (b, _) in models.values_mut() {
+                (b.1, b.3) = (b.1.clamp(0.0, HEIGHT as f32), b.3.clamp(0.0, HEIGHT as f32));
+            }
+            let shift = |b: Box2| {
+                if entry & romset::HUD_DEPTH_THIRD == 0 {
+                    // Rounded as the tile layer rounds (`View::hud_x`).
+                    let dx = self.shift_under(b);
+                    return if dx == 0.0 { 0.0 } else { dx + view.pad - view.pad.round() };
+                }
+                let area = |b: Box2| (b.2 - b.0) * (b.3 - b.1);
+                let base = models
+                    .values()
+                    .map(|m| m.0)
+                    .filter(|&o| area(o) > area(b) && within(o, centre(b)))
+                    .max_by(|a, b| area(*a).total_cmp(&area(*b)))
+                    .unwrap_or(b);
+                third_offset(view, centre(base).0) as f32 - view.pad.round()
+            };
+            let moves: std::collections::BTreeMap<_, _> = models.iter().map(|(k, m)| (*k, shift(m.0))).collect();
+            for p in polys.iter_mut().filter(|p| at(p)) {
+                if let Some(&dx) = moves.get(&(p.block, p.window)) {
+                    shift_poly(p, dx);
+                }
+            }
+        }
+    }
+
+    /// Move the polygons at `view`'s HUD depths, and those in its element HUD windows with the HUD element each
     /// lies in (a polygon in no element stays), before `raster::place`.
     pub fn anchor(&self, polys: &mut [crate::raster::Poly], view: &View) {
         if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
             anchor_screen_polys(polys, view);
+        }
+        if view.hud_depths[0] != 0 && Self::needed(view) {
+            self.anchor_depths(polys, view);
         }
         if self.boxes.is_empty() {
             return;
@@ -2143,6 +2238,30 @@ impl HudLayout {
         }
     }
 }
+
+/// A box (x0, y0, x1, y1) in game pixels.
+type Box2 = (f32, f32, f32, f32);
+
+fn centre(b: Box2) -> (f32, f32) {
+    ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0)
+}
+
+fn within(b: Box2, (x, y): (f32, f32)) -> bool {
+    x >= b.0 && x < b.2 && y >= b.1 && y < b.3
+}
+
+/// Whether a clip box spans the game's whole width.
+fn full_width(clip: Box2) -> bool {
+    clip.0 <= 1.0 && clip.2 >= WIDTH as f32 - 1.0
+}
+
+/// The largest spread of 1/z, as a share of it, over a polygon that is flat
+/// to the screen (HUD ones measure under it; tilted ones from 0.05 up).
+const FLAT_TOLERANCE: f32 = 1e-4;
+
+/// The share of the screen's width from which a model at a HUD depth is a
+/// fade or a backdrop, not a gauge.
+const HUD_MODEL_MAX_WIDTH: f32 = 0.75;
 
 /// Sort depths under this count as 0 for [`SCREEN_POLYS`] (the map's are
 /// under 0.0005; the nearest scene polygon seen is at 0.04).
@@ -2202,7 +2321,7 @@ fn shift_poly(p: &mut crate::raster::Poly, dx: f32) {
     for h in &mut p.prev {
         h[0] += dx * h[2];
     }
-    if !(p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0) {
+    if !full_width(p.clip) {
         p.clip.0 += dx;
         p.clip.2 += dx;
     }
@@ -2509,6 +2628,137 @@ mod tests {
         let mut r = vec![poly(400.0, 0.0, false)];
         HudLayout::default().anchor(&mut r, &view);
         assert_eq!(r[0].points[0].x, 400.0);
+    }
+
+    /// A HUD polygon: the box `b` at sort depth `key` in object block
+    /// `block`, its far edge `tilt` further away than its near one.
+    fn hud_quad(b: (f32, f32, f32, f32), key: f32, block: u32, tilt: f32) -> crate::raster::Poly {
+        use crate::raster::{Poly, SVtx};
+        let v = |x, y, iz| SVtx { x, y, iz, uz: 0.0, vz: 0.0 };
+        let (near, far) = (1.0 / key, (1.0 - tilt) / key);
+        Poly {
+            points: vec![v(b.0, b.1, near), v(b.2, b.1, near), v(b.2, b.3, far), v(b.0, b.3, far)],
+            key,
+            window: 1,
+            clip: (0.0, 0.0, 496.0, 384.0),
+            texture: None,
+            colour: [0; 3],
+            luma: 0,
+            checker: false,
+            header: [0; 4],
+            block,
+            at: 0,
+            shadow: false,
+            prev: Vec::new(),
+            lit: Vec::new(),
+            pixel: None,
+            lit_range: [0, 255],
+            fine: false,
+            lamp: None,
+        }
+    }
+
+    /// How far each of `polys` moves in a 21:9 view with the HUD at the
+    /// edges, for a game listing `entries` whose 2D HUD has a dial at the
+    /// bottom right, a label at the left and one in the middle.
+    fn depth_moves(entries: &[usize], polys: &[crate::raster::Poly], hud: Hud, aspect: f32) -> Vec<f32> {
+        let view = View::new(384, aspect, hud).with_hud_windows(&[], entries);
+        let layout = if HudLayout::needed(&view) {
+            let s = |mid: f32| third_offset(&view, mid) as f32 - view.pad;
+            let boxes = [(380.0, 280.0, 470.0, 380.0), (72.0, 256.0, 104.0, 272.0), (208.0, 256.0, 248.0, 272.0)];
+            HudLayout { boxes: boxes.map(|b| (b, s((b.0 + b.2) / 2.0))).to_vec() }
+        } else {
+            HudLayout::default()
+        };
+        let mut moved = polys.to_vec();
+        layout.anchor(&mut moved, &view);
+        moved.iter().zip(polys).map(|(m, p)| m.points[0].x - p.points[0].x).collect()
+    }
+
+    /// Models at a listed depth (`romset::hud_depth`) go with the element
+    /// they lie on; others at the depth, and other depths, stay.
+    #[test]
+    fn depth_models_move_with_their_element() {
+        let entries = [romset::hud_depth(1000, 1005), romset::hud_split(344, 96)];
+        let polys = [
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 0, 0.0), // a needle on the dial
+            hud_quad((72.0, 258.0, 152.0, 270.0), 1.003, 1, 0.0), // a bar longer than its label
+            hud_quad((208.0, 258.0, 288.0, 270.0), 1.0, 2, 0.0), // one in the middle
+            hud_quad((10.0, 20.0, 150.0, 40.0), 1.0, 3, 0.0),    // on no element
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 4, 0.05), // scenery: tilted
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.007, 5, 0.0), // another depth
+            hud_quad((0.0, 0.0, 496.0, 384.0), 1.0, 6, 0.0),     // a fade
+            hud_quad((420.0, 370.0, 440.0, 400.0), 1.0, 7, 0.0), // reaching below the screen
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert!(pad > 100.0);
+        let moves = depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0);
+        assert_eq!(moves, [pad, -pad, 0.0, 0.0, 0.0, 0.0, 0.0, pad]);
+        // The split in the same list is read as before.
+        let view = View::new(384, 2.0, Hud::Edges).with_hud_windows(&[], &entries);
+        assert_eq!((view.hud_split, view.hud_element_windows), ((344, 96), 0));
+        // Nothing moves at 4:3 or with the HUD centred.
+        for (hud, aspect) in [(Hud::Edges, 4.0 / 3.0), (Hud::Center, 21.0 / 9.0)] {
+            assert_eq!(depth_moves(&entries, &polys, hud, aspect), [0.0; 8]);
+        }
+    }
+
+    /// At 16:9 the side is not a whole number of pixels: a centred model
+    /// stays where it is and a moved one goes by whole pixels, as tiles do.
+    #[test]
+    fn depth_models_round_as_the_tiles_do() {
+        let polys =
+            [hud_quad((208.0, 258.0, 288.0, 270.0), 1.0, 0, 0.0), hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 1, 0.0)];
+        let view = View::new(384, 16.0 / 9.0, Hud::Edges);
+        assert_ne!(view.pad, view.pad.round());
+        let moves = depth_moves(&[romset::hud_depth(1000, 1000)], &polys, Hud::Edges, 16.0 / 9.0);
+        assert!(moves[0].abs() < 1e-3, "{moves:?}");
+        let tiles = third_offset(&view, 425.0) as f32 - view.pad.round();
+        assert!((moves[1] - tiles).abs() < 1e-3, "{moves:?}");
+    }
+
+    /// A model moves whole, by its window's clip box when that is a part of
+    /// the screen, and takes that box with it (`motoraid`'s radar lines).
+    #[test]
+    fn clipped_depth_models_move_by_their_window() {
+        let mut lines = [
+            hud_quad((390.0, 200.0, 391.0, 300.0), 0.5, 0, 0.0),
+            hud_quad((300.0, 100.0, 301.0, 150.0), 0.5, 1, 0.0), // outside, its box is not
+        ];
+        lines.iter_mut().for_each(|p| p.clip = (380.0, 280.0, 470.0, 380.0));
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&[romset::hud_depth(500, 500)], &lines, Hud::Edges, 21.0 / 9.0), [pad, pad]);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::hud_depth_third(500, 500)]);
+        HudLayout::default().anchor(&mut lines, &view);
+        assert_eq!((lines[1].clip.0, lines[1].clip.2), (380.0 + pad, 470.0 + pad));
+    }
+
+    /// Models with no element (`romset::hud_depth_third`) go by their own
+    /// third, tilted sides included when a face is flat, and a marker with
+    /// the map it is on.
+    #[test]
+    fn depth_models_move_by_their_third() {
+        let entries = [romset::hud_depth_third(1_168_750, 1_168_750), romset::hud_depth_third(128_000, 128_000)];
+        let polys = [
+            hud_quad((14.0, 300.0, 40.0, 330.0), 1168.75, 0, 0.0), // a cylinder's face
+            hud_quad((40.0, 290.0, 60.0, 300.0), 1168.75, 0, 0.05), // and its side
+            hud_quad((320.0, 20.0, 480.0, 150.0), 128.0, 1, 0.0),  // a map on the right
+            hud_quad((322.0, 60.0, 330.0, 70.0), 128.0, 2, 0.0),   // a marker in the middle third
+            hud_quad((200.0, 280.0, 300.0, 380.0), 128.0, 3, 0.0), // a dial in the middle
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0), [-pad, -pad, pad, pad, 0.0]);
+    }
+
+    /// Every game's depth entries fit the view, and no other entry is read
+    /// as one.
+    #[test]
+    fn every_games_depth_entries_fit() {
+        for g in romset::games::ALL {
+            let listed = g.hud_element_windows.iter().filter(|&&w| w >= romset::HUD_DEPTH).count();
+            let view = View::native().with_hud_windows(g.hud_windows, g.hud_element_windows);
+            assert_eq!(view.hud_depths.iter().filter(|&&d| d != 0).count(), listed, "{}", g.id);
+        }
     }
 
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank

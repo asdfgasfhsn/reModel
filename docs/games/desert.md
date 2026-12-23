@@ -117,6 +117,16 @@ bezel). The third game on the original Model 2 board
 - *Confirmed (by running it):* the GAME SYSTEM page (COIN/CREDIT SETTING, COUNTRY, ADVERTISE SOUND, DIFFICULTY for the
   desert and canyon stages) has no link setting and a coin-start run never touches the link slot: no link play. See `docs/hw/link-board.md` section 14.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the armour and gun temperature
+bars are at depth 0.2 and the map's markers at 0.552 (0.556 on the second map
+seen), all in window 0 with the scene. The bars have no tiles under them and go
+by their third, the side their labels go to; the markers move with the map,
+which is tiles.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 - *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* `SkySpec { map: 2, slots:

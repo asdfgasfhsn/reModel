@@ -643,6 +643,7 @@ struct Drawn3dKey {
     view: [u32; 7],
     hud: Option<model2::video::Hud>,
     hud_split: (usize, usize),
+    hud_depths: [u32; romset::HUD_DEPTHS],
 }
 
 impl Drawn3dKey {
@@ -656,6 +657,7 @@ impl Drawn3dKey {
             view: [bits[0], bits[1], bits[2], bits[3], bits[4], view.hud_windows, view.hud_element_windows],
             hud: Some(view.hud),
             hud_split: view.hud_split,
+            hud_depths: view.hud_depths,
         }
     }
 }

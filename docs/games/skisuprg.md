@@ -132,6 +132,14 @@ Two to four machines of `skisuprg` ski down the slope together: `make link-run G
 - **Checks**: `make link-net-test GAMES=skisuprg`, `make link-free-play-test GAMES=skisuprg`, `make link-record-test GAMES=skisuprg`.
 - *Unconfirmed*: the meaning of the block's fields beyond the CABINET ID at offset 4, a MASTER that is not node 0, a CABINET ID other than the node's index.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 150 frames of a 6,300-frame coin-start
+run and an attract run, and by eye at 21:9):* the skier's marker on the course
+map is at depth 10, in window 2 with the scene, and moves with the map, which
+is tiles.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

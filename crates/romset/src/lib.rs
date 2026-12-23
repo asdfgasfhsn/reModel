@@ -937,6 +937,38 @@ pub const fn hud_split(x: usize, y: usize) -> usize {
     HUD_SPLIT + (y << 10 | x)
 }
 
+/// The bit that marks a [`Game::hud_element_windows`] entry as a depth
+/// ([`hud_depth`], [`hud_depth_third`]), not a window number.
+pub const HUD_DEPTH: usize = 1 << 31;
+
+/// The bit of a [`HUD_DEPTH`] entry that says its models go by their own
+/// third of the screen ([`hud_depth_third`]).
+pub const HUD_DEPTH_THIRD: usize = 1 << 30;
+
+/// Where a [`HUD_DEPTH`] entry's range width starts (its low bits are the
+/// first depth).
+pub const HUD_DEPTH_SPAN_SHIFT: usize = 21;
+
+/// The most [`hud_depth`] entries a game may list.
+pub const HUD_DEPTHS: usize = 6;
+
+/// The [`Game::hud_element_windows`] entry for HUD models the game draws
+/// flat to the screen at a depth of their own, in whatever window (the
+/// window's number moves with the camera): sort depths `first` to `last`, in
+/// thousandths. Each model moves with the 2D HUD element it lies on (a
+/// needle with its dial, a bar with its label) and stays put on none.
+pub const fn hud_depth(first: usize, last: usize) -> usize {
+    assert!(first <= last && last - first < 1 << 6 && last < 1 << HUD_DEPTH_SPAN_SHIFT);
+    HUD_DEPTH | (last - first) << HUD_DEPTH_SPAN_SHIFT | first
+}
+
+/// [`hud_depth`] for models with no 2D HUD element under them (`vcop`'s
+/// ammo cylinder): each moves by the third of the screen it is in, and one
+/// inside a larger one (a marker on a map) with that one.
+pub const fn hud_depth_third(first: usize, last: usize) -> usize {
+    hud_depth(first, last) | HUD_DEPTH_THIRD
+}
+
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;
@@ -1058,7 +1090,8 @@ pub struct Game {
     /// (after the first) that is one full-screen polygon, for a game whose
     /// window numbers move with the camera. [`HUD_SCREEN_POLYS`] stands for
     /// the flat polygons at sort depth 0 in any window, moved together by
-    /// the third of the screen they are in.
+    /// the third of the screen they are in. [`hud_depth`] and
+    /// [`hud_depth_third`] name HUD models by their depth, in any window.
     pub hud_element_windows: &'static [usize],
     /// The panorama a game streams into a scrolled tile map, for wide views.
     pub sky: Option<&'static SkySpec>,
