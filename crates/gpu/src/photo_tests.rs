@@ -208,8 +208,7 @@ fn a_sliding_line_is_where_the_software_draws_it() {
             assert_eq!(lit(&ours, 4, channel), lit(&theirs, 3, 0), "frame {n}, scroll {scroll}");
             places.insert(lit(&ours, 4, channel).first().copied());
         }
-        // (Kept while it stands: its end is off the screen.)
-        assert!(slid > 100, "{slid}");
+        assert!(slid > 80 && slid < 110, "slides, then stands: {slid}");
         assert!(places.len() > 50);
     }
 }

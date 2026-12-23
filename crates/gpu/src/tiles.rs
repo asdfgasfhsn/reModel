@@ -19,7 +19,7 @@
 use model2::enhance::{Address, Found, PreloadKind, Rgba, TexturePack, TileInfo};
 use model2::packlog::{Fixes, PackLog, TileRec, HOLD_FRAMES};
 use model2::regions::Slice;
-use model2::video::{self, Layers2d, TileMap, TileUses, View, HEIGHT, NO_CELL};
+use model2::video::{self, Layers2d, TileMap, TileUses, View, HEIGHT, NO_CELL, WIDTH};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use wgpu::util::DeviceExt;
@@ -430,36 +430,39 @@ impl Tiles {
         ext_w: usize,
     ) -> Option<wgpu::BindGroup> {
         let atlas = self.atlas.as_ref()?;
-        let kept = |slot: &mut Option<wgpu::Texture>, label, w: u32, format| {
-            let t = slot.take().filter(|t| t.width() == w && t.format() == format).unwrap_or_else(|| {
-                device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: w, height: HEIGHT as u32, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                })
-            });
+        let kept = |slot: &mut Option<wgpu::Texture>, label, w: u32, h: u32, format| {
+            let t = slot.take().filter(|t| t.width() == w && t.height() >= h && t.format() == format).unwrap_or_else(
+                || {
+                    device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some(label),
+                        size: wgpu::Extent3d { width: w, height: h.next_multiple_of(64), depth_or_array_layers: 1 },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    })
+                },
+            );
             *slot = Some(t.clone());
             t
         };
-        // (Wider than the screen where a sliding piece goes past its sides.)
-        let hits_w = map.hits.len() / 2 / HEIGHT;
-        let hits = kept(&mut self.hits, "tile hits", hits_w as u32, wgpu::TextureFormat::Rg32Uint);
-        let hud_src = kept(&mut self.hud_src, "tile hud source", ext_w as u32, wgpu::TextureFormat::R32Uint);
+        // (More rows than the screen's where a sliding piece is past its sides.)
+        let rows = (map.hits.len() / 2 / WIDTH) as u32;
+        let hits = kept(&mut self.hits, "tile hits", WIDTH as u32, rows, wgpu::TextureFormat::Rg32Uint);
+        let hud_src =
+            kept(&mut self.hud_src, "tile hud source", ext_w as u32, HEIGHT as u32, wgpu::TextureFormat::R32Uint);
         let write = |t: &wgpu::Texture, words: &[u32], per_row: u32| {
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             queue.write_texture(
                 t.as_image_copy(),
                 &bytes,
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(per_row * 4), rows_per_image: None },
-                wgpu::Extent3d { width: t.width(), height: HEIGHT as u32, depth_or_array_layers: 1 },
+                wgpu::Extent3d { width: t.width(), height: words.len() as u32 / per_row, depth_or_array_layers: 1 },
             );
         };
-        write(&hits, &map.hits, 2 * hits_w as u32);
+        write(&hits, &map.hits, 2 * WIDTH as u32);
         write(&hud_src, &map.hud_src, ext_w as u32);
         let palette = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tile palette"),

@@ -1181,14 +1181,14 @@ pub struct Layers2d {
 /// where the HUD's pixels came from. Inside the frame the base layer is
 /// then worked out from `hits` (the sides of a wide view stay
 /// [`Layers2d::base`], original patterns), and the HUD at extended column
-/// `ex` is the high-priority tile pixel of game column `hud_src[ex]` (none:
+/// `ex` is the high-priority tile pixel of hit `hud_src[ex]` (none:
 /// `u32::MAX`), sampled where in that pixel the output pixel falls.
 pub struct TileMap {
-    /// Per game pixel, 2 words (plane B, then A): see [`HIT_PRESENT`]. Rows
-    /// are WIDTH pixels, or wider with a sliding line past the screen's
-    /// sides, whose pixels there follow the screen's.
+    /// Rows of WIDTH pixels, 2 words each (plane B, then A): see
+    /// [`HIT_PRESENT`]. The screen's, then those of sliding pieces' pixels
+    /// past its sides.
     pub hits: Vec<u32>,
-    /// `ext_w` x HEIGHT game columns.
+    /// `ext_w` x HEIGHT indexes of the `hits`' pixels.
     pub hud_src: Vec<u32>,
     /// Distinct map entries (tile and colour bank) on screen with a
     /// replacement.
@@ -1847,38 +1847,31 @@ pub fn layers_2d_replaced_logged(
                 }
                 let ex = x + shift.at(x, y);
                 if ex < ext_w && (hud[i].is_some() || hud_src[y * ext_w + ex] == u32::MAX) {
-                    hud_src[y * ext_w + ex] = x as u32;
+                    hud_src[y * ext_w + ex] = i as u32;
                 }
             }
         }
-        // The pixels past the sides have no place among the screen's hits:
-        // they go in columns of their own to the right, one for each column of
-        // the extended layer.
-        if !past.is_empty() {
-            let stride = WIDTH + ext_w;
-            let mut wider = vec![0u32; stride * HEIGHT * 2];
-            for (to, from) in wider.chunks_mut(stride * 2).zip(hits.chunks(WIDTH * 2)) {
-                to[..WIDTH * 2].copy_from_slice(from);
-            }
-            for (p, &cell) in past.iter().zip(&past_cells) {
-                let src = (WIDTH + p.at % ext_w) as u32;
-                if hud_src[p.at] != u32::MAX && hud_src[p.at] != src {
-                    continue;
+        for ((p, i), &cell) in slide::past_hits(&past).zip(&past_cells) {
+            if i * 2 == hits.len() {
+                hits.extend([0, 0]);
+                if hud_src[p.at] == u32::MAX {
+                    hud_src[p.at] = i as u32;
                 }
-                hud_src[p.at] = src;
-                let at = (p.y * stride + src as usize) * 2 + (1 - p.plane);
-                wider[at] = HIT_PRESENT
+            }
+            let word = &mut hits[i * 2 + 1 - p.plane];
+            if *word == 0 {
+                *word = HIT_PRESENT
                     | HIT_PRIORITY
                     | (p.col as u32) << 27
                     | (p.row as u32) << 24
                     | (cell as u32) << 12
                     | p.colour as u32;
             }
-            hits = wider;
         }
+        hits.resize(hits.len().next_multiple_of(WIDTH * 2), 0);
         for (y, ex, x) in cover_sides(&hud, &shift, view, has_3d) {
             let src = &mut hud_src[y * ext_w + ex];
-            *src = if *src == u32::MAX { x as u32 } else { *src };
+            *src = if *src == u32::MAX { (y * WIDTH + x) as u32 } else { *src };
         }
         let palette = (0..0x1000)
             .map(|i| {
@@ -1933,14 +1926,12 @@ fn compose_impl(
     if let Some(hooks) = hooks {
         // The pixels past the sides, as hits after the screen's.
         let mut past_src: Vec<(usize, u32)> = Vec::new();
-        let mut at_of: HashMap<usize, usize> = HashMap::new();
-        for p in &past {
-            let at = *at_of.entry(p.at).or_insert_with(|| {
-                past_src.push((p.at, hits.len() as u32));
+        for (p, i) in slide::past_hits(&past) {
+            if i == hits.len() {
+                past_src.push((p.at, i as u32));
                 hits.push([None; 2]);
-                hits.len() - 1
-            });
-            let slot = &mut hits[at][1 - p.plane];
+            }
+            let slot = &mut hits[i][1 - p.plane];
             if slot.is_some() {
                 continue;
             }
@@ -3339,7 +3330,7 @@ impl HudLayout {
             .collect();
         // Sliding pieces carry polygons too. (One that settles is an element
         // as well, whose shift it goes to.)
-        for b in planes.slides.bands().filter(|b| !b.stands()) {
+        for b in planes.slides.bands() {
             let of = b.bounds();
             let element = boxes.iter().position(|e| b.settles() && within(of, centre(e.0)));
             let standing = element.map_or(view.pad, |i| boxes.swap_remove(i).1 + view.pad);
@@ -5379,11 +5370,11 @@ mod tests {
                 };
                 if sx != u32::MAX {
                     // Plane A's opaque low-priority pixel hides plane B's high-priority one.
-                    let ha = map.hits[(gy * WIDTH + sx as usize) * 2 + 1];
+                    let ha = map.hits[sx as usize * 2 + 1];
                     let a_hides = ha & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT
                         && colour(ha, hx - hx.floor(), fy, false).is_some();
                     for slot in 0..2 {
-                        let h = map.hits[(gy * WIDTH + sx as usize) * 2 + slot];
+                        let h = map.hits[sx as usize * 2 + slot];
                         if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY && !(slot == 0 && a_hides) {
                             if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
                                 c = col;

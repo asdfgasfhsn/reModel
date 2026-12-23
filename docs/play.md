@@ -2062,10 +2062,10 @@ sliding, and the high-priority tiles on it are taken out of the elements above a
 moved as pieces of their own, whole, with what they carry past the screen's sides
 counted in and drawn: a piece is cut by the wide picture's edge only, never where
 the game's 4:3 screen ended. Only the piece's own extent shows out there (its
-words, with gaps of at most 64 pixels), not what else the plane holds.
-What the game has not written there, or has cleared again, is not there to draw:
-`stcc` writes its help line just ahead of the 4:3 screen and clears it behind, so
-that line still begins and ends near the screen's sides.
+words, with gaps of at most 64 pixels), not what else the plane holds. On a
+512-pixel surface nothing past the sides is drawn, since the piece's copy one
+surface round would show beside it, so those lines (`dynabb97`'s ticker, part of
+`stcc`'s help) end where the screen did.
 
 - *On the way* a piece has the shift of the third its centre is in, but goes from
   one third's to the next over 124 pixels around the boundary. So it comes in at the
@@ -2075,9 +2075,7 @@ that line still begins and ends near the screen's sides.
   the next 96. A row of a table so starts from where the table stood.
 - *Stopping*, at any scroll, it goes in 20 frames to where it is drawn standing, by
   the rules above. For a piece that stops inside a third that is mostly no way at all.
-  One with a part past the 4:3 screen's side goes on showing it while it stands, until
-  the game moves it or draws the line anew. (A frame drawn on its own, such as one right
-  after a state load, has no such history and shows what the screen holds.)
+  Once it has settled, what it had past the 4:3 screen's sides is no longer drawn.
 - *Redrawn on the way* (a word added, or one cleared past the side), its centre goes
   over to the new one in steps, not at once.
 
