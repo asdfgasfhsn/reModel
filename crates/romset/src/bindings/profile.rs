@@ -57,6 +57,7 @@ const DRIVING: &[(u8, K)] = &[
     (1, K::Gear(3)),
     (1, K::Gear(4)),
     (1, K::Neutral),
+    (1, K::NextView),
     (1, K::View(1)),
     (1, K::View(2)),
     (1, K::View(3)),
@@ -130,6 +131,7 @@ pub fn role_name(r: RoleKind) -> Option<String> {
         K::ShiftDown => "shiftdown".into(),
         K::Gear(n) => format!("gear{n}"),
         K::Neutral => "neutral".into(),
+        K::NextView => "nextview".into(),
         K::View(n) => format!("view{n}"),
         K::Lever(d) => dir(d),
         K::Button(n) => format!("button{n}"),
@@ -161,6 +163,7 @@ pub fn role_label(r: RoleKind) -> Option<String> {
         K::ShiftDown => "Shift down".into(),
         K::Gear(n) => format!("Gear {n}"),
         K::Neutral => "Neutral".into(),
+        K::NextView => "Next view".into(),
         K::View(n) => format!("View {n}"),
         K::Lever(d) => format!("Stick {}", dir(d)),
         K::Button(n) => format!("Button {n}"),
@@ -484,6 +487,25 @@ mod tests {
         let c = &games::find(id).unwrap().controls;
         let p = Profile::parse_on(profile, RESERVED_KEYS, "linux");
         Bindings::layered(Bindings::defaults(c).under(&p), own, RESERVED_KEYS, "linux")
+    }
+
+    /// Y is "Next view" where a game has it; a View 1 of the player's own
+    /// stays where they put it.
+    #[test]
+    fn next_view_takes_y_and_leaves_a_bound_view_1() {
+        let pad = |b: &Bindings, n: &str| {
+            let v = b.get(b.slot_named(n).unwrap()).unwrap().inputs();
+            v.iter().filter(|i| matches!(i, Input::Pad(_))).cloned().collect::<Vec<_>>()
+        };
+        for id in ["daytona", "desert"] {
+            let b = game(id, "", "");
+            assert_eq!(pad(&b, "nextview"), [Input::Pad(PadButton::North)], "{id}");
+            assert_eq!(pad(&b, "view1"), [], "{id}");
+        }
+        let own = game("daytona", "", "view1 = pad:West\n");
+        assert_eq!(pad(&own, "view1"), [Input::Pad(PadButton::West)]);
+        // A game with one view button keeps it on Y.
+        assert_eq!(pad(&game("srallyc", "", ""), "view"), [Input::Pad(PadButton::North)]);
     }
 
     #[test]

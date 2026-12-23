@@ -195,6 +195,7 @@ const CONTROLS: Controls = Controls {
         },
     ],
     shifter: None,
+    view_cycle: None,
     // Two coins (the one-player ride costs two credits) and start, then a
     // shot every 20 frames with the stick centred.
     coin_start: "coin1@1100-1104,coin1@1150-1154,start@1250-1254,shot@1400-99999/20",

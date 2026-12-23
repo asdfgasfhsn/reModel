@@ -114,6 +114,7 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // One coin a credit, start (stage 1 begins at once), then a shot every
     // 4 frames and a bomb every 500, standing still.
     coin_start: "coin1@1100-1104,start@1250-1254,shot@1400-99999/4,bomb@2000-99999/500",

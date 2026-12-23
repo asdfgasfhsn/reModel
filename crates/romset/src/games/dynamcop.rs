@@ -139,6 +139,7 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // One coin a credit, start, then punch every 20 frames (which picks the
     // first fighter on PLAYER SELECT) and kick every 50, standing still.
     coin_start: "coin1@1100-1104,start@1250-1254,punch@1400-99999/20,kick@1410-99999/50",

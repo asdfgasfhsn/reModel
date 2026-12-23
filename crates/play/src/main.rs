@@ -5285,6 +5285,7 @@ impl Play {
         let (joy, wheel) = ((!self.menu.open).then_some(&self.joy), self.values.wheel);
         let Some(s) = &mut self.session else { return };
         s.machine.bus.gear.gate = self.values.gear_gate;
+        s.machine.bus.view.plain = self.operator.is_some();
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
             let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);

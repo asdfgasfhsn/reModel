@@ -123,6 +123,7 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // One coin and start; the machine and the stage choose themselves. In
     // the fight both levers hold forward, the shots fire and the dashes
     // go in turn.

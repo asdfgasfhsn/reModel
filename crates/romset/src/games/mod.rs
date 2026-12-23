@@ -244,3 +244,37 @@ mod crc_tests {
         assert!(t.iter().all(|(s, _)| s.len() == 40));
     }
 }
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    use crate::controls::{InputRole, RoleKind};
+
+    /// "Next view" is virtual, its views are buttons of the game with their
+    /// numbers as roles, and its lamps are the signal table's.
+    #[test]
+    fn a_view_cycle_is_of_the_games_own_view_buttons() {
+        let mut with = Vec::new();
+        for g in ALL {
+            let c = &g.controls;
+            let Some(v) = &c.view_cycle else { continue };
+            with.push(g.id);
+            let role = |n: &str| c.role_of(n);
+            let is = |kind| Some(InputRole { player: 1, kind });
+            assert_eq!(c.button(v.button).map(|b| b.bit), Some(0), "{}", g.id);
+            assert_eq!(role(v.button), is(RoleKind::NextView), "{}", g.id);
+            assert!(v.views.len() > 1 && v.start < v.views.len(), "{}", g.id);
+            for (i, name) in v.views.iter().enumerate() {
+                assert!(c.button(name).is_some_and(|b| b.bit != 0), "{}: {name}", g.id);
+                assert_eq!(role(name), is(RoleKind::View(i as u8 + 1)), "{}: {name}", g.id);
+            }
+            assert_eq!(v.lamps.len(), v.views.len(), "{}", g.id);
+            let table = signals::parse(signals_text(&crate::scopes::GameKey::of(g))).unwrap();
+            for l in table.lamps.iter().filter(|l| signals::OUTPUTS[l.which].starts_with("lamp.view")) {
+                let n: usize = signals::OUTPUTS[l.which]["lamp.view".len()..].parse().unwrap();
+                assert_eq!((l.reg, l.mask), (15, v.lamps[n - 1]), "{}", g.id);
+            }
+        }
+        assert!(with.contains(&"daytona") && with.contains(&"desert"), "{with:?}");
+    }
+}

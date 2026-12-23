@@ -23,12 +23,32 @@ pub struct Controls {
     pub guns: &'static [Gun],
     /// A gear lever the players latch ([`Shifter`]), if the game has one.
     pub shifter: Option<Shifter>,
+    /// One button for a game with a button for each view ([`ViewCycle`]).
+    pub view_cycle: Option<ViewCycle>,
     /// Coin up and start a game, in the `--input` script syntax: what
     /// `coin-start` in a script stands for (`make capture`, `make bench`).
     pub coin_start: &'static str,
     /// Roles of the inputs the names do not give away ([`InputRole`]); see
     /// [`Controls::role_of`] for what is derived without being listed.
     pub roles: &'static [(&'static str, InputRole)],
+}
+
+/// "Next view": a virtual button (bit mask 0, as a [`Shifter`]'s) that
+/// presses the game's view buttons in turn, for a game where each of them
+/// chooses a view. The players' side turns it into presses of those buttons
+/// (`model2::input`), so the game, a recording and another machine see
+/// nothing else.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewCycle {
+    /// The virtual button's name.
+    pub button: &'static str,
+    /// The view buttons, in the order pressed.
+    pub views: &'static [&'static str],
+    /// The index in `views` of the view a game starts in.
+    pub start: usize,
+    /// Each view's lamp, as a mask on output register 15, where the game
+    /// lights the chosen one's (the signal table's `lamp.viewN`).
+    pub lamps: &'static [u8],
 }
 
 /// A direction of a lever.
@@ -58,6 +78,8 @@ pub enum RoleKind {
     Neutral,
     ShiftUp,
     ShiftDown,
+    /// The next camera view ([`ViewCycle`]).
+    NextView,
     /// A camera button, counted from 1.
     View(u8),
     /// A direction of the one lever of a stick-and-buttons cabinet.
@@ -904,8 +926,10 @@ mod tests {
                     .shifter
                     .as_ref()
                     .is_some_and(|s| s.gears.contains(&b.name) || [s.neutral, s.up, s.down].contains(&b.name));
-                // A gear's bits may be several; the shifter's virtual buttons have none.
-                assert!(b.port < 4 && (b.bit.count_ones() == 1 || in_shifter), "{}: {}", g.id, b.name);
+                // A gear's bits may be several; the shifter's virtual buttons have none,
+                // nor has "Next view".
+                let next = c.view_cycle.as_ref().is_some_and(|v| v.button == b.name);
+                assert!(b.port < 4 && (b.bit.count_ones() == 1 || in_shifter || next), "{}: {}", g.id, b.name);
             }
             if let Some(s) = &c.shifter {
                 for n in s.gears.iter().chain([&s.neutral, &s.up, &s.down]) {

@@ -1682,3 +1682,23 @@ fn a_named_device_is_tried_until_it_is_unplugged() {
     d.run(20);
     assert!(!d.page.tries());
 }
+
+/// A game with a button for each view has "Next view" before them, on the
+/// pad's Y; over all driving games too.
+#[test]
+fn next_view_comes_before_the_single_views() {
+    for game in [Some("daytona"), None] {
+        let mut d = Desk::new("daytona");
+        d.game = game.and(d.game);
+        d.act(Event::SubTab(PAD));
+        let rows = page(&mut d).groups.into_iter().flat_map(|g| g.entries);
+        let views: Vec<String> = rows
+            .filter_map(|e| if let Entry::Row(r) = e { Some(r) } else { None })
+            .filter(|r| r.id.contains("view"))
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(views, ["Next view", "View 1", "View 2", "View 3", "View 4"], "{game:?}");
+        assert_eq!(input(&mut d, "pad.nextview"), "Y");
+        assert_eq!(input(&mut d, "pad.view1"), "Not set");
+    }
+}

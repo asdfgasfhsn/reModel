@@ -531,6 +531,8 @@ pub fn apply_player(bus: &mut Model2Bus, sources: &[(&Bindings, &dyn PlayerInput
         bus.analog[a.channel as usize] = v;
     }
     let buttons = latch_gear(&mut bus.gear, controls, buttons);
+    let outputs = bus.output_regs().get(VIEW_LAMPS).copied().unwrap_or(0);
+    let buttons = cycle_view(&mut bus.view, controls, outputs, buttons);
     write_buttons(controls, &buttons, &mut bus.inputs);
 }
 
@@ -598,6 +600,74 @@ fn latch_gear(latch: &mut GearLatch, controls: &Controls, mut buttons: Vec<bool>
     for (i, &b) in names.iter().enumerate().take(n) {
         buttons[b] = gear == Some(i);
     }
+    buttons
+}
+
+/// The output register a [`romset::ViewCycle`]'s lamps are on.
+const VIEW_LAMPS: usize = 15;
+/// Frames "Next view" holds the view button: two are seen (`daytona`,
+/// `desert`), with room.
+const VIEW_HOLD: u8 = 4;
+/// Frames after a press before the lamps are believed again (they follow
+/// the press, and `daytona`'s blinks 8 frames on, 8 off).
+const VIEW_SETTLE: u8 = 30;
+
+/// Where "Next view" ([`romset::ViewCycle`]) stands: players' state, not the
+/// machine's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewLatch {
+    /// The view last chosen (an index of the cycle's); None: the game's own
+    /// first one.
+    pub at: Option<usize>,
+    held: bool,
+    hold: u8,
+    settle: u8,
+    /// The pad is in operator mode, where the game's test menu reads the view
+    /// buttons: "Next view" is view 1's button, held as long as it is.
+    pub plain: bool,
+}
+
+impl ViewLatch {
+    /// The game is elsewhere (a state loaded).
+    pub fn forget(&mut self) {
+        *self = ViewLatch { plain: self.plain, ..ViewLatch::default() };
+    }
+}
+
+fn cycle_view(latch: &mut ViewLatch, controls: &Controls, outputs: u8, mut buttons: Vec<bool>) -> Vec<bool> {
+    let Some(c) = &controls.view_cycle else { return buttons };
+    let index = |n: &str| controls.buttons.iter().position(|b| b.name == n);
+    let Some(next) = index(c.button) else { return buttons };
+    let views: Vec<usize> = c.views.iter().filter_map(|v| index(v)).collect();
+    let pressed = buttons[next];
+    if latch.plain {
+        latch.held = pressed;
+        if let Some(&first) = views.first() {
+            buttons[first] |= pressed;
+        }
+        return buttons;
+    }
+    // Any view button chooses; else a lamp alone says which is on.
+    if let Some(i) = views.iter().position(|&b| buttons[b]) {
+        (latch.at, latch.hold, latch.settle) = (Some(i), 0, VIEW_SETTLE);
+    } else {
+        let mut lit = c.lamps.iter().enumerate().filter(|l| outputs & l.1 != 0);
+        if let (0, Some((i, _)), None) = (latch.settle, lit.next(), lit.next()) {
+            latch.at = Some(i);
+        }
+        if pressed && !latch.held && !views.is_empty() {
+            latch.at = Some((latch.at.unwrap_or(c.start) + 1) % views.len());
+            (latch.hold, latch.settle) = (VIEW_HOLD, VIEW_SETTLE);
+        }
+    }
+    latch.held = pressed;
+    if latch.hold > 0 {
+        if let Some(&b) = latch.at.and_then(|i| views.get(i)) {
+            buttons[b] = true;
+        }
+        latch.hold -= 1;
+    }
+    latch.settle = latch.settle.saturating_sub(1);
     buttons
 }
 
@@ -689,6 +759,55 @@ fn read_player_ramped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Next view" presses the view after the one chosen, by itself, by any
+    /// view button or by the lamps, and in operator mode is view 1's button.
+    #[test]
+    fn next_view_presses_the_views_in_turn() {
+        let c = &romset::games::find("daytona").unwrap().controls;
+        let at = |n: &str| c.buttons.iter().position(|b| b.name == n).unwrap();
+        let views = ["view1", "view2", "view3", "view4"].map(at);
+        let mut latch = ViewLatch::default();
+        // One frame with `down` held and `lamps` lit: which view is pressed.
+        let frame = |latch: &mut ViewLatch, down: &[&str], lamps: u8| {
+            let mut b = vec![false; c.buttons.len()];
+            down.iter().for_each(|n| b[at(n)] = true);
+            let b = cycle_view(latch, c, lamps, b);
+            let on: Vec<usize> = (0..4).filter(|&i| b[views[i]]).collect();
+            assert!(on.len() <= 1, "{on:?}");
+            on.first().map(|i| i + 1)
+        };
+        // The game starts in view 3: the next is 4, held a few frames, once
+        // however long the button is.
+        let held: Vec<_> = (0..8).map(|_| frame(&mut latch, &["nextview"], 0)).collect();
+        assert_eq!(held, [Some(4), Some(4), Some(4), Some(4), None, None, None, None]);
+        assert_eq!(frame(&mut latch, &[], 0), None);
+        assert_eq!(frame(&mut latch, &["nextview"], 0), Some(1));
+        // A view's own button chooses too.
+        assert_eq!(frame(&mut latch, &["view2"], 0), Some(2));
+        assert_eq!(frame(&mut latch, &[], 0), None);
+        assert_eq!(frame(&mut latch, &["nextview"], 0), Some(3));
+        // The lamp is believed once the press has had time, and one alone.
+        assert_eq!(latch.at, Some(2));
+        (1..VIEW_SETTLE).for_each(|_| _ = frame(&mut latch, &[], 0x08));
+        assert_eq!(latch.at, Some(2), "too soon");
+        frame(&mut latch, &[], 0x18);
+        assert_eq!(latch.at, Some(2), "two lamps say nothing");
+        frame(&mut latch, &[], 0x08);
+        assert_eq!(latch.at, Some(0));
+        // Dark between blinks keeps it.
+        frame(&mut latch, &[], 0);
+        assert_eq!(frame(&mut latch, &["nextview"], 0), Some(2));
+        // Loaded elsewhere: from the start again.
+        latch.forget();
+        assert_eq!(frame(&mut latch, &["nextview"], 0), Some(4));
+        latch.plain = true;
+        latch.forget();
+        for _ in 0..8 {
+            assert_eq!(frame(&mut latch, &["nextview"], 0), Some(1));
+        }
+        assert_eq!(frame(&mut latch, &[], 0), None);
+    }
 
     fn topskatr() -> &'static Controls {
         &romset::games::find("topskatr").unwrap().controls

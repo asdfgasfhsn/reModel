@@ -135,6 +135,7 @@ const CONTROLS: Controls = Controls {
     ],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // Two coins (two credits a play by default), start, then hold the
     // machine gun (it fires while held) and fire a missile every second.
     coin_start: "coin1@1100-1104,coin1@1130-1134,start@1300-1304,gun@1400-99999,missile@1400-99999/60",

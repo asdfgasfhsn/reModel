@@ -1,7 +1,7 @@
 use super::rom;
 use crate::controls::button;
 use crate::controls::{role, RoleKind as K};
-use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Role, Shifter};
+use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Role, Shifter, ViewCycle};
 
 /// Daytona USA (revision A), the original Model 2 board (`docs/games/daytona.md`,
 /// `docs/hw/model2.md`).
@@ -138,8 +138,10 @@ const CONTROLS: Controls = Controls {
         button("service", 0, 0x08, &[], &[]),
         button("start", 0, 0x10, &["Enter", "Digit1"], &[PadButton::Start]).labelled("Start"),
         // The four V.R. (view) buttons: the code tests these bits together
-        // and picks a view by which is set.
-        button("view1", 0, 0x20, &["KeyV"], &[PadButton::North]).labelled("View 1"),
+        // and picks a view by which is set. Pressing them in turn is "Next
+        // view", virtual (mask 0: `ViewCycle`).
+        button("nextview", 0, 0x00, &["KeyG"], &[PadButton::North]).labelled("Next view"),
+        button("view1", 0, 0x20, &["KeyV"], &[]).labelled("View 1"),
         button("view2", 0, 0x40, &["KeyB"], &[]).labelled("View 2"),
         button("view3", 0, 0x80, &["KeyN"], &[]).labelled("View 3"),
         button("view4", 1, 0x01, &["KeyM"], &[]).labelled("View 4"),
@@ -155,6 +157,7 @@ const CONTROLS: Controls = Controls {
         button("shiftdown", 1, 0x00, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
     ],
     roles: &[
+        role("nextview", 1, K::NextView),
         role("view1", 1, K::View(1)),
         role("view2", 1, K::View(2)),
         role("view3", 1, K::View(3)),
@@ -217,6 +220,14 @@ const CONTROLS: Controls = Controls {
         neutral: "neutral",
         up: "shiftup",
         down: "shiftdown",
+    }),
+    // The game starts in view 3, and the chosen view's lamp blinks
+    // (signals/daytona.txt).
+    view_cycle: Some(ViewCycle {
+        button: "nextview",
+        views: &["view1", "view2", "view3", "view4"],
+        start: 2,
+        lamps: &[0x08, 0x10, 0x20, 0x40],
     }),
     // One coin a credit (the default), start, then the accelerator twice:
     // it picks the course under the wheel (Beginner) and the transmission

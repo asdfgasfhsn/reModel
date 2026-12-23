@@ -183,5 +183,6 @@ const CONTROLS: Controls = Controls {
         up: "shiftup",
         down: "shiftdown",
     }),
+    view_cycle: None,
     coin_start: "coin1@1100-1104,coin1@1150-1154,start@1300-1304",
 };

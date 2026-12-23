@@ -146,6 +146,7 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // Two coins (the default setting is two a credit: "CREDIT 1/2" after
     // one), start, then punch and kick every half second: that picks the
     // fighter under the cursor (Akira) and fights.
