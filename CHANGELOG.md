@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Rumble: a long scrape along a wall in `sgt24h` goes down after a second, as in `indy500`. Crashes keep their full strength.
+
 ## 0.23.0-rc1 (2026-12-24): settings on one screen, controller set-up and rumble
 
 This is a release candidate, for trying out before 0.23.0. Changes to the menus are still to come.

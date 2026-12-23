@@ -1373,8 +1373,8 @@ environment no pad is driven at all (`tools/headless-sway` and `make hidden-play
 
 Hits rumble: a wall, however light the touch, and another car. The steady
 steering force does not, as it would only buzz. `daytona`, `srallyc`,
-`indy500`, `stcc`, `overrev` and `sgt24h` have this; in `indy500` a long
-scrape along a wall goes down after a second. Grass rumbles lightly for as
+`indy500`, `stcc`, `overrev` and `sgt24h` have this; a long
+scrape along a wall goes down after a second (`indy500`, `sgt24h`). Grass rumbles lightly for as
 long as a wheel is on it (not in `overrev`; in `daytona` kerbs too).
 Other revisions: `srallycb`, `srallyp` and `overrevb` do the same; the rest
 play only what the game sends its wheel.

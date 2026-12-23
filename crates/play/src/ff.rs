@@ -215,10 +215,11 @@ pub const FELT_MIN: f32 = 0.65;
 pub const TAIL_FRAMES: u32 = 12;
 pub const HARD_HIT: f32 = 0.8;
 
-/// Held against a wall, `indy500` kicks for 24 frames of about every 28, for
-/// as long as the car is there. After `SCRAPE_FRAMES` of that, with no pause
-/// of `SCRAPE_PAUSE` frames or more, the motors go down to `SCRAPE_LEVEL` of
-/// their level until there is one. A GUESS, not felt on a pad.
+/// Held against a wall, `indy500` kicks for 24 frames of about every 28, and
+/// `sgt24h` has a new touch every 2 to 4 frames, for as long as the car is
+/// there. After `SCRAPE_FRAMES` of that, with no pause of `SCRAPE_PAUSE`
+/// frames or more, the motors go down to `SCRAPE_LEVEL` of their level until
+/// there is one, or a hard hit. A GUESS.
 pub const SCRAPE_FRAMES: u32 = 60;
 pub const SCRAPE_PAUSE: u32 = 20;
 pub const SCRAPE_LEVEL: f32 = 0.6;
@@ -423,12 +424,14 @@ impl Driver {
         }
     }
 
-    /// The part of its level a kick plays at: less in a long scrape.
-    fn scraping(&mut self) -> f32 {
+    /// The part of its level a touch plays at: less in a long scrape.
+    /// `bumped`: the frame had a bump from the game's RAM.
+    fn scraping(&mut self, bumped: bool) -> f32 {
         let (since, pause) = &mut self.scrape;
-        *pause = if self.sent { 0 } else { (*pause + 1).min(SCRAPE_PAUSE) };
+        let touch = bumped || (self.protocol == FfProtocol::Indy500 && self.sent);
+        *pause = if touch { 0 } else { (*pause + 1).min(SCRAPE_PAUSE) };
         *since = if *pause < SCRAPE_PAUSE { *since + 1 } else { 0 };
-        if self.protocol == FfProtocol::Indy500 && *since > SCRAPE_FRAMES {
+        if *since > SCRAPE_FRAMES && self.event.0 < HARD_HIT {
             SCRAPE_LEVEL
         } else {
             1.0
@@ -469,7 +472,6 @@ impl Driver {
                 _ => {}
             }
         }
-        let level = self.scraping();
         if let Some(b) = bump {
             self.bump(b.strength);
         }
@@ -491,6 +493,7 @@ impl Driver {
                 self.event = (j, PULSE_FRAMES);
             }
         }
+        let level = self.scraping(bump.is_some());
         let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
         Step { raw: cmds.to_vec(), decoded, bump, now, motors: motors(felt(now) * self.fade() * level, gain) }
     }
@@ -919,6 +922,26 @@ mod tests {
             go(0x35);
         });
         assert_eq!(go(0x54), first);
+    }
+
+    /// The same where the touches are read from RAM; a hard hit in it plays
+    /// whole, and touches half a second apart (a car leant on) stay as they are.
+    #[test]
+    fn a_long_scrape_of_bumps_goes_down_but_a_crash_does_not() {
+        let list = romset::games::bumps::bumps("sgt24h").list;
+        let named = |n| list.iter().find(|b| b.name == n).unwrap();
+        let (light, crash) = (named("wall"), named("crash"));
+        let mut d = Driver { jolts: Jolts::Silent, ..Driver::new(FfProtocol::Rally) };
+        let mut go = |b: Option<&'static Bump>| d.frame(&[], b, 0.0, 100).motors.strong;
+        let first = go(Some(light));
+        let mut along = |frames: u32| (0..frames).map(|i| go((i % 3 == 2).then_some(light))).collect::<Vec<_>>();
+        assert!(along(SCRAPE_FRAMES - 1).iter().all(|&m| m == first));
+        assert!(along(200)[3..].iter().all(|&m| m > 0 && m < first / 3 * 2));
+        assert_eq!(go(Some(crash)), 65535);
+        (0..40).for_each(|_| {
+            go(None);
+        });
+        assert!((0..300).all(|i| [0, first].contains(&go((i % 31 == 0).then_some(light)))));
     }
 
     #[test]
