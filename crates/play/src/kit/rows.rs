@@ -480,7 +480,8 @@ fn act(
         {
             // The caret starts at the end.
             ui.data_mut(|d| d.remove::<egui::widgets::text_edit::TextEditState>(field_id(&id)));
-            cx.st.typing = Some((id, value.clone()));
+            let start = if row.starts_empty { String::new() } else { value.clone() };
+            cx.st.typing = Some((id, start));
             cx.st.typed = cx.time;
             ui.ctx().request_repaint();
         }

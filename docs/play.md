@@ -1154,8 +1154,8 @@ colour are pure functions with tests.
 
 ### Variable refresh
 
-For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Esc menu >
-Display > Variable refresh (saved as `vrr = true` in the settings file, which
+For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Settings >
+Speed and input lag > Variable refresh (saved as `vrr = true` in the settings file, which
 an older file without it loads as Off), or `--vrr [on|off]` for one run
 (`--vrr` alone is on; the flag is not saved). It is player-wide.
 

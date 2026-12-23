@@ -116,7 +116,8 @@ impl Cx<'_> {
     fn own(&self, keys: Keys) -> bool {
         let Some(i) = self.view.inherit else { return false };
         match keys {
-            ["preset", ..] => i.own_picture(),
+            // (The style's row is marked for the style alone.)
+            ["preset", ..] => i.is_own("preset"),
             _ => keys.iter().any(|k| i.is_own(k)),
         }
     }
@@ -370,6 +371,10 @@ pub struct Pages {
     focused: Option<String>,
     /// The game's picture, if one is running behind the screen.
     pub live: Option<Live>,
+    /// A game is running whose picture can be had, if a page asks.
+    pub has_game: bool,
+    /// The room the page shown has for it, in pixels.
+    picture_px: Option<egui::Vec2>,
 }
 
 impl Pages {
@@ -439,6 +444,7 @@ impl Pages {
         self.caught.clear();
         self.back = None;
         self.held = None;
+        (self.live, self.has_game, self.picture_px) = (None, false, None);
     }
 
     /// Nothing is listened for or measured any more (with [`Pages::hide`]).
@@ -507,7 +513,13 @@ impl Pages {
 
     /// The page shown has the game's picture on it, so it is to be drawn.
     pub fn shows_picture(&self) -> bool {
-        self.live.is_some() && self.section == Section::Picture
+        self.live.is_some() && self.section == Section::Picture && self.picture_px.is_some()
+    }
+
+    /// How big to draw the game's picture for the page shown, in pixels;
+    /// none where no preview is up.
+    pub fn picture_px(&self) -> Option<egui::Vec2> {
+        self.picture_px
     }
 
     /// Every key is the screen's: the caller acts on none.
@@ -523,7 +535,7 @@ impl Pages {
             overlay: prefs.overlay.as_deref().copied(),
             vrr: prefs.vrr.as_deref().copied(),
             fine: self.fine,
-            live: self.live.is_some(),
+            live: self.has_game,
         };
         let mut out = Out::default();
         match self.section {
@@ -555,7 +567,7 @@ impl Pages {
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
-                sentence: "This game's high scores, records and settings are erased, and it starts again.".into(),
+                sentence: "This game's high scores, records and settings are erased, and it starts again. Save slots, controls and reModel's settings are kept.".into(),
                 buttons: ["Erase and reset".into(), "Keep them".into()],
                 safe: 1,
             })
@@ -582,8 +594,9 @@ impl Pages {
         if !sections.contains(&self.section) {
             self.section = Section::Picture;
         }
-        if let Some(l) = self.live {
-            self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect);
+        match self.live {
+            Some(l) => self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect),
+            None => self.kit.clear_picture(LIVE),
         }
         let on_controls = self.section == Section::Controls;
         let base = (on_controls || self.held.is_some()).then(|| settings.clone());
@@ -669,6 +682,18 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
+        let ppp = ctx.pixels_per_point();
+        let had = self.picture_px;
+        self.picture_px = self.kit.picture_box().filter(|_| self.section == Section::Picture).map(|r| r.size() * ppp);
+        // The first frame with room for the picture: the next one draws it.
+        if self.picture_px != had {
+            ctx.request_repaint();
+        }
+        // While Controls is up it measures and waits, with no input to wake it.
+        if on_controls {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        let acted = !shown.events.is_empty();
 
         // What Controls makes of it; the rest is for the rows below.
         let mut events = Vec::new();
@@ -716,7 +741,8 @@ impl Pages {
         let mut changed = false;
         for event in events {
             let (id, did) = match event {
-                Event::Back if self.asking => {
+                // (B or Esc on the question closes it: the kit says Close.)
+                Event::Back | Event::Close if self.asking => {
                     self.asking = false;
                     continue;
                 }
@@ -750,21 +776,30 @@ impl Pages {
                 Event::Set(id, value) => (id, Did::Set(value)),
                 Event::Activate(id) => (id, Did::Activate),
                 Event::Remove(id) => {
-                    if let (Some(w), Some(inherit)) = (wired.iter().find(|w| w.id == id), view.inherit) {
-                        for key in w.keys {
-                            target.s.set(key, &inherit.system.get(key));
-                        }
-                        if !w.keys.is_empty() {
-                            target.actions.push(Action::ResetKeys(w.keys.to_vec()));
-                            let toast = Toast {
-                                id: "removed".into(),
-                                word: "Removed".into(),
-                                text: "This game's own setting".into(),
-                                button: None,
+                    let w = wired.iter().find(|w| w.id == id);
+                    let (Some(w), Some(inherit)) = (w, view.inherit) else { continue };
+                    match w.keys {
+                        [] => continue,
+                        // One key holds every value of the look: only this
+                        // row's goes back.
+                        ["look_tuning"] => {
+                            match inherit.system.look_tuning.get(&id) {
+                                Some(v) => target.s.look_tuning.insert(id.clone(), v.clone()),
+                                None => target.s.look_tuning.remove(&id),
                             };
-                            self.kit.toast(ctx, toast);
+                            changed = true;
                         }
+                        // Taken out, not written back: the value is then
+                        // what the layers under the game's give.
+                        keys => target.actions.push(Action::ResetKeys(keys.to_vec())),
                     }
+                    let toast = Toast {
+                        id: "removed".into(),
+                        word: "Removed".into(),
+                        text: "This game's own setting".into(),
+                        button: None,
+                    };
+                    self.kit.toast(ctx, toast);
                     continue;
                 }
                 _ => continue,
@@ -786,8 +821,10 @@ impl Pages {
             self.fine = Some(0);
         }
         self.asking |= target.ask_factory;
-        // The next frame shows what changed.
-        ctx.request_repaint();
+        // The next frame shows what changed. With nothing done, egui rests.
+        if acted || changed {
+            ctx.request_repaint();
+        }
         let leave = target.goto.map(Leave::To).or(leave);
         // A slider being dragged changes its value many times a second: it is
         // saved, and where it is set looked up, once it is let go.

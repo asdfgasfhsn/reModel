@@ -4,7 +4,7 @@
 use super::*;
 use crate::kit::limits;
 use crate::menu::{CheatRow, Inherit, Keeps, SystemView};
-use crate::settings::KEYS;
+use crate::settings::{Settings, KEYS, PRESET_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where the screen is open from.
@@ -29,6 +29,8 @@ struct Scene {
     s: GameSettings,
     /// Which settings the game has its own value for.
     own: [bool; KEYS.len()],
+    /// What the game really inherits, in place of the sample.
+    inherit: Option<Inherit>,
 }
 
 fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
@@ -42,6 +44,7 @@ fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
         own: scene.own,
         origins: [crate::settings::Source::Default; KEYS.len()],
     };
+    let inherit = scene.inherit.clone().unwrap_or(inherit);
     let files = ["mine.png".to_string()];
     let view = View {
         playing: playing.then_some(game.title),
@@ -98,7 +101,7 @@ fn scenes() -> Vec<Scene> {
         let game = romset::games::playable(id).unwrap();
         for from in [From::Launcher, From::GamePage, From::Game, From::Link(2), From::Link(4), From::Network] {
             for s in settings() {
-                out.push(Scene { from, game, s, own: [true; KEYS.len()] });
+                out.push(Scene { from, game, s, own: [true; KEYS.len()], inherit: None });
             }
         }
     }
@@ -131,7 +134,10 @@ fn a_section_shows_only_where_it_has_a_job() {
     use Section::*;
     let tried = |from, id: &str| {
         let game = romset::games::playable(id).unwrap();
-        with_view(&Scene { from, game, s: GameSettings::default(), own: [true; KEYS.len()] }, Section::shown)
+        with_view(
+            &Scene { from, game, s: GameSettings::default(), own: [true; KEYS.len()], inherit: None },
+            Section::shown,
+        )
     };
     let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
     for from in [From::Game, From::Link(2), From::Network] {
@@ -154,7 +160,7 @@ fn what_x_is_said_to_do_is_what_it_does() {
     let mut tried = [0, 0];
     let game = romset::games::playable("daytona").unwrap();
     let own = std::array::from_fn(|i| ["brightness", "hud_edges", "free_play", "exact", "sfx_db"].contains(&KEYS[i]));
-    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own };
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
     for place in places() {
         let screen = build(&mut pages, &scene, place).0;
         let Layout::Page(page) = &screen.layout else { continue };
@@ -317,7 +323,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     let own = std::array::from_fn(|i| changed.contains(&KEYS[i]));
     for (name, from, mut s) in scenes {
         (s.brightness, s.hud_edges) = (2, false);
-        let scene = Scene { from, game, s, own };
+        let scene = Scene { from, game, s, own, inherit: None };
         for place in places() {
             let tab = place.1.map_or(String::new(), |t| format!("-fine{t}"));
             let name = format!("real-{name}-{:?}{tab}", place.0).to_lowercase();
@@ -334,11 +340,209 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         }
     }
     pages.asking = true;
-    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own };
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
     let mut screen = build(&mut pages, &scene, (Section::Game, None)).0;
     if let Layout::Page(p) = &mut screen.layout {
         with_view(&scene, |view| dress(Section::Game, p, view, None));
     }
     out.push(("real-game-factory".into(), screen));
     out
+}
+
+/// A game with a value of its own for everything, away from what it
+/// inherits.
+fn all_of_its_own() -> Settings {
+    let mut s = Settings::for_test();
+    let system = s.system_for("daytona");
+    let mut v = system.clone();
+    let candidates = [
+        "false", "true", "on", "off", "4", "3", "2", "1", "-3", "1.20", "20", "vertex", "pixel", "mip", "always",
+        "never", "4:3", "16:9", "chip", "dark", "glow", "strips", "frame", "picture", "all", "none", "mine.png",
+    ];
+    for key in KEYS.into_iter().filter(|k| !matches!(*k, "preset" | "look_tuning")) {
+        for c in candidates {
+            let mut t = v.clone();
+            if t.set(key, c) && t.get(key) != v.get(key) {
+                v = t;
+                break;
+            }
+        }
+    }
+    for name in ["outline_weight", "outline_opacity", "outline_depth"] {
+        if let Some((_, p)) = model2::look::param(name) {
+            v.look_tuning.insert(name.into(), format!("{}", p.max));
+        }
+    }
+    assert!(v.look_tuning.len() >= 2, "no look values to try");
+    s.edit("daytona", &v);
+    s
+}
+
+fn inherit_of(s: &mut Settings) -> Inherit {
+    let system = s.system_for("daytona");
+    let origins = s.resolve("daytona").1;
+    let own =
+        std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes("daytona", KEYS[i]));
+    Inherit { system, own, origins }
+}
+
+/// `key` pressed and let go (egui takes a second press for a repeat else).
+fn press(key: egui::Key) -> [egui::Event; 2] {
+    [true, false].map(|pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    })
+}
+
+/// Del on a marked row takes back that row's value and no other, on every
+/// section's rows, through to what the game then plays with.
+#[test]
+fn remove_takes_back_one_rows_value() {
+    let game = romset::games::playable("daytona").unwrap();
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut time = 0.0;
+    let mut tried = 0;
+    for place in places().into_iter().filter(|p| p.0 != Section::Controls) {
+        let mut s = all_of_its_own();
+        let scene = |s: &mut Settings| {
+            let values = s.resolve("daytona").0;
+            let inherit = Some(inherit_of(s));
+            Scene { from: From::Game, game, s: values, own: [true; KEYS.len()], inherit }
+        };
+        let screen = build(&mut Pages::default(), &scene(&mut s), place).0;
+        let Layout::Page(page) = &screen.layout else { continue };
+        let marked: Vec<String> = page
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .filter_map(|e| match e {
+                Entry::Row(r) if r.changed.is_some() => Some(r.id.clone()),
+                _ => None,
+            })
+            .collect();
+        for id in marked {
+            let mut s = all_of_its_own();
+            let scene = scene(&mut s);
+            let before = scene.s.clone();
+            let mut pages = Pages::default();
+            (pages.section, pages.fine) = place;
+            let mut values = before.clone();
+            let mut actions = Vec::new();
+            let (mut fullscreen, mut picture) = (false, PictureState::default());
+            for key in [None, None, Some(egui::Key::Delete), None] {
+                if key.is_none() {
+                    pages.kit.focus(&id);
+                }
+                time += 0.1;
+                let events = key.into_iter().flat_map(press);
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                    time: Some(time),
+                    events: events.collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let mut prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
+                    with_view(&scene, |view| {
+                        pages.show(ui.ctx(), &mut values, &mut prefs, view, None, &mut actions, &mut picture);
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            // (As the player does: what the menu changed, then what it takes out.)
+            if values != before {
+                s.edit("daytona", &values);
+            }
+            let mut done = Vec::new();
+            for a in actions {
+                if let Action::ResetKeys(keys) = a {
+                    done.push(keys.clone());
+                    s.reset_keys("daytona", &keys);
+                }
+            }
+            let after = s.resolve("daytona").0;
+            let diff: Vec<&str> = KEYS.into_iter().filter(|k| before.get(k) != after.get(k)).collect();
+            let at = format!("{place:?} {id}: {diff:?} {done:?}");
+            assert!(!diff.is_empty(), "{at}: said Removed and changed nothing");
+            match id.as_str() {
+                "preset" => assert!(diff.iter().all(|k| *k == "preset" || PRESET_KEYS.contains(k)), "{at}"),
+                _ if model2::look::param(&id).is_some() && diff == ["look_tuning"] => {
+                    let mut rest = before.look_tuning.clone();
+                    rest.remove(&id);
+                    assert_eq!(after.look_tuning, rest, "{at}");
+                }
+                "frame" => assert!(diff.iter().all(|k| matches!(*k, "bezel" | "bezel_frame")), "{at}"),
+                _ => assert_eq!(diff.len(), 1, "{at}"),
+            }
+            tried += 1;
+        }
+    }
+    assert!(tried > 20, "{tried}");
+}
+
+/// A value the game's style gives has no line of its own to take out.
+#[test]
+fn a_styles_value_is_not_marked_as_one_to_remove() {
+    let mut s = Settings::for_test();
+    let mut v = s.system_for("daytona");
+    v.apply_preset(Preset::Enhanced, romset::games::find("daytona").ok());
+    s.edit("daytona", &v);
+    assert!(s.removal_changes("daytona", "preset"));
+    for key in PRESET_KEYS {
+        assert!(!s.removal_changes("daytona", key), "{key}");
+    }
+}
+
+/// One frame of `pages` over `scene` with `key` pressed.
+fn one_frame(
+    ctx: &egui::Context,
+    pages: &mut Pages,
+    scene: &Scene,
+    time: f64,
+    key: Option<egui::Key>,
+) -> (bool, std::time::Duration) {
+    let events = key.into_iter().flat_map(press);
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+        time: Some(time),
+        events: events.collect(),
+        ..Default::default()
+    };
+    let (mut values, mut fullscreen, mut picture) = (scene.s.clone(), false, PictureState::default());
+    let mut left = false;
+    let mut out = ctx.run_ui(raw, |ui| {
+        let mut prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
+        with_view(scene, |view| {
+            let mut actions = Vec::new();
+            left = pages.show(ui.ctx(), &mut values, &mut prefs, view, None, &mut actions, &mut picture).is_some();
+        });
+    });
+    out.textures_delta.clear();
+    (left, out.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
+}
+
+#[test]
+fn back_closes_the_factory_question_and_a_quiet_page_rests() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut pages = Pages { section: Section::Game, asking: true, ..Pages::default() };
+    one_frame(&ctx, &mut pages, &scene, 1.0, None);
+    one_frame(&ctx, &mut pages, &scene, 1.1, None);
+    let (left, _) = one_frame(&ctx, &mut pages, &scene, 1.2, Some(egui::Key::Escape));
+    assert!(!pages.asking && !left);
+    let mut delay = std::time::Duration::ZERO;
+    for n in 0..8 {
+        delay = one_frame(&ctx, &mut pages, &scene, 2.0 + n as f64, None).1;
+    }
+    assert!(delay > std::time::Duration::from_secs(1), "{delay:?}");
+    // Put away in the middle of a drag: the drag is over.
+    pages.kit.hold_slider("volume");
+    pages.hide();
+    assert!(!pages.dragging() && !pages.shows_picture());
 }
