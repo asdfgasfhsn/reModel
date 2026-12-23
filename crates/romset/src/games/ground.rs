@@ -10,6 +10,8 @@ pub fn ground(id: &str) -> Option<&'static Ground> {
     match id {
         "daytona" => Some(&DAYTONA),
         "indy500" => Some(&INDY500),
+        "sgt24h" => Some(&SGT24H),
+        "stcc" => Some(&STCC),
         "srallyc" | "srallycb" | "srallyp" => Some(&SRALLYC),
         _ => None,
     }
@@ -65,5 +67,34 @@ static SRALLYC: Ground = Ground {
     moving: 5,
     fast: 200,
     only_while: ((0x20_b0b0, 4), 1, 0xffff),
+    covers_uncenter: false,
+};
+
+/// `0x20AC70`: the ground whose noise the game plays, one for the whole car:
+/// 0 the road, 1 grass and dirt; it has a 2 not seen in any run. `0x2022EC`
+/// is the race clock.
+static STCC: Ground = Ground {
+    kinds: Kinds::Number,
+    left: &[(0x20_ac70, 4)],
+    right: &[(0x20_ac70, 4)],
+    surfaces: &[Surface { name: "grass", bits: 1 << 1, level: 1.0 }],
+    speed: Speed::Kmh((0x20_4634, 2)),
+    moving: 5,
+    fast: 220,
+    only_while: ((0x20_22ec, 2), 1, 0xffff),
+    covers_uncenter: false,
+};
+
+/// `0x52C078`: what the game's steering force shakes for (`games/bumps.rs`),
+/// one for the whole car: 2 is grass. `0x511232` is 3 while driving.
+static SGT24H: Ground = Ground {
+    kinds: Kinds::Number,
+    left: &[(0x52_c078, 4)],
+    right: &[(0x52_c078, 4)],
+    surfaces: &[Surface { name: "grass", bits: 1 << 2, level: 1.0 }],
+    speed: Speed::Kmh((0x51_119c, 2)),
+    moving: 5,
+    fast: 250,
+    only_while: ((0x51_1232, 2), 3, 3),
     covers_uncenter: false,
 };

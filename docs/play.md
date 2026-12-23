@@ -1369,13 +1369,14 @@ no test runs, the rumble effects are stopped and dropped but the thread keeps
 sending zero rumble at 20 Hz to each pad. A player that never uses rumble
 never builds it, so nothing is sent to a pad.
 
-Hits and jolts rumble; the steady steering force does not, as it would only
-buzz. `daytona` rumbles on walls, other cars and rough ground, `srallyc` on
-crashes and hard jolts, `indy500` for as long as the car touches a wall, and
-`stcc`, `overrev` and `sgt24h`, which send only a steering force, when that
-force is thrown there and back (`sgt24h` seldom) while the wheel is not being
-turned fast: a quick tap of the stick throws the force the same way, so it is
-left out. `overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
+Hits rumble: a wall, however light the touch, and another car. The steady
+steering force does not, as it would only buzz. `daytona`, `srallyc`,
+`indy500`, `stcc`, `overrev` and `sgt24h` have this; in `indy500` a long
+scrape along a wall goes down after a second. Grass rumbles lightly for as
+long as a wheel is on it (not in `overrev`; in `daytona` kerbs too).
+Other revisions: `srallycb`, `srallyp` and `overrevb` do the same; the rest
+play only what the game sends its wheel.
+`overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
 a new set-up, or `overrev`'s next one; the others are silent. `srallyc`'s own
 force setting scales what it sends: below its default the pad misses more
 crashes, and at 0 nearly all. The rule and the numbers are in

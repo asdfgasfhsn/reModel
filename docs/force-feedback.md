@@ -199,9 +199,10 @@ Off by default; `force_feedback = rumble` and `ff_gain` in the settings
 
 - `crates/romset/src/bumps.rs` and `games/bumps.rs`: *bumps* the game knows of but does not
   send as an event, read from its RAM once a frame while the rumble or `--ff-log` is on. A `Bump` is an address, what its
-  value does (`Becomes` a value, `Starts` from 0, `Restarts` a count of frames), an optional value
+  value does (`Becomes` a value, `Starts` from 0, `Restarts` a count of frames, `Reaches` a size), an optional value
   that must not be 0, and a strength (`LIGHT` is `daytona`'s car). Read-only, so no state or hash changes.
-  `no_jolts`: the list covers the game's contacts, so jolts in its force are not played.
+  `Jolts` says what a jolt in the game's force (below) is then: a `Hit` (a game without a list), the `Grade` of the
+  bump just played (`stcc`), or `Silent` (the list covers its contacts).
 
 **The rule (2026-12-23): events rumble, levels do not.** A steady force holds a
 wheel; on a pad it would only buzz. So:
@@ -245,6 +246,9 @@ times the controller family's multiplier).
 |---|---|---|---|---|---|
 | `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Grass: the ground rumble below | Steering, the stage's own ground (sand, dirt, tarmac), water, stage loads |
 | `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass: the ground rumble below | Steering (no command for it), road |
+| `stcc` | 0.43 at the hit (`0x20ACC8` leaves 0), then the jolt in the force, 0.57 to 0.86 seen | The same timer, 0.43 | `0x20ACCC` leaves 0, 0.43 | Grass: the ground rumble below; kerbs are not reported and not felt | Steering, kerbs, attract loop |
+| `overrev` | `0x595A96` reaches 10: 1.0; 8: 0.7 | `0x595A45` becomes 2, 0.43 | The same flag, 0.43 | Not reported; the default course has none | Steering, clean driving, attract loop |
+| `sgt24h` | `0x52BB74` becomes `0xA01208` (a wall at over 200 km/h), 1.0 | `0x52C078` becomes 3 or 4, 0.43 | `0x52C078` becomes 5, 0.43 | Grass (`0x52C078` is 2): the ground rumble below | Steering, clean driving, attract loop |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -270,6 +274,30 @@ rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAP
 103, 88, 87, 168 after; of the time 27, 24, 15, 32% rumbles, now 5, 8, 6, 7% of it at the full level. No frame of
 them rumbles more than 12 frames after a touch. One search for cars, 690 frames: 6 car contacts, rumbles 4 before, 6 after.
 A car hit during a scrape is not felt apart from it.
+
+`stcc`, `overrev` and `sgt24h`, contacts in scripted runs, by the games' own values (the drives without a
+contact and the car hits come from a search over the wheel and gas):
+
+| Run | Contacts | No rumble within 20 frames before | Now |
+|---|---|---|---|
+| `stcc`, full gas, no steering (qualifying) | 48 walls | 42, all light or repeated ones | all |
+| `stcc`, leaning on a car from the side at 280-310 km/h | 9 | 9 | all |
+| `stcc`, no contact, 600 frames | 0 | - | none (3 jolts before, from a kerb and grass) |
+| `overrev`, gas and no steering | 43 walls | 2, but most were felt 3 to 10 frames late, by the shaking after the hit | all, on the next frame |
+| `overrev`, into the back of a car, 187 to 126 km/h | 1 | 1 (jolts ignored: the wheel had just turned) | 1 |
+| `overrev`, 950 frames without a contact, up to 259 km/h | 0 | - | none |
+| `sgt24h`, along the left wall at 165-180 km/h | 45 touches | 17, the first ones | all: one long light rumble |
+| `sgt24h`, straight and wheel taps, no contact | 0 | - | none |
+
+Jolts were still played then. Since, away from a contact they turned out to be steering (`overrev` 2502 and 2803, `sgt24h` 2904, each
+within 4 frames of a wheel change under the limit for a fast turn), grass, or `sgt24h`'s power-on test of the lamp byte
+(frame 74), so for `overrev` and `sgt24h` they are silent, and in `stcc` one counts only while a bump plays. In 20 runs of the three games
+(5,000 to 9,500 frames each, walls and cars) no rumble starts more than 12 frames after a contact, and attract is silent.
+
+`overrevb` shares `overrev`'s list: full gas gives the same three hits with the same sizes, within a frame. `stcca` and `stccb` have none: those
+addresses hold something else there; their jolts play as before.
+
+Not felt on a pad yet.
 
 Before and after the rule of events, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
@@ -300,7 +328,7 @@ felt either. In the runs above, whose wheel is turned over 14 frames, about a th
 
 **No pad was used: how any of this feels is untested.**
 
-### The ground (`daytona`, `indy500`, `srallyc`)
+### The ground (`daytona`, `indy500`, `sgt24h`, `srallyc`, `stcc`)
 
 Rough ground is a state of the car, not an event, but it is one a driver feels, so it
 rumbles beside the events. It is read from the game's RAM, not from the commands: the
@@ -343,6 +371,10 @@ wheel on grass, counted from the game's words and not from motors:
 | `srallyc`, gas `0xA0`, `0xFF`, clumsy | 13.1%, 17.5% | 6, 9; 493, 445 frames |
 | `indy500`, full gas, along the outer wall | 0 | |
 | `indy500`, wheel held a little left (`0x7C`, `0x78`, `0x70`): drives on the infield | 17.5%, 32.2%, 65.9% | 5, 6, 16; 1,328 frames |
+
+`stcc` and `sgt24h` have one ground value for the whole car, so there is no lighter one-sided rumble. On grass in runs that leave the road
+often: `stcc` 1,447 to 1,613 of 9,500 frames; `sgt24h` 39 of 6,500. `overrev`'s default course is a bridge with nothing beside the road; no
+ground value was looked for.
 
 `srallycb` and `srallyp` have the same word at the same address (runs). `indy500d` and `indy500to` have no table.
 
@@ -593,6 +625,10 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | STCC, a slalom | `stcc`, `coin-start,$G,wheel=0x60@3940-4000,wheel=0xa0@4060-4120`, 5000, `slide=0x20ac74:f32` |
 | Indy 500's layers | `indy500`, `coin-start,$G,wheel=0x20@3600-3900`, 9000, `turn=0x53c2b0:u32 ground=0x53c600:u32 wall=0x544150:u8 kick=0x521b90:i32` |
 | OverRev, Super GT 24h | `overrev` or `sgt24h`, `coin-start,wheel=0x40@3720-3780,wheel=0xc0@3840-3900`, 4300; the `lamps` column |
+| STCC's walls | `stcc`, `coin-start,$G`, 6100, `wall=0x20acc8:i32 car=0x20accc:i32 v=0x204634:i16` |
+| OverRev's walls | `overrev`, `coin-start`, 6200, `hit=0x595a45:u8 shake=0x595a96:u8 v=0x595ab8:f32` |
+| Super GT 24h's walls | `sgt24h`, `coin-start` (right, from 3210) or `coin-start,wheel=0x60@2700-2760` (left, from 2892), 3500, `touch=0x52c078:i32 sound=0x52bb74:u32 v=0x51119c:u16` |
+| Super GT 24h, cars | `sgt24h`, `coin-start,gas=0xff@2300-9000`, 5000, the same columns: cars touch the player's at 4523, 4565, 4662, 4809 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
 ## Sources

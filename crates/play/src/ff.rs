@@ -18,7 +18,7 @@
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
 use gilrs::{GamepadId, Gilrs};
-use romset::{Bump, BumpReader, Bumps, Feedback, FfKind, FfProtocol, Ground, Under};
+use romset::{Bump, BumpReader, Bumps, Feedback, FfKind, FfProtocol, Ground, Jolts, Under};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -335,9 +335,8 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub struct Driver {
     protocol: FfProtocol,
-    /// A jolt in the steering force is not played: the game's bumps
-    /// (`romset::Bumps`) say all it knows of contacts.
-    no_jolts: bool,
+    /// What a jolt in the steering force counts for (`romset::Bumps`).
+    jolts: Jolts,
     /// The frames since a kick after a pause, and since the last kick, for a
     /// game that repeats them along a wall.
     scrape: (u32, u32),
@@ -359,7 +358,7 @@ impl Driver {
     pub fn new(protocol: FfProtocol) -> Driver {
         Driver {
             protocol,
-            no_jolts: false,
+            jolts: Jolts::Hit,
             scrape: (0, SCRAPE_PAUSE),
             forces: VecDeque::new(),
             event: (0.0, 0),
@@ -472,7 +471,12 @@ impl Driver {
             // Counted once: the next one starts from here.
             self.forces.clear();
             self.forces.push_back(force);
-            if !turned && !self.no_jolts && (self.event.1 == 0 || j >= self.event.0) {
+            let counts = match self.jolts {
+                Jolts::Hit => !turned,
+                Jolts::Grade => !turned && self.event.1 > 0,
+                Jolts::Silent => false,
+            };
+            if counts && (self.event.1 == 0 || j >= self.event.0) {
                 self.event = (j, PULSE_FRAMES);
             }
         }
@@ -566,7 +570,7 @@ pub struct Run {
 impl Run {
     pub fn new(protocol: FfProtocol, bumps: Bumps, mode: Mode, gain: Option<u8>) -> Run {
         Run {
-            driver: Driver { no_jolts: bumps.no_jolts, ..Driver::new(protocol) },
+            driver: Driver { jolts: bumps.jolts, ..Driver::new(protocol) },
             bumps: BumpReader::new(bumps),
             ground: GroundRumble::default(),
             mode,
@@ -837,6 +841,26 @@ mod tests {
         // A stage being set up.
         assert_eq!(go(0xc0, &[(car, 99)]).bump, None);
         assert_eq!(go(0xc0, &[(car, 0)]).bump, None);
+    }
+
+    /// In `stcc` a jolt says how hard the wall just hit was; one from
+    /// steering or a kerb is silent.
+    #[test]
+    fn a_jolt_grades_a_bump_in_stcc() {
+        let mut r = Run::new(FfProtocol::Stcc, romset::games::bumps::bumps("stcc"), Mode::Rumble, None);
+        let mut go = |cmd: u8, wall: u32| {
+            let bump = r.bump(|at, _| Some(if at == 0x20_acc8 { wall } else { 0 }));
+            r.frame(None, None, &[cmd], bump, 0.0).0.now
+        };
+        for cmd in [0x38, 0x38, 0x66, 0x66, 0x38, 0x38] {
+            assert_eq!(go(cmd, 0), 0.0, "no bump");
+        }
+        (0..12).for_each(|_| {
+            go(0x38, 0);
+        });
+        assert_eq!(go(0x38, 10), romset::bumps::LIGHT);
+        let hardest = [0x66, 0x66, 0x38, 0x38].map(|c| go(c, 9)).into_iter().fold(0.0, f32::max);
+        assert!(hardest > 0.8, "{hardest}");
     }
 
     #[test]

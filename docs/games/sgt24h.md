@@ -197,6 +197,24 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 - *Confirmed:* the EEPROM holds a 36-word record the game writes at its first boot; this audit did not find which of its bytes a settings change moves, if any (`docs/hw/eeprom-records.md` has the record).
 - *Confirmed (by running it):* other SRAM writes: a counter byte at `0x68` that changes every frame in attract (with its carry into `0x69`), and, in a game on coin-start, a few bytes at `0x58`-`0x135` and `0x68`-`0x6c` when a play ends or a coin goes in (looks like bookkeeping and the ranking). Not run to a game over with a high score. *Unconfirmed:* which bytes are which.
 
+## Contacts (for the rumble)
+
+The cars' records are `0x1728` bytes apart; the player's is number 13 (`0x510E60`) when racing alone. The driving
+part starts at `0x518408` (the player's: `0x52B110`), a second part at `0x518BC0` (`0x52B8C8`), whose first `0x7B0`
+bytes copy the first. *Confirmed (code read, and by running it):*
+
+- **What the car touches** is the word at `0x52C078`, which the game's own steering force picks its shake from
+  (`0x59000`): 0 the road, 2 grass (held), 3 a wall on the left, 4 on the right (one frame a touch, again every 2 to 4 frames
+  along a wall), 5 another car (6 frames).
+- **The sound** the car starts is at `0x52BB74`, for one frame: for a wall `0xA01208` at over 200 km/h, else
+  `0xA0120B`; not again for 16 frames. Every touch takes a few percent of the speed.
+- **Cars** (`0x4DE60` finds the contact, `0x4CFC0` answers it): `0xA01213` when one touches the player's side or tail, `0xA01207`
+  when the player drives into the back of one (186 km/h; a run in which the rival was held in place by its AI state).
+  Two cars are only compared when their way round the track (`+0x24`) is within 4.5.
+- **Damage points** are at `0x52C038`, one or two for a wall, more for a car; the bar shown follows them.
+- Neither word left 0 in 6,000 frames of the attract loop.
+- *Unconfirmed:* the value 1 of the word; a linked race would make the player another record.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/sgt24h.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.

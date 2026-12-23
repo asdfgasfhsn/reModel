@@ -41,7 +41,7 @@ use std::sync::Arc;
 use locate::{Candidate, HashCache, Locator};
 
 pub use bindings::Bindings;
-pub use bumps::{Bump, BumpReader, Bumps};
+pub use bumps::{Bump, BumpReader, Bumps, Jolts};
 pub use controls::{
     AnalogInput, ButtonInput, Controls, Dir, Gun, GunSource, InputRole, KeyRamp, PadAxis, PadButton, Reload, RoleKind,
     Shifter, StickDirs, ViewCycle,

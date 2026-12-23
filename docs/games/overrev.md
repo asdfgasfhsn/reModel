@@ -174,6 +174,21 @@ motion; run-ahead 0 (input lag 0).
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the settings are in the EEPROM.** GAME ASSIGNMENTS is a sub-menu (FOUNDATIONAL SETTING, OPTIONAL GAME SETTING, EXIT; the cursor starts on the first row there, not on EXIT). OPTIONAL GAME SETTING's TIME DIFFICULTY (changed to 4) and GAME DIFFICULTY (HARD), and COIN ASSIGNMENTS' COIN/CREDIT SETTING # 2 (the attract screen then says 1 COIN TO 2 PLAY) set and the menu left; a start with only `eeprom.bin` shows them as set. FOUNDATIONAL SETTING (the link settings) was not touched. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
 - *Confirmed:* SRAM writes outside the menu: block `0x0000` and, in play, block `0x1000` (20 bytes differ from frame 1250 after 5500 frames with a race): counters or bookkeeping. *Unconfirmed:* what the bytes are; no game over reached, no records seen.
 
+## Contacts (for the rumble)
+
+The player's car record is at `0x595A40` (car 0, `0x2BC` bytes a car). *Confirmed (code read in RAM, and by running it):*
+
+- **Any blow** sets bit 1 of the byte at `0x595A45` for one frame: a wall (`0x503C80`) or another car (`0x501FD4`,
+  looked at in pictures: into the back of one, 187 to 126 km/h, and three times into a rear corner at an angle,
+  such as 192 to 157 km/h).
+- **Walls** also set `0x595A96`, the frames the car shakes, from the angle of the hit and the speed: 6 to 13 seen,
+  counted down to 0. A wall takes a quarter of the speed whatever its size. A car sets no shake.
+- `0x595A94` is set to 30 with the hit's sound (one of four by speed) and counts down; a car makes no new sound before 0.
+- In 8,000 frames of the attract loop there was no shake and no sound; the byte at `0x595A45` does take the value 4, with the clock
+  `0x595CE0` at 0. The clock is also 0 while the car rolls on after time runs out, and it still hits walls then.
+- *Unconfirmed:* a car door to door (not reached in a run). `overrevb` has both values at the same
+  addresses (one run each, the same three hits).
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/overrev.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.

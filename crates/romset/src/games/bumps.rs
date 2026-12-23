@@ -4,13 +4,16 @@
 //! By the set's own id: another revision may have other addresses, and has
 //! no list until that is checked (docs/force-feedback.md says which are).
 
-use crate::bumps::{Bump, Bumps, When, LIGHT};
+use crate::bumps::{Bump, Bumps, Jolts, When, LIGHT};
 
 /// The bumps of the game with this id.
 pub fn bumps(id: &str) -> Bumps {
     match id {
         "indy500" => INDY500,
         "srallyc" | "srallycb" | "srallyp" => SRALLYC,
+        "stcc" => STCC,
+        "overrev" | "overrevb" => OVERREV,
+        "sgt24h" => SGT24H,
         _ => Bumps::NONE,
     }
 }
@@ -27,7 +30,7 @@ const INDY500: Bumps = Bumps {
         only_while: Some(0x5e_e634),
         strength: LIGHT,
     }],
-    no_jolts: true,
+    jolts: Jolts::Silent,
 };
 
 /// Every new touch of a wall or bank sets `0x2142C8` to 1, however light; a
@@ -41,9 +44,53 @@ const SRALLYC: Bumps = Bumps {
         Bump { name: "rub", at: 0x21_396c, size: 4, when: When::Starts, only_while: SPEED, strength: LIGHT },
         Bump { name: "car", at: 0x20_afa4, size: 4, when: When::Restarts(30), only_while: SPEED, strength: LIGHT },
     ],
-    no_jolts: true,
+    jolts: Jolts::Silent,
 };
 const SPEED: Option<u32> = Some(0x20_b0b4);
+
+/// Two timers set to 10 as the game plays the sound of a blow and counted
+/// down: `0x20ACC8` for a wall, `0x20ACCC` for another car. A lighter touch
+/// or a new one within the 10 frames sets nothing. No size is kept, so a
+/// hard wall is told from a light one by the jolt in the force, which stays.
+/// Both stay 0 in the attract loop. The race clock is no gate: it is 0 while
+/// the car still rolls after time runs out.
+const STCC: Bumps = Bumps {
+    list: &[
+        Bump { name: "wall", at: 0x20_acc8, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
+        Bump { name: "car", at: 0x20_accc, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
+    ],
+    jolts: Jolts::Grade,
+};
+
+/// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
+/// `0x595A96` is how many frames a wall shakes the car (6 to 13 seen; from
+/// the angle of the hit and the speed), counted down. Neither happens in the
+/// attract loop. The race clock is no gate: it is 0 while the car still
+/// rolls, and hits walls, after time runs out.
+const OVERREV: Bumps = Bumps {
+    list: &[
+        Bump { name: "hit", at: 0x59_5a45, size: 1, when: When::Becomes(2), only_while: None, strength: LIGHT },
+        Bump { name: "wall", at: 0x59_5a96, size: 1, when: When::Reaches(8), only_while: None, strength: 0.7 },
+        Bump { name: "crash", at: 0x59_5a96, size: 1, when: When::Reaches(10), only_while: None, strength: 1.0 },
+    ],
+    jolts: Jolts::Silent,
+};
+
+/// For the player's car, the 14th of 14: `0x52C078` is what the game's own
+/// steering force shakes for: 3 a wall on the left, 4 on the right, one
+/// frame per touch; 5 another car, for 6 frames; 2 is grass. `0x52BB74` is
+/// the sound the car starts: `0xA01208` is a wall at over 200 km/h, the
+/// other wall sound (slower) is no more than the touch. All 0 in the
+/// attract loop.
+const SGT24H: Bumps = Bumps {
+    list: &[
+        Bump { name: "wall", at: 0x52_c078, size: 4, when: When::Becomes(3), only_while: None, strength: LIGHT },
+        Bump { name: "wall", at: 0x52_c078, size: 4, when: When::Becomes(4), only_while: None, strength: LIGHT },
+        Bump { name: "car", at: 0x52_c078, size: 4, when: When::Becomes(5), only_while: None, strength: LIGHT },
+        Bump { name: "crash", at: 0x52_bb74, size: 4, when: When::Becomes(0xa0_1208), only_while: None, strength: 1.0 },
+    ],
+    jolts: Jolts::Silent,
+};
 
 #[cfg(test)]
 mod tests {
@@ -53,16 +100,18 @@ mod tests {
     #[test]
     fn lists_belong_to_games_that_rumble() {
         let all = || crate::games::ALL.iter().chain(crate::games::IN_PROGRESS);
-        for id in ["srallyc", "srallycb", "srallyp", "indy500"] {
+        for id in ["srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h"] {
             assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
             assert!(!bumps(id).list.is_empty(), "{id}");
         }
         for g in all() {
             for b in bumps(g.id).list {
                 assert!([1, 2, 4].contains(&b.size) && b.at % b.size as u32 == 0, "{} {}", g.id, b.name);
-                assert!(b.strength > 0.0 && b.strength <= 1.0 && b.only_while.is_some(), "{} {}", g.id, b.name);
+                assert!(b.strength > 0.0 && b.strength <= 1.0, "{} {}", g.id, b.name);
             }
         }
-        assert_eq!(bumps("indy500d"), Bumps::NONE, "another build, other addresses");
+        for id in ["indy500d", "indy500to", "stcca", "stccb"] {
+            assert_eq!(bumps(id), Bumps::NONE, "{id}: another build, other addresses");
+        }
     }
 }
