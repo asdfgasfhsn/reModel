@@ -1556,3 +1556,53 @@ fn player_2s_rows_have_player_1s_names() {
     let slot = d.rig.b.slot_named("guard2").unwrap();
     assert_eq!(d.rig.b.label(slot), "Guard (player 2)");
 }
+
+/// The Pad tab's Rumble page.
+fn rumble_page(d: &mut Desk) {
+    d.act(Event::SubTab(PAD));
+    d.act(Event::Activate("rumble".into()));
+}
+
+#[test]
+fn test_rumble_needs_a_pad_that_can_rumble() {
+    let mut d = Desk::new("srallyc");
+    rumble_page(&mut d);
+    assert_eq!(find(&mut d, "rumble-test").name, "Test");
+    d.rumble.pad = None;
+    let p = page(&mut d);
+    let ids: Vec<_> = p.groups.iter().flat_map(|g| &g.entries).map(|e| format!("{e:?}")).collect();
+    assert!(!ids.iter().any(|e| e.contains("rumble-test")), "{ids:?}");
+    assert!(matches!(&find(&mut d, "rumble-status").control, Control::Info { value } if value == "No pad can rumble"));
+}
+
+#[test]
+fn rumble_strength_is_greyed_while_rumble_is_off() {
+    let mut d = Desk::new("srallyc");
+    rumble_page(&mut d);
+    assert_eq!(find(&mut d, "ff_gain").unavailable.as_deref(), Some("Rumble is off"));
+    d.settings.force_feedback = crate::ff::Mode::Rumble;
+    assert_eq!(find(&mut d, "ff_gain").unavailable, None);
+}
+
+/// Where rumble can't work (macOS) the page is still there, to say so.
+#[test]
+fn the_rumble_page_says_why_where_there_is_no_rumble() {
+    let mut d = Desk::new("srallyc");
+    d.rumble.never = true;
+    d.act(Event::SubTab(PAD));
+    assert_eq!(find(&mut d, "rumble").name, "Rumble");
+    d.act(Event::Activate("rumble".into()));
+    assert!(matches!(&find(&mut d, "rumble-status").control, Control::Info { value } if value == "Not on macOS"));
+    let p = page(&mut d);
+    assert_eq!(p.groups.iter().map(|g| g.entries.len()).sum::<usize>(), 1);
+}
+
+#[test]
+fn a_doubled_binding_is_named_on_the_page() {
+    let mut d = Desk::new("topskatr");
+    let tail = d.rig.b.slot_named("jumptail").unwrap();
+    d.rig.b.assign(tail, None, romset::bindings::Input::Key("KeyZ".into()), romset::bindings::RESERVED_KEYS).unwrap();
+    d.act(Event::SubTab(KEYS));
+    let line = find(&mut d, "key.jumptail").scope_line.unwrap_or_default();
+    assert!(line.contains("Also Jump: both get it."), "{line}");
+}

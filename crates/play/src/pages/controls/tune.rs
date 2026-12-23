@@ -2,7 +2,7 @@
 //! and sticks, rumble). Each row's id is its settings key. And the player's
 //! own shortcuts, which are fixed.
 
-use super::{devices, setup, toast, Controls, Outcome, Sub, View};
+use super::{devices, setup, toast, Controls, Outcome, Rumble, Sub, View};
 use crate::controls::{is_stick, Curve, PadStyle, Response};
 use crate::ff;
 use crate::joy::{Class, ClassSel, WheelTuning};
@@ -133,6 +133,33 @@ fn shaped(v: &View) -> (bool, bool) {
     (triggers, !c.guns.is_empty() || axes().any(|a| is_stick(a.0) && !a.1))
 }
 
+/// The Rumble page's Status row: what it reads, and why or where to.
+fn rumble_status(r: &Rumble, on: bool) -> (String, String) {
+    let status = |value: &str, why: String| (value.to_string(), why);
+    if r.never {
+        let why = "Rumble is not available on macOS yet: the controller library has no rumble there.";
+        return status("Not on macOS", why.into());
+    }
+    if let Some((title, false)) = &r.sends {
+        let why = format!(
+            "{title} has no force feedback wheel, so there is nothing to rumble. The setting applies to the games \
+             that have one."
+        );
+        return status("Nothing to rumble", why);
+    }
+    let sends = r.sends.as_ref().map(|(t, _)| format!("{t} sends force feedback. ")).unwrap_or_default();
+    let Some(name) = &r.pad else {
+        let why = "No connected controller can rumble (a keyboard, or a pad without motors). Connect one and it is \
+                   used at once.";
+        return status("No pad can rumble", format!("{}{why}", if on { sends } else { String::new() }));
+    };
+    if !on {
+        return status("Rumble is off", format!("{name} can rumble: use Test to feel it."));
+    }
+    let who = r.player.map_or_else(|| "last used".to_string(), |n| format!("player {n}"));
+    (format!("{name} ({who})"), format!("{sends}Rumble goes to {name} ({who})."))
+}
+
 impl Controls {
     /// Say nothing of a setting any more where it is set.
     pub(super) fn unset(&mut self, id: &str) -> Vec<Outcome> {
@@ -173,7 +200,8 @@ impl Controls {
             Row::link("rumble", "Rumble", if on { "On" } else { "Off" })
                 .help("The game's force feedback, felt in the pad."),
         ];
-        let use_of = [steered, triggers || sticks, !v.rumble.never];
+        // (Rumble where it can't work too: its page says why.)
+        let use_of = [steered, triggers || sticks, true];
         rows.into_iter().zip(use_of).filter(|r| r.1).map(|r| Entry::Row(r.0)).collect()
     }
 
@@ -299,7 +327,13 @@ impl Controls {
                 let value = if v.rumble.testing { "Rumbling…" } else { pad.unwrap_or("") };
                 let test = Row::action("rumble-test", "Test", value, false)
                     .help("Half a second at the strength chosen, with Rumble off too.");
-                if pad.is_some() {
+                if v.rumble.never {
+                    p.groups.clear();
+                }
+                let (value, why) = rumble_status(&v.rumble, on);
+                let status = Row::info("rumble-status", "Status", &value).help(&why);
+                p.groups.push(Group::new("Where it goes", vec![Entry::Row(status)]));
+                if pad.is_some() && !v.rumble.never {
                     p.groups.push(Group::new("Try it", vec![Entry::Row(test)]));
                 }
                 "Rumble"
@@ -413,5 +447,49 @@ impl Controls {
         }
         out.truncate(8);
         Some(Meters { title: "What the pad sends now".into(), meters: out })
+    }
+}
+
+#[cfg(test)]
+mod rumble_tests {
+    use super::*;
+
+    fn rumble(pad: bool, player: Option<usize>, sends: Option<bool>) -> Rumble {
+        Rumble {
+            pad: pad.then(|| "Sample pad".to_string()),
+            player,
+            sends: sends.map(|s| ("Sega Rally".to_string(), s)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_status_says_which_pad_gets_it() {
+        let (value, why) = rumble_status(&rumble(true, Some(1), Some(true)), true);
+        assert_eq!(value, "Sample pad (player 1)");
+        assert_eq!(why, "Sega Rally sends force feedback. Rumble goes to Sample pad (player 1).");
+        // The pad is the last one used when no seat has it.
+        assert_eq!(rumble_status(&rumble(true, None, Some(true)), true).0, "Sample pad (last used)");
+        // With no game, the pad part alone.
+        assert_eq!(rumble_status(&rumble(true, Some(1), None), true).1, "Rumble goes to Sample pad (player 1).");
+        let (value, why) = rumble_status(&rumble(true, Some(1), Some(true)), false);
+        assert_eq!(value, "Rumble is off");
+        assert!(why.contains("use Test"), "{why}");
+    }
+
+    #[test]
+    fn the_status_says_why_it_will_not_work() {
+        for on in [false, true] {
+            let (value, why) = rumble_status(&rumble(true, Some(1), Some(false)), on);
+            assert_eq!(value, "Nothing to rumble");
+            assert!(why.starts_with("Sega Rally has no force feedback wheel"), "{why}");
+        }
+        let (value, why) = rumble_status(&rumble(false, None, Some(true)), true);
+        assert_eq!(value, "No pad can rumble");
+        assert!(why.contains("No connected controller can rumble"), "{why}");
+        let mac = Rumble { never: true, ..rumble(true, Some(1), Some(true)) };
+        let (value, why) = rumble_status(&mac, true);
+        assert_eq!(value, "Not on macOS");
+        assert!(why.starts_with("Rumble is not available on macOS"), "{why}");
     }
 }

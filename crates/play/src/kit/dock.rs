@@ -125,6 +125,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
             pos2(screen.right() - 14.0 * s - width, screen.bottom() - 10.0 * s - h),
             vec2(width, h),
         );
+        cx.dock = Some(r);
         let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(r, 16.0, FILL);
         pen.outline(r, 16.0, 1.0, pen::white(31));
@@ -329,12 +330,15 @@ fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
     pen.arrow(left, y, -1.0, pen::CYAN);
     pen.arrow(right, y, 1.0, pen::CYAN);
     let mut d = hit.steps + hit.accepted as i32;
-    // The mouse: an arrow acts when pressed, then repeats while held; the
-    // rest of the value's line steps on, the name's line only focuses.
+    // The mouse: an arrow (its side of the cell, top to bottom) acts when
+    // pressed, then repeats while held. Anywhere else a switch flips; the
+    // rest of another value's line steps on, its name's line only focuses.
+    let switch = matches!(row.control, Control::Switch { .. });
     let zone = |p: egui::Pos2| match p {
-        p if p.y < r.center().y => 0,
         p if p.x >= left - 12.0 * s && p.x < left + 19.0 * s => -1,
-        _ => 1,
+        p if p.x >= left + 19.0 * s => 1,
+        p if switch || p.y >= r.center().y => 1,
+        _ => 0,
     };
     let was_held = cx.st.hold.as_ref().is_some_and(|h| h.0 == row.id);
     let down = resp.is_pointer_button_down_on().then(|| resp.interact_pointer_pos()).flatten();

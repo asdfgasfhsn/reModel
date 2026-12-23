@@ -104,8 +104,6 @@ pub struct Menu {
     pub page: Page,
     /// The menu is the launcher's System settings, not one game's.
     pub system: bool,
-    /// The focused row was the game's own last frame (its hints offer reset).
-    own_focused: bool,
     /// The last input came from a gamepad: its focus ring shows, hints show.
     pub pad_used: bool,
     /// The last input came from the keyboard's navigation keys: the focus
@@ -484,7 +482,6 @@ impl Menu {
             self.report = report::State::default();
             self.direct = false;
             self.close_asked = false;
-            self.own_focused = false;
             self.from_pages = false;
             self.pages.hide();
             return actions;
@@ -1538,6 +1535,94 @@ mod tests {
         r.menu.open = true;
         r.run(&[&[], &[]]);
         assert!(r.shows("Resume") && r.menu.wipe_rect().is_none(), "{:?}", r.texts);
+    }
+
+    /// Compare's divider is not moved by a click on the dock, between its
+    /// cells, nor by left and right under the list of "Save for…".
+    #[test]
+    fn the_divider_stays_put_under_the_dock_and_its_list() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "compare");
+        r.run(&[&[Nav::Accept], &[], &[], &[]]);
+        let was = r.menu.wipe_rect().expect("the before picture");
+        let dock = r.menu.picture.over.expect("the dock");
+        let at = dock.min + egui::vec2(4.0, 4.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![button(true)]);
+        r.frame(&[], Vec::new());
+        r.frame(&[], vec![button(false)]);
+        r.run(&[&[]]);
+        assert_eq!(r.menu.wipe_rect(), Some(was));
+        r.key(egui::Key::S).run(&[&[], &[]]);
+        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Every game"), "{:?}", r.texts);
+        r.run(&[&[Nav::Left], &[], &[Nav::Right, Nav::Right], &[]]);
+        r.key(egui::Key::ArrowLeft).run(&[&[]]);
+        assert_eq!(r.menu.wipe_rect(), Some(was));
+    }
+
+    /// A game that ends takes the dock and Compare with it.
+    #[test]
+    fn a_game_ending_with_compare_on_leaves_no_dock() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "compare");
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert!(r.menu.wipe_rect().is_some());
+        r.no_picture = true;
+        r.run(&[&[], &[]]);
+        assert_eq!(r.menu.wipe_rect(), None);
+        assert!(!r.shows("Compare: on") && !r.shows("Before:"), "{:?}", r.texts);
+    }
+
+    /// Screen's frame rows: what Auto stands for, and when a row is left out.
+    #[test]
+    fn the_frame_rows_name_what_auto_is() {
+        use crate::pages::Section;
+        let shown = |set: &dyn Fn(&mut Rig), row: &str| {
+            let mut r = Rig::new("daytona");
+            r.has_bezel = true;
+            set(&mut r);
+            r.run(&[&[]]).take("settings");
+            r.menu.pages.open(Section::Screen, true);
+            r.run(&[&[], &[]]).go(row).run(&[&[]]);
+            r.texts.clone()
+        };
+        let has = |t: &[String], s: &str| t.iter().any(|x| x.contains(s));
+        let files = |r: &mut Rig| r.bezel_files = vec!["daytona.png".into(), "daytona.webp".into()];
+        // The frame drawn, not the first file of the list.
+        let t = shown(
+            &|r| {
+                files(r);
+                r.frame_name = Some("daytona.webp".into());
+                r.has_frame = true;
+            },
+            "frame",
+        );
+        assert!(has(&t, "Auto: daytona.webp"), "{t:?}");
+        // While the lookup runs, the first is the best guess.
+        let t = shown(
+            &|r| {
+                files(r);
+                r.frame_loading = true;
+            },
+            "frame",
+        );
+        assert!(has(&t, "Auto: daytona.png"), "{t:?}");
+        // Done, with none usable or the frame hidden: the built-in strips.
+        let t = shown(&files, "frame");
+        assert!(has(&t, "Auto: strips") && !has(&t, "daytona.png"), "{t:?}");
+        let t = shown(&|_| {}, "lighting");
+        assert!(has(&t, "Auto: Subtle"), "{t:?}");
+        // No way to light it: no row.
+        let t = shown(&|r| r.no_surface_copy = true, "edge_glow");
+        assert!(!has(&t, "Frame lighting"), "{t:?}");
     }
 
     /// With no game's picture there is nothing to tune over.

@@ -1327,7 +1327,7 @@ Off by default. The games with a force feedback wheel send it commands; with
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
 ignored (the `ff` startup line says so). It is set in
-Settings > Controls > Pad > **Rumble** (the row is not there on macOS), for
+Settings > Controls > Pad > **Rumble**, for
 every game of the same kind; or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
@@ -1346,12 +1346,11 @@ or on the command line:
   It is the one rumble that plays with the menu open, and it stops when it
   ends.
 
-Under the rows a line says which pad gets the rumble ("Rumble goes to NAME
-(player 1)"), or that no connected controller can rumble (a keyboard, or a pad
-without motors), and whether the game sends force feedback the player decodes
-(or has no wheel, "so there is nothing to rumble"); with no game it is the pad
-alone. On macOS the rows are greyed and the line says rumble is not available
-there yet.
+Under the rows a **Status** row names the pad that gets the rumble, or reads
+"No pad can rumble" (a keyboard, or a pad without motors), "Nothing to rumble"
+(a game with no force feedback wheel) or "Rumble is off"; its help says the
+rest. With no game it is the pad alone. On macOS the page has that row only,
+reading "Not on macOS".
 
 A change made in the menu replaces the command line's value for the rest of
 the run, as on the other pages (the page does not mark a value the command
@@ -2122,7 +2121,7 @@ start or from the Esc menu's settings, moves, swaps and frees seats). A pad that
 frees its seat, and the same pad (by name and UUID) takes its seat again when it
 is back. Each pad has its own gate (the Start and
 Select menu chord, buttons held in the menu), the bindings are the game's
-(the Controls page edits them for everyone: every machine is "player 1" of
+(the Controls section edits them for everyone: every machine is "player 1" of
 its own cabinet, so coin, start, pedals and wheel are all per player), and
 the menu follows the pad used last. `--link-keyboard off` keeps the
 keyboard out of the seats for the run (it is not forgotten), so pads take the
@@ -2280,11 +2279,11 @@ seat.
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`, `pltkids`, `rchase2`,
   the light-gun games ...): seat N drives the game's player-N controls. The
   bindings stay the game's, one set (a keyboard layout and a pad layout, as the
-  Controls page shows them, made for player 1): a seat's device reads that
+  Controls section shows them, made for player 1): a seat's device reads that
   layout for its player, so player 2's buttons (named `punch2`, `start2`,
   `coin2`, `sw1_2` ... in the manifest, `seats::counterpart`) take the keys and
   pad buttons of player 1's counterparts, and player 1's are let go. A binding
-  the player gave a player-2 button on the Controls page is kept for the seat
+  the player gave a player-2 button on the Controls section is kept for the seat
   that plays it. Coin 2 and Start 2 go with the pad's Select and Start in P2
   like P1's. With the seats as they start (the keyboard in P1, nobody else), the
   game takes the usual path, unchanged: the keyboard, and the pad last used
@@ -2939,7 +2938,7 @@ A chord reaches the game as neither button: Select stays away from it until
 it is released, so a chord never inserts a coin, however slowly the second
 button follows (an extra second between them is fine). Select with Start is
 the menu's chord and has always worked; the others are new. The same
-shortcuts are listed on the Controls page's **Shortcuts** tab, after Pad and
+shortcuts are listed on the Controls section's **Shortcuts** tab, after Pad and
 Keyboard (read only: they can't be rebound; the keyboard's own keys are
 there too). In a network game they do what the menu's rows and
 the keys do there: photo mode and quick save say they are off in a network
@@ -2979,8 +2978,8 @@ unless the game's own table says otherwise: **F1 is Service** and **F2 is
 Test** on the keyboard. A gamepad has no default button for them (a stray click of a
 stick would open the operator menu); the pad reaches them through
 **Operator mode** (below), and a pad button can still be bound on the
-Controls page. They show on the Controls
-page like any other binding; a player who already
+Controls section. They show in the Controls
+section like any other binding; a player who already
 had a controls file keeps what they set and gets these only where they
 hadn't bound Test or Service. (F1 and F2 are not among the player's own
 keys.)
@@ -3179,7 +3178,7 @@ the sticks aim: the d-pad and the left stick are one lever, with no
 per-game edit. The driving games, the light-gun games and the like keep
 their stick as an axis. A manifest can name the directions itself
 (`von` binds the right stick to its right lever), and they can be
-remapped like any button: on the Controls page, move a stick to bind it
+remapped like any button: on the Controls section, move a stick to bind it
 (the chips read "L stick ↑"). Older bindings files still load; a button
 the player has remapped keeps exactly their list.
 
@@ -3936,7 +3935,7 @@ game has a use for it (B comes back):
 - **Triggers and sticks**: dead zone, sensitivity and curve for the triggers
   (gas, brake), and the same for sticks that aim or fly.
 - **Rumble**: on or off, **Strength**, and **Test** with a pad connected
-  ("Rumble", above). There is no Rumble on macOS.
+  ("Rumble", above). On macOS the page only says there is no rumble there.
 
 The first two have live meters: what the pad sends, and what the game gets
 of it. A wheel's own tuning is on the first tab ([below](#wheels)).

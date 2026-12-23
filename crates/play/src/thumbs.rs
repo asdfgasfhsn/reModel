@@ -85,3 +85,33 @@ impl Thumbs {
         self.shown.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture belongs to its game: another game's slot never shows it.
+    #[test]
+    fn a_thumbnail_stays_with_its_game() {
+        let ctx = egui::Context::default();
+        let info = SlotInfo {
+            time: std::time::SystemTime::UNIX_EPOCH,
+            made_by: None,
+            loads: true,
+            thumb: None,
+            cheats: Vec::new(),
+        };
+        let saves = [Some(info)];
+        let picture = || vec![255; 16];
+        let mut t = Thumbs::default();
+        t.fresh("one", 0, [2, 2], picture());
+        t.sync(&ctx, "one", &saves);
+        assert!(t.get(0).is_some());
+        t.sync(&ctx, "two", &saves);
+        assert!(t.get(0).is_none(), "shown");
+        // One taken and not shown yet goes too.
+        t.fresh("one", 0, [2, 2], picture());
+        t.sync(&ctx, "two", &saves);
+        assert!(t.get(0).is_none(), "waiting");
+    }
+}

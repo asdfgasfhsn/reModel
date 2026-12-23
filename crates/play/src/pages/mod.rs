@@ -882,6 +882,10 @@ impl Pages {
     ) -> Option<Leave> {
         let now = Instant::now();
         let mut leave = None;
+        // (A game that ended took its dock with it.)
+        if view.playing.is_none() || view.picture.is_none() {
+            self.tune = None;
+        }
         let sections = Section::shown(view);
         if !sections.contains(&self.section) {
             self.section = Section::Picture;
@@ -925,6 +929,8 @@ impl Pages {
                         pad: view.pad,
                         rumble: Rumble {
                             pad: view.rumble.pad.as_ref().map(|p| p.name.clone()),
+                            player: view.rumble.pad.as_ref().and_then(|p| p.player),
+                            sends: view.rumble.game.clone(),
                             testing: view.rumble.testing,
                             never: cfg!(target_os = "macos"),
                         },
@@ -1046,7 +1052,7 @@ impl Pages {
         // With Compare on and its button chosen, left and right are the
         // divider's.
         let compare = view.link.is_none() && self.tune.as_ref().is_some_and(|t| t.compare);
-        if compare && self.kit.on_action(0) {
+        if compare && self.save.is_none() && self.kit.on_action(0) {
             let mut steps = 0;
             pad.retain(|p| match p.0 {
                 Nav::Left => {
@@ -1076,6 +1082,7 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
+        picture.over = shown.dock;
         if let (Some(t), Some(row)) = (&mut self.tune, &self.focused) {
             t.last = row.clone();
         }

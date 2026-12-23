@@ -7810,6 +7810,30 @@ impl Play {
         }
     }
 
+    /// Photo mode's share of a window event: the mouse moves the camera,
+    /// but for what is the dock's (`ctx`: the one the dock is drawn in).
+    fn photo_pointer(&mut self, event: &WindowEvent, ctx: &egui::Context) {
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            self.mouse = Some((position.x, position.y));
+        }
+        // (The dock takes no space of egui's: its rectangle says what is
+        // over it, between the cells too.)
+        let ppp = f64::from(ctx.pixels_per_point());
+        let at = self.mouse.map(|(x, y)| egui::pos2((x / ppp) as f32, (y / ppp) as f32));
+        let dock = self.photo.as_ref().and_then(|m| m.dock.rect);
+        let over_panel = ctx.egui_wants_pointer_input() || dock.zip(at).is_some_and(|(d, p)| d.contains(p));
+        let mine = match event {
+            WindowEvent::CursorMoved { .. } => true,
+            // A button let go ends its drag wherever the pointer is.
+            WindowEvent::MouseInput { state, .. } => *state == ElementState::Released || !over_panel,
+            WindowEvent::MouseWheel { .. } => !over_panel,
+            _ => false,
+        };
+        if mine {
+            self.photo_mouse(event);
+        }
+    }
+
     fn set_menu(&mut self, open: bool) {
         if open != self.menu.open {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
@@ -8847,14 +8871,8 @@ impl ApplicationHandler<Wake> for Play {
             None => false,
         };
         if self.photo.is_some() {
-            if let WindowEvent::CursorMoved { position, .. } = &event {
-                self.mouse = Some((position.x, position.y));
-            }
-            let over_panel = self.gpu.as_ref().is_some_and(|g| g.overlay.ctx.egui_wants_pointer_input());
-            if matches!(event, WindowEvent::CursorMoved { .. })
-                || !over_panel && matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. })
-            {
-                self.photo_mouse(&event);
+            if let Some(ctx) = self.gpu.as_ref().map(|g| g.overlay.ctx.clone()) {
+                self.photo_pointer(&event, &ctx);
             }
         }
         match event {
@@ -10428,6 +10446,96 @@ mod menu_close_tests {
             r.frame(None);
             assert!(r.play.menu.pages.panel() == Some(pages::Panel::Esc), "{place}");
         }
+    }
+
+    /// Photo mode's mouse as the window gives it: what is over the dock is
+    /// the dock's (between its cells too, and with it hidden), a drag ends
+    /// wherever the button is let go.
+    #[test]
+    fn the_mouse_over_the_photo_dock_leaves_the_camera_alone() {
+        use winit::dpi::PhysicalPosition;
+        use winit::event::{DeviceId, MouseButton, MouseScrollDelta, TouchPhase};
+        let mut r = Rig::new();
+        let opts = photo::Options {
+            hud: false,
+            hide_base: false,
+            shading: None,
+            bloom: 0,
+            depth: true,
+            blur: 1,
+            shutter: 0.5,
+            res: photo::Res::H(720),
+        };
+        r.play.photo = Some(photo::Mode::new(opts));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        r.play.photo.as_mut().unwrap().free = true;
+        // An event, to the dock (egui) and to the player, then a frame.
+        fn draw(r: &mut Rig, screen: egui::Rect, events: Vec<egui::Event>) {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let m = r.play.photo.as_mut().unwrap();
+            let mut out = r.ctx.run_ui(input, |ui| drop(m.ui(ui.ctx(), screen, "")));
+            out.textures_delta.clear();
+        }
+        let id = DeviceId::dummy();
+        let go = |r: &mut Rig, at: egui::Pos2| {
+            let position = PhysicalPosition::new(f64::from(at.x), f64::from(at.y));
+            r.play.photo_pointer(&WindowEvent::CursorMoved { device_id: id, position }, &r.ctx.clone());
+            draw(r, screen, vec![egui::Event::PointerMoved(at)]);
+            draw(r, screen, Vec::new());
+        };
+        let button = |r: &mut Rig, at: egui::Pos2, down: bool| {
+            let state = if down { ElementState::Pressed } else { ElementState::Released };
+            let event = WindowEvent::MouseInput { device_id: id, state, button: MouseButton::Left };
+            r.play.photo_pointer(&event, &r.ctx.clone());
+            let button = egui::PointerButton::Primary;
+            let e = egui::Event::PointerButton { pos: at, button, pressed: down, modifiers: Default::default() };
+            draw(r, screen, vec![e]);
+        };
+        let wheel = |r: &mut Rig| {
+            let delta = MouseScrollDelta::LineDelta(0.0, 1.0);
+            let event = WindowEvent::MouseWheel { device_id: id, delta, phase: TouchPhase::Moved };
+            r.play.photo_pointer(&event, &r.ctx.clone());
+        };
+        let camera = |r: &Rig| format!("{:?}", r.play.photo.as_ref().unwrap().camera);
+        let dragging = |r: &Rig| r.play.photo.as_ref().unwrap().drag.is_some();
+        draw(&mut r, screen, Vec::new());
+        draw(&mut r, screen, Vec::new());
+        for hidden in [false, true] {
+            r.play.photo.as_mut().unwrap().ui = !hidden;
+            draw(&mut r, screen, Vec::new());
+            draw(&mut r, screen, Vec::new());
+            let dock = r.play.photo.as_ref().unwrap().dock.rect.expect("the dock, or its Show and Back");
+            // Its top left corner: the dock, and no button of it.
+            let at = dock.min + egui::vec2(4.0, 4.0);
+            let was = camera(&r);
+            go(&mut r, at);
+            button(&mut r, at, true);
+            assert!(!dragging(&r), "hidden {hidden}: a press on the dock drags nothing");
+            go(&mut r, at + egui::vec2(40.0, 0.0));
+            button(&mut r, at + egui::vec2(40.0, 0.0), false);
+            button(&mut r, at + egui::vec2(40.0, 0.0), true);
+            button(&mut r, at + egui::vec2(40.0, 0.0), false);
+            wheel(&mut r);
+            assert_eq!(camera(&r), was, "hidden {hidden}");
+            assert!(r.play.photo.as_ref().unwrap().pick.is_none(), "two clicks set no focus point");
+        }
+        // On the picture it is the camera's, and let go over the dock it ends.
+        let above = egui::pos2(640.0, 200.0);
+        let was = camera(&r);
+        go(&mut r, above);
+        button(&mut r, above, true);
+        assert!(dragging(&r));
+        go(&mut r, above + egui::vec2(60.0, 0.0));
+        assert_ne!(camera(&r), was, "a drag orbits");
+        let dock = r.play.photo.as_ref().unwrap().dock.rect.unwrap();
+        go(&mut r, dock.center());
+        button(&mut r, dock.center(), false);
+        assert!(!dragging(&r), "let go over the dock");
+        let was = camera(&r);
+        go(&mut r, above);
+        assert_eq!(camera(&r), was, "nothing goes on");
+        wheel(&mut r);
+        assert_ne!(camera(&r), was, "the wheel over the picture");
     }
 
     #[test]

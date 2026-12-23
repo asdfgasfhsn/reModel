@@ -46,6 +46,7 @@ pub struct Desk {
     pub settings: GameSettings,
     pub pad: PadLive,
     pub game: Option<&'static str>,
+    pub rumble: Rumble,
     pub focused: Option<String>,
     pub said: Vec<Outcome>,
 }
@@ -58,7 +59,7 @@ macro_rules! view {
             settings: &mut $d.settings,
             game: $d.game,
             pad: $d.pad,
-            rumble: Rumble { pad: Some("Sample pad".into()), testing: false, never: false },
+            rumble: $d.rumble.clone(),
             focused: $d.focused.as_deref(),
             now: $d.rig.now,
         }
@@ -76,6 +77,7 @@ impl Desk {
             settings: GameSettings::default(),
             pad: PadLive { connected: true, ..PadLive::default() },
             game: Some(g.title),
+            rumble: Rumble { pad: Some("Sample pad".into()), ..Default::default() },
             focused: None,
             said: Vec::new(),
         }

@@ -25,6 +25,9 @@ pub(crate) struct State {
     /// Where to show the "before" picture this frame, if Compare is up:
     /// x, y, width, height in window pixels.
     pub wipe_rect: Option<(u32, u32, u32, u32)>,
+    /// What of the window is the live dock's: a press there is not the
+    /// divider's.
+    pub(crate) over: Option<Rect>,
 }
 
 impl State {
@@ -52,6 +55,7 @@ impl State {
             return;
         }
         let wipe = &mut self.wipe;
+        let dock = self.over;
         egui::Area::new(egui::Id::unique("remodel-wipe"))
             .order(egui::Order::Background)
             .fixed_pos(vis.min)
@@ -61,7 +65,8 @@ impl State {
                 if r.hovered() || r.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
-                if r.dragged() || r.is_pointer_button_down_on() {
+                let from_dock = dock.zip(ui.input(|i| i.pointer.press_origin())).is_some_and(|(d, p)| d.contains(p));
+                if (r.dragged() || r.is_pointer_button_down_on()) && !from_dock {
                     if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                         *wipe = ((p.x - vis.left()) / vis.width()).clamp(0.0, 1.0);
                     }

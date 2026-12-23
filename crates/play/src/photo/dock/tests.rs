@@ -284,7 +284,7 @@ fn the_mouse_reaches_everything() {
     r.frame(vec![]).frame(vec![]);
     let hud = r.at("HUD");
     assert!(!r.m.opts.hud);
-    r.click(hud + vec2(40.0, 26.0));
+    r.click(hud + vec2(40.0, 20.0));
     assert!(r.m.opts.hud);
 }
 

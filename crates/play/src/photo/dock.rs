@@ -79,6 +79,8 @@ pub struct Dock {
     /// ids, the one with the focus and the last that had it.
     pub top: f32,
     pub height: f32,
+    /// What of the window is the dock's (hidden: its two buttons).
+    pub rect: Option<Rect>,
     pub cells: Vec<String>,
     pub focused: Option<String>,
     last_cell: Option<String>,
@@ -233,8 +235,10 @@ impl Mode {
         };
         self.dock.kit.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
         let frame = self.dock.kit.show(ctx, &screen, &Input { pad: &pad, back_held: 0.0 });
-        self.dock.top = frame.dock.map_or(ctx.content_rect().bottom(), |r| r.top());
-        self.dock.height = frame.dock.map_or(0.0, |r| r.height());
+        self.dock.rect = frame.dock;
+        let whole = frame.dock.filter(|_| self.ui);
+        self.dock.top = whole.map_or(ctx.content_rect().bottom(), |r| r.top());
+        self.dock.height = whole.map_or(0.0, |r| r.height());
         self.dock.focused = self.dock.kit.focused_row(&screen).map(String::from);
         if let Some(on) = self.dock.focused.clone().filter(|id| self.dock.cells.contains(id)) {
             self.dock.last_cell = Some(on);

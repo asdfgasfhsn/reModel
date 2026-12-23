@@ -55,12 +55,17 @@ pub struct View<'a> {
     pub now: Instant,
 }
 
-/// The pad that would rumble.
+/// What is known of rumble: the pad and the game.
 #[derive(Clone, Debug, Default)]
 pub struct Rumble {
+    /// The pad it goes to, if a connected one can, and its seat (from 1;
+    /// none: it is the last one used).
     pub pad: Option<String>,
+    pub player: Option<usize>,
+    /// The game's name and whether it sends force feedback; None: no game.
+    pub sends: Option<(String, bool)>,
     pub testing: bool,
-    /// Not on this system: nothing is offered.
+    /// Not on this system: the page only says so.
     pub never: bool,
 }
 
