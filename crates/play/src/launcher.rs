@@ -142,8 +142,7 @@ pub enum Action {
     },
     /// Open the menu over the launcher (its settings).
     Settings,
-    /// Open it with Quit reModel chosen (Esc or B on the home screen): Enter
-    /// quits, Esc backs out.
+    /// Ask "Quit reModel?" (Esc or B on the first page).
     AskQuit,
     /// Open it on one of the selected game's pages (the game page's
     /// Game settings rows); going back closes it.
@@ -269,7 +268,7 @@ pub(crate) enum Click {
     Continue,
     /// The player's settings (the menu's pause page).
     Settings,
-    /// Ask to quit (System settings, at Quit reModel).
+    /// Ask to quit.
     Quit,
     /// Open the selected game's page (at its main menu).
     OpenPage,
@@ -366,6 +365,8 @@ pub struct Launcher {
     logo: Option<egui::TextureHandle>,
     /// The ROM folder being edited (no games found).
     pub rom_text: String,
+    /// The ROM folder's field had the keys in the last frame.
+    typing: bool,
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
 }
@@ -423,6 +424,7 @@ impl Default for Launcher {
             art: None,
             logo: None,
             rom_text: String::new(),
+            typing: false,
             player_name: String::new(),
         }
     }
@@ -742,6 +744,14 @@ impl Launcher {
         ];
         let mut out = Vec::new();
         ctx.input_mut(|i| {
+            // A held Back is one Back, or it would go down every level and
+            // then open and close "Quit reModel?".
+            i.events.retain(|e| {
+                let egui::Event::Key { key: Key::Escape | Key::Backspace, pressed: true, repeat, .. } = e else {
+                    return true;
+                };
+                !repeat
+            });
             for (key, nav) in map {
                 while i.consume_key(Modifiers::NONE, key) {
                     out.push(nav);
@@ -793,6 +803,12 @@ impl Launcher {
             }
         }
         if self.cur.is_none() {
+            // (The ROM folder's field has Esc first: it ends typing there.)
+            let esc = !self.typing && ctx.input_mut(|i| consume_press(i, egui::Key::Escape));
+            if !view.menu_open && (esc || navs.contains(&Nav::Back)) {
+                (self.pad_used, self.keys_used) = (!esc, esc);
+                actions.push(Action::AskQuit);
+            }
             self.empty(ctx, &l, view, &mut actions);
             return actions;
         }
@@ -1835,6 +1851,7 @@ impl Launcher {
                         .font(FontId::new(18.0 * u, FontFamily::Monospace))
                         .desired_width(480.0 * u);
                     let r = ui.add(edit);
+                    self.typing = r.has_focus();
                     let scan = ui.add(egui::Button::new(egui::RichText::new("Scan").size(18.0 * u)));
                     if scan.clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                         actions.push(Action::Rescan(self.rom_text.trim().to_string()));
@@ -1850,11 +1867,17 @@ impl Launcher {
                 }
                 ui.add_space(20.0 * u);
                 if ui.add(egui::Button::new(egui::RichText::new("Quit").size(18.0 * u))).clicked() {
-                    actions.push(Action::Quit);
+                    actions.push(Action::AskQuit);
                 }
             });
         });
     }
+}
+
+/// Take a press of `key`, not a held one's repeat.
+fn consume_press(i: &mut egui::InputState, key: egui::Key) -> bool {
+    let repeat = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, repeat: true, .. } if *k == key));
+    i.consume_key(egui::Modifiers::NONE, key) && !repeat
 }
 
 /// A horizontal gradient over `r`.
@@ -1986,8 +2009,13 @@ mod tests {
                 repeat: false,
                 modifiers: Default::default(),
             };
+            let mut up = event.clone();
+            if let egui::Event::Key { pressed, .. } = &mut up {
+                *pressed = false;
+            }
             self.frame(&[], vec![event]);
-            self.frame(&[], Vec::new());
+            // (Let go, or egui takes the next press for a repeat.)
+            self.frame(&[], vec![up]);
         }
 
         /// The text drawn last frame, and its sizes in points.
@@ -2292,10 +2320,33 @@ mod tests {
         r.actions.clear();
         r.frame(&[], Vec::new());
         assert!(r.shows("System settings"), "{:?}", r.texts());
-        // Esc on the home screen asks to quit (System settings, at Quit reModel).
+        // Esc on the home screen asks to quit.
         assert!(r.shows("Quit"), "{:?}", r.texts());
         r.key(egui::Key::Escape);
         assert!(r.actions.iter().any(|a| matches!(a, Action::AskQuit)), "{:?}", r.actions.len());
+    }
+
+    #[test]
+    fn b_asks_to_quit_and_a_held_esc_asks_once() {
+        let asks = |r: &Rig| r.actions.iter().filter(|a| matches!(a, Action::AskQuit)).count();
+        let esc = |repeat| egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: Default::default(),
+        };
+        // The first page, and the one with no ROMs found.
+        for ids in [&SET[..], &[]] {
+            let mut r = Rig::new(ids, &[]);
+            r.press(1, Nav::Back);
+            assert_eq!(asks(&r), 1, "{ids:?}");
+            r.frame(&[], vec![esc(false)]);
+            for _ in 0..4 {
+                r.frame(&[], vec![esc(true)]);
+            }
+            assert_eq!(asks(&r), 2, "{ids:?}");
+        }
     }
 
     #[test]

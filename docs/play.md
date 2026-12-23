@@ -308,9 +308,9 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). Such a game has **Quit reModel** in its Esc menu, and is
-stopped cleanly by Steam's Exit game or a front end, with its records and
-settings kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
+`vf2`, ...). Quit from the last row of the Esc menu (**Quit reModel**, which
+asks first), or let Steam's Exit game or a front end stop it: either way its
+records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
 ### Everything in one folder (portable)
@@ -331,8 +331,7 @@ A desktop shortcut, front-end entry or Steam Deck entry for one game is that
 command, with `--fullscreen` and `--no-splash` if wanted and `--rom DIR` when
 the ROM folder isn't the default one. On a Steam Deck the AppImage is added
 as a non-Steam game, once per game, with the options as its Launch Options:
-[steam-deck.md](steam-deck.md) has the steps. A game
-started this way has **Quit reModel** in its menu, above Back to games.
+[steam-deck.md](steam-deck.md) has the steps.
 
 **Stopped by a signal.** SIGTERM, SIGINT (Ctrl-C) and SIGHUP, and on
 Windows Ctrl-C or the console closing, quit the player as Quit reModel
@@ -1953,10 +1952,16 @@ emulated like the game would be (it costs what the game costs).
 **System settings**) open the settings screen ("The settings screen", below)
 for every game: what it changes are the defaults every game starts from (the
 all-games layer, `play-settings.txt`), and a note says which games keep their
-own values. Esc (B on a pad, or the hint bar's **Quit**) on the home screen
-opens it at System with **Quit reModel** chosen: Enter quits, Esc again backs
-out. The preview doesn't show the picture settings (it draws flat, without
+own values. The preview doesn't show the picture settings (it draws flat, without
 anti-aliasing and the rest); they show in the game.
+
+**Quitting.** Esc (B on a pad) on the launcher's first page, or a click on
+the hint bar's **Quit** there (the button of that name where no ROMs are
+found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
+and B or Esc closes the question, so pressing twice never quits; anywhere
+deeper in the launcher they go back a level. In a game it is the Esc menu's
+last row. The window's close button, a desktop shortcut and a signal quit
+without asking. The browser build has no quit: close the tab.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
@@ -3636,7 +3641,7 @@ The rows, in three blocks:
   then it opens on Controls.
 - **Reset game** (press it twice: the game starts again from power-on,
   keeping its EEPROM), **Report a problem** (below, "Reporting a problem"),
-  **Quit reModel** (for a game started with `--game`) and **Back to games**.
+  **Back to games** and **Quit reModel**.
 
 The other things the menu once listed are in the settings, over a game too:
 **Operator menu** under Game (it asks for a second press; it ends the game in
@@ -3757,8 +3762,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
   `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
   setting. Changing a folder doesn't move what is in it. Then **Report a
-  problem**, the version, the rows for testing where there is no Game section,
-  and **Quit reModel**.
+  problem**, the version, and the rows for testing where there is no Game
+  section.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
   *Smooth modern* (recommended), *CRT*, *Comic* and *Custom*; choosing one
@@ -3859,10 +3864,6 @@ link game the sections that lose some say so. B or Esc goes back one level.
   SHARC blocks; 6.8 ms now) would run it dry
   every few seconds, modelled from its frame costs; the title bar counts
   underruns.
-- **Quit reModel** (only in a game started with `--game`, until the
-  launcher has been shown): quit straight from the game, keeping its EEPROM
-  and a resume state as Back to games does; for a shortcut or a Steam Deck
-  entry, where the launcher would be a detour.
 - **Back to games**: leave the game for the launcher (keeping a resume
   state for Continue). The launcher lists the supported sets in the ROM
   folder, read as MAME keeps them (`<set>.zip` or a `<set>/` folder; a game
@@ -3876,6 +3877,12 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
+- **Quit reModel** (the last row): asks **Quit reModel?** first (**Quit**,
+  or **Stay**, which has the focus; B closes it), then leaves as Back to
+  games does (the EEPROM, a resume state, recordings and settings) and
+  closes. A line says what becomes of the game: your place is kept for
+  Continue, or in a network game the others play on without you. Link play
+  and a scripted run keep no place, and it says nothing.
 
 ### The look
 

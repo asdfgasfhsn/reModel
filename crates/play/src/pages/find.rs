@@ -63,6 +63,7 @@ impl Find {
             _ => "",
         };
         List {
+            start: None,
             title: "Find a setting".into(),
             lead: String::new(),
             query: Some(self.query.clone()),

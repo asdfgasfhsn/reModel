@@ -528,6 +528,7 @@ fn report() -> Layout {
 
 fn save_for() -> Over {
     Over::List(List {
+        start: None,
         title: "Save Black level: Deeper".into(),
         lead: "Where should it apply?".into(),
         items: vec![
@@ -547,6 +548,7 @@ fn save_for() -> Over {
 
 fn search() -> Over {
     Over::List(List {
+        start: None,
         title: "Find a setting".into(),
         query: Some("smo".into()),
         items: vec![

@@ -149,6 +149,7 @@ fn row_of(entry: &Entry) -> Option<&Row> {
 /// The rows of a screen, in order.
 fn rows_of(layout: &Layout) -> Vec<&Row> {
     match layout {
+        Layout::Under => Vec::new(),
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
         Layout::Dock(d) => d.cells.iter().collect(),
@@ -228,6 +229,7 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
 /// Which screen this is, for coming back to where it was left.
 fn key(layout: &Layout) -> String {
     match layout {
+        Layout::Under => "under".into(),
         Layout::Page(p) => format!("page {} {} {:?}", p.section, p.sub_tab, p.sub_page),
         Layout::Side(p) => format!("side {}", p.heading),
         // Hidden, it starts on Show and is not remembered.
@@ -453,7 +455,7 @@ impl Kit {
                 // A list with a current choice starts on it.
                 Some(Over::List(l)) => {
                     let ticked = l.items.iter().position(|i| matches!(i, ListItem::Choice { tick: true, .. }));
-                    if let Some(i) = ticked {
+                    if let Some(i) = l.start.or(ticked) {
                         self.st.over.want(over::item_id(i));
                     }
                 }
@@ -497,7 +499,7 @@ impl Kit {
             // Under the dock and beside the panel the game shows through and
             // keeps the pointer.
             match layout {
-                Layout::Page(_) | Layout::Steps(_) => {
+                Layout::Under | Layout::Page(_) | Layout::Steps(_) => {
                     ui.allocate_rect(full, Sense::hover());
                 }
                 Layout::Side(_) => {
@@ -576,6 +578,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     // While something lies over the page, the hint bar is drawn over it.
     let under = if over.is_some() { hints::Bar::default() } else { bar.clone() };
     match layout {
+        Layout::Under => {}
         Layout::Side(p) => side::show(cx, ui, p, under, full),
         Layout::Page(p) => page::show(cx, ui, p, row, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full),
@@ -588,7 +591,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Page(_) | Layout::Steps(_) => Some((full, grid::frame(full, cx.s))),
+            Layout::Under | Layout::Page(_) | Layout::Steps(_) => Some((full, grid::frame(full, cx.s))),
             Layout::Side(_) => {
                 let r = side::panel_rect(full, cx.s);
                 let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
@@ -598,6 +601,10 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         };
         if let Some((r, edges)) = r {
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
+            if matches!(layout, Layout::Under) {
+                // (The caller's own bar would show through this one.)
+                ui.painter().rect_filled(foot, 0.0, pen::BG);
+            }
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
@@ -606,7 +613,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
-        Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
+        Layout::Under | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
         Layout::Dock(_) => 64.0,
         Layout::Side(_) => grid::TOAST_PAD,
     };

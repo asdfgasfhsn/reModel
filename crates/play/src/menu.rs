@@ -235,9 +235,8 @@ pub struct View<'a> {
     /// A network game: the game runs on under the menu (the others would
     /// wait for it), so the menu says so instead of "Paused".
     pub running: bool,
-    /// The game was started from the command line (`--game`) and the
-    /// launcher hasn't been shown: Quit reModel comes before Back to games.
-    pub quit_row: bool,
+    /// Leaving the game keeps a state for Continue.
+    pub kept: bool,
     /// What the Steering and rumble page's rumble rows and their status line say.
     pub rumble: RumbleView,
     /// The game's cheats (its poke table's labelled lines) and which are on;
@@ -543,8 +542,7 @@ impl Menu {
         actions
     }
 
-    /// System settings opened to quit (Esc on the launcher): Quit reModel is
-    /// chosen, with its focus showing.
+    /// Ask "Quit reModel?" over the launcher (B or Esc on its first page).
     pub fn ask_quit(&mut self) {
         self.page = Page::Pages;
         self.direct = true;
@@ -983,7 +981,7 @@ mod tests {
         /// A same-screen link game's machine count.
         link: Option<usize>,
         /// Started with `--game`, the launcher not yet shown.
-        quit_row: bool,
+        kept: bool,
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
@@ -1037,7 +1035,7 @@ mod tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
-                quit_row: false,
+                kept: false,
                 rumble: Default::default(),
                 cheats: &[],
                 picture: None,
@@ -1065,7 +1063,7 @@ mod tests {
                 texts: Vec::new(),
                 running: false,
                 link: None,
-                quit_row: false,
+                kept: false,
                 rumble: Default::default(),
                 pad: Default::default(),
                 cheats: Vec::new(),
@@ -1137,7 +1135,7 @@ mod tests {
                 pad: self.pad,
                 link: self.link,
                 running: self.running,
-                quit_row: self.quit_row,
+                kept: self.kept,
                 rumble: self.rumble.clone(),
                 cheats: &self.cheats,
                 picture: (!self.no_picture).then_some([0.0, 0.0, self.size.x, self.size.y]),
@@ -1279,7 +1277,7 @@ mod tests {
         use crate::pages::Panel;
         let rows = [
             "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
-            "games",
+            "games", "quit",
         ];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
@@ -1761,13 +1759,47 @@ mod tests {
     }
 
     #[test]
-    fn a_game_started_from_the_command_line_can_quit_or_go_to_the_games() {
+    fn quit_is_the_panels_last_row_and_asks_first() {
         let mut r = Rig::new("topskatr");
-        r.quit_row = true;
-        r.run(&[&[]]);
-        assert!(r.shows("Quit reModel") && r.shows("Back to games"), "{:?}", r.texts);
-        r.take("quit");
+        r.kept = true;
+        r.run(&[&[]]).take("quit");
+        assert!(r.actions.is_empty(), "it asks");
+        assert!(r.shows("Quit reModel?") && r.shows("Stay"), "{:?}", r.texts);
+        assert!(r.shows("Your place is kept: Continue picks it up."), "{:?}", r.texts);
+        // Focus is on Stay: B, then A on the row again and A, both stay.
+        r.run(&[&[Nav::Back], &[]]);
+        assert!(r.actions.is_empty() && !r.shows("Quit reModel?"), "{:?}", r.names());
+        r.run(&[&[Nav::Accept], &[], &[Nav::Accept], &[]]);
+        assert!(r.actions.is_empty() && !r.shows("Quit reModel?"), "{:?}", r.names());
+        r.run(&[&[Nav::Accept], &[], &[Nav::Up], &[Nav::Accept], &[]]);
         assert_eq!(r.names(), ["quit"]);
+    }
+
+    #[test]
+    fn a_network_games_question_says_the_others_play_on() {
+        let mut r = Rig::new("topskatr");
+        r.running = true;
+        r.run(&[&[]]).take("quit");
+        assert!(r.shows("The other players go on without you."), "{:?}", r.texts);
+    }
+
+    /// B on the launcher's first page: the question alone, over it.
+    #[test]
+    fn the_launchers_question_closes_back_to_it_or_quits() {
+        for (navs, want) in
+            [(&[Nav::Back][..], "resume"), (&[Nav::Accept], "resume"), (&[Nav::Up, Nav::Accept], "quit")]
+        {
+            let mut r = Rig::new("topskatr");
+            r.menu.system = true;
+            r.menu.ask_quit();
+            r.run(&[&[], &[]]);
+            assert!(r.shows("Quit reModel?") && r.shows("Stay"), "{:?}", r.texts);
+            assert!(!r.shows("Settings") && !r.shows("Resume"), "{:?}", r.texts);
+            for &nav in navs {
+                r.run(&[&[nav], &[]]);
+            }
+            assert_eq!(r.names(), [want], "{navs:?}");
+        }
     }
 
     #[test]
@@ -1788,14 +1820,13 @@ mod tests {
     /// nothing is drawn once it is closed.
     #[test]
     fn the_panel_fits_and_leaves_nothing_behind() {
-        // (With every row: cheats, and started straight into the game.)
+        // (With every row: cheats, and the music board's volume.)
         let mut r = Rig::with_cheats("topskatr");
         r.size = egui::vec2(1280.0, 720.0);
-        r.quit_row = true;
         r.run(&[&[], &[]]);
         for id in [
             "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
-            "quit", "games",
+            "games", "quit",
         ] {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");

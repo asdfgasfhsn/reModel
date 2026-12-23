@@ -13,6 +13,9 @@ pub struct Screen {
 /// The four layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
+    /// The caller draws the page itself: the kit only lays its overlay and
+    /// hint bar over it.
+    Under,
     Side(SidePanel),
     Page(Page),
     Dock(Dock),
@@ -508,6 +511,8 @@ pub struct List {
     pub items: Vec<ListItem>,
     /// One optional line of text under the rows.
     pub note: String,
+    /// The item focus starts on, where not the ticked one or the first.
+    pub start: Option<usize>,
 }
 
 #[derive(Clone, Debug)]

@@ -4,13 +4,31 @@
 use super::{picture, sound, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
-use crate::menu::{Action, SLOTS};
+use crate::menu::{Action, View, SLOTS};
 use crate::saves::{self, SlotInfo};
 
 /// The kit's picture handles for the slots' thumbnails start here.
 pub(super) const SLOT_PICTURE: u64 = 10;
 /// The rows the panel's focus is put on.
 pub(super) const RESUME: &str = "resume";
+const QUIT: &str = "quit";
+
+/// "Quit reModel?" and what becomes of a game by leaving it (`lead`, empty
+/// with none). Focus starts on Stay, so B twice never quits.
+pub(super) fn quit_list(lead: &str) -> Over {
+    let items = vec![ListItem::choice("Quit", "", false), ListItem::choice("Stay", "", false)];
+    let list = List { title: "Quit reModel?".into(), lead: lead.into(), items, start: Some(1), ..List::default() };
+    Over::List(list)
+}
+
+/// The line under [`quit_list`]'s title over a game.
+pub(super) fn leaving(view: &View) -> &'static str {
+    match view {
+        v if v.running => "The other players go on without you.",
+        v if v.kept => "Your place is kept: Continue picks it up.",
+        _ => "",
+    }
+}
 
 /// Which of the side panel's pages shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,7 +81,7 @@ pub(super) fn slot_list(slot: u8, info: Option<&SlotInfo>) -> (Over, Vec<Action>
     let save = if info.is_some() { "Save over this slot" } else { "Save here" };
     items.push(ListItem::choice(save, "", false));
     lines.push(Action::Save(slot));
-    let list = List { title: slot_name(slot), lead: String::new(), query: None, items, note: String::new() };
+    let list = List { title: slot_name(slot), items, ..List::default() };
     (Over::List(list), lines)
 }
 
@@ -169,11 +187,13 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.report |= matches!(did, Did::Activate)),
     });
     last.push(Entry::Row(Row::link("report", "Report a problem", "")));
-    // Started straight into the game, the player can be left too.
-    if view.quit_row {
-        last.push(act(out, Row::action("quit", "Quit reModel", "", false), || Action::Quit));
-    }
     last.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
+    out.wired.push(Wired {
+        id: QUIT.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.ask_quit |= matches!(did, Did::Activate)),
+    });
+    last.push(Entry::Row(Row::link(QUIT, "Quit reModel", "")));
     vec![top, middle, last]
 }
 
