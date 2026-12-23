@@ -247,7 +247,7 @@ times the controller family's multiplier).
 | `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass is told to the drive board (section 7.3); not played | Steering (no command for it), road, grass |
 | `stcc` | 0.43 at the hit (`0x20ACC8` leaves 0), then the jolt in the force, 0.57 to 0.86 seen | The same timer, 0.43 | `0x20ACCC` leaves 0, 0.43 | Not reported; kerbs and grass give jolts at speed, as before | Steering; clean driving but for those jolts |
 | `overrev` | `0x595A96` reaches 10: 1.0; 8: 0.7 | `0x595A45` becomes 2, 0.43 | The same flag, 0.43 | Not reported; jolts as before | Steering, clean driving, attract loop |
-| `sgt24h` | `0x52BB74` becomes `0xA01208` (a wall at over 200 km/h), 1.0 | `0x52C078` becomes 3 or 4, 0.43 | None found [unconfirmed]: see docs/games/sgt24h.md | `0x52C078` is 2 on grass; not played, the force's own shake gives jolts | Steering, clean driving, attract loop |
+| `sgt24h` | `0x52BB74` becomes `0xA01208` (a wall at over 200 km/h), 1.0 | `0x52C078` becomes 3 or 4, 0.43 | `0x52C078` becomes 5, 0.43 | `0x52C078` is 2 on grass; not played, the force's own shake gives jolts | Steering, clean driving, attract loop |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -563,6 +563,7 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | STCC's walls | `stcc`, `coin-start,$G`, 6100, `wall=0x20acc8:i32 car=0x20accc:i32 v=0x204634:i16` |
 | OverRev's walls | `overrev`, `coin-start`, 6200, `hit=0x595a45:u8 shake=0x595a96:u8 v=0x595ab8:f32` |
 | Super GT 24h's walls | `sgt24h`, `coin-start` (right, from 3210) or `coin-start,wheel=0x60@2700-2760` (left, from 2892), 3500, `touch=0x52c078:i32 sound=0x52bb74:u32 v=0x51119c:u16` |
+| Super GT 24h, cars | `sgt24h`, `coin-start,gas=0xff@2300-9000`, 5000, the same columns: cars touch the player's at 4523, 4565, 4662, 4809 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
 ## Sources

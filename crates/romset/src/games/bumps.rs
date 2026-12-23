@@ -75,16 +75,17 @@ const OVERREV: Bumps = Bumps {
     no_jolts: false,
 };
 
-/// The player's car record (the 14th of 14, at `0x52B8C8`). Its word
-/// `+0x7B0` is what the game's own steering force shakes for: 3 a wall on
-/// the left, 4 on the right, one frame per touch (2 is grass). `+0x2AC` is
+/// For the player's car, the 14th of 14: `0x52C078` is what the game's own
+/// steering force shakes for: 3 a wall on the left, 4 on the right, one
+/// frame per touch; 5 another car, for 6 frames; 2 is grass. `0x52BB74` is
 /// the sound the car starts: `0xA01208` is a wall at over 200 km/h, the
 /// other wall sound (slower) is no more than the touch. All 0 in the
-/// attract loop. No contact with another car was found.
+/// attract loop.
 const SGT24H: Bumps = Bumps {
     list: &[
         Bump { name: "wall", at: 0x52_c078, size: 4, when: When::Becomes(3), only_while: None, strength: LIGHT },
         Bump { name: "wall", at: 0x52_c078, size: 4, when: When::Becomes(4), only_while: None, strength: LIGHT },
+        Bump { name: "car", at: 0x52_c078, size: 4, when: When::Becomes(5), only_while: None, strength: LIGHT },
         Bump { name: "crash", at: 0x52_bb74, size: 4, when: When::Becomes(0xa0_1208), only_while: None, strength: 1.0 },
     ],
     no_jolts: false,
