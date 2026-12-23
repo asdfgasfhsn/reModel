@@ -321,8 +321,10 @@ against the picture's edges, and the extra width comes only from the plain spans
 sidecar marks with `extend` lines, folded or tiled. In each band the extra width is
 shared by its fold spans by their widths; tile spans take whole periods first and the
 rest goes to the folds (a band with only tiles gets part periods: with one span at
-both ends of its run, with more at the band's two ends only, left of the first span and
-right of the last, the spans between them taking whole tiles). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
+both ends of its run, with two at the
+band's two ends only, left of the first span and right of the last; with three or more the
+spans between are cut too, half at each end, so that what stands between spans never jumps
+as the window is resized, and `remodel bezel check` warns). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
 an odd one: where a band's folds cannot split what the tiles leave, it repeats one
 period fewer and gives the folds the difference, and failing that the window is an art
 pixel narrower than asked. `remodel bezel check` warns of any run of widths more than
