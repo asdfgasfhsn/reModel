@@ -41,6 +41,7 @@ mod controls;
 mod draw;
 mod factory;
 mod ff;
+mod figure;
 mod focus;
 mod gpustart;
 mod gputime;
@@ -9614,6 +9615,8 @@ mod menu_close_tests {
         values: GameSettings,
         fullscreen: bool,
         game: Option<&'static romset::Game>,
+        /// The textures the last frame drew with.
+        drawn: std::collections::HashSet<egui::TextureId>,
     }
 
     impl Rig {
@@ -9627,7 +9630,7 @@ mod menu_close_tests {
             assert!(play.joy.no_write && play.settings.no_write);
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            Rig { play, ctx, values: GameSettings::default(), fullscreen: false, game: None }
+            Rig { play, ctx, values: GameSettings::default(), fullscreen: false, game: None, drawn: Default::default() }
         }
 
         fn frame(&mut self, key: Option<egui::Key>) {
@@ -9692,6 +9695,11 @@ mod menu_close_tests {
                 actions = menu_frame(&mut play.menu, &mut play.joy, ui.ctx(), values, prefs, &view, None, &pad);
             });
             out.textures_delta.clear();
+            let of = |p: egui::ClippedPrimitive| match p.primitive {
+                egui::epaint::Primitive::Mesh(m) => Some(m.texture_id),
+                _ => None,
+            };
+            self.drawn = self.ctx.tessellate(out.shapes, 1.0).into_iter().filter_map(of).collect();
             if actions.iter().any(|a| matches!(a, menu::Action::Resume)) {
                 play.set_menu(false);
             }
@@ -9751,6 +9759,29 @@ mod menu_close_tests {
         r.play.menu.open_pages();
         r.frame(None);
         r.frame(None);
+    }
+
+    /// The Controls page draws its picture in the player: the wheel's, then
+    /// the pad's, and nothing once another section shows.
+    #[test]
+    fn the_controls_page_draws_its_pictures() {
+        use figure::Art;
+        let mut r = Rig::new();
+        let has = |r: &Rig, a| r.play.menu.pages.texture(a).is_some_and(|t| r.drawn.contains(&t));
+        r.open();
+        r.play.menu.pages.open(pages::Section::Controls, false);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            r.frame(None);
+            r.frame(None);
+            seen.push([has(&r, Art::Wheel), has(&r, Art::PadOffset)]);
+            r.pad(Button::RightTrigger2);
+        }
+        assert!(seen.contains(&[false, true]), "the pad's tab: {seen:?}");
+        assert!(seen.contains(&[false, false]), "no art on the keyboard's or the shortcuts: {seen:?}");
+        r.play.menu.pages.open(pages::Section::System, false);
+        r.frame(None);
+        assert!(!has(&r, Art::PadOffset) && !has(&r, Art::Wheel));
     }
 
     /// The notice of a device leads to its card, and that to its set-up;

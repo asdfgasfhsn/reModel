@@ -72,9 +72,12 @@ pub struct Page {
     pub preview: Option<Preview>,
     pub meters: Option<Meters>,
     pub devices: Vec<DeviceInfo>,
-    /// Room the detail panel keeps for a device figure, design points. The
-    /// kit does not draw it; [`super::Frame::figure`] says where it went.
+    /// Room at the detail panel's top for a device figure, design points. The
+    /// caller draws it ([`super::Kit::set_figure`]).
     pub figure: Option<f32>,
+    /// The meters say nothing of the row with focus: the panel leaves them
+    /// out. (At 4:3 they stay: the list must not move as the focus does.)
+    pub meters_folded: bool,
 }
 
 #[derive(Clone, Debug, Default)]

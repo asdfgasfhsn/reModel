@@ -24,7 +24,7 @@ mod event;
 mod example;
 mod field;
 #[cfg(test)]
-mod gallery;
+pub mod gallery;
 mod grid;
 mod hints;
 pub mod limits;
@@ -58,6 +58,9 @@ pub struct Kit {
     st: State,
     log: log::Log,
 }
+
+/// Draws a figure in a rectangle at a scale.
+pub type DrawFigure = Box<dyn Fn(&egui::Painter, egui::Rect, f32)>;
 
 /// What a frame gave back.
 #[derive(Debug, Default)]
@@ -311,6 +314,11 @@ impl Kit {
         self.st.toasts.push((toast, now));
         let extra = self.st.toasts.len().saturating_sub(3);
         self.st.toasts.drain(..extra);
+    }
+
+    /// What draws the page's figure ([`spec::Page::figure`]) from now on.
+    pub fn set_figure(&mut self, draw: Option<DrawFigure>) {
+        self.st.figure = draw;
     }
 
     /// Put a toast away.

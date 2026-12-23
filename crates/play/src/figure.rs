@@ -1,4 +1,4 @@
-//! The pictures on the Controls page: the pad, the wheel and pedals, and
+//! The pictures of the controls: the pad, the wheel and pedals, and
 //! the light gun (original art, `assets/controls/README.md`), where each of
 //! their parts is, and the keyboard drawn from its keys.
 //!
@@ -9,8 +9,13 @@
 //! them by eye.
 
 use crate::controls::PadStyle;
-use egui::{pos2, vec2, Pos2, Rect};
-use romset::PadButton;
+use crate::theme;
+use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
+use romset::bindings::Input;
+use romset::{PadAxis, PadButton};
+
+/// The labels' size.
+const TEXT_SIZE: f32 = 16.0;
 
 /// A picture on the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,10 +43,10 @@ impl Art {
     /// The image file, WebP, 1024 wide.
     pub fn bytes(self) -> &'static [u8] {
         match self {
-            Art::PadOffset => include_bytes!("../../assets/controls/pad-1.webp"),
-            Art::PadSide => include_bytes!("../../assets/controls/pad-2.webp"),
-            Art::Gun => include_bytes!("../../assets/controls/art-G.webp"),
-            Art::Wheel => include_bytes!("../../assets/controls/art-W.webp"),
+            Art::PadOffset => include_bytes!("../assets/controls/pad-1.webp"),
+            Art::PadSide => include_bytes!("../assets/controls/pad-2.webp"),
+            Art::Gun => include_bytes!("../assets/controls/art-G.webp"),
+            Art::Wheel => include_bytes!("../assets/controls/art-W.webp"),
         }
     }
 
@@ -309,6 +314,14 @@ pub fn cap_text(code: &str) -> &str {
     }
 }
 
+fn short_cap(text: &str) -> &str {
+    if text == "Shift" {
+        "\u{21e7}"
+    } else {
+        text
+    }
+}
+
 /// A label for a part: where its leader line meets the picture, what it
 /// says, and whether it's the focused action's.
 #[derive(Clone, Debug)]
@@ -316,6 +329,8 @@ pub struct Tag {
     pub at: Pos2,
     pub text: String,
     pub lit: bool,
+    /// Something is bound to it.
+    pub set: bool,
 }
 
 /// A label put in its place: its box (beside the picture, text hugging the
@@ -357,6 +372,286 @@ pub fn place_labels(tags: &[Tag], card: Rect, picture: Rect, pitch: f32, top: f3
         }
     }
     out
+}
+
+/// The pad's parts of a slot's inputs. A stick direction is the stick's part,
+/// unless it only stands in for the d-pad's.
+pub fn pad_parts(list: &[Input]) -> Vec<Part> {
+    let part = |i: &Input| match i {
+        Input::Pad(p) if p.is_stick_dir() => {
+            let twin = PadButton::ALL.into_iter().find(|t| t.left_stick_of() == Some(*p));
+            let doubled = twin.is_some_and(|t| list.contains(&Input::Pad(t)));
+            (!doubled).then_some(Part::Pad(p.part()))
+        }
+        Input::Pad(p) => Some(Part::Pad(*p)),
+        _ => None,
+    };
+    let mut out: Vec<Part> = Vec::new();
+    for p in list.iter().filter_map(part) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Which parts of the pad a pad axis is.
+pub fn axis_buttons(a: PadAxis) -> &'static [PadButton] {
+    match a {
+        PadAxis::None => &[],
+        PadAxis::LeftStickX | PadAxis::LeftStickY => &[PadButton::LeftStick],
+        PadAxis::RightStickX | PadAxis::RightStickY => &[PadButton::RightStick],
+        PadAxis::LeftTrigger => &[PadButton::LeftTrigger],
+        PadAxis::RightTrigger => &[PadButton::RightTrigger],
+        PadAxis::Triggers => &[PadButton::LeftTrigger, PadButton::RightTrigger],
+    }
+}
+
+/// `text` cut short with "…" to fit `w`.
+pub fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
+    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), theme::TEXT).size().x;
+    if wide(text) <= w {
+        return text.to_string();
+    }
+    let mut t: String = text.to_string();
+    while !t.is_empty() && wide(&format!("{t}…")) > w {
+        t.pop();
+    }
+    format!("{}…", t.trim_end())
+}
+
+pub fn semibold(s: f32, size: f32) -> FontId {
+    FontId::new(size * s, theme::semibold())
+}
+
+/// The picture's lit part: a faint outline for any with an action, the
+/// focused action's glowing.
+pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) {
+    let c = art.point(at, sp.x, sp.y);
+    let c4 = art.crop();
+    let size = vec2(sp.w * at.width() / (c4[2] - c4[0]), sp.h * at.height() / (c4[3] - c4[1]));
+    let rect = Rect::from_center_size(c, size + vec2(6.0, 6.0) * s);
+    let radius =
+        (rect.width().min(rect.height()) / 2.0).min(if (size.x - size.y).abs() < 1.0 { 999.0 } else { 14.0 * s });
+    let (fill, stroke) = if lit {
+        (Color32::from_rgba_unmultiplied(34, 229, 255, 70), Stroke::new(3.5 * s, theme::CYAN))
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(34, 229, 255, 18),
+            Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 120)),
+        )
+    };
+    match sp.shape {
+        Shape::Round => {
+            if lit {
+                p.rect_stroke(
+                    rect.expand(5.0 * s),
+                    radius + 5.0 * s,
+                    Stroke::new(6.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            p.rect_filled(rect, radius, fill);
+            p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+        }
+        Shape::Ring => {
+            let r = rect.width() / 2.0 - 2.0 * s;
+            if lit {
+                p.circle_stroke(c, r, Stroke::new(12.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)));
+            }
+            p.circle_stroke(c, r, stroke);
+        }
+    }
+}
+
+/// The labels beside a picture and their leader lines.
+pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
+    for pl in placed {
+        let tag = &tags[pl.index];
+        let colour = if tag.lit { theme::CYAN } else { Color32::from_rgba_unmultiplied(34, 229, 255, 110) };
+        let dir = if pl.left { 1.0 } else { -1.0 };
+        let stub = pos2(pl.from.x + 14.0 * s * dir, pl.from.y);
+        let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
+        p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
+        p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
+        let font = semibold(s, TEXT_SIZE);
+        let ink = match (tag.lit, tag.set) {
+            (true, _) => theme::TEXT,
+            (_, true) => theme::TEXT_2,
+            _ => theme::TEXT_DIM,
+        };
+        let text = fit(p, &tag.text, &font, pl.label.width() - 4.0 * s);
+        let (align, at) = if pl.left {
+            (Align2::RIGHT_CENTER, pos2(pl.label.right() - 2.0 * s, pl.label.center().y))
+        } else {
+            (Align2::LEFT_CENTER, pos2(pl.label.left() + 2.0 * s, pl.label.center().y))
+        };
+        p.text(at, align, text, font, ink);
+    }
+}
+
+/// Where the keyboard picture goes in `area`.
+pub fn keyboard_rect(area: Rect) -> Rect {
+    let (uw, uh) = KEYBOARD_UNITS;
+    let u = (area.width() / uw).min(area.height() / uh);
+    Rect::from_center_size(area.center(), vec2(u * uw, u * uh))
+}
+
+/// How a key is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KeyMark {
+    pub bound: bool,
+    /// The focused action's.
+    pub lit: bool,
+    /// Two actions have it.
+    pub clash: bool,
+}
+
+/// The keyboard with the game's keys lit, the focused action's brightest.
+pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> KeyMark) {
+    let whole = keyboard_rect(area);
+    let u = whole.width() / KEYBOARD_UNITS.0;
+    for cap in keyboard() {
+        let rect =
+            Rect::from_min_size(whole.min + vec2(cap.x * u, cap.row as f32 * u), vec2(cap.w * u, u)).shrink(2.5 * s);
+        let KeyMark { lit, clash, bound } = mark(cap.code);
+        let (fill, ink, stroke) = if lit {
+            (theme::CYAN, theme::INK, Stroke::NONE)
+        } else if clash {
+            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), theme::YELLOW, Stroke::new(2.0 * s, theme::YELLOW))
+        } else if bound {
+            (
+                Color32::from_rgba_unmultiplied(34, 229, 255, 60),
+                theme::TEXT,
+                Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 150)),
+            )
+        } else {
+            (Color32::from_rgb(34, 42, 64), theme::TEXT_DIM, Stroke::NONE)
+        };
+        p.rect_filled(rect, 7.0 * s, fill);
+        if stroke != Stroke::NONE {
+            p.rect_stroke(rect, 7.0 * s, stroke, egui::StrokeKind::Inside);
+        }
+        let font = semibold(s, TEXT_SIZE);
+        let text = cap_text(cap.code);
+        // (A small picture's Shift keys take the sign on them, both alike.)
+        let least = if text == "Shift" { 1.25 * u - 5.0 * s } else { rect.width() };
+        let fits = p.layout_no_wrap(text.into(), font.clone(), ink).size().x <= least;
+        p.text(rect.center(), Align2::CENTER_CENTER, if fits { text } else { short_cap(text) }, font, ink);
+    }
+}
+
+/// A part with what the game calls it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub part: Part,
+    pub text: String,
+    pub lit: bool,
+    pub set: bool,
+}
+
+/// A device's picture with its labels, as data: a page makes it, and it is
+/// drawn where the page's detail panel keeps room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Figure {
+    /// None: the keyboard.
+    pub art: Option<Art>,
+    /// One for each part the game uses.
+    pub marks: Vec<Mark>,
+    /// The keys bound, by their codes.
+    pub keys: Vec<(String, KeyMark)>,
+    /// What is bound to something the picture does not have.
+    pub loose: Vec<String>,
+}
+
+/// A figure laid out: the picture, its labels and the room for the line
+/// under it.
+pub struct Laid {
+    pub picture: Rect,
+    pub tags: Vec<Tag>,
+    pub placed: Vec<Placed>,
+    pub line: Rect,
+}
+
+impl Figure {
+    /// How far apart the labels are.
+    const PITCH: f32 = 24.0;
+    /// Two lines of text.
+    const LINE_H: f32 = 50.0;
+
+    /// The room it wants, design points.
+    pub fn height(&self) -> f32 {
+        let line = if self.loose.is_empty() { 0.0 } else { Self::LINE_H };
+        line + if self.art.is_some() { 226.0 } else { 158.0 }
+    }
+
+    /// Every text it can draw.
+    #[cfg(test)]
+    pub fn draws(&self, text: &str) -> bool {
+        let cap = |c: &KeyCap| [cap_text(c.code), short_cap(cap_text(c.code))].contains(&text);
+        text.starts_with("Not on the picture: ")
+            || self.marks.iter().any(|m| m.text == text)
+            || self.art.is_none() && keyboard().iter().any(cap)
+    }
+
+    pub fn lay(&self, p: &Painter, area: Rect, s: f32) -> Laid {
+        let foot = if self.loose.is_empty() { 0.0 } else { Self::LINE_H * s };
+        let line = Rect::from_min_max(pos2(area.left(), area.bottom() - foot), area.max);
+        // (Over it, the glow of what is at the art's very top.)
+        let area = Rect::from_min_max(area.min + vec2(0.0, 8.0 * s), pos2(area.right(), area.bottom() - foot));
+        let Some(art) = self.art else {
+            return Laid { picture: keyboard_rect(area), tags: Vec::new(), placed: Vec::new(), line };
+        };
+        // Room beside the picture for the labels, a third of the width at most.
+        let font = semibold(s, TEXT_SIZE);
+        let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), theme::TEXT).size().x;
+        let widest = self.marks.iter().map(width).fold(0.0, f32::max);
+        let gaps = (2.0 * 0.55 * Self::PITCH + 6.0) * s;
+        let side = (widest + gaps).clamp(area.width() * 0.2, area.width() * 0.34);
+        let picture = art.fit(area.shrink2(vec2(side, 0.0)));
+        let spots = spots(art);
+        let tag = |m: &Mark| {
+            let (x, y) = spots.iter().find(|s| s.part == m.part)?.pin();
+            Some(Tag { at: art.point(picture, x, y), text: m.text.clone(), lit: m.lit, set: m.set })
+        };
+        let tags: Vec<Tag> = self.marks.iter().filter_map(tag).collect();
+        let placed = place_labels(&tags, area, picture, Self::PITCH * s, area.top(), area.bottom());
+        Laid { picture, tags, placed, line }
+    }
+
+    /// The line under the picture, two rows at most.
+    pub fn loose_line(&self, p: &Painter, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
+        let text = format!("Not on the picture: {}", self.loose.join(", "));
+        let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
+        let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_DIM, width);
+        job.wrap.max_rows = 2;
+        p.layout_job(job)
+    }
+
+    /// Draw it in `area`; `texture`: its art's.
+    pub fn draw(&self, p: &Painter, area: Rect, s: f32, texture: Option<egui::TextureId>) {
+        let laid = self.lay(p, area, s);
+        if let Some(art) = self.art {
+            if let Some(t) = texture {
+                p.image(t, laid.picture, art.uv(), Color32::WHITE);
+            }
+            for sp in spots(art) {
+                if let Some(m) = self.marks.iter().find(|m| m.part == sp.part) {
+                    if m.set || m.lit {
+                        highlight(p, art, laid.picture, &sp, m.lit, s);
+                    }
+                }
+            }
+            draw_labels(p, &laid.tags, &laid.placed, s);
+        } else {
+            let of = |code: &str| self.keys.iter().find(|k| k.0 == code).map(|k| k.1).unwrap_or_default();
+            keyboard_picture(p, laid.picture, s, of);
+        }
+        if !self.loose.is_empty() {
+            let g = self.loose_line(p, laid.line.width(), s);
+            p.galley(laid.line.min + vec2(0.0, 8.0 * s), g, theme::TEXT_DIM);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -431,6 +726,7 @@ mod tests {
                 at: pos2(if i % 2 == 0 { 250.0 } else { 520.0 }, 20.0 + i as f32),
                 text: "x".into(),
                 lit: false,
+                set: true,
             })
             .collect();
         let placed = place_labels(&tags, card, picture, 30.0, 0.0, 300.0);

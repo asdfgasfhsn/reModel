@@ -17,6 +17,7 @@ fn scene(name: &str, layout: Layout) -> Scene {
         typing: None,
         open: None,
         toasts: Vec::new(),
+        figure: None,
     }
 }
 
@@ -589,6 +590,7 @@ fn controls() -> Vec<Scene> {
             _ => None,
         };
         out.screen.over = s.screen.over;
+        out.figure = s.figure;
         out
     };
     scenes().into_iter().map(of).collect()

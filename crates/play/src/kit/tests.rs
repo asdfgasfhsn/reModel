@@ -147,7 +147,7 @@ fn a_row_name_is_never_truncated() {
 
 #[test]
 fn nothing_that_carries_meaning_is_under_16_points() {
-    every(|at, _, log, painted, s| {
+    every(|at, scene, log, painted, s| {
         for t in &log.texts {
             let least = if t.role == Role::Cap { grid::CAP_SIZE } else { grid::TEXT };
             assert!(t.size >= least, "{at}: {:?} is {} points", t.text, t.size);
@@ -156,10 +156,36 @@ fn nothing_that_carries_meaning_is_under_16_points() {
         // the check above.
         for (text, size) in painted {
             let known = log.texts.iter().any(|t| &t.text == text);
+            // (A page's figure is the caller's, and drawn by it.)
+            let known = known || scene.figure.as_ref().is_some_and(|f| f.draws(text));
             assert!(known, "{at}: {text:?} was painted past the pen");
             assert!(*size >= grid::CAP_SIZE * s - 0.01, "{at}: {text:?} is {size} screen points at scale {s}");
         }
     });
+}
+
+/// What stands under a figure in the detail panel ends over the hint bar.
+#[test]
+fn the_panel_under_a_figure_fits() {
+    let mut seen = 0;
+    for scene in gallery::scenes().into_iter().filter(|s| s.figure.is_some()) {
+        let Layout::Page(p) = &scene.screen.layout else { continue };
+        for size in SIZES {
+            let (log, _, s) = lay(&scene, size);
+            let full = Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0 as f32, size.1 as f32));
+            let Some(panel) = page::columns(full, s, p.stage).1 else { continue };
+            let foot = full.bottom() - grid::HINT_H * s;
+            for t in log
+                .texts
+                .iter()
+                .filter(|t| t.within.left() >= panel.left() && t.within.top() < foot && t.role != Role::Cap)
+            {
+                assert!(t.ink.bottom() <= foot, "{} at {size:?}: {:?} is cut", scene.name, t.text);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 0);
 }
 
 #[test]
@@ -251,6 +277,7 @@ fn scene_of(layout: Layout) -> Scene {
         typing: None,
         open: None,
         toasts: Vec::new(),
+        figure: None,
     }
 }
 

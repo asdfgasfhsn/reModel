@@ -324,6 +324,8 @@ pub struct Pages {
     /// The section the player last went to.
     chosen: Section,
     toasts: Vec<Toast>,
+    /// The device pictures drawn so far (None: it would not load).
+    art: std::collections::HashMap<crate::figure::Art, Option<egui::TextureHandle>>,
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.
     pub kept: Vec<&'static str>,
@@ -366,6 +368,11 @@ impl Pages {
     #[cfg(test)]
     pub fn on(&self) -> (Section, bool, Option<&str>) {
         (self.section, self.kit.has_toast(controls::NOTICE), self.focused.as_deref())
+    }
+
+    #[cfg(test)]
+    pub fn texture(&self, art: crate::figure::Art) -> Option<egui::TextureId> {
+        self.art.get(&art)?.as_ref().map(|t| t.id())
     }
 
     #[cfg(test)]
@@ -566,6 +573,7 @@ impl Pages {
         }
         let mut outcomes = Vec::new();
         let mut screen = None;
+        let mut figure = None;
         let mut waiting = None;
         if let Some(mut v) = lent!(settings) {
             if on_controls {
@@ -578,10 +586,20 @@ impl Pages {
                     outcomes.extend(self.controls.poll(&mut v));
                 }
                 screen = Some(self.controls.screen(&v));
+                figure = self.controls.figure(&v);
             }
             waiting = Controls::attention(v.joy, v.b);
         }
         let mut screen = screen.unwrap_or(built);
+        self.kit.set_figure(figure.map(|f| {
+            // (The art is loaded once.)
+            let art = f.art.and_then(|a| {
+                let new =
+                    || Some(ctx.load_texture(format!("figure-{a:?}"), crate::figure::load(a)?, Default::default()));
+                self.art.entry(a).or_insert_with(new).as_ref().map(|t| t.id())
+            });
+            Box::new(move |p: &egui::Painter, r, s| f.draw(p, r, s, art)) as crate::kit::DrawFigure
+        }));
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
         }

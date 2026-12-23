@@ -3868,17 +3868,30 @@ gamepad's crosshair (pad buttons only). Inputs the manifest leaves unbound
 (the second coin slot, test, service, player 2 in `doa`) are behind "Show
 unbound inputs".
 
-**The picture.** The pad (drawn with its sticks offset, or side by side
-and with PlayStation button names when gilrs's name or vendor for the
-connected pad looks like Sony's; a button on the picture's corner chooses
-by hand), the wheel and pedals, the gun, or the keyboard, with each part
-this game uses labelled beside it with a leader line, and the focused
-action's parts glowing (its bindings are in the line under the picture).
-The art is `crates/play/assets/controls/` (original, with its prompts in
-its README); the parts' places are in `menu/figure.rs`. Actions the
-wheel or gun has no part for are listed under it, and keys off the
-picture's main block (the numeric pad's) aren't pictured but are in the
-action rows.
+**The picture.** Beside the rows (Settings > Controls), at the top of the
+panel: the pad, the keyboard, and in a driving or light-gun game its wheel
+and pedals or its gun. There is no art of twin sticks, arcade sticks, flight
+sticks, handlebars, boards or skis, so their tab has no picture.
+
+- Each part the game uses is labelled beside it, with a line to it; the
+  labels follow the bindings. A part with several actions has one label: a
+  stick used four ways is "Right stick", both players' triggers "Trigger".
+- The focused row's part glows. While a row waits for an input, the part
+  pressed glows too (on the keyboard, a key pressed is taken at once).
+- The pad has its sticks offset, or side by side when gilrs's name or vendor
+  for it looks like Sony's; button names in the rows follow.
+- On the wheel and gun only parts placed by what they do are labelled (wheel,
+  gas, brake, the two paddles; the trigger). What else is
+  bound (views, a gear lever, Start) is listed under the picture: which
+  button that is on your wheel is not known. A dim label has nothing bound.
+- Keys the drawing doesn't have (F1, the numeric pad) are listed under it.
+- The live meters are under the help while the focused row is an axis.
+- At 4:3 there is no panel and no picture: with it the list would show fewer
+  than five rows.
+
+The art is `crates/play/assets/controls/` (original, with its prompts in its
+README); the parts' places are in `figure.rs`, what goes on them in
+`pages/controls/picture.rs`.
 
 **Conflicts.** A key or button bound to two inputs is allowed (both get
 it) but marked: its chip turns yellow and the row says "also Jump tail",

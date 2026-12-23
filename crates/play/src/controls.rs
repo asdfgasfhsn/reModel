@@ -214,6 +214,8 @@ pub struct PadLive {
     pub style: PadStyle,
     /// Each axis' raw deflection (before tuning), in `PadAxis::ALL` order.
     pub axes: [f32; 8],
+    /// The buttons held, a bit each in `PadButton::ALL` order.
+    pub held: u32,
 }
 
 impl PadLive {
@@ -221,7 +223,22 @@ impl PadLive {
     pub fn of(pad: Option<&gilrs::Gamepad>) -> PadLive {
         let Some(p) = pad else { return PadLive::default() };
         let axes = raw_axes(p);
-        PadLive { connected: true, style: pad_style(p.name(), p.vendor_id()), axes }
+        let down = |(i, b): (usize, romset::PadButton)| (p.is_pressed(button(b)) as u32) << i;
+        let held = romset::PadButton::ALL.into_iter().enumerate().map(down).sum();
+        PadLive { connected: true, style: pad_style(p.name(), p.vendor_id()), axes, held }
+    }
+
+    /// The parts pressed or pushed well over.
+    pub fn pressed(&self) -> Vec<romset::PadButton> {
+        let all = romset::PadButton::ALL.into_iter().enumerate();
+        let mut out: Vec<_> = all.filter(|(i, _)| self.held >> i & 1 == 1).map(|b| b.1).collect();
+        for (v, a) in self.axes.iter().zip(PadAxis::ALL) {
+            // (Both triggers as one are each there by themselves.)
+            if v.abs() > 0.5 && a != PadAxis::Triggers {
+                out.extend(crate::figure::axis_buttons(a));
+            }
+        }
+        out
     }
 
     pub fn axis(&self, a: PadAxis) -> f32 {

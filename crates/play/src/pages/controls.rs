@@ -11,6 +11,7 @@
 
 mod binds;
 mod devices;
+mod picture;
 #[cfg(test)]
 pub mod scenes;
 mod setup;
@@ -20,6 +21,7 @@ mod tune;
 pub use tune::lend;
 
 use crate::controls::PadLive;
+use crate::figure::Figure;
 use crate::joy::source::Id;
 use crate::joy::which::WhoAsk;
 use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Target, Token};
@@ -431,8 +433,27 @@ impl Controls {
             if let Some(class) = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab) {
                 p.groups.push(binds::reset_group(*class, v));
             }
+            if let Some(f) = self.figure(v) {
+                p.figure = Some(f.height());
+                // Its axis' meters, or who is there: not both beside a picture.
+                p.meters_folded = !v.focused.is_some_and(|id| self.is_analog(id, v));
+                if !p.meters_folded && p.meters.is_some() {
+                    p.devices.clear();
+                }
+            }
         }
         Screen { layout: Layout::Page(p), over: self.ask.as_ref().map(|a| Over::Question(self.question(a))) }
+    }
+
+    /// The picture of what the tab is about, if there is one.
+    pub fn figure(&self, v: &View) -> Option<Figure> {
+        let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab)?;
+        let on = self.setup.is_none() && self.sub.is_none();
+        on.then(|| picture::figure(v, *class, self.listen.is_some())).flatten()
+    }
+
+    fn is_analog(&self, id: &str, v: &View) -> bool {
+        self.row(id, v).is_some_and(|r| r.analog)
     }
 
     fn question(&self, ask: &Ask) -> Question {

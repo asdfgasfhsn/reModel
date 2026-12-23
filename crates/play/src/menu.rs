@@ -38,7 +38,6 @@ use crate::settings::{GameSettings, Preset, KEYS};
 mod cheats;
 mod controls;
 pub use controls::conflict_text;
-mod figure;
 mod picture;
 mod report;
 mod steering;
@@ -3441,7 +3440,7 @@ mod tests {
         r.press(3, Nav::Down).run(&[&[Nav::Back], &[]]);
         assert_eq!(r.menu.page, Page::Pause);
         // A game with a wheel has Wheel | Pad | Keyboard | Shortcuts.
-        assert_eq!(controls::devices(Some(figure::Art::Wheel)).len(), 4);
+        assert_eq!(controls::devices(Some(crate::figure::Art::Wheel)).len(), 4);
         assert_eq!(controls::devices(None).len(), 3);
     }
 
