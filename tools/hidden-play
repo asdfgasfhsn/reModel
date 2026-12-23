@@ -35,7 +35,7 @@ shift
 play=${PLAY:-target/release/remodel-play}
 [[ $play = /* ]] || play=$root/$play
 if [[ ! -x $play ]]; then
-    echo "hidden-play: no player at $play (make release-play builds one)" >&2
+    echo "hidden-play: no player at $play (cargo build --release -p remodel-play builds one)" >&2
     exit 2
 fi
 
