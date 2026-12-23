@@ -3914,7 +3914,7 @@ leave it, or use it here instead. The player's own keys (Esc, F5, F6, F7, F8,
 F9, F11) can't be bound: pressing one while a row waits says so, and it waits
 on.
 
-**Steering and rumble.** The Pad tab's last links, each there only if this
+**Steering and rumble.** The Pad tab's links, each there only if this
 game has a use for it (B comes back):
 
 - **Steering feel**: the choice (Direct, Smooth, Arcade, Custom), then
