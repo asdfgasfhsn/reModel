@@ -2036,14 +2036,22 @@ A table (a ranking, a results list) is one piece: columns with at least three li
 the same heights, or three rows with a common edge, with the columns' heads and
 the marks at the ends of its rows. One with columns, wider than a third, is centred; rows
 held together only by their edge go by the third their own centre is in. Two panels
-that mirror each other close to the middle (`manxtt`'s AT and MT) stay together.
+that mirror each other close to the middle (`manxtt`'s AT and MT, the two times of
+`daytona`'s results) stay together; long bars don't count, so life bars keep to their
+edges, full or drained.
 
 A page (a title, a select screen, a briefing: a picture in the tiles from one side
 edge of the 4:3 screen to the other, in at least half its height, with 3D models on
 it but none across the sides) keeps its whole HUD in the middle, as `--hud
 center` does; its parts belong to the picture, not to the screen's edges. The 3D counts as a
-scene, and the HUD goes to the edges, from a third of the added sides covered.
-(`video::frame_view`, taken anew in each frame, by every renderer.) When the
+scene, and the HUD goes to the edges, from three eighths covered of a strip beside the
+4:3 screen, on both sides: 80 game pixels wide, or the added side where that is less, so
+that a frame is the same at 16:9, 21:9 and 32:9. A flat card or flash over the frame is
+no part of a page; one with a picture on it (a logo) is, where there is no scene, and
+its sides are black. Nor is a tile map being panned, in the two frames after it passes
+scroll zero (`skisuprg`'s world map). (`video::frame_view`, `video::PanTracker`: decided
+in each frame, from the game's own polygons, so in-between frames and a photo's moved
+camera agree with it, and by every renderer.) When the
 backdrop colour beside a page would be bright, the blue many games leave in palette
 entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
 models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
@@ -2053,8 +2061,9 @@ cards and fades drawn in tiles, if they are opaque from side to side, start at t
 the bottom of the frame and have one flat colour at both side edges in every row; and a
 checkered rectangle over the whole frame, which dims or tints the picture. A cover
 with artwork at an edge, and a wipe with a slanted end, stay as the game drew them:
-there is no telling how they would go on. (`video::cover_rows`, `raster::is_dimming`;
-only with the HUD at the edges, `--hud center` is as it was.)
+there is no telling how they would go on. (`video::cover_rows`, `raster::is_dimming`.)
+A page's black sides, the covers and the dimming are the same with `--hud center`, where
+no part of the HUD moves.
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

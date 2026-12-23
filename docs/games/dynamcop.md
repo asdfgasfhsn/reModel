@@ -146,6 +146,10 @@ frames, or of the one that shows it):* INSERT COIN(S), top right, and HI SCORE w
 number, top left, are lines whose words fell in two thirds; each stays whole at its
 side. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the flash of
+frame 1684 of a coin-start run is a flat card for one frame, and goes on to the wide
+edges.
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the sea and the

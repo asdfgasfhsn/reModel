@@ -147,6 +147,11 @@ frames, or of the one that shows it):* the ranking is one table, in the middle; 
 select's three buttons stay together in the middle, and CREDIT keeps its number.
 (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the world map
+behind the course select is scrolled without a stop and is at scroll zero for one frame
+in about 500 (1648, 2160 and 2590 of a coin-start run). Such a frame looks like a page
+on its own; it is not taken for one.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

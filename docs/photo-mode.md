@@ -94,7 +94,8 @@ tab).
 - **Frame**: **Letterbox** (2.39:1, 1.85:1, 16:9, 4:3, 1:1 bars), **Photo
   size** (the window's, 1080p, 1440p, 4K (2160) or 8K (4320) lines, the window's
   picture's shape), **HUD** (the game's HUD over the photo, as the game drew it,
-  whatever the camera; off by default), **2D background** (the tile layers
+  whatever the camera; off by default, and then the needles, bars and map markers
+  drawn as polygons that the game's manifest names are left out too), **2D background** (the tile layers
   behind the 3D: off gives the backdrop colour, for games whose sky is a tile
   layer that can't follow the free camera) and **Depth buffer**.
 

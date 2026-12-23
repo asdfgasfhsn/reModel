@@ -1951,7 +1951,7 @@ pub fn place(polys: &mut [Poly], view: &View) -> Vec<Placed> {
             } else {
                 0.0
             };
-            let band = view.pad > 0.0 && (is_edge_band(p) || view.hud == crate::video::Hud::Edges && is_dimming(p));
+            let band = view.pad > 0.0 && (is_edge_band(p) || is_dimming(p));
             let game_points = if band { band_points(p, view) } else { p.points.clone() };
             let points = game_points
                 .iter()
@@ -2058,8 +2058,14 @@ fn band_points(p: &Poly, view: &View) -> Vec<SVtx> {
         .collect()
 }
 
-/// The share of a wide view's two sides (what it shows beyond the game's own
-/// 4:3) that polygons cover, from sample points, as [`place`] would put them.
+/// How far (game pixels) past the game's side edges [`side_cover`] looks: a
+/// little less than 16:9 adds, so that a frame counts the same at 16:9, 21:9
+/// and 32:9 (a scene thins out farther from the middle).
+const SIDE_STRIP: f32 = 80.0;
+
+/// The share of the two strips beside the game's own 4:3 picture
+/// ([`SIDE_STRIP`] wide, or as wide as the view's sides if those are less)
+/// that polygons cover, from sample points, as [`place`] would put them.
 /// For `polys` as built, before any is moved with the HUD. What only dims
 /// the picture ([`is_dimming`]) is no scene.
 pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
@@ -2072,7 +2078,7 @@ pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
     let at = |i: usize| {
         let out = (((i % ROWS) as f32 + 0.5) * HEIGHT as f32 / ROWS as f32, i / ROWS);
         let x = (out.1 % COLUMNS) as f32 + 0.5;
-        let x = x * view.pad / COLUMNS as f32;
+        let x = x * view.pad.min(SIDE_STRIP) / COLUMNS as f32;
         (if out.1 < COLUMNS { -x } else { WIDTH as f32 + x }, out.0)
     };
     for p in polys.iter().filter(|p| p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0 && !is_dimming(p)) {

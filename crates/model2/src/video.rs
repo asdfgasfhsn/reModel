@@ -364,9 +364,11 @@ pub enum Hud {
     Center,
     /// Move each HUD element towards the edge it sits nearest.
     Edges,
-    /// `Center` with black sides: what [`frame_view`] makes of `Edges` for
-    /// a page whose backdrop colour would glare beside it. Not a setting.
-    Page,
+    /// What [`frame_view`] makes of either for a page: as `Center`, but what
+    /// is flat at the page's edges is part of it, not a cover that goes on.
+    /// With `black` sides where the backdrop colour would glare. Not a
+    /// setting.
+    Page { black: bool },
 }
 
 /// How a game frame (`WIDTH` x `HEIGHT` game pixels) maps to the output
@@ -407,6 +409,9 @@ pub struct View {
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
+    /// The rows of a scrolled tile map that is passing scroll zero
+    /// ([`PanTracker`]); none for a frame drawn on its own.
+    pub pan: Pan,
     /// The board lifts its finished frame by a black pedestal
     /// (`Model2Bus::black_level() > 0`, the original Model 2): tile colours
     /// then go through the colour tables' tile column ([`TileTable`]). Not
@@ -463,6 +468,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            pan: Pan::default(),
             black_lift: false,
         }
     }
@@ -487,6 +493,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            pan: Pan::default(),
             black_lift: false,
         }
     }
@@ -528,6 +535,12 @@ impl View {
     /// This view with the game's sky panorama (`Machine::sky`).
     pub fn with_sky(mut self, sky: Option<&'static crate::sky::SkySource>) -> View {
         self.sky = sky;
+        self
+    }
+
+    /// This view with the frame's panning rows ([`PanTracker::update`]).
+    pub fn with_pan(mut self, pan: Pan) -> View {
+        self.pan = pan;
         self
     }
 
@@ -1087,9 +1100,12 @@ fn cover_rows(hud: &[Option<[u8; 3]>]) -> [bool; HEIGHT] {
 /// Where a wide view carries the frame's covers ([`cover_rows`]) on past
 /// the game's side edges: (row, column of the extended HUD layer, game
 /// column whose pixel goes there). Placed elements stay in front, and a cover
-/// that is itself placed off the middle stays as it is.
+/// that is itself placed off the middle stays as it is. The HUD's own parts
+/// do not move for it, so it is the same with the HUD at the edges or in the
+/// middle; but a page is a picture for 4:3 with an end (`bel`'s briefing has a
+/// rim, flat at the edges).
 fn cover_sides(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View, has_3d: bool) -> Vec<(usize, usize, usize)> {
-    if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
+    if !has_3d || view.pad <= 0.0 || matches!(view.hud, Hud::Page { .. }) {
         return Vec::new();
     }
     let left = view.pad.round() as usize;
@@ -1318,8 +1334,9 @@ fn tile_planes_runs<const HITS: bool>(
 /// and the rest repeat the map. Unscrolled rows don't: there plane B is a
 /// page laid out for the frame (select screens' titles and text), which
 /// would repeat at the sides. Every 3D backdrop seen on plane B (doa,
-/// fvipers, dynabb97, vstriker, waverunr, skisuprg) has a non-zero
-/// vertical scroll, so it doesn't flicker as it pans past zero. Which map
+/// fvipers, vstriker, waverunr) has a non-zero vertical scroll; `skisuprg`'s
+/// and `dynabb97`'s pass zero in both directions, for a frame, as they pan,
+/// and `pan` holds those rows. Which map
 /// covers a side pixel (window mask, split) is taken from the frame's
 /// nearest column. Elsewhere the sides are the backdrop, or black on a 2D
 /// screen (pillarboxed) and beside a page ([`Hud::Page`]). `hud_3d`: the
@@ -1331,13 +1348,14 @@ fn widen_base(
     base: &[[u8; 3]],
     side: usize,
     hud_3d: Option<Hud>,
-    sky: Option<&crate::sky::SkySource>,
+    (sky, pan): (Option<&crate::sky::SkySource>, &Pan),
 ) -> Vec<[u8; 3]> {
     let has_3d = hud_3d.is_some();
     let tt = TileTable::of(palette, lifted);
     let w = WIDTH + 2 * side;
     let backdrop = tt.rgb(rd16(palette, 0));
-    let mut out = vec![if hud_3d.is_some_and(|h| h != Hud::Page) { backdrop } else { [0; 3] }; w * HEIGHT];
+    let mut out =
+        vec![if hud_3d.is_some_and(|h| h != (Hud::Page { black: true })) { backdrop } else { [0; 3] }; w * HEIGHT];
     // The game's own panorama (`crate::sky`), where the map holds it: the
     // sides continue it from the ROM instead of repeating the stale map.
     let located = if has_3d && side > 0 { sky.and_then(|s| s.locate(tiles).map(|l| (s.map(), l))) } else { None };
@@ -1352,7 +1370,7 @@ fn widen_base(
             let hs = hscroll(tiles, scroll, y) as usize;
             let (h, v) = (hs & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
             let split = (rd16(tiles, VSCROLL + 2 * scroll) >> 13) & 3 >= 2;
-            if (h, v) == (0, 0) || rd16(tiles, VSCROLL + 2 * map) & 0x8000 != 0 {
+            if !goes_on(tiles, pan, edge, y) {
                 continue;
             }
             let my = (y + v) & 511;
@@ -1406,60 +1424,162 @@ const PAGE_ROWS: usize = HEIGHT / 2;
 
 /// The share of the sides covered by polygons from which a frame is a 3D
 /// scene, whatever tiles are behind it ([`frame_view`]). Over the captured
-/// games pages have at most 0.13, scenes in front of a page left behind them
-/// 0.54 or more.
-const SCENE_COVER: f32 = 1.0 / 3.0;
+/// games (every frame of 73 runs) pages rest at 0.35 or less (`motoraid`'s
+/// select, as its models turn), scenes in front of a page left behind them at
+/// 0.39 or more (`segawski`'s course, with its sky a page).
+const SCENE_COVER: f32 = 0.375;
+
+/// The scroll of plane B's tile map at the frame's side edge `edge` (a
+/// column) in row `y`, and that map; None where the map is off.
+fn edge_scroll(tiles: &[u8], edge: usize, y: usize) -> Option<(usize, (usize, usize))> {
+    let (map, scroll) = map_for(tiles, 1, edge, y);
+    let h = hscroll(tiles, scroll, y) as usize & 0x1ff;
+    let v = rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff;
+    (rd16(tiles, VSCROLL + 2 * map) & 0x8000 == 0).then_some((map, (h, v)))
+}
+
+/// Whether plane B's map goes on past the frame's side edge `edge` in row
+/// `y`: it is scrolled, or `pan` says it is only passing zero.
+fn goes_on(tiles: &[u8], pan: &Pan, edge: usize, y: usize) -> bool {
+    edge_scroll(tiles, edge, y).is_some_and(|(_, at)| at != (0, 0) || pan.has(edge, y))
+}
+
+/// The rows, at each side edge of the frame, of a tile map that was being
+/// panned and passes scroll zero in this frame. Zero is where a page is
+/// drawn too, so a frame on its own can't tell ([`PanTracker`] does).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pan([[u64; HEIGHT / 64]; 2]);
+
+impl Pan {
+    fn has(&self, edge: usize, y: usize) -> bool {
+        self.0[(edge > 0) as usize][y / 64] >> (y % 64) & 1 != 0
+    }
+}
+
+/// How many frames after it was last scrolled a map at scroll zero still
+/// counts as passing it (two: a player may leave a frame undrawn). One that
+/// stays there is a page.
+const PAN_HOLD: u64 = 2;
+
+/// Follows the scroll of plane B's maps from frame to frame, for
+/// [`View::pan`]: without it the sides of a wide view blink for the one
+/// frame a pan takes to pass zero (`skisuprg`'s world map, `dynabb97`'s team
+/// select once a second), and the HUD with them. Only without a split: a
+/// split map (two side by side, 1024 pixels) slides a page in and stops at
+/// zero (`rchase2`'s title, `segawski`'s select).
+#[derive(Default)]
+pub struct PanTracker {
+    frame: u64,
+    /// Per side edge and row: the last frame it was scrolled in, and its map.
+    scrolled: Vec<Option<(u64, u8)>>,
+    /// Plane B's two maps as they were.
+    maps: Vec<u8>,
+    pan: Pan,
+}
+
+impl PanTracker {
+    /// The panning rows of game frame `frame`, whose tile RAM is `tiles`.
+    /// Drawing a frame again changes nothing; one that doesn't follow the
+    /// last (a loaded state) starts afresh.
+    pub fn update(&mut self, frame: u64, tiles: &[u8]) -> Pan {
+        const MAPS: std::ops::Range<usize> = 0x4000..0x8000;
+        if self.frame == frame && !self.maps.is_empty() {
+            return self.pan;
+        }
+        if self.maps.is_empty() || frame < self.frame || frame - self.frame > PAN_HOLD {
+            self.scrolled = vec![None; 2 * HEIGHT];
+            self.maps = tiles[MAPS].to_vec();
+        }
+        self.frame = frame;
+        self.pan = Pan::default();
+        let split = rd16(tiles, VSCROLL + 2 * 2) >> 13 & 3 != 0;
+        for (side, edge) in [0, WIDTH - 1].into_iter().enumerate() {
+            for y in 0..HEIGHT {
+                let was = &mut self.scrolled[side * HEIGHT + y];
+                match edge_scroll(tiles, edge, y).filter(|_| !split) {
+                    Some((map, (0, 0))) => {
+                        // The same picture still: a page drawn since is new.
+                        let row = (map - 2) * 0x2000 + y / 8 * 128;
+                        let same = self.maps[row..row + 128] == tiles[MAPS][row..row + 128];
+                        *was = was.filter(|&(at, m)| frame - at <= PAN_HOLD && m as usize == map && same);
+                        self.pan.0[side][y / 64] |= (was.is_some() as u64) << (y % 64);
+                    }
+                    at => *was = at.map(|(map, _)| (frame, map as u8)),
+                }
+            }
+        }
+        self.maps.copy_from_slice(&tiles[MAPS]);
+        self.pan
+    }
+}
 
 /// How many rows of the frame are a page: the tiles, the HUD plane's too, are
-/// drawn right to both side edges there (not the backdrop colour), and no
-/// tile map goes on past them (`widen_base`).
-fn page_rows(planes: &Planes, tiles: &[u8], palette: &[u8], lifted: bool) -> usize {
-    let backdrop = TileTable::of(palette, lifted).rgb(rd16(palette, 0));
+/// drawn right to both side edges there (not the backdrop colour), no
+/// tile map goes on past them (`widen_base`), and they are not a cover
+/// ([`cover_rows`]: a card or a flash over a scene).
+///
+/// A cover that fills the frame and has a picture on it is a page all the
+/// same, unless there is a scene: a logo card stays up in frames without 3D,
+/// with black sides, and its sides must not flash in the one frame the game
+/// draws a few polygons behind it (`lastbrnx`'s SEGA logo). See
+/// [`picture_card`].
+fn page_rows(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View) -> usize {
+    let backdrop = TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0));
+    let card = picture_card(&planes.hud);
+    let cover = if card { [false; HEIGHT] } else { cover_rows(&planes.hud) };
+    let at = |y: usize, edge: usize| planes.hud[y * WIDTH + edge].unwrap_or(planes.base[y * WIDTH + edge]);
     (0..HEIGHT)
         .filter(|&y| {
-            [0, WIDTH - 1].iter().all(|&edge| {
-                let (map, scroll) = map_for(tiles, 1, edge, y);
-                let hs = hscroll(tiles, scroll, y) as usize;
-                let (h, v) = (hs & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
-                let goes_on = (h, v) != (0, 0) && rd16(tiles, VSCROLL + 2 * map) & 0x8000 == 0;
-                !goes_on && planes.hud[y * WIDTH + edge].unwrap_or(planes.base[y * WIDTH + edge]) != backdrop
-            })
+            !cover[y]
+                && [0, WIDTH - 1].iter().all(|&edge| at(y, edge) != backdrop && !goes_on(tiles, &view.pan, edge, y))
         })
         .count()
 }
 
-/// `view` for one frame: with its HUD centred when the frame is a page, a
-/// select or title screen drawn in tiles for 4:3 with nothing at the sides
-/// (`segawski`'s, `overrev`'s car select), whose labels and buttons belong
-/// to places on it; and with black sides ([`Hud::Page`]) when the backdrop
-/// colour there would be bright. `polys` are the frame's, as built. Everything that draws
-/// the frame (`HudLayout`, `raster::place`, the 2D layers) takes the view
-/// from here, so tiles and polygons agree.
-pub fn frame_view(tiles: &[u8], palette: &[u8], polys: &[crate::raster::Poly], view: &View) -> View {
-    frame_view_with(tiles, palette, polys, view, || std::sync::Arc::new(Planes::of(tiles, palette, view.black_lift)))
+/// Whether the HUD plane is one cover from top to bottom with something drawn
+/// on it: a logo card, not a flash.
+fn picture_card(hud: &[Option<[u8; 3]>]) -> bool {
+    cover_rows(hud).iter().all(|&c| c) && hud.as_chunks::<WIDTH>().0.iter().any(|r| r.iter().any(|&c| c != r[0]))
 }
 
-/// [`frame_view`] with the frame's [`Planes`] from `planes`, asked for only
-/// if they are needed.
+/// `view` for one frame: with its HUD centred ([`Hud::Page`]) when the frame is a page, a
+/// select or title screen drawn in tiles for 4:3 with nothing at the sides
+/// (`segawski`'s, `overrev`'s car select), whose labels and buttons belong
+/// to places on it; and with black sides when the backdrop colour there would
+/// be bright. `polys` are the frame's, as built. Everything that draws the
+/// frame (`HudLayout`, `raster::place`, the 2D layers) takes the view from
+/// here, so tiles and polygons agree.
+pub fn frame_view(tiles: &[u8], palette: &[u8], polys: &[crate::raster::Poly], view: &View) -> View {
+    let planes = || std::sync::Arc::new(Planes::of(tiles, palette, view.black_lift));
+    frame_view_with(tiles, palette, view, planes, || no_scene(polys, view))
+}
+
+/// Whether a frame's own polygons leave a wide view's sides to a page: some
+/// are drawn, and few at the sides.
+pub fn no_scene(polys: &[crate::raster::Poly], view: &View) -> bool {
+    !polys.is_empty() && crate::raster::side_cover(polys, view) < SCENE_COVER
+}
+
+/// [`frame_view`] with the frame's [`Planes`] from `planes` and
+/// [`no_scene`]'s answer from `no_scene`, each asked for only if needed. The
+/// answer is to be for the game's own frame, whatever polygons are drawn: an
+/// in-between frame or a photo's moved camera must not decide otherwise.
 pub fn frame_view_with(
     tiles: &[u8],
     palette: &[u8],
-    polys: &[crate::raster::Poly],
     view: &View,
     planes: impl FnOnce() -> std::sync::Arc<Planes>,
+    no_scene: impl FnOnce() -> bool,
 ) -> View {
-    let page = view.hud == Hud::Edges
-        && view.pad > 0.0
-        && !polys.is_empty()
-        && crate::raster::side_cover(polys, view) < SCENE_COVER
-        && page_rows(&planes(), tiles, palette, view.black_lift) >= PAGE_ROWS;
-    let backdrop = TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0));
-    let hud = match page {
-        true if backdrop.iter().any(|&c| c > PAGE_SIDE_MAX) => Hud::Page,
-        true => Hud::Center,
-        false => view.hud,
-    };
-    View { hud, ..*view }
+    if view.pad <= 0.0 {
+        return *view;
+    }
+    let planes = planes();
+    if page_rows(&planes, tiles, palette, view) < PAGE_ROWS || !no_scene() {
+        return *view;
+    }
+    let glares = || TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0)).iter().any(|&c| c > PAGE_SIDE_MAX);
+    View { hud: Hud::Page { black: glares() || picture_card(&planes.hud) }, ..*view }
 }
 
 /// The brightest a channel of the backdrop colour may be for it to stay
@@ -1500,12 +1620,30 @@ pub fn layers_2d(tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Lay
 pub struct Planes {
     base: Vec<[u8; 3]>,
     hud: Vec<Option<[u8; 3]>>,
+    /// The HUD's elements, for the view last asked for: the 3D's HUD parts
+    /// and the tiles are both placed by them.
+    elements: std::sync::Mutex<Option<(ElementsKey, std::sync::Arc<Elements>)>>,
 }
+
+/// The HUD's elements ([`hud_elements`]): each one's cells and its shift.
+type Elements = Vec<(Vec<usize>, usize)>;
+
+/// What of a view they depend on: `pad`'s bits, [`FINE_ROWS`], the split.
+type ElementsKey = (u32, bool, (usize, usize));
 
 impl Planes {
     pub fn of(tiles: &[u8], palette: &[u8], lifted: bool) -> Planes {
         let (base, hud) = tile_planes_fast(tiles, palette, lifted);
-        Planes { base, hud }
+        Planes { base, hud, elements: Default::default() }
+    }
+
+    fn elements(&self, view: &View) -> std::sync::Arc<Elements> {
+        let key = (view.pad.to_bits(), view.hud_element_windows & (1 << FINE_ROWS) != 0, view.hud_split);
+        let mut kept = self.elements.lock().unwrap();
+        match &*kept {
+            Some((k, e)) if *k == key => e.clone(),
+            _ => kept.insert((key, hud_elements(&self.hud, view).into())).1.clone(),
+        }
     }
 }
 
@@ -1514,10 +1652,10 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let lifted = view.black_lift;
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
-    let shift = hud_shifts(hud, view, has_3d);
+    let shift = hud_shifts(view, has_3d, || planes.elements(view));
     let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d);
     let side = view.side();
-    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), view.sky);
+    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     Layers2d {
         base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
@@ -1555,10 +1693,12 @@ pub fn layers_2d_replaced(
     cell: &mut dyn FnMut(&TileInfo) -> Option<u16>,
     regions: Option<RegionLookup<'_>>,
 ) -> Layers2d {
-    layers_2d_replaced_logged(tiles, palette, view, has_3d, cell, regions, None)
+    layers_2d_replaced_logged(tiles, palette, view, has_3d, cell, regions, None, None)
 }
 
-/// [`layers_2d_replaced`] noting in `uses` what it drew.
+/// [`layers_2d_replaced`] noting in `uses` what it drew. `planes`: the frame's
+/// own, if at hand, whose HUD elements then needn't be worked out again.
+#[allow(clippy::too_many_arguments)]
 pub fn layers_2d_replaced_logged(
     tiles: &[u8],
     palette: &[u8],
@@ -1567,6 +1707,7 @@ pub fn layers_2d_replaced_logged(
     cell: &mut dyn FnMut(&TileInfo) -> Option<u16>,
     regions: Option<RegionLookup<'_>>,
     mut uses: Option<&mut TileUses>,
+    planes: Option<&Planes>,
 ) -> Layers2d {
     let lifted = view.black_lift;
     let tt = TileTable::of(palette, lifted);
@@ -1614,10 +1755,15 @@ pub fn layers_2d_replaced_logged(
         uses,
     );
     replaced += region_replaced;
-    let shift = hud_shifts(&hud, view, has_3d);
+    let shift = hud_shifts(view, has_3d, || match planes {
+        // (The HUD plane is of the original patterns here too.)
+        Some(p) => p.elements(view),
+        None => hud_elements(&hud, view).into(),
+    });
+    debug_assert!(planes.is_none_or(|p| p.hud == hud));
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
@@ -1681,11 +1827,11 @@ fn compose_impl(
         (base, hud, Vec::new(), Vec::new())
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
-    let shift = hud_shifts(&hud, view, has_3d);
+    let shift = hud_shifts(view, has_3d, || hud_elements(&hud, view).into());
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
     if let Some(hooks) = hooks {
         let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
@@ -1907,15 +2053,9 @@ const CELLS_Y: usize = HEIGHT / 8;
 /// horizontal shift in the extended layer. Edges (only with 3D on screen):
 /// an element stays left, moves right by `2 * pad`, or moves by `pad`, by
 /// which third of the screen its centre is in.
-fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)> {
-    let mut used = vec![false; CELLS_X * CELLS_Y];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            if hud[y * WIDTH + x].is_some() {
-                used[(y / 8) * CELLS_X + x / 8] = true;
-            }
-        }
-    }
+fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Elements {
+    let ink = Ink::of(hud);
+    let used: Vec<bool> = ink.masks.iter().map(|&m| m != 0).collect();
     let reach_y = if view.hud_element_windows & (1 << FINE_ROWS) != 0 { 1 } else { 2 };
     // (Clamped to the grid: a split outside the screen must not index past `used`.)
     let split_cell = ((view.hud_split.0 / 8) as i32).min(CELLS_X as i32 - 1);
@@ -1977,8 +2117,8 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
     let across_split = |cy: i32, ax: i32, bx: i32| {
         split_cell > 0 && cy < split_rows && !crossing[cy as usize] && (ax < split_cell) != (bx < split_cell)
     };
-    let (pieces, columns) = join_by_style(hud, pieces, reach_y == 2, &across_split);
-    join_text_lines(hud, pieces, &columns, split_cell, split_rows, &crossing)
+    let (pieces, columns) = join_by_style(&ink, pieces, reach_y == 2, &across_split);
+    join_text_lines(&ink, pieces, &columns, split_cell, split_rows, &crossing)
         .into_iter()
         .map(|(members, (lo, hi))| {
             let mid = (lo + hi + 1) * 4; // centre in game pixels
@@ -2035,24 +2175,140 @@ const STYLE_SHARE: f32 = 0.6;
 /// How many cells of a word, from its end, are compared with the next one.
 const STYLE_CELLS: i32 = 3;
 
-/// The lit colours of the HUD pixels in a piece, with their counts. Near
-/// black is left out: every font has it as its outline.
-type Colours = HashMap<[u8; 3], u32, std::hash::BuildHasherDefault<ColourHasher>>;
+/// Colours ([`Ink`] numbers) with how many pixels have each, by number.
+#[derive(Clone, Default)]
+struct Colours(Vec<(u32, u32)>);
 
-/// A quick hash of a colour's three bytes: the maps are filled per pixel.
-#[derive(Default)]
-struct ColourHasher(u64);
-
-impl std::hash::Hasher for ColourHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = self.0 << 8 | b as u64;
-        }
+impl Colours {
+    fn has(&self, id: u32) -> bool {
+        self.0.binary_search_by_key(&id, |c| c.0).is_ok()
     }
-    fn write_usize(&mut self, _: usize) {} // (the array's length)
-    fn finish(&self) -> u64 {
-        let h = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        h ^ h >> 32
+
+    fn sum(cells: &[&Colours]) -> Colours {
+        let mut all: Vec<(u32, u32)> = cells.iter().flat_map(|c| c.0.iter().copied()).collect();
+        all.sort_unstable_by_key(|c| c.0);
+        all.dedup_by(|b, a| {
+            let same = a.0 == b.0;
+            a.1 += if same { b.1 } else { 0 };
+            same
+        });
+        Colours(all)
+    }
+}
+
+/// A frame's HUD plane as the elements are worked out from it, cell by cell:
+/// which pixels are drawn, and their colours, counted for a cell when it is
+/// first asked about.
+struct Ink<'a> {
+    hud: &'a [Option<[u8; 3]>],
+    /// Per cell, a bit per pixel drawn, row by row from bit 0.
+    masks: Vec<u64>,
+    /// Per cell, its colours.
+    cells: Vec<std::cell::OnceCell<Colours>>,
+    numbers: std::cell::RefCell<Numbers>,
+}
+
+impl<'a> Ink<'a> {
+    fn of(hud: &'a [Option<[u8; 3]>]) -> Self {
+        let mut masks = vec![0u64; CELLS_X * CELLS_Y];
+        for (y, row) in hud.as_chunks::<WIDTH>().0.iter().enumerate() {
+            for (cx, cell) in row.as_chunks::<8>().0.iter().enumerate() {
+                let bits = cell.iter().enumerate().fold(0u64, |m, (x, c)| m | (c.is_some() as u64) << x);
+                masks[y / 8 * CELLS_X + cx] |= bits << (y % 8 * 8);
+            }
+        }
+        let cells = vec![std::cell::OnceCell::new(); masks.len()];
+        Ink { hud, masks, cells, numbers: Default::default() }
+    }
+
+    /// The colours of a cell's pixels.
+    fn cell(&self, cell: usize) -> &Colours {
+        self.cells[cell].get_or_init(|| {
+            if self.masks[cell] == 0 {
+                return Colours::default();
+            }
+            let mut numbers = self.numbers.borrow_mut();
+            let (x, y) = (cell % CELLS_X * 8, cell / CELLS_X * 8);
+            let mut seen: Vec<u32> = Vec::new();
+            for y in y..y + 8 {
+                for &c in self.hud[y * WIDTH + x..][..8].iter().flatten() {
+                    let id = numbers.of(c);
+                    let n = &mut numbers.count[id as usize];
+                    if *n == 0 {
+                        seen.push(id);
+                    }
+                    *n += 1;
+                }
+            }
+            seen.sort_unstable();
+            Colours(seen.into_iter().map(|id| (id, std::mem::take(&mut numbers.count[id as usize]))).collect())
+        })
+    }
+
+    /// Without near black: every font has it as its outline.
+    fn lit(&self, colours: &Colours) -> Colours {
+        let known = &self.numbers.borrow().known;
+        Colours(colours.0.iter().filter(|c| lit(known[c.0 as usize])).copied().collect())
+    }
+
+    /// The colours in the cell columns `x0..=x1` and cell rows `y0..=y1`.
+    fn patch(&self, (x0, x1): (i32, i32), (y0, y1): (i32, i32)) -> Colours {
+        let cells = (y0..=y1).flat_map(|y| (x0.max(0)..=x1).map(move |x| y as usize * CELLS_X + x as usize));
+        Colours::sum(&cells.map(|c| self.cell(c)).collect::<Vec<_>>())
+    }
+
+    /// The lit colours of a piece.
+    fn piece(&self, piece: &[usize]) -> Colours {
+        self.lit(&Colours::sum(&piece.iter().map(|&c| self.cell(c)).collect::<Vec<_>>()))
+    }
+
+    /// Whether pixel row `y` has something drawn in the cell columns
+    /// `x0..=x1`: in one of the colours `of`, if given.
+    fn drawn(&self, y: usize, (x0, x1): (i32, i32), of: Option<&[[u8; 3]]>) -> bool {
+        let cells = y / 8 * CELLS_X + x0.max(0) as usize..=y / 8 * CELLS_X + x1 as usize;
+        let any = self.masks[cells].iter().any(|m| m >> (y % 8 * 8) & 0xff != 0);
+        any && of.is_none_or(|of| self.hud[y * WIDTH..][pixels(x0, x1)].iter().flatten().any(|c| of.contains(c)))
+    }
+}
+
+/// The colours of a frame by number, in the order they are met.
+#[derive(Default)]
+struct Numbers {
+    known: Vec<[u8; 3]>,
+    /// Per colour, a count that [`Ink::cell`] uses; 0 between calls.
+    count: Vec<u32>,
+    /// A hash table: a colour and its number + 1 (0: free), at the colour's
+    /// hash or in the slots after it. At least twice as many slots (a power
+    /// of two) as colours.
+    slots: Vec<([u8; 3], u32)>,
+}
+
+impl Numbers {
+    fn slot(&self, c: [u8; 3]) -> usize {
+        // (The product's high bits are the ones that depend on all of `c`.)
+        let hash = u32::from_le_bytes([c[0], c[1], c[2], 0]).wrapping_mul(0x9e37_79b1);
+        let mut at = (hash >> (32 - self.slots.len().trailing_zeros())) as usize;
+        while self.slots[at].1 != 0 && self.slots[at].0 != c {
+            at = (at + 1) & (self.slots.len() - 1);
+        }
+        at
+    }
+
+    fn of(&mut self, c: [u8; 3]) -> u32 {
+        if self.slots.len() <= 2 * self.known.len() {
+            self.slots = vec![([0; 3], 0); (4 * self.known.len()).next_power_of_two().max(1024)];
+            for (i, &c) in self.known.iter().enumerate() {
+                let at = self.slot(c);
+                self.slots[at] = (c, i as u32 + 1);
+            }
+        }
+        let at = self.slot(c);
+        if self.slots[at].1 == 0 {
+            self.known.push(c);
+            self.count.push(0);
+            self.slots[at] = (c, self.known.len() as u32);
+        }
+        self.slots[at].1 - 1
     }
 }
 
@@ -2062,11 +2318,8 @@ fn lit(c: [u8; 3]) -> bool {
 
 /// The share of `a`'s pixels in a colour that `b` has.
 fn colour_share(a: &Colours, b: &Colours) -> f32 {
-    let (mut shared, mut all) = (0, 0);
-    for (c, n) in a {
-        all += n;
-        shared += if b.contains_key(c) { *n } else { 0 };
-    }
+    let all: u32 = a.0.iter().map(|c| c.1).sum();
+    let shared: u32 = a.0.iter().filter(|c| b.has(c.0)).map(|c| c.1).sum();
     if all == 0 {
         0.0
     } else {
@@ -2074,31 +2327,15 @@ fn colour_share(a: &Colours, b: &Colours) -> f32 {
     }
 }
 
-/// A piece's cells as rows: (cell row, first and last cell column).
+/// A piece's cells as rows, from the top: (cell row, first and last cell
+/// column).
 fn cell_rows(piece: &[usize]) -> Vec<(i32, i32, i32)> {
-    let mut rows: Vec<(i32, i32, i32)> = Vec::new();
+    let mut rows = [(i32::MAX, i32::MIN); CELLS_Y];
     for &c in piece {
-        let (x, y) = ((c % CELLS_X) as i32, (c / CELLS_X) as i32);
-        match rows.iter_mut().find(|r| r.0 == y) {
-            Some(r) => (r.1, r.2) = (r.1.min(x), r.2.max(x)),
-            None => rows.push((y, x, x)),
-        }
+        let (x, r) = ((c % CELLS_X) as i32, &mut rows[c / CELLS_X]);
+        *r = (r.0.min(x), r.1.max(x));
     }
-    rows.sort_unstable();
-    rows
-}
-
-/// The lit colours (and all, with a font's near black outline) of the HUD
-/// pixels in the cell columns `x0..=x1` and cell rows `y0..=y1`.
-fn patch(hud: &[Option<[u8; 3]>], (x0, x1): (i32, i32), (y0, y1): (i32, i32)) -> (Colours, Colours) {
-    let columns = pixels(x0, x1);
-    let mut all = Colours::default();
-    for y in y0 as usize * 8..(y1 as usize + 1) * 8 {
-        for c in hud[y * WIDTH..][columns.clone()].iter().flatten() {
-            *all.entry(*c).or_default() += 1;
-        }
-    }
-    (all.iter().filter(|(c, _)| lit(**c)).map(|(c, n)| (*c, *n)).collect(), all)
+    rows.iter().enumerate().filter(|(_, r)| r.0 <= r.1).map(|(y, r)| (y as i32, r.0, r.1)).collect()
 }
 
 /// The pixel columns of the cell columns `x0..=x1`.
@@ -2106,35 +2343,25 @@ fn pixels(x0: i32, x1: i32) -> std::ops::Range<usize> {
     x0.max(0) as usize * 8..((x1 as usize + 1) * 8).min(WIDTH)
 }
 
-/// The top and bottom pixel row of what is drawn in `colours` in the cell
-/// columns `x0..=x1` and cell rows `y0..=y1`, followed on past those rows.
-fn reach(
-    hud: &[Option<[u8; 3]>],
-    colours: &dyn Fn([u8; 3]) -> bool,
-    (x0, x1): (i32, i32),
-    (y0, y1): (i32, i32),
-) -> Option<(usize, usize)> {
-    let drawn = |y: usize| hud[y * WIDTH..][pixels(x0, x1)].iter().flatten().any(|&c| colours(c));
-    let mut rows = (y0 as usize * 8..(y1 as usize + 1) * 8).filter(|&y| drawn(y));
-    let mut top = rows.next()?;
-    let mut bottom = rows.next_back().unwrap_or(top);
-    while top > 0 && drawn(top - 1) {
+/// The top and bottom pixel row of what is drawn (in the colours `of`, if
+/// given) in the cell columns `x` and cell rows `y0..=y1`, followed on past
+/// those rows.
+fn reach(ink: &Ink, of: Option<&[[u8; 3]]>, x: (i32, i32), band: (i32, i32)) -> Option<(usize, usize)> {
+    let (mut top, mut bottom) = edges(ink, of, x, band)?;
+    while top > 0 && ink.drawn(top - 1, x, of) {
         top -= 1;
     }
-    while bottom + 1 < HEIGHT && drawn(bottom + 1) {
+    while bottom + 1 < HEIGHT && ink.drawn(bottom + 1, x, of) {
         bottom += 1;
     }
     Some((top, bottom))
 }
 
-/// The colours of a piece's lit pixels.
-fn piece_colours(hud: &[Option<[u8; 3]>], piece: &[usize]) -> Colours {
-    let mut colours = Colours::default();
-    for &cell in piece {
-        let (x, y) = ((cell % CELLS_X) as i32, (cell / CELLS_X) as i32);
-        patch(hud, (x, x), (y, y)).0.into_iter().for_each(|(c, n)| *colours.entry(c).or_default() += n);
-    }
-    colours
+/// [`reach`] within the cell rows `y0..=y1` alone.
+fn edges(ink: &Ink, of: Option<&[[u8; 3]]>, x: (i32, i32), (y0, y1): (i32, i32)) -> Option<(usize, usize)> {
+    let mut rows = (y0 as usize * 8..(y1 as usize + 1) * 8).filter(|&y| ink.drawn(y, x, of));
+    let top = rows.next()?;
+    Some((top, rows.next_back().unwrap_or(top)))
 }
 
 /// Whether two sets of colours have `share` of their pixels in common.
@@ -2148,33 +2375,43 @@ fn alike(a: &Colours, b: &Colours, share: f32) -> bool {
 /// those has one top and one bottom. Then: those rows, and the first and
 /// last cell column of the line.
 fn same_line(
-    hud: &[Option<[u8; 3]>],
+    ink: &Ink,
     a: &[(i32, i32, i32)],
     b: &[(i32, i32, i32)],
     gap: i32,
     across_split: &dyn Fn(i32, i32, i32) -> bool,
-) -> Option<((i32, i32), (i32, i32))> {
-    let near: Vec<_> = a
-        .iter()
-        .filter_map(|r| b.iter().find(|s| s.0 == r.0).map(|s| (r, s)))
-        .filter(|(r, s)| r.2 < s.1 && s.1 - r.2 - 1 <= gap && !across_split(r.0, r.2, s.1))
-        .collect();
-    let band = (near.first()?.0 .0, near.last()?.0 .0);
-    if band.1 - band.0 + 1 != near.len() as i32 {
+) -> Option<TextLine> {
+    if a.last()?.0 < b.first()?.0 || b.last()?.0 < a[0].0 {
         return None;
     }
-    let (end, start) = (near.iter().map(|(r, _)| r.2).max()?, near.iter().map(|(_, s)| s.1).min()?);
-    let (first, last) = (near.iter().map(|(r, _)| r.1).min()?, near.iter().map(|(_, s)| s.2).max()?);
+    // The rows both have that are near enough (both lists go downwards).
+    let mut below = b.iter().peekable();
+    let (mut band, mut near) = (None::<(i32, i32)>, 0);
+    let (mut end, mut start, mut first, mut last) = (i32::MIN, i32::MAX, i32::MAX, i32::MIN);
+    for r in a {
+        while below.next_if(|s| s.0 < r.0).is_some() {}
+        let Some(s) = below.peek().filter(|s| s.0 == r.0) else { continue };
+        if r.2 < s.1 && s.1 - r.2 - 1 <= gap && !across_split(r.0, r.2, s.1) {
+            band = Some((band.map_or(r.0, |b| b.0), r.0));
+            near += 1;
+            (end, start, first, last) = (end.max(r.2), start.min(s.1), first.min(r.1), last.max(s.2));
+        }
+    }
+    let band = band.filter(|b| b.1 - b.0 + 1 == near)?;
     let (at_a, at_b) = ((end - STYLE_CELLS + 1, end), (start, (start + STYLE_CELLS - 1).min(CELLS_X as i32 - 1)));
-    let ((lit_a, all_a), (lit_b, all_b)) = (patch(hud, at_a, band), patch(hud, at_b, band));
+    let (all_a, all_b) = (ink.patch(at_a, band), ink.patch(at_b, band));
+    let (lit_a, lit_b) = (ink.lit(&all_a), ink.lit(&all_b));
     let styled = alike(&lit_a, &lit_b, STYLE_SHARE);
-    let shared = |c: [u8; 3]| lit_a.contains_key(&c) && lit_b.contains_key(&c);
     // Large letters shaded from one end of the line to the other share
     // their outline.
-    let any = |_: [u8; 3]| true;
-    let colours: &dyn Fn([u8; 3]) -> bool = if styled { &shared } else { &any };
+    if !styled && !(start - end - 1 <= WORD_GAP && alike(&all_a, &all_b, OUTLINE_SHARE)) {
+        return None;
+    }
+    let shared: Vec<u32> = lit_a.0.iter().map(|c| c.0).filter(|&c| lit_b.has(c)).collect();
+    let colours: Vec<[u8; 3]> = shared.iter().map(|&c| ink.numbers.borrow().known[c as usize]).collect();
+    let of = styled.then_some(&colours[..]);
     let level = |a: (i32, i32), b: (i32, i32)| {
-        let (p, q) = (reach(hud, colours, a, band)?, reach(hud, colours, b, band)?);
+        let (p, q) = (reach(ink, of, a, band)?, reach(ink, of, b, band)?);
         (p.0.abs_diff(q.0) <= STYLE_EDGE && p.1.abs_diff(q.1) <= STYLE_EDGE).then_some(p.1 - p.0 + 1)
     };
     // Letters that fill their cells may touch the line above or below
@@ -2182,31 +2419,33 @@ fn same_line(
     // to the pixel. (Letters have holes; a solid bar is a gauge.)
     let solid = |at: (i32, i32)| {
         (band.0 as usize * 8..(band.1 as usize + 1) * 8)
-            .all(|y| hud[y * WIDTH..][pixels(at.0, at.1)].iter().all(|c| c.is_some_and(lit)))
-    };
-    let edges = |at: (i32, i32)| {
-        let mut rows = (band.0 as usize * 8..(band.1 as usize + 1) * 8)
-            .filter(|&y| hud[y * WIDTH..][pixels(at.0, at.1)].iter().flatten().any(|&c| colours(c)));
-        let top = rows.next()?;
-        Some((top, rows.next_back().unwrap_or(top)))
+            .all(|y| ink.hud[y * WIDTH..][pixels(at.0, at.1)].iter().all(|c| c.is_some_and(lit)))
     };
     let filled = || {
-        edges(at_a).filter(|_| !solid(at_a) && !solid(at_b)).filter(|&a| Some(a) == edges(at_b)).map(|a| a.1 - a.0 + 1)
+        let (a, b) = (edges(ink, of, at_a, band)?, edges(ink, of, at_b, band)?);
+        (a == b && !solid(at_a) && !solid(at_b)).then_some(a.1 - a.0 + 1)
     };
     let height = level(at_a, at_b).or_else(|| level((first, end), (start, last))).or_else(filled)?;
-    if !styled && !(height > LARGE_TYPE && start - end - 1 <= WORD_GAP && alike(&all_a, &all_b, OUTLINE_SHARE)) {
+    if !styled && height <= LARGE_TYPE {
         return None;
     }
     let (mut x0, mut x1) = (end, start);
-    for y in band.0 as usize * 8..(band.1 as usize + 1) * 8 {
-        for x in pixels(first, last) {
-            if hud[y * WIDTH + x].is_some_and(shared) {
-                (x0, x1) = (x0.min(x as i32 / 8), x1.max(x as i32 / 8));
+    for y in band.0..=band.1 {
+        for x in first..=last {
+            if ink.cell(y as usize * CELLS_X + x as usize).0.iter().any(|c| shared.contains(&c.0)) {
+                (x0, x1) = (x0.min(x), x1.max(x));
             }
         }
     }
     Some((band, (x0, x1)))
 }
+
+/// A line of text two pieces are on: its cell rows, and its first and last
+/// cell column.
+type TextLine = ((i32, i32), (i32, i32));
+
+/// The pieces that go on a line one piece begins, in order, with the line.
+type LinesFrom = Vec<(usize, TextLine)>;
 
 /// The share of its colours a panel's line must have in common with the line
 /// above it ([`join_by_style`]).
@@ -2235,25 +2474,33 @@ const TABLE_LINE: std::ops::RangeInclusive<usize> = 7..=40;
 /// The most blank cells between the two halves of a pair ([`mirrored`]).
 const PAIR_GAP: i32 = 12;
 
+/// How many times as wide as it is high half a pair may be ([`mirrored`]).
+const PAIR_LENGTH: usize = 8;
+
 /// The box (x0, y0, x1, y1) of the pixels drawn in a piece.
-fn pixel_box(hud: &[Option<[u8; 3]>], piece: &[usize]) -> [usize; 4] {
+fn pixel_box(ink: &Ink, piece: &[usize]) -> [usize; 4] {
     let mut b = [usize::MAX, usize::MAX, 0, 0];
     for &cell in piece {
-        for y in cell / CELLS_X * 8..cell / CELLS_X * 8 + 8 {
-            for x in pixels((cell % CELLS_X) as i32, (cell % CELLS_X) as i32) {
-                if hud[y * WIDTH + x].is_some() {
-                    b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
-                }
-            }
+        let m = ink.masks[cell];
+        // The columns drawn, in the low byte.
+        let c = [32, 16, 8].iter().fold(m, |c, s| c | c >> s) as u8;
+        if m != 0 {
+            let (x, y) = (cell % CELLS_X * 8, cell / CELLS_X * 8);
+            let (x0, x1) = (c.trailing_zeros() as usize, 7 - c.leading_zeros() as usize);
+            let (y0, y1) = (m.trailing_zeros() as usize / 8, 7 - m.leading_zeros() as usize / 8);
+            b = [b[0].min(x + x0), b[1].min(y + y0), b[2].max(x + x1), b[3].max(y + y1)];
         }
     }
     b
 }
 
 /// Whether two pieces are a pair, one the other's mirror image about the
-/// middle of the screen and close to it: `manxtt`'s AT and MT panels.
+/// middle of the screen and close to it: `manxtt`'s AT and MT panels, the two
+/// times of `daytona`'s results. Not long bars: life bars on both sides of a
+/// clock mirror each other only while both are full.
 fn mirrored(a: [usize; 4], b: [usize; 4]) -> bool {
     a[2] < b[0]
+        && a[2] + 1 - a[0] <= PAIR_LENGTH * (a[3] + 1 - a[1])
         && (b[0] - a[2]) as i32 / 8 <= PAIR_GAP
         && (a[0] + b[2]).abs_diff(WIDTH - 1) <= STYLE_EDGE
         && (a[2] + b[0]).abs_diff(WIDTH - 1) <= STYLE_EDGE
@@ -2262,17 +2509,13 @@ fn mirrored(a: [usize; 4], b: [usize; 4]) -> bool {
 
 /// The lines of text of a column: the top and bottom of each run of pixel
 /// rows in `cells` with something drawn.
-fn text_lines(hud: &[Option<[u8; 3]>], cells: &[usize]) -> Vec<(usize, usize)> {
-    let mut drawn = [false; HEIGHT + 1];
-    for &cell in cells {
-        let x = (cell % CELLS_X) as i32;
-        for y in cell / CELLS_X * 8..cell / CELLS_X * 8 + 8 {
-            drawn[y] |= hud[y * WIDTH..][pixels(x, x)].iter().any(|c| c.is_some());
-        }
-    }
+fn text_lines(ink: &Ink, cells: impl Iterator<Item = usize>) -> Vec<(usize, usize)> {
+    let mut rows = [0u64; CELLS_Y];
+    cells.for_each(|cell| rows[cell / CELLS_X] |= ink.masks[cell]);
+    let drawn = |y: usize| y < HEIGHT && rows[y / 8] >> (y % 8 * 8) & 0xff != 0;
     let (mut lines, mut from) = (Vec::new(), None);
-    for (y, &d) in drawn.iter().enumerate() {
-        match (d, from) {
+    for y in 0..=HEIGHT {
+        match (drawn(y), from) {
             (true, None) => from = Some(y),
             (false, Some(top)) => {
                 if TABLE_LINE.contains(&(y - top)) {
@@ -2286,78 +2529,110 @@ fn text_lines(hud: &[Option<[u8; 3]>], cells: &[usize]) -> Vec<(usize, usize)> {
     lines
 }
 
-/// Whether no pixel drawn in the cells `a` touches one drawn in `b`.
-fn apart(hud: &[Option<[u8; 3]>], a: &[usize], b: &[usize]) -> bool {
-    let mut other = [false; CELLS_X * CELLS_Y];
-    b.iter().for_each(|&c| other[c] = true);
+/// Whether no pixel drawn in the cells `a` touches one drawn in `b`, sideways,
+/// up or down or at a corner.
+fn apart(ink: &Ink, a: &[usize], b: &[usize]) -> bool {
+    let mut other = [0u64; CELLS_X * CELLS_Y];
+    b.iter().for_each(|&c| other[c] = ink.masks[c]);
+    let at = |x: i32, y: i32| match (0..CELLS_X as i32).contains(&x) && (0..CELLS_Y as i32).contains(&y) {
+        true => other[y as usize * CELLS_X + x as usize],
+        false => 0,
+    };
+    // A side column's eight pixels as a byte, and those around a set.
+    let column = |m: u64, x: u32| (0..8).fold(0u64, |c, y| c | (m >> (y * 8 + x) & 1) << y);
+    let wide = |m: u64| m | m << 1 | m >> 1;
     a.iter().all(|&cell| {
-        let (cx, cy) = (cell % CELLS_X * 8, cell / CELLS_X * 8);
-        // The cell's own edge pixels, and those around it.
-        (cy..cy + 8).all(|y| {
-            (cx..(cx + 8).min(WIDTH)).all(|x| {
-                let edge = x == cx || x == cx + 7 || y == cy || y == cy + 7;
-                !edge
-                    || hud[y * WIDTH + x].is_none()
-                    || (y.max(1) - 1..=(y + 1).min(HEIGHT - 1)).all(|ny| {
-                        (x.max(1) - 1..=(x + 1).min(WIDTH - 1))
-                            .all(|nx| !other[ny / 8 * CELLS_X + nx / 8] || hud[ny * WIDTH + nx].is_none())
-                    })
-            })
-        })
+        let (x, y, m) = ((cell % CELLS_X) as i32, (cell / CELLS_X) as i32, ink.masks[cell]);
+        let (top, bottom, left, right) = (m & 0xff, m >> 56, column(m, 0), column(m, 7));
+        wide(top) & (at(x, y - 1) >> 56) == 0
+            && wide(bottom) & at(x, y + 1) & 0xff == 0
+            && wide(left) & column(at(x - 1, y), 7) == 0
+            && wide(right) & column(at(x + 1, y), 0) == 0
+            && (top & 1 == 0 || at(x - 1, y - 1) >> 63 == 0)
+            && (top & 0x80 == 0 || at(x + 1, y - 1) >> 56 & 1 == 0)
+            && (bottom & 1 == 0 || at(x - 1, y + 1) >> 7 & 1 == 0)
+            && (bottom & 0x80 == 0 || at(x + 1, y + 1) & 1 == 0)
     })
 }
+
+/// The most pieces of a frame's HUD for words to be cut from them.
+const CUT_PIECES: usize = 63;
 
 /// Cuts from a larger piece the words of a line it touches only by the reach
 /// that groups cells: `daytona`'s "COIN(S)", right above the SEGA logo, is
 /// part of "INSERT COIN(S)". Words whose pixels touch the rest stay in it,
 /// and so does a line across most of the screen, which is centred with it.
+/// Returns the pieces and, per piece, those that go on a line it begins.
 fn cut_words(
-    hud: &[Option<[u8; 3]>],
+    ink: &Ink,
     mut pieces: Vec<Vec<usize>>,
     across_split: &dyn Fn(i32, i32, i32) -> bool,
-) -> Vec<Vec<usize>> {
+) -> (Vec<Vec<usize>>, Vec<LinesFrom>) {
     let mut rows: Vec<_> = pieces.iter().map(|p| cell_rows(p)).collect();
-    let cut = |piece: &[usize], (band, line): ((i32, i32), (i32, i32))| {
+    let on_rows = |r: &[(i32, i32, i32)]| r.iter().fold(0u64, |m, r| m | 1 << r.0);
+    let mut masks: Vec<u64> = rows.iter().map(|r| on_rows(r)).collect();
+    let mut lines: Vec<LinesFrom> = vec![Vec::new(); pieces.len()];
+    let cut = |piece: &[usize], (band, line): TextLine| {
         let (word, rest): (Vec<usize>, Vec<usize>) = piece.iter().partition(|&&c| {
             (band.0..=band.1).contains(&((c / CELLS_X) as i32)) && (line.0..=line.1).contains(&((c % CELLS_X) as i32))
         });
-        (!word.is_empty() && !rest.is_empty() && apart(hud, &word, &rest)).then_some((word, rest))
+        (!word.is_empty() && !rest.is_empty() && apart(ink, &word, &rest)).then_some((word, rest))
     };
-    // (Each cut makes a piece; a frame has few.)
-    let mut i = 0;
-    while i < pieces.len() && pieces.len() < CELLS_X {
-        let mut again = false;
-        for k in 0..pieces.len() {
-            if i == k {
-                continue;
-            }
-            let Some(at) = same_line(hud, &rows[i], &rows[k], STYLE_GAP, across_split) else { continue };
-            if at.1 .1 - at.1 .0 + 1 >= FULL_WIDTH_CELLS {
-                continue;
-            }
-            for p in [i, k] {
-                if let Some((word, rest)) = cut(&pieces[p], at) {
-                    (rows[p], pieces[p]) = (cell_rows(&rest), rest);
-                    rows.push(cell_rows(&word));
-                    pieces.push(word);
-                    again = true;
-                }
-            }
-            if again {
-                break;
+    // Per piece, the others still to be looked at as what follows it on a
+    // line, in order; a cut puts the pieces it changed back.
+    let all = |i: usize, n: usize| (0..n).map(|k| k != i).collect::<Vec<bool>>();
+    let mut open: Vec<_> = (0..pieces.len()).map(|i| all(i, pieces.len())).collect();
+    let (mut i, mut from) = (0, 0);
+    while i < pieces.len() {
+        let Some(k) = (from..open[i].len()).find(|&k| masks[i] & masks[k] != 0 && open[i][k]) else {
+            (i, from) = (i + 1, 0);
+            continue;
+        };
+        (open[i][k], from) = (false, k + 1);
+        let Some(at) = same_line(ink, &rows[i], &rows[k], STYLE_GAP, across_split) else { continue };
+        lines[i].push((k, at));
+        if at.1 .1 - at.1 .0 + 1 >= FULL_WIDTH_CELLS || pieces.len() >= CUT_PIECES {
+            continue;
+        }
+        let mut changed = Vec::new();
+        for p in [i, k] {
+            if let Some((word, rest)) = cut(&pieces[p], at) {
+                (rows[p], pieces[p]) = (cell_rows(&rest), rest);
+                changed.extend([p, pieces.len()]);
+                rows.push(cell_rows(&word));
+                masks[p] = on_rows(&rows[p]);
+                masks.push(on_rows(&rows[rows.len() - 1]));
+                lines.push(Vec::new());
+                pieces.push(word);
+                open.push(Default::default());
             }
         }
-        i = if again { 0 } else { i + 1 };
+        if !changed.is_empty() {
+            for (a, of) in lines.iter_mut().enumerate() {
+                of.retain(|(b, _)| !changed.contains(&a) && !changed.contains(b));
+            }
+            for (p, open) in open.iter_mut().enumerate() {
+                match changed.contains(&p) {
+                    true => *open = all(p, pieces.len()),
+                    false => {
+                        open.resize(pieces.len(), true);
+                        changed.iter().for_each(|&c| open[c] = true);
+                    }
+                }
+            }
+            (i, from) = (0, 0);
+        }
     }
-    pieces
+    lines.iter_mut().for_each(|l| l.sort_unstable_by_key(|l| l.0));
+    (pieces, lines)
 }
 
 /// Cuts what hangs under a table from a piece of it: the cells below pixel
 /// row `bottom`, where no pixel of them touches the rest, as pieces of their
 /// own (`vstriker`'s logo and copyright line, two cells under its ranking).
-fn cut_below(hud: &[Option<[u8; 3]>], piece: &mut Vec<usize>, bottom: usize) -> Vec<Vec<usize>> {
+fn cut_below(ink: &Ink, piece: &mut Vec<usize>, bottom: usize) -> Vec<Vec<usize>> {
     let (below, rest): (Vec<usize>, Vec<usize>) = piece.iter().partition(|&&c| c / CELLS_X * 8 > bottom);
-    if below.is_empty() || rest.is_empty() || !apart(hud, &below, &rest) {
+    if below.is_empty() || rest.is_empty() || !apart(ink, &below, &rest) {
         return Vec::new();
     }
     *piece = rest;
@@ -2378,9 +2653,13 @@ fn cut_below(hud: &[Option<[u8; 3]>], piece: &mut Vec<usize>, bottom: usize) -> 
     out
 }
 
-/// Puts the pieces of `k`'s group into `i`'s.
+/// Puts the pieces of `k`'s group into `i`'s. (A group goes by the number of
+/// a piece in it, so there is a group `g` only if `g`'s own is `g`.)
 fn join_groups(group: &mut [usize], i: usize, k: usize) {
     let (from, to) = (group[k], group[i]);
+    if from == to {
+        return;
+    }
     group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
 }
 
@@ -2400,18 +2679,21 @@ fn cell_box(rows: &[(i32, i32, i32)]) -> (i32, i32, i32, i32) {
 /// and for a narrower line whose words would part, its first word's, so that a
 /// label does not move as the number after it, or a line over it, changes.
 fn join_by_style(
-    hud: &[Option<[u8; 3]>],
+    ink: &Ink,
     pieces: Vec<Vec<usize>>,
     stacks: bool,
     across_split: &dyn Fn(i32, i32, i32) -> bool,
 ) -> (Vec<Vec<usize>>, Vec<(i32, i32)>) {
-    let mut pieces = cut_words(hud, pieces, across_split);
+    let (mut pieces, lines) = cut_words(ink, pieces, across_split);
+    let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
     let mut group: Vec<usize> = (0..pieces.len()).collect();
-    let tables = join_tables(hud, &mut pieces, &mut group);
+    let tables = join_tables(ink, &mut pieces, &mut group);
+    // (The lines found hold for the pieces no table cut since.)
+    let kept = |p: usize| sizes.get(p) == Some(&pieces[p].len());
     let n = pieces.len();
     let rows: Vec<_> = pieces.iter().map(|p| cell_rows(p)).collect();
     let bounds: Vec<_> = rows.iter().map(|r| cell_box(r)).collect();
-    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(hud, p)).collect();
+    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(ink, p)).collect();
     let union = |a: (i32, i32), b: (i32, i32)| (a.0.min(b.0), a.1.max(b.1));
     // Per piece: the line it is on, and the cell columns of the line's first
     // word (on the line's own rows).
@@ -2424,9 +2706,15 @@ fn join_by_style(
     tables.iter().for_each(|&t| centred[t] = true);
     let mut colours: Vec<Option<Colours>> = vec![None; n];
     for i in 0..n {
+        let mut from_i = lines.get(i).into_iter().flatten().peekable();
         for k in (0..n).filter(|&k| k != i) {
+            let known = from_i.next_if(|l| l.0 == k);
             let (a, b) = (bounds[i], bounds[k]);
-            if let Some((band, at)) = same_line(hud, &rows[i], &rows[k], STYLE_GAP, across_split) {
+            let on_a_line = match kept(i) && kept(k) {
+                true => known.map(|l| l.1),
+                false => same_line(ink, &rows[i], &rows[k], STYLE_GAP, across_split),
+            };
+            if let Some((band, at)) = on_a_line {
                 let most = if tall(i) || tall(k) { TALL_GAP } else { WORD_GAP };
                 let on_line = |p: usize| {
                     let r = rows[p].iter().filter(|r| (band.0..=band.1).contains(&r.0));
@@ -2446,7 +2734,7 @@ fn join_by_style(
             let pair = mirrored(boxes[i], boxes[k]);
             if stacked || pair {
                 for p in [i, k] {
-                    colours[p].get_or_insert_with(|| piece_colours(hud, &pieces[p]));
+                    colours[p].get_or_insert_with(|| ink.piece(&pieces[p]));
                 }
                 let (Some(ca), Some(cb)) = (&colours[i], &colours[k]) else { continue };
                 if alike(ca, cb, if pair { STYLE_SHARE } else { STACK_SHARE }) {
@@ -2461,6 +2749,9 @@ fn join_by_style(
     }
     let third = |i: usize| third_of((bounds[i].0 + bounds[i].1 + 1) as f32 * 4.0);
     for g in 0..n {
+        if group[g] != g {
+            continue;
+        }
         // A line wider than a third whose words would part: centred, with
         // the labels right above it.
         let words: Vec<usize> = (0..n).filter(|&i| group[i] == g && line[i].is_some()).collect();
@@ -2480,10 +2771,10 @@ fn join_by_style(
     }
     let (mut out, mut columns) = (Vec::new(), Vec::new());
     for g in 0..n {
-        let mine: Vec<usize> = (0..n).filter(|&i| group[i] == g).collect();
-        if mine.is_empty() {
+        if group[g] != g {
             continue;
         }
+        let mine: Vec<usize> = (0..n).filter(|&i| group[i] == g).collect();
         let whole = mine.iter().map(|&i| (bounds[i].0, bounds[i].1)).reduce(union).unwrap();
         columns.push(if mine.iter().any(|&i| centred[i]) {
             WHOLE
@@ -2502,22 +2793,29 @@ fn join_by_style(
 /// lines at the same heights, and what lies among or right above them (the
 /// columns' heads). What only hangs under a table is cut from it. Returns a
 /// piece of each table wider than a third of the screen.
-fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mut Vec<usize>) -> Vec<usize> {
-    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(hud, p)).collect();
+fn join_tables(ink: &Ink, pieces: &mut Vec<Vec<usize>>, group: &mut Vec<usize>) -> Vec<usize> {
+    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(ink, p)).collect();
     // Rows with a common edge, each at most a line's height under the last.
+    let a_line = |b: &[usize; 4]| TABLE_LINE.contains(&(b[3] + 1 - b[1]));
+    let mut by_edge = vec![Vec::new(); 2 * WIDTH];
+    for (k, b) in boxes.iter().enumerate() {
+        by_edge[b[0]].push(k);
+        by_edge[WIDTH + b[2]].push(k);
+    }
+    // The pieces whose edge `side` is `x`, a pixel or two aside.
+    let on_edge = |side: usize, x: usize| {
+        let (lo, hi) = (x.saturating_sub(STYLE_EDGE), (x + STYLE_EDGE).min(WIDTH - 1));
+        by_edge[side / 2 * WIDTH..][lo..=hi].iter().flatten().copied()
+    };
     for side in [0, 2] {
-        for i in 0..pieces.len() {
+        for i in (0..pieces.len()).filter(|&i| a_line(&boxes[i])) {
             let mut run = vec![i];
-            while let Some(k) = (0..pieces.len())
+            while let Some(k) = on_edge(side, boxes[i][side])
                 .filter(|&k| {
                     let (a, b) = (boxes[*run.last().unwrap()], boxes[k]);
-                    TABLE_LINE.contains(&(b[3] + 1 - b[1]))
-                        && TABLE_LINE.contains(&(boxes[i][3] + 1 - boxes[i][1]))
-                        && b[side].abs_diff(boxes[i][side]) <= STYLE_EDGE
-                        && b[1] > a[3]
-                        && b[1] - a[3] <= *TABLE_LINE.end()
+                    a_line(&b) && b[1] > a[3] && b[1] - a[3] <= *TABLE_LINE.end()
                 })
-                .min_by_key(|&k| boxes[k][1])
+                .min_by_key(|&k| (boxes[k][1], k))
             {
                 run.push(k);
             }
@@ -2526,12 +2824,12 @@ fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mu
             }
         }
     }
-    let cells = |group: &[usize], pieces: &[Vec<usize>], g: usize| -> Vec<usize> {
-        (0..pieces.len()).filter(|&i| group[i] == g).flat_map(|i| pieces[i].iter().copied()).collect()
-    };
-    let lines: Vec<(usize, Vec<(usize, usize)>)> = (0..pieces.len())
-        .filter(|&g| group.contains(&g))
-        .map(|g| (group.iter().position(|&x| x == g).unwrap(), text_lines(hud, &cells(group, pieces, g))))
+    let mut members = vec![Vec::new(); pieces.len()];
+    group.iter().enumerate().for_each(|(i, &g)| members[g].push(i));
+    let lines: Vec<(usize, Vec<(usize, usize)>)> = members
+        .iter()
+        .filter(|m| !m.is_empty())
+        .map(|m| (m[0], text_lines(ink, m.iter().flat_map(|&i| pieces[i].iter().copied()))))
         .filter(|(_, l)| l.len() >= TABLE_LINES)
         .collect();
     // Beside such a column two lines are enough, if they share an edge: the
@@ -2541,18 +2839,18 @@ fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mu
         |a: (usize, usize), b: (usize, usize)| a.0.abs_diff(b.0) <= STYLE_EDGE && a.1.abs_diff(b.1) <= STYLE_EDGE;
     let mut beside: Vec<(usize, usize, (usize, usize))> = Vec::new();
     for (p, column) in &lines {
-        let at = |i: usize| column.iter().position(|&l| level(l, (boxes[i][1], boxes[i][3])));
-        for i in (0..pieces.len()).filter(|&i| group[i] != group[*p]) {
-            for k in (i + 1..pieces.len()).filter(|&k| group[k] != group[*p]) {
-                let edge = [0, 2].iter().any(|&side| boxes[i][side].abs_diff(boxes[k][side]) <= STYLE_EDGE);
-                if let (true, Some(a), Some(b)) = (edge, at(i), at(k)) {
-                    if a != b {
-                        let rows = (column[0].0, column[column.len() - 1].1);
-                        beside.extend([(*p, i, rows), (*p, k, rows)]);
-                    }
-                }
-            }
-        }
+        // Per piece, the line of the column it is level with.
+        let at: Vec<Option<usize>> = (0..pieces.len())
+            .map(|i| match group[i] != group[*p] {
+                true => column.iter().position(|&l| level(l, (boxes[i][1], boxes[i][3]))),
+                false => None,
+            })
+            .collect();
+        let rows = (column[0].0, column[column.len() - 1].1);
+        let mates = |i: usize, side: usize| on_edge(side, boxes[i][side]).any(|k| at[k].is_some() && at[k] != at[i]);
+        beside.extend(
+            (0..pieces.len()).filter(|&i| at[i].is_some() && (mates(i, 0) || mates(i, 2))).map(|i| (*p, i, rows)),
+        );
     }
     // Per table: a piece of it, and the pixel rows its lines are in.
     let mut tables: Vec<(usize, (usize, usize))> = Vec::new();
@@ -2574,17 +2872,20 @@ fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mu
         let mine = tables.iter().filter(|t| group[t.0] == g).map(|t| t.1);
         let Some((top, bottom)) = mine.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
         for i in (0..pieces.len()).filter(|&i| group[i] == g).collect::<Vec<_>>() {
-            for part in cut_below(hud, &mut pieces[i], bottom) {
+            for part in cut_below(ink, &mut pieces[i], bottom) {
                 group.push(pieces.len());
                 pieces.push(part);
             }
         }
         let (top, bottom) = ((top / 8) as i32, (bottom / 8) as i32);
-        let extent = |group: &[usize], pieces: &[Vec<usize>]| cell_box(&cell_rows(&cells(group, pieces, g)));
+        let bounds: Vec<_> = pieces.iter().map(|p| cell_box(&cell_rows(p))).collect();
+        let mut e = (i32::MAX, i32::MIN);
+        for i in (0..pieces.len()).filter(|&i| group[i] == g) {
+            e = (e.0.min(bounds[i].0), e.1.max(bounds[i].1));
+        }
         loop {
-            let e = extent(group, pieces);
             let joins = |i: usize| {
-                let b = cell_box(&cell_rows(&pieces[i]));
+                let b = bounds[i];
                 let among = (2 * e.0..=2 * e.1).contains(&(b.0 + b.1)) && (2 * top..=2 * bottom).contains(&(b.2 + b.3));
                 let line = (b.3 - b.2) * 8 < *TABLE_LINE.end() as i32;
                 let head = line && b.3 < top && top - b.3 - 1 <= COLUMN_GAP && b.0 <= e.1 && b.1 >= e.0;
@@ -2595,9 +2896,11 @@ fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mu
             };
             let Some(i) = (0..pieces.len()).find(|&i| group[i] != g && joins(i)) else { break };
             let from = group[i];
-            group.iter_mut().filter(|x| **x == from).for_each(|x| *x = g);
+            for k in (0..pieces.len()).filter(|&k| group[k] == from).collect::<Vec<_>>() {
+                group[k] = g;
+                e = (e.0.min(bounds[k].0), e.1.max(bounds[k].1));
+            }
         }
-        let e = extent(group, pieces);
         if e.1 - e.0 + 1 >= THIRD_CELLS {
             wide.push(group.iter().position(|&x| x == g).unwrap());
         }
@@ -2613,7 +2916,7 @@ fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mu
 /// middle and stays put. Pieces on either side of the HUD split
 /// ([`View::hud_split`]) are never joined.
 fn join_text_lines(
-    hud: &[Option<[u8; 3]>],
+    ink: &Ink,
     pieces: Vec<Vec<usize>>,
     columns: &[(i32, i32)],
     split_cell: i32,
@@ -2625,10 +2928,16 @@ fn join_text_lines(
     // A word beside a tall piece in other colours that is on a line of its
     // own, however far its other words are (`desert`'s "SCORE       0", next
     // to the compass).
+    let colours = std::cell::RefCell::new(vec![None::<std::rc::Rc<Colours>>; pieces.len()]);
+    let colours = |i: usize| colours.borrow_mut()[i].get_or_insert_with(|| ink.piece(&pieces[i]).into()).clone();
+    let mates = std::cell::RefCell::new(vec![None::<std::rc::Rc<Vec<usize>>>; pieces.len()]);
+    let on_line = |a: usize, b: usize| same_line(ink, &spans[a], &spans[b], MATE_GAP, &|_, _, _| false).is_some();
+    let mates = |i: usize| {
+        let find = || (0..pieces.len()).filter(|&k| k != i && (on_line(k, i) || on_line(i, k))).collect::<Vec<_>>();
+        mates.borrow_mut()[i].get_or_insert_with(|| find().into()).clone()
+    };
     let own_line = |word: usize, tall: usize| {
-        let on_line = |a: usize, b: usize| same_line(hud, &spans[a], &spans[b], MATE_GAP, &|_, _, _| false).is_some();
-        colour_share(&piece_colours(hud, &pieces[word]), &piece_colours(hud, &pieces[tall])) < STYLE_SHARE
-            && (0..pieces.len()).any(|k| k != word && k != tall && (on_line(k, word) || on_line(word, k)))
+        colour_share(&colours(word), &colours(tall)) < STYLE_SHARE && mates(word).iter().any(|&k| k != tall)
     };
     let tall = |s: &Vec<(i32, i32, i32)>| {
         let (lo, hi) = s.iter().fold((i32::MAX, i32::MIN), |(a, b), r| (a.min(r.0), b.max(r.0)));
@@ -2780,16 +3089,14 @@ fn third_of(mid: f32) -> usize {
 
 /// Horizontal shift (in game pixels) for each 8x8 HUD cell (see
 /// `hud_elements`; centred: every cell moves by `pad`).
-fn hud_shifts(hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Vec<usize> {
+fn hud_shifts(view: &View, has_3d: bool, elements: impl FnOnce() -> std::sync::Arc<Elements>) -> Vec<usize> {
     let centre = view.pad.round() as usize;
     let mut shift = vec![centre; CELLS_X * CELLS_Y];
     if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
         return shift;
     }
-    for (members, s) in hud_elements(hud, view) {
-        for c in members {
-            shift[c] = s;
-        }
+    for (members, s) in elements().iter() {
+        members.iter().for_each(|&c| shift[c] = *s);
     }
     shift
 }
@@ -2826,8 +3133,9 @@ impl HudLayout {
         if !Self::needed(view) {
             return HudLayout::default();
         }
-        let boxes = hud_elements(&planes.hud, view)
-            .into_iter()
+        let boxes = planes
+            .elements(view)
+            .iter()
             .map(|(members, s)| {
                 let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
                 for c in members {
@@ -2836,7 +3144,7 @@ impl HudLayout {
                 }
                 // The tile layer puts original x at x + s in the extended
                 // layer, which is game x + pad.
-                ((x0 as f32 * 8.0, y0 as f32 * 8.0, x1 as f32 * 8.0, y1 as f32 * 8.0), s as f32 - view.pad)
+                ((x0 as f32 * 8.0, y0 as f32 * 8.0, x1 as f32 * 8.0, y1 as f32 * 8.0), *s as f32 - view.pad)
             })
             .collect();
         HudLayout { boxes }
@@ -2884,48 +3192,18 @@ impl HudLayout {
         let mut placed: Vec<(Box2, f32)> = Vec::new();
         for &entry in view.hud_depths.iter().take_while(|&&e| e != 0) {
             let entry = entry as usize;
-            let first = entry & ((1 << romset::HUD_DEPTH_SPAN_SHIFT) - 1);
-            let last = first + (entry >> romset::HUD_DEPTH_SPAN_SHIFT & 63);
-            let at = |p: &crate::raster::Poly| {
-                let k = p.key * 1000.0;
-                k > first as f32 - 0.5 && k < last as f32 + 0.5
-            };
-            // Per model: its box, and whether a polygon of it is flat.
-            let mut models = std::collections::BTreeMap::<(u32, usize), (Box2, bool)>::new();
-            for p in polys.iter().filter(|p| at(p)) {
-                let (m, flat) =
-                    models.entry((p.block, p.window)).or_insert(((f32::MAX, f32::MAX, f32::MIN, f32::MIN), false));
-                let (mut near, mut far) = (f32::MIN, f32::MAX);
-                for v in &p.points {
-                    *m = (m.0.min(v.x), m.1.min(v.y), m.2.max(v.x), m.3.max(v.y));
-                    (near, far) = (near.max(v.iz), far.min(v.iz));
-                }
-                *flat |= near - far <= near * FLAT_TOLERANCE;
-                if !full_width(p.clip) {
-                    *m = p.clip;
-                }
-            }
-            models.retain(|_, (b, flat)| *flat && b.2 - b.0 < WIDTH as f32 * HUD_MODEL_MAX_WIDTH);
-            // The part on the screen counts: a marker at a map's bottom edge
-            // may reach below it.
-            for (b, _) in models.values_mut() {
-                (b.1, b.3) = (b.1.clamp(0.0, HEIGHT as f32), b.3.clamp(0.0, HEIGHT as f32));
-            }
+            let models = depth_models(polys, entry);
             // Rounded as the tile layer rounds (`View::hud_x`).
             let rounded = |dx: f32| if dx == 0.0 { 0.0 } else { dx + view.pad - view.pad.round() };
-            let area = |b: Box2| (b.2 - b.0) * (b.3 - b.1);
             let shift = |b: Box2| {
                 match (entry & romset::HUD_DEPTH_THIRD != 0, entry & romset::HUD_DEPTH_BESIDE != 0) {
                     (false, false) => return rounded(self.shift_under(b)),
-                    (false, true) => {
-                        let on = placed.iter().find(|(o, _)| area(*o) >= area(b) && within(*o, centre(b)));
-                        return on.map_or(0.0, |&(_, dx)| dx);
-                    }
+                    (false, true) => return placed.iter().find(|(o, _)| lies_on(b, *o)).map_or(0.0, |&(_, dx)| dx),
                     (true, _) => {}
                 }
                 let base = models
                     .values()
-                    .map(|m| m.0)
+                    .copied()
                     .filter(|&o| area(o) > area(b) && within(o, centre(b)))
                     .max_by(|a, b| area(*a).total_cmp(&area(*b)))
                     .unwrap_or(b);
@@ -2942,9 +3220,9 @@ impl HudLayout {
                     _ => third_offset(view, centre(base).0) as f32 - view.pad.round(),
                 }
             };
-            let moves: std::collections::BTreeMap<_, _> = models.iter().map(|(k, m)| (*k, shift(m.0))).collect();
-            placed.extend(models.iter().map(|(k, m)| (m.0, moves[k])));
-            for p in polys.iter_mut().filter(|p| at(p)) {
+            let moves: std::collections::BTreeMap<_, _> = models.iter().map(|(k, &m)| (*k, shift(m))).collect();
+            placed.extend(models.iter().map(|(k, &m)| (m, moves[k])));
+            for p in polys.iter_mut().filter(|p| at_depth(entry, p)) {
                 if let Some(&dx) = moves.get(&(p.block, p.window)) {
                     shift_poly(p, dx);
                 }
@@ -2996,6 +3274,67 @@ impl HudLayout {
 
 /// A box (x0, y0, x1, y1) in game pixels.
 type Box2 = (f32, f32, f32, f32);
+
+/// Whether a polygon is at a [`romset::HUD_DEPTH`] entry's depth.
+fn at_depth(entry: usize, p: &crate::raster::Poly) -> bool {
+    let first = entry & ((1 << romset::HUD_DEPTH_SPAN_SHIFT) - 1);
+    let last = first + (entry >> romset::HUD_DEPTH_SPAN_SHIFT & 63);
+    let k = p.key * 1000.0;
+    k > first as f32 - 0.5 && k < last as f32 + 0.5
+}
+
+/// The HUD models at an entry's depth, by object block and window, and the
+/// box of each ([`HudLayout::anchor_depths`]).
+fn depth_models(polys: &[crate::raster::Poly], entry: usize) -> std::collections::BTreeMap<(u32, usize), Box2> {
+    // Per model: its box, and whether a polygon of it is flat.
+    let mut models = std::collections::BTreeMap::<(u32, usize), (Box2, bool)>::new();
+    for p in polys.iter().filter(|p| at_depth(entry, p)) {
+        let (m, flat) = models.entry((p.block, p.window)).or_insert(((f32::MAX, f32::MAX, f32::MIN, f32::MIN), false));
+        let (mut near, mut far) = (f32::MIN, f32::MAX);
+        for v in &p.points {
+            *m = (m.0.min(v.x), m.1.min(v.y), m.2.max(v.x), m.3.max(v.y));
+            (near, far) = (near.max(v.iz), far.min(v.iz));
+        }
+        *flat |= near - far <= near * FLAT_TOLERANCE;
+        if !full_width(p.clip) {
+            *m = p.clip;
+        }
+    }
+    models.retain(|_, (b, flat)| *flat && b.2 - b.0 < WIDTH as f32 * HUD_MODEL_MAX_WIDTH);
+    // The part on the screen counts: a marker at a map's bottom edge may
+    // reach below it.
+    let on_screen = |b: Box2| (b.0, b.1.clamp(0.0, HEIGHT as f32), b.2, b.3.clamp(0.0, HEIGHT as f32));
+    models.into_iter().map(|(k, (b, _))| (k, on_screen(b))).collect()
+}
+
+/// The polygons of the HUD models at `view`'s listed depths
+/// ([`View::hud_depths`]), each by its object block and texture header: so
+/// they are known again in the same frame drawn from another camera, where
+/// they are at no such depth. A model that would go with another and is on
+/// none (the flash of a shot at the depth of `vcop`'s bar) is not one.
+pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::collections::HashSet<(u32, [u16; 4])> {
+    let (mut parts, mut found) = (std::collections::HashSet::new(), Vec::<Box2>::new());
+    for &entry in view.hud_depths.iter().take_while(|&&e| e != 0) {
+        let entry = entry as usize;
+        let mut models = depth_models(polys, entry);
+        if entry & romset::HUD_DEPTH_THIRD == 0 && entry & romset::HUD_DEPTH_BESIDE != 0 {
+            models.retain(|_, b| found.iter().any(|&o| lies_on(*b, o)));
+        }
+        let of = |p: &&crate::raster::Poly| at_depth(entry, p) && models.contains_key(&(p.block, p.window));
+        parts.extend(polys.iter().filter(of).map(|p| (p.block, p.header)));
+        found.extend(models.values());
+    }
+    parts
+}
+
+fn area(b: Box2) -> f32 {
+    (b.2 - b.0) * (b.3 - b.1)
+}
+
+/// Whether a model at `b` is on a larger one (or one its size) at `on`.
+fn lies_on(b: Box2, on: Box2) -> bool {
+    area(on) >= area(b) && within(on, centre(b))
+}
 
 fn centre(b: Box2) -> (f32, f32) {
     ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0)
@@ -3941,6 +4280,53 @@ mod tests {
         assert_eq!(word_moves(&[([1, 12, 44, 46], RED), ([49, 60, 44, 46], RED)]), [-1, 1]);
     }
 
+    /// Life bars on both sides of a clock keep to their edges from full to
+    /// nearly empty, whichever way they drain and whoever is losing: they
+    /// don't jump as one starts to drain.
+    #[test]
+    fn life_bars_keep_their_edges_as_they_drain() {
+        let clock = ([29, 32, 1, 4], GOLD);
+        for (l, r) in [(18, 18), (18, 12), (9, 18), (5, 5), (1, 18), (18, 1)] {
+            let to_the_edge = [([7, 7 + l - 1, 2, 3], RED), ([55 - r, 54, 2, 3], RED), clock];
+            assert_eq!(word_moves(&to_the_edge)[..2], [-1, 1], "{l} {r}");
+        }
+        // Near the clock: full, both; then one drained towards its edge.
+        assert_eq!(word_moves(&[([4, 25, 2, 3], RED), ([36, 57, 2, 3], RED), clock])[..2], [-1, 1]);
+        assert_eq!(word_moves(&[([4, 11, 2, 3], RED), ([36, 57, 2, 3], RED), clock])[..2], [-1, 1]);
+    }
+
+    /// A HUD of hundreds of dots is laid out in bounded work (pairs of pieces
+    /// are looked at once, not again after every cut), and every dot is in
+    /// one element.
+    #[test]
+    fn a_dotted_map_has_every_dot_once() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for i in 0..21 * 16 {
+            let (cx, cy) = (i % 21 * 3, i / 21 * 3);
+            for y in cy * 8..cy * 8 + 7 {
+                for x in (cx * 8..cx * 8 + 7).filter(|&x| x < WIDTH) {
+                    hud[y * WIDTH + x] = Some(if i % 2 == 0 { RED } else { GOLD });
+                }
+            }
+        }
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let mut cells: Vec<usize> = hud_elements(&hud, &view).into_iter().flat_map(|e| e.0).collect();
+        cells.sort_unstable();
+        let used = (0..CELLS_Y).flat_map(|y| (0..WIDTH / 8).map(move |x| y * CELLS_X + x));
+        let used: Vec<usize> = used.filter(|c| hud[c / CELLS_X * 8 * WIDTH + c % CELLS_X * 8].is_some()).collect();
+        assert_eq!(cells, used);
+    }
+
+    /// The colour numbers stay right as their table grows.
+    #[test]
+    fn colours_keep_their_numbers() {
+        let mut n = Numbers::default();
+        let colour = |i: u32| [i as u8, (i >> 8) as u8, (i * 7) as u8];
+        let first: Vec<u32> = (0..5000).map(|i| n.of(colour(i))).collect();
+        assert_eq!(first, (0..5000).collect::<Vec<_>>());
+        assert!((0..5000).all(|i| n.of(colour(i)) == i && n.known[i as usize] == colour(i)));
+    }
+
     /// Rows of a made-up HUD plane: the first, the last, and the colour at
     /// the left edge, in the middle and at the right edge.
     type CoverRows = (usize, usize, [Option<[u8; 3]>; 3]);
@@ -3955,7 +4341,7 @@ mod tests {
                 hud[(y + 1) * WIDTH - 16..][..16].fill(r);
             }
         }
-        let shift = hud_shifts(&hud, view, has_3d);
+        let shift = hud_shifts(view, has_3d, || hud_elements(&hud, view).into());
         place_hud(&hud, &shift, view, has_3d).0
     }
 
@@ -3991,9 +4377,11 @@ mod tests {
         assert_eq!(ends(&[(24, 79, [BLACK; 3])], 40), (None, None));
         // A slant: the next row is mostly in the cover's colour still.
         assert_eq!(ends(&[(0, 39, [BLACK; 3]), (40, 40, [None, BLACK, BLACK])], 10), (None, None));
-        // Not with the HUD centred, on a page, without 3D, or at 4:3.
-        for (hud, has_3d) in [(Hud::Center, true), (Hud::Page, true), (Hud::Edges, false)] {
-            assert_eq!(cover_layer(&bars, &View { hud, ..view }, has_3d)[0], None);
+        // With the HUD centred too, but not on a page, without 3D, or at 4:3.
+        assert_eq!(cover_layer(&bars, &View { hud: Hud::Page { black: false }, ..view }, true)[0], None);
+        for hud in [Hud::Center, Hud::Edges] {
+            assert_eq!(cover_layer(&bars, &View { hud, ..view }, true)[0], BLACK);
+            assert_eq!(cover_layer(&bars, &View { hud, ..view }, false)[0], None);
         }
         let native = View::new(384, 4.0 / 3.0, Hud::Edges);
         assert_eq!(cover_layer(&bars, &native, true).len(), WIDTH * HEIGHT);
@@ -4014,8 +4402,8 @@ mod tests {
     }
 
     /// A checkered rectangle over the whole frame dims a wide view's sides
-    /// too; an opaque one, a smaller one and the centred HUD's do not, and it
-    /// does not make a scene of what is behind it.
+    /// too, wherever the HUD is; an opaque one and a smaller one do not, and
+    /// it does not make a scene of what is behind it.
     #[test]
     fn a_dimmed_picture_is_dimmed_to_the_edges() {
         let left = |b: (f32, f32, f32, f32), checker: bool, hud: Hud| {
@@ -4031,7 +4419,7 @@ mod tests {
         assert_eq!(left(frame, true, Hud::Edges), (0.0, 0.0));
         assert_eq!(left((-83.0, -56.0, 579.0, 440.0), true, Hud::Edges), (0.0, 0.0));
         assert_eq!(left(frame, false, Hud::Edges).0, at_4_3);
-        assert_eq!(left(frame, true, Hud::Center).0, at_4_3);
+        assert_eq!(left(frame, true, Hud::Center), (0.0, 0.0));
         assert_eq!(left((0.0, 100.0, 496.0, 300.0), true, Hud::Edges).0, at_4_3);
     }
 
@@ -4046,10 +4434,11 @@ mod tests {
         }
         palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
         let base = vec![[9; 3]; WIDTH * HEIGHT];
-        let at = |hud| widen_base(&tiles, &palette, false, &base, 20, hud, None)[0];
+        let at = |hud| widen_base(&tiles, &palette, false, &base, 20, hud, (None, &Pan::default()))[0];
         assert_ne!(at(Some(Hud::Edges)), [0; 3]);
         assert_eq!(at(Some(Hud::Center)), at(Some(Hud::Edges)));
-        assert_eq!((at(Some(Hud::Page)), at(None)), ([0; 3], [0; 3]));
+        assert_eq!(at(Some(Hud::Page { black: false })), at(Some(Hud::Edges)));
+        assert_eq!((at(Some(Hud::Page { black: true })), at(None)), ([0; 3], [0; 3]));
     }
 
     /// How much of a wide view's sides the 3D covers: none by a model in the
@@ -4067,6 +4456,12 @@ mod tests {
         let mut window = hud_quad((-300.0, -10.0, 800.0, 400.0), 1000.0, 1, 0.1);
         window.clip = (100.0, 0.0, 300.0, 384.0);
         assert_eq!(crate::raster::side_cover(&[window], &view), 0.0);
+        // The same at any width: a floor that ends 100 pixels out covers all
+        // of 16:9's sides and a quarter of 32:9's, and is a scene in both.
+        for b in [(-100.0, -10.0, 596.0, 400.0), (-300.0, 200.0, 540.0, 400.0), (-50.0, -10.0, 520.0, 300.0)] {
+            let at = [16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0].map(|a| cover(b, &View::new(384, a, Hud::Edges)));
+            assert!(at[0] > 0.0 && at[0] == at[1] && at[1] == at[2], "{b:?}: {at:?}");
+        }
     }
 
     /// The HUD of a page (tiles drawn to both side edges, no 3D at the sides)
@@ -4096,15 +4491,101 @@ mod tests {
             }
         }
         palette[0x10 * 2..][..2].copy_from_slice(&0x7fffu16.to_le_bytes());
-        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &view), Hud::Center);
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &view), Hud::Page { black: false });
         assert_eq!(hud(&tiles, &palette, &[quad(-300.0, 800.0)], &view), Hud::Edges);
         // A bright backdrop colour would glare beside the page.
         let mut bright = palette.clone();
         bright[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
-        assert_eq!(hud(&tiles, &bright, &[quad(200.0, 300.0)], &view), Hud::Page);
+        assert_eq!(hud(&tiles, &bright, &[quad(200.0, 300.0)], &view), Hud::Page { black: true });
         assert_eq!(hud(&tiles, &palette, &[], &view), Hud::Edges);
         let narrow = View::new(384, 4.0 / 3.0, Hud::Edges);
         assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &narrow), Hud::Edges);
+        // With the HUD asked for in the middle it stays there; the bright
+        // sides go black all the same.
+        let centre = View { hud: Hud::Center, ..view };
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &centre), Hud::Page { black: false });
+        assert_eq!(hud(&tiles, &bright, &[quad(200.0, 300.0)], &centre), Hud::Page { black: true });
+        assert_eq!(hud(&tiles, &bright, &[quad(-300.0, 800.0)], &centre), Hud::Center);
+        // A card over the whole frame is no page: it goes on to the edges.
+        let planes = Planes {
+            base: vec![[0; 3]; WIDTH * HEIGHT],
+            hud: vec![Some([255; 3]); WIDTH * HEIGHT],
+            elements: Default::default(),
+        };
+        assert_eq!(page_rows(&planes, &tiles, &palette, &view), 0);
+        let mut art = planes;
+        art.hud[WIDTH * HEIGHT / 2] = Some([9; 3]);
+        assert_eq!(page_rows(&art, &tiles, &palette, &view), HEIGHT);
+        // One with a picture on it is, with black sides, but not over a scene.
+        let decided = |art: bool, no_scene: bool| {
+            let mut hud = vec![Some([255; 3]); WIDTH * HEIGHT];
+            hud[WIDTH * HEIGHT / 2 + WIDTH / 2] = Some(if art { BLUE } else { [255; 3] });
+            let planes = Planes { base: vec![[0; 3]; WIDTH * HEIGHT], hud, elements: Default::default() };
+            frame_view_with(&tiles, &palette, &view, || planes.into(), || no_scene).hud
+        };
+        assert_eq!(decided(true, true), Hud::Page { black: true });
+        assert_eq!((decided(false, true), decided(true, false)), (Hud::Edges, Hud::Edges));
+    }
+
+    /// A map being panned goes on past the sides in the frame it is at scroll
+    /// zero too; one that stops there, or is redrawn there, is a page.
+    #[test]
+    fn a_pan_passes_zero_without_a_page() {
+        let tiles = |scroll: u16, tile: u16| {
+            let mut t = vec![0u8; 0x10_0000];
+            for map in [2, 3] {
+                t[HSCROLL + 2 * map..][..2].copy_from_slice(&scroll.to_le_bytes());
+                for i in 0..0x1000 {
+                    t[map * 0x2000 + i * 2..][..2].copy_from_slice(&tile.to_le_bytes());
+                }
+            }
+            t
+        };
+        let none = Pan::default();
+        // Per frame: its number, the scroll and the tile; then whether the
+        // last one is still panning.
+        let pans = |frames: &[(u64, u16, u16)]| {
+            let mut t = PanTracker::default();
+            frames.iter().map(|&(f, s, tile)| t.update(f, &tiles(s, tile))).last().unwrap() != none
+        };
+        assert!(!pans(&[(1, 0, 1)]));
+        assert!(pans(&[(1, 2, 1), (2, 0, 1)]));
+        // Drawn again, and with a frame left out.
+        assert!(pans(&[(1, 2, 1), (2, 0, 1), (2, 0, 1)]));
+        assert!(pans(&[(1, 2, 1), (3, 0, 1)]));
+        // It stays at zero.
+        assert!(!pans(&[(1, 2, 1), (2, 0, 1), (3, 0, 1), (4, 0, 1)]));
+        // Another picture, a loaded state, an earlier frame.
+        assert!(!pans(&[(1, 2, 1), (2, 0, 9)]));
+        assert!(!pans(&[(1, 2, 1), (90, 0, 1)]));
+        assert!(!pans(&[(5, 2, 1), (4, 0, 1)]));
+        // What it says is what `goes_on` goes by.
+        let mut t = PanTracker::default();
+        t.update(1, &tiles(2, 1));
+        let pan = t.update(2, &tiles(0, 1));
+        assert!(goes_on(&tiles(0, 1), &pan, 0, 100) && goes_on(&tiles(0, 1), &pan, WIDTH - 1, 100));
+        assert!(!goes_on(&tiles(0, 1), &none, 0, 100));
+    }
+
+    /// The HUD models at a game's depths are known by block and texture: flat
+    /// ones, not scenery at the same depth, nor a model that would go with
+    /// another and is on none.
+    #[test]
+    fn hud_models_are_known_by_depth() {
+        let entries = [romset::hud_depth(10, 10), romset::hud_depth_on(20, 20)];
+        let view = View::new(384, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &entries);
+        let bar = (300.0, 20.0, 400.0, 40.0);
+        let polys = [
+            hud_quad(bar, 0.01, 1, 0.0),
+            hud_quad((310.0, 25.0, 390.0, 35.0), 0.02, 2, 0.0), // on the bar
+            hud_quad((100.0, 200.0, 180.0, 210.0), 0.02, 3, 0.0), // on nothing
+            hud_quad(bar, 0.01, 4, 0.5),                        // tilted
+            hud_quad(bar, 0.5, 5, 0.0),                         // elsewhere
+            hud_quad((0.0, 0.0, 496.0, 384.0), 0.01, 6, 0.0),   // a fade
+        ];
+        let mut blocks: Vec<u32> = hud_model_parts(&polys, &view).into_iter().map(|p| p.0).collect();
+        blocks.sort_unstable();
+        assert_eq!(blocks, [1, 2]);
     }
 
     /// A gauge whose text grows over the split column (daytona in a crash)
@@ -5145,7 +5626,7 @@ mod tests {
         let w = WIDTH + 2 * side;
         let widen = |tiles: &[u8], has_3d: bool| {
             let (base, _) = tile_planes_fast(tiles, &palette, false);
-            widen_base(tiles, &palette, false, &base, side, has_3d.then_some(Hud::Edges), None)
+            widen_base(tiles, &palette, false, &base, side, has_3d.then_some(Hud::Edges), (None, &Pan::default()))
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
         let out = widen(&tiles, true);
@@ -5189,7 +5670,7 @@ mod tests {
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
         let (base, _) = tile_planes_fast(&tiles, &palette, false);
-        let out = widen_base(&tiles, &palette, false, &base, side, Some(Hud::Edges), None);
+        let out = widen_base(&tiles, &palette, false, &base, side, Some(Hud::Edges), (None, &Pan::default()));
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));
         // The ring: u = x - 100 runs 512 pixels in each map in turn. Left of the frame, u from

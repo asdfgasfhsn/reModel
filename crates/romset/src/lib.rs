@@ -938,7 +938,8 @@ pub const fn hud_split(x: usize, y: usize) -> usize {
 }
 
 /// The bit that marks a [`Game::hud_element_windows`] entry as a depth
-/// ([`hud_depth`], [`hud_depth_third`]), not a window number.
+/// ([`hud_depth`], [`hud_depth_third`], [`hud_depth_beside`],
+/// [`hud_depth_on`]), not a window number.
 pub const HUD_DEPTH: usize = 1 << 31;
 
 /// The bit of a [`HUD_DEPTH`] entry that says its models go by their own
@@ -1111,8 +1112,10 @@ pub struct Game {
     /// (after the first) that is one full-screen polygon, for a game whose
     /// window numbers move with the camera. [`HUD_SCREEN_POLYS`] stands for
     /// the flat polygons at sort depth 0 in any window, moved together by
-    /// the third of the screen they are in. [`hud_depth`] and
-    /// [`hud_depth_third`] name HUD models by their depth, in any window.
+    /// the third of the screen they are in. [`hud_depth`],
+    /// [`hud_depth_third`], [`hud_depth_beside`] and [`hud_depth_on`] name
+    /// HUD models by their depth, in any window, and say what each moves
+    /// with.
     pub hud_element_windows: &'static [usize],
     /// The panorama a game streams into a scrolled tile map, for wide views.
     pub sky: Option<&'static SkySpec>,
