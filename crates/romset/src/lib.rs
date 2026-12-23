@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use locate::{Candidate, HashCache, Locator};
+pub use locate::{ScanAt, Watch};
 
 pub use bindings::Bindings;
 pub use bumps::{Bump, BumpReader, Bumps, Jolts};
@@ -1779,8 +1780,29 @@ impl Drop for BlockScope {
 
 /// [`sets_with_clones`] with the hash cache given.
 pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
-    let out = sets_with_clones_scan(root, cache);
+    let out = sets_with_clones_scan(root, cache, &mut |_| true);
     release_blocks(root);
+    out.map_or_else(Vec::new, |s| s.sets)
+}
+
+/// What a watched scan found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scanned {
+    /// As [`sets_with_clones`] lists them.
+    pub sets: Vec<String>,
+    /// How many files the folder holds.
+    pub files: usize,
+}
+
+/// [`sets_with_clones`], telling `watch` each file before it is read and then each
+/// set or game checked. None once `watch` returns false: nothing is written then.
+pub fn sets_with_clones_watched(root: &Path, watch: &mut Watch) -> Option<Scanned> {
+    let mut cache = HashCache::user();
+    let out = sets_with_clones_scan(root, &mut cache, watch);
+    release_blocks(root);
+    if out.is_some() {
+        cache.save();
+    }
     out
 }
 
@@ -1794,23 +1816,29 @@ fn release_blocks(root: &Path) {
     let _ = root;
 }
 
-fn sets_with_clones_scan(root: &Path, cache: &mut HashCache) -> Vec<String> {
+fn sets_with_clones_scan(root: &Path, cache: &mut HashCache, watch: &mut Watch) -> Option<Scanned> {
     let mut out = Vec::new();
     let sets = sets_in(root);
     let mut locator = Locator::cached(root, cache);
+    let files = locator.walk(watch)?;
+    let mut check = |file: &str| watch(ScanAt { done: files, total: files, file }).then_some(());
     for set in &sets {
+        check(set)?;
         out.push(set.clone());
         if let Ok(parent) = games::find(set) {
             push_variants(root, parent, &sets, &mut locator, cache, &mut out);
         }
     }
     for game in games::ALL {
-        if !sets.iter().any(|s| s == game.id) && has_every_chip(game, &mut locator, cache) {
-            out.push(game.id.to_string());
-            push_variants(root, game, &sets, &mut locator, cache, &mut out);
+        if !sets.iter().any(|s| s == game.id) {
+            check(game.id)?;
+            if has_every_chip(game, &mut locator, cache) {
+                out.push(game.id.to_string());
+                push_variants(root, game, &sets, &mut locator, cache, &mut out);
+            }
         }
     }
-    out
+    Some(Scanned { sets: out, files })
 }
 
 /// The variants of `parent` that play, have no set of their own in `sets` and whose own chips
@@ -2545,6 +2573,8 @@ mod locate_tests {
         let mut cache = HashCache::at(&file);
         let warm = sets_with_clones_in(&root, &mut cache);
         assert_eq!(cold, plain, "the cache changes nothing");
+        let watched = sets_with_clones_scan(&root, &mut HashCache::memory(), &mut |_| true).unwrap();
+        assert_eq!((watched.sets, watched.files), (plain.clone(), sets.len()), "nor does watching");
         assert_eq!(warm, plain, "nor does a cache hit");
         assert!(file.with_file_name("sha1.tsv.index").exists());
         let (opened, cached) = Locator::cached(&root, &HashCache::at(&file)).walk_stats();
@@ -2553,6 +2583,41 @@ mod locate_tests {
         assert!(plain.contains(&second), "{second} (linked under another name) not in {plain:?}");
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&cachedir).unwrap();
+    }
+
+    #[test]
+    fn a_watched_scan_counts_every_file_and_stops_when_told() {
+        let root = tmp("watched");
+        fs::create_dir_all(root.join("sub/deeper")).unwrap();
+        for f in ["a.zip", "b.bin", "sub/c.bin", "sub/deeper/d.zip", ".hidden"] {
+            fs::write(root.join(f), b"not a zip").unwrap();
+        }
+        let file = tmp("watched-cache").join("sha1.tsv");
+        let mut seen = Vec::new();
+        let done = sets_with_clones_scan(&root, &mut HashCache::at(&file), &mut |at| {
+            if at.total > 0 && at.done < at.total {
+                seen.push((at.done, at.total, at.file.to_string()));
+            }
+            true
+        })
+        .unwrap();
+        let named: Vec<_> = seen.iter().map(|(d, t, f)| (*d, *t, f.as_str())).collect();
+        assert_eq!(named, [(0, 4, "a.zip"), (1, 4, "b.bin"), (2, 4, "c.bin"), (3, 4, "d.zip")]);
+        assert_eq!(done.files, 4);
+        assert_eq!(done.sets, sets_with_clones_in(&root, &mut HashCache::memory()));
+        // Stopped while listing, while reading and while checking.
+        for stop in [0, 5, 9] {
+            let mut n = 0;
+            let out = sets_with_clones_scan(&root, &mut HashCache::memory(), &mut |_| {
+                n += 1;
+                n <= stop
+            });
+            assert_eq!(out, None, "stopped after {stop}");
+        }
+        // A folder that isn't there holds nothing.
+        let gone = sets_with_clones_scan(&root.join("gone"), &mut HashCache::memory(), &mut |_| true);
+        assert_eq!(gone, Some(Scanned { sets: Vec::new(), files: 0 }));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
