@@ -122,7 +122,7 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
         keys(0),
         percent(now.scanlines, None),
         "How dark the gap between two of the game's lines is.",
-        move |t, v| tune(t, &|f| f.scanlines = changed(v, own.scanlines)),
+        move |t, v| tune(t, &|f| f[0] = changed(v, own.scanlines)),
     ));
     let masks: Vec<(gpu::Mask, String)> = gpu::Mask::ALL.map(|m| (m, m.label().to_string())).into();
     rows.push(out.pick(
@@ -132,14 +132,14 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
         masks,
         &now.mask,
         "The tube's pattern of red, green and blue.",
-        move |t, m| tune(t, &|f| f.mask = Some(m).filter(|m| *m != own.mask)),
+        move |t, m| tune(t, &|f| f[1] = Some(m).filter(|m| *m != own.mask).map(|m| m as u8)),
     ));
     let (id, help) = (("curve", "Curve"), "How far the picture bulges, and its corners round.");
     rows.push(if gun(cx.view.game) {
         out.unavailable(cx, id, keys(2), "Light-gun games are flat", help)
     } else {
         let slider = percent(now.curve, Some("Flat"));
-        out.slider(cx, id, keys(2), slider, help, move |t, v| tune(t, &|f| f.curve = changed(v, own.curve)))
+        out.slider(cx, id, keys(2), slider, help, move |t, v| tune(t, &|f| f[2] = changed(v, own.curve)))
     });
     rows.push(out.slider(
         cx,
@@ -147,7 +147,7 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
         keys(3),
         percent(now.glow, Some("Off")),
         "Light spread in the glass.",
-        move |t, v| tune(t, &|f| f.glow = changed(v, own.glow)),
+        move |t, v| tune(t, &|f| f[3] = changed(v, own.glow)),
     ));
     out.group("Filter", rows);
 }

@@ -27,6 +27,7 @@ mod photo;
 pub mod pipes;
 mod scale;
 mod screen;
+pub mod stamps;
 mod temporal;
 mod tiles;
 

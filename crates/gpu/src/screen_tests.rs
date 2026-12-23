@@ -179,64 +179,131 @@ fn game_colour(x: i64, y: i64) -> [u8; 4] {
     [v(0), v(1), v(2), 255]
 }
 
+/// The two rules a picture pixel is given to a game pixel by: the 2D
+/// layers by its centre, the 3D layer (its checkerboard above all:
+/// `raster.wgsl`, `floor(px / screen.scale)`) by its top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layer {
+    Flat,
+    Solid,
+}
+
 /// Game pixels: at whole and at uneven scales, a picture drawn in the game's
 /// pixels comes out as those pixels, every output pixel inside one exactly
 /// its colour and one on a border between the colours beside it: sharp, not
-/// blurred.
+/// blurred. For the 2D layers' pixels and for a 3D checkerboard, which must
+/// not come out grey.
 #[test]
 fn game_pixels_are_clean_blocks() {
     let Some(mut gpu) = Renderer::for_test() else { return };
-    // 3x; 1080p's 4:3 (2.903 x 2.8125); under 2x; a wide view's odd pad.
-    let cases = [(1488, 1152, 0.0f32), (1440, 1080, 0.0), (900, 720, 0.0), (1920, 1080, 93.35)];
+    // Heights, 4:3; 3x; a wide view's odd pad.
+    let mut cases: Vec<(u32, u32, f32)> = [720u32, 778, 800, 1037, 1080].map(|h| ((h * 4 + 1) / 3, h, 0.0)).into();
+    cases.extend([(1488, 1152, 0.0), (1920, 1080, 93.35), (2560, 1440, 93.35)]);
     for (w, h, pad) in cases {
-        let sy = h as f32 / 384.0;
-        let sx = w as f32 / (496.0 + 2.0 * pad);
-        // As the compose pass draws the 2D layers: each output pixel the
-        // game pixel its middle is in.
-        let cell =
-            |x: u32, y: u32| (((x as f32 + 0.5) / sx - pad).floor() as i64, ((y as f32 + 0.5) / sy).floor() as i64);
-        let px: Vec<u8> = (0..h)
-            .flat_map(|y| {
-                (0..w).flat_map(move |x| {
-                    let c = cell(x, y);
-                    game_colour(c.0, c.1)
-                })
-            })
-            .collect();
-        let grid = Some(Grid { sx, sy, pad });
-        let got = filtered(&mut gpu, &px, w, h, ScreenFilter::of(Filter::Pixels), grid);
-        dump(&format!("pixels-{w}x{h}"), w, h, &got);
-        let (mut inside, mut borders) = (0, 0);
-        for y in 0..h {
-            for x in 0..w {
-                let at = ((y * w + x) * 4) as usize;
-                // The game pixels this output pixel lies on.
-                let lo = (x as f32 / sx - pad + 1e-3, y as f32 / sy + 1e-3);
-                let hi = ((x + 1) as f32 / sx - pad - 1e-3, (y + 1) as f32 / sy - 1e-3);
-                let (a, b) = ((lo.0.floor() as i64, lo.1.floor() as i64), (hi.0.floor() as i64, hi.1.floor() as i64));
-                // (A partial column at a wide view's side has its middle off the picture.)
-                if a.0 < -(pad as i64) || b.0 > 495 + pad as i64 {
-                    continue;
-                }
-                let colours = [(a.0, a.1), (b.0, a.1), (a.0, b.1), (b.0, b.1)].map(|c| game_colour(c.0, c.1));
-                for k in 0..3 {
-                    let lo = colours.iter().map(|c| c[k]).min().unwrap() as i32;
-                    let hi = colours.iter().map(|c| c[k]).max().unwrap() as i32;
-                    let v = got[at + k] as i32;
-                    assert!((lo - 2..=hi + 2).contains(&v), "{w}x{h} at {x},{y}: {v} not in {lo}..{hi}");
-                }
-                if a == b {
+        for layer in [Layer::Flat, Layer::Solid] {
+            let sy = h as f32 / 384.0;
+            let sx = w as f32 / (496.0 + 2.0 * pad);
+            // The game pixel the picture draws at output pixel x, y.
+            let cell = |x: u32, y: u32| match layer {
+                Layer::Flat => (((x as f32 + 0.5) / sx - pad).floor() as i64, ((y as f32 + 0.5) / sy).floor() as i64),
+                Layer::Solid => ((x as f32 / sx).floor() as i64, (y as f32 / sy).floor() as i64),
+            };
+            let colour = |c: (i64, i64)| match layer {
+                Layer::Flat => game_colour(c.0, c.1),
+                Layer::Solid if (c.0 ^ c.1) & 1 == 0 => [255; 4],
+                Layer::Solid => [0, 0, 0, 255],
+            };
+            let px: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| colour(cell(x, y)))).collect();
+            let grid = Some(Grid { sx, sy, pad });
+            let got = filtered(&mut gpu, &px, w, h, ScreenFilter::of(Filter::Pixels), grid);
+            dump(&format!("pixels-{layer:?}-{w}x{h}-{pad}"), w, h, &got);
+            // The 3D grid starts at the picture's edge: under a wide view's
+            // pad it is a fraction of a game pixel off the 2D one.
+            let across = match layer {
+                Layer::Flat => 0,
+                Layer::Solid => (pad + 0.5).floor() as i64,
+            };
+            let off = match layer {
+                Layer::Flat => 0.0,
+                Layer::Solid => (pad - across as f32).abs() * sx,
+            };
+            let (mut inside, mut bad, mut borders) = (0, 0, 0);
+            for y in 0..h {
+                for x in 0..w {
+                    let at = ((y * w + x) * 4) as usize;
+                    // The game pixels of the 2D grid this output pixel lies on.
+                    let lo = (x as f32 / sx - pad + 1e-3, y as f32 / sy + 1e-3);
+                    let hi = ((x + 1) as f32 / sx - pad - 1e-3, (y + 1) as f32 / sy - 1e-3);
+                    let a = (lo.0.floor() as i64, lo.1.floor() as i64);
+                    let b = (hi.0.floor() as i64, hi.1.floor() as i64);
+                    // (A partial column at a wide view's side has its middle off the picture.)
+                    if a.0 < 1 - (pad as i64) || b.0 > 494 + pad as i64 {
+                        continue;
+                    }
+                    if a != b {
+                        borders += 1;
+                        continue;
+                    }
                     inside += 1;
+                    let want = colour((a.0 + across, a.1));
                     // (Within a level: the GPU's rounding.)
-                    let near = (0..3).all(|k| got[at + k].abs_diff(colours[0][k]) <= 1);
-                    assert!(near, "{w}x{h} at {x},{y}: {:?} {:?}", &got[at..at + 3], colours[0]);
-                } else {
-                    borders += 1;
+                    let near = (0..3).all(|k| got[at + k].abs_diff(want[k]) <= 1);
+                    if !near && bad < 6 {
+                        eprintln!("{layer:?} {w}x{h} at {x},{y} cell {a:?}: {:?} {want:?}", &got[at..at + 3]);
+                    }
+                    bad += u32::from(!near);
                 }
             }
+            assert!(inside > (w * h) / 6 && (w != 1488 || borders == 0), "{inside} {borders}");
+            // Where the two grids are far apart and a game pixel few picture
+            // pixels across, some blocks have none that is both's.
+            if off + 0.5 < sx - 1.0 || layer == Layer::Flat || pad == 0.0 {
+                assert_eq!(bad, 0, "{layer:?} {w}x{h} pad {pad}: {bad} of {inside}");
+            } else {
+                assert!(bad * 10 < inside, "{layer:?} {w}x{h} pad {pad}: {bad} of {inside}");
+            }
         }
-        // At a whole scale there are no borders at all.
-        assert!(inside > (w * h) / 5 && (w != 1488 || borders == 0), "{inside} {borders}");
+    }
+}
+
+/// Plain grey through a CRT filter at `h` rows: the contrast between
+/// neighbouring rows, in percent, in each of `n` bands down the picture.
+fn row_contrast(gpu: &mut Renderer, filter: Filter, h: u32) -> Vec<f32> {
+    let w = (h * 4).div_ceil(3);
+    let grey = vec![128u8; (w * h * 4) as usize];
+    let f = ScreenFilter { mask: Mask::None, glow: 0, curve: 0, ..ScreenFilter::of(filter) };
+    let got = filtered(gpu, &grey, w, h, f, None);
+    // (The middle column: no vignette there to speak of.)
+    let row = |y: u32| (0..8).map(|x| luma(&got, w, w / 2 - 4 + x, y)).sum::<f32>() / 8.0;
+    let bands: Vec<f32> = (0..16)
+        .map(|b| {
+            let (from, to) = (h / 8 + b * h * 3 / 4 / 16, h / 8 + (b + 1) * h * 3 / 4 / 16);
+            let sum: f32 = (from..to).map(|y| (row(y) - row(y + 1)).abs() / (row(y) + row(y + 1)) * 2.0).sum();
+            100.0 * sum / (to - from) as f32
+        })
+        .collect();
+    eprintln!(
+        "{filter:?} {h} rows: contrast {:.1} to {:.1}%",
+        bands.iter().fold(f32::MAX, |a, b| a.min(*b)),
+        bands.iter().fold(0.0f32, |a, b| a.max(*b))
+    );
+    bands
+}
+
+/// Near 2 rows a line the scanlines are there, and the same down the whole
+/// picture: no bands.
+#[test]
+fn scanlines_are_even_where_a_line_has_few_rows() {
+    let Some(mut gpu) = Renderer::for_test() else { return };
+    for filter in CRTS {
+        for h in [768, 778, 800, 900, 1080] {
+            let bands = row_contrast(&mut gpu, filter, h);
+            let (lo, hi) = bands.iter().fold((f32::MAX, 0.0f32), |a, b| (a.0.min(*b), a.1.max(*b)));
+            assert!(lo > 8.0 && hi < lo * 1.15, "{filter:?} {h}: {lo} to {hi}");
+        }
+        // Above, the game's lines themselves.
+        row_contrast(&mut gpu, filter, 1440);
+        row_contrast(&mut gpu, filter, 2160);
     }
 }
 

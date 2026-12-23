@@ -4,7 +4,7 @@
 //! Sound and speed, Photo mode, Back to games, Quit. Save / Load is
 //! a small screen of its own (the slots). The picture has two pages of their
 //! own (`picture`): a list of styles (Arcade original, Sharp, Smooth modern,
-//! CRT, Custom) applied live to the paused game, with a before/after
+//! Comic, Custom) applied live to the paused game, with a before/after
 //! Compare, and an Advanced page with a row for each picture setting. The
 //! other settings come in tabs (Display, Motion, Sound, More), each row
 //! "label ◂ value ▸": left and right change it, and one help line at the

@@ -1676,7 +1676,7 @@ draw, the median of three runs:
 At 1440p and 4K Arcade CRT costs no more than the former CRT look. The
 1080p runs scatter with the GPU's clock (Arcade CRT 0.42, 0.99, 0.98; the
 former look 0.38, 0.89, 0.43), so they settle nothing finer than that both
-are under 1 ms. Not yet measured on a slow or integrated GPU.
+are under 1 ms. An integrated GPU's figures are in docs/enhancements.md, "Screen filters".
 
 ### Run-ahead cost
 
@@ -3883,25 +3883,33 @@ link game the sections that lose some say so. B or Esc goes back one level.
   or the menus, and changes nothing the machine does. It needs the GPU
   path; photo mode and Compare's "before" picture have none.
 
-  Scanlines follow the game's 384 lines at any output size; lines and mask
-  fade out under about 2 output pixels a game line (a window under 770
-  pixels tall), where they would only beat against the pixel grid. Game
+  Scanlines follow the game's 384 lines where a line has over about 3 rows
+  of the screen (a picture 1,230 rows tall or more); under that, where the
+  lines can't be drawn evenly, every other row is darker instead, the same
+  down the whole screen. Both, and the mask, fade out in a picture under
+  about 720 rows. Game
   pixels takes each game pixel from the middle of it in the finished
   picture: 2D layers and HUD come out exactly, 3D as the average of four
   places in the pixel. In a light-gun game the curve is held flat, so the
   gun aims where the picture shows.
 
   **A filter too slow for the machine** (over a quarter of a refresh, 4.2
-  ms at 60 Hz, while frames are late, two windows of 60 frames running) is
+  ms at 60 Hz, and never under 4 ms, while frames are late, two windows of
+  60 frames running; a gap of four refreshes or more is not a late frame),
+  where that would help, the GPU's time for the whole picture being over a
+  refresh with the filter and under one without it, is
   turned off for the run, with a line saying so; the setting is kept, the
   row reads "NAME: off" and choosing the filter again tries it again. This
   needs GPU timestamp queries; without them nothing is turned off.
 
   `--shader NAME` sets the filter for a run (`--shader off` starts without
   one); the older `--crt N` and `--crt off` mean `--shader arcade-crt` and
-  `--shader off`. Settings files from before the filters read as they did
-  look: `preset = crt` is *Sharp* with Arcade CRT, `crt = N` is Arcade CRT
-  and `crt = off` is Off. They are rewritten at the first change.
+  `--shader off`. Settings files from before the filters: `preset = crt` is
+  *Sharp* with Arcade CRT, `crt = N` is Arcade CRT (the strength is gone)
+  and `crt = off` is Off. The old CRT look was part of a style, so a game (or
+  a board's or cabinet's file) with a style of its own and no filter line
+  has no filter while the one under it is the old look's. A `crt` line stays
+  in its file to say so until a filter is chosen there.
 
   **Picture presets.** *Original* is the arcade look and every default:
   nothing that changes the picture (and no smooth motion or run-ahead).

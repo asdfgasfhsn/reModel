@@ -73,11 +73,6 @@ impl Kept {
         ours: impl Fn(&str) -> bool,
         empty: Option<&str>,
     ) -> Result<()> {
-        // The old CRT strength goes with the first write: what it said is in
-        // `shader` by now.
-        let mut now = now.clone();
-        now.remove(super::CRT_KEY);
-        let now = &now;
         let disk = read(path)?;
         let text = match &disk {
             None => whole.to_string(),

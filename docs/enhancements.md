@@ -1312,11 +1312,16 @@ writes it to the window:
 - **CRT filters.** A first pass averages the picture across each of the 384
   lines (4 taps, a row per line). Each output pixel then sums a gaussian
   beam over three lines, wider where brighter and divided by its mean over a
-  line, so brightness is kept on average; then the mask (slot, grille or
+  line, so brightness is kept on average. Under about 3 output rows a game
+  line that beam swings down the picture, so a steady pattern of two rows a
+  line (by the output row, before the curve) takes its place, blended in
+  between 2.83 and 2.99. Then the mask (slot, grille or
   dots, in output pixels), a glow from two smaller copies in linear light, a
   vignette, and for a curved tube the barrel and rounded corners.
-- **Game pixels.** Each game pixel's colour is the average of four places
-  round its middle; an output pixel on a border between game pixels is
+- **Game pixels.** Each game pixel's colour is the average of up to four
+  picture pixels about its middle, taken from those that both the 2D layers
+  (by a pixel's centre) and the 3D layer's checkerboard (by its top-left
+  corner) give to that game pixel; an output pixel on a border between game pixels is
   their mix by coverage, in linear light, so the blocks are sharp at uneven
   scales too.
 
@@ -1324,6 +1329,11 @@ Original shaders, from first principles. Passes after drawing: they change
 nothing the machine does, and no state hash. The filter's GPU time is
 measured with timestamp queries where the device has them (a few frames
 behind). Tests: `screen_tests.rs` (needs a GPU).
+
+Cost on an integrated GPU (Intel Iris Xe, 1920x1080), in million GPU cycles
+a draw, not milliseconds, since its clock wanders: Off 0.31, the former CRT
+look 1.57, Arcade CRT 1.43, Studio CRT 1.38, Lines only 1.23, Game pixels
+1.09. All run at full speed there.
 
 #### Bloom
 

@@ -205,6 +205,10 @@ fn says(layer: &Layer, key: &str, game: Option<&Game>) -> Option<(String, Option
 /// beside it too.
 fn drop_keys(layer: &mut Layer, keys: &[&'static str], rows: bool) {
     let style = rows && keys.contains(&"preset");
+    // (A filter saved or removed is no longer the old CRT line's.)
+    if keys.contains(&"shader") {
+        layer.remove(super::CRT_KEY);
+    }
     // (The picture's rows: a style's Speed rows are the player's to keep.)
     layer.retain(|k, _| !keys.contains(&k.as_str()) && !(style && PICTURE_KEYS.contains(&k.as_str())));
 }

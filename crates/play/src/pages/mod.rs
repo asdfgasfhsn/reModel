@@ -1085,7 +1085,12 @@ impl Pages {
         }
         // Compare's divider over the picture, under the dock.
         match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
-            Some(t) => picture.show_wipe(ctx, settings.preset, view, !t.hidden),
+            Some(t) => {
+                // (A filter turned off for being slow is not in the picture.)
+                let off = self.slow.iter().any(|s| s.filter == settings.shader);
+                let filter = if off { gpu::Filter::Off } else { settings.shader };
+                picture.show_wipe(ctx, settings.preset, filter, view, !t.hidden)
+            }
             None => picture.compare = false,
         }
         if self.still {

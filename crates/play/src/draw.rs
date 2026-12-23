@@ -681,7 +681,14 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     core.renderer.queue().present(frame);
     crate::gpustart::presented();
     spans::end(spans::Kind::Present, span);
-    let filter_ms = core.renderer.take_filter_times();
+    // A frame's filter is every view's (link play's have renderers of their
+    // own, with times of their own).
+    let mut filter_ms = core.renderer.take_filter_times();
+    for v in &mut core.views {
+        for (sum, ms) in filter_ms.iter_mut().zip(v.renderer.take_filter_times()) {
+            *sum += ms;
+        }
+    }
     Report { missed: false, draw, game, hash, acquire, gpu, filter_ms, failed: None }
 }
 

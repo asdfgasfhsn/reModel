@@ -10,35 +10,23 @@
 //! not the wait for the surface's texture or the present. A slot still in
 //! flight when its turn comes round again skips that frame.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use gpu::stamps::Stamps;
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// Slots in the ring: frames that can be waiting for their result.
 const SLOTS: usize = 6;
 
-/// The features the timer needs.
-pub fn features() -> wgpu::Features {
-    wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
-}
-
-struct Slot {
-    queries: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    read: wgpu::Buffer,
-    /// A map is asked for and not yet read: when it began, and whether the
-    /// map has completed.
-    pending: Option<(Instant, Arc<AtomicBool>)>,
-}
+pub use gpu::stamps::features;
 
 pub struct GpuTimer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    period: f32,
-    slots: Vec<Slot>,
-    next: usize,
+    stamps: Stamps,
+    /// When the frame in each slot began.
+    at: [Instant; SLOTS],
     /// The slot a frame has begun in (`begin`), until `end`.
-    open: Option<(usize, Instant)>,
+    open: Option<usize>,
     /// Frames skipped because every slot was in flight.
     pub skipped: u64,
 }
@@ -64,68 +52,23 @@ pub fn near(from: Instant) -> Option<(f32, bool)> {
 }
 
 impl GpuTimer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let slots = (0..SLOTS)
-            .map(|_| Slot {
-                queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("gpu time"),
-                    ty: wgpu::QueryType::Timestamp,
-                    count: 2,
-                }),
-                resolve: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("gpu time resolve"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-                    mapped_at_creation: false,
-                }),
-                read: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("gpu time read"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
-                pending: None,
-            })
-            .collect();
-        GpuTimer {
+    /// None where the device has no timestamps.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        Some(GpuTimer {
             device: device.clone(),
             queue: queue.clone(),
-            period: queue.get_timestamp_period(),
-            slots,
-            next: 0,
+            stamps: Stamps::new(device, queue, SLOTS)?,
+            at: [Instant::now(); SLOTS],
             open: None,
             skipped: 0,
-        }
+        })
     }
 
     /// Read the results that are ready (GPU milliseconds, in order), and
     /// let the device run the map callbacks.
     pub fn collect(&mut self) -> Vec<f32> {
-        let _ = self.device.poll(wgpu::PollType::Poll);
-        let mut done: Vec<(Instant, f32)> = Vec::new();
-        for s in &mut self.slots {
-            let Some((at, flag)) = &s.pending else { continue };
-            if !flag.load(Ordering::Acquire) {
-                continue;
-            }
-            let at = *at;
-            let ticks = {
-                let view = s.read.slice(..).get_mapped_range();
-                match view {
-                    Ok(v) => {
-                        let t0 = u64::from_le_bytes(v[0..8].try_into().unwrap());
-                        let t1 = u64::from_le_bytes(v[8..16].try_into().unwrap());
-                        Some(t1.saturating_sub(t0))
-                    }
-                    Err(_) => None,
-                }
-            };
-            s.read.unmap();
-            s.pending = None;
-            if let Some(t) = ticks {
-                done.push((at, (t as f64 * self.period as f64 / 1e6) as f32));
-            }
-        }
+        let read = self.stamps.read(&self.device);
+        let mut done: Vec<(Instant, f32)> = read.into_iter().map(|(i, ms)| (self.at[i], ms)).collect();
         done.sort_by_key(|d| d.0);
         let mut r = RECENT.lock().unwrap();
         r.extend(done.iter().copied());
@@ -138,44 +81,36 @@ impl GpuTimer {
     /// unless a frame is still in flight; results that are ready are read.
     pub fn collect_idle(&mut self) -> Vec<f32> {
         self.open = None;
-        if self.slots.iter().any(|s| s.pending.is_some()) {
+        if self.stamps.busy() {
             self.collect()
         } else {
             Vec::new()
         }
     }
 
+    fn encoder(&self) -> wgpu::CommandEncoder {
+        self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu time") })
+    }
+
     /// The first mark, before the frame's first pass.
     pub fn begin(&mut self) {
-        self.open = None;
-        let i = self.next;
-        if self.slots[i].pending.is_some() {
+        self.open = self.stamps.free();
+        let Some(i) = self.open else {
             self.skipped += 1;
             return;
-        }
-        self.next = (i + 1) % SLOTS;
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu time") });
-        enc.write_timestamp(&self.slots[i].queries, 0);
+        };
+        let mut enc = self.encoder();
+        self.stamps.begin(&mut enc, i);
         self.queue.submit([enc.finish()]);
-        self.open = Some((i, Instant::now()));
+        self.at[i] = Instant::now();
     }
 
     /// The last mark, after the frame's last pass; asks for the result.
     pub fn end(&mut self) {
-        let Some((i, at)) = self.open.take() else { return };
-        let s = &mut self.slots[i];
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gpu time") });
-        enc.write_timestamp(&s.queries, 1);
-        enc.resolve_query_set(&s.queries, 0..2, &s.resolve, 0);
-        enc.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, 16);
+        let Some(i) = self.open.take() else { return };
+        let mut enc = self.encoder();
+        self.stamps.end(&mut enc, i);
         self.queue.submit([enc.finish()]);
-        let flag = Arc::new(AtomicBool::new(false));
-        let f = flag.clone();
-        s.read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            if r.is_ok() {
-                f.store(true, Ordering::Release);
-            }
-        });
-        s.pending = Some((at, flag));
+        self.stamps.ask();
     }
 }

@@ -10,8 +10,7 @@
 //! shows the first on one side of a divider.
 
 use crate::filter::{ScreenFilter, CORNER_PER_CURVE};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use crate::stamps::Stamps;
 
 /// A kept picture: its texture, for a size and format, and its view.
 struct Kept {
@@ -38,92 +37,8 @@ pub(crate) struct Grid {
     pub pad: f32,
 }
 
-/// The filter's own time on the GPU: a ring of timestamp pairs around its
-/// passes, read a few frames later without waiting.
-struct Timing {
-    set: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    read: wgpu::Buffer,
-    state: Time,
-}
-
-enum Time {
-    Free,
-    /// Written into a frame's commands, which are submitted before the next
-    /// frame is encoded.
-    Recorded,
-    Mapping(Arc<AtomicBool>),
-}
-
 /// Frames that can be waiting for their time.
 const TIMINGS: usize = 4;
-
-struct Timer {
-    queue: wgpu::Queue,
-    slots: Vec<Timing>,
-    /// The times read and not taken yet, in milliseconds.
-    done: Vec<f32>,
-}
-
-impl Timer {
-    /// None where the device has no timestamps inside encoders.
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Timer> {
-        let want = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-        if !device.features().contains(want) {
-            return None;
-        }
-        let buffer = |usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("screen filter time"),
-                size: 16,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        let slots = (0..TIMINGS)
-            .map(|_| Timing {
-                set: device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("screen filter time"),
-                    ty: wgpu::QueryType::Timestamp,
-                    count: 2,
-                }),
-                resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
-                read: buffer(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST),
-                state: Time::Free,
-            })
-            .collect();
-        Some(Timer { queue: queue.clone(), slots, done: Vec::new() })
-    }
-
-    /// Read what is ready, and give the slot for this frame's passes.
-    fn next(&mut self, device: &wgpu::Device) -> Option<usize> {
-        for s in &mut self.slots {
-            if matches!(s.state, Time::Recorded) {
-                let ready = Arc::new(AtomicBool::new(false));
-                let flag = ready.clone();
-                s.read.slice(..).map_async(wgpu::MapMode::Read, move |r| flag.store(r.is_ok(), Ordering::Release));
-                s.state = Time::Mapping(ready);
-            }
-        }
-        let _ = device.poll(wgpu::PollType::Poll);
-        let period = self.queue.get_timestamp_period() as f64 / 1e6;
-        for s in &mut self.slots {
-            if !matches!(&s.state, Time::Mapping(ready) if ready.load(Ordering::Acquire)) {
-                continue;
-            }
-            if let Ok(v) = s.read.slice(..).get_mapped_range() {
-                let at = |i: usize| u64::from_le_bytes(v[i * 8..i * 8 + 8].try_into().expect("eight bytes"));
-                self.done.push((at(1).saturating_sub(at(0)) as f64 * period) as f32);
-            }
-            s.read.unmap();
-            s.state = Time::Free;
-        }
-        // (Nobody takes them: keep the last few.)
-        let over = self.done.len().saturating_sub(16);
-        self.done.drain(..over);
-        self.slots.iter().position(|s| matches!(s.state, Time::Free))
-    }
-}
 
 /// Where a pass draws.
 struct Into<'a> {
@@ -162,7 +77,12 @@ pub(crate) struct Screen {
     glow: [Option<Kept>; 4],
     /// A 1x1 black stand-in for the glow's copies when there is no glow.
     none: Option<Kept>,
-    timer: Option<Timer>,
+    /// The filter's own time, made at the first filtered frame: None until
+    /// then, and Some(None) where the device has no timestamps.
+    timer: Option<Option<Stamps>>,
+    queue: wgpu::Queue,
+    /// The times read and not taken yet, in milliseconds.
+    times: Vec<f32>,
 }
 
 impl Screen {
@@ -202,7 +122,9 @@ impl Screen {
             lines: None,
             glow: Default::default(),
             none: None,
-            timer: Timer::new(device, queue),
+            timer: None,
+            queue: queue.clone(),
+            times: Vec::new(),
         }
     }
 
@@ -346,7 +268,7 @@ impl Screen {
     /// The GPU milliseconds of the filtered frames measured since the last
     /// call: none where the device has no timestamps.
     pub fn take_times(&mut self) -> Vec<f32> {
-        self.timer.as_mut().map_or_else(Vec::new, |t| std::mem::take(&mut t.done))
+        std::mem::take(&mut self.times)
     }
 
     /// Draw the input picture into `target` (a `size` picture at `origin`;
@@ -363,17 +285,22 @@ impl Screen {
         filter: ScreenFilter,
         grid: Grid,
     ) {
-        let slot = self.timer.as_mut().and_then(|t| t.next(device));
-        if let (Some(t), Some(i)) = (&self.timer, slot) {
-            enc.write_timestamp(&t.slots[i].set, 0);
+        let timer = self.timer.get_or_insert_with(|| Stamps::new(device, &self.queue, TIMINGS));
+        let slot = timer.as_mut().and_then(|t| {
+            // (The frames encoded before this one have been submitted.)
+            t.ask();
+            self.times.extend(t.read(device).into_iter().map(|r| r.1));
+            t.free()
+        });
+        // (Nobody takes them: keep the last few.)
+        let over = self.times.len().saturating_sub(16);
+        self.times.drain(..over);
+        if let (Some(Some(t)), Some(i)) = (&self.timer, slot) {
+            t.begin(enc, i);
         }
         self.passes(device, enc, target, format, origin, size, filter, grid);
-        if let (Some(t), Some(i)) = (&mut self.timer, slot) {
-            let s = &mut t.slots[i];
-            enc.write_timestamp(&s.set, 1);
-            enc.resolve_query_set(&s.set, 0..2, &s.resolve, 0);
-            enc.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, 16);
-            s.state = Time::Recorded;
+        if let (Some(Some(t)), Some(i)) = (&mut self.timer, slot) {
+            t.end(enc, i);
         }
     }
 
@@ -486,7 +413,7 @@ fn params(origin: (u32, u32), size: (u32, u32), f: ScreenFilter, grid: Grid) -> 
         f.glow.min(100) as f32 / 100.0,
         of(|t| t.mask_strength),
     ];
-    let words = [f.mask as u32, tube.map_or(1, |t| t.mask_size)];
+    let words = [f.mask as u32];
     let mut out = [0; PARAMS];
     let all = floats.iter().map(|v| v.to_le_bytes()).chain(words.iter().map(|v| v.to_le_bytes()));
     for (to, from) in out.chunks_mut(4).zip(all) {

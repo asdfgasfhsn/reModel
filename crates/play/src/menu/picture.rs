@@ -34,11 +34,18 @@ pub(crate) struct State {
 impl State {
     /// One frame of Compare: the divider over the game's picture, and where
     /// the "before" picture goes. `under_chip`: the dock's chip is up.
-    pub(crate) fn show_wipe(&mut self, ctx: &egui::Context, style: Preset, view: &View, under_chip: bool) {
+    pub(crate) fn show_wipe(
+        &mut self,
+        ctx: &egui::Context,
+        style: Preset,
+        filter: gpu::Filter,
+        view: &View,
+        under_chip: bool,
+    ) {
         if !std::mem::replace(&mut self.compare, true) {
             self.wipe = 0.5;
         }
-        self.wipe_overlay(ctx, style, view, under_chip);
+        self.wipe_overlay(ctx, style, filter, view, under_chip);
         self.set_wipe_rect(ctx, view);
     }
 
@@ -46,7 +53,7 @@ impl State {
     /// divider and its handle, the labels at the picture's top corners, and
     /// the pointer's drag. Sets `wipe_rect`: the part of the picture left of
     /// the divider, in pixels.
-    fn wipe_overlay(&mut self, ctx: &egui::Context, style: Preset, view: &View, under_chip: bool) {
+    fn wipe_overlay(&mut self, ctx: &egui::Context, style: Preset, filter: gpu::Filter, view: &View, under_chip: bool) {
         let Some(pic) = view.picture else { return };
         let (ppp, s) = (ctx.pixels_per_point(), theme::scale(ctx));
         let at = |v: f32| v / ppp;
@@ -111,7 +118,10 @@ impl State {
                     p,
                     pos2(vis.right() - 16.0 * s, top),
                     Align2::RIGHT_TOP,
-                    format!("After: {}", style.label()),
+                    match filter {
+                        gpu::Filter::Off => format!("After: {}", style.label()),
+                        f => format!("After: {}, {}", style.label(), f.label()),
+                    },
                     theme::CYAN_LIGHT,
                 );
             });

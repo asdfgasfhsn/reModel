@@ -6397,6 +6397,7 @@ impl Play {
         self.stats.drawing += r.draw;
         self.stats.note_acquire(r.acquire, g.refresh);
         self.filter_watch.times(&r.filter_ms);
+        self.filter_watch.whole(&r.gpu);
         for &ms in &r.gpu {
             self.stats.gpu_n += 1;
             self.stats.gpu_sum += ms as f64;
@@ -6675,7 +6676,8 @@ impl Play {
         if wants {
             self.sync_surface_copy();
         }
-        let time_gpu = self.want_gpu_time();
+        // (The too-slow rule needs the whole picture's time too.)
+        let time_gpu = self.want_gpu_time() || self.drawn_filter != gpu::Filter::Off;
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
         // The frame before, if it is still being drawn: its core (and the
@@ -8466,18 +8468,30 @@ fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> R
                 wgpu::Features::empty()
             }
         };
-        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("remodel"),
-            required_limits: gpu::limits(&adapter),
-            required_features: gpu::features(&adapter) | timing,
-            // Blocks of 4 to 8 MB for the small things; a larger texture
-            // gets a block of its own, its size exactly. (The default holds
-            // 192 MB in blocks of 128 and 64 MB before the first texture,
-            // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
-            // each of what doesn't fill them.)
-            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
-            ..Default::default()
-        }));
+        let request = |timing: wgpu::Features| {
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("remodel"),
+                required_limits: gpu::limits(&adapter),
+                required_features: gpu::features(&adapter) | timing,
+                // Blocks of 4 to 8 MB for the small things; a larger texture
+                // gets a block of its own, its size exactly. (The default holds
+                // 192 MB in blocks of 128 and 64 MB before the first texture,
+                // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
+                // each of what doesn't fill them.)
+                memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
+                ..Default::default()
+            }))
+        };
+        // (A driver may list the queries and not open a device with them.)
+        let mut timing = timing;
+        let device = request(timing).or_else(|e| {
+            if timing.is_empty() {
+                return Err(e);
+            }
+            eprintln!("warning: no device with timestamp queries ({e}); trying without");
+            timing = wgpu::Features::empty();
+            request(timing)
+        });
         match device {
             Ok((device, queue)) => {
                 gpustart::worked(&adapter.get_info());
@@ -8793,7 +8807,7 @@ impl ApplicationHandler<Wake> for Play {
             );
         }
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
-        let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
+        let gpu_timer = gputime::GpuTimer::new(renderer.device(), renderer.queue());
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
             surface,

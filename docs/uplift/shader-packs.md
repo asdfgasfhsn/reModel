@@ -19,10 +19,10 @@ add one without changing reModel.
 **Observed.**
 
 - **The host exists.** After a frame is composed, reModel already runs
-  passes of exactly this kind: a CRT pass (`crates/gpu/src/crt.wgsl`),
+  passes of exactly this kind: the screen filters (`crates/gpu/src/screen.wgsl`),
   bloom (`bloom.wgsl`) and the look's ink pass (`look.wgsl`). They are
   WGSL, they are opt-in, and each is byte-exact when off
-  (`docs/enhancements.md`, "CRT", "Bloom", "Looks").
+  (`docs/enhancements.md`, "Screen filters", "Bloom", "Looks").
 - **The order is fixed in code**: 3D, the look's ink, bloom's blur, the
   2D layers, compose, then CRT (`crates/gpu/src/lib.rs:2848-2971`). Bloom
   is added inside the compose pass, before the HUD, so the HUD is never

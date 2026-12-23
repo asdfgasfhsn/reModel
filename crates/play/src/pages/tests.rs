@@ -260,18 +260,6 @@ fn nothing_on_a_page_is_cut_short() {
 /// Settings with no row on these pages, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
     ("table_black", "no row anywhere: the settings file and --table-black"),
-    ("shader.arcade-crt.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.arcade-crt.mask", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.arcade-crt.curve", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.arcade-crt.glow", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.studio-crt.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.studio-crt.mask", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.studio-crt.curve", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.studio-crt.glow", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.lines-only.scanlines", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.lines-only.mask", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.lines-only.curve", "the dock's Filter tab; kept with the Screen filter row"),
-    ("shader.lines-only.glow", "the dock's Filter tab; kept with the Screen filter row"),
     ("wheel_dead", "Controls' pages"),
     ("wheel_curve", "Controls' pages"),
     ("steer_lock", "Controls' pages"),
@@ -324,7 +312,9 @@ fn every_setting_has_exactly_one_home() {
     }
     let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|e| e.0).collect();
     for key in KEYS {
-        assert!(homes.contains_key(key) != elsewhere.contains(key), "{key}: on a page or on the list, not both");
+        // (A filter's controls are cells of the dock, kept with the row.)
+        let listed = elsewhere.contains(key) || key.starts_with("shader.");
+        assert!(homes.contains_key(key) != listed, "{key}: on a page or on the list, not both");
     }
 }
 

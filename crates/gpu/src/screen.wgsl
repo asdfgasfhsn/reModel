@@ -12,8 +12,9 @@
 //             (a gaussian across it, wider for bright ones, so bright lines
 //             merge), the phosphor mask, glow and darker corners
 //
-// The line structure and the mask fade out when a game line has under about
-// 2 output pixels: they would only beat against the pixel grid.
+// Under about 3 output rows a game line the lines can't be drawn evenly, so
+// every other row is darker instead; that and the mask fade out under about
+// 2: they would only beat against the pixel grid.
 //
 // Game pixels is fs_pixels: the game's own pixel grid, each pixel a block of
 // one colour, taken from the finished picture at the block's middle.
@@ -39,7 +40,6 @@ struct Params {
     mask_strength: f32,
     // 0 none, 1 slot, 2 grille, 3 dots.
     mask: u32,
-    mask_size: u32,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -103,13 +103,12 @@ fn line_colour(u: f32, n: f32) -> vec3f {
 }
 
 fn mask_at(px: vec2f, strength: f32, lit_value: vec3f) -> vec3f {
-    let m = pr.mask_size;
     let yi = u32(px.y);
     var xi = u32(px.x);
     if pr.mask == 3u {
-        xi += ((yi / (2u * m)) % 2u) * ((3u * m) / 2u + m % 2u);
+        xi += ((yi / 2u) % 2u) * 2u;
     }
-    let lit = (xi / m) % 3u;
+    let lit = xi % 3u;
     var mask = vec3f(
         select(1.0 - strength, 1.0, lit == 0u),
         select(1.0 - strength, 1.0, lit == 1u),
@@ -118,15 +117,11 @@ fn mask_at(px: vec2f, strength: f32, lit_value: vec3f) -> vec3f {
     var mean = 1.0 - strength * 2.0 / 3.0;
     if pr.mask == 1u {
         // The slots: gaps down each triad, staggered from one to the next.
-        let period = 4u * m;
-        let tri = xi / (3u * m);
-        let gap = (yi + (tri % 2u) * (period / 2u)) % period < m;
+        let tri = xi / 3u;
+        let gap = (yi + (tri % 2u) * 2u) % 4u == 0u;
         let g = 0.5 * strength;
         mask *= select(1.0, 1.0 - g, gap);
         mean *= 1.0 - g / 4.0;
-    }
-    if pr.mask == 3u {
-        mask *= select(1.0, 1.0 - 0.5 * strength, yi % (2u * m) < m / 2u);
     }
     mask /= mean;
     // A bright spot floods its neighbours: the mask shows less there.
@@ -150,8 +145,12 @@ fn fs_crt(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let dist = length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0) - r;
     let inside = clamp(0.5 - dist, 0.0, 1.0);
 
-    // The beam: a scanline for each game line, in linear light.
+    // The beam: a scanline for each game line, in linear light. Under about
+    // 2.8 output rows a line it can't be drawn evenly (the rows fall on a
+    // different place in each line), so a steady pattern of two rows a
+    // line takes its place.
     let dens = smoothstep(1.4, 2.8, pr.scale.y);
+    let true_lines = smoothstep(2.83, 2.99, pr.scale.y);
     let ly = uv.y * LINES;
     let n = floor(ly);
     let f = ly - n - 0.5;
@@ -164,9 +163,18 @@ fn fs_crt(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let d = vec3f(f - f32(j));
         out += c * exp(-d * d / (2.0 * sigma * sigma)) / (sigma * 2.5066283);
     }
-    let a = smoothstep(0.0, 0.15, pr.scan) * dens;
+    let plain = to_linear(tap(uv));
+    if true_lines < 1.0 {
+        // By the output row, not the curved place in the picture: every
+        // other row darker, the same down the whole screen, the mean kept.
+        // Bright rows spread into the gap, as the beam's do.
+        let row = select(-1.0, 1.0, u32(px.y) % 2u == 0u);
+        let depth = 0.45 * pr.scan * (1.0 - 0.5 * plain);
+        out = mix(plain * (1.0 + row * depth), out, true_lines);
+    }
+    let a = smoothstep(0.0, 0.15, pr.scan) * smoothstep(1.4, 1.9, pr.scale.y);
     if a < 1.0 {
-        out = mix(to_linear(tap(uv)), out, a);
+        out = mix(plain, out, a);
     }
 
     // The mask, in output pixels.
@@ -188,18 +196,30 @@ fn fs_crt(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     return vec4f(pow(clamp(out, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)) * inside, 1.0);
 }
 
-// The colour of the game pixel `cell`: four picture pixels about its middle,
-// all inside it (so what the game drew in whole pixels comes out exactly, and
-// what was drawn finer is averaged).
+// The colour of the game pixel `cell`: up to four picture pixels about its
+// middle. The 2D layers give a picture pixel to the game pixel its centre is
+// in (the grid moved `pad` along), the 3D layer's checkerboard to the one
+// its top-left corner is in (the grid from the picture's edge: raster.wgsl):
+// the taps are taken from the picture pixels both give to this game pixel,
+// so that neither is averaged with its neighbours. (What is drawn finer is
+// averaged.)
 fn cell_colour(cell: vec2f) -> vec3f {
-    let middle = (cell + vec2f(0.5 + pr.pad, 0.5)) * pr.scale;
-    let off = clamp(0.49 - 0.5 / pr.scale, vec2f(0.0), vec2f(0.25)) * pr.scale;
-    let last = vec2i(textureDimensions(src)) - 1;
+    let pad = vec2f(pr.pad, 0.0);
+    let flat_cell = cell + floor(pad + 0.5);
+    // As picture pixel centres. (One whose corner is on a border exactly is
+    // either cell's to the GPU's division: left out.)
+    let low = max((cell + pad) * pr.scale, flat_cell * pr.scale + 0.5);
+    let high = min((cell + pad + 1.0) * pr.scale, (flat_cell + 1.0) * pr.scale + 0.5);
+    let first = ceil(low - 0.49);
+    let last = ceil(high - 0.51) - 1.0;
+    let middle = select(floor((cell + pad + 0.5) * pr.scale), 0.5 * (first + last), last >= first);
+    let off = max(min(0.5 * (last - first), 0.25 * pr.scale), vec2f(0.0));
+    let end = vec2i(textureDimensions(src)) - 1;
     var c = vec3f(0.0);
     for (var i = 0; i < 4; i++) {
         let side = vec2f(f32(i & 1), f32(i >> 1u)) * 2.0 - 1.0;
-        let at = vec2i(floor(middle + side * off));
-        c += textureLoad(src, clamp(at, vec2i(0), last), 0).rgb;
+        let at = vec2i(floor(middle + side * off + 0.5 * step(vec2f(0.0), last - first)));
+        c += textureLoad(src, clamp(at, vec2i(0), end), 0).rgb;
     }
     return 0.25 * c;
 }

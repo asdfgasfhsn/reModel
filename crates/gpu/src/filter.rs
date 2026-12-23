@@ -63,8 +63,6 @@ pub(crate) struct Tube {
     /// Blur along a line, 1 = one game pixel.
     pub soften: f32,
     pub mask_strength: f32,
-    /// Output pixels to a stripe of the mask.
-    pub mask_size: u32,
     /// The corners' radius with the curve flat, as a share of the height.
     pub corner: f32,
     pub vignette: f32,
@@ -81,7 +79,6 @@ const ARCADE: Tube = Tube {
     width: 0.60,
     soften: 0.60,
     mask_strength: 0.45,
-    mask_size: 1,
     corner: 0.0,
     vignette: 0.25,
 };
@@ -94,7 +91,6 @@ const STUDIO: Tube = Tube {
     width: 0.55,
     soften: 0.15,
     mask_strength: 0.30,
-    mask_size: 1,
     corner: 0.010,
     vignette: 0.0,
 };
@@ -108,7 +104,6 @@ const LINES: Tube = Tube {
     soften: 0.0,
     // Only when a mask is chosen by hand.
     mask_strength: 0.30,
-    mask_size: 1,
     corner: 0.0,
     vignette: 0.0,
 };
