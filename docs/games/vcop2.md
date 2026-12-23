@@ -169,10 +169,11 @@ Investigated 2026-12-17; fixed (issue #46; the rule is inferred from two screens
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the ammo cylinder is at depth
-1168.75 (1170 in the cut scenes and attract mode), in window 2 or 3, with no
-tiles under it: it goes by its third, to the left like the hearts.
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame coin-start run
+and every 150 of an attract run, and by eye at 21:9):* the ammo cylinder is at
+depth 1168.75 (1170 in the cut scenes and attract mode), in window 2 or 3, with
+no tiles under it. It goes with the hearts beside it (which the tutorial card
+keeps in the middle), else to the left.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
 ## Wide views: the sky

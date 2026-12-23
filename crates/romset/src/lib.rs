@@ -945,6 +945,11 @@ pub const HUD_DEPTH: usize = 1 << 31;
 /// third of the screen ([`hud_depth_third`]).
 pub const HUD_DEPTH_THIRD: usize = 1 << 30;
 
+/// The bit of a [`HUD_DEPTH`] entry that says its models keep to a tile
+/// element beside them ([`hud_depth_beside`]), or, without
+/// [`HUD_DEPTH_THIRD`], to an earlier entry's model ([`hud_depth_on`]).
+pub const HUD_DEPTH_BESIDE: usize = 1 << 29;
+
 /// Where a [`HUD_DEPTH`] entry's range width starts (its low bits are the
 /// first depth).
 pub const HUD_DEPTH_SPAN_SHIFT: usize = 21;
@@ -963,10 +968,26 @@ pub const fn hud_depth(first: usize, last: usize) -> usize {
 }
 
 /// [`hud_depth`] for models with no 2D HUD element under them (`vcop`'s
-/// ammo cylinder): each moves by the third of the screen it is in, and one
-/// inside a larger one (a marker on a map) with that one.
+/// bar over the score): each moves by the third of the screen it is in, and
+/// one inside a larger one (a marker on a map) with that one.
 pub const fn hud_depth_third(first: usize, last: usize) -> usize {
     hud_depth(first, last) | HUD_DEPTH_THIRD
+}
+
+/// [`hud_depth_third`] for models that belong to a tile element beside them,
+/// not under them: each moves with the element at most a tile away, and by
+/// its third only when there is none (`vcop`'s ammo cylinder beside its
+/// hearts, which a message card can keep in the middle).
+pub const fn hud_depth_beside(first: usize, last: usize) -> usize {
+    hud_depth_third(first, last) | HUD_DEPTH_BESIDE
+}
+
+/// [`hud_depth`] for models that belong to a HUD model of an entry listed
+/// before, at a depth the game also draws other things at: each moves with
+/// the one its centre is in, if that is no smaller, and stays put on none
+/// (the fill of `vcop`'s bar, at the depth of the flash of a shot).
+pub const fn hud_depth_on(first: usize, last: usize) -> usize {
+    hud_depth(first, last) | HUD_DEPTH_BESIDE
 }
 
 /// Where a game keeps the panorama it streams into a scrolled tile map

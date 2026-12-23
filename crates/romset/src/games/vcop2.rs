@@ -25,7 +25,10 @@ pub static VCOP2: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     // By depth: the ammo cylinder (1168.75; 1170 before play).
-    hud_element_windows: &[crate::hud_depth_third(1_168_750, 1_168_750), crate::hud_depth_third(1_170_000, 1_170_000)],
+    hud_element_windows: &[
+        crate::hud_depth_beside(1_168_750, 1_168_750),
+        crate::hud_depth_beside(1_170_000, 1_170_000),
+    ],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

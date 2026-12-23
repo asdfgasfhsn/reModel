@@ -166,8 +166,8 @@ player then drops run-ahead and says so.
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the rev needle is at depth 0.01,
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the rev needle is at depth 0.01,
 in window 0 or 1 with the scene, and moves with its dial, which is tiles. The
 mirror's frame is at the same depth, on no tile element, and stays in the
 middle.

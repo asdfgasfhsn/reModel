@@ -185,13 +185,13 @@ in `docs/hw/link-board.md` section 15; in short:
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the time box, the PLAYER and
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the time box, the PLAYER and
 ENEMY bars and the three weapon bars are flat polygons at depth 1, in the last
 window (4, 7 or 8). The labels are tiles; a weapon bar is longer than its label
-and goes with it. The red arrow towards the opponent is on no tile element and
-stays where the game puts it, while the distance under it is a tile text and
-moves.
+and goes with it. The red
+arrow towards the opponent is on no tile element and stays where the game puts
+it. The distance to the opponent is a tile text at the left and moves to the edge.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
 ## Wide views: the sky

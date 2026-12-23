@@ -196,13 +196,15 @@ lives (hearts, and "06") and a six-chamber cylinder at the start of play.
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the ammo cylinder is at depth
-1168.75 (1170 in the cut scenes and attract mode) and the bar over the score at
-1200 and 1201, in window 2, 3 or 4. No tiles are under them: they go by their
-third, to the left like the hearts and the score. The cylinder's sides are
-tilted, its face is not. Full-screen polygons at depth 1 (fades, letterbox
-bars) are not listed.
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame coin-start
+run and every 150 of an attract run, and by eye at 21:9):* the ammo cylinder is
+at depth 1168.75 (1170 in the cut scenes and attract mode), the back of the bar
+over the score at 1201 and its fill at 1200, in window 2, 3 or 4. No tiles are
+under them. The cylinder goes with the hearts beside it (which the tutorial card
+keeps in the middle), else to the left; its sides are tilted, its face is not.
+The bar goes to the left like the score. The flash of the player's shot is also at
+1200, so the fill moves only when it is on the bar's back. Full-screen polygons
+at depth 1 (fades, letterbox bars) are not listed.
 (`hud_element_windows`; `docs/play.md` has the rule.)
 
 ## Wide views: the sky

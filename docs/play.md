@@ -2024,16 +2024,21 @@ move together by the third of the screen the map is in.
 
 Ten more games draw HUD models flat to the screen at a sort depth of their own,
 in a window whose number changes or that holds the scene too. The manifest names
-the depth (`hud_depth`, `hud_depth_third` in `crates/romset/src/lib.rs`), and one
+the depth (`hud_depth` and its variants in `crates/romset/src/lib.rs`), and one
 object block's polygons there are one model, moved whole. It is taken for HUD
 only when a polygon of it is exactly flat to the screen (its 1/z the same at every
-corner), which scenery reaching such a depth is not, and when it is narrower than
-three quarters of the screen (a fade stays). With `hud_depth` it moves with the
+corner) and it is narrower than three quarters of the screen (a fade stays).
+Scenery can be flat too, a sign facing the camera for one, but would have to pass
+the exact depth, to a thousandth, in that frame: none did in ten games' runs
+checked every 8 frames. With `hud_depth` it moves with the
 2D HUD element its centre is in, or whose centre it covers (`von`'s weapon bars,
-longer than their labels), and stays put on none. With `hud_depth_third`, for
-models with no element under them (`vcop`'s ammo cylinder), it goes by its own
-third, and one inside a larger one (a marker on `manxtt`'s course map) goes with
-that. A model in a window clipped to a part of the screen (`motoraid`'s radar)
+longer than their labels), and stays put on none. With `hud_depth_third`, for models
+with no element under them (`desert`'s bars), it goes by its own third, and one
+inside a larger one (a marker on `manxtt`'s course map) goes with that. With
+`hud_depth_beside` it goes with the element at most a tile away from it, else by
+its third (`vcop`'s ammo cylinder, beside its hearts), and with
+`hud_depth_on` only with a model already placed that it lies on (the fill of
+`vcop`'s bar: the flash of a shot is at the same depth and must stay). A model in a window clipped to a part of the screen (`motoraid`'s radar)
 goes by that part. Each game's depths are in its `docs/games/` page, "Wide views:
 the HUD".
 

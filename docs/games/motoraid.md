@@ -80,8 +80,8 @@ the attract mode, with sound. Not yet played by hand.
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the road lines and rider marks on
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the road lines and rider marks on
 the radar are at depth 0.5, in a window clipped to the radar's frame; the rev
 needle is four flat polygons at 0.552, 0.554, 0.555 and 0.557, in the scene's
 window; the turbo bar's fill is at 280, in window 2 or 3. Their frames are

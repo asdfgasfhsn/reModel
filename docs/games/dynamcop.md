@@ -133,8 +133,8 @@ gets the same matrix from the copro). The cause is not known.
 
 ## Wide views: the HUD
 
-*Confirmed (from the polygon lists every 150 frames of a 6,212-frame coin-start
-run and an attract run, and by eye at 21:9):* the life bar's fill, its back and
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the life bar's fill, its back and
 a divider are at depth 0.05, in window 1 with the scene, and move with the
 frame, which is tiles.
 (`hud_element_windows`; `docs/play.md` has the rule.)

@@ -2127,13 +2127,15 @@ impl HudLayout {
         if self.boxes.iter().any(|(e, _)| within(*e, (x, y))) {
             return self.shift_at(x, y);
         }
-        let mut covered = self.boxes.iter().filter(|(e, _)| within(b, centre(*e))).map(|&(_, dx)| dx);
-        let first = covered.next().unwrap_or(0.0);
-        if covered.all(|dx| dx == first) {
-            first
-        } else {
-            0.0
-        }
+        self.shift_where(|e| within(b, centre(e))).unwrap_or(0.0)
+    }
+
+    /// The shift of the elements whose box `is` picks: None when there are
+    /// none, or they move apart.
+    fn shift_where(&self, is: impl Fn(Box2) -> bool) -> Option<f32> {
+        let mut picked = self.boxes.iter().filter(|(e, _)| is(*e)).map(|&(_, dx)| dx);
+        let first = picked.next()?;
+        picked.all(|dx| dx == first).then_some(first)
     }
 
     /// Move the HUD models at `view`'s listed depths ([`View::hud_depths`]).
@@ -2144,6 +2146,8 @@ impl HudLayout {
     /// radar's lines run past its frame). One nearly as wide as the screen (a
     /// fade) stays.
     fn anchor_depths(&self, polys: &mut [crate::raster::Poly], view: &View) {
+        // The models placed so far: the box each had, and its shift.
+        let mut placed: Vec<(Box2, f32)> = Vec::new();
         for &entry in view.hud_depths.iter().take_while(|&&e| e != 0) {
             let entry = entry as usize;
             let first = entry & ((1 << romset::HUD_DEPTH_SPAN_SHIFT) - 1);
@@ -2173,22 +2177,39 @@ impl HudLayout {
             for (b, _) in models.values_mut() {
                 (b.1, b.3) = (b.1.clamp(0.0, HEIGHT as f32), b.3.clamp(0.0, HEIGHT as f32));
             }
+            // Rounded as the tile layer rounds (`View::hud_x`).
+            let rounded = |dx: f32| if dx == 0.0 { 0.0 } else { dx + view.pad - view.pad.round() };
+            let area = |b: Box2| (b.2 - b.0) * (b.3 - b.1);
             let shift = |b: Box2| {
-                if entry & romset::HUD_DEPTH_THIRD == 0 {
-                    // Rounded as the tile layer rounds (`View::hud_x`).
-                    let dx = self.shift_under(b);
-                    return if dx == 0.0 { 0.0 } else { dx + view.pad - view.pad.round() };
+                match (entry & romset::HUD_DEPTH_THIRD != 0, entry & romset::HUD_DEPTH_BESIDE != 0) {
+                    (false, false) => return rounded(self.shift_under(b)),
+                    (false, true) => {
+                        let on = placed.iter().find(|(o, _)| area(*o) >= area(b) && within(*o, centre(b)));
+                        return on.map_or(0.0, |&(_, dx)| dx);
+                    }
+                    (true, _) => {}
                 }
-                let area = |b: Box2| (b.2 - b.0) * (b.3 - b.1);
                 let base = models
                     .values()
                     .map(|m| m.0)
                     .filter(|&o| area(o) > area(b) && within(o, centre(b)))
                     .max_by(|a, b| area(*a).total_cmp(&area(*b)))
                     .unwrap_or(b);
-                third_offset(view, centre(base).0) as f32 - view.pad.round()
+                // Beside a tile element, with it: the hearts next to `vcop`'s
+                // cylinder stay in the middle while a message joins them.
+                let beside = |e: Box2| {
+                    e.0 < base.2 + HUD_MODEL_REACH
+                        && base.0 < e.2 + HUD_MODEL_REACH
+                        && e.1 < base.3 + HUD_MODEL_REACH
+                        && base.1 < e.3 + HUD_MODEL_REACH
+                };
+                match self.shift_where(beside) {
+                    Some(dx) if entry & romset::HUD_DEPTH_BESIDE != 0 => rounded(dx),
+                    _ => third_offset(view, centre(base).0) as f32 - view.pad.round(),
+                }
             };
             let moves: std::collections::BTreeMap<_, _> = models.iter().map(|(k, m)| (*k, shift(m.0))).collect();
+            placed.extend(models.iter().map(|(k, m)| (m.0, moves[k])));
             for p in polys.iter_mut().filter(|p| at(p)) {
                 if let Some(&dx) = moves.get(&(p.block, p.window)) {
                     shift_poly(p, dx);
@@ -2262,6 +2283,10 @@ const FLAT_TOLERANCE: f32 = 1e-4;
 /// The share of the screen's width from which a model at a HUD depth is a
 /// fade or a backdrop, not a gauge.
 const HUD_MODEL_MAX_WIDTH: f32 = 0.75;
+
+/// How near (game pixels, a tile) a tile element is to a model for it to be
+/// beside it (`romset::hud_depth_beside`).
+const HUD_MODEL_REACH: f32 = 8.0;
 
 /// Sort depths under this count as 0 for [`SCREEN_POLYS`] (the map's are
 /// under 0.0005; the nearest scene polygon seen is at 0.04).
@@ -2748,6 +2773,48 @@ mod tests {
         ];
         let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
         assert_eq!(depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0), [-pad, -pad, pad, pad, 0.0]);
+    }
+
+    /// A `romset::hud_depth_on` model goes with the earlier entry's model it
+    /// is on, a full or an empty bar's fill alike; anything else at that
+    /// depth stays, over the bar too (the flash of a shot).
+    #[test]
+    fn depth_models_on_another_go_with_it() {
+        let entries = [romset::hud_depth_third(1_201_000, 1_201_000), romset::hud_depth_on(1_200_000, 1_200_000)];
+        let polys = [
+            hud_quad((18.0, 52.0, 98.0, 62.0), 1201.0, 0, 0.0),
+            hud_quad((18.0, 52.0, 20.0, 62.0), 1200.0, 1, 0.0),
+            hud_quad((18.0, 52.0, 98.0, 62.0), 1200.0, 2, 0.0),
+            hud_quad((110.0, 157.0, 169.0, 217.0), 1200.0, 3, 0.0),
+            hud_quad((28.0, 27.0, 88.0, 87.0), 1200.0, 4, 0.0),
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0), [-pad, -pad, -pad, 0.0, 0.0]);
+    }
+
+    /// A `romset::hud_depth_beside` model goes with the element beside it:
+    /// `vcop`'s cylinder stays by hearts that a message keeps in the middle.
+    /// Between elements that move apart it goes by its own third, as a
+    /// `romset::hud_depth_third` one always does.
+    #[test]
+    fn depth_models_keep_to_a_neighbour_when_asked() {
+        let view = |entry| View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[entry]);
+        let beside = view(romset::hud_depth_beside(1_170_000, 1_170_000));
+        let third = view(romset::hud_depth_third(1_170_000, 1_170_000));
+        let view = beside;
+        let pad = view.pad.round();
+        let hearts = ((72.0, 184.0, 416.0, 344.0), pad - view.pad);
+        let coins = ((16.0, 340.0, 200.0, 370.0), -view.pad);
+        let moved = |view: &View, boxes: Vec<(Box2, f32)>| {
+            let mut p = [hud_quad((5.0, 273.0, 72.0, 340.0), 1170.0, 0, 0.0)];
+            HudLayout { boxes }.anchor(&mut p, view);
+            p[0].points[0].x - 5.0
+        };
+        assert!(moved(&beside, vec![hearts]).abs() < 1e-3);
+        assert_eq!(moved(&third, vec![hearts]), -pad);
+        assert_eq!(moved(&beside, vec![coins]), -pad);
+        assert_eq!(moved(&beside, vec![hearts, coins]), -pad);
+        assert_eq!(moved(&beside, vec![((90.0, 273.0, 200.0, 340.0), 0.0)]), -pad);
     }
 
     /// Every game's depth entries fit the view, and no other entry is read
