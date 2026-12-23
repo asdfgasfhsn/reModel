@@ -741,7 +741,7 @@ impl Menu {
             self.page = Page::Pause;
             self.settings_focus = Focus::default();
             self.ctl = controls::State::default();
-            self.picture = picture::State::default();
+            self.reset_picture();
             self.sys = system::State::default();
             self.report = report::State::default();
             self.direct = false;
@@ -893,7 +893,7 @@ impl Menu {
             self.pages.open(self.pages.chosen(), self.pad_used);
         }
         self.settings_focus = Focus::default();
-        self.picture = picture::State::default();
+        self.reset_picture();
         self.ctl = controls::State::default();
         if page == Page::Report {
             self.report = report::State::default();
@@ -910,9 +910,16 @@ impl Menu {
         view.playing.or(view.game.map(|g| g.title)).unwrap_or("reModel")
     }
 
+    /// The Picture page's state afresh; the Custom pictures made stay.
+    fn reset_picture(&mut self) {
+        let stash = std::mem::take(&mut self.picture.stash);
+        self.picture = picture::State::default();
+        self.picture.stash = stash;
+    }
+
     /// The picture of the state just saved to `slot`, for the slots page.
-    pub fn fresh_thumb(&mut self, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
-        self.pages.fresh_thumb(slot, size, rgba);
+    pub fn fresh_thumb(&mut self, game: &str, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
+        self.pages.fresh_thumb(game, slot, size, rgba);
     }
 }
 
@@ -1730,9 +1737,57 @@ mod tests {
         r.run(&[&[Nav::Right], &[]]);
         assert_eq!(r.s.sfx_db, was + 1.0);
         assert!(r.shows("Effects"), "a game with a music board: {:?}", r.texts);
+        // Kept, as the player keeps them, for this game and no other.
+        let mut kept = crate::settings::Settings::for_test();
+        kept.edit("topskatr", &r.s);
+        let mine = kept.resolve("topskatr").0;
+        assert_eq!((mine.preset, mine.sfx_db), (r.s.preset, was + 1.0));
+        let other = kept.resolve("daytona").0;
+        assert_eq!((other.preset, other.sfx_db), (GameSettings::default().preset, was));
         let mut r = Rig::new("daytona");
         r.run(&[&[]]);
         assert!(r.shows("Effects") || r.shows("Volume"), "{:?}", r.texts);
+    }
+
+    /// A game with two seats has Players on Controls' This device, and search
+    /// finds it; a game of one has none.
+    #[test]
+    fn players_is_on_controls_for_a_game_with_seats() {
+        use crate::pages::Section;
+        for (id, seats) in [("vf2", true), ("topskatr", false)] {
+            let mut r = Rig::new(id);
+            r.run(&[&[]]).take("settings");
+            r.menu.pages.open(Section::Controls, true);
+            r.run(&[&[], &[]]);
+            assert_eq!(r.shows("Players"), seats, "{id}: {:?}", r.texts);
+            if seats {
+                r.take("players");
+                assert_eq!(r.names(), ["players"]);
+            }
+            let mut r = Rig::new(id);
+            r.run(&[&[]]).take("settings").key(egui::Key::Slash);
+            r.frame(&[], vec![egui::Event::Text("players".into())]);
+            r.run(&[&[], &[]]);
+            assert_eq!(r.shows("Nothing found."), !seats, "{id}: {:?}", r.texts);
+        }
+    }
+
+    /// A press on the panel's Picture style does not lose a Custom picture:
+    /// stepping back brings it, also after the menu was closed or the
+    /// settings opened.
+    #[test]
+    fn a_custom_picture_survives_the_menu_closing() {
+        let mut r = Rig::new("topskatr");
+        r.s.preset = Preset::Custom;
+        (r.s.aa, r.s.bloom, r.s.crt) = (8, 50, 30);
+        r.run(&[&[]]).go("preset").run(&[&[Nav::Right], &[]]);
+        assert_ne!(r.s.preset, Preset::Custom);
+        r.menu.open = false;
+        r.run(&[&[]]);
+        r.menu.open = true;
+        r.run(&[&[]]).take("settings").run(&[&[Nav::Back], &[], &[]]).go("preset");
+        r.run(&[&[Nav::Left], &[]]);
+        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.crt), (Preset::Custom, 8, 50, 30));
     }
 
     #[test]
@@ -1770,9 +1825,9 @@ mod tests {
         let mut r = Rig::new("topskatr");
         // For the quick slot (saved), slot 3 (not saved: dropped), and one
         // that is not a picture.
-        r.menu.fresh_thumb(0, [2, 2], vec![200; 16]);
-        r.menu.fresh_thumb(3, [2, 2], vec![200; 16]);
-        r.menu.fresh_thumb(1, [2, 2], vec![200; 3]);
+        r.menu.fresh_thumb("topskatr", 0, [2, 2], vec![200; 16]);
+        r.menu.fresh_thumb("topskatr", 3, [2, 2], vec![200; 16]);
+        r.menu.fresh_thumb("topskatr", 1, [2, 2], vec![200; 3]);
         assert!(!r.menu.pages.has_thumb(0), "nothing is loaded before the page opens");
         r.run(&[&[]]).take("slots");
         assert!(r.menu.pages.has_thumb(0) && !r.menu.pages.has_thumb(3) && !r.menu.pages.has_thumb(1));

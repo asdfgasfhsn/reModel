@@ -17,6 +17,8 @@ struct Thumb {
 #[derive(Default)]
 pub struct Thumbs {
     shown: HashMap<u8, Thumb>,
+    /// The game they are of.
+    game: String,
     /// Pictures just taken, waiting to become textures.
     fresh: HashMap<u8, egui::ColorImage>,
 }
@@ -24,14 +26,16 @@ pub struct Thumbs {
 impl Thumbs {
     /// The picture of the state just saved to `slot` (its PNG is being
     /// written beside the state).
-    pub fn fresh(&mut self, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
+    pub fn fresh(&mut self, game: &str, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
+        self.of(game);
         if rgba.len() == size[0] * size[1] * 4 {
             self.fresh.insert(slot, egui::ColorImage::from_rgba_unmultiplied(size, &rgba));
         }
     }
 
     /// Bring them up to date with `saves`, as the slots page shows.
-    pub fn sync(&mut self, ctx: &egui::Context, saves: &[Option<SlotInfo>]) {
+    pub fn sync(&mut self, ctx: &egui::Context, game: &str, saves: &[Option<SlotInfo>]) {
+        self.of(game);
         for slot in 0..SLOTS {
             let Some(info) = saves.get(slot as usize).and_then(|i| i.as_ref()) else {
                 self.shown.remove(&slot);
@@ -61,6 +65,15 @@ impl Thumbs {
                     self.shown.remove(&slot);
                 }
             }
+        }
+    }
+
+    /// Another game's pictures are no use.
+    fn of(&mut self, game: &str) {
+        if self.game != game {
+            self.game = game.to_string();
+            self.shown.clear();
+            self.fresh.clear();
         }
     }
 

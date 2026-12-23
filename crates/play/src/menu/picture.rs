@@ -36,9 +36,10 @@ pub(crate) struct State {
     /// 0 (left edge) to 1.
     pub(super) compare: bool,
     pub(super) wipe: f32,
-    /// The last Custom the player made (and the style it came from), for
-    /// choosing Custom again after another style.
-    stash: Option<(GameSettings, Option<Preset>)>,
+    /// The last Custom the player made of each game ("": every game's), and
+    /// the style it came from, for choosing Custom again after another style.
+    /// Kept while the player runs.
+    pub(crate) stash: std::collections::HashMap<&'static str, (GameSettings, Option<Preset>)>,
     /// The style the Custom settings came from, once it was changed under
     /// a style.
     pub(crate) base: Option<Preset>,
@@ -54,12 +55,13 @@ impl State {
         if p == s.preset {
             return;
         }
+        let id = game.map_or("", |g| g.id);
         if s.preset == Preset::Custom {
-            self.stash = Some((s.clone(), self.base));
+            self.stash.insert(id, (s.clone(), self.base));
         }
         if p == Preset::Custom {
             let from = s.preset;
-            match self.stash.clone() {
+            match self.stash.get(id).cloned() {
                 Some((c, base)) => {
                     for k in PRESET_KEYS {
                         s.set(k, &c.get(k));

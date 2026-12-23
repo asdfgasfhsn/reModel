@@ -100,9 +100,9 @@ pub struct Saved {
     pub kept_for: Vec<Scope>,
     /// The parent whose file a version goes on reading.
     pub follows: Option<&'static str>,
-    /// Games whose run-ahead a style saved wider put back to 0: the one the
-    /// old style recommended for each, which no line can keep.
-    pub ahead_lost: usize,
+    /// Games whose In-between frames or Run-ahead a style saved wider
+    /// changed.
+    pub speed_changed: usize,
 }
 
 fn every_game() -> &'static [&'static Game] {
@@ -333,37 +333,48 @@ impl Settings {
         // What the change is about: a style's rows too.
         let mut about: Vec<&'static str> =
             KEYS.into_iter().filter(|k| keys.contains(k) || styled && PICTURE_KEYS.contains(k)).collect();
-        // A style also sets Speed rows, which are not its to save: saved
-        // wider, they get a line wherever they would otherwise change.
+        // A style also sets Speed rows. A named one saved wider brings its
+        // own, each game's, as choosing it in the launcher does: the place
+        // says nothing else of them, and this game keeps the lines the player
+        // set by hand. Custom is not about them: in-between frames get a line
+        // where they would change, run-ahead (which differs by game) none at
+        // the place.
+        let wider = styled && !matches!(scope, Scope::Game(_));
+        let named = wider && from.is_some_and(|f| f.preset != Preset::Custom);
+        let custom = wider && from.is_some_and(|f| f.preset == Preset::Custom);
         let speed: Vec<&'static str> = PRESET_KEYS
             .into_iter()
-            .filter(|_| styled && from.is_some() && !matches!(scope, Scope::Game(_)))
-            .filter(|k| !about.contains(k) && takes(scope, k))
+            .filter(|k| (named || custom) && !PICTURE_KEYS.contains(k) && !about.contains(k) && takes(scope, k))
             .collect();
         let play_was = game.map(|g| {
             let own = self.game_layer(g.id).clone();
             self.values(g.id, Source::Game, &own)
         });
-        if !speed.is_empty() {
+        if named {
+            for k in &speed {
+                if now.remove(*k).is_some() {
+                    about.push(k);
+                }
+            }
+        } else if custom {
             let id = out.set.clone();
             let (was, then) = (self.values(&id, source(scope), &was), self.values(&id, source(scope), &now));
-            for k in speed.iter().filter(|k| was.get(k) != then.get(k)) {
+            for k in speed.iter().filter(|k| **k != "run_ahead" && was.get(k) != then.get(k)) {
                 now.insert(k.to_string(), was.get(k));
                 about.push(k);
             }
         }
-        let others: Vec<&str> = if speed.contains(&"run_ahead") {
-            let games = romset::games::ALL.iter().map(|g| g.id).filter(|id| *id != out.set);
-            games.filter(|id| self.resolve(id).0.run_ahead > 0).collect()
-        } else {
-            Vec::new()
+        let speed_of = |s: &mut Settings| -> Vec<(bool, u32)> {
+            let games = romset::games::ALL.iter().map(|g| s.resolve(g.id).0);
+            games.map(|v| (v.smooth, v.run_ahead)).collect()
         };
+        let all_were = if named || custom { speed_of(self) } else { Vec::new() };
         // The wider file first: a failure between the two loses nothing.
         self.put_noted(scope, now, &about, &mut out)?;
         if let Some(s) = own_scope.filter(|_| clear_narrower) {
             let own = self.layer_at(s);
             let mut rest = self.cleared(&out.set.clone(), game, scope, &keys, &about, &own, from, &mut out);
-            if let Some(was) = play_was.as_ref().filter(|_| out.follows.is_none()) {
+            if let Some(was) = play_was.as_ref().filter(|_| custom && out.follows.is_none()) {
                 let then = self.values(&out.set.clone(), Source::Game, &rest);
                 for k in speed.iter().filter(|k| was.get(k) != then.get(k)) {
                     rest.insert(k.to_string(), was.get(k));
@@ -379,7 +390,10 @@ impl Settings {
             };
             out.not_cleared = cleared.err();
         }
-        out.ahead_lost = others.into_iter().filter(|id| self.resolve(id).0.run_ahead == 0).count();
+        if !all_were.is_empty() {
+            let now = speed_of(self);
+            out.speed_changed = all_were.iter().zip(&now).filter(|(a, b)| a != b).count();
+        }
         if from.is_some() {
             let cli = self.cli.clone();
             drop_keys(&mut self.cli, &keys, true);
@@ -388,7 +402,9 @@ impl Settings {
             out.cli = ended.into_iter().map(|(k, v)| (k.clone(), v, plays.get(&k))).collect();
         }
         if game.is_some() {
-            out.hidden = self.hidden(&out.set.clone(), scope, &about);
+            // (A Speed row kept for the game is not a closer setting's doing.)
+            let asked: Vec<&'static str> = about.iter().copied().filter(|k| !speed.contains(k)).collect();
+            out.hidden = self.hidden(&out.set.clone(), scope, &asked);
         }
         out.written = keys;
         out.files = touched.iter().zip(before).map(|(s, b)| (*s, b, self.file_text(*s))).collect();
@@ -1012,67 +1028,80 @@ mod tests {
         assert_eq!(s.resolve(set).0.sfx_db, 4.0);
     }
 
-    #[test]
-    fn a_style_saved_wider_changes_no_speed_row_anywhere() {
-        // Every game has Smooth modern; this game, edge smoothing changed.
-        let d = folder("scoped-speed-all");
-        let mut s = kept_in(&d);
-        let game = romset::games::find("daytona").ok();
-        let mut v = GameSettings::default();
-        v.apply_preset(Preset::Enhanced, game);
-        s.put(Scope::Default, [("preset".to_string(), "enhanced".to_string())].into(), &["preset"]).unwrap();
-        let speed = |s: &mut Settings, set: &str| {
-            let v = s.resolve(set).0;
-            (v.smooth, v.run_ahead)
-        };
-        let (mine, other) = (speed(&mut s, "daytona"), speed(&mut s, "vf2"));
-        assert!(mine.0 && other.0);
-        (v.aa, v.preset) = (if v.aa == 8 { 2 } else { 8 }, Preset::Custom);
-        let mut keys = vec!["preset"];
-        keys.extend(PICTURE_KEYS);
-        let r = s.save_at(DAYTONA, Scope::Default, &keys, &v, true).unwrap();
-        // (Another game's run-ahead here was Smooth modern's recommendation
-        // for that game, which no one line can keep: it is counted.)
-        assert!(r.ahead_lost >= 1 && speed(&mut s, "vf2").1 == 0);
-        assert_eq!((speed(&mut s, "daytona"), speed(&mut s, "vf2").0), (mine, other.0));
-        assert_eq!(s.resolve("daytona").0.aa, v.aa);
-        assert!(s.undo(&r).unwrap().is_empty());
-        assert_eq!((speed(&mut s, "daytona"), speed(&mut s, "vf2")), (mine, other));
-        std::fs::remove_dir_all(d).unwrap();
-
-        // The game's own CRT, driving games with run-ahead; CRT for them.
-        let d = folder("scoped-speed-kind");
-        let mut s = kept_in(&d);
-        v = GameSettings::default();
-        v.apply_preset(Preset::Crt, game);
-        s.save_at(DAYTONA, DRIVING, &["run_ahead"], &with(&[("run_ahead", "2")]), false).unwrap();
-        s.save_at(DAYTONA, Scope::Game("daytona"), &keys, &v, true).unwrap();
-        assert_eq!((speed(&mut s, "daytona").1, speed(&mut s, "srallyc").1), (0, 2));
-        let r = s.save_at(DAYTONA, DRIVING, &keys, &v, true).unwrap();
-        for mut s in [s.clone(), kept_in(&d)] {
-            assert_eq!((speed(&mut s, "daytona").1, speed(&mut s, "srallyc").1), (0, 2));
-            assert_eq!(s.resolve("daytona").0.preset, Preset::Crt);
-        }
-        assert!(s.undo(&r).unwrap().is_empty());
-        assert_eq!((speed(&mut s, "daytona").1, speed(&mut s, "srallyc").1), (0, 2));
-        std::fs::remove_dir_all(d).unwrap();
+    /// Every game's in-between frames and run-ahead.
+    fn speeds(s: &mut Settings) -> Vec<(&'static str, bool, u32)> {
+        let all = romset::games::ALL.iter().map(|g| g.id);
+        all.map(|id| (id, s.resolve(id).0.smooth, s.resolve(id).0.run_ahead)).collect()
     }
 
+    fn all_picture() -> Vec<&'static str> {
+        std::iter::once("preset").chain(PICTURE_KEYS).collect()
+    }
+
+    /// A named style saved wider is as if chosen there: each game has the
+    /// style's own Speed rows.
     #[test]
-    fn a_style_saved_wider_leaves_the_speed_rows_in_both_files() {
-        let d = folder("scoped-speed");
+    fn a_named_style_saved_wider_brings_each_games_speed_rows() {
+        for set in ["daytona", "sgt24h", "vf2"] {
+            let d = folder("scoped-named");
+            let mut s = kept_in(&d);
+            let at = (Some(set), Scope::Game(set));
+            let mut v = GameSettings::default();
+            v.apply_preset(Preset::Enhanced, romset::games::find(set).ok());
+            s.save_at(at.0, Scope::Default, &all_picture(), &v, true).unwrap();
+            // What a player who chose it for every game has.
+            let want: Vec<_> =
+                romset::games::ALL.iter().map(|g| (g.id, true, g.run_ahead_recommended() as u32)).collect();
+            assert_eq!(speeds(&mut s), want, "from {set}");
+            assert!(!text(&d, "play-settings.txt").contains("smooth") || set == "none");
+            assert!(!text(&d, "play-settings.txt").contains("run_ahead"));
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// Custom saved wider writes no run-ahead there: no game takes the saving
+    /// game's, the saving game keeps its own, and the games that change are
+    /// counted, whichever way.
+    #[test]
+    fn a_custom_style_saved_wider_gives_no_game_anothers_run_ahead() {
+        for set in ["daytona", "sgt24h", "vf2"] {
+            let d = folder("scoped-custom");
+            let mut s = kept_in(&d);
+            s.put(Scope::Default, [("preset".to_string(), "enhanced".to_string())].into(), &["preset"]).unwrap();
+            let was = speeds(&mut s);
+            let mut v = s.resolve(set).0;
+            (v.aa, v.preset) = (if v.aa == 8 { 2 } else { 8 }, Preset::Custom);
+            let r = s.save_at(Some(set), Scope::Default, &all_picture(), &v, true).unwrap();
+            let now = speeds(&mut s);
+            let changed = was.iter().zip(&now).filter(|(a, b)| a != b).count();
+            assert_eq!(r.speed_changed, changed, "from {set}");
+            for ((id, smooth, ahead), before) in now.iter().zip(&was) {
+                assert!(*smooth, "{id} keeps in-between frames");
+                let want = if *id == set { before.2 } else { 0 };
+                assert_eq!(*ahead, want, "{id} from {set}");
+            }
+            assert!(r.hidden.is_empty(), "{set}: {:?}", r.hidden);
+            assert!(s.undo(&r).unwrap().is_empty());
+            assert_eq!(speeds(&mut s), was);
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    /// The game's own CRT, driving games with run-ahead: CRT saved for them
+    /// brings theirs, and lines set by hand stay.
+    #[test]
+    fn a_style_saved_for_a_kind_keeps_what_was_set_by_hand() {
+        let d = folder("scoped-speed-kind");
         let mut s = kept_in(&d);
-        let own = Scope::Game("daytona");
-        s.save_at(DAYTONA, own, &["smooth", "run_ahead"], &with(&[("smooth", "false"), ("run_ahead", "1")]), true)
-            .unwrap();
-        s.save_at(DAYTONA, DRIVING, &["run_ahead"], &with(&[("run_ahead", "2")]), false).unwrap();
         let mut v = GameSettings::default();
         v.apply_preset(Preset::Crt, None);
-        let mut keys = vec!["preset"];
-        keys.extend(PICTURE_KEYS);
-        s.save_at(DAYTONA, DRIVING, &keys, &v, true).unwrap();
-        assert!(text(&d, "daytona/settings.txt").contains("smooth = false"));
+        s.save_at(DAYTONA, DRIVING, &["run_ahead"], &with(&[("run_ahead", "2")]), false).unwrap();
+        s.save_at(DAYTONA, Scope::Game("daytona"), &["run_ahead"], &with(&[("run_ahead", "1")]), true).unwrap();
+        let r = s.save_at(DAYTONA, DRIVING, &all_picture(), &v, true).unwrap();
+        assert_eq!((s.resolve("daytona").0.run_ahead, s.resolve("srallyc").0.run_ahead), (1, 0));
         assert!(text(&d, "daytona/settings.txt").contains("run_ahead = 1"));
-        assert!(text(&d, "scopes/kind-driving.txt").contains("run_ahead = 2"));
+        assert!(!text(&d, "scopes/kind-driving.txt").contains("run_ahead"));
+        assert!(r.speed_changed >= 1, "the other driving games: {r:?}");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

@@ -30,7 +30,8 @@ pub(super) struct Facts {
 }
 
 /// What the cheats' page says about their lifetime.
-pub(super) const CHEATS_LEAD: &str = "Cheats are off each time a game starts.";
+pub(super) const CHEATS_LEAD: &str = "Cheats are off each time a game starts. Saves made with one on are \
+     marked. A cheat never changes the game's own settings or EEPROM.";
 /// What the Cheats row says in a network game.
 const NET: &str = "Not in a network game";
 

@@ -3462,7 +3462,8 @@ impl Play {
         let thumb = saves::thumb_path(save);
         match self.thumbnail() {
             Some((w, h, rgba)) => {
-                self.menu.fresh_thumb(slot, [w as usize, h as usize], rgba.clone());
+                let game = self.session.as_ref().map_or("", |s| s.game.id);
+                self.menu.fresh_thumb(game, slot, [w as usize, h as usize], rgba.clone());
                 saves::write_thumb(thumb, w, h, rgba);
             }
             None => {
@@ -5013,11 +5014,7 @@ impl Play {
         }
         if let Event::Pressed(b) = ev {
             if self.gate.press(b, now, self.menu.open) {
-                // The settings screen closes what is open first, then itself.
-                if self.menu.on_pages() {
-                    self.navs.push((launcher::Nav::Back, false));
-                    return;
-                }
+                // The whole menu, from any of its pages.
                 self.set_menu(!self.menu.open);
                 self.menu.pad_used = true;
                 return;
@@ -10465,9 +10462,35 @@ mod menu_close_tests {
         assert!(r.play.navs.is_empty());
     }
 
+    /// Guide closes the whole menu from wherever it is: the panel, one of its
+    /// pages, the settings, a field being typed into.
+    #[test]
+    fn guide_closes_the_whole_menu_from_any_page() {
+        for place in 0..3 {
+            let mut r = Rig::new();
+            match place {
+                0 => r.open(),
+                1 => {
+                    r.open();
+                    r.play.menu.pages.open(pages::Section::Sound, true);
+                    r.play.menu.open_pages();
+                    r.frame(None);
+                    r.frame(None);
+                }
+                _ => r.open_field(),
+            }
+            r.pad(Button::Mode);
+            assert!(!r.play.menu.open, "{place}");
+            // Opened again, it is the panel.
+            r.play.set_menu(true);
+            r.frame(None);
+            assert!(r.play.menu.pages.panel() == Some(pages::Panel::Esc), "{place}");
+        }
+    }
+
     #[test]
     fn a_field_closes_first_then_the_screen() {
-        for button in [Some(Button::East), Some(Button::Start), Some(Button::Mode), None] {
+        for button in [Some(Button::East), Some(Button::Start), None] {
             let mut r = Rig::new();
             r.open_field();
             let press = |r: &mut Rig| match button {

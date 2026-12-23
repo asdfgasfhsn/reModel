@@ -3629,11 +3629,12 @@ and how many games keep their own. With no game, **Every game** comes first.
 Saving wider takes out this game's own copy, so that the game goes on playing
 with what it did: where a place in between says otherwise, its own copy stays
 ("Driving games keep their own"), and a version of a game that reads its
-parent's settings goes on doing so. A picture style saved leaves the Speed
-rows it also sets (in-between frames, run-ahead) as they are. (One
-exception: where the style it replaces was Smooth modern, other games lose
-the run-ahead that it recommended for each of them, and the message says in
-how many.) Other games' own
+parent's settings goes on doing so. A picture style also sets in-between frames and run-ahead. A named style
+saved wider is as if it were chosen there: every game gets that style's own
+(run-ahead as recommended for it), and this game keeps only what was set by
+hand. Custom saved wider writes no run-ahead there, so no game takes another's;
+this game goes on as it was. The message says in how many games In-between
+frames or Run-ahead changed. Other games' own
 settings are not changed. With several rows marked on the page they can be
 saved together, and the list's last line takes the row's value out, as Del
 does. After a save or a removal the message has **Undo** (Ctrl+Z, a click, or

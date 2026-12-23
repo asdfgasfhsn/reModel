@@ -557,8 +557,8 @@ impl Pages {
     }
 
     /// The picture of the state just saved to `slot`, for the slots' page.
-    pub fn fresh_thumb(&mut self, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
-        self.thumbs.fresh(slot, size, rgba);
+    pub fn fresh_thumb(&mut self, game: &str, slot: u8, size: [usize; 2], rgba: Vec<u8>) {
+        self.thumbs.fresh(game, slot, size, rgba);
     }
 
     #[cfg(test)]
@@ -821,7 +821,7 @@ impl Pages {
             None => self.kit.clear_picture(LIVE),
         }
         if self.panel == Some(Panel::Slots) {
-            self.thumbs.sync(ctx, view.saves);
+            self.thumbs.sync(ctx, view.game.map_or("", |g| g.id), view.saves);
             for n in 0..crate::menu::SLOTS {
                 let picture = esc::SLOT_PICTURE + u64::from(n);
                 match self.thumbs.get(n) {
@@ -1107,6 +1107,17 @@ impl Pages {
                         }
                     }
                     (self.section, self.fine) = (section, fine);
+                    if seated(view) {
+                        rows.push(Found {
+                            id: PLAYERS.into(),
+                            name: "Players".into(),
+                            help: PLAYERS_HELP.into(),
+                            section: Section::Controls,
+                            fine: None,
+                            controls: Some((0, None)),
+                            place: "Controls".into(),
+                        });
+                    }
                     if let Some(v) = lent!(settings) {
                         rows.extend(self.controls.index(&v).into_iter().map(|r| Found {
                             id: r.id,
@@ -1318,19 +1329,31 @@ fn note_link(section: Section, page: &mut Page, view: &View) {
 /// The row that opens the Players screen.
 const PLAYERS: &str = "players";
 
+const PLAYERS_HELP: &str = "Who plays which seat.";
+
+/// Whether there are seats to hand out: over a game with more than one (not
+/// a network game's).
+fn seated(view: &View) -> bool {
+    let many = view.link.is_some() || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
+    view.playing.is_some() && !view.running && many
+}
+
 /// Who plays which seat, on Controls' This device: over a game with more than
 /// one seat (not a network game's).
 fn players_row(screen: &mut Screen, view: &View) {
-    let seated = view.link.is_some() || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
     let Layout::Page(page) = &mut screen.layout else { return };
-    if view.playing.is_none() || view.running || !seated {
+    if !seated(view) {
         return;
+    }
+    // (With no device to list, the group is Players' own.)
+    if page.groups.is_empty() {
+        page.groups.push(Group::new("This device", Vec::new()));
     }
     let Some(group) = page.groups.iter_mut().find(|g| matches!(g.title.as_deref(), Some("This device" | "Devices")))
     else {
         return;
     };
-    let row = Row::link(PLAYERS, "Players", "").help("Who plays which seat.");
+    let row = Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP);
     if group.entries.len() < crate::kit::limits::GROUP_ROWS {
         group.entries.push(Entry::Row(row));
     } else {

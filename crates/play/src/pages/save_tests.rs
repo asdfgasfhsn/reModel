@@ -214,7 +214,9 @@ fn every_row_saves_its_value_alone_at_the_place_chosen_and_undo_puts_it_back() {
                 assert_eq!(p.pages.undo.len(), 1, "{at}");
                 // Only that value, only there; this game's own copy goes.
                 let allowed: BTreeSet<String> = if keys.contains(&"preset") {
-                    keys.iter().chain(&PICTURE_KEYS).map(|k| k.to_string()).collect()
+                    // (A style's Speed rows too: Custom keeps in-between frames
+                    // by a line, a named one takes the place's lines away.)
+                    keys.iter().chain(&PICTURE_KEYS).chain(&["smooth", "run_ahead"]).map(|k| k.to_string()).collect()
                 } else {
                     keys.iter().map(|k| k.to_string()).collect()
                 };

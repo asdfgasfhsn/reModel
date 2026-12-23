@@ -5,7 +5,7 @@ use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::SidePanel;
-use super::{bar, hints, parts, Cx};
+use super::{bar, detail, hints, parts, Cx};
 use crate::focus::LIST_PAD;
 use egui::{pos2, Color32, Rect, Ui, UiBuilder};
 
@@ -27,6 +27,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     // The rows are 10 in from the panel; the headings stand on their names.
     let edge = panel.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * s;
     let foot = screen.bottom() - grid::HINT_H * s;
+    // Where the rows start: under the heading, or under the line below it.
+    let mut top = 80.0;
     {
         let mut pen = Pen::new(ui, s, cx.log);
         let room = panel.right() - edge - 16.0 * s;
@@ -44,11 +46,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
             panel,
         );
         if !side.lead.is_empty() {
-            pen.text(&side.lead, dim, At::Left, edge, panel.top() + 96.0 * s, Some(room), Role::Other, panel);
+            let at = pos2(edge, panel.top() + 80.0 * s);
+            let end = detail::paragraph(&mut pen, &side.lead, dim, at, room, 4, panel, Role::Other);
+            top = (end - panel.top()) / s + 8.0;
         }
         pen.text(&side.version, dim, At::Left, edge, foot - 14.0 * s, Some(room), Role::Other, panel);
     }
-    let top = if side.lead.is_empty() { 80.0 } else { 108.0 };
     let area = Rect::from_min_max(
         pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (top - LIST_PAD) * s),
         pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - 36.0 * s),
