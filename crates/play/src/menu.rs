@@ -579,6 +579,11 @@ impl Menu {
     }
 
     /// The same, for what a pad may give (not a key).
+    /// Controls has a controller being tried.
+    pub fn pages_tries(&self) -> bool {
+        self.on_pages() && self.pages.tries()
+    }
+
     pub fn pages_listen_pad(&self) -> bool {
         self.pages_listen() && self.pages.listens_to_pads()
     }

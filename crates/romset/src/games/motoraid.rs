@@ -156,6 +156,7 @@ const CONTROLS: Controls = Controls {
     ],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // Two coins a credit ("CREDIT 0/2").
     coin_start: "coin1@1100-1104,coin1@1150-1154,start@1300-1304",
 };

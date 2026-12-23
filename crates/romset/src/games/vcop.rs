@@ -128,6 +128,7 @@ const CONTROLS: Controls = Controls {
         },
     ],
     shifter: None,
+    view_cycle: None,
     // One coin a credit, start, then shoot STAGE 1 (BEGINNER) on the stage
     // select; in play aim at the middle and either side in turn, fire every
     // 20 frames and shoot off screen (reload) every seventh shot. The game

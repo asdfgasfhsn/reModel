@@ -1,7 +1,7 @@
 use super::rom;
 use crate::controls::button;
 use crate::controls::{role, RoleKind as K};
-use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifter};
+use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifter, ViewCycle};
 
 /// Desert Tank, the original Model 2 board (`docs/games/desert.md`,
 /// `docs/hw/model2.md`).
@@ -96,7 +96,9 @@ const CONTROLS: Controls = Controls {
         button("service", 0, 0x08, &[], &[]),
         button("start", 0, 0x10, &["Enter", "Digit1"], &[PadButton::Start]).labelled("Start"),
         // The three view buttons: VR1 (blue), VR2 (green), VR3 (red).
-        button("view1", 0, 0x20, &["KeyV"], &[PadButton::North]).labelled("View 1"),
+        // (Pressing them in turn is "Next view", virtual: `ViewCycle`.)
+        button("nextview", 0, 0x00, &["KeyG"], &[PadButton::North]).labelled("Next view"),
+        button("view1", 0, 0x20, &["KeyV"], &[]).labelled("View 1"),
         button("view2", 0, 0x40, &["KeyB"], &[]).labelled("View 2"),
         button("view3", 0, 0x80, &["KeyN"], &[]).labelled("View 3"),
         // The drive lever (SHIFT in the input test): set is forward, clear
@@ -109,6 +111,7 @@ const CONTROLS: Controls = Controls {
         button("cannon", 1, 0x20, &["KeyZ"], &[PadButton::East, PadButton::LeftShoulder]).labelled("Cannon"),
     ],
     roles: &[
+        role("nextview", 1, K::NextView),
         role("view1", 1, K::View(1)),
         role("view2", 1, K::View(2)),
         role("view3", 1, K::View(3)),
@@ -167,6 +170,14 @@ const CONTROLS: Controls = Controls {
     guns: &[],
     // The drive lever: two positions, forward and (as "neutral") reverse.
     shifter: Some(Shifter { gears: &["forward"], neutral: "reverse", up: "leverup", down: "leverdown" }),
+    // The game starts in view 2, and the chosen view's lamp is lit
+    // (docs/games/desert.md).
+    view_cycle: Some(ViewCycle {
+        button: "nextview",
+        views: &["view1", "view2", "view3"],
+        start: 1,
+        lamps: &[0x08, 0x10, 0x20],
+    }),
     // One coin a credit, start, the pedal on SELECT A MISSION (it picks the
     // mission under the handle: BEGINNER, the desert), then in play the
     // lever forward, the pedal down, the machine gun every 10 frames and

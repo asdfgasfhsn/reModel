@@ -77,13 +77,19 @@ Third 2C game: the first with a DSB1 music board, a wheel and a gearbox.
   values above `7F` set (ignored).
 - *Confirmed (from the input test, then by scripted runs):* port
   `0x1C00002` bits 0/1 coins (one coin a credit by default), 2 test, 3
-  service, 6 start; port `0x1C00004` bit 0 view 1 (the camera changes),
-  bit 1 view 2 (not tried), bits 4/5 shift up/down; analog channel 0 the
+  service, 6 start; port `0x1C00004` bit 0 view 1 (zoom in), bit 1 view 2
+  (zoom out), bits 4/5 shift up/down; analog channel 0 the
   wheel (0x30 steers left, 0xD0 right), 1 gas and 2 brake (0x00 released,
   0xFF down). The gas pedal also confirms on the menus and the wheel moves
   the selection. Holding the brake while confirming the car picks the
   manual gearbox (MT), which the shift buttons then step through (1-4 and
   back in a scripted run).
+- *Confirmed (by running it, `make run` snapshots of the qualifying lap,
+  2026-12-23):* the two view buttons step in and out between two views, as
+  `indy500`'s do: the chase view it starts in, and one from the car. View 1
+  goes in (a second press does nothing), view 2 comes back out (held 60
+  frames). *Unconfirmed:* how short a press view 2 takes: a 13-frame one
+  late in the lap did nothing. So the game has no "Next view".
 - *Confirmed (by running it):* `make capture GAME=stcc` (coin-start)
   reaches the qualifying lap, where the car waits for gas; with gas held
   it laps, and the attract demos race in 3D. `make state-check GAME=stcc`

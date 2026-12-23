@@ -316,6 +316,8 @@ pub struct Model2Bus {
     /// The latched gear lever (`input::apply_player`, for games with a
     /// `Controls::shifter`). Players' state, not the machine's.
     pub gear: crate::input::GearLatch,
+    /// Where "Next view" stands (`input::apply_player`). Players' state too.
+    pub view: crate::input::ViewLatch,
     /// Where the keys have turned the analog inputs that ramp
     /// (`input::apply_player`, `romset::KeyRamp`). Players' state too.
     pub key_ramps: crate::input::KeyRamps,
@@ -628,6 +630,7 @@ impl Model2Bus {
             inputs: [0xff; 4],
             holds: Default::default(),
             gear: Default::default(),
+            view: Default::default(),
             key_ramps: Default::default(),
             io_analog_channel: 0,
             analog: [0x80; 8],

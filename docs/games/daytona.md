@@ -339,6 +339,15 @@ same board.
   game's use only needs the 0.25. *Unconfirmed:* what the hardware does when
   a car does leave the ground cells some other way.
 
+## Views
+
+*Confirmed (by running it, `make run` snapshots of a race, 2026-12-23):* each
+of the four V.R. buttons chooses its view: view 1 from the front of the car
+(none of it drawn), view 2 over the bonnet, view 3 the close chase view the
+race starts in, view 4 the far chase view. A press of two frames is enough.
+"Next view" presses them in turn (`romset::ViewCycle`) and follows the view
+lamps ("Surround signals").
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround

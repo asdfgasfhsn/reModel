@@ -160,6 +160,24 @@ pub fn raw_axes(joy: &Joy, key: DeviceKey, watched: impl Fn(&Live) -> bool) -> V
     axes.take(METERS).map(one).collect()
 }
 
+/// Every other axis of `keys`, and every button held, that no input has
+/// (as far as the meters' room goes).
+pub fn add_unbound(v: &View, keys: &[DeviceKey], out: &mut Vec<Meter>) {
+    let used: Vec<_> = uses(v.joy, v.b).into_iter().map(|u| (u.0.device, u.0.element)).collect();
+    for key in keys {
+        for l in v.joy.live(*key).into_iter().filter(|l| !used.contains(&(*key, l.element))) {
+            let raw = l.raw.unwrap_or(0.0);
+            let axis = l.element.kind == ElementKind::Axis;
+            if axis || raw.abs() > 0.5 {
+                let reading = if axis { format!("{raw:+.2}") } else { "Pressed".into() };
+                out.push(Meter { label: l.label, value: raw, centred: axis, reading, watched: false });
+            }
+        }
+    }
+    // (What a `Meters` takes.)
+    out.truncate(8);
+}
+
 /// What the devices send, and what the game gets of it. None with no device.
 pub fn meters(v: &View) -> Option<Meters> {
     let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named).collect();

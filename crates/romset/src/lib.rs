@@ -41,7 +41,7 @@ use locate::{Candidate, HashCache, Locator};
 pub use bindings::Bindings;
 pub use controls::{
     AnalogInput, ButtonInput, Controls, Dir, Gun, GunSource, InputRole, KeyRamp, PadAxis, PadButton, Reload, RoleKind,
-    Shifter, StickDirs,
+    Shifter, StickDirs, ViewCycle,
 };
 pub use feedback::{Feedback, FfProtocol, Kind as FfKind};
 pub use kept::Kept;

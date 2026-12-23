@@ -267,6 +267,8 @@ own rows).
   (B too, where `hold_back`). Pass the key's press on to egui as well (the
   kit ignores it while listening), so that a held key's repeats do not count
   as new presses and start the wait again.
+- A Binding that listens with `Ends::Never` only shows what is pressed: it
+  does not stop by itself, and only B held or Esc ends it ("Try the pad").
 
 A page module calls no painter, takes no screen space, builds no frame, adds
 no widget of its own and names no colour or font size: `make kit-check` (part

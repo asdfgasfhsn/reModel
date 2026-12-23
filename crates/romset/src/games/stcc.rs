@@ -92,8 +92,8 @@ const CONTROLS: Controls = Controls {
         // holding the brake while deciding on the car select screen).
         button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
         button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
-        // View buttons: view 1 ("zoom in") changes the camera while racing;
-        // view 2 ("zoom out") is from the input test only, not yet tried.
+        // View buttons: view 1 zooms in and view 2 out, between two views
+        // (docs/games/stcc.md): neither chooses one, so no "Next view".
         button("view1", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),
         button("view2", 1, 0x02, &["KeyB"], &[PadButton::South]).labelled("View 2"),
     ],
@@ -153,5 +153,6 @@ const CONTROLS: Controls = Controls {
     ],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     coin_start: "coin1@1100-1104,start@1250-1254",
 };

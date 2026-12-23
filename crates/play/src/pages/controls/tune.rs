@@ -2,11 +2,11 @@
 //! and sticks, rumble). Each row's id is its settings key. And the player's
 //! own shortcuts, which are fixed.
 
-use super::{devices, setup, toast, Controls, Outcome, Rumble, Sub, View};
+use super::{devices, setup, toast, Controls, Outcome, Rumble, Sub, Try, View};
 use crate::controls::{is_stick, Curve, PadStyle, Response};
 use crate::ff;
 use crate::joy::{Class, ClassSel, WheelTuning};
-use crate::kit::spec::{Control, Entry, Group, Meter, Meters, Page, Row, Slider};
+use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Meter, Meters, Page, Row, Slider};
 use crate::kit::Value;
 use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
@@ -247,7 +247,8 @@ impl Controls {
                     vec![Row::switch("gear_lever", "Between gears", ["Stays in gear", "Neutral"], s.gear_gate as usize)
                         .help("Neutral is for a real H gate: with no gear held, the car is in neutral. Stays in gear is for buttons: the last gear pressed stays.")],
                 ));
-                p.meters = devices::meters(v);
+                self.try_device(v, p);
+                p.meters = self.device_meters(v);
                 "Wheel tuning"
             }
             Sub::Steering => {
@@ -286,6 +287,7 @@ impl Controls {
                     }
                 }
                 p.groups.push(group("Fine tuning", rows.into_iter().chain(rates).collect()));
+                self.try_pad(v, p);
                 p.meters = self.pad_meters(v, Some(true));
                 "Steering feel"
             }
@@ -300,6 +302,7 @@ impl Controls {
                 if sticks {
                     p.groups.push(group("Sticks that aim", response("stick", "Stick", t.stick, help)));
                 }
+                self.try_pad(v, p);
                 p.meters = self.pad_meters(v, Some(false));
                 "Triggers and sticks"
             }
@@ -340,6 +343,54 @@ impl Controls {
             }
         };
         p.sub_page = Some(title.into());
+    }
+
+    /// "Try the pad" (or the device): waiting as a row waits for an input,
+    /// but with nothing to take, until B is held or Esc.
+    pub(super) fn try_row(&self, class: ClassSel, v: &View) -> Row {
+        let pad = class == ClassSel::Pad;
+        let (id, name) = if pad { ("try-pad", "Try the pad") } else { ("try-device", "Try the device") };
+        let on = self.trying.as_ref().is_some_and(|t| (*t == Try::Pad) == pad);
+        let b = v.pad.style.name(P::East);
+        // (A wheel may be there with no pad to hold a B on.)
+        let hold = v.pad.connected;
+        if !on {
+            let what = if pad { "the sticks, triggers and buttons" } else { "the wheel, pedals and buttons" };
+            let help = format!("See what {what} send. Until it ends, nothing on a controller moves the menu.");
+            return Row::action(id, name, "", false).help(&help);
+        }
+        let prompt = if hold { format!("Hold {b} to end") } else { "Esc to end".into() };
+        let help = if hold {
+            format!("Move and press anything. Hold {b} for a second to end; Esc on the keyboard ends it too.")
+        } else {
+            "Move and press anything. Esc on the keyboard ends it.".into()
+        };
+        let listening = Some(Listening { prompt, ends_with: Ends::Never, hold_back: hold });
+        let control = Control::Binding { input: String::new(), gone: false, listening, options: Vec::new() };
+        Row::new(id, name, control).help(&help)
+    }
+
+    fn try_pad(&self, v: &View, p: &mut Page) {
+        if v.pad.connected {
+            p.groups.push(Group::new("Try it", vec![Entry::Row(self.try_row(ClassSel::Pad, v))]));
+        }
+    }
+
+    /// Where there are a named device's meters.
+    pub(super) fn try_device(&self, v: &View, p: &mut Page) {
+        if devices::meters(v).is_some() {
+            p.groups.push(Group::new("Try it", vec![Entry::Row(self.try_row(ClassSel::Named, v))]));
+        }
+    }
+
+    /// The devices' meters; while they are tried, with all that is moved or
+    /// pressed that no input has.
+    pub(super) fn device_meters(&self, v: &View) -> Option<Meters> {
+        let mut m = devices::meters(v)?;
+        if let Some(Try::Devices(keys)) = &self.trying {
+            devices::add_unbound(v, keys, &mut m.meters);
+        }
+        Some(m)
     }
 
     /// The connected wheel the game steers with, and its own turn.
@@ -405,12 +456,17 @@ impl Controls {
         let c = v.b.controls();
         let t = v.settings.tuning;
         let shaping = t.shaping();
+        // Tried, the pad shows all of itself.
+        let tried = self.trying == Some(Try::Pad);
+        let steering = steering.filter(|_| !tried);
         let mut out = Vec::new();
+        let mut shown = Vec::new();
         for (i, analog) in c.analogs.iter().enumerate() {
             let a = v.b.axis(i);
             if a.axis == PadAxis::None || steering.is_some_and(|s| s != (analog.steering && is_stick(a.axis))) {
                 continue;
             }
+            shown.push(a.axis);
             let two = c.axis_use(i).two_way();
             let raw = a.read(|x| v.pad.axis(x));
             let at = PadAxis::ALL.iter().position(|x| *x == a.axis).unwrap_or(0);
@@ -427,12 +483,28 @@ impl Controls {
                 }
             };
             let focused = v.focused.is_some_and(|f| super::binds::is(f, ClassSel::Pad) && f.ends_with(analog.name));
-            for (label, value) in [(analog.label(), raw), ("Game gets".into(), got)] {
+            // (Tried, only the steering is also said as the game gets it:
+            // every axis of the pad has to fit.)
+            let of = if tried && !(analog.steering && is_stick(a.axis)) { 1 } else { 2 };
+            for (label, value) in [(analog.label(), raw), ("Game gets".into(), got)].into_iter().take(of) {
                 let reading = if two { format!("{:+.0}%", value * 100.0) } else { format!("{:.0}%", value * 100.0) };
                 out.push(Meter { label, value, centred: two, reading, watched: focused });
             }
         }
-        if out.is_empty() {
+        if tried {
+            use PadAxis as A;
+            let rest = [A::LeftStickX, A::LeftStickY, A::LeftTrigger, A::RightTrigger, A::RightStickX, A::RightStickY];
+            let has = |a: PadAxis| {
+                shown.contains(&a) || matches!(a, A::LeftTrigger | A::RightTrigger) && shown.contains(&A::Triggers)
+            };
+            for a in rest.into_iter().filter(|a| !has(*a)) {
+                let value = v.pad.axis(a);
+                let centred = !matches!(a, A::LeftTrigger | A::RightTrigger);
+                let reading =
+                    if centred { format!("{:+.0}%", value * 100.0) } else { format!("{:.0}%", value * 100.0) };
+                out.push(Meter { label: upper(a.label()), value, centred, reading, watched: false });
+            }
+        } else if out.is_empty() {
             // Buttons only, or a gun: the sticks as they are.
             for a in [PadAxis::LeftStickX, PadAxis::LeftStickY, PadAxis::RightStickX, PadAxis::RightStickY] {
                 let value = v.pad.axis(a);
