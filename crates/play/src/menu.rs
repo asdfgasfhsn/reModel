@@ -116,7 +116,7 @@ pub enum Page {
 
 #[derive(Default)]
 pub struct Menu {
-    /// Devices that wait to be set up: the Settings row says so.
+    /// Devices that wait to be set up: the Controls row says so.
     pub waiting: Option<u32>,
     pub open: bool,
     /// The controllers of one model that the running game uses for different
@@ -697,6 +697,11 @@ impl Menu {
         self.toasts.push(level, text);
     }
 
+    #[cfg(test)]
+    pub fn notice_texts(&self) -> Vec<&str> {
+        self.toasts.texts()
+    }
+
     /// True while there's something to draw.
     pub fn visible(&self) -> bool {
         self.open || self.toasts.active()
@@ -918,7 +923,12 @@ impl Menu {
         navs: &[Nav],
         actions: &mut Vec<Action>,
     ) {
-        let waiting = self.waiting;
+        let controls = match self.waiting {
+            Some(1) => "1 device to set up ›".to_string(),
+            Some(n) => format!("{n} devices to set up ›"),
+            None => "›".into(),
+        };
+        let mut to_controls = false;
         let focus = &mut self.pause_focus;
         focus.show = self.pad_used || self.keys_used;
         focus.row_h = Some(theme::PAUSE_ROW_H);
@@ -1044,15 +1054,10 @@ impl Menu {
                         go = Some(Page::Picture);
                     }
                     // (From the launcher the game is the one selected.)
-                    if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", "›") {
-                        go = Some(Page::Controls);
+                    if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", &controls) {
+                        (go, to_controls) = (Some(Page::Pages), true);
                     }
-                    let settings = match waiting {
-                        Some(1) => "1 device to set up ›".to_string(),
-                        Some(n) => format!("{n} devices to set up ›"),
-                        None => "›".into(),
-                    };
-                    if focus.menu_row(ui, "Settings", &settings) {
+                    if focus.menu_row(ui, "Settings", "›") {
                         go = Some(Page::Pages);
                     }
                     ui.add_space(6.0 * s);
@@ -1105,6 +1110,9 @@ impl Menu {
         if let Some(page) = go {
             self.go_to(page);
         }
+        if to_controls {
+            self.pages.open(crate::pages::Section::Controls, self.pad_used);
+        }
     }
 
     /// Go to `page` with its state fresh.
@@ -1114,7 +1122,8 @@ impl Menu {
         self.from_pages = false;
         self.page = page;
         if page == Page::Pages {
-            self.pages.open(self.first_section(), self.pad_used);
+            // (Controls has a row of its own beside it.)
+            self.pages.open(self.pages.chosen(), self.pad_used);
         }
         self.slots_focus = Focus::default();
         self.cheats_focus = Focus::default();
@@ -2062,7 +2071,7 @@ mod tests {
         assert_eq!(at(4).names(), ["photo"]);
         assert_eq!(at(7).names(), ["games"]);
         assert_eq!(at(8).menu.page, Page::Picture);
-        assert!(at(9).menu.on_controls());
+        assert_eq!((at(9).menu.on_pages(), at(9).menu.pages.on().0), (true, crate::pages::Section::Controls));
         assert_eq!(at(10).menu.page, Page::Pages);
         // Report a problem, under HELP, is the last row.
         for downs in [11, 30] {
@@ -3066,7 +3075,8 @@ mod tests {
     impl Rig {
         /// Into the Controls page, onto its first action.
         fn open_controls(&mut self) -> &mut Rig {
-            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            self.menu.go_to(Page::Controls);
+            self.run(&[&[], &[]]);
             assert_eq!(self.menu.page, Page::Controls);
             self
         }
@@ -3075,6 +3085,21 @@ mod tests {
         fn first_slot(&self) -> romset::bindings::Slot {
             controls::rows(&self.b, controls::Device::Keys, crate::controls::PadStyle::Offset, false).0[0].slot
         }
+    }
+
+    /// The Controls row opens Controls, and says how many devices wait there;
+    /// Settings beside it says nothing and opens where the player was.
+    #[test]
+    fn the_controls_row_opens_controls_and_has_the_count() {
+        use crate::pages::Section;
+        let mut r = Rig::new("srallyc");
+        r.menu.waiting = Some(3);
+        r.run(&[&[], &[]]);
+        assert!(r.shows("3 devices to set up ›"), "{:?}", r.texts);
+        r.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, Section::Controls));
+        r.menu.go_to(Page::Pages);
+        assert_eq!(r.menu.pages.on().0, Section::Picture);
     }
 
     #[test]

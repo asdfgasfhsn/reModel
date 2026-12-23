@@ -41,6 +41,23 @@ fn uses(joy: &Joy, b: &Bindings) -> Vec<(JoyToken, RoleRef, String)> {
     rows.flat_map(of).collect()
 }
 
+/// The game has something on the device.
+pub fn in_use(joy: &Joy, b: &Bindings, key: DeviceKey) -> bool {
+    uses(joy, b).iter().any(|u| u.0.device == key)
+}
+
+pub fn any_ignored(v: &View) -> bool {
+    !ignored_cards(v).is_empty()
+}
+
+pub fn connected(v: &View, key: DeviceKey) -> bool {
+    v.joy.devices(Some(v.b)).iter().any(|d| d.key == key && d.connected)
+}
+
+pub fn first_waiting(v: &View) -> Option<DeviceKey> {
+    listed(v).0.first().map(|c| c.key)
+}
+
 /// The wheel's and pedals' roles of the game that nothing was said of yet.
 pub fn missing(joy: &Joy, b: &Bindings) -> Vec<(K, String)> {
     let part = |r: RoleRef| match r {
@@ -69,13 +86,16 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
     let (all, uses) = (joy.devices(Some(b)), uses(joy, b));
     let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named).collect();
     let fresh = named.iter().any(|d| d.connected && d.likely && d.setup == Setup::NotSetUp);
-    let missing: Vec<String> = missing(joy, b).into_iter().map(|m| m.1).collect();
+    let all_missing = missing(joy, b);
     let mut out = Vec::new();
     for d in named {
         let mine: Vec<_> = uses.iter().filter(|u| u.0.device == d.key).collect();
         let has = |f: fn(&K) -> bool| mine.iter().any(|u| u.1.role().is_some_and(|r| f(&r.1)));
         let wheel = has(|k| *k == K::Steer);
         let pedals = has(|k| matches!(k, K::Gas | K::Brake));
+        // (Pedals have no use for the wheel that is missing.)
+        let missing = all_missing.iter().filter(|m| wheel || m.0 != K::Steer);
+        let missing: Vec<&str> = missing.map(|m| m.1.as_str()).collect();
         let state = match &d.setup {
             Setup::Ignored => DeviceState::Ignored,
             // (One that never did anything and is gone is nobody's concern.)
@@ -264,6 +284,8 @@ impl Controls {
         if ignored > 0 {
             rows.push(Row::link("ignored-devices", "Ignored devices", &ignored.to_string()).help("Take one back."));
         }
+        let not_listed = Row::info("not-listed", "Not listed?", "Press a button on it");
+        rows.push(not_listed.help("Some controllers only show up once they are used."));
         let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
         let group = |title: &str, rows: &[Row]| Group::new(title, rows.iter().cloned().map(Entry::Row).collect());
         p.groups.push(group(title, &rows));
@@ -316,7 +338,7 @@ impl Controls {
     }
 
     /// The first input a device can be set to by hand.
-    pub(super) fn first_row(v: &View) -> Option<String> {
-        super::binds::rows(v, ClassSel::Named).into_iter().next().map(|r| r.id)
+    pub(super) fn first_button(v: &View) -> Option<String> {
+        super::binds::rows(v, ClassSel::Named).into_iter().find(|r| !r.analog).map(|r| r.id)
     }
 }

@@ -4076,9 +4076,9 @@ state hashes don't change.
 
 They are set up in **Settings > Controls**, on the first tab (its name goes
 by the game: "Wheel and pedals", "Light guns", ...). **Set up** on a device's
-card measures it step by step. A device that could be several things is asked
-about first; one with buttons only goes straight to the rows, where you select
-a row and then press what should do it. Pedals with their own plug are a
+card asks what it is, then measures it step by step; a device that is only
+buttons goes to the rows, where you select a row and then press what should do
+it. A device that is not listed shows up once a button on it is pressed. Pedals with their own plug are a
 device of their own: skip the pedals in the wheel's steps. Leaving in the
 middle, or pulling the plug, keeps what was found. What is set here is for
 every game of the same kind, unless the row says "Only for this game". The
@@ -4092,7 +4092,7 @@ set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
 trigger. It does nothing until something is bound to it (the player says so once
 for each model, when a menu is open and not over a running game; the Esc
-menu's Settings row and the launcher count the devices that wait), never moves the
+menu's Controls row and the launcher count the devices that wait), never moves the
 menus, takes no seat, and plays for the player whose input it is bound to
 (in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.

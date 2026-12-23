@@ -198,6 +198,13 @@ pub fn could_be_controller(name: &str, has: impl IntoIterator<Item = Element>, u
     has.into_iter().any(real) || used && !side
 }
 
+/// Whether an element's moving shows a controller in use. (On Linux an
+/// ordinary key is a button too: that is a keyboard being typed on.)
+pub fn counts_as_use(e: Element, os: &str) -> bool {
+    let key = e.n < 0x100 || (0x160..0x2c0).contains(&e.n);
+    !(os == "linux" && e.kind == ElementKind::Button && key)
+}
+
 pub fn usb_of(p: &Gamepad) -> Option<(u16, u16)> {
     Some((p.vendor_id()?, p.product_id()?))
 }

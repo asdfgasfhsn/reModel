@@ -147,7 +147,9 @@ fn a_pages_text_shares_one_left_and_one_right_edge() {
         }
         let first = |xs: &mut dyn Iterator<Item = f32>| xs.fold(f32::MAX, f32::min);
         let rows = first(&mut log.rows.iter().map(|r| r.name_left));
-        let headings = first(&mut log.headings.iter().copied());
+        // (A page whose list has no heading: the detail panel's boxes have their own.)
+        let in_list = |x: &f32| !matches!(scene.screen.layout, Layout::Page(_)) || *x < screen.center().x;
+        let headings = first(&mut log.headings.iter().copied().filter(in_list));
         match &scene.screen.layout {
             Layout::Steps(p) => {
                 // Rows and headings may be the second column's: the prompt
@@ -158,7 +160,7 @@ fn a_pages_text_shares_one_left_and_one_right_edge() {
             }
             _ => {
                 assert!(log.rows.is_empty() || close(rows, left), "{at}: names at {rows}, the frame at {left}");
-                assert!(log.headings.is_empty() || close(headings, left), "{at}: a heading at {headings}, not {left}");
+                assert!(headings == f32::MAX || close(headings, left), "{at}: a heading at {headings}, not {left}");
             }
         }
         // The heading (or at 4:3 the first tab's cap) and the first hint.

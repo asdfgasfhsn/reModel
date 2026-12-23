@@ -82,6 +82,24 @@ fn role_of(p: CalPart) -> Option<K> {
     }
 }
 
+/// What a device may be, by its name (an index of [`IS`]): only where focus
+/// starts, the player says what it is.
+fn guess(name: &str, axes: usize, task: Task, gears: bool) -> usize {
+    let name = name.to_lowercase();
+    let says = |w: &[&str]| w.iter().any(|w| name.contains(w));
+    match task {
+        Task::Stick if axes > 0 || says(&["stick"]) => 0,
+        Task::Stick => 4,
+        // (A wheel sold with its pedals names both.)
+        Task::Wheel if says(&["wheel"]) => 0,
+        Task::Wheel if says(&["handbrake", "hand brake"]) => 3,
+        Task::Wheel if says(&["pedal"]) => 1,
+        Task::Wheel if gears && says(&["shifter"]) => 2,
+        Task::Wheel if axes > 0 => 0,
+        Task::Wheel => 4,
+    }
+}
+
 fn has_gears(v: &View) -> bool {
     v.joy.bindings(v.b).iter().any(|r| r.in_game && matches!(r.role, RoleRef::Role(K::Gear(_))))
 }
@@ -116,12 +134,15 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     let has = |k: K| rows.iter().any(|r| r.role == RoleRef::Role(k));
     let buttons = live.iter().any(|l| l.element.kind == ElementKind::Button);
     let part = |p: &CalPart| role_of(*p).filter(|_| buttons || !matches!(p, CalPart::Gear(_)));
-    let all = CalPart::ALL.into_iter().filter(|p| part(p).is_some_and(has));
     let mine = |k: K| {
         let row = rows.iter().find(|r| r.role == RoleRef::Role(k));
         let tokens = row.into_iter().flat_map(|r| &r.named.tokens);
         tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).any(|t| t.device == key)
     };
+    // Pedals on their own plug never steer.
+    let pedals_only = (mine(K::Gas) || mine(K::Brake)) && !mine(K::Steer);
+    let all = CalPart::ALL.into_iter().filter(|p| part(p).is_some_and(has));
+    let all = all.filter(|p| !(pedals_only && *p == CalPart::Wheel));
     let open: Vec<CalPart> = if again {
         // (A shifter has no use for the wheel that is missing.)
         let axis = all.clone().any(|p| !matches!(p, CalPart::Gear(_)) && part(&p).is_some_and(mine));
@@ -164,35 +185,26 @@ impl Controls {
             }
             return self.begin(key, task, parts, true, v);
         }
-        if task == Task::Stick && d.axes > 0 {
-            return self.begin(key, task, vec![CalPart::Wheel], false, v);
-        }
-        // Anything less than a wheel with its pedals could be one of several
-        // things: one that shows only buttons too, since an axis may not be
-        // known before it moves. (One that does something already is known.)
-        if task == Task::Wheel && (drives(key, task, v) || d.axes >= 3 && d.buttons > 0) {
-            let parts = wanted(key, false, v);
+        // One that does something already is known; any other could be one of
+        // several things. (An axis may not be known before it moves.)
+        if drives(key, task, v) {
+            let parts = if task == Task::Stick { vec![CalPart::Wheel] } else { wanted(key, false, v) };
             return self.begin(key, task, parts, false, v);
         }
         self.sub = Some(Sub::What);
         self.asked = Some(key);
-        // Buttons only is most likely a shifter, or a box of buttons.
-        let is = match task {
-            _ if d.axes > 0 => 0,
-            Task::Wheel if has_gears(v) => 2,
-            _ => 4,
-        };
-        vec![Outcome::Focus(IS[is].into())]
+        vec![Outcome::Focus(IS[guess(&d.name, d.axes, task, has_gears(v))].into())]
     }
 
-    /// Set it row by row: the first row that has nothing yet has focus
-    /// (`gears`: one of the gear lever's, if there is one).
+    /// Set it row by row: the first button's row that has nothing yet has
+    /// focus (`gears`: one of the gear lever's, if there is one). Never the
+    /// wheel's or a pedal's: what is pressed next would steer.
     fn by_rows(&mut self, gears: bool, v: &View) -> Vec<Outcome> {
         self.sub = None;
-        let row = binds::first_unset(v, |r| gears && r.is_gear()).or_else(|| binds::first_unset(v, |_| true));
+        let row = binds::first_unset(v, |r| gears && r.is_gear()).or_else(|| binds::first_unset(v, |r| !r.analog));
         let Some(id) = row else {
-            let row = Controls::first_row(v).map(Outcome::Focus);
-            let say = toast("device", "Nothing is left to set:", "to change a row, select it");
+            let row = Controls::first_button(v).map(Outcome::Focus);
+            let say = toast("device", "Every button is set:", "to change a row, select it");
             return row.into_iter().chain([say]).collect();
         };
         vec![Outcome::Focus(id), toast("device", "Set each row", "select it, then press what should do it")]
@@ -350,7 +362,7 @@ impl Controls {
                 let fresh = matches!(end, Some(End::Kept)) && !s.again;
                 self.setup = None;
                 // What is left to set, if it is a new device's turn.
-                let next = binds::first_unset(v, |_| true).filter(|_| fresh);
+                let next = binds::first_unset(v, |r| !r.analog).filter(|_| fresh);
                 let card = self.back_to(key, v);
                 let to = if self.sub.is_some() { card } else { next.unwrap_or(card) };
                 vec![Outcome::Focus(to)]
@@ -561,6 +573,7 @@ impl Setup {
         let closing = self.step.as_ref().is_some_and(|s| s.closing);
         let stick = self.task == Task::Stick;
         let bike = self.bike();
+        let replaces = self.replaces(v);
         let (what, lead) = match step {
             Step::HandsOff if stick || !self.steers() => {
                 (if stick { "Let go of the stick" } else { "Hands and feet off it" }, "This finds where it rests.")
@@ -571,7 +584,8 @@ impl Setup {
             Step::WheelRight if bike => ("Turn or lean fully right and hold it", "As far as it goes."),
             Step::Pedal(k) if bike => {
                 let what = self.label(&CalPart::Pedal(*k)).to_lowercase();
-                return (format!("Use the {what} fully, then let go"), "It is found by what moves.".into());
+                let lead = replaces.unwrap_or("It is found by what moves.".into());
+                return (format!("Use the {what} fully, then let go"), lead);
             }
             Step::HandsOff if closing => {
                 ("Hands and feet off once more", "This checks that each pedal comes back to its rest.")
@@ -594,16 +608,30 @@ impl Setup {
                 } else {
                     "Each pedal is found by which one moves."
                 };
-                return (format!("Press the {what} to the floor, then let go"), lead.into());
+                return (format!("Press the {what} to the floor, then let go"), replaces.unwrap_or(lead.into()));
             }
             Step::Lever => ("Pull the handbrake, then let go", "It is found by what moves."),
             Step::Gear(n) => {
                 let lead = "If your lever has no such gear, skip this.";
-                return (format!("Put the lever in gear {n}"), lead.into());
+                return (format!("Put the lever in gear {n}"), replaces.unwrap_or(lead.into()));
             }
             Step::Done(_) | Step::Failed(_) => ("", ""),
         };
-        (what.into(), lead.into())
+        (what.into(), replaces.unwrap_or(lead.into()))
+    }
+
+    /// What does the part asked for now, if another device does.
+    fn replaces(&self, v: &View) -> Option<String> {
+        let role = match &self.step.as_ref()?.step {
+            Step::WheelLeft | Step::WheelRight if self.task == Task::Wheel => K::Steer,
+            Step::Pedal(k) => *k,
+            Step::Gear(n) => K::Gear(*n),
+            _ => return None,
+        };
+        let row = v.joy.bindings(v.b).into_iter().find(|r| r.role == RoleRef::Role(role) && r.in_game)?;
+        let mut tokens = row.named.tokens.iter().filter_map(|t| romset::bindings::joy::JoyToken::parse(t));
+        let other = row.named.connected && tokens.any(|t| t.device != self.key);
+        other.then(|| format!("This replaces: {}. Skip this to keep it.", row.named.text.replace(" · ", " on ")))
     }
 
     /// Each part, and how far it is.

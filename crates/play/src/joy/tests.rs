@@ -558,7 +558,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
         r.plug(1, 1, "Wheel", Class::Named, &[]);
         r.plug(2, 2, "Pad", Class::Pad, &[]);
         r.plug(3, 3, "Nothing on it", Class::Named, &[]);
-        r.set(2, B(1), 1.0);
+        r.set(2, B(0x121), 1.0);
         r.set(0, A(1), -0.9);
     };
     plug(&mut r);
@@ -568,16 +568,16 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     let of = |r: &Rig, i: usize| r.j.devices(None)[i].setup.clone();
     assert_eq!((of(&r, 0), of(&r, 2)), (Setup::NotSetUp, Setup::Ready));
     assert_eq!(r.j.notice(None), None, "there, but not used");
-    r.set(1, B(1), 1.0);
+    r.set(1, B(0x121), 1.0);
     let n = r.j.notice(None).unwrap();
     assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Wheel"));
-    assert!(n.text().contains("open Settings, then Controls"));
+    assert!(n.text(1).contains("Wheel is not set up yet"));
     assert_eq!(r.j.notice(None), None);
     assert!(r.j.devices(None)[0].new, "new for all of this run");
     // At the next start it is not new, and not said again.
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
     plug(&mut r);
-    r.set(1, B(1), 1.0);
+    r.set(1, B(0x121), 1.0);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
     // One said by a version with no page to set it up on is said once more.
@@ -588,7 +588,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     for said in [true, false] {
         let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
         plug(&mut r);
-        r.set(1, B(1), 1.0);
+        r.set(1, B(0x121), 1.0);
         assert_eq!(r.j.notice(None).is_some(), said);
     }
     std::fs::remove_dir_all(d).unwrap();
@@ -1528,4 +1528,30 @@ fn a_set_for_one_of_two_bound_alike_is_bound_whole() {
         r.j.bind(&all(role), t, How::default(), &mut r.b).unwrap();
     }
     assert_eq!((bound_to(&r, two), r.j.who(&r.b)), (3, None));
+}
+
+/// Pulled out and plugged in again, a device that was used is still known for
+/// a controller, before it moves again.
+#[test]
+fn a_device_plugged_in_again_is_still_listed() {
+    let mut r = Rig::dump(LINUX);
+    let likely = |r: &Rig| r.j.devices(None).iter().filter(|d| d.connected && d.likely).count();
+    r.until(11.0);
+    assert_eq!(likely(&r), 4);
+    r.until(12.5);
+    assert_eq!(likely(&r), 3);
+    r.until(13.5);
+    assert_eq!(likely(&r), 4);
+}
+
+/// Typing on a keyboard is no use of a controller.
+#[test]
+fn an_ordinary_key_is_no_use() {
+    use super::source::counts_as_use;
+    // KEY_A, a media key (KEY_OK), BTN_TRIGGER, BTN_SOUTH, BTN_TRIGGER_HAPPY1.
+    for (n, linux) in [(30, false), (0x160, false), (0x120, true), (0x130, true), (0x2c0, true)] {
+        assert_eq!(counts_as_use(B(n), "linux"), linux, "{n:#x}");
+        assert!(counts_as_use(B(n), "windows"));
+    }
+    assert!(counts_as_use(A(0), "linux"));
 }

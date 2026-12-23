@@ -463,6 +463,11 @@ impl Toasts {
         t.level == Level::Error || now.saturating_duration_since(t.at) < Self::LIFE
     }
 
+    #[cfg(test)]
+    pub fn texts(&self) -> Vec<&str> {
+        self.list.iter().map(|t| t.text.as_str()).collect()
+    }
+
     /// Something is showing (the screen needs redrawing).
     pub fn active(&self) -> bool {
         let now = Instant::now();
