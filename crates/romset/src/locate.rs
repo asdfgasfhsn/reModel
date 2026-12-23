@@ -16,6 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::archive::{Archive, EXTENSIONS};
@@ -311,6 +312,7 @@ impl Candidate {
 const INDEX_VERSION: u32 = 1;
 
 /// One archive's directory as the index cache keeps it.
+#[derive(Clone)]
 struct CachedArchive {
     stamp: String,
     members: Vec<(String, u64, Option<u32>)>,
@@ -392,7 +394,10 @@ impl IndexCache {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        // (A scan stopped and the one after it may both be saving.)
+        static SAVES: AtomicUsize = AtomicUsize::new(0);
+        let n = SAVES.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
         if fs::write(&tmp, text).is_err() || fs::rename(&tmp, path).is_err() {
             let _ = fs::remove_file(&tmp);
         }
@@ -430,8 +435,8 @@ struct Index {
 }
 
 impl Index {
-    /// None: stopped by `watch`.
-    fn scan(root: &Path, cache: &IndexCache, watch: &mut Watch) -> Option<Index> {
+    /// The index, and whether it is whole: `watch` may stop it.
+    fn scan(root: &Path, cache: &IndexCache, watch: &mut Watch) -> (Index, bool) {
         let cwd = if root.is_absolute() { None } else { std::env::current_dir().ok() };
         let mut index = Index {
             by_size: HashMap::new(),
@@ -444,16 +449,18 @@ impl Index {
         };
         // Listed first, so that the progress has its total.
         let mut files = Vec::new();
-        list(root, 0, &mut files, watch)?;
+        if list(root, 0, &mut files, watch).is_none() {
+            return (index, false);
+        }
         index.files = files.len();
         for (done, (p, m)) in files.into_iter().enumerate() {
             let file = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             if !watch(ScanAt { done, total: index.files, file }) {
-                return None;
+                return (index, false);
             }
             index.add(p, &m, cache);
         }
-        Some(index)
+        (index, true)
     }
 
     fn add(&mut self, p: PathBuf, m: &fs::Metadata, cache: &IndexCache) {
@@ -566,21 +573,36 @@ impl Locator {
     }
 
     /// Walk the folder now, telling `watch`: how many files it holds, or None once
-    /// `watch` stops it (nothing is kept then).
+    /// `watch` stops it (the archives read by then stay in the index cache).
     pub fn walk(&mut self, watch: &mut Watch) -> Option<usize> {
         if let Some(index) = &self.index {
             return Some(index.files);
         }
         let (root, file) = (&self.root, &self.cache_file);
         let cache = IndexCache::load(file.clone());
-        let index = Index::scan(root, &cache, watch)?;
+        let (mut index, whole) = Index::scan(root, &cache, watch);
         let abs = if root.is_absolute() { root.clone() } else { index.cwd.clone().unwrap_or_default().join(root) };
         // Rewritten only when an archive was added or one is gone.
         let before = cache.archives.keys().filter(|k| Path::new(k.as_str()).starts_with(&abs)).count();
+        if !whole {
+            if index.new_entries {
+                // What the file had of the archives not reached stays.
+                for (k, a) in cache.archives.iter().filter(|(k, _)| Path::new(k.as_str()).starts_with(&abs)) {
+                    index.seen.entry(k.clone()).or_insert_with(|| a.clone());
+                }
+                cache.save(&abs, &index.seen);
+            }
+            return None;
+        }
         if index.new_entries || index.seen.len() != before {
             cache.save(&abs, &index.seen);
         }
         Some(self.index.insert(index).files)
+    }
+
+    /// How many files the folder holds; 0 if nothing has had it walked.
+    pub fn files(&self) -> usize {
+        self.index.as_ref().map_or(0, |i| i.files)
     }
 
     fn index(&mut self) -> &Index {

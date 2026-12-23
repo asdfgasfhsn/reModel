@@ -1748,10 +1748,7 @@ pub fn sets_in(root: &Path) -> Vec<String> {
 /// one of its chips, however the set is laid out and the chips are named
 /// ([`RomSet::load`]).
 pub fn sets_with_clones(root: &Path) -> Vec<String> {
-    let mut cache = HashCache::user();
-    let out = sets_with_clones_in(root, &mut cache);
-    cache.save();
-    out
+    sets_with_clones_watched(root, &mut |_| true).map_or_else(Vec::new, |s| s.sets)
 }
 
 /// Keeps decoded 7z blocks for `root` in memory across the set loads made while it lives (a
@@ -1790,12 +1787,13 @@ pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
 pub struct Scanned {
     /// As [`sets_with_clones`] lists them.
     pub sets: Vec<String>,
-    /// How many files the folder holds.
+    /// How many files the folder holds; 0 if every game was found by name, so
+    /// that the folder was not walked.
     pub files: usize,
 }
 
 /// [`sets_with_clones`], telling `watch` each file before it is read and then each
-/// set or game checked. None once `watch` returns false: nothing is written then.
+/// game looked for by content. None once `watch` returns false.
 pub fn sets_with_clones_watched(root: &Path, watch: &mut Watch) -> Option<Scanned> {
     let mut cache = HashCache::user();
     let out = sets_with_clones_scan(root, &mut cache, watch);
@@ -1820,25 +1818,24 @@ fn sets_with_clones_scan(root: &Path, cache: &mut HashCache, watch: &mut Watch) 
     let mut out = Vec::new();
     let sets = sets_in(root);
     let mut locator = Locator::cached(root, cache);
-    let files = locator.walk(watch)?;
-    let mut check = |file: &str| watch(ScanAt { done: files, total: files, file }).then_some(());
     for set in &sets {
-        check(set)?;
         out.push(set.clone());
         if let Ok(parent) = games::find(set) {
-            push_variants(root, parent, &sets, &mut locator, cache, &mut out);
+            push_variants(root, parent, &sets, &mut locator, cache, &mut out, watch)?;
         }
     }
+    // The folder is walked only for what is not there by name.
     for game in games::ALL {
         if !sets.iter().any(|s| s == game.id) {
-            check(game.id)?;
+            let files = locator.walk(watch)?;
+            watch(ScanAt { done: files, total: files, file: game.id }).then_some(())?;
             if has_every_chip(game, &mut locator, cache) {
                 out.push(game.id.to_string());
-                push_variants(root, game, &sets, &mut locator, cache, &mut out);
+                push_variants(root, game, &sets, &mut locator, cache, &mut out, watch)?;
             }
         }
     }
-    Some(Scanned { sets: out, files })
+    Some(Scanned { sets: out, files: locator.files() })
 }
 
 /// The variants of `parent` that play, have no set of their own in `sets` and whose own chips
@@ -1850,22 +1847,30 @@ fn push_variants(
     locator: &mut Locator,
     cache: &mut HashCache,
     out: &mut Vec<String>,
-) {
+    watch: &mut Watch,
+) -> Option<()> {
     let own: Vec<&Variant> = variants::of(parent.id).filter(|v| v.plays && !sets.iter().any(|s| s == v.id)).collect();
     if own.is_empty() {
-        return;
+        return Some(());
     }
     let places = Places::open(root, parent);
-    for v in own {
+    'variants: for v in own {
         let Some(game) = variants::resolve(v) else { continue };
-        let present = v.own_chips(game).all(|f| {
-            places.as_ref().is_ok_and(|p| p.has(v.id, f.name))
-                || (!f.sha1.is_empty() && locator.find(f, cache, false).is_some())
-        });
-        if present {
-            out.push(v.id.to_string());
+        for f in v.own_chips(game) {
+            if places.as_ref().is_ok_and(|p| p.has(v.id, f.name)) {
+                continue;
+            }
+            if f.sha1.is_empty() {
+                continue 'variants;
+            }
+            locator.walk(watch)?;
+            if locator.find(f, cache, false).is_none() {
+                continue 'variants;
+            }
         }
+        out.push(v.id.to_string());
     }
+    Some(())
 }
 
 /// Whether files under the locator's folder have the SHA-1 of each of `game`'s chips.
@@ -2618,6 +2623,58 @@ mod locate_tests {
         let gone = sets_with_clones_scan(&root.join("gone"), &mut HashCache::memory(), &mut |_| true);
         assert_eq!(gone, Some(Scanned { sets: Vec::new(), files: 0 }));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_folder_is_walked_only_for_what_is_not_there_by_name_and_once() {
+        let root = tmp("walks");
+        for game in games::ALL {
+            fs::write(root.join(format!("{}.zip", game.id)), b"not a zip").unwrap();
+            for v in variants::of(game.id).filter(|v| v.plays) {
+                fs::write(root.join(format!("{}.zip", v.id)), b"not a zip").unwrap();
+            }
+        }
+        // Each walk begins by telling the folder's own name.
+        let name = root.file_name().unwrap().to_str().unwrap().to_string();
+        let scan = || {
+            let (mut walks, mut told) = (0, 0);
+            let out = sets_with_clones_scan(&root, &mut HashCache::memory(), &mut |at| {
+                told += 1;
+                walks += usize::from(at.total == 0 && at.file == name);
+                true
+            });
+            (walks, told, out.unwrap())
+        };
+        let (walks, told, all) = scan();
+        assert_eq!((walks, told, all.files), (0, 0, 0), "every set by name: nothing is walked");
+        // Two games to look for: one walk between them.
+        for game in &games::ALL[..2] {
+            fs::remove_file(root.join(format!("{}.zip", game.id))).unwrap();
+        }
+        let (walks, _, found) = scan();
+        assert_eq!(walks, 1);
+        assert_eq!(found.files, fs::read_dir(&root).unwrap().count());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_walk_keeps_the_archives_it_read() {
+        let root = tmp("stopped");
+        for i in 1..=3 {
+            fs::write(root.join(format!("{i}.zip")), archive_of(&[("a.bin", &chip(i))], 0)).unwrap();
+        }
+        let file = tmp("stopped-cache").join("sha1.tsv");
+        let mut l = Locator::cached(&root, &HashCache::at(&file));
+        // Stopped before the third.
+        assert_eq!(l.walk(&mut |at| at.total == 0 || at.done < 2), None);
+        assert_eq!(Locator::cached(&root, &HashCache::at(&file)).walk_stats(), (1, 2));
+        // And a walk stopped early again loses none of what is kept.
+        fs::write(root.join("0.zip"), archive_of(&[("b.bin", &chip(9))], 0)).unwrap();
+        let mut l = Locator::cached(&root, &HashCache::at(&file));
+        assert_eq!(l.walk(&mut |at| at.total == 0 || at.done < 1), None);
+        assert_eq!(Locator::cached(&root, &HashCache::at(&file)).walk_stats(), (0, 4));
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]
