@@ -76,8 +76,11 @@ pub struct Page {
     /// caller draws it ([`super::Kit::set_figure`]).
     pub figure: Option<f32>,
     /// The meters say nothing of the row with focus: the panel leaves them
-    /// out. (At 4:3 they stay: the list must not move as the focus does.)
+    /// out.
     pub meters_folded: bool,
+    /// They are left out at 4:3, for a longer list. The same for every row of
+    /// a tab: the list must not move as the focus does.
+    pub meters_folded_narrow: bool,
 }
 
 #[derive(Clone, Debug, Default)]

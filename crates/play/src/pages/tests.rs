@@ -254,10 +254,10 @@ fn nothing_on_a_page_is_cut_short() {
 /// Settings with no row on these pages, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
     ("table_black", "no row anywhere: the settings file and --table-black"),
-    ("wheel_dead", "no row anywhere: the settings file (Controls will have it)"),
-    ("wheel_curve", "no row anywhere: the settings file (Controls will have it)"),
-    ("steer_lock", "no row anywhere: the settings file (Controls will have it)"),
-    ("gear_lever", "no row anywhere: the settings file (Controls will have it)"),
+    ("wheel_dead", "Controls' pages"),
+    ("wheel_curve", "Controls' pages"),
+    ("steer_lock", "Controls' pages"),
+    ("gear_lever", "Controls' pages"),
     ("stick_dead", "Controls' pages"),
     ("stick_sens", "Controls' pages"),
     ("stick_curve", "Controls' pages"),

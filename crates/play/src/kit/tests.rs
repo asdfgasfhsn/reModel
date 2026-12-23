@@ -903,6 +903,30 @@ fn toasts_keep_off_the_focused_row() {
     assert!(fewer, "a short list has room for some only");
 }
 
+/// At 4:3 folded meters give their room to the list.
+#[test]
+fn folded_meters_leave_room_for_rows() {
+    let meter = Meter { label: "Axis".into(), value: 0.0, centred: true, reading: "0".into(), watched: false };
+    let meters = Meters { title: "Now".into(), meters: vec![meter; 6] };
+    let rows = (0..30).map(|i| Row::info(&format!("r{i}"), &format!("Row {i}"), "").help("Help.")).map(Entry::Row);
+    let groups = vec![Group::new("Rows", rows.collect())];
+    let whole = |folded: bool| {
+        let page = Page {
+            groups: groups.clone(),
+            meters: Some(meters.clone()),
+            meters_folded_narrow: folded,
+            ..Page::default()
+        };
+        let (log, _, _) = lay(&scene_of(Layout::Page(page)), (1024, 768));
+        let below = log.texts.iter().filter(|t| t.role == Role::Help || t.text == "NOW");
+        let foot = below.map(|t| t.ink.top()).fold(f32::MAX, f32::min);
+        assert_eq!(log.texts.iter().any(|t| t.text == "Axis"), !folded);
+        log.rows.iter().filter(|r| r.rect.bottom() < foot).count()
+    };
+    assert!(whole(true) >= whole(false) + 2, "{} and {}", whole(true), whole(false));
+    assert!(whole(true) >= 7, "{}", whole(true));
+}
+
 // ---- who has the keys ----
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {

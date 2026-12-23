@@ -237,8 +237,9 @@ pub(super) fn narrow_foot(
 ) -> f32 {
     let s = cx.s;
     let help = row.filter(|r| !r.help.is_empty());
-    let columns = page.meters.as_ref().map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
-    let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
+    let shown = page.meters.as_ref().filter(|_| !page.meters_folded_narrow);
+    let columns = shown.map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
+    let meters_h = shown.map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
     // Always three lines, whatever has focus: the list above must not move
     // as the focus does. Two of help, and what a marked row's square says.
     let line_h = grid::TEXT * grid::LINE * s;
@@ -252,7 +253,7 @@ pub(super) fn narrow_foot(
         pen.hline(screen.x_range(), top);
     }
     let mut y = top + 10.0 * s;
-    if let Some(m) = &page.meters {
+    if let Some(m) = shown {
         y = meters(cx, ui, m, pos2(inner.left(), y), inner.width(), columns).bottom() + 8.0 * s;
     }
     if let Some(row) = help {

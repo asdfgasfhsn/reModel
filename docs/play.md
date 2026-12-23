@@ -3843,36 +3843,41 @@ and says so; the next sample is taken at once).
 
 ## Remapping
 
-The Esc menu's **Controls** page (from the launcher's Settings too, for
-the selected game) is a side panel with the game's actions, and over the
-paused game beside it a picture of the device and, under it, a summary card:
-the steering feel (for a game with a steering input) and rumble, with a
-**Change** button that opens the Steering and rumble page. It is the Picture
-page's layout.
+**Settings > Controls** (the Esc menu's **Controls** row opens it too) has
+four tabs:
 
-**The actions.** Each row is one input of the game with its bindings as
-chips, for the device chosen at the top: **Pad**, **Keyboard**, or for a
-driving game **Wheel** and for a light-gun game **Gun** (the game's own
-controls: both devices' bindings). LB and RB (or Q and E, or a click)
-switch device. A (or a click on the row) waits for a key, a pad button or,
-for an axis, a stick or trigger, and puts it in place of the row's first
-binding on that device; a click on one chip replaces that one; **X** (or the
-**+** on a hovered row) adds another (an input can have several); **Y** (or
-**×**) clears the device's bindings from the row, and on an empty row that
-differs from the game's own, brings them back (as a hovered row's **Reset**
-does). "Reset to the game's defaults" (it asks twice) puts every binding
-and the tuning back. Esc cancels waiting for a key, as does the pad's Guide
-button, or waiting 10 seconds (a pad's other buttons all bind). A dot
-marks a row changed from the game's own. Analog inputs (a wheel, pedals, a
-ski angle) have three rows: the axis (move a stick the way that should read
-as `+`, which binds it inverted if that's left or up, or press a trigger;
-X or **Flip** inverts it, Y leaves it with none), and the keys or buttons
-that hold it at full `−` and `+` (Left and Right for a wheel, as before).
-Light-gun games keep the mouse as the gun; their trigger and reload keys
-are rows like any other, and so are the buttons that fire and reload the
-gamepad's crosshair (pad buttons only). Inputs the manifest leaves unbound
-(the second coin slot, test, service, player 2 in `doa`) are behind "Show
-unbound inputs".
+- **The game's own controls**, named by its kind ("Wheel and pedals", "Light
+  guns", "Twin sticks", ...): wheels, sticks and other devices
+  ([below](#wheels)).
+- **Pad** and **Keyboard**: what they do in the game.
+- **Shortcuts**: the player's own keys and pad buttons, which are fixed.
+
+LB and RB change the section, LT and RT the tab. It opens on the first tab if
+a device there is in use for this kind of game, else on the Pad tab if a pad
+is connected, else on the Keyboard tab; after a notice about a new device, on
+that device. With no game (the
+launcher's Settings) the page shows what is set for driving games.
+
+**The rows.** Each row is one input of the game, what plays the game first
+and Coin, Service and Test last, with what is bound to it at its right.
+
+- **A**, Enter or a click waits for an input, which takes the place of what
+  this tab has there. It waits 10 seconds; Esc, or B held, cancels.
+- **Y** (O on the keyboard) opens the row's options, those that apply: Flip
+  the direction, Add another, Clear, Back to default, No device for this.
+- A square marks a row whose binding was changed. X on a pad or Del puts it
+  back.
+- A change is for every game of the same kind. For an input that only this
+  game has, or one this game already sets for itself, it is for this game;
+  the line under the help says which.
+- On the Keyboard tab an analog input has a row for each end ("Wheel left",
+  "Wheel right"; a pedal has one).
+- In a light-gun game the mouse is the gun. The pad aims it with its sticks,
+  and what fires and reloads it is in the group "The gun the pad aims".
+- The last row, **Reset pad bindings** (key bindings, wheel and pedal
+  bindings, ...), puts that tab's bindings back for every game of the kind,
+  and this game's own with them. It asks for a second press. Tuning and
+  calibration stay.
 
 **The picture.** Beside the rows (Settings > Controls), at the top of the
 panel: the pad, the keyboard, and in a driving or light-gun game its wheel
@@ -3893,43 +3898,38 @@ sticks, handlebars, boards or skis, so their tab has no picture.
 - Keys the drawing doesn't have (F1, the numeric pad) are listed under it.
 - The live meters are under the help while the focused row is an axis.
 - At 4:3 there is no panel and no picture: with it the list would show fewer
-  than five rows.
+  than five rows. The meters are under the list there, but on the Pad tab
+  only while a row waits for an input.
 
 The art is `crates/play/assets/controls/` (original, with its prompts in its
 README); the parts' places are in `figure.rs`, what goes on them in
 `pages/controls/picture.rs`.
 
-**Conflicts.** A key or button bound to two inputs is allowed (both get
-it) but marked: its chip turns yellow and the row says "also Jump tail",
-the footer says some are doubled, and binding one raises a notice ("Z is
-also Jump tail"), except where the manifest itself binds it so
-(`skisuprg`'s two ski angles share the arrows on purpose). The player's own
-keys (Esc, F5, F6, F7, F8, F9, F11) can't be bound: pressing one while it waits
-says so and waits for another.
+**Conflicts.** A key or pad button bound to two inputs is allowed: both get
+it. A notice says so when you bind it ("Shared:") and the row's help says
+"Also ...: both get it", except where the game's own defaults share it
+(`skisuprg`'s two ski angles share the arrows on purpose). An input of a
+wheel or other device that already does something else is asked about first:
+leave it, or use it here instead. The player's own keys (Esc, F5, F6, F7, F8,
+F9, F11) can't be bound: pressing one while a row waits says so, and it waits
+on.
 
-**Steering and rumble.** The summary card under the picture says "Steering
-feel Smooth" (only for a game with a steering input) and "Rumble On · Auto
-(70%)" or "Rumble Off"; its **Change ›** button, and the **Steering and
-rumble ›** button in the footer beside Controller check, open the page for
-this game (B comes back to Controls). Its four tabs, LB and RB between them:
+**Steering and rumble.** The Pad tab's links, each there only if this
+game has a use for it (B comes back):
 
-- **Steering**: **Feel** first (Direct, Smooth, Arcade, Custom; left and right
-  step, A cycles), a line on what the chosen feel does, the live **Stick** (raw)
-  and **Game gets** bars, then the rows the feel uses: Direct shows **Dead
-  zone** (0 to 40%), **Sensitivity** (50 to 150%), **Curve** (Linear; Fine, a
-  little finer than Linear around the middle; Gentle, which counts small
-  movements for less; Quick, for more) and **Smoothing**; Custom adds **Turn
-  in** and **Return**; Smooth and Arcade show none (their numbers are fixed).
-- **Pedals**: **Pedal dead zone**, **sensitivity** and **curve**, with live
-  bars for the game's pedals (Gas, Brake) after the tuning.
-- **Sticks**: the same three rows for any other stick (aiming, flying).
-- **Rumble**: Rumble, Rumble strength, Test rumble and the status line
-  ("Rumble", above).
+- **Steering feel**: the choice (Direct, Smooth, Arcade, Custom), then
+  **Steering dead zone** (0 to 40%), **sensitivity** (50 to 150%), **curve**
+  (Linear; Fine, a little finer than Linear around the middle; Gentle, which
+  counts small movements for less; Quick, for more), **Smoothing**, **Turn
+  in** and **Return**. What the chosen feel fixes is grey and says so ("Set by
+  Smooth").
+- **Triggers and sticks**: dead zone, sensitivity and curve for the triggers
+  (gas, brake), and the same for sticks that aim or fly.
+- **Rumble**: on or off, **Strength**, and **Test** with a pad connected
+  ("Rumble", above). There is no Rumble on macOS.
 
-A game without that kind of input says so on its tab ("Daytona USA has no
-sticks to tune") and the rows keep their values. The page edits the game's
-settings; from the home screen's Settings (no game) it edits the defaults every game
-starts from, and its live bars read the left stick and the two triggers.
+The first two have live meters: what the pad sends, and what the game gets
+of it. A wheel's own tuning is on the first tab ([below](#wheels)).
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and
@@ -3957,7 +3957,7 @@ sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_c
 `pedal_curve`; a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
 still, and a game that points its wheels at the wheel's position every frame
-(`daytona`) turns that into car twitch. The Steering tab's fourth row,
+(`daytona`) turns that into car twitch. The Steering feel page's row
 **Smoothing** (Off, Light, Medium, Strong; Light by default; `steer_smooth`,
 per game, with the system's as its default, like the rest), runs a One Euro filter (Casiez,
 Roussel and Vogel, CHI 2012) on each steering stick past the tuning above: an
@@ -3967,7 +3967,7 @@ frame with a fixed time step of one frame, so the same inputs give the same
 output, and its state is dropped on starting a game, loading a state and
 leaving the menu. It reads pad sticks only: keys and their ramps, scripted
 `--input` (so the bench hashes) and the sticks of games that aim are not
-touched. The Steering tab's "Game gets" bar is its output.
+touched. The page's "Game gets" meter is its output.
 
 The levels come from a synthetic stick at 60 Hz (`steer::tests`,
 `levels_on_a_synthetic_stick`): holding at 0.5 with uniform +-3% noise (the
@@ -3999,7 +3999,7 @@ hashes hold the game's final value, which the feel does not change.
 
 - **Direct** is how steering read before 0.20.0: the rows below it (dead zone,
   sensitivity, curve, smoothing), nothing else.
-- **Smooth** and **Arcade** fix the numbers (the rows are hidden): a 5% dead
+- **Smooth** and **Arcade** fix the numbers (the rows are grey): a 5% dead
   zone, the Fine curve, Light smoothing, a **rate limit** and the **skip of the
   game's dead band**. The rate limit moves the steering toward where the stick
   points by at most 1/N of the full travel a frame, separately turning in (away
@@ -4008,7 +4008,7 @@ hashes hold the game's final value, which the feel does not change.
   back is spent first. Smooth takes 10 frames to full lock and 6 back to
   centre (170 ms and 100 ms, near the key ramp Daytona already uses); Arcade
   16 and 8, a wheel that has to be turned.
-- **Custom** shows the same rows as Direct (dead zone, sensitivity, curve,
+- **Custom** has the same rows as Direct (dead zone, sensitivity, curve,
   smoothing: the player's own, shared with Direct) plus **Turn in** and
   **Return** (frames to full lock and back, 0 for no limit; `steer_turn`,
   `steer_back`, defaults 10 and 6) and skips the game's dead band. Choosing it
@@ -4026,17 +4026,16 @@ is untraced and has none, so there the skip does nothing; the rate limit does.
 With a feel on, a stick let go into the dead zone is at rest once the filter's
 tail is under 5%, so the tail does not show as a few steps of steering.
 
-Under Feel and its one-line description, the live bars show the **Stick** (raw)
-and what the **Game gets** (past the filter, the rates and the skip) as the
-stick moves, so the shaping is visible. A game with no steering input says so
-there, and Feel changes nothing in it.
+The live meters on that page show the stick as it is and what the **Game
+gets** (past the filter, the rates and the skip) as the stick moves, so the
+shaping is visible. A game with no steering input has no such page.
 
 **A/B.** F6 (or **Select + B** on a pad) flips the game between its feel and
 Direct, with a notice ("Steering: Smooth", "Steering: Direct"), to feel the
 difference mid-game. It is a switch for the game being played: it does not
 change the saved feel, and the next game, or the same one started again, starts
 with the saved feel. With Direct saved there is nothing to flip to and the notice
-says where to choose. The keys are listed on the Controls page's Shortcuts tab.
+says where to choose. The keys are listed on the Shortcuts tab.
 
 Numbers from synthetic sticks at 60 Hz through Daytona's wheel, the game's
 steering (past its own dead zone of 5, 75 at full lock) measured:
@@ -4070,11 +4069,8 @@ smoothed reading at those frames. A pad whose rest sd is under about 0.3%
 doesn't need smoothing; 1% or more is shaky. Nothing is written while the menu
 is open or for keys, and frames are counted from the game's start.
 
-Bindings are always the game's own: a
-different game has other actions, so there is nothing for the system to
-share.
-
-Changes apply at once and are kept per game in
+Changes apply at once. What is for every game of a kind is kept in that
+kind's file ([below](#wheels)); what is for one game in
 `<data dir>/<set>/controls.txt` (`out/<set>/` in the source tree, else
 `~/.local/share/remodel/<set>/`), beside its EEPROM and saves: only what
 differs from the manifest, one line per changed input (`jumpfront =

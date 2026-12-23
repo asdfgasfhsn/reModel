@@ -259,8 +259,8 @@ felt either. In the runs above, whose wheel is turned over 14 frames, about a th
 
 **No pad was used: how any of this feels is untested.**
 
-Built since: the menu rows (Rumble, Rumble strength, Test rumble on System
-settings > Steering and rumble, docs/play.md "Rumble"). Not built: wheels (constant
+Built since: the menu rows (Rumble, Rumble strength, Test rumble: Settings >
+Controls > Pad > Rumble, docs/play.md "Rumble"). Not built: wheels (constant
 force, spring), the trigger motors, slew limiting beyond the 6-frame pulse,
 macOS rumble ("Later: macOS rumble", below).
 
