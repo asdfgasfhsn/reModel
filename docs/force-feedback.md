@@ -292,7 +292,7 @@ contact and the car hits come from a search over the wheel and gas):
 Jolts were still played then. Since, away from a contact they turned out to be steering (`overrev` 2502 and 2803, `sgt24h` 2904, each
 within 4 frames of a wheel change under the limit for a fast turn), grass, or `sgt24h`'s power-on test of the lamp byte
 (frame 74), so for `overrev` and `sgt24h` they are silent, and in `stcc` one counts only while a bump plays. In 20 runs of the three games
-(5,000 to 9,500 frames each, walls and cars) no rumble starts more than 12 frames after a contact, and attract is silent.
+(3,200 to 9,500 frames each, three of them attract) no rumble starts more than 12 frames after a contact, and attract is silent.
 
 `overrevb` shares `overrev`'s list: full gas gives the same three hits with the same sizes, within a frame. `stcca` and `stccb` have none: those
 addresses hold something else there; their jolts play as before.

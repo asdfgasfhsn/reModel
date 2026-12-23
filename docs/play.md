@@ -1382,9 +1382,10 @@ force setting scales what it sends: below its default the pad misses more
 crashes, and at 0 nearly all. The rule and the numbers are in
 docs/force-feedback.md, section 6.
 
-`daytona` also has a **ground rumble**: while the wheels are on grass or on a
-kerb and the car moves, the small motor runs, stronger with speed and lighter
-with one side's wheels than with both. It stops on the road (the road itself is
+The **ground rumble** (`daytona`, `indy500`, `srallyc`, `stcc`, `sgt24h`): while
+the car moves on grass, or in `daytona` on a kerb, the small motor runs,
+stronger with speed and lighter with one side's wheels than with both (`stcc`
+and `sgt24h` do not tell the sides apart). It stops on the road (the road itself is
 silent), with the car standing, and wherever the other rumble stops. Other games
 with the setting on print an `ff` line saying their commands are not decoded.
 How it feels is not tested: tune with `--ff-log FILE`, a
