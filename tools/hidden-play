@@ -57,6 +57,7 @@ script=$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.sh")
     # one, which is the user's.
     printf 'cd %q\n' "$work"
     printf 'export XDG_DATA_HOME=%q\n' "$work/data"
+    printf 'export REMODEL_NO_RUMBLE=1\n'
     # The outer limit: the player's own --seconds plus time to start and quit.
     printf 'timeout -k 5 %d %q %q' "$((secs + 30))" "$root/tools/capped" "$play"
     printf ' %q' "${rom[@]}" "$@" --seconds "$secs"

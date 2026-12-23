@@ -26,11 +26,19 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     /// Nothing is sent to any device.
-    #[default]
     Off,
     /// The pad's rumble motors (Linux and Windows; the gamepad has to
-    /// support force feedback).
+    /// support force feedback). Only games whose commands are decoded, and
+    /// only pads: a wheel or stick set up as such never gets it.
+    #[default]
     Rumble,
+}
+
+/// `REMODEL_NO_RUMBLE` is set: no pad is ever driven, whatever the settings
+/// say. The scripts that run a player unseen set it, since the machine's pad
+/// may be in somebody's hands.
+pub fn silenced() -> bool {
+    std::env::var_os("REMODEL_NO_RUMBLE").is_some()
 }
 
 impl Mode {

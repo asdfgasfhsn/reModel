@@ -147,10 +147,9 @@ cabinet's behaviour can say whether a `0x6x` is a push or a damper.
 
 ## 4. Settings (proposed)
 
-`force_feedback`: `off` (default), `rumble` (pads), `wheel` (later);
+`force_feedback`: `off` (the default until 0.23.0, now `rumble`), `rumble` (pads), `wheel` (later);
 `ff_gain` 0-100%; `ff_device` (auto: the pad driving the cabinet); `ff_menus`
-off. Per-game override because the level scales differ by game. Off by
-default: nothing is sent to a device unless asked.
+off. Per-game override because the level scales differ by game.
 
 ## 5. What only a wheel can test
 
@@ -168,7 +167,8 @@ without error.
 
 ## 6. Stage 1: pad rumble (built)
 
-Off by default; `force_feedback = rumble` and `ff_gain` in the settings
+On by default since 0.23.0, for gamepads (a wheel or stick set up as such gets
+nothing); `force_feedback = off|rumble` and `ff_gain` in the settings
 (per game or for all games), `--force-feedback`, `--ff-gain` and
 `--ff-log FILE` on the command line; how to use it is in docs/play.md,
 "Rumble". The pieces:
@@ -396,7 +396,8 @@ macOS rumble ("Later: macOS rumble", below).
 - gilrs' force feedback is on by default and the thread then sends zero
   rumble 20 times a second to every FF pad for the process's life. The player
   builds gilrs with `with_force_feedback(false)` unless some setting layer has
-  `force_feedback = rumble`, so with the default nothing is sent. Once
+  `force_feedback = rumble` by name; with the default, the first game that has
+  rumble builds the second gilrs below, so other games send a pad nothing. Once
   rumble has been used in a session the library's thread runs until the
   player quits: gilrs 0.11 has no way to stop it (`ff::server::run` is an
   unconditional loop and `Gilrs` has no `Drop`), so the second gilrs is built

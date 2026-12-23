@@ -5467,9 +5467,7 @@ impl Play {
         s.machine.bus.ff_tap = None;
         let want = values.force_feedback == ff::Mode::Rumble;
         if want && cfg!(target_os = "macos") {
-            println!(
-                "ff            force_feedback = rumble: this platform has no rumble through gilrs; setting ignored"
-            );
+            println!("ff            no rumble on macOS (gilrs has none there)");
             return;
         }
         if s.preview || s.link.is_some() || !(want || self.opts.ff_log.is_some()) {
@@ -5477,10 +5475,7 @@ impl Play {
         }
         let Some(proto) = s.game.force_feedback else {
             if want {
-                println!(
-                    "ff            {}: force_feedback = rumble, but the game's commands are not decoded; no rumble",
-                    s.game.id
-                );
+                println!("ff            {}: no rumble in this game (its commands are not decoded)", s.game.id);
             }
             return;
         };
@@ -5548,6 +5543,9 @@ impl Play {
     /// Make sure some gilrs has the force feedback thread (`ff::host`):
     /// the second one is built the first time it is wanted.
     fn ff_ensure_host(&mut self) -> bool {
+        if ff::silenced() {
+            return false;
+        }
         match ff::host(self.ff_main, self.ff_own.is_some()) {
             ff::Host::Main => self.gilrs.is_some(),
             ff::Host::Own => true,
@@ -9313,9 +9311,9 @@ fn main() {
     log::step("controllers");
     // gilrs' force feedback thread refreshes zero rumble 20 times a second on
     // every pad that has it, so it is only built in when some setting asks
-    // for rumble at start-up.
-    // A rumble wanted later builds a second gilrs then (`ff::Host`).
-    let ff_main = settings.any_rumble();
+    // for rumble by name. Else (the default) the first game with rumble
+    // builds a second gilrs (`ff::Host`).
+    let ff_main = settings.any_rumble() && !ff::silenced();
     let gilrs = joy::source::builder().with_force_feedback(ff_main).build().ok();
     let mut joy = start_joy(settings::data_dir());
     if let Some(g) = &gilrs {

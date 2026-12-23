@@ -1331,7 +1331,8 @@ every game of the same kind; or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
 
-- **Rumble** (`force_feedback = off|rumble`, `--force-feedback`). A change
+- **Rumble** (`force_feedback = off|rumble`, `--force-feedback`), on by default
+  since 0.23.0. A change
   applies at once, in a running game too. Like the page's other rows, a
   game can keep its own value.
 - **Rumble strength** (`ff_gain = auto|0..100`, `--ff-gain`), the strength in
@@ -1357,9 +1358,9 @@ line gave).
 
 gilrs' force feedback thread sends zero rumble to every pad 20 times a second
 and can only be started when gilrs is built, so it is started when it is first
-needed. When some setting (all games, a game's file, the command line) has
-rumble on at start-up the player's own gilrs is built with it. Otherwise the
-first need (Rumble turned on in a game, or Test rumble) builds a second gilrs
+needed. When some setting (all games, a game's file, the command line) asks for
+rumble by name at start-up the player's own gilrs is built with it. Otherwise the
+first need (a game that has rumble, or Test rumble) builds a second gilrs
 with force feedback that does nothing but rumble: the player's input, pad ids
 and seats stay on the first, and the rumble pad is found in the second by name
 and UUID. Once built, the second is kept until the player quits: gilrs 0.11 has
@@ -1367,7 +1368,8 @@ no way to stop its force feedback thread, and dropping the instance leaves the
 thread running, so a rebuild would leak another. When no game wants rumble and
 no test runs, the rumble effects are stopped and dropped but the thread keeps
 sending zero rumble at 20 Hz to each pad. A player that never uses rumble
-never builds it, so nothing is sent to a pad.
+never builds it, so nothing is sent to a pad. With `REMODEL_NO_RUMBLE` set in the
+environment no pad is driven at all (`tools/headless-sway` and `make hidden-play` set it).
 
 Hits rumble: a wall, however light the touch, and another car. The steady
 steering force does not, as it would only buzz. `daytona`, `srallyc`,
@@ -1387,8 +1389,8 @@ the car moves on grass, or in `daytona` on a kerb, the small motor runs,
 stronger with speed and lighter with one side's wheels than with both (`stcc`
 and `sgt24h` do not tell the sides apart). It stops on the road (the road itself is
 silent), with the car standing, and wherever the other rumble stops. Other games
-with the setting on print an `ff` line saying their commands are not decoded.
-How it feels is not tested: tune with `--ff-log FILE`, a
+print an `ff` line saying they have no rumble.
+Only somebody with one pad has judged how it feels: tune with `--ff-log FILE`, a
 line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
 motors=strong/weak sink=pad|none|off`, the sign being the push, - left; it works with no pad, and with the
 setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
