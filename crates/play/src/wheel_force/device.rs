@@ -108,7 +108,14 @@ impl std::fmt::Display for Refusal {
 /// force. Only wheels on the list: any other may be direct drive, which is
 /// refused.
 pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, Refusal> {
+    classify_on(usb, cfg!(windows))
+}
+
+/// [`classify`] on Windows or elsewhere. A G29 at PS4 (046d:c260) has no
+/// driver on Linux; on Windows that is the position Logitech asks for.
+pub fn classify_on(usb: Option<(u16, u16)>, windows: bool) -> Result<Driver, Refusal> {
     match usb {
+        Some((LOGITECH, 0xc260)) if windows => Ok(Driver::Logitech),
         Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
         // (G920 and G923: they queue commands, and it is not proven that
         // the rumble thread stays out of the way. And before they are ever

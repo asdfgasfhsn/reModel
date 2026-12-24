@@ -1,9 +1,10 @@
 //! What the screens ask of [`Force`]: the wheel that steers, whether it can
 //! have force, the first run and the stop input.
 
+use super::engine::Limits;
 use super::output::{Failed, Output};
 use super::run::{At, FirstRun, Push, Stage};
-use super::{bound, classify, Backend, Caps, Cause, Force, Refusal, Saved, Steering, Stop};
+use super::{bound, classify, classify_on, Backend, Caps, Cause, Force, Refusal, Saved, Steering, Stop};
 use crate::joy::Joy;
 use romset::bindings::joy::{DeviceKey, Element, ElementKind};
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ pub struct Here {
 pub enum Why {
     /// An internal error: restart reModel.
     Broken,
-    /// Only Linux so far.
+    /// Linux and Windows only.
     System,
     Model(Refusal),
     Twins,
@@ -73,11 +74,10 @@ pub struct Screens {
     pressed: Option<Element>,
     /// The page waits for a wheel button for the stop input.
     listening: bool,
-    linux: bool,
+    /// The system, as `std::env::consts::OS` names it.
+    os: &'static str,
 }
 
-// (Where there is no wheel force the default is the derived one.)
-#[allow(clippy::derivable_impls)]
 impl Default for Screens {
     fn default() -> Self {
         Screens {
@@ -88,7 +88,9 @@ impl Default for Screens {
             ended: None,
             pressed: None,
             listening: false,
-            linux: cfg!(target_os = "linux"),
+            // (The shared tests see Linux's pages on every system, and ask
+            // for another's where they mean it.)
+            os: if cfg!(test) { "linux" } else { std::env::consts::OS },
         }
     }
 }
@@ -137,14 +139,14 @@ impl Force {
         if self.broken() {
             return Offer::Not(Why::Broken);
         }
-        if !self.screens.linux {
+        if !matches!(self.screens.os, "linux" | "windows") {
             return Offer::Not(Why::System);
         }
         let Some(s) = self.screens.here.as_ref().and_then(|h| h.wheel.clone()) else {
             self.screens.probe = None;
             return Offer::NotConnected;
         };
-        if let Err(e) = classify(s.usb) {
+        if let Err(e) = classify_on(s.usb, self.screens.os == "windows") {
             return Offer::Not(Why::Model(e));
         }
         if s.twins {
@@ -196,10 +198,20 @@ impl Force {
         self.forget_failure();
     }
 
-    /// The system wheel force is for; the gallery shows the others.
+    /// The system, for the pages' words.
+    pub fn system(&self) -> &'static str {
+        self.screens.os
+    }
+
+    /// The most sent on this system.
+    pub fn limits(&self) -> Limits {
+        Limits::of(self.screens.os == "windows")
+    }
+
+    /// The gallery and the tests show the other systems.
     #[cfg(test)]
-    pub fn not_linux(&mut self) {
-        self.screens.linux = false;
+    pub fn on_system(&mut self, os: &'static str) {
+        self.screens.os = os;
     }
 
     pub fn run(&self) -> Option<&FirstRun> {

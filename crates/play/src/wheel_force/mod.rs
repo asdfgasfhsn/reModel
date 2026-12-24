@@ -1,10 +1,11 @@
 //! Steering wheel force feedback (issue #25, docs/force-feedback.md section
-//! 8): `indy500` only, Linux only, off until the wheel has passed the push
+//! 8): `indy500` only, on Linux (evdev) and, experimental and never tried on a
+//! wheel, on Windows (DirectInput); off until the wheel has passed the push
 //! test. The player (`main.rs`) calls [`Force`]; nothing here touches
 //! emulation.
 
-// (Elsewhere there is no device to drive yet; the rest still builds and is tested.)
-#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut))]
+// (macOS has no device to drive; the rest still builds and is tested.)
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 mod backend;
 mod cli;
@@ -29,8 +30,8 @@ mod virtual_tests;
 
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
-pub use device::{classify, Driver, Refusal, Saved, Stop};
-pub use engine::{Cause, State, PULSE_MAX, STRENGTH_DEFAULT, STRENGTH_MAX, TOTAL_MAX};
+pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
+pub use engine::{Cause, Limits, State, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
 pub use run::{Push, Stage, WARNING};
@@ -127,16 +128,46 @@ fn bound(joy: &Joy, b: &romset::Bindings) -> Option<(DeviceKey, crate::joy::sour
 
 /// [`bound`], with its event device.
 pub fn find(joy: &Joy, b: &romset::Bindings, gilrs: &gilrs::Gilrs) -> Option<(DeviceKey, Steering)> {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let (key, id, mut s) = bound(joy, b)?;
+    s.path = gilrs.gamepads().find(|g| usize::from(g.0) == id).and_then(|g| path_of(&g.1));
+    Some((key, s))
+}
+
+/// What a pad is opened by for force: its event device on Linux; on Windows
+/// DirectInput goes by vendor and product, so those stand for it.
+pub fn path_of(pad: &gilrs::Gamepad<'_>) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         use gilrs::LinuxGamepadExt;
-        s.path = gilrs.gamepads().find(|g| usize::from(g.0) == id).map(|g| g.1.devpath().to_path_buf());
+        Some(pad.devpath().to_path_buf())
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (gilrs, id);
-    Some((key, s))
+    #[cfg(windows)]
+    {
+        pad.vendor_id().zip(pad.product_id()).map(|(v, p)| format!("dinput:{v:04x}:{p:04x}").into())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = pad;
+        None
+    }
+}
+
+/// Whether this system has wheel force at all.
+pub const fn supported() -> bool {
+    cfg!(any(target_os = "linux", windows))
+}
+
+/// The player's window: Windows takes the wheel for one.
+pub fn set_window(window: &winit::window::Window) {
+    #[cfg(windows)]
+    {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) {
+            directinput::win::set_window(h.hwnd.get());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
 }
 
 /// What keeps a wheel from having force, or how its driver is spoken to.
@@ -145,7 +176,7 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
     if !cli.unwrap_or(s.saved.on) {
         return Err(None);
     }
-    if !cfg!(target_os = "linux") {
+    if !supported() {
         return Err(Some("not supported on this system yet".into()));
     }
     let driver = classify(s.usb).map_err(|e| Some(e.to_string()))?;
@@ -174,7 +205,13 @@ fn open(path: &Path, usb: (u16, u16)) -> Result<Box<dyn Backend>, String> {
         }
         Ok(Box::new(e))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let _ = path;
+        classify(Some(usb)).map_err(|e| e.to_string())?;
+        Ok(Box::new(directinput::win::open(usb)?))
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (path, usb);
         Err("not supported on this system yet".into())

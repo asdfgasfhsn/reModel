@@ -77,6 +77,19 @@ fn reach(at: &str) -> Desk {
 }
 
 #[test]
+fn windows_says_it_is_untried_and_sends_half() {
+    let mut d = desk();
+    d.force.on_system("windows");
+    d.open_force();
+    let help = |r: &Row| format!("{} {}", r.help, r.scope_line.as_deref().unwrap_or(""));
+    let page: String = rows(&mut d).iter().map(help).collect();
+    assert!(page.contains("never tried on a real wheel"), "{page}");
+    d.start_test();
+    let step = format!("{:?}", d.screen().layout);
+    assert!(step.contains("30% of its strength"), "{step}");
+}
+
+#[test]
 fn the_wheel_alone_answers_every_step_but_the_last_button() {
     let mut d = desk();
     d.start_test();

@@ -99,10 +99,12 @@ macro_rules! error {
 error!(Lost);
 error!(Unplugged);
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn lost(why: impl Into<String>) -> io::Error {
     io::Error::other(Lost(why.into()))
 }
 
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn unplugged(why: impl Into<String>) -> io::Error {
     io::Error::other(Unplugged(why.into()))
 }

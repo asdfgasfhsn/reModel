@@ -8,6 +8,7 @@ use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
+use super::device::classify_on;
 use super::*;
 use crate::joy::devices::DeviceFile;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -194,7 +195,8 @@ fn t01_nothing_is_opened_until_everything_says_so() {
         (None, Some(Steering { usb: None, ..base.clone() })),
         (None, Some(Steering { usb: Some((0x346e, 4)), ..base.clone() })),
         (None, Some(Steering { usb: Some((0x046d, 0xc268)), ..base.clone() })),
-        (None, Some(Steering { usb: Some((0x046d, 0xc260)), ..base.clone() })),
+        // (On Windows a G29 at PS4 is allowed.)
+        (None, Some(Steering { usb: Some((0x046d, if cfg!(windows) { 0xc262 } else { 0xc260 })), ..base.clone() })),
     ];
     for (i, (cli, s)) in cases.into_iter().enumerate() {
         let (mut f, opens) = counted(cli);
@@ -209,7 +211,7 @@ fn t01_nothing_is_opened_until_everything_says_so() {
     assert_eq!(opens.load(Ordering::SeqCst), 0, "no game started");
     f.start();
     f.frame(0, &[0x54], true, Some(&base));
-    assert_eq!(opens.load(Ordering::SeqCst), usize::from(cfg!(target_os = "linux")));
+    assert_eq!(opens.load(Ordering::SeqCst), usize::from(supported()));
 }
 
 fn pushes(invert: bool) -> Vec<i16> {
@@ -458,9 +460,11 @@ fn settings_are_kept_in_devices_txt() {
 fn only_listed_wheels_get_force() {
     assert_eq!(classify(Some((0x046d, 0xc24f))), Ok(Driver::Logitech));
     assert_eq!(classify(Some((0x046d, 0xc29b))), Ok(Driver::Logitech));
-    assert!(classify(Some((0x046d, 0xc260))).unwrap_err().to_string().contains("PS3"));
+    // (A G29 at PS4: Windows' position, no driver on Linux.)
+    assert_eq!(classify_on(Some((0x046d, 0xc260)), true), Ok(Driver::Logitech));
+    assert!(classify_on(Some((0x046d, 0xc260)), false).unwrap_err().to_string().contains("PS3"));
     for other in [(0x346e, 4), (0x0eb7, 4), (0x044f, 0xb66e), (0x046d, 0xc268), (0x1209, 1)] {
-        assert!(classify(Some(other)).is_err(), "{other:?}");
+        assert!(classify_on(Some(other), true).is_err() && classify_on(Some(other), false).is_err(), "{other:?}");
     }
 }
 

@@ -5692,16 +5692,17 @@ impl Play {
     /// gilrs is kept up to date (its events dropped). It is never dropped:
     /// its force feedback thread would outlive it (see `ff::Host`).
     fn ff_housekeeping(&mut self) {
-        #[cfg(target_os = "linux")]
-        if let Some(g) = &self.gilrs {
-            use gilrs::LinuxGamepadExt;
+        if let Some(g) = self.gilrs.as_ref().filter(|_| wheel_force::supported()) {
             if self.menu.on_pages() {
-                let paths = g.gamepads().map(|p| (usize::from(p.0), p.1.devpath().to_path_buf())).collect();
+                let paths = g
+                    .gamepads()
+                    .filter_map(|p| Some((usize::from(p.0), wheel_force::path_of(&p.1)?)))
+                    .collect();
                 self.menu.pages.wheel.set_paths(paths);
             }
             self.menu.pages.wheel.restore(|usb| {
                 let mut pads = g.gamepads().filter(|p| p.1.vendor_id().zip(p.1.product_id()) == Some(usb));
-                pads.next().map(|p| p.1.devpath().to_path_buf())
+                pads.next().and_then(|p| wheel_force::path_of(&p.1))
             });
         }
         // The first run ends with its screen.
@@ -8877,6 +8878,7 @@ impl ApplicationHandler<Wake> for Play {
         };
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
+        wheel_force::set_window(&window);
         let Opened { surface, adapter, device, queue, name, timing } = open_gpu(el, &window, self.opts.perf_log);
         let max_msaa = gpu::max_msaa(&adapter);
         let size = window.inner_size();

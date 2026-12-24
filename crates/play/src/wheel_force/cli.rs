@@ -169,7 +169,11 @@ impl Seat for Real {
 }
 
 fn run(input: &mut impl BufRead, to: &mut impl Write) -> Result<(), String> {
-    if !cfg!(target_os = "linux") {
+    // (Windows takes the wheel for a window, which a terminal's test has not.)
+    if cfg!(windows) {
+        return Err("on Windows, test in the player: Settings > Controls > Wheel force".into());
+    }
+    if !super::supported() {
         return Err("wheel force is not supported on this system yet".into());
     }
     let mut joy = Joy::load(crate::settings::data_dir());

@@ -2907,6 +2907,7 @@ dependencies = [
  "remodel-version",
  "serde_json",
  "wgpu",
+ "windows",
  "windows-sys 0.61.2",
  "winit",
  "zune-core",

@@ -30,11 +30,13 @@ impl Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits::of(cfg!(windows))
+        HERE
     }
 }
 
-const HERE: Limits = Limits::of(cfg!(windows));
+/// This build's. (The shared tests use Linux's numbers on every system, and
+/// ask for Windows' where they mean them.)
+const HERE: Limits = Limits::of(cfg!(all(windows, not(test))));
 pub const STRENGTH_DEFAULT: u8 = HERE.default;
 pub const STRENGTH_MAX: u8 = HERE.strength;
 

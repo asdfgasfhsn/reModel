@@ -158,6 +158,8 @@ pub fn scenes() -> Vec<PageScene> {
     ] {
         let mut d = Desk::new("indy500");
         d.force_wheel(usb, wheel);
+        // (Where a G29 at PS4 has no driver.)
+        d.force.on_system("linux");
         d.open_force();
         out.push(d.shot(name, row(force)));
     }
@@ -166,9 +168,21 @@ pub fn scenes() -> Vec<PageScene> {
     d.open_force();
     out.push(d.shot("03-no-force-offered", row(force)));
     let mut d = desk();
-    d.force.not_linux();
+    d.force.on_system("macos");
     d.open_force();
     out.push(d.shot("05-not-on-this-system", row(force)));
+    // Windows: experimental, its own cap.
+    let mut d = desk();
+    d.force.on_system("windows");
+    d.open_force();
+    out.push(d.shot("05b-windows", row(force)));
+    d.start_test();
+    out.push(d.shot("05c-windows-before", On::Button(0)));
+    let mut d = desk();
+    d.force.on_system("windows");
+    d.device.set_mute();
+    d.open_force();
+    out.push(d.shot("05d-windows-no-force", row(force)));
     let mut d = desk();
     d.device.set_away();
     d.open_force();

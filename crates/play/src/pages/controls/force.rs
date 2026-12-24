@@ -10,8 +10,8 @@ use crate::kit::spec::{
 };
 use crate::kit::Value;
 use crate::wheel_force::{
-    Cause, Ended, Offer, Push, Refusal, Saved, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, STRENGTH_DEFAULT,
-    STRENGTH_MAX, TOTAL_MAX, WARNING,
+    Limits,
+    Cause, Ended, Offer, Push, Refusal, Saved, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
 };
 use romset::bindings::Capture as Pressed;
 use romset::bindings::Input;
@@ -30,8 +30,12 @@ fn title() -> &'static str {
     romset::games::find(GAME).map_or("Indianapolis 500", |g| g.title)
 }
 
-fn scope() -> String {
-    format!("Experimental: only {} sends forces so far.", title())
+fn scope(os: &str) -> String {
+    if os == "windows" {
+        format!("Experimental, never tried on a real wheel: only {}.", title())
+    } else {
+        format!("Experimental: only {} sends forces so far.", title())
+    }
 }
 
 fn percent(of_one: f32) -> String {
@@ -56,13 +60,13 @@ pub fn row(v: &View) -> Option<Row> {
     let help = "The game's steering forces, played by the wheel's motor: the pull to the middle and the knocks from \
                 walls and kerbs. Off until you turn it on and pass a short test.";
     let mut row = Row::link(ROW, "Wheel force", value).help(help);
-    row.scope_line = Some(scope());
+    row.scope_line = Some(scope(v.force.system()));
     Some(row)
 }
 
 /// The words for a wheel that can have none: the row's, the status' and the
 /// help's.
-fn refused(why: &Why) -> (String, String, String) {
+fn refused(why: &Why, os: &str) -> (String, String, String) {
     let (row, status, help): (&str, &str, &str) = match why {
         Why::Broken => (
             "Restart reModel",
@@ -70,9 +74,10 @@ fn refused(why: &Why) -> (String, String, String) {
             "reModel had an internal error, so wheel force is off. Restart reModel to have it back.",
         ),
         Why::System => {
-            let os = if cfg!(target_os = "macos") { "macOS" } else { "Windows" };
-            let not = format!("Not on {os} yet");
-            let help = "Wheel force works on Linux so far. Steering, pedals and gears work here as before.";
+            let name = if os == "macos" { "macOS" } else { "this system" };
+            let not = format!("Not on {name} yet");
+            let help = "Wheel force works on Linux, and experimentally on Windows. Steering, pedals and gears work \
+                        here as before.";
             return (not.clone(), not, help.into());
         }
         Why::Model(Refusal::Switch) => (
@@ -103,6 +108,12 @@ fn refused(why: &Why) -> (String, String, String) {
             "Steering not measured",
             "The test needs to know where the wheel's centre is. Go back and set the wheel up.",
         ),
+        Why::NoForce if os == "windows" => (
+            "This wheel offers no force",
+            "No force effects offered",
+            "Windows lists no force effects for this wheel. On a G29 the switch behind the lights must be at PS4, and \
+             Logitech's own software may be needed. Plug the wheel in again after changing either.",
+        ),
         Why::NoForce => (
             "This wheel offers no force",
             "No force effects offered",
@@ -128,19 +139,20 @@ fn meter(value: f32) -> Meters {
     Meters { title: "What the wheel gets now".into(), meters: vec![m] }
 }
 
-fn strength(saved: Saved) -> Row {
-    let value = f32::from(saved.tune().strength);
+fn strength(saved: Saved, limits: Limits) -> Row {
+    let value = f32::from(saved.tune().strength.min(limits.strength));
     let slider = Slider {
         min: 5.0,
-        max: f32::from(STRENGTH_MAX),
-        step: 5.0,
+        max: f32::from(limits.strength),
+        // (The kit wants seven steps or more: finer under the lower cap.)
+        step: if limits.strength < 40 { 1.0 } else { 5.0 },
         value,
         decimals: 0,
         unit: "%".into(),
         named_stop: None,
     };
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
-        .help(&format!("How hard the game may push, of the wheel's full strength. {STRENGTH_DEFAULT}% suits most."))
+        .help(&format!("How hard the game may push, of the wheel's full strength. {}% suits most.", limits.default))
 }
 
 impl Controls {
@@ -163,11 +175,11 @@ impl Controls {
         let force = if matches!(offer, Offer::Not(_) | Offer::NotConnected) { 0.0 } else { status.force };
         p.meters = Some(meter(force));
         if let Offer::Not(why) = offer {
-            let (short, state, help) = refused(why);
+            let (short, state, help) = refused(why, v.force.system());
             let mut row = Row::switch(ROW, "Wheel force", ["Off", "On"], 0).unavailable(&short).help(&help);
-            row.scope_line = Some(scope());
+            row.scope_line = Some(scope(v.force.system()));
             let mut state_row = Row::info(STATUS, "Status", &state).help(&help);
-            state_row.scope_line = Some(scope());
+            state_row.scope_line = Some(scope(v.force.system()));
             p.groups.push(Group::new("Force", vec![Entry::Row(row), Entry::Row(state_row)]));
             return;
         }
@@ -184,7 +196,7 @@ impl Controls {
             "On starts a short test first: the wheel pushes once each way and you say which way it went. It takes \
              about a minute. Leave the test at any point and wheel force stays off."
         });
-        switch.scope_line = Some(scope());
+        switch.scope_line = Some(scope(v.force.system()));
         let centring = Slider {
             min: 0.0,
             max: 100.0,
@@ -196,7 +208,9 @@ impl Controls {
         };
         let centring = Row::new(CENTRING, "Centring", Control::Slider(centring))
             .help("How much of the game's pull to the middle reaches the wheel.");
-        p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved), off), grey(centring, off)]));
+        let no_centring = matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre)
+            .then_some("No spring on this wheel");
+        p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off), grey(centring, off.or(no_centring))]));
 
         let listening = self.stop_listen.then(|| Listening {
             prompt: "Press the key or wheel button".into(),
@@ -239,10 +253,9 @@ impl Controls {
             "On · starts when you drive".into()
         };
         let caps = match offer {
-            Offer::Ready(Some(c)) => {
-                let centre = if c.spring { "a spring" } else { "autocentre" };
-                format!(" It offers constant force and {centre}.")
-            }
+            Offer::Ready(Some(c)) if c.spring => " It offers constant force and a spring.".to_string(),
+            Offer::Ready(Some(c)) if c.autocentre => " It offers constant force and autocentre.".to_string(),
+            Offer::Ready(Some(_)) => " It offers constant force but no spring: there is no centring.".to_string(),
             _ => String::new(),
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
@@ -263,7 +276,7 @@ impl Controls {
             )
         };
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
-        state.scope_line = Some(scope());
+        state.scope_line = Some(scope(v.force.system()));
         p.groups.push(Group::new("Stop and check", vec![Entry::Row(stop), grey(test, test_off), Entry::Row(state)]));
     }
 
@@ -312,7 +325,7 @@ impl Controls {
                     run.set_strength(n.round() as u8);
                     return Some(Vec::new());
                 }
-                saved.strength = Some((n.round() as u8).min(STRENGTH_MAX));
+                saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
             }
             (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
@@ -597,7 +610,7 @@ impl Controls {
                     info("name", "Name", &run.name),
                     info("kind", "Kind", "Gear or belt drive"),
                     info("offers", "Offers", offers),
-                    info("most", "Most reModel will send", &format!("{} of its strength", percent(TOTAL_MAX))),
+                    info("most", "Most reModel will send", &format!("{} of its strength", percent(v.force.limits().total))),
                 ];
                 s.columns = vec![
                     vec![StepBlock::Rows(Group::new("Before you go on", rules))],
@@ -673,15 +686,17 @@ impl Controls {
                 s.prompt = "How strong should it be?".into();
                 s.lead = pushes.unwrap_or_else(|| {
                     format!(
-                        "Try it pushes left, then right, at this strength, but never over {}. {STRENGTH_DEFAULT}% \
-                         suits most; {STRENGTH_MAX}% is the most for this kind of wheel.",
-                        percent(PULSE_MAX)
+                        "Try it pushes left, then right, at this strength, but never over {}. {}% suits most; {}% \
+                         is the most for this kind of wheel.",
+                        percent(PULSE_MAX),
+                        v.force.limits().default,
+                        v.force.limits().strength
                     )
                 });
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 let chosen = format!("{}, pressed", run.saved.stop.name());
                 s.columns = vec![
-                    vec![StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved))])), meters],
+                    vec![StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])), meters],
                     vec![found(vec![info("direction", "Direction", went), info("stopkey", "Stop key", &chosen)])],
                 ];
                 s.buttons = buttons(&["Try it", "Turn wheel force on", "Stop here"]);
