@@ -249,7 +249,7 @@ times the controller family's multiplier).
 | `srallyc` | Crash command, 1.0, as long as sent | `0x2142C8` becomes 1, 0.43; touching again within half a second: `0x21396C` | `0x20AFA4` restarts, 0.43, again every 31 frames while they touch | Grass: the ground rumble below | Steering, the stage's own ground (sand, dirt, tarmac), water, stage loads |
 | `indy500` | The kick commands, 0.57 fading over 8 frames, held while it touches | The same: the game makes no difference | `0x5440B0` leaves 0, 0.43 | Grass: the ground rumble below | Steering (no command for it), road |
 | `stcc` | 0.43 at the hit (`0x20ACC8` leaves 0), then the jolt in the force, 0.57 to 0.86 seen | The same timer, 0.43 | `0x20ACCC` leaves 0, 0.43 | Grass: the ground rumble below; kerbs are not reported and not felt | Steering, kerbs, attract loop |
-| `overrev` | `0x595A96` reaches 10: 1.0; 8: 0.7 | `0x595A45` becomes 2, 0.43 | The same flag, 0.43 | Not reported; the default course has none | Steering, clean driving, attract loop |
+| `overrev` | `0x595A96` reaches 10: 1.0; 8: 0.7 | `0x595A45` becomes 2, 0.43 | The same flag, 0.43 | Not reported; the default course has none | Steering, clean driving, attract loop (its demos crash too: `0x595CA5` must be 1, a race) |
 | `sgt24h` | `0x52BB74` becomes `0xA01208` (a wall at over 200 km/h), 1.0 | `0x52C078` becomes 3 or 4, 0.43 | `0x52C078` becomes 5, 0.43 | Grass (`0x52C078` is 2): the ground rumble below | Steering, clean driving, attract loop |
 | `waverunr` | The hit commands, 0.71, at most one a second: the game's own limit | The same: the game makes no difference | Not told apart; the command `0x68` was never seen | Sand, banks and the ramp: the ground rumble below. A landing on the water: 0.57 | Steering, waves, take-off, attract loop, operator menu |
 | `rchase2` (a ride and a gun, no wheel) | Damage to player 1: the health byte `0x501E70` falls, 0.71 | - | - | The cart thrown about: `0x501EC8` becomes 1 (a jolt, by a blast or with some of the damage) or 5 (shaken), 0.43 | The track's bends and drops, player 2's damage (the pad is player 1's), attract loop, operator menu |
@@ -386,8 +386,12 @@ kerb with level 0, which plays nothing (section 7.2).
 - `--ff-log` writes a line for every frame with ground, ending
   `ground=LEFT/RIGHT level=N`.
 
-Left alone, none of the six games rumbles: attract for about 9,900 frames of each (2026-12-23, `--ff-log` with
-no input) had no frame with a motor on.
+**The check for silence: 45,000 frames of attract, with the player's own `--ff-log` and no input**
+(`remodel-play --game GAME --force-feedback rumble --ff-log FILE --fast --frames 45000`), for every game and set
+that rumbles, and no line may have a motor on. A reading of `ff-trace` is not enough, nor is a shorter run:
+`motoraid` was called silent from a trace that showed whole numbers read as `f32` as 0, and `overrev` from 9,900
+frames, when its demos crash from frame 10,797 on (7 bumps in 12,000 frames, 20 in 45,000; fixed 2026-12-24).
+On 2026-12-24 all ten games and the sets `srallycb`, `srallyp` and `overrevb` were silent in it.
 
 Measured (`remodel-play --ff-log`, Beginner course, a scripted driver's inputs, 2026-12-23):
 a lap kept on the road (3,400 frames, frames 2400-5800, 225 km/h) had no ground rumble; one

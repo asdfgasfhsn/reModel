@@ -70,9 +70,10 @@ const STCC: Bumps = Bumps {
 
 /// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
 /// `0x595A96` is how many frames a wall shakes the car (6 to 24 seen; from
-/// the angle of the hit and the speed), counted down. Neither happens in the
-/// attract loop. The race clock is no gate: it is 0 while the car still
-/// rolls, and hits walls, after time runs out.
+/// the angle of the hit and the speed), counted down. Both happen in the attract
+/// loop too, from its fourth minute, so `0x595CA5` must be 1: a race, until
+/// the car stops rolling after time runs out; 0 in the demos. The race clock
+/// is no gate: it is 0 while the car still rolls, and hits walls.
 const OVERREV: Bumps = Bumps {
     list: &[
         Bump { name: "hit", at: 0x59_5a45, size: 1, when: When::Becomes(2), only_while: None, strength: LIGHT },
@@ -80,7 +81,7 @@ const OVERREV: Bumps = Bumps {
         Bump { name: "crash", at: 0x59_5a96, size: 1, when: When::Reaches(10), only_while: None, strength: 1.0 },
     ],
     jolts: Jolts::Silent,
-    and_while: None,
+    and_while: Some(((0x59_5ca5, 1), 1, 1)),
 };
 
 /// For the player's car, the 14th of 14: `0x52C078` is what the game's own
