@@ -2,7 +2,8 @@
 # formatting, clippy with warnings as errors, the unit tests (no ROMs; the
 # GPU tests skip on a runner without one) and the browser build's type
 # check. On macOS, beside it: clippy, the unit tests and the tests of the
-# tools that differ there. docs/usage.md, "Continuous integration".
+# tools that differ there. On Windows: clippy and the unit tests.
+# docs/usage.md, "Continuous integration".
 name: check
 
 on:
@@ -74,3 +75,27 @@ jobs:
       - run: make lint
       - run: make test GPU_TESTS=0
         timeout-minutes: 30
+
+  windows:
+    # The machine and make of the release build. Without tools/lock, which
+    # has no flock there and nothing to wait for.
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: GNU make
+        run: command -v make || choco install make --no-progress -y
+      # As above.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-nodebug
+      - run: make lint LOCK_BUILD=
+      - run: make test LOCK_TEST= GPU_TESTS=0 TEST_ARGS=--no-fail-fast
+        timeout-minutes: 45

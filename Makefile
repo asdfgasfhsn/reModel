@@ -168,8 +168,8 @@ recomp-workspace: ## Rewrite out/recomp's Cargo workspace and program crate mani
 # machine without one), for when the card's memory is full; never for a
 # change to the GPU code, and run the full check before pushing.
 GPU_TESTS ?= 1
-test: ## Run all unit tests (no ROMs needed); GPU_TESTS=0 skips the GPU ones, with a warning (for a busy GPU; run them before pushing)
-	$(LOCK_TEST) env REMODEL_GPU_TESTS=$(GPU_TESTS) $(CARGO) test --workspace
+test: ## Run all unit tests (no ROMs needed); TEST_ARGS adds to the cargo line; GPU_TESTS=0 skips the GPU ones, with a warning (for a busy GPU; run them before pushing)
+	$(LOCK_TEST) env REMODEL_GPU_TESTS=$(GPU_TESTS) $(CARGO) test --workspace $(TEST_ARGS)
 	@if [ "$(GPU_TESTS)" = 0 ]; then echo "*** GPU tests SKIPPED (GPU_TESTS=0): this check is incomplete; run them before pushing ***"; fi
 
 lint: ## Clippy across all crates and targets, warnings are errors
