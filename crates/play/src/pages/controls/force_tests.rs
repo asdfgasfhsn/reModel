@@ -435,7 +435,9 @@ fn w2_a_button_during_the_stop_step_s_warning_is_not_taken() {
 #[test]
 fn w5_a_menu_key_is_refused_as_the_stop_key_and_says_why() {
     let mut d = reach("stop");
-    for key in ["Enter", "Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape"] {
+    let keys =
+        ["Enter", "Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape", "PageUp", "PageDown"];
+    for key in keys {
         d.said.clear();
         d.press(None, Pressed::Key(key.into()));
         assert!(words(&d).contains("that key works the menus"), "{key}: {}", words(&d));

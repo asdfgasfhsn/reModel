@@ -2,13 +2,13 @@
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION};
 use super::cli::{ask, Seat};
+use super::device::classify_on;
 use super::engine::*;
 use super::mapping::Indy500;
 use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
-use super::device::classify_on;
 use super::*;
 use crate::joy::devices::DeviceFile;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1289,7 +1289,9 @@ fn a_failed_open_s_notice_is_the_reason_s_first_sentence() {
 
 #[test]
 fn a_menu_key_from_a_file_is_not_the_stop_key() {
-    for key in ["Enter", "Space", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] {
+    let keys =
+        ["Enter", "Space", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown"];
+    for key in keys {
         let mut s = Saved::default();
         assert!(s.parse("wheel_stop", &format!("key:{key}")), "{key}");
         assert_eq!(s.stop, Stop::F10, "{key}");

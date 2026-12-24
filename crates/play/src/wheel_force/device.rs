@@ -29,10 +29,23 @@ impl Stop {
         }
     }
 
-    /// Keys that work the menus: none of them stops the force.
+    /// Keys that work the menus (Page Up and Down change the tabs): none of them stops the force.
     pub fn menu_key(k: KeyCode) -> bool {
         use KeyCode::*;
-        matches!(k, Enter | NumpadEnter | Space | Tab | Escape | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
+        matches!(
+            k,
+            Enter
+                | NumpadEnter
+                | Space
+                | Tab
+                | Escape
+                | ArrowUp
+                | ArrowDown
+                | ArrowLeft
+                | ArrowRight
+                | PageUp
+                | PageDown
+        )
     }
 
     fn parse(v: &str) -> Option<Stop> {
