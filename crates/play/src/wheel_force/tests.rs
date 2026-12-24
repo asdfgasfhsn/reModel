@@ -506,7 +506,11 @@ impl Fake {
 
     fn write(&self, c: Call) -> std::io::Result<()> {
         if self.device.away.load(Ordering::SeqCst) || self.plug != self.device.plug.load(Ordering::SeqCst) {
+            // (As `output`'s `gone` reads an unplugged device.)
+            #[cfg(unix)]
             return Err(std::io::Error::from_raw_os_error(libc::ENODEV));
+            #[cfg(not(unix))]
+            return Err(std::io::ErrorKind::NotFound.into());
         }
         if matches!(c, Call::Upload(_)) {
             assert!(!self.device.panic.swap(false, Ordering::SeqCst), "a panic mid-force, on purpose");
