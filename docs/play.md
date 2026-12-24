@@ -4565,8 +4565,8 @@ gives that game anything, and the press that answers is not the game's.
   known then), or where each has buttons and axes of its own, as one wheel
   that shows as two devices. Two like that which came the other way round do
   nothing: use the Swap row below.
-- The pause menu's last row, **Swap the two controllers**, exchanges them at
-  any time.
+- **Swap the two**, under Devices on the Controls page (Esc menu > Settings >
+  Controls), exchanges them at any time.
   The row is there while the game has different uses for two of one model.
 
 **Tuning** (settings keys, for all games, all driving games or one):
