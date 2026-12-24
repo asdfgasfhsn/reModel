@@ -93,6 +93,7 @@ mod theme;
 mod thumbs;
 mod tooslow;
 mod watch;
+mod wheel_force;
 
 use gilrs::Gilrs;
 use model2::pacing::{FPS, MAX_CATCH_UP};

@@ -1,0 +1,84 @@
+//! The push test: a small push each way, to learn whether the wheel turns the
+//! way it is told. No force from a game until it has passed.
+
+use super::engine::PULSE_MAX;
+
+/// A step is taken when the last moved nothing the player or the axis saw.
+const LEVELS: [f32; 3] = [0.10, 0.15, PULSE_MAX];
+/// The axis itself answers past this.
+const MOVED_DEGREES: f32 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// Push `side` at `level` of full, then [`PushTest::answer`].
+    Pulse {
+        side: Side,
+        level: f32,
+    },
+    /// Passed: whether forces need reversing on this wheel.
+    Passed {
+        invert: bool,
+    },
+    Failed(&'static str),
+}
+
+pub struct PushTest {
+    step: Step,
+    level: usize,
+    /// Which way the wheel went when pushed left.
+    first: Option<Side>,
+}
+
+impl Default for PushTest {
+    fn default() -> Self {
+        PushTest { step: Step::Pulse { side: Side::Left, level: LEVELS[0] }, level: 0, first: None }
+    }
+}
+
+impl PushTest {
+    pub fn step(&self) -> Step {
+        self.step
+    }
+
+    /// After a pulse: how far the axis moved (degrees, right positive) and
+    /// what the player saw (None: nothing).
+    pub fn answer(&mut self, moved: f32, saw: Option<Side>) {
+        let Step::Pulse { side, .. } = self.step else { return };
+        let axis = (moved.abs() > MOVED_DEGREES).then_some(if moved > 0.0 { Side::Right } else { Side::Left });
+        if axis.zip(saw).is_some_and(|(a, b)| a != b) {
+            self.step = Step::Failed("the wheel's axis and your answer disagree");
+            return;
+        }
+        let Some(went) = axis.or(saw) else {
+            self.level += 1;
+            self.step = match LEVELS.get(self.level) {
+                Some(&level) => Step::Pulse { side, level },
+                None => Step::Failed("the wheel did not move"),
+            };
+            return;
+        };
+        self.step = match self.first {
+            None => {
+                self.first = Some(went);
+                Step::Pulse { side: Side::Right, level: LEVELS[self.level] }
+            }
+            Some(first) if first == went => Step::Failed("both pushes went the same way"),
+            Some(first) => Step::Passed { invert: first != Side::Left },
+        };
+    }
+}
