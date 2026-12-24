@@ -28,6 +28,12 @@
   `make provenance-check` (part of `make check`) fails when a file cites
   another emulator's source; a few old docs still do and are being
   re-derived (`tools/provenance-baseline.txt`, only ever lowered).
+  One exception (owner, 2026-12-25), for steering wheel force feedback
+  only (#25): one agent may read SDL, the Linux wheel drivers and the FFB
+  Arcade Plugin, and writes a spec of facts with their sources, no code.
+  Whoever implements it works from the spec and never opens those sources
+  or the reader's files (`out/scratch/ffb-reader/`); a third agent checks
+  for copying. Emulators' code stays off-limits here too.
 - When the game's behaviour contradicts MAME (confirmed by running the
   game, or from the hardware), add or update an entry in
   `docs/mame-defects.md` with evidence and a way to reproduce it, so it
