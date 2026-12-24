@@ -113,7 +113,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.act(Event::Button(1));
     let s = saved(&d);
     assert!(s.on && s.tested && !s.invert && d.force.run().is_none(), "{s:?}");
-    assert!(words(&d).contains("Wheel force on for Logitech G29, at 30%. Button 295 stops it."), "{}", words(&d));
+    assert!(words(&d).contains("Wheel force on for Logitech G29, at 30%. Button 8 stops it."), "{}", words(&d));
     assert!(d.said.contains(&Outcome::SaveDevices));
 }
 
@@ -173,7 +173,7 @@ fn leaving_at_any_step_leaves_it_off_and_untested() {
         left_off(&mut d, at);
         // F10, or the stop key.
         let mut d = reach(at);
-        d.force.stop_pressed();
+        d.force.stop_pressed(Stop::F10);
         d.run(20);
         assert!(words(&d).contains("wheel force is left off"), "{at}");
         left_off(&mut d, at);
@@ -228,7 +228,7 @@ fn a_stop_input_the_game_uses_is_asked_about() {
     d.wheel_button(3);
     let screen = d.screen();
     let Some(Over::Question(q)) = screen.over else { panic!("no question") };
-    assert!(q.sentence.starts_with("Button 291 is "), "{}", q.sentence);
+    assert!(q.sentence.starts_with("Button 4 is "), "{}", q.sentence);
     d.force_run(100);
     assert_eq!((d.device.level(), saved(&d).stop), (0, Stop::F10), "not taken silently");
     d.act(Event::Button(0));
@@ -318,7 +318,7 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     };
     assert_eq!(status(&mut d), "On · paused with the game");
     d.force.stop_key();
-    assert_eq!(status(&mut d), "Stopped with Button 295");
+    assert_eq!(status(&mut d), "Stopped with Button 8");
     d.force.set_stopped(Some(Cause::Error), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Off until reModel is restarted");
     d.force.set_stopped(None, crate::wheel_force::State::Off);
@@ -339,4 +339,143 @@ fn every_screen_keeps_the_kits_limits() {
     let screens: Vec<Screen> = super::force_scenes::scenes().into_iter().map(|s| s.screen).collect();
     assert!(screens.len() >= 16);
     assert_eq!(problems(&screens, &[]), Vec::<String>::new());
+}
+
+/// A game under the menu being sent force, its stop input the wheel's button
+/// 6, and the Stop key row waiting.
+fn waiting_in_a_live_game() -> Desk {
+    let mut d = desk();
+    let key = d.force.here().unwrap().key;
+    let s = Saved { on: true, tested: true, stop: Stop::Button(B(5)), ..saved(&d) };
+    d.rig.j.set_wheel(key, s).unwrap();
+    d.run(20);
+    d.open_force();
+    play(&mut d, 1);
+    assert!(d.force.live());
+    d.act(Event::Listen("wheel-stop".into()));
+    assert!(d.force.listening() && d.page.listens());
+    d
+}
+
+fn play(d: &mut Desk, frame: u64) {
+    let wheel = d.force.here().unwrap().wheel.clone().unwrap();
+    d.force.start();
+    d.force.frame(frame, &[], true, Some(&wheel));
+}
+
+fn the_stop_button_works(d: &mut Desk, after: &str) {
+    assert!(!d.force.listening() && !d.page.listens(), "{after}: still waiting");
+    d.wheel_button(2);
+    assert_eq!(d.force.take_pressed(), None, "{after}: a button was swallowed");
+    d.wheel_button(5);
+    assert!(d.force.stopped(), "{after}: the stop button is dead");
+}
+
+#[test]
+fn w1_the_stop_button_wins_while_the_row_waits() {
+    let mut d = waiting_in_a_live_game();
+    d.wheel_button(5);
+    assert!(d.force.stopped());
+    assert_eq!(saved(&d).stop, Stop::Button(B(5)));
+}
+
+#[test]
+fn w1_a_tab_change_ends_the_row_s_wait() {
+    let mut d = waiting_in_a_live_game();
+    d.act(Event::SubTab(1));
+    d.run(20);
+    the_stop_button_works(&mut d, "tab change");
+}
+
+#[test]
+fn w1_leaving_the_game_ends_the_row_s_wait() {
+    let mut d = waiting_in_a_live_game();
+    d.force.leave();
+    d.page.stop_waiting();
+    assert!(!d.force.listening());
+    play(&mut d, 2);
+    the_stop_button_works(&mut d, "left the game");
+}
+
+#[test]
+fn w1_unplugging_ends_the_row_s_wait() {
+    let mut d = waiting_in_a_live_game();
+    d.rig.unplug(WHEEL);
+    d.force_run(50);
+    assert!(!d.force.listening() && !d.page.listens());
+}
+
+#[test]
+fn w2_a_button_during_the_stop_step_s_warning_is_not_taken() {
+    let mut d = desk();
+    d.start_test();
+    d.answer_direction();
+    d.force_run(500);
+    assert!(matches!(d.force.run().unwrap().push, Push::Warning(_)));
+    d.wheel_button(7);
+    assert_eq!((stage(&d), saved(&d).stop), (Stage::StopKey, Stop::F10));
+    d.force_run(3100);
+    d.wheel_button(7);
+    assert_eq!(saved(&d).stop, Stop::Button(B(7)));
+}
+
+#[test]
+fn w5_a_menu_key_is_refused_as_the_stop_key_and_says_why() {
+    let mut d = reach("stop");
+    for key in ["Enter", "Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Escape"] {
+        d.said.clear();
+        d.press(None, Pressed::Key(key.into()));
+        assert!(words(&d).contains("that key works the menus"), "{key}: {}", words(&d));
+        assert_eq!((stage(&d), saved(&d).stop), (Stage::StopKey, Stop::F10), "{key}");
+    }
+}
+
+fn status_row(d: &mut Desk) -> (String, String) {
+    let r = rows(d).into_iter().find(|r| r.id == "wheel-status").unwrap();
+    let Control::Info { value } = r.control else { panic!() };
+    (value, r.help)
+}
+
+#[test]
+fn w6_f10_is_named_as_f10_whatever_the_player_s_own_key_is() {
+    let mut d = waiting_in_a_live_game();
+    d.act(Event::CancelListen("wheel-stop".into()));
+    d.force.stop_pressed(Stop::F10);
+    assert!(d.force.take_notice().is_some_and(|n| n.contains("stopped with F10")));
+    assert_eq!(status_row(&mut d).0, "Stopped with F10");
+}
+
+#[test]
+fn w6_an_unplug_in_the_first_run_does_not_say_the_test_is_kept() {
+    let mut d = reach("stop");
+    d.rig.unplug(WHEEL);
+    d.force_run(50);
+    let (value, help) = status_row(&mut d);
+    assert_eq!(value, "Wheel not connected");
+    assert!(help.contains("has not passed") && !help.contains("kept"), "{help}");
+}
+
+#[test]
+fn w6_with_force_off_for_the_run_the_status_does_not_say_on() {
+    let mut d = reach("strength");
+    d.act(Event::Button(1));
+    d.force.cli = Some(false);
+    d.open_force();
+    let (value, help) = status_row(&mut d);
+    assert_eq!(value, "Off for this run");
+    assert!(help.contains("--wheel-force off"), "{help}");
+}
+
+#[test]
+fn w7_opening_the_page_looks_at_the_wheel_again() {
+    let mut d = desk();
+    d.device.set_away();
+    d.open_force();
+    d.force_run(100);
+    assert_eq!(status_row(&mut d).0, "Not opened");
+    d.device.set_back();
+    d.act(Event::Back);
+    d.open_force();
+    d.force_run(100);
+    assert_eq!(status_row(&mut d).0, "Not tested yet");
 }

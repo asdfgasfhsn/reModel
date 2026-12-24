@@ -218,7 +218,7 @@ impl Controls {
         let state = if away {
             "Wheel not connected".to_string()
         } else if status.held == Some(Cause::Key) {
-            format!("Stopped with {}", saved.stop.name())
+            format!("Stopped with {}", v.force.stopped_by().name())
         } else if status.held == Some(Cause::Error) {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Swing) {
@@ -227,6 +227,8 @@ impl Controls {
             "Not opened".into()
         } else if status.halved {
             "Reduced: the wheel was swinging".into()
+        } else if v.force.cli == Some(false) {
+            "Off for this run".into()
         } else if !saved.tested {
             "Not tested yet".into()
         } else if !on {
@@ -244,10 +246,14 @@ impl Controls {
             _ => String::new(),
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
-        let help = if away {
+        let help = if away && !saved.tested {
+            "The wheel is not connected, so nothing is sent. It has not passed the test.".to_string()
+        } else if away {
             "The wheel is not connected, so nothing is sent. Its settings and its test are kept: plugged in again, \
              force fades back in once you drive, with no new test."
                 .to_string()
+        } else if v.force.cli == Some(false) {
+            "reModel was started with --wheel-force off: no force in this run, whatever is set here.".to_string()
         } else if let Some(why) = &status.failed {
             format!("{why}.")
         } else {
@@ -354,6 +360,9 @@ impl Controls {
         if name == "F10" {
             return self.stop_chosen(Stop::F10, v);
         }
+        if crate::controls::key_code(name).is_some_and(Stop::menu_key) {
+            return vec![toast("wheel", "Not that one:", "that key works the menus")];
+        }
         if romset::bindings::RESERVED_KEYS.contains(&name.as_str()) {
             return vec![toast("wheel", "Not that one:", "reModel uses that key already")];
         }
@@ -384,6 +393,10 @@ impl Controls {
         if let Some(run) = v.force.run_mut() {
             run.rest();
         }
+        // (The question has the keys and buttons until it is answered.)
+        if self.stop_listen {
+            self.force_listen(false, v);
+        }
         let text = format!("{} is {does} in this game. Use it to stop wheel force too?", stop.name());
         self.ask = Some(super::Ask::Stop { stop, text });
         Vec::new()
@@ -404,8 +417,10 @@ impl Controls {
             return self.stop_chosen(stop, v);
         }
         let now = v.now;
-        if let Some(run) = v.force.run_mut() {
-            run.again(now);
+        match v.force.run_mut() {
+            Some(run) => run.again(now),
+            // (The row waits again for the other one.)
+            None => self.force_listen(true, v),
         }
         Vec::new()
     }
@@ -427,6 +442,13 @@ impl Controls {
     pub(super) fn poll_force(&mut self, v: &mut View) -> Vec<Outcome> {
         v.force.look(v.joy, v.b);
         v.force.poll_run(v.now);
+        // (A wheel gone, or a wait ended some other way.)
+        if self.stop_listen && v.force.here().is_none_or(|h| h.wheel.is_none()) {
+            self.stop_listen = false;
+        }
+        if !self.stop_listen && v.force.listening() {
+            v.force.listen(false);
+        }
         self.offer = (self.sub == Some(super::Sub::Force)).then(|| v.force.offer());
         let mut out = Vec::new();
         if let Some(why) = v.force.take_ended() {
@@ -448,6 +470,13 @@ impl Controls {
             }
         }
         self.stop_step = v.force.run().is_some_and(|r| r.stage == Stage::StopKey);
+        // (The direction step starts where Enter raises no strength: on "Push
+        // again", not on the row above the buttons.)
+        let direction = v.force.run().is_some_and(|r| r.stage == Stage::Direction);
+        if direction && !std::mem::replace(&mut self.direction, true) {
+            out.push(Outcome::FocusButton(2));
+        }
+        self.direction = direction;
         out
     }
 

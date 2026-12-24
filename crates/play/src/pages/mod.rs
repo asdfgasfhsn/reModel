@@ -675,6 +675,7 @@ impl Pages {
     /// opened).
     pub fn hide(&mut self) {
         self.kit.hide();
+        self.wheel.listen(false);
         (self.panel, self.slot) = (None, None);
         self.tune = None;
         self.thumbs.clear();
@@ -707,6 +708,7 @@ impl Pages {
 
     /// Nothing is listened for or measured any more (with [`Pages::hide`]).
     pub fn close_devices(&mut self, joy: &mut Joy) {
+        self.wheel.listen(false);
         self.controls.close(joy);
     }
 
@@ -961,6 +963,11 @@ impl Pages {
         let now = Instant::now();
         #[cfg(test)]
         let now = now + self.skew;
+        // (Another section or the side panel: no row waits for the stop input.)
+        if self.section != Section::Controls || self.panel.is_some() {
+            self.controls.stop_waiting();
+            self.wheel.listen(false);
+        }
         let mut leave = None;
         // (A game that ended took its dock with it.)
         if view.playing.is_none() || view.picture.is_none() {
@@ -1266,6 +1273,7 @@ impl Pages {
         for o in outcomes {
             match o {
                 Outcome::Focus(id) => self.kit.focus(&id),
+                Outcome::FocusButton(i) => self.kit.focus_button(i),
                 // (Said with Undo on it, once it is taken out.)
                 Outcome::Toast(t) if dropping && t.id == "controls-removed" => self.removed_text = Some(t.text),
                 Outcome::Toast(t) => self.kit.toast(ctx, t),

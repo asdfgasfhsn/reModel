@@ -521,7 +521,15 @@ impl Toasts {
                             ui.spacing_mut().item_spacing.x = 12.0 * s;
                             let (dot, _) = ui.allocate_exact_size(vec2(10.0 * s, 10.0 * s), Sense::hover());
                             ui.painter().circle_filled(dot.center(), 5.0 * s, t.level.colour());
-                            ui.label(RichText::new(&t.text).font(FontId::new(18.0 * s, FontFamily::Proportional)));
+                            // (A long notice takes two lines, not the edge.)
+                            let room = (ui.ctx().content_rect().width() - 140.0 * s).max(100.0);
+                            let text = RichText::new(&t.text).font(FontId::new(18.0 * s, FontFamily::Proportional));
+                            let font = FontId::new(18.0 * s, FontFamily::Proportional);
+                            let wide = ui.painter().layout_no_wrap(t.text.clone(), font, Color32::WHITE).size().x;
+                            ui.scope(|ui| {
+                                ui.set_max_width(wide.min(room));
+                                ui.add(egui::Label::new(text).wrap());
+                            });
                             if t.level == Level::Error {
                                 ui.label(RichText::new("×").size(20.0 * s).color(TEXT_DIM));
                             }
@@ -580,5 +588,29 @@ mod tests {
         t.push(Level::Ok, "n4");
         assert_eq!(t.list.len(), Toasts::MAX);
         assert_eq!(t.list.last().unwrap().text, "n4");
+    }
+}
+
+#[cfg(test)]
+mod toast_width_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_notice_stays_on_the_screen() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut toasts = Toasts::default();
+        toasts.push(Level::Warn, "A very long notice about a wheel ".repeat(8));
+        let size = vec2(1280.0, 720.0);
+        for _ in 0..4 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| toasts.show(ui.ctx()));
+            out.textures_delta.clear();
+        }
+        let r = ctx.memory(|m| m.area_rect(egui::Id::unique("toasts"))).expect("drawn");
+        assert!(r.right() <= size.x && r.height() > 50.0, "{r:?}");
     }
 }

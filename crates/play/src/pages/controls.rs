@@ -84,6 +84,8 @@ pub struct Rumble {
 pub enum Outcome {
     /// Focus this row or device card.
     Focus(String),
+    /// Focus this button of a step.
+    FocusButton(usize),
     Toast(Toast),
     /// These settings were changed in `View::settings`: keep them.
     Keep(Vec<&'static str>),
@@ -195,6 +197,8 @@ pub struct Controls {
     /// Wheel force's stop row waits for a key or button, or its step does.
     stop_listen: bool,
     stop_step: bool,
+    /// The first run is at its direction step.
+    direction: bool,
     /// What the wheel can do, as of the last poll.
     offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
@@ -281,12 +285,18 @@ impl Controls {
         self.stepped = None;
     }
 
+    /// The Stop key row waits no longer.
+    pub fn stop_waiting(&mut self) {
+        self.stop_listen = false;
+    }
+
     /// Stop waiting for an input, and drop the question about one.
     fn quiet(&mut self, joy: &mut Joy) {
         if self.listen.take().is_some() || self.ask.is_some() {
             joy.capture_cancel();
         }
         self.ask = None;
+        self.stop_listen = false;
         self.trying = None;
         self.tried = None;
     }
@@ -313,7 +323,8 @@ impl Controls {
 
     /// It is a key that is waited for.
     pub fn listens_to_keys(&self) -> bool {
-        self.wants_stop() || self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
+        self.wants_stop() && self.ask.is_none()
+            || self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
     }
 
     /// The settings screen was opened: start at the top. A device noticed is
@@ -761,7 +772,10 @@ impl Controls {
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
-            force::ROW => self.sub = Some(Sub::Force),
+            force::ROW => {
+                v.force.look_again();
+                self.sub = Some(Sub::Force);
+            }
             "try-pad" if v.pad.connected => self.trying = Some(Try::Pad),
             "try-device" => {
                 let named = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named);

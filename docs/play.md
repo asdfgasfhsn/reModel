@@ -135,7 +135,9 @@ native code as the system numbers it (decimal and hex; on Windows
 `kind << 16 | index` with kind 0 a button, 1 an axis, 2 half a hat; on Linux
 the evdev type and code), what gilrs called it (`Unknown` when it has no
 standard name), the range of values seen (axes -1..1, buttons 0..1), the
-value now and the number of changes. An element the system reports as an
+value now and the number of changes. (The settings pages show a button by number: on
+Linux the codes 288 to 303 are Button 1 to 16, and 704 on continues at 17, unconfirmed on a
+real wheel. Files such as `devices.txt` keep the codes.) An element the system reports as an
 axis but gilrs delivered as a button (a wheel's pedal arriving as
 `LeftTrigger2`) is marked as such. This is what a wheel or other
 non-standard device sends, before any binding for it exists ("[Wheels,
@@ -1410,14 +1412,17 @@ your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first; leaving it at any point leaves force off.
+   in four steps runs first; leaving it at any point leaves force off. The wheel alone can
+   answer the test's questions, but it cannot open the page or press **Turn wheel force
+   on**: for those use a gamepad, the keyboard or the mouse.
    - **Before you start**: what to check.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
      which way it went: turn the wheel that way and hold it, press the left or right
      arrow, or use the on-screen buttons. Any button on the wheel pushes again.
    - **Stop key**: the wheel pushes gently until you press the key or wheel button you
      want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
-     already uses it, you are asked first.
+     already uses it, you are asked first. Enter, Space, Tab, Esc and the arrows work the
+     menus and are not taken.
    - **Strength**: 30% to start, 60% at most. **Try it** pushes each way, at 20% at most.
 3. Play.
 

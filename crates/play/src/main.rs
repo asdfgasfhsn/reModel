@@ -5792,7 +5792,8 @@ impl Play {
         if !wheel.stops(code) {
             return false;
         }
-        wheel.stop_pressed();
+        let by = if code == wheel_force::STOP_KEY { wheel_force::Stop::F10 } else { wheel_force::Stop::Key(code) };
+        wheel.stop_pressed(by);
         if let Some(notice) = self.menu.pages.wheel.take_notice() {
             self.menu.warn(notice);
         }

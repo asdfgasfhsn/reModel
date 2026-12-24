@@ -457,6 +457,20 @@ fn index(kind: Cabinet) -> usize {
     Cabinet::ALL.iter().position(|k| *k == kind).expect("every kind is in it")
 }
 
+/// The number a button is shown with, from 1 as wheels' makers count. Windows
+/// counts from 0 and macOS from 1. Linux gives evdev codes: 288 to 303 are a
+/// joystick's first sixteen, and from 704 on it continues at 17 (unconfirmed
+/// on a real wheel). Any other code is shown as it is. Files keep the codes.
+pub fn button_number(n: u16, os: &str) -> u32 {
+    let n32 = u32::from(n);
+    match (os, n) {
+        ("windows", _) => n32 + 1,
+        ("linux", 0x120..=0x12f) => n32 - 0x120 + 1,
+        ("linux", 0x2c0..=0x2e7) => n32 - 0x2c0 + 17,
+        _ => n32,
+    }
+}
+
 impl Joy {
     /// Read what is known from the data folder. (Once, at the start: a change
     /// made to the files later is seen when this next saves.)
@@ -844,9 +858,7 @@ impl Joy {
                 }
             }
             ElementKind::Button if e.page != 0 => format!("Button {e}"),
-            // Windows counts from 0, macOS from 1; evdev's codes are no count.
-            ElementKind::Button if self.os == "windows" => format!("Button {}", e.n as u32 + 1),
-            ElementKind::Button => format!("Button {}", e.n),
+            ElementKind::Button => format!("Button {}", button_number(e.n, &self.os)),
             ElementKind::HatX => "Hat left and right".into(),
             ElementKind::HatY => "Hat up and down".into(),
             ElementKind::Pad => e.to_string(),

@@ -76,6 +76,8 @@ pub struct Screens {
     linux: bool,
 }
 
+// (Where there is no wheel force the default is the derived one.)
+#[allow(clippy::derivable_impls)]
 impl Default for Screens {
     fn default() -> Self {
         Screens {
@@ -113,6 +115,11 @@ impl Force {
 
     /// The wheel's settings were just changed.
     pub fn kept(&mut self, saved: Saved) {
+        // (A game under the menu has its new stop input at once.)
+        let id = self.screens.here.as_ref().and_then(|h| h.wheel.as_ref()).map(|w| w.id);
+        if let Some(w) = self.playing.as_mut().and_then(|p| p.wheel.as_mut()).filter(|w| Some(w.0) == id) {
+            w.1 = saved.stop;
+        }
         if let Some(h) = &mut self.screens.here {
             h.saved = saved;
             if let Some(w) = &mut h.wheel {
@@ -175,6 +182,18 @@ impl Force {
     pub fn listen(&mut self, on: bool) {
         self.screens.listening = on;
         self.screens.pressed = None;
+    }
+
+    /// Whether the page waits for a wheel button.
+    pub fn listening(&self) -> bool {
+        self.screens.listening
+    }
+
+    /// The page was opened: a wheel that would not open is looked at again
+    /// (the player may have put it right).
+    pub fn look_again(&mut self) {
+        self.screens.probe = None;
+        self.forget_failure();
     }
 
     /// The system wheel force is for; the gallery shows the others.
@@ -315,11 +334,11 @@ impl Force {
 
     /// F10 or the player's stop key went down, with [`Force::live`] or a run:
     /// stop at once.
-    pub fn stop_pressed(&mut self) {
+    pub fn stop_pressed(&mut self, by: Stop) {
         if self.screens.run.is_some() {
             self.ended(Ended::Stopped);
         } else {
-            self.stop_key();
+            self.stop_by(by);
         }
     }
 
@@ -330,14 +349,15 @@ impl Force {
             return;
         }
         let here = self.screens.here.as_ref().and_then(|h| h.wheel.as_ref()).is_some_and(|w| w.id == id);
+        let is_stop = self.playing.as_ref().is_some_and(|p| p.wheel == Some((id, Stop::Button(e))));
+        let live = self.live() && self.held.is_none();
         let Some(run) = &mut self.screens.run else {
-            if self.screens.listening && here {
+            // (The stop button wins while there is force to stop, whatever
+            // else waits for a button.)
+            if is_stop && live {
+                self.stop_by(Stop::Button(e));
+            } else if self.screens.listening && here {
                 self.screens.pressed = Some(e);
-                return;
-            }
-            let is_stop = self.playing.as_ref().is_some_and(|p| p.wheel == Some((id, Stop::Button(e))));
-            if is_stop && self.live() && self.held.is_none() {
-                self.stop_key();
             }
             return;
         };
@@ -349,7 +369,9 @@ impl Force {
             Stage::Before => run.go_on(now),
             Stage::Direction if stops => self.ended(Ended::Stopped),
             Stage::Direction => run.again(now),
-            Stage::StopKey => self.screens.pressed = Some(e),
+            // (Not before the push is on, as for a key.)
+            Stage::StopKey if matches!(run.push, Push::Holding(_) | Push::Rested) => self.screens.pressed = Some(e),
+            Stage::StopKey => {}
             Stage::Strength if stops => run.hush(),
             Stage::Strength => run.try_it(now),
             Stage::Failed(_) => {}

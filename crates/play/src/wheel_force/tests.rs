@@ -555,6 +555,9 @@ impl Device {
     pub(crate) fn set_away(&self) {
         self.away.store(true, Ordering::SeqCst);
     }
+    pub(crate) fn set_back(&self) {
+        self.away.store(false, Ordering::SeqCst);
+    }
 
     /// The last constant level told, 0 if none.
     pub(crate) fn level(&self) -> i16 {
@@ -813,7 +816,10 @@ fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
     game.device.set_away();
     game.on();
     assert_eq!(game.force.status().failed.as_deref(), Some("no such device"));
-    assert_eq!(game.force.take_notice().as_deref(), Some("Wheel force is off: no such device."));
+    assert_eq!(
+        game.force.take_notice().as_deref(),
+        Some("Wheel force is off: no such device. See Settings > Controls.")
+    );
     game.device.away.store(false, Ordering::SeqCst);
     game.on();
     assert!(!game.device.pushed(), "not by itself");
@@ -1268,5 +1274,34 @@ fn t19_the_machine_is_the_same_with_and_without() {
     assert_eq!(with, without);
     if with.is_some() {
         assert!(forces > 100, "it did play");
+    }
+}
+
+#[test]
+fn a_failed_open_s_notice_is_the_reason_s_first_sentence() {
+    let why = "No permission to write to the wheel. Log in at the computer itself (/dev/input/event5)";
+    assert_eq!(open_notice(why), "Wheel force is off: no permission to write to the wheel. See Settings > Controls.");
+}
+
+#[test]
+fn a_menu_key_from_a_file_is_not_the_stop_key() {
+    for key in ["Enter", "Space", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"] {
+        let mut s = Saved::default();
+        assert!(s.parse("wheel_stop", &format!("key:{key}")), "{key}");
+        assert_eq!(s.stop, Stop::F10, "{key}");
+    }
+    let mut s = Saved::default();
+    assert!(s.parse("wheel_stop", "key:KeyK"));
+    assert_eq!(s.stop, Stop::Key(winit::keyboard::KeyCode::KeyK));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hand_written_stop_button_keeps_its_code_and_is_named_by_number() {
+    for (code, name) in [(288, "Button 1"), (303, "Button 16"), (704, "Button 17"), (310, "Button 310")] {
+        let mut s = Saved::default();
+        assert!(s.parse("wheel_stop", &format!("button:{code}:0")));
+        assert_eq!(s.stop.name(), name);
+        assert!(s.text().contains(&format!("wheel_stop = button:{code}:0")), "{}", s.text());
     }
 }

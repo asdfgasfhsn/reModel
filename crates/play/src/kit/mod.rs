@@ -182,13 +182,16 @@ fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
     }
 }
 
-/// [`Kit::focus`]'s name for a dock bar action.
+/// [`Kit::focus`]'s name for a dock bar action or a step's button.
 const ACTION: &str = "dock-action:";
 
 /// The focus's id for the row, save slot or device card `target`.
 fn target_id(layout: &Layout, target: &str) -> Option<Id> {
     if let (Layout::Dock(_), Some(i)) = (layout, target.strip_prefix(ACTION)) {
         return i.parse().ok().map(dock::action_id);
+    }
+    if let (Layout::Steps(_), Some(i)) = (layout, target.strip_prefix(ACTION)) {
+        return i.parse().ok().map(steps::button_id);
     }
     if rows_of(layout).iter().any(|r| r.id == target) {
         return Some(rows::row_id(target, false));
@@ -363,6 +366,11 @@ impl Kit {
 
     /// Put the focus on the dock bar's action `i` when it is next shown.
     pub fn focus_action(&mut self, i: usize) {
+        self.st.seek = Some(format!("{ACTION}{i}"));
+    }
+
+    /// Put the focus on a step's button `i` when it is next shown.
+    pub fn focus_button(&mut self, i: usize) {
         self.st.seek = Some(format!("{ACTION}{i}"));
     }
 

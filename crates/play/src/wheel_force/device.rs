@@ -24,14 +24,20 @@ impl Stop {
                 crate::controls::code_name(k).map_or("a key".into(), |c| romset::bindings::Input::Key(c.into()).text())
             }
             Stop::Button(e) if e.page != 0 => format!("Button {e}"),
-            // (As the Controls page numbers them: Windows counts from 0.)
-            Stop::Button(e) => format!("Button {}", u32::from(e.n) + u32::from(cfg!(windows))),
+            // (As the Controls page numbers them.)
+            Stop::Button(e) => format!("Button {}", crate::joy::button_number(e.n, std::env::consts::OS)),
         }
+    }
+
+    /// Keys that work the menus: none of them stops the force.
+    pub fn menu_key(k: KeyCode) -> bool {
+        use KeyCode::*;
+        matches!(k, Enter | NumpadEnter | Space | Tab | Escape | ArrowUp | ArrowDown | ArrowLeft | ArrowRight)
     }
 
     fn parse(v: &str) -> Option<Stop> {
         if let Some(code) = v.strip_prefix("key:") {
-            return crate::controls::key_code(code).map(Stop::Key);
+            return crate::controls::key_code(code).filter(|&k| !Stop::menu_key(k)).map(Stop::Key);
         }
         let (n, page) = v.strip_prefix("button:")?.split_once(':')?;
         let e = Element { kind: ElementKind::Button, n: n.parse().ok()?, page: page.parse().ok()? };

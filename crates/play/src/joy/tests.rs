@@ -1604,3 +1604,14 @@ fn a_wheel_is_bound_without_asking_about_the_sticks() {
     let state = p.r.j.capture_poll(&mut b, p.r.now);
     assert!(matches!(state, CaptureState::Which(_)), "{state:?}");
 }
+
+#[test]
+fn a_button_is_shown_by_its_number_not_its_evdev_code() {
+    use super::button_number as n;
+    assert_eq!([288, 295, 303, 704, 711].map(|c| n(c, "linux")), [1, 8, 16, 17, 24]);
+    assert_eq!((n(304, "linux"), n(0, "windows"), n(1, "macos")), (304, 1, 1));
+    let mut r = Rig::new();
+    let key = r.plug(1, 1, "Wheel", Class::Named, &[(B(0x123), 0.0)]);
+    let shown = r.j.live(key)[0].label.clone();
+    assert_eq!(shown, if cfg!(target_os = "linux") { "Button 4" } else { &shown });
+}

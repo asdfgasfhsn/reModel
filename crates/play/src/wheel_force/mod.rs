@@ -241,6 +241,7 @@ pub struct Force {
     focused: bool,
     /// An internal error: no force until reModel is restarted.
     broken: bool,
+    stopped_by: Stop,
     /// For the player to see on screen.
     notice: Option<String>,
     playing: Option<Playing>,
@@ -260,6 +261,7 @@ impl Default for Force {
             held: None,
             focused: false,
             broken: false,
+            stopped_by: Stop::F10,
             notice: None,
             playing: None,
             status: Status::default(),
@@ -287,6 +289,7 @@ impl Force {
     /// The game was left: stop, restore and close.
     pub fn leave(&mut self) {
         self.playing = None;
+        self.listen(false);
         self.status = Status { held: self.held, ..Status::default() };
     }
 
@@ -319,14 +322,26 @@ impl Force {
         classify(Some(usb)).is_ok() && self.cli.unwrap_or(on)
     }
 
-    /// The stop key: off until reModel is restarted (or [`Force::resume`]).
+    #[cfg(test)]
     pub fn stop_key(&mut self) {
+        self.stop_by(self.stop_input());
+    }
+
+    /// The input the force was last stopped with.
+    pub fn stopped_by(&self) -> Stop {
+        self.stopped_by
+    }
+
+    /// Stop with `by`, F10 or the player's own: off until reModel is
+    /// restarted (or [`Force::resume`]).
+    pub fn stop_by(&mut self, by: Stop) {
         // (An error's hold is not turned into one the player can lift.)
         if self.held == Some(Cause::Error) || self.broken() {
             self.notice = Some("Wheel force is off until reModel is restarted.".into());
             return;
         }
-        let stop = self.stop_input().name();
+        self.stopped_by = by;
+        let stop = by.name();
         self.notice = Some(format!("Wheel force stopped with {stop}. To have it back: pause, then Wheel force."));
         self.held = Some(Cause::Key);
         self.status.held = self.held;
@@ -350,6 +365,13 @@ impl Force {
     /// After an internal error nothing can be turned on again in this run.
     pub fn broken(&self) -> bool {
         self.broken || output::panicked()
+    }
+
+    fn forget_failure(&mut self) {
+        self.status.failed = None;
+        if let Some(p) = &mut self.playing {
+            (p.failed, p.why, p.told) = (None, None, None);
+        }
     }
 
     pub fn status(&self) -> &Status {
@@ -446,7 +468,7 @@ impl Force {
                     said = Some(format!("off: {e}"));
                     p.why = Some(e.clone());
                     if p.told.as_ref() != Some(e) {
-                        *notice = Some(format!("Wheel force is off: {e}."));
+                        *notice = Some(open_notice(e));
                         p.told = Some(e.clone());
                     }
                     p.failed = Some(path.clone());
@@ -561,6 +583,15 @@ impl Force {
             }
         }));
     }
+}
+
+/// A failed open as a notice: the reason's first sentence (the page has all of
+/// it), so it fits the screen.
+fn open_notice(why: &str) -> String {
+    let first = why.split(". ").next().unwrap_or(why).trim_end_matches('.');
+    let mut rest = first.chars();
+    let first: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
+    format!("Wheel force is off: {first}. See Settings > Controls.")
 }
 
 /// Whether `indy500` is being driven, as its ground table says: the drive

@@ -989,3 +989,105 @@ fn the_pause_menu_turns_a_stopped_force_on_again() {
     });
     assert!(!pages.wheel.stopped() && !row(&pages));
 }
+
+/// The player on the Stop key row, waiting, over a game being sent force whose
+/// stop input is the wheel's button 6.
+fn waiting_row() -> Player {
+    use crate::wheel_force::{Saved, Stop};
+    let mut s = Player::new();
+    let key = s.pages.wheel.here().unwrap().key;
+    let stop = Stop::Button(romset::bindings::joy::Element::button(0x125));
+    let saved = Saved { on: true, tested: true, stop, ..s.saved() };
+    s.desk.rig.j.set_wheel(key, saved).unwrap();
+    s.frames(3);
+    s.pages.focus(controls::FORCE_ROW);
+    s.frames(2);
+    s.key(egui::Key::Enter);
+    s.play();
+    s.pages.focus("wheel-stop");
+    s.frames(3);
+    s.key(egui::Key::Enter);
+    assert!(s.pages.wheel.listening(), "the row waits");
+    s
+}
+
+impl Player {
+    fn play(&mut self) {
+        let wheel = self.pages.wheel.here().unwrap().wheel.clone().unwrap();
+        self.pages.wheel.start();
+        self.pages.wheel.frame(1, &[], true, Some(&wheel));
+        assert!(self.pages.wheel.live());
+    }
+
+    /// The row waits no longer, and button 6 stops the force.
+    fn stop_button_works(&mut self, after: &str) {
+        assert!(!self.pages.wheel.listening(), "{after}: still waiting");
+        self.wheel_button(2);
+        assert_eq!(self.pages.wheel.take_pressed(), None, "{after}: swallowed");
+        self.wheel_button(5);
+        assert!(self.pages.wheel.stopped(), "{after}: the stop button is dead");
+    }
+}
+
+#[test]
+fn w1_closing_the_menu_ends_the_row_s_wait() {
+    let mut s = waiting_row();
+    // What `Play::set_menu` does, as the Guide button has it.
+    s.pages.hide();
+    s.pages.close_devices(&mut s.desk.rig.j);
+    s.stop_button_works("the menu closed");
+}
+
+#[test]
+fn w1_esc_ends_the_row_s_wait() {
+    let mut s = waiting_row();
+    s.key(egui::Key::Escape);
+    s.stop_button_works("Esc");
+}
+
+#[test]
+fn w1_another_section_ends_the_row_s_wait() {
+    let mut s = waiting_row();
+    s.pages.section = Section::Sound;
+    s.frames(3);
+    s.stop_button_works("another section");
+}
+
+#[test]
+fn w4_the_already_in_use_question_takes_the_keyboard() {
+    let mut s = waiting_row();
+    // (Gear + on the keyboard.)
+    s.pages.caught(None, Capture::Key("KeyA".into()));
+    s.frames(3);
+    assert!(!s.pages.listens(), "the question has the keys");
+    s.time += 1.0;
+    s.key(egui::Key::ArrowRight);
+    s.key(egui::Key::Enter);
+    assert_eq!(s.saved().stop, crate::wheel_force::Stop::Key(winit::keyboard::KeyCode::KeyA));
+    // "Pick another" waits for the other one.
+    s.pages.focus("wheel-stop");
+    s.frames(3);
+    s.key(egui::Key::Enter);
+    s.pages.caught(None, Capture::Key("KeyZ".into()));
+    s.frames(3);
+    s.time += 1.0;
+    s.key(egui::Key::Enter);
+    assert!(s.pages.listens() && s.pages.wheel.listening());
+}
+
+#[test]
+fn w8_enter_at_the_direction_step_raises_no_strength() {
+    let mut s = Player::new();
+    s.pages.focus(controls::FORCE_ROW);
+    s.frames(2);
+    s.key(egui::Key::Enter);
+    s.key(egui::Key::ArrowRight);
+    s.key(egui::Key::Enter);
+    assert_eq!(s.at(), 1);
+    assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)), "on Push again");
+    s.pass(3200);
+    s.pass(1400);
+    let before = s.pages.wheel.run().unwrap().test().level();
+    s.key(egui::Key::Enter);
+    assert_eq!(s.pages.wheel.run().unwrap().test().level(), before);
+}
