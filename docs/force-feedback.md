@@ -351,7 +351,7 @@ Every contact was within a second of a hit felt, but for two in mid-jump over a 
 The longest stretch over 50 km/h with no contact and no ground was 543 frames, silent. Contacts are counted in the race only (outside
 it the flag's memory holds other things).
 
-`rchase2`, the same way: 7,000 frames of a ride left alone had 33 falls of the health, all felt, and jolts in between, 32 rumbles in all; attract (9,900 frames) and the operator menu (6,400) none. The game asks for a jolt again while a blast lasts, so one can go on for a while (1.3 s, the longest here).
+`rchase2`, the same way: 7,000 frames of a ride left alone had 33 falls of the health, all felt, and jolts in between, 32 rumbles in all; attract (9,900 frames) and the operator menu (6,400) none. The game asks for a jolt again while a blast lasts, so one can go on for a while: 78 frames (1.3 s) was the longest here, 180 (3 s, going down after 60) in a run of 24,000 frames.
 With a shot every 8 frames all the way the longest silent stretch was the same 764 frames: firing is not felt.
 
 `motoraid`, the same way: a race at full throttle without steering (7,500 frames) had 71 bumps with a wall and 2 with a bike; a slow one that touched nothing was silent for all of its 3,061 frames, as were attract (9,900) and the operator menu (6,400).

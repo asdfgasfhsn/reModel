@@ -105,8 +105,9 @@ const SGT24H: Bumps = Bumps {
 /// n is 2n - 1 as it is asked for (again and again while a blast lasts) and
 /// 2n while it plays. 1 throws the cart
 /// about (a blast, some of the damage) and 3 shakes it; the others are the
-/// track's bends and drops. `0x501F38` is 1 while player 1 plays: the pad is
-/// theirs, so player 2's damage is not felt.
+/// track's bends and drops. `0x501F38` counts player 1's rides, one more
+/// with each continue and 0 when they are not playing: the pad is theirs, so
+/// player 2's damage is not felt.
 const RCHASE2: Bumps = Bumps {
     list: &[
         Bump {

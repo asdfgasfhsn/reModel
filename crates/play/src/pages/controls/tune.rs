@@ -316,7 +316,7 @@ impl Controls {
                 let rows = [
                     (
                         Row::switch("force_feedback", "Rumble", ["Off", "On"], on as usize)
-                            .help("Turns what the game does to its wheel into rumble."),
+                            .help("Turns the game's hits and rough ground into rumble."),
                         None,
                     ),
                     (
