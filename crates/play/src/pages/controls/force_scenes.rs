@@ -12,8 +12,8 @@ use std::time::Duration;
 const A: fn(u16) -> Element = Element::axis;
 const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
 
-const NOT_ALLOWED: &str = "reModel is not allowed to write to the wheel (/dev/input/event5). Log in at the computer \
-     itself and plug the wheel in again; if that does not help, the system's udev rules for wheels are missing";
+const NOT_ALLOWED: &str = "No permission to write to the wheel. Log in at the computer itself and plug the wheel in \
+     again; if that does not help, the system's udev rules for wheels are missing (/dev/input/event5)";
 
 pub const G29: (u16, u16) = (0x046d, 0xc24f);
 
@@ -189,18 +189,18 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(d.shot("07-run-1-before", On::Button(0)));
     d.act(Event::Button(0));
     d.force_run(500);
-    out.push(d.shot("08a-run-2-warning", On::Button(0)));
+    out.push(d.shot("08a-run-2-warning", On::Button(2)));
     d.force_run(2700);
-    out.push(d.shot("08b-run-2-pushing", On::Button(0)));
+    out.push(d.shot("08b-run-2-pushing", On::Button(2)));
     d.force_run(1300);
-    out.push(d.shot("08-run-2-first-push", On::Button(0)));
+    out.push(d.shot("08-run-2-first-push", On::Button(2)));
     d.act(Event::Activate("wheel-nothing".into()));
     d.after_push();
-    out.push(d.shot("08c-run-2-nothing-felt", On::Button(0)));
+    out.push(d.shot("08c-run-2-nothing-felt", On::Button(2)));
     // It went right though pushed left.
     d.act(Event::Button(1));
     d.after_push();
-    out.push(d.shot("09-run-2-reversed", On::Button(0)));
+    out.push(d.shot("09-run-2-reversed", On::Button(2)));
     d.act(Event::Button(1));
     d.after_push();
     out.push(d.shot("09b-run-test-failed", On::Button(0)));
