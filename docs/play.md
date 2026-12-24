@@ -3182,6 +3182,12 @@ two checked in this player with scripted pad input are `topskatr` and
 needs it): GUN SETTING (calibration), LINK ID, LINK TYPE, NETWORK LINK
 ATTRIBUTE and the cabinet type; the bar says so as its second line.
 
+**Leave through EXIT to keep a change.** The games write their settings when
+the test menu is left through its EXIT row. Close the game while the menu is
+still open and the change is lost; the bar says this too. *Confirmed (by
+running it) for `indy500`:* GAME DIFFICULTY HARD was lost from its page and
+from the main test menu, and kept after EXIT.
+
 #### Factory settings
 
 What the test menu changed is kept, so putting it back by hand means finding

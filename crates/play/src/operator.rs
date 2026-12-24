@@ -90,7 +90,12 @@ pub fn hint(how: Operator, pad: bool) -> (Vec<(Chip<'static>, &'static str)>, Op
         }
         OperatorNav::Controls => (vec![done], Some("Move with the stick, choose with fire")),
     };
-    let mut second = String::from("Avoid gun calibration, link and cabinet settings");
+    let mut second = String::new();
+    if how.nav == OperatorNav::ServiceTest {
+        // (The games write their settings on the way out, not as they change.)
+        second.push_str("Choose EXIT to save your changes. ");
+    }
+    second.push_str("Avoid gun calibration, link and cabinet settings");
     if let Some(note) = how.note {
         second.push_str(". ");
         second.push_str(note);
@@ -160,7 +165,7 @@ mod tests {
         let (pad, lead, second) = hint(romset::operator::of("topskatr"), true);
         assert_eq!(lead, None);
         assert_eq!(pad, [(Chip::Key("Down"), "Next (Service)"), (Chip::A, "Choose (Test)"), (Chip::B, "Done")]);
-        assert_eq!(second, "Avoid gun calibration, link and cabinet settings");
+        assert_eq!(second, "Choose EXIT to save your changes. Avoid gun calibration, link and cabinet settings");
         let (keys, _, _) = hint(romset::operator::of("topskatr"), false);
         assert_eq!(
             keys,
@@ -170,7 +175,8 @@ mod tests {
 
     #[test]
     fn psikyo_games_move_with_the_stick_and_bel_adds_its_note() {
-        let (chips, lead, _) = hint(romset::operator::of("zerogun"), true);
+        let (chips, lead, second) = hint(romset::operator::of("zerogun"), true);
+        assert!(!second.contains("EXIT"), "{second}");
         assert_eq!(lead, Some("Move with the stick, choose with fire"));
         assert_eq!(chips, [(Chip::B, "Done")]);
         assert!(!Mode::new("zerogun", true).remaps_pad());

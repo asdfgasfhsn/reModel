@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased (0.24.0-rc2)
+
+- The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
+
 ## 0.24.0-rc1 (2026-12-24): screen filters
 
 A release candidate, for trying out before 0.24.0. These are the changes since 0.23.0. The filters were tried on Linux; the Windows and Mac files are built, but nobody has looked at the filters there yet.
