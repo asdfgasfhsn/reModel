@@ -1,7 +1,7 @@
 //! The devices: a card for each that waits for the player, the others beside
 //! the rows, and what they send now.
 
-use super::{setup, toast, Controls, Outcome, Sub, View};
+use super::{setup, sticks, toast, Controls, Outcome, Sub, View};
 use crate::joy::{Class, ClassSel, Joy, Live, RoleRef, Setup, WheelTuning};
 use crate::kit::spec::{Device, DeviceInfo, DeviceState, Entry, Group, Meter, Meters, Page, Row};
 use romset::bindings::joy::{DeviceKey, ElementKind, JoyToken};
@@ -182,7 +182,7 @@ pub fn add_unbound(v: &View, keys: &[DeviceKey], out: &mut Vec<Meter>) {
 pub fn meters(v: &View) -> Option<Meters> {
     let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named).collect();
     let on: Vec<_> = on.into_iter().filter(|d| d.likely && d.setup != Setup::Ignored).collect();
-    if on.is_empty() {
+    if on.is_empty() && !sticks::set(v) {
         return None;
     }
     let wheel: WheelTuning = v.settings.wheel;
@@ -220,7 +220,8 @@ pub fn meters(v: &View) -> Option<Meters> {
         let down = |l: &Live| l.element.kind != ElementKind::Axis && l.raw.is_some_and(|r| r.abs() > 0.5);
         v.joy.live(d.key).into_iter().filter(down).map(|l| l.label).collect::<Vec<_>>()
     };
-    let held: Vec<String> = on.iter().flat_map(held).collect();
+    let mut held: Vec<String> = on.iter().flat_map(held).collect();
+    held.extend(sticks::held_names(v));
     let reading = match held.len() {
         0 => "none held".into(),
         1 => held[0].clone(),
@@ -238,7 +239,10 @@ fn card(c: Card) -> Entry {
 /// The devices that wait for the player, and those that are done.
 fn listed(v: &View) -> (Vec<Card>, Vec<Card>) {
     let all = cards(v.joy, v.b).into_iter().filter(|c| c.info.state != DeviceState::Ignored);
-    all.partition(|c| c.info.state.waits())
+    let (waiting, mut done): (Vec<Card>, Vec<Card>) = all.partition(|c| c.info.state.waits());
+    // (The two sticks first: they are gamepads, and no other list has them.)
+    done.splice(0..0, sticks::cards(v));
+    (waiting, done)
 }
 
 fn ignored_cards(v: &View) -> Vec<Card> {
@@ -292,7 +296,9 @@ impl Controls {
         if again.len() == 1 {
             rows.append(&mut again);
         }
-        if let Some((_, name)) = v.joy.swappable(v.b) {
+        rows.extend(sticks::foot_rows(v));
+        let two_sticks = rows.iter().any(|r| r.id == "swap");
+        if let Some((_, name)) = v.joy.swappable(v.b).filter(|_| !two_sticks) {
             rows.push(Row::action("swap", "Swap the two", &name, false).help(
                 "Two controllers of one model can come up in either order. If each does what the other should, swap them.",
             ));
@@ -304,7 +310,7 @@ impl Controls {
         }
         let not_listed = Row::info("not-listed", "Not listed?", "Press a button on it");
         rows.push(not_listed.help("Some controllers only show up once they are used."));
-        let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
+        let title = if !sticks::set(v) && done.len() + list.len() == 1 { "This device" } else { "Devices" };
         let group = |title: &str, rows: &[Row]| Group::new(title, rows.iter().cloned().map(Entry::Row).collect());
         p.groups.push(group(title, &rows));
         // Several devices have a group of their own for it.

@@ -468,6 +468,11 @@ pub struct Steps {
     pub buttons: Vec<String>,
     pub note: String,
     pub back: StepBack,
+    /// A press on any gamepad answers the step: none moves the page, B held
+    /// is Back, and the hint bar says so.
+    pub answers: bool,
+    /// The lead says what was wrong: it gets the attention mark.
+    pub warn: bool,
 }
 
 /// What Back does on a step.

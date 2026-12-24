@@ -117,6 +117,13 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         }
         None => {}
     }
+    if matches!(layout, Layout::Steps(s) if s.answers) && over.is_none() {
+        h.push(hint(vec![Cap::Key("Any gamepad")], "answers", None, Rank::Normal));
+        if pad {
+            h.push(hint(vec![Cap::B], "Hold to stop", Some(Press::Back), Rank::Last));
+            return out;
+        }
+    }
     if let Layout::Start(page) = layout {
         if matches!(focused, Focused::Row(_)) {
             h.push(one(Press::Accept, "Select", Rank::Normal));

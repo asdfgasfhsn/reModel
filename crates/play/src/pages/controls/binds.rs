@@ -631,7 +631,10 @@ fn reset_row(class: ClassSel, v: &View) -> Row {
         ClassSel::Pad => "Steering feel, dead zones and rumble stay.",
         ClassSel::Keyboard => "The pad and other devices stay as they are.",
     };
-    let help = format!("Puts the {} for {} back to their defaults{also}. {stays}", what(class, kind), whose(kind));
+    let mut help = format!("Puts the {} for {} back to their defaults{also}. {stays}", what(class, kind), whose(kind));
+    if class == ClassSel::Named && super::sticks::set(v) {
+        help = super::sticks::RESET_HELP.into();
+    }
     let row =
         Row::action(&reset_id(class), &format!("Reset {}", what(class, kind)), &format!("For {}", whose(kind)), true);
     let row = row.help(&help);

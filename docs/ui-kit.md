@@ -27,6 +27,10 @@ but no window and no ROM.
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
 
+A step that a press on any gamepad answers sets `Steps::answers`: no pad moves
+the page (the caller takes their presses), B held is Back, and the hint bar
+says so. `Steps::warn` puts the attention mark before the lead.
+
 ## Rows
 
 | Row | Use it for |

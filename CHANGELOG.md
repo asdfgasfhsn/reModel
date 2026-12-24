@@ -13,9 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased (0.25.0)
+## 0.25.0 (unreleased)
 
-- **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, from the command line only. You feel the walls and the centring. Run `remodel-play --wheel-force-test` once, then play; F10 turns it off. It is off unless you turn it on, gear and belt wheels from Logitech only (direct drive and unknown wheels get no force), and **nobody has tried it on a real wheel**. See docs/play.md, "Wheel force".
+- **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
+- **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, from the command line only. You feel the walls and the centring. Run `remodel-play --wheel-force-test` once, then play; F10 turns it off. It is off unless you turn it on; only the G29, G27, G25, DFGT, DFP and older Logitech wheels get force (not the G920 or G923 yet, nor direct drive or unknown wheels); F10 is no longer a key a game can be given, and **nobody has tried it on a real wheel**. See docs/play.md, "Wheel force".
+
 
 ## Unreleased (0.24.0-rc2)
 
