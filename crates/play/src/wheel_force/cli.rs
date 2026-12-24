@@ -47,6 +47,7 @@ fn pulse(out: &Output, number: u32, push: f32, seat: &mut impl Seat) -> Result<f
             None => {}
             Some(Failed::Open(e) | Failed::Upload(e)) => return Err(e),
             Some(Failed::Gone) => return Err("the wheel was unplugged".into()),
+            Some(Failed::Panic) => return Err("reModel had an internal error".into()),
         }
     }
     Ok(far)

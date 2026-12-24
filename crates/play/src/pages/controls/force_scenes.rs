@@ -12,6 +12,9 @@ use std::time::Duration;
 const A: fn(u16) -> Element = Element::axis;
 const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
 
+const NOT_ALLOWED: &str = "reModel is not allowed to write to the wheel (/dev/input/event5). Log in at the computer \
+     itself and plug the wheel in again; if that does not help, the system's udev rules for wheels are missing";
+
 pub const G29: (u16, u16) = (0x046d, 0xc24f);
 
 impl Desk {
@@ -236,6 +239,11 @@ pub fn scenes() -> Vec<PageScene> {
     d.force.set_stopped(Some(Cause::Error), State::Off);
     out.push(d.shot("12d-force-off-error", row("wheel-status")));
     d.force.set_stopped(None, State::Off);
+    d.force.set_reported(Some(NOT_ALLOWED.into()), false);
+    out.push(d.shot("12e-force-not-opened", row("wheel-status")));
+    d.force.set_reported(None, true);
+    out.push(d.shot("12f-force-reduced", row("wheel-status")));
+    d.force.set_reported(None, false);
     d.rig.unplug(WHEEL);
     d.run(40);
     out.push(d.shot("16-force-unplugged", row("wheel-status")));

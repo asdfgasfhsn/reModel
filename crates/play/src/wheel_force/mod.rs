@@ -98,6 +98,10 @@ pub struct Status {
     pub device: Option<String>,
     /// Why this wheel has no force.
     pub refusal: Option<String>,
+    /// Why the wheel could not be opened for force.
+    pub failed: Option<String>,
+    /// A swing halved the force in this game.
+    pub halved: bool,
     /// Its settings and whether it passed the push test.
     pub saved: Saved,
     /// The stop key or an error holds the force off.
@@ -201,8 +205,13 @@ struct Playing {
     out: Option<(PathBuf, Output)>,
     number: Option<u64>,
     restarts: u32,
-    /// A path that could not be opened, not tried again.
+    /// A path that could not be opened, not tried again until the game has
+    /// been paused.
     failed: Option<PathBuf>,
+    /// Why, and the last reason put on screen.
+    why: Option<String>,
+    told: Option<String>,
+    paused: bool,
     /// What was last said, so it is said once.
     said: String,
     /// The path "on" was last said of.
@@ -210,6 +219,7 @@ struct Playing {
     /// A swing halved the force, or stopped it, in this game: a new output
     /// keeps that.
     halved: bool,
+    halved_told: bool,
     swung: bool,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
@@ -229,6 +239,8 @@ pub struct Force {
     held: Option<Cause>,
     /// The window has said it has the focus.
     focused: bool,
+    /// An internal error: no force until reModel is restarted.
+    broken: bool,
     /// For the player to see on screen.
     notice: Option<String>,
     playing: Option<Playing>,
@@ -247,6 +259,7 @@ impl Default for Force {
             restoring: None,
             held: None,
             focused: false,
+            broken: false,
             notice: None,
             playing: None,
             status: Status::default(),
@@ -284,6 +297,9 @@ impl Force {
 
     /// Paused, in a menu, photo mode, or a state loading.
     pub fn pause(&mut self) {
+        if let Some(p) = &mut self.playing {
+            p.paused = true;
+        }
         self.tell(|i| i.paused = true);
     }
 
@@ -305,6 +321,11 @@ impl Force {
 
     /// The stop key: off until reModel is restarted (or [`Force::resume`]).
     pub fn stop_key(&mut self) {
+        // (An error's hold is not turned into one the player can lift.)
+        if self.held == Some(Cause::Error) || self.broken() {
+            self.notice = Some("Wheel force is off until reModel is restarted.".into());
+            return;
+        }
         let stop = self.stop_input().name();
         self.notice = Some(format!("Wheel force stopped with {stop}. To have it back: pause, then Wheel force."));
         self.held = Some(Cause::Key);
@@ -314,13 +335,21 @@ impl Force {
 
     /// Turn force on again after the stop key or an error.
     pub fn resume(&mut self) {
+        if self.broken() {
+            return;
+        }
         self.held = None;
         self.status.held = None;
         // (A new output: it arms and ramps afresh.)
         if let Some(p) = &mut self.playing {
             (p.out, p.failed, p.on) = (None, None, None);
-            (p.halved, p.swung) = (false, false);
+            (p.halved, p.halved_told, p.swung) = (false, false, false);
         }
+    }
+
+    /// After an internal error nothing can be turned on again in this run.
+    pub fn broken(&self) -> bool {
+        self.broken || output::panicked()
     }
 
     pub fn status(&self) -> &Status {
@@ -338,7 +367,7 @@ impl Force {
     /// the `--ff-log` line, if a device is open.
     pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
         let self_run = self.screens.run.is_some();
-        let Force { cli, data, held, focused, notice, playing, status, open, restoring, .. } = self;
+        let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, .. } = self;
         let p = playing.as_mut()?;
         let (push, centring) = p.mapping.frame(cmds);
         // (The screens' first run has the wheel to itself.)
@@ -349,6 +378,10 @@ impl Force {
         if let Some(s) = steering {
             p.wheel = Some((s.id, s.saved.stop));
             p.name.clone_from(&s.name);
+        }
+        // (After a pause, a wheel that would not open is tried again.)
+        if std::mem::take(&mut p.paused) {
+            p.failed = None;
         }
         let jumped = p.number.replace(number).is_some_and(|n| n + 1 != number);
         p.restarts += u32::from(jumped);
@@ -411,6 +444,11 @@ impl Force {
             match &r.failed {
                 Some(Failed::Open(e)) => {
                     said = Some(format!("off: {e}"));
+                    p.why = Some(e.clone());
+                    if p.told.as_ref() != Some(e) {
+                        *notice = Some(format!("Wheel force is off: {e}."));
+                        p.told = Some(e.clone());
+                    }
                     p.failed = Some(path.clone());
                     p.out = None;
                 }
@@ -425,11 +463,26 @@ impl Force {
                 }
                 Some(Failed::Upload(e)) => {
                     said = Some(format!("off until reModel is restarted: {e}"));
-                    *notice = Some("Wheel force off until reModel is restarted: the wheel refused a command".into());
+                    *notice =
+                        Some(format!("Wheel force off until reModel is restarted: the wheel refused a command ({e})."));
                     *held = Some(Cause::Error);
                     p.out = None;
                 }
+                Some(Failed::Panic) => {
+                    said = Some("off until reModel is restarted: an internal error".into());
+                    *notice =
+                        Some("Wheel force off: reModel had an internal error. Restart reModel to have it back.".into());
+                    (*held, *broken) = (Some(Cause::Error), true);
+                    p.out = None;
+                }
                 None => {
+                    if r.caps.is_some() {
+                        (p.why, p.told) = (None, None);
+                    }
+                    if r.halved && !p.halved_told {
+                        p.halved_told = true;
+                        *notice = Some("Wheel force reduced by half: the wheel was swinging.".into());
+                    }
                     if let State::Stopped(c @ (Cause::Swing | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
                     }
@@ -455,7 +508,7 @@ impl Force {
         }
         // (A wheel gone from the list may come back under the same name.)
         if want.is_none() {
-            p.failed = None;
+            (p.failed, p.why, p.told) = (None, None, None);
         }
         if let Some(said) = said.filter(|s| *s != p.said) {
             println!("wheel force   {said}");
@@ -465,6 +518,8 @@ impl Force {
         *status = Status {
             device: steering.map(|s| s.name.clone()),
             refusal,
+            failed: p.why.clone(),
+            halved: p.halved,
             saved: steering.map(|s| s.saved).unwrap_or_default(),
             held: *held,
             state: r.state,

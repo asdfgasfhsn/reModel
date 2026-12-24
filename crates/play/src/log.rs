@@ -46,7 +46,8 @@ pub fn start(dir: &Path) -> Option<PathBuf> {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
-        let bt = std::backtrace::Backtrace::force_capture();
+        // (The wheel first: collecting a backtrace takes a while.)
+        let bt = stopped_first(crate::wheel_force::stop_all, std::backtrace::Backtrace::force_capture);
         write_file(format!("panic         thread '{}': {info}\n{bt}\n", thread.name().unwrap_or("unnamed")).as_bytes());
         default(info);
     }));
@@ -54,6 +55,12 @@ pub fn start(dir: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     crash::install();
     Some(path)
+}
+
+/// `stop`, then `slow`.
+fn stopped_first<T>(stop: impl FnOnce(), slow: impl FnOnce() -> T) -> T {
+    stop();
+    slow()
 }
 
 /// Note a startup step in the log before it starts ("graphics device
@@ -715,5 +722,15 @@ mod tests {
             "close waits 2 s at most: {waited:?}"
         );
         drop(stall_tx);
+    }
+}
+
+#[cfg(test)]
+mod panic_hook_tests {
+    #[test]
+    fn the_wheel_is_stopped_before_the_backtrace() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::stopped_first(|| order.borrow_mut().push("stop"), || order.borrow_mut().push("trace"));
+        assert_eq!(*order.borrow(), ["stop", "trace"]);
     }
 }

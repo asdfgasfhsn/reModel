@@ -1440,7 +1440,9 @@ contact the wheel only centres. A wheel without a spring effect (a G29 on the st
 kernel driver) centres with its own autocentre; if reModel is killed outright it stays
 on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
 
-A wheel that starts swinging has its force halved, then stopped until you leave the game.
+A wheel that starts swinging has its force halved, then stopped until you leave the game;
+both are said on screen. If reModel is not allowed to write to the wheel, a notice says so:
+log in at the computer itself and plug the wheel in again.
 
 From a terminal: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds

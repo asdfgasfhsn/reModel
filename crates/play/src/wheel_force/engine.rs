@@ -274,8 +274,9 @@ impl Engine {
         let ramp = (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0);
 
         let swinging = f.swing.filter(|w| w.is_finite()).is_some_and(|w| {
+            // (The push as the wheel turns under it, not as it is written.)
             let force = if self.out != 0.0 {
-                self.out.signum()
+                self.out.signum() * if self.tune.invert { -1.0 } else { 1.0 }
             } else if f.centring > 0.0 {
                 -w.signum()
             } else {
@@ -303,7 +304,9 @@ impl Engine {
         push *= ramp * if self.halved { 0.5 } else { 1.0 };
         // (The cap, after every sum and curve.)
         let push = push.clamp(-strength, strength);
-        self.out = self.slew(push, dt);
+        // (Reversed before the rise limit: turned over under force, it drops
+        // to nothing and rises again.)
+        self.out = self.slew(if self.tune.invert { -push } else { push }, dt);
         let mut centring = self.number(f.centring).clamp(0.0, 1.0) * CENTRING_MAX;
         centring *= f32::from(self.tune.centring.min(100)) / 100.0 * ramp * if self.halved { 0.5 } else { 1.0 };
         if strength == 0.0 {
@@ -311,8 +314,7 @@ impl Engine {
         }
         let centring = centring.clamp(0.0, CENTRING_MAX).min((TOTAL_MAX - self.out.abs()).max(0.0));
         let state = if ramp < 1.0 { State::Ramping } else { State::On };
-        let push = if self.tune.invert { -self.out } else { self.out };
-        Command { state, on: true, push, centring }
+        Command { state, on: true, push: self.out, centring }
     }
 
     fn number(&mut self, v: f32) -> f32 {

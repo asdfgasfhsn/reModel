@@ -780,10 +780,87 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     device.panic.store(true, Ordering::SeqCst);
     (0..100).for_each(|_| frame(10.0));
     let r = out.report();
-    assert!(matches!(r.failed, Some(Failed::Upload(_))), "{:?}", r.failed);
+    assert_eq!(r.failed, Some(Failed::Panic));
     assert_eq!((r.state, r.sent), (State::Off, 0.0));
     let last = device.calls.lock().unwrap().iter().rev().find(|c| matches!(c, Call::Auto(_))).copied();
     assert_eq!(last, Some(Call::Auto(u16::MAX)), "autocentre put back");
+}
+
+#[test]
+fn after_an_internal_error_nothing_is_turned_on_again() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.on();
+    game.device.panic.store(true, Ordering::SeqCst);
+    game.play(0x55, 0.1, 400);
+    assert!(game.force.take_notice().is_some_and(|n| n.contains("Restart reModel")));
+    assert!(game.force.broken() && !game.force.stopped());
+    game.force.stop_key();
+    assert!(game.force.take_notice().is_some_and(|n| n.contains("until reModel is restarted")));
+    assert!(!game.force.stopped(), "no row to turn it on again");
+    game.force.resume();
+    game.device.forget();
+    game.on();
+    assert!(!game.device.pushed());
+    assert_eq!(game.force.offer(), Offer::Not(Why::Broken));
+    assert_eq!(game.force.begin(), None, "no test either");
+}
+
+#[test]
+fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.device.set_away();
+    game.on();
+    assert_eq!(game.force.status().failed.as_deref(), Some("no such device"));
+    assert_eq!(game.force.take_notice().as_deref(), Some("Wheel force is off: no such device."));
+    game.device.away.store(false, Ordering::SeqCst);
+    game.on();
+    assert!(!game.device.pushed(), "not by itself");
+    game.force.pause();
+    game.play(0x57, 0.1, 100);
+    assert!(!game.device.pushed(), "arming anew");
+    game.play(0x57, 0.2, 300);
+    let ramping = game.device.level().unsigned_abs();
+    assert!(ramping > 0 && ramping < 8000, "fading in: {ramping}");
+    assert_eq!(game.force.status().failed, None);
+    assert_eq!(game.force.take_notice(), None);
+}
+
+#[test]
+fn a_halved_force_is_said_once() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.play(0x35, 0.0, 100);
+    game.play(0x35, 0.1, 1100);
+    let mut said = Vec::new();
+    let mut side = 1.0;
+    // Swinging, and no longer: halved, not yet stopped.
+    for _ in 0..40 {
+        side = -side;
+        game.play(0x35, 0.1 * side, 130);
+        said.extend(game.force.take_notice());
+        if game.force.status().halved {
+            break;
+        }
+    }
+    game.play(0x35, 0.0, 1500);
+    said.extend(game.force.take_notice());
+    assert!(game.force.status().halved);
+    assert_eq!(said.iter().filter(|n| n.contains("reduced")).count(), 1, "{said:?}");
+}
+
+#[test]
+fn turning_the_direction_over_under_force_does_not_step_across() {
+    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 1.0, 0.0);
+    let before = r.last.push;
+    assert!(before > 0.5);
+    r.engine.tune.invert = true;
+    r.run(TICK_MS);
+    let most = SLEW * TICK_MS as f32 / 1000.0;
+    assert!(r.last.push <= 0.0 && r.last.push >= -most, "{}", r.last.push);
+    r.run(500);
+    assert_eq!(r.last.push, -before);
 }
 
 #[test]

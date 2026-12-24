@@ -23,6 +23,11 @@ const CLOSE_WAIT: Duration = Duration::from_millis(600);
 static PANIC: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
+/// Whether [`stop_all`] was called: nothing plays until reModel is restarted.
+pub fn panicked() -> bool {
+    PANIC.load(Ordering::SeqCst)
+}
+
 /// From the panic and second-signal handlers, best effort.
 pub fn stop_all() {
     PANIC.store(true, Ordering::SeqCst);
@@ -59,6 +64,8 @@ pub enum Failed {
     /// Unplugged.
     Gone,
     Upload(String),
+    /// A panic, here or elsewhere: no output runs again in this process.
+    Panic,
 }
 
 #[derive(Clone, Default)]
@@ -166,7 +173,7 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
     let failed = match ran {
         Ok(None) if !PANIC.load(Ordering::SeqCst) => None,
         Ok(Some(f)) => Some(f),
-        _ => Some(Failed::Upload("reModel had an internal error".into())),
+        _ => Some(Failed::Panic),
     };
     {
         // (Both at once: a failed output is never seen as on.)

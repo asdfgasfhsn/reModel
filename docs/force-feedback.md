@@ -794,7 +794,10 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   screen lets go) and ends after 30 s.
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
   leaves the wheel free. A killed one has its effects erased by the kernel.
-- A panic in the output thread stops the force, puts autocentre back and turns force off.
+- A panic anywhere in reModel stops the force before anything else is done, puts
+  autocentre back, and no force can be turned on again until reModel is restarted.
+- A wheel that will not open is said on screen with the reason, and tried again once the
+  game has been paused (armed by a turn and faded in, as at any start).
 - Autocentre stands in where there is no spring (stock-kernel G29). It outlives a
   killed player, so a marker file (`wheel-autocentre` in the data folder) has the next
   start put it back.

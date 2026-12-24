@@ -64,6 +64,11 @@ pub fn row(v: &View) -> Option<Row> {
 /// help's.
 fn refused(why: &Why) -> (String, String, String) {
     let (row, status, help): (&str, &str, &str) = match why {
+        Why::Broken => (
+            "Restart reModel",
+            "Off: internal error",
+            "reModel had an internal error, so wheel force is off. Restart reModel to have it back.",
+        ),
         Why::System => {
             let os = if cfg!(target_os = "macos") { "macOS" } else { "Windows" };
             let not = format!("Not on {os} yet");
@@ -218,6 +223,10 @@ impl Controls {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Swing) {
             "Stopped: the wheel was swinging".into()
+        } else if status.failed.is_some() {
+            "Not opened".into()
+        } else if status.halved {
+            "Reduced: the wheel was swinging".into()
         } else if !saved.tested {
             "Not tested yet".into()
         } else if !on {
@@ -239,6 +248,8 @@ impl Controls {
             "The wheel is not connected, so nothing is sent. Its settings and its test are kept: plugged in again, \
              force fades back in once you drive, with no new test."
                 .to_string()
+        } else if let Some(why) = &status.failed {
+            format!("{why}.")
         } else {
             format!(
                 "{name}, gear or belt drive, through the system's own wheel driver.{caps} Force starts once you are \
@@ -427,6 +438,7 @@ impl Controls {
                 Ended::Unplugged => toast("wheel", "Stopped:", "the wheel was unplugged. Wheel force is off"),
                 Ended::Twins => toast("wheel", "Stopped:", "two wheels of this kind are connected"),
                 Ended::Stopped => toast("wheel", "Stopped:", "wheel force is left off"),
+                Ended::Broken => toast("wheel", "Stopped:", "reModel had an internal error. Restart reModel"),
             });
             out.push(Outcome::Focus(STATUS.into()));
         }

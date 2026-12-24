@@ -54,7 +54,10 @@ impl Evdev {
         let at = path.display();
         let file = std::fs::OpenOptions::new().read(true).write(true).open(path).map_err(|e| {
             if e.kind() == io::ErrorKind::PermissionDenied {
-                format!("{at}: permission denied (logging in at the machine normally grants it)")
+                format!(
+                    "reModel is not allowed to write to the wheel ({at}). Log in at the computer itself and plug \
+                     the wheel in again; if that does not help, the system's udev rules for wheels are missing"
+                )
             } else {
                 format!("{at}: {e}")
             }

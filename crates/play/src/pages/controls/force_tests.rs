@@ -321,6 +321,13 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     assert_eq!(status(&mut d), "Stopped with Button 295");
     d.force.set_stopped(Some(Cause::Error), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Off until reModel is restarted");
+    d.force.set_stopped(None, crate::wheel_force::State::Off);
+    d.force.set_reported(Some("reModel is not allowed to write to the wheel".into()), false);
+    assert_eq!(status(&mut d), "Not opened");
+    let why = rows(&mut d).into_iter().find(|r| r.id == "wheel-status").unwrap().help;
+    assert!(why.contains("not allowed to write"), "{why}");
+    d.force.set_reported(None, true);
+    assert_eq!(status(&mut d), "Reduced: the wheel was swinging");
     d.rig.unplug(WHEEL);
     d.force_run(50);
     assert_eq!(status(&mut d), "Wheel not connected");

@@ -105,7 +105,9 @@ pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, Refusal> {
     match usb {
         Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
         // (G920 and G923: they queue commands, and it is not proven that
-        // the rumble thread stays out of the way.)
+        // the rumble thread stays out of the way. And before they are ever
+        // allowed: renewals restart the 17 ms gap on that path, so one step
+        // can reach 0.32 of full. Fix that first.)
         Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => Err(Refusal::Queued),
         Some((LOGITECH, 0xc260)) => Err(Refusal::Switch),
         Some((MOZA, _)) => Err(Refusal::DirectDrive),

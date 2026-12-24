@@ -24,6 +24,8 @@ pub struct Here {
 /// Why a wheel cannot have force.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
+    /// An internal error: restart reModel.
+    Broken,
     /// Only Linux so far.
     System,
     Model(Refusal),
@@ -46,6 +48,8 @@ pub enum Offer {
 /// Why the first run ended by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
+    /// An internal error.
+    Broken,
     Unplugged,
     Twins,
     /// The stop input, or F10.
@@ -120,6 +124,9 @@ impl Force {
 
     /// Whether the wheel found can have force.
     pub fn offer(&mut self) -> Offer {
+        if self.broken() {
+            return Offer::Not(Why::Broken);
+        }
         if !self.screens.linux {
             return Offer::Not(Why::System);
         }
@@ -184,6 +191,9 @@ impl Force {
     /// Start the first run on the wheel found. Returns what to keep of it at
     /// once: off and untested, however the run ends.
     pub fn begin(&mut self) -> Option<Saved> {
+        if self.broken() {
+            return None;
+        }
         let Offer::Ready(_) = self.offer() else { return None };
         let s = self.screens.here.as_ref()?.wheel.clone()?;
         let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
@@ -223,6 +233,12 @@ impl Force {
         (self.held, self.status.held, self.status.state) = (held, held, state);
     }
 
+    /// The last frame's state with a wheel that would not open, or halved.
+    #[cfg(test)]
+    pub fn set_reported(&mut self, failed: Option<String>, halved: bool) {
+        (self.status.failed, self.status.halved) = (failed, halved);
+    }
+
     /// Once a frame while the screens are up, after [`Force::look`].
     pub fn poll_run(&mut self, now: Instant) {
         let Some(run) = &mut self.screens.run else { return };
@@ -241,6 +257,10 @@ impl Force {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),
             Err(Failed::Open(e)) => run.stage = Stage::Failed(format!("The wheel could not be opened: {e}.")),
+            Err(Failed::Panic) => {
+                (self.held, self.broken) = (Some(Cause::Error), true);
+                self.ended(Ended::Broken);
+            }
             Err(Failed::Upload(e)) => {
                 run.stage = Stage::Failed(format!("The wheel refused a command: {e}."));
                 self.held = Some(Cause::Error);
@@ -282,7 +302,7 @@ impl Force {
 
     /// The stop key or button stopped the force in this game.
     pub fn stopped(&self) -> bool {
-        self.held == Some(Cause::Key)
+        self.held == Some(Cause::Key) && !self.broken()
     }
 
     /// The direction step waits to be told which way the wheel went.
