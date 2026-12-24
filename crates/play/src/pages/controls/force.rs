@@ -138,8 +138,13 @@ fn meter(value: f32) -> Meters {
     Meters { title: "What the wheel gets now".into(), meters: vec![m] }
 }
 
+/// Whether the settings start low here (Windows).
+fn low(limits: Limits) -> bool {
+    limits.centring == 0
+}
+
 fn strength(saved: Saved, limits: Limits) -> Row {
-    let value = f32::from(saved.tune().strength.min(limits.strength));
+    let value = f32::from(saved.tune_for(limits).strength.min(limits.strength));
     let slider = Slider {
         min: 5.0,
         max: f32::from(limits.strength),
@@ -150,6 +155,11 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         unit: "%".into(),
         named_stop: None,
     };
+    if low(limits) {
+        let help = "How hard the game may push, of the wheel's full strength. It starts low: raise it a little at a \
+                    time, hands on the wheel.";
+        return Row::new(STRENGTH, "Strength", Control::Slider(slider)).help(help);
+    }
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
         .help(&format!("How hard the game may push, of the wheel's full strength. {}% suits most.", limits.default))
 }
@@ -196,17 +206,22 @@ impl Controls {
              about a minute. Leave the test at any point and wheel force stays off."
         });
         switch.scope_line = Some(scope(v.force.system()));
+        let limits = v.force.limits();
         let centring = Slider {
             min: 0.0,
             max: 100.0,
-            step: 10.0,
-            value: f32::from(saved.tune().centring),
+            step: if low(limits) { 5.0 } else { 10.0 },
+            value: f32::from(saved.tune_for(limits).centring),
             decimals: 0,
             unit: "%".into(),
             named_stop: None,
         };
-        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring))
-            .help("How much of the game's pull to the middle reaches the wheel.");
+        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low(limits) {
+            "How much of the game's pull to the middle reaches the wheel. Off to start with: the test does not \
+                 try it. Raise it a little at a time."
+        } else {
+            "How much of the game's pull to the middle reaches the wheel."
+        });
         let no_centring =
             matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre).then_some("No spring on this wheel");
         p.groups.push(Group::new(
@@ -277,6 +292,15 @@ impl Controls {
                  driving and have turned the wheel, and fades in over a second."
             )
         };
+        let help = if v.force.own_pull() {
+            format!(
+                "{help} reModel could not switch off or read the wheel's own centring, so it may pull as well: the \
+                 {} limit is of what reModel sends.",
+                percent(v.force.limits().total)
+            )
+        } else {
+            help
+        };
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
         state.scope_line = Some(scope(v.force.system()));
         p.groups.push(Group::new("Stop and check", vec![Entry::Row(stop), grey(test, test_off), Entry::Row(state)]));
@@ -300,7 +324,7 @@ impl Controls {
 
     fn turned_on(&self, saved: Saved, v: &View) -> Outcome {
         let name = self.wheel_card(v, &Offer::Ready(None)).map_or_else(|| "the wheel".to_string(), |d| d.name);
-        let strength = saved.tune().strength;
+        let strength = saved.tune_for(v.force.limits()).strength;
         toast("wheel", "Wheel force on", format!("for {name}, at {strength}%. {} stops it.", saved.stop.name()))
     }
 
@@ -310,6 +334,7 @@ impl Controls {
             return None;
         }
         let Some(mut saved) = v.force.here().map(|h| h.saved) else { return Some(Vec::new()) };
+        let before = saved;
         match (id, value) {
             (ROW, Value::Index(1)) if !saved.tested => return Some(self.start_run(v)),
             (ROW, Value::Index(i)) => {
@@ -332,7 +357,13 @@ impl Controls {
             (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
         }
-        Some(self.keep_wheel(saved, v))
+        let limits = v.force.limits();
+        let first = low(limits) && before.tune_for(limits).centring == 0 && saved.tune_for(limits).centring > 0;
+        let mut out = self.keep_wheel(saved, v);
+        if first {
+            out.push(toast("wheel", "A new force:", "the test did not try centring"));
+        }
+        Some(out)
     }
 
     /// The page's links and stop row; false: not one of them.
@@ -608,7 +639,7 @@ impl Controls {
                     Some(_) => "Constant force",
                     None => "",
                 };
-                let wheel = vec![
+                let mut wheel = vec![
                     info("name", "Name", &run.name),
                     info("kind", "Kind", "Gear or belt drive"),
                     info("offers", "Offers", offers),
@@ -618,6 +649,9 @@ impl Controls {
                         &format!("{} of its strength", percent(v.force.limits().total)),
                     ),
                 ];
+                if v.force.own_pull() {
+                    wheel.push(info("own", "Its own centring", "May still pull"));
+                }
                 s.columns = vec![
                     vec![StepBlock::Rows(Group::new("Before you go on", rules))],
                     vec![StepBlock::Rows(Group::new("This wheel", wheel))],
@@ -691,6 +725,14 @@ impl Controls {
             Stage::Strength => {
                 s.prompt = "How strong should it be?".into();
                 s.lead = pushes.unwrap_or_else(|| {
+                    let limits = v.force.limits();
+                    if low(limits) {
+                        return format!(
+                            "Try it pushes left, then right. It starts at {}%: raise it a little at a time; {}% is \
+                             the most.",
+                            limits.default, limits.strength
+                        );
+                    }
                     format!(
                         "Try it pushes left, then right, at this strength, but never over {}. {}% suits most; {}% \
                          is the most for this kind of wheel.",

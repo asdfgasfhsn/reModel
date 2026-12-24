@@ -41,6 +41,9 @@ pub struct Caps {
     pub autocentre: bool,
     /// Effects it can hold at once.
     pub effects: usize,
+    /// Its own centring could not be switched off, or read: it may pull
+    /// beside what is sent.
+    pub own_pull: bool,
 }
 
 /// A device held open. Dropping it erases its effects.
@@ -63,9 +66,15 @@ pub trait Backend {
     fn release(&mut self) -> io::Result<()> {
         Ok(())
     }
-    /// The steering as the taken device itself reads it, -1 to 1.
-    fn position(&mut self) -> Option<f32> {
+    /// The steering as the taken device itself reads it, -1 to 1; None: it
+    /// is not one that reads it.
+    fn position(&mut self) -> Option<io::Result<f32>> {
         None
+    }
+    /// The device is being closed (released already): hand back what was
+    /// changed for as long as it was ours.
+    fn put_back(&mut self) -> io::Result<()> {
+        Ok(())
     }
     /// The backend turns autocentre off while it has the device.
     fn turns_autocentre_off(&self) -> bool {

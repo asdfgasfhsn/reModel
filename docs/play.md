@@ -1449,14 +1449,29 @@ contact the wheel only centres. A wheel without a spring effect (a G29 on the st
 kernel driver) centres with its own autocentre; if reModel is killed outright it stays
 on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
 
-**On Windows** reModel takes the wheel for itself (DirectInput, exclusive) only while a
-force is to play and its window is in front, and gives it back otherwise. It sends at
-most 30% of the wheel's strength, force and centring together. Centring needs a spring
-effect from the driver; without one there is none. The wheel's own autocentre is switched
-off while reModel has it and switched on again after; if reModel is killed it may stay
-off until reModel next starts or the wheel is plugged in again. If the steering stops
-arriving once the wheel is taken, force stops until reModel is restarted and says so.
-There is no terminal test on Windows: use the page.
+**Before you try it on Windows** (you may be the first):
+
+- This has never run on Windows. Keep a hand on the wheel's power switch or plug.
+- The test pushes at 10 to 20% of the wheel's strength, whatever strength is set.
+- The wheel's own centring may pull, before, during or after.
+- A G29's switch must be at PS4 before you plug it in.
+- Try F10 first, then your stop button.
+- If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
+  the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
+- Send `play.log` afterwards, whether it worked or not.
+
+**On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
+to play and its window is in front, and gives it back when you pause, stop, leave or
+switch away. It sends at most 30% of the wheel's strength, force and centring together,
+and starts at **Strength 5% and Centring 0**: raise them in small steps, hands on the
+wheel. Centring is a force the test does not try. It needs a spring effect from the
+driver; without one there is none. reModel asks the wheel's own autocentre off while it
+has it and asks for it back when you leave the game or the test. That is only asking: the
+wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
+killed it may stay off until reModel next starts. Force stops until reModel is restarted,
+and says why, if the steering stops arriving once the wheel is taken, if its position
+cannot be read, or if the centring holds it far to one side. There is no terminal test on
+Windows: use the page.
 
 Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
 a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works

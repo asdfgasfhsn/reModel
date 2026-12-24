@@ -6,6 +6,7 @@
 use super::engine::{HOLD_MAX, PULSE_MAX};
 use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
+use super::Caps;
 use super::{Saved, Stop};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -20,6 +21,10 @@ pub const HOLD_LONGEST: Duration = Duration::from_secs(30);
 /// swing detector counts them: an unset rotation counts wide.)
 pub const TURN_DEGREES: f32 = 45.0;
 pub const TURN_HELD: Duration = Duration::from_millis(700);
+/// Where the wheel is taken to have settled after a push: still within this
+/// for this long. A turn is measured from there.
+const SETTLED_DEGREES: f32 = 2.0;
+const SETTLED_FOR: Duration = Duration::from_millis(400);
 
 /// The step, as the header names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +74,10 @@ pub struct FirstRun {
     pulses: u32,
     /// Strength's try: its second push.
     pub second: bool,
+    /// An answer by turning counts only once the wheel is still (Windows).
+    pub settle: bool,
+    /// Where it has been still, and since when.
+    resting: Option<(f32, Instant)>,
 }
 
 /// Where the wheel is, degrees: for the axis' answer and for the player's.
@@ -82,6 +91,7 @@ pub struct At {
 
 impl FirstRun {
     pub fn new(out: Output, usb: (u16, u16), path: PathBuf, name: String, saved: Saved) -> FirstRun {
+        out.tell(|i| i.keep = true);
         FirstRun {
             usb,
             path,
@@ -93,6 +103,27 @@ impl FirstRun {
             test: PushTest::default(),
             pulses: 0,
             second: false,
+            settle: false,
+            resting: None,
+        }
+    }
+
+    /// What the wheel offers, once open.
+    pub fn caps(&self) -> Option<Caps> {
+        self.out.report().caps
+    }
+
+    /// Where the wheel came to rest, once it has.
+    fn rested(&mut self, at: Option<f32>, now: Instant) -> Option<f32> {
+        let at = at?;
+        match self.resting {
+            Some((was, since)) if (at - was).abs() <= SETTLED_DEGREES => {
+                (now.duration_since(since) >= SETTLED_FOR).then_some(at)
+            }
+            _ => {
+                self.resting = Some((at, now));
+                None
+            }
         }
     }
 
@@ -275,7 +306,9 @@ impl FirstRun {
                 if now < until {
                     self.push = Push::Pushing { until, from, moved };
                 } else if self.stage == Stage::Direction {
-                    self.push = Push::Asking { moved, from: at.wide, turned: None };
+                    self.resting = None;
+                    let from = at.wide.filter(|_| !self.settle);
+                    self.push = Push::Asking { moved, from, turned: None };
                 } else if std::mem::replace(&mut self.second, true) {
                     (self.push, self.second) = (Push::None, false);
                 } else {
@@ -283,7 +316,10 @@ impl FirstRun {
                 }
             }
             Push::Asking { moved, from, turned } => {
-                let from = from.or(at.wide);
+                let from = match from {
+                    None if self.settle => self.rested(at.wide, now),
+                    from => from.or(at.wide),
+                };
                 let turn = at.wide.zip(from).map_or(0.0, |(a, b)| a - b);
                 let side = (turn.abs() >= TURN_DEGREES).then_some(if turn > 0.0 { Side::Right } else { Side::Left });
                 let turned = side.map(|s| match turned {

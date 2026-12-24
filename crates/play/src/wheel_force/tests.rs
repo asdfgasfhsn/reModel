@@ -35,7 +35,7 @@ struct Recorder {
 
 impl Recorder {
     fn new(spring: bool, autocentre: bool) -> Recorder {
-        let caps = Caps { constant: true, spring, autocentre, effects: 4 };
+        let caps = Caps { constant: true, spring, autocentre, effects: 4, own_pull: false };
         Recorder { caps, now: Instant::now(), calls: Vec::new() }
     }
     fn note(&mut self, c: Call) -> std::io::Result<()> {
@@ -498,6 +498,8 @@ pub(crate) struct Device {
     panic: AtomicBool,
     /// It lists no constant force.
     mute: AtomicBool,
+    /// Its own centring cannot be turned off.
+    pull: AtomicBool,
 }
 
 struct Fake {
@@ -535,7 +537,13 @@ impl Fake {
 impl Backend for Fake {
     fn caps(&self) -> Caps {
         let constant = !self.device.mute.load(Ordering::SeqCst);
-        Caps { constant, spring: false, autocentre: true, effects: 4 }
+        Caps {
+            constant,
+            spring: false,
+            autocentre: true,
+            effects: 4,
+            own_pull: self.device.pull.load(Ordering::SeqCst),
+        }
     }
     fn upload(&mut self, p: Params) -> std::io::Result<()> {
         self.write(Call::Upload(p))
@@ -553,6 +561,10 @@ impl Backend for Fake {
 
 impl Device {
     /// Offer no force; or be gone to the system.
+    pub(crate) fn set_pull(&self) {
+        self.pull.store(true, Ordering::SeqCst);
+    }
+
     pub(crate) fn set_mute(&self) {
         self.mute.store(true, Ordering::SeqCst);
     }

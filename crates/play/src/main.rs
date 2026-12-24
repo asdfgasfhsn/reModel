@@ -8247,6 +8247,8 @@ impl Play {
         self.settings.hold_writes(false);
         let rumbled = self.ff_test.take().is_some() | self.ff.as_ref().is_some_and(|f| f.is_on());
         self.ff_stop();
+        // Wheel force is done with before the window goes (Windows).
+        self.menu.pages.wheel.shutdown();
         let stopped = Instant::now();
         self.leave_photo();
         // The picture in flight: drawn, and logged.

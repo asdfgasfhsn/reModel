@@ -76,6 +76,72 @@ fn reach(at: &str) -> Desk {
     d
 }
 
+fn windows() -> Desk {
+    let mut d = desk();
+    d.force.on_system("windows");
+    d
+}
+
+fn asking(d: &Desk) -> bool {
+    matches!(d.force.run().expect("a run").push, Push::Asking { .. })
+}
+
+#[test]
+fn f1_on_windows_a_turn_counts_only_once_the_wheel_is_still() {
+    let mut d = windows();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    assert!(asking(&d));
+    // The wheel comes to rest somewhere else by itself: no answer.
+    d.rig.set(WHEEL, Element::axis(0), 0.3);
+    d.force_run(1500);
+    assert!(asking(&d), "where it came to rest is not an answer");
+    // Then it is turned from there.
+    d.turn_and_hold(false);
+    assert!(!asking(&d));
+}
+
+#[test]
+fn f4_on_windows_the_settings_start_low_and_the_first_centring_is_told() {
+    let mut d = windows();
+    d.reach_strength_step();
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(5), Some(0)));
+    d.act(Event::Button(1));
+    assert!(saved(&d).on, "{:?}", saved(&d));
+    d.said.clear();
+    d.act(Event::Set("wheel-centring".into(), Value::Number(5.0)));
+    assert!(words(&d).contains("did not try centring"), "{}", words(&d));
+    d.said.clear();
+    d.act(Event::Set("wheel-centring".into(), Value::Number(10.0)));
+    assert!(!words(&d).contains("did not try"), "once: {}", words(&d));
+}
+
+#[test]
+fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
+    let mut d = windows();
+    d.device.set_pull();
+    d.open_force();
+    // (The wheel is asked on a thread of its own.)
+    rows(&mut d);
+    d.force_run(100);
+    let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
+    assert!(help.contains("may pull as well") && help.contains("30% limit is of what reModel sends"), "{help}");
+    d.start_test();
+    let step = format!("{:?}", d.screen().layout);
+    assert!(step.contains("May still pull"), "{step}");
+}
+
+#[test]
+fn f7_on_windows_quitting_finishes_every_device_thread() {
+    let mut d = windows();
+    d.start_test();
+    assert!(d.force.run().is_some() && d.force.busy() > 0);
+    d.force.shutdown();
+    assert!(d.force.run().is_none());
+    assert_eq!(d.force.busy(), 0);
+}
+
 #[test]
 fn windows_says_it_is_untried_and_sends_half() {
     let mut d = desk();

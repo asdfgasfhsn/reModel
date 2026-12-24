@@ -43,14 +43,14 @@ use mapping::Indy500;
 use output::{Failed, Output};
 use romset::bindings::joy::DeviceKey;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Stops the force until reModel is restarted.
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
 /// Two alike cannot be told apart, so neither gets force.
 const TWINS: &str = "two wheels of this kind are connected: unplug one";
-/// What [`output::Failed::Silent`] says.
-const SILENT: &str = "the steering stopped arriving once reModel took the wheel";
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
@@ -240,8 +240,11 @@ impl Backend for Box<dyn Backend> {
     fn release(&mut self) -> std::io::Result<()> {
         (**self).release()
     }
-    fn position(&mut self) -> Option<f32> {
+    fn position(&mut self) -> Option<std::io::Result<f32>> {
         (**self).position()
+    }
+    fn put_back(&mut self) -> std::io::Result<()> {
+        (**self).put_back()
     }
     fn turns_autocentre_off(&self) -> bool {
         (**self).turns_autocentre_off()
@@ -253,6 +256,67 @@ impl Backend for Box<dyn Backend> {
 
 type Open = Box<dyn FnOnce() -> Result<Box<dyn Backend>, String> + Send>;
 type Opener = Box<dyn Fn(&Path, (u16, u16)) -> Open>;
+
+/// The longest quitting waits for the device's threads.
+const SHUT_WITHIN: Duration = Duration::from_millis(1200);
+
+/// A backend that is counted while it lives.
+struct Counted {
+    inner: Box<dyn Backend>,
+    // (Dropped after the device is closed.)
+    _busy: Busy,
+}
+
+struct Busy(Arc<AtomicUsize>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `open`, counted in `busy` from now until its device is dropped.
+fn counted(open: Open, busy: &Arc<AtomicUsize>) -> Open {
+    busy.fetch_add(1, Ordering::SeqCst);
+    let busy = Busy(busy.clone());
+    Box::new(move || Ok(Box::new(Counted { inner: open()?, _busy: busy })))
+}
+
+impl Backend for Counted {
+    fn caps(&self) -> Caps {
+        self.inner.caps()
+    }
+    fn upload(&mut self, p: backend::Params) -> std::io::Result<()> {
+        self.inner.upload(p)
+    }
+    fn play(&mut self, e: backend::Effect) -> std::io::Result<()> {
+        self.inner.play(e)
+    }
+    fn stop(&mut self, e: backend::Effect) -> std::io::Result<()> {
+        self.inner.stop(e)
+    }
+    fn autocentre(&mut self, value: u16) -> std::io::Result<()> {
+        self.inner.autocentre(value)
+    }
+    fn acquire(&mut self) -> std::io::Result<()> {
+        self.inner.acquire()
+    }
+    fn release(&mut self) -> std::io::Result<()> {
+        self.inner.release()
+    }
+    fn position(&mut self) -> Option<std::io::Result<f32>> {
+        self.inner.position()
+    }
+    fn put_back(&mut self) -> std::io::Result<()> {
+        self.inner.put_back()
+    }
+    fn turns_autocentre_off(&self) -> bool {
+        self.inner.turns_autocentre_off()
+    }
+    fn restore(&mut self, default: u16) -> std::io::Result<()> {
+        self.inner.restore(default)
+    }
+}
 
 /// A game being played.
 #[derive(Default)]
@@ -305,6 +369,8 @@ pub struct Force {
     open: Opener,
     /// What the screens see (`screens.rs`).
     screens: screens::Screens,
+    /// Devices being opened or held, on their threads.
+    busy: Arc<AtomicUsize>,
 }
 
 impl Default for Force {
@@ -322,6 +388,7 @@ impl Default for Force {
             playing: None,
             status: Status::default(),
             screens: Default::default(),
+            busy: Arc::default(),
             open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
                 Box::new(move || open(&path, usb))
@@ -331,6 +398,12 @@ impl Default for Force {
 }
 
 impl Force {
+    /// Devices being opened or held.
+    #[cfg(test)]
+    pub fn busy(&self) -> usize {
+        self.busy.load(Ordering::SeqCst)
+    }
+
     /// Whether a game is being listened to.
     pub fn active(&self) -> bool {
         self.playing.is_some()
@@ -445,7 +518,7 @@ impl Force {
     /// the `--ff-log` line, if a device is open.
     pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
         let self_run = self.screens.run.is_some();
-        let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, .. } = self;
+        let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, .. } = self;
         let p = playing.as_mut()?;
         let (push, centring) = p.mapping.frame(cmds);
         // (The screens' first run has the wheel to itself.)
@@ -484,7 +557,7 @@ impl Force {
             if let Some((s, driver, path)) = want.clone().filter(|w| held.is_none() && p.failed.as_ref() != Some(&w.2))
             {
                 let marker = data.as_ref().zip(s.usb).map(|(d, (v, pr))| (d.join(MARKER), format!("{v:04x}:{pr:04x}")));
-                let (open, restoring) = (open(&path, s.usb.unwrap_or_default()), restoring.take());
+                let (open, restoring) = (counted(open(&path, s.usb.unwrap_or_default()), busy), restoring.take());
                 let open = move || {
                     if let Some(r) = restoring {
                         let _ = r.join();
@@ -547,9 +620,9 @@ impl Force {
                     *held = Some(Cause::Error);
                     p.out = None;
                 }
-                Some(Failed::Silent) => {
-                    said = Some(format!("off until reModel is restarted: {SILENT}"));
-                    *notice = Some(format!("Wheel force off until reModel is restarted: {SILENT}. Please report it."));
+                Some(Failed::Unsafe(why)) => {
+                    said = Some(format!("off until reModel is restarted: {why}"));
+                    *notice = Some(format!("Wheel force off until reModel is restarted: {why}. Please report it."));
                     *held = Some(Cause::Error);
                     p.out = None;
                 }
@@ -634,12 +707,14 @@ impl Force {
         };
         let Some(path) = find(usb) else { return };
         self.marked = None;
-        let open = (self.open)(&path, usb);
+        let open = counted((self.open)(&path, usb), &self.busy);
         self.restoring = Some(std::thread::spawn(move || {
             let done = open().and_then(|mut b| b.restore(driver.autocentre_default()).map_err(|e| e.to_string()));
             match done {
                 Ok(()) => {
-                    println!("wheel force   autocentre restored after the last run");
+                    // (On Windows a wheel's own software may not follow.)
+                    let done = if cfg!(windows) { "asked for" } else { "restored" };
+                    println!("wheel force   autocentre {done} after the last run");
                     let _ = std::fs::remove_file(data.join(MARKER));
                 }
                 Err(e) => println!("wheel force   could not restore autocentre: {e}"),

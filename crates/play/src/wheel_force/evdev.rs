@@ -89,6 +89,7 @@ impl Backend for Evdev {
             spring: has(FFEffectCode::FF_SPRING),
             autocentre: has(FFEffectCode::FF_AUTOCENTER),
             effects: self.device.max_ff_effects(),
+            own_pull: false,
         }
     }
 

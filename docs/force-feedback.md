@@ -740,7 +740,8 @@ device made through uinput. How to use it is in docs/play.md, "Wheel force".
 
 **Clean room.** A separate reader took facts from the **source code** of the projects below
 and wrote [force-feedback-spec.md](force-feedback-spec.md); the implementer saw only the
-spec (with our repo and official documents); a third agent checked for copying.
+spec (with our repo, official documents and the source of the `evdev` and `windows`
+crates); a third agent checked for copying.
 
 | Project | Version | Licence |
 |---|---|---|
@@ -794,7 +795,8 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   and the stop step's steady push, 15% at most, which needs renewing every 300 ms (a hung
   screen lets go) and ends after 30 s.
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
-  leaves the wheel free. A killed one has its effects erased by the kernel.
+  leaves the wheel free. A killed one has its effects erased by the kernel (Linux; on
+  Windows this is unconfirmed, below).
 - A panic anywhere in reModel stops the force before anything else is done, puts
   autocentre back, and no force can be turned on again until reModel is restarted.
 - A wheel that will not open is said on screen with the reason, and tried again once the
@@ -843,13 +845,37 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 - One axis, direction 0; magnitude = -push x strength. Effects are 300 ms long, never
   infinite; renewed every 100 ms (`SetParameters`, then `Start`); stopped and unloaded
   before the wheel is given back.
-- Exclusive and foreground, acquired only while a force is to play. Lost (input lost, not
-  acquired, another program has it): stop, release, arm and fade in again. Refused for 2 s:
-  off with the code on screen, tried again after a pause.
-- Total 30% of full (Linux 60%), set in `engine::Limits`; default strength 20%.
-- Centring by the spring effect if listed, else none. `DIPROP_AUTOCENTER` is set off
-  before acquiring if it was on, and on again after release; a marker file has the next
-  start set it on after a killed run.
+- Exclusive and foreground. In a game it is taken once a force is to play and kept through
+  a short silence or a wait; a pause, a lost focus, a stop or leaving gives it back. The
+  test's screens keep it from their start to their end (not without the focus), so the
+  wheel's own centring cannot move it between pushes; an answer by turning counts once the
+  wheel has been still for 0.4 s. Lost (input lost, not acquired, another program has it):
+  stop, release, arm and fade in again. Refused for 2 s: off with the code on screen,
+  tried again after a pause.
+- **Unconfirmed for a kill or a hard crash:** Microsoft does not say that an effect's
+  duration still ends when the process dies, and a wheel maker's effect driver may run
+  inside it. The 300 ms covers a hung player, not necessarily a dead one.
+- COM is initialised (multithreaded) on each thread that opens the wheel, before
+  DirectInput and until its last interface is let go. `DirectInput8Create` does not ask
+  for it; the effect driver it loads is a COM object, our threads are our own (no other
+  kind of apartment to clash with) and pump no messages, which the multithreaded one does
+  not need.
+- On quit the test and the game's output are closed and every device thread waited for
+  (1.2 s at most) while the window is still there.
+- Total 30% of full (Linux 60%), set in `engine::Limits`; strength 5% and centring off to
+  start with, both raised by hand. Raising centring the first time says it is a force the
+  test has not tried.
+- Centring by the spring effect if listed, else none. If only the spring is playing and the
+  wheel stays 60% of half its turn or more to one side for 1.5 s, it is being driven, not
+  centred: off until restart.
+- `DIPROP_AUTOCENTER` is set off before acquiring if it was on, and on again only when the
+  wheel is closed (leaving the game, the end of the test, quitting): it is on or off, so
+  it cannot be eased back. A marker file has the next start set it on after a killed run.
+  Asking is all this is: a maker's software may not follow, and the wheel may need
+  plugging in again or its centring slider moved in G HUB. If it cannot be read or turned
+  off, the page says the wheel may pull by itself and that the cap is of what reModel
+  sends.
+- If DirectInput cannot read the wheel's position for 1 s, off until restart.
 - Steering check: DirectInput's own reading of the axis is compared with the steering
   reModel reads (`gilrs`, Windows.Gaming.Input). If the first turns a tenth of its half
   range while the second stays exactly where it was for half a second, the wheel is

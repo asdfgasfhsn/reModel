@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 pub const TICK: Duration = Duration::from_millis(8);
 /// How long closing waits for the thread; one stuck in an upload is left (the
-/// lease frees the wheel).
+/// lease frees the wheel of a player that hangs; whether it does of one that
+/// dies is unconfirmed on Windows).
 const CLOSE_WAIT: Duration = Duration::from_millis(600);
 
 /// A panic: every thread stops its force and restores.
@@ -53,6 +54,9 @@ pub struct Inbox {
     /// The stop step's steady push ([`Engine::hold`]).
     pub hold: Option<(Instant, f32)>,
     pub quit: bool,
+    /// The test's screens: the wheel stays taken while the window has the
+    /// focus, between its pushes too.
+    pub keep: bool,
     /// The steering as the player reads it, -1 to 1 of its turn.
     pub steer: Option<f32>,
     /// Test hook: the thread hangs.
@@ -66,8 +70,8 @@ pub enum Failed {
     /// Unplugged.
     Gone,
     Upload(String),
-    /// The steering stopped arriving once the wheel was taken.
-    Silent,
+    /// What was watched went wrong: off, and why.
+    Unsafe(&'static str),
     /// A panic, here or elsewhere: no output runs again in this process.
     Panic,
 }
@@ -160,6 +164,17 @@ const REFUSED: Duration = Duration::from_secs(2);
 const TURNED: f32 = 0.1;
 const DEAF: Duration = Duration::from_millis(500);
 
+/// [`Failed::Unsafe`]'s reasons.
+pub const SILENT: &str = "the steering stopped arriving once reModel took the wheel";
+pub const UNREAD: &str = "reModel could no longer read where the wheel is";
+pub const DRIFT: &str = "the centring drove the wheel to one side";
+/// Reads of a taken wheel failing for this long: it is not watched.
+const UNREAD_FOR: Duration = Duration::from_secs(1);
+/// With the spring alone playing, a wheel this far to one side (of half its
+/// turn) for [`DRIFTING`] is being driven there, not centred.
+const DRIFTED: f32 = 0.6;
+const DRIFTING: Duration = Duration::from_millis(1500);
+
 /// Whether the player still hears the steering of a taken wheel.
 #[derive(Default)]
 pub struct Watch {
@@ -249,6 +264,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let mut engine = Engine::default();
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
+    let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<(bool, Instant)>);
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
@@ -277,14 +293,51 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             engine.pulse(i.pulse.1, now);
         }
         let command = engine.tick(now);
-        // (A wheel is taken only while something is to play.)
-        let mut silent = false;
-        let done = if command.on {
+        // (A wheel is taken once something is to play. In a game it is then
+        // kept through a short silence or a wait: given back and taken again
+        // it could jerk. A pause, a lost focus and a stop give it back.)
+        let let_go = matches!(command.state, State::Stopped(c) if c != Cause::Silence);
+        let want = command.on || (!i.unfocused && (i.keep || (taken && !let_go)));
+        let mut wrong = None;
+        let done = if want {
             match sender.backend.acquire() {
                 Ok(()) => {
-                    refused = None;
-                    silent = watch.deaf(i.steer, sender.backend.position(), now);
-                    if silent {
+                    (refused, taken) = (None, true);
+                    match sender.backend.position() {
+                        Some(Ok(at)) => {
+                            unread = None;
+                            if watch.deaf(i.steer, Some(at), now) {
+                                wrong = Some(SILENT);
+                            }
+                            // (Only the spring plays, and the wheel stays far
+                            // out: a spring the wrong way round would do that.)
+                            let out = i.steer.filter(|p| p.abs() >= DRIFTED);
+                            match out.filter(|_| {
+                                command.on
+                                    && command.push == 0.0
+                                    && command.centring > 0.0
+                                    && sender.backend.caps().spring
+                            }) {
+                                Some(p) => {
+                                    let right = p > 0.0;
+                                    let since = drift.filter(|d| d.0 == right).map_or(now, |d| d.1);
+                                    drift = Some((right, since));
+                                    if now.duration_since(since) >= DRIFTING {
+                                        wrong = Some(DRIFT);
+                                    }
+                                }
+                                None => drift = None,
+                            }
+                        }
+                        Some(Err(_)) => {
+                            (watch, drift) = (Watch::default(), None);
+                            if now.duration_since(*unread.get_or_insert(now)) >= UNREAD_FOR {
+                                wrong = Some(UNREAD);
+                            }
+                        }
+                        None => {}
+                    }
+                    if wrong.is_some() {
                         sender.stop()
                     } else {
                         sender.apply(&command, now)
@@ -293,7 +346,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 Err(e) if is_lost(&e) => {
                     // (Not taken yet: fade in once it is.)
                     engine.restart();
-                    watch = Watch::default();
+                    (watch, drift) = (Watch::default(), None);
                     if now.duration_since(*refused.get_or_insert(now)) >= REFUSED {
                         return Some(Failed::Open(format!("the system will not give reModel the wheel: {e}")));
                     }
@@ -302,7 +355,10 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 Err(e) => Err(e),
             }
         } else {
-            (refused, watch) = (None, Watch::default());
+            (refused, watch, drift, taken) = (None, Watch::default(), None, false);
+            if let_go {
+                unread = None;
+            }
             sender.apply(&command, now).and(sender.backend.release())
         };
         let done = match done {
@@ -312,20 +368,22 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 let _ = sender.stop();
                 let _ = sender.backend.release();
                 engine.disarm();
-                watch = Watch::default();
+                (watch, drift, taken) = (Watch::default(), None, false);
                 Ok(())
             }
             done => done,
         };
-        if silent {
+        if let Some(why) = wrong {
             let _ = sender.backend.release();
-            return Some(Failed::Silent);
+            return Some(Failed::Unsafe(why));
         }
         let upload_us = now.elapsed().as_micros() as u64;
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
             r.halved = engine.halved;
+            // (Taking it may have told more of it.)
+            r.caps = Some(sender.backend.caps());
         }
         if let Err(e) = done {
             return Some(if gone(&e) { Failed::Gone } else { Failed::Upload(e.to_string()) });

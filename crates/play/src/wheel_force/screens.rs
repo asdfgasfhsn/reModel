@@ -4,11 +4,12 @@
 use super::engine::Limits;
 use super::output::{Failed, Output};
 use super::run::{At, FirstRun, Push, Stage};
-use super::{bound, classify, classify_on, Backend, Caps, Cause, Force, Refusal, Saved, Steering, Stop};
+use super::{bound, classify, classify_on, counted, Backend, Caps, Cause, Force, Refusal, Saved, Steering, Stop};
 use crate::joy::Joy;
 use romset::bindings::joy::{DeviceKey, Element, ElementKind};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Instant;
 use winit::keyboard::KeyCode;
@@ -158,7 +159,7 @@ impl Force {
         let Some(path) = s.path.clone() else { return Offer::NotConnected };
         if self.screens.probe.as_ref().is_none_or(|p| p.0 != path) {
             // (Opening can block: on a thread of its own. Nothing is written.)
-            let open = (self.open)(&path, s.usb.unwrap_or_default());
+            let open = counted((self.open)(&path, s.usb.unwrap_or_default()), &self.busy);
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || tx.send(open().map(|b: Box<dyn Backend>| b.caps())));
             self.screens.probe = Some((path, Some(rx), None));
@@ -237,11 +238,20 @@ impl Force {
         if let Some(p) = &mut self.playing {
             (p.out, p.on) = (None, None);
         }
-        let out = Output::start((self.open)(&path, usb), driver, saved.tune(), None);
+        let limits = self.limits();
+        // (Where the defaults are lower they are written down, so that the
+        // screens and the engine agree whatever read the file.)
+        if limits != Limits::of(false) {
+            saved.strength.get_or_insert(limits.default);
+            saved.centring.get_or_insert(limits.centring);
+        }
+        let out = Output::start(counted((self.open)(&path, usb), &self.busy), driver, saved.tune(), None);
         let focused = self.focused;
         out.tell(|i| i.unfocused = !focused);
         (self.screens.ended, self.screens.pressed) = (None, None);
-        self.screens.run = Some(FirstRun::new(out, usb, path, s.name, saved));
+        let mut run = FirstRun::new(out, usb, path, s.name, saved);
+        run.settle = self.screens.os == "windows";
+        self.screens.run = Some(run);
         self.kept(saved);
         Some(saved)
     }
@@ -250,6 +260,31 @@ impl Force {
     pub fn end_run(&mut self) {
         self.screens.run = None;
         self.screens.pressed = None;
+    }
+
+    /// The player is quitting, its window still there: on Windows, where the
+    /// wheel is held for that window, every device thread is finished first,
+    /// within [`super::SHUT_WITHIN`].
+    pub fn shutdown(&mut self) {
+        if self.screens.os != "windows" {
+            return;
+        }
+        self.end_run();
+        self.screens.probe = None;
+        self.playing = None;
+        let end = Instant::now() + super::SHUT_WITHIN;
+        while self.busy.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if self.busy.load(Ordering::SeqCst) > 0 {
+            println!("wheel force   a device thread did not finish in time");
+        }
+    }
+
+    /// Whether the wheel may pull by itself beside what is sent.
+    pub fn own_pull(&self) -> bool {
+        let run = self.screens.run.as_ref().and_then(|r| r.caps());
+        [run, self.status.caps, self.probed()].into_iter().flatten().any(|c| c.own_pull)
     }
 
     /// The last step's "Turn wheel force on": what to keep.
@@ -295,8 +330,8 @@ impl Force {
                 (self.held, self.broken) = (Some(Cause::Error), true);
                 self.ended(Ended::Broken);
             }
-            Err(Failed::Silent) => {
-                run.stage = Stage::Failed(format!("Wheel force is off: {}.", super::SILENT));
+            Err(Failed::Unsafe(why)) => {
+                run.stage = Stage::Failed(format!("Wheel force is off: {why}."));
                 self.held = Some(Cause::Error);
             }
             Err(Failed::Upload(e)) => {

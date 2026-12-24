@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::wheel_force::engine::{Command, Engine, Frame, Limits, State, Tune};
-use crate::wheel_force::output::{Failed, Output, Watch};
+use crate::wheel_force::output::{Failed, Output, Watch, DRIFT, SILENT, UNREAD};
 use crate::wheel_force::sender::Sender;
-use crate::wheel_force::Driver;
+use crate::wheel_force::{Cause, Driver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,10 @@ struct World {
     refuse: Option<Hr>,
     fail: Option<Hr>,
     panic: bool,
+    /// Autocentre cannot be set.
+    stuck: bool,
+    /// The axis cannot be read.
+    blind: bool,
     /// A property set while acquired.
     wrong: bool,
 }
@@ -82,6 +86,9 @@ impl Di for Fake {
     fn set_autocentre(&mut self, on: bool) -> Result<(), Hr> {
         let mut w = self.world();
         w.wrong |= w.acquired;
+        if w.stuck {
+            return Err(Hr(0x8000_4001));
+        }
         w.autocentre = Some(on);
         w.calls.push(Call::Autocentre(on));
         Ok(())
@@ -121,7 +128,12 @@ impl Di for Fake {
         self.effect(Call::StopAll)
     }
     fn position(&mut self) -> Result<f32, Hr> {
-        Ok(self.world().position)
+        let w = self.world();
+        if w.blind {
+            Err(Hr(0x8007_0015))
+        } else {
+            Ok(w.position)
+        }
     }
 }
 
@@ -242,7 +254,7 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
     assert!(is_lost(&wheel.upload(Params::Constant { direction: 0x4000, level: 100 }).unwrap_err()));
     fake.take();
     wheel.release().unwrap();
-    assert!(fake.take().ends_with(&[Call::Unload(Effect::Constant), Call::Unacquire, Call::Autocentre(true)]));
+    assert!(fake.take().ends_with(&[Call::Unload(Effect::Constant), Call::Unacquire]));
     wheel.acquire().unwrap();
     fake.world().fail = Some(Hr::UNPLUGGED);
     assert!(is_unplugged(&wheel.upload(Params::Constant { direction: 0x4000, level: 100 }).unwrap_err()));
@@ -251,7 +263,7 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
 #[test]
 fn windows_sends_30_percent_at_most_in_all() {
     let limits = Limits::of(true);
-    assert_eq!((limits.total, limits.strength, limits.default), (0.30, 30, 20));
+    assert_eq!((limits.total, limits.strength), (0.30, 30));
     assert_eq!(Limits::of(false).total, 0.60);
     let fake = Fake::new(true, Some(true));
     let mut s = sender(&fake);
@@ -317,6 +329,9 @@ struct Game {
     out: Output,
     turned: f32,
     steer: f32,
+    push: f32,
+    centring: f32,
+    driven: bool,
 }
 
 impl Game {
@@ -324,15 +339,15 @@ impl Game {
         let fake = Fake::new(spring, Some(true));
         let f = fake.clone();
         let out = Output::start(move || Ok(DiWheel::new(f)), Driver::Logitech, Tune::default(), None);
-        Game { fake, out, turned: 0.0, steer: 0.0 }
+        Game { fake, out, turned: 0.0, steer: 0.0, push: 1.0, centring: 0.0, driven: true }
     }
 
     fn play(&mut self, ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             let (turned, steer) = (self.turned, self.steer);
-            let f =
-                Frame { at: Instant::now(), push: 1.0, centring: 0.0, wheel: Some(turned), swing: None, driven: true };
+            let (push, centring, driven) = (self.push, self.centring, self.driven);
+            let f = Frame { at: Instant::now(), push, centring, wheel: Some(turned), swing: None, driven };
             self.out.tell(|i| (i.frame, i.steer) = (Some(f), Some(steer)));
             std::thread::sleep(15 * MS);
         }
@@ -358,7 +373,8 @@ fn a_lost_wheel_is_stopped_then_armed_and_faded_in_again() {
     g.play(300);
     assert_eq!(g.out.report().state, State::Waiting, "arming anew");
     let calls = g.fake.take();
-    assert!(calls.contains(&Call::Unload(Effect::Constant)) && calls.contains(&Call::Autocentre(true)));
+    assert!(calls.contains(&Call::Unload(Effect::Constant)));
+    assert!(!calls.contains(&Call::Autocentre(true)), "not handed back while the game goes on");
     assert_eq!(g.out.report().failed, None);
     g.turned = 20.0;
     g.play(200);
@@ -384,7 +400,7 @@ fn a_silent_steering_stops_the_force() {
     g.drive();
     g.fake.world().position = 0.5;
     g.play(900);
-    assert_eq!(g.out.report().failed, Some(Failed::Silent));
+    assert_eq!(g.out.report().failed, Some(Failed::Unsafe(SILENT)));
     let w = g.fake.world();
     assert!(!w.acquired && w.autocentre == Some(true));
 }
@@ -398,4 +414,119 @@ fn a_wheel_the_system_keeps_refusing_is_given_up_on() {
     g.play(2000);
     assert!(matches!(g.out.report().failed, Some(Failed::Open(e)) if e.contains("0x80070005")));
     assert_eq!(g.fake.world().autocentre, Some(true));
+}
+
+#[test]
+fn f1_in_a_game_a_short_silence_or_a_wait_keeps_the_wheel_and_a_pause_gives_it_back() {
+    let mut g = Game::new(false);
+    g.drive();
+    g.fake.take();
+    // No frames: a hitch.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(g.out.report().state, State::Stopped(Cause::Silence));
+    g.driven = false;
+    g.play(200);
+    assert_eq!(g.out.report().state, State::Waiting);
+    let calls = g.fake.take();
+    assert!(!calls.contains(&Call::Unacquire) && g.fake.world().acquired, "{calls:?}");
+    for unfocused in [false, true] {
+        g.driven = true;
+        g.play(200);
+        assert!(g.fake.world().acquired);
+        g.out.tell(|i| (i.paused, i.unfocused) = (!unfocused, unfocused));
+        std::thread::sleep(Duration::from_millis(60));
+        let w = g.fake.world();
+        assert!(!w.acquired && w.autocentre == Some(false), "given back, autocentre later: {unfocused}");
+        drop(w);
+        g.out.tell(|i| (i.paused, i.unfocused) = (false, false));
+    }
+    // Closed: handed back, last.
+    g.fake.take();
+    let fake = g.fake.clone();
+    drop(g);
+    assert_eq!(fake.take().last(), Some(&Call::Autocentre(true)));
+}
+
+#[test]
+fn f1_the_test_s_screens_keep_the_wheel_between_pushes() {
+    let g = Game::new(false);
+    g.out.tell(|i| i.keep = true);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(g.fake.world().acquired, "before any push");
+    g.out.tell(|i| i.pulse = (1, 0.1));
+    std::thread::sleep(Duration::from_millis(1400));
+    assert!(g.fake.world().acquired, "and after one");
+    assert_eq!(g.fake.world().autocentre, Some(false));
+    assert!(!g.fake.take().contains(&Call::Unacquire));
+    g.out.tell(|i| i.unfocused = true);
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(!g.fake.world().acquired, "but not without the focus");
+}
+
+#[test]
+fn f3_autocentre_is_said_to_be_asked_for_not_done() {
+    let fake = Fake::new(true, Some(true));
+    LOGGED.with_borrow_mut(Vec::clear);
+    let mut wheel = DiWheel::new(fake);
+    wheel.acquire().unwrap();
+    drop(wheel);
+    let log = LOGGED.with_borrow(|l| l.join("\n"));
+    assert!(log.contains("autocentre asked off") && log.contains("autocentre asked back on"), "{log}");
+}
+
+#[test]
+fn f5_an_autocentre_that_cannot_be_read_or_turned_off_is_told_of() {
+    let mut unread = DiWheel::new(Fake::new(true, None));
+    assert!(unread.caps().own_pull);
+    unread.acquire().unwrap();
+    assert!(!DiWheel::new(Fake::new(true, Some(false))).caps().own_pull);
+    let fake = Fake::new(true, Some(true));
+    fake.world().stuck = true;
+    let mut wheel = DiWheel::new(fake);
+    assert!(!wheel.caps().own_pull, "not known before it is tried");
+    wheel.acquire().unwrap();
+    assert!(wheel.caps().own_pull);
+}
+
+#[test]
+fn f6_a_position_that_cannot_be_read_for_a_second_stops_the_force() {
+    let mut g = Game::new(false);
+    g.drive();
+    g.fake.world().blind = true;
+    g.play(600);
+    assert_eq!(g.out.report().failed, None, "a few failed reads pass");
+    g.play(900);
+    assert_eq!(g.out.report().failed, Some(Failed::Unsafe(UNREAD)));
+    assert!(!g.fake.world().acquired);
+}
+
+#[test]
+fn f4_a_wheel_held_far_out_by_the_spring_alone_stops_the_force() {
+    // With a push playing too, it is the player's business.
+    let mut g = Game::new(true);
+    (g.push, g.centring) = (0.5, 1.0);
+    g.drive();
+    (g.steer, g.fake.world().position) = (0.8, 0.8);
+    g.play(2000);
+    assert_eq!(g.out.report().failed, None);
+    // Near the middle, with the spring alone.
+    g.push = 0.0;
+    (g.steer, g.fake.world().position) = (0.3, 0.3);
+    g.play(2000);
+    assert_eq!(g.out.report().failed, None);
+    (g.steer, g.fake.world().position) = (-0.8, -0.8);
+    g.play(1000);
+    assert_eq!(g.out.report().failed, None, "not at once");
+    g.play(900);
+    assert_eq!(g.out.report().failed, Some(Failed::Unsafe(DRIFT)));
+    assert!(!g.fake.world().acquired);
+}
+
+#[test]
+fn f4_windows_starts_at_5_percent_and_no_centring() {
+    let windows = Limits::of(true);
+    assert_eq!((windows.default, windows.centring), (5, 0));
+    assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
+    let t = crate::wheel_force::Saved::default().tune_for(windows);
+    assert_eq!((t.strength, t.centring), (5, 0));
 }

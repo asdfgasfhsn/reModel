@@ -176,7 +176,7 @@ impl<B: Backend> Sender<B> {
     /// Stop, and leave autocentre as the wheel had it at plug-in; a strong
     /// one comes back over [`RESTORE_RAMP`].
     pub fn close(&mut self) -> io::Result<()> {
-        let stopped = self.stop().and(self.backend.release());
+        let stopped = self.stop().and(self.backend.release()).and(self.backend.put_back());
         let back = self.driver.autocentre_default();
         if self.auto.is_some_and(|v| v != back) {
             let steps: u32 = if back > u16::MAX / 2 { 10 } else { 1 };

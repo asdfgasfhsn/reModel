@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::{Interface, BOOL, GUID};
 use windows::Win32::Devices::HumanInterfaceDevice::*;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
 /// The player's window, which the wheel is taken for.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -37,17 +38,46 @@ fn hr(e: windows::core::Error) -> Hr {
     Hr(e.code().0 as u32)
 }
 
+/// COM on this thread for as long as the device is open. DirectInput8Create
+/// does not ask for it, but it loads a wheel maker's effect driver, which is a
+/// COM object; on a thread of our own, which pumps no messages, the
+/// multithreaded apartment is the one that needs none. Balanced on drop, after
+/// every interface is let go.
+struct Com(bool);
+
+impl Com {
+    fn new() -> Com {
+        // SAFETY: no reserved pointer; paired with CoUninitialize below.
+        let r = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if r.is_err() {
+            // (Already another kind on this thread: DirectInput is used as is.)
+            super::log(&format!("CoInitializeEx failed with {}", Hr(r.0 as u32)));
+        }
+        Com(r.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: this thread initialised it.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
 /// The steering axis in our data format.
 const AXIS_AT: u32 = 0;
 
 pub struct Win {
-    // (Dropped in this order: effects, device, DirectInput.)
+    // (Dropped in this order: effects, device, DirectInput, COM.)
     effects: [Option<IDirectInputEffect>; 2],
     device: IDirectInputDevice8W,
     _input: IDirectInput8W,
     feedback: bool,
     /// The axis' range as set, or as the device keeps it.
     range: (i32, i32),
+    _com: Com,
 }
 
 unsafe extern "system" fn found(device: *mut DIDEVICEINSTANCEW, list: *mut c_void) -> BOOL {
@@ -77,6 +107,8 @@ pub fn open(usb: (u16, u16)) -> Result<DiWheel<Win>, String> {
         super::log(&why);
         why
     };
+    // (Declared first, so it goes last on every way out.)
+    let com = Com::new();
     let mut raw = std::ptr::null_mut();
     // SAFETY: our own module's handle; `raw` receives the interface asked for.
     let input = unsafe {
@@ -141,7 +173,7 @@ pub fn open(usb: (u16, u16)) -> Result<DiWheel<Win>, String> {
             .map_err(|e| said("reading the axis range", e))?;
     }
     let range = (range.lMin, range.lMax);
-    Ok(DiWheel::new(Win { effects: [None, None], device, _input: input, feedback, range }))
+    Ok(DiWheel::new(Win { effects: [None, None], device, _input: input, feedback, range, _com: com }))
 }
 
 fn guid(e: Effect) -> &'static GUID {

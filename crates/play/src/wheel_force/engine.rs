@@ -15,15 +15,18 @@ pub struct Limits {
     /// the default.
     pub strength: u8,
     pub default: u8,
+    /// The centring setting's default, percent of the most.
+    pub centring: u8,
 }
 
 impl Limits {
     /// The one place the cap is set.
     pub const fn of(windows: bool) -> Limits {
         if windows {
-            Limits { total: 0.30, strength: 30, default: 20 }
+            // (Low, and no centring: both are raised by hand.)
+            Limits { total: 0.30, strength: 30, default: 5, centring: 0 }
         } else {
-            Limits { total: 0.60, strength: 60, default: 30 }
+            Limits { total: 0.60, strength: 60, default: 30, centring: 100 }
         }
     }
 }
@@ -81,7 +84,7 @@ pub struct Tune {
 
 impl Default for Tune {
     fn default() -> Self {
-        Tune { strength: STRENGTH_DEFAULT, min: 0, centring: 100, invert: false }
+        Tune { strength: STRENGTH_DEFAULT, min: 0, centring: HERE.centring, invert: false }
     }
 }
 

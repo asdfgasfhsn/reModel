@@ -90,7 +90,13 @@ pub trait Di {
 
 fn log(line: &str) {
     println!("wheel force   dinput: {line}");
+    #[cfg(test)]
+    LOGGED.with_borrow_mut(|l| l.push(line.to_string()));
 }
+
+// (What this thread logged, for the tests.)
+#[cfg(test)]
+thread_local!(static LOGGED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
 
 pub struct DiWheel<D: Di> {
     pub(super) di: D,
@@ -100,6 +106,8 @@ pub struct DiWheel<D: Di> {
     was: Option<bool>,
     /// We turned autocentre off and have not put it back.
     changed: bool,
+    /// Turning it off failed.
+    stuck: bool,
     held: bool,
     /// The effects made and not yet unloaded: constant, spring.
     made: [bool; 2],
@@ -125,7 +133,17 @@ impl<D: Di> DiWheel<D> {
             Err(e) => format!("not reported ({e})"),
         };
         log(&format!("offers constant force: {}, spring: {}; autocentre {centre}", yes(constant), yes(spring)));
-        DiWheel { di, constant, spring, was: was.ok(), changed: false, held: false, made: [false; 2], said: None }
+        DiWheel {
+            di,
+            constant,
+            spring,
+            was: was.ok(),
+            changed: false,
+            stuck: false,
+            held: false,
+            made: [false; 2],
+            said: None,
+        }
     }
 
     /// Log a failure once, and hand it on.
@@ -154,7 +172,8 @@ impl<D: Di> DiWheel<D> {
         match self.di.set_autocentre(true) {
             Ok(()) => {
                 self.changed = false;
-                log("autocentre back on");
+                // (A wheel's own software may not follow: what was asked.)
+                log("autocentre asked back on");
                 Ok(())
             }
             Err(e) => Err(self.failed("putting autocentre back", e)),
@@ -166,7 +185,8 @@ impl<D: Di> Backend for DiWheel<D> {
     fn caps(&self) -> Caps {
         // (DirectInput says nothing of how many it holds: our two, if both
         // are listed. Autocentre is on or off only: not our centring.)
-        Caps { constant: self.constant, spring: self.spring, autocentre: false, effects: 2 }
+        let own_pull = self.was.is_none() || self.stuck;
+        Caps { constant: self.constant, spring: self.spring, autocentre: false, effects: 2, own_pull }
     }
 
     fn acquire(&mut self) -> io::Result<()> {
@@ -177,11 +197,12 @@ impl<D: Di> Backend for DiWheel<D> {
         if self.was == Some(true) && !self.changed {
             match self.di.set_autocentre(false) {
                 Ok(()) => {
-                    self.changed = true;
-                    log("autocentre off");
+                    (self.changed, self.stuck) = (true, false);
+                    log("autocentre asked off");
                 }
                 // (It then adds to ours; ours is still capped.)
                 Err(e) => {
+                    self.stuck = true;
                     let _ = self.failed("turning autocentre off", e);
                 }
             }
@@ -196,11 +217,11 @@ impl<D: Di> Backend for DiWheel<D> {
         }
     }
 
-    /// Stop and unload everything, give the wheel back, put autocentre back.
-    /// All is tried whatever fails.
+    /// Stop and unload everything and give the wheel back; autocentre stays
+    /// off until [`Backend::put_back`]. All is tried whatever fails.
     fn release(&mut self) -> io::Result<()> {
         let was_held = self.held;
-        let used = was_held || self.changed || self.made != [false; 2];
+        let used = was_held || self.made != [false; 2];
         if !used {
             return Ok(());
         }
@@ -225,6 +246,12 @@ impl<D: Di> Backend for DiWheel<D> {
         }
         self.held = false;
         log("stopped, unloaded and released");
+        Ok(())
+    }
+
+    /// Last, when the wheel is closed: on or off is all there is, so it
+    /// comes back at once, as late as it can.
+    fn put_back(&mut self) -> io::Result<()> {
         self.put_autocentre_back()
     }
 
@@ -268,17 +295,11 @@ impl<D: Di> Backend for DiWheel<D> {
         Ok(())
     }
 
-    fn position(&mut self) -> Option<f32> {
+    fn position(&mut self) -> Option<io::Result<f32>> {
         if !self.held {
-            return None;
+            return Some(Err(lost("the wheel is not taken")));
         }
-        match self.di.position() {
-            Ok(v) => Some(v),
-            Err(hr) => {
-                let _ = self.failed("reading the steering", hr);
-                None
-            }
-        }
+        Some(self.di.position().map_err(|hr| self.failed("reading the steering", hr)))
     }
 
     fn turns_autocentre_off(&self) -> bool {
@@ -294,6 +315,7 @@ impl<D: Di> Backend for DiWheel<D> {
 impl<D: Di> Drop for DiWheel<D> {
     fn drop(&mut self) {
         let _ = self.release();
+        let _ = self.put_back();
     }
 }
 

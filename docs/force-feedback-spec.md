@@ -22,7 +22,9 @@ The text below is the specification as written. As built:
 - Windows has a DirectInput backend that has never run on Windows; macOS says it is not supported. There:
   the wheel is taken only while a force is to play; a G29 at PS4 (046d:c260) is allowed; autocentre is on or
   off only, so it is never the centring (no spring, no centring) and a killed run's is set on; the terminal
-  test is refused; reading the axis through DirectInput checks that the steering still arrives.
+  test is refused; reading the axis through DirectInput checks that the steering still arrives. In a game
+  it is kept through a short silence and given back on a pause, a lost focus, a stop or leaving; the test
+  keeps it throughout; autocentre comes back when it is closed. Strength starts at 5% and centring at 0.
 - A swing halves the force until the game is left; the detector takes a wheel of unset rotation to turn 900
   degrees (arming takes it as 270).
 - Two connected wheels of one model: neither gets force.
@@ -258,7 +260,7 @@ All numbers `G`. "Full" is the device's maximum at the gain its owner has set.
     | How | Linux | Windows |
     |---|---|---|
     | Normal quit | we stop and restore | same |
-    | Panic, SIGTERM, crash, SIGKILL | the kernel closes the descriptor, and closing stops and erases every effect that descriptor owned `R[K]`. **Autocentre and gain stay** `I` | effects are unloaded when the device is unacquired `D[MS-load]`; that a killed process is unacquired cleanly by every wheel driver is `U`. The lease covers it |
+    | Panic, SIGTERM, crash, SIGKILL | the kernel closes the descriptor, and closing stops and erases every effect that descriptor owned `R[K]`. **Autocentre and gain stay** `I` | effects are unloaded when the device is unacquired `D[MS-load]`; that a killed process is unacquired cleanly by every wheel driver is `U`. So is whether an effect's duration still ends after a kill or a hard crash: Microsoft does not say, and the effect driver may run inside our process `U` |
     | Process alive but stuck | lease | lease |
     | Descriptor copied to a child process | the close does not come until the child ends too `I`: so close-on-exec is required, and tested | - |
 

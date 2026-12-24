@@ -1,7 +1,7 @@
 //! Which wheels may have force at all, and what is kept of one in
 //! `devices.txt`.
 
-use super::engine::{Tune, MIN_MAX, STRENGTH_DEFAULT, STRENGTH_MAX};
+use super::engine::{Limits, Tune, MIN_MAX, STRENGTH_MAX};
 use romset::bindings::joy::{Element, ElementKind};
 use winit::keyboard::KeyCode;
 
@@ -198,10 +198,15 @@ impl Saved {
     }
 
     pub fn tune(&self) -> Tune {
+        self.tune_for(Limits::default())
+    }
+
+    /// [`Saved::tune`] with a system's defaults.
+    pub fn tune_for(&self, limits: Limits) -> Tune {
         Tune {
-            strength: self.strength.unwrap_or(STRENGTH_DEFAULT),
+            strength: self.strength.unwrap_or(limits.default),
             min: self.min,
-            centring: self.centring.unwrap_or(100),
+            centring: self.centring.unwrap_or(limits.centring),
             invert: self.invert,
         }
     }
