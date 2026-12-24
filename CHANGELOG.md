@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.25.0 (unreleased)
+
+- **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
+
 ## 0.24.0-rc1 (2026-12-24): screen filters
 
 A release candidate, for trying out before 0.24.0. These are the changes since 0.23.0. The filters were tried on Linux; the Windows and Mac files are built, but nobody has looked at the filters there yet.
