@@ -274,7 +274,7 @@ impl Force {
         if matches!(run.stage, Stage::Failed(_)) {
             return;
         }
-        let at = At { degrees: s.degrees(), wide: s.swing_degrees() };
+        let at = At { degrees: s.degrees(), wide: s.swing_degrees(), position: s.position };
         match run.poll(now, at, self.focused) {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),
@@ -282,6 +282,10 @@ impl Force {
             Err(Failed::Panic) => {
                 (self.held, self.broken) = (Some(Cause::Error), true);
                 self.ended(Ended::Broken);
+            }
+            Err(Failed::Silent) => {
+                run.stage = Stage::Failed(format!("Wheel force is off: {}.", super::SILENT));
+                self.held = Some(Cause::Error);
             }
             Err(Failed::Upload(e)) => {
                 run.stage = Stage::Failed(format!("The wheel refused a command: {e}."));

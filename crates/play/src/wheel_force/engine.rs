@@ -5,15 +5,45 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Strength, in percent of the wheel's full force: the default and the most.
-pub const STRENGTH_DEFAULT: u8 = 30;
-pub const STRENGTH_MAX: u8 = 60;
+/// How much may be sent, by system. Windows has half: its path has not met a
+/// wheel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// Every force together at most, of full: the push and the centring.
+    pub total: f32,
+    /// The strength setting, percent of the wheel's full force: the most and
+    /// the default.
+    pub strength: u8,
+    pub default: u8,
+}
+
+impl Limits {
+    /// The one place the cap is set.
+    pub const fn of(windows: bool) -> Limits {
+        if windows {
+            Limits { total: 0.30, strength: 30, default: 20 }
+        } else {
+            Limits { total: 0.60, strength: 60, default: 30 }
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits::of(cfg!(windows))
+    }
+}
+
+const HERE: Limits = Limits::of(cfg!(windows));
+pub const STRENGTH_DEFAULT: u8 = HERE.default;
+pub const STRENGTH_MAX: u8 = HERE.strength;
+
 /// The "smallest force" setting at most, percent.
 pub const MIN_MAX: u8 = 15;
 /// Spring or autocentre at most, of full.
 pub const CENTRING_MAX: f32 = 0.25;
-/// Every force together at most, of full: the push and the centring.
-pub const TOTAL_MAX: f32 = 0.60;
+/// [`Limits::total`] of this build.
+pub const TOTAL_MAX: f32 = HERE.total;
 /// How fast a force may rise, in full forces a second.
 pub const SLEW: f32 = 8.0;
 /// The longest step one tick's slew counts for.
@@ -169,6 +199,7 @@ impl Swing {
 #[derive(Default)]
 pub struct Engine {
     pub tune: Tune,
+    pub limits: Limits,
     /// The stop key, or an error, of this run.
     pub held: Option<Cause>,
     pub paused: bool,
@@ -194,6 +225,14 @@ impl Engine {
     #[cfg(test)]
     pub fn new(tune: Tune) -> Engine {
         Engine { tune, ..Engine::default() }
+    }
+
+    /// The wheel was taken from us: arm and fade in again, and no test push
+    /// goes on.
+    pub fn disarm(&mut self) {
+        (self.first, self.armed) = (None, false);
+        (self.pulse, self.hold, self.holding) = (None, None, None);
+        self.restart();
     }
 
     /// A game frame ran (a frame clears the pause).
@@ -295,7 +334,7 @@ impl Engine {
             self.swing.since = None;
         }
 
-        let strength = f32::from(self.tune.strength.min(STRENGTH_MAX)) / 100.0;
+        let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
         let min = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
         let mut push = self.number(f.push).clamp(-1.0, 1.0) * strength;
         if push != 0.0 && push.abs() < min {
@@ -312,7 +351,7 @@ impl Engine {
         if strength == 0.0 {
             centring = 0.0;
         }
-        let centring = centring.clamp(0.0, CENTRING_MAX).min((TOTAL_MAX - self.out.abs()).max(0.0));
+        let centring = centring.clamp(0.0, CENTRING_MAX).min((self.limits.total - self.out.abs()).max(0.0));
         let state = if ramp < 1.0 { State::Ramping } else { State::On };
         Command { state, on: true, push: self.out, centring }
     }

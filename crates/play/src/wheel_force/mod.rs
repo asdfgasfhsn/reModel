@@ -9,6 +9,8 @@
 mod backend;
 mod cli;
 mod device;
+#[cfg(any(windows, test))]
+mod directinput;
 mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
@@ -46,6 +48,8 @@ use std::time::Instant;
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
 /// Two alike cannot be told apart, so neither gets force.
 const TWINS: &str = "two wheels of this kind are connected: unplug one";
+/// What [`output::Failed::Silent`] says.
+const SILENT: &str = "the steering stopped arriving once reModel took the wheel";
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
@@ -192,6 +196,21 @@ impl Backend for Box<dyn Backend> {
     }
     fn autocentre(&mut self, value: u16) -> std::io::Result<()> {
         (**self).autocentre(value)
+    }
+    fn acquire(&mut self) -> std::io::Result<()> {
+        (**self).acquire()
+    }
+    fn release(&mut self) -> std::io::Result<()> {
+        (**self).release()
+    }
+    fn position(&mut self) -> Option<f32> {
+        (**self).position()
+    }
+    fn turns_autocentre_off(&self) -> bool {
+        (**self).turns_autocentre_off()
+    }
+    fn restore(&mut self, default: u16) -> std::io::Result<()> {
+        (**self).restore(default)
     }
 }
 
@@ -455,6 +474,7 @@ impl Force {
                 i.halved = halved;
                 i.held = i.held.or(swung.then_some(Cause::Swing));
                 i.frame = Some(frame);
+                i.steer = s.position;
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
             });
             let r = out.report();
@@ -487,6 +507,12 @@ impl Force {
                     said = Some(format!("off until reModel is restarted: {e}"));
                     *notice =
                         Some(format!("Wheel force off until reModel is restarted: the wheel refused a command ({e})."));
+                    *held = Some(Cause::Error);
+                    p.out = None;
+                }
+                Some(Failed::Silent) => {
+                    said = Some(format!("off until reModel is restarted: {SILENT}"));
+                    *notice = Some(format!("Wheel force off until reModel is restarted: {SILENT}. Please report it."));
                     *held = Some(Cause::Error);
                     p.out = None;
                 }
@@ -573,7 +599,7 @@ impl Force {
         self.marked = None;
         let open = (self.open)(&path, usb);
         self.restoring = Some(std::thread::spawn(move || {
-            let done = open().and_then(|mut b| b.autocentre(driver.autocentre_default()).map_err(|e| e.to_string()));
+            let done = open().and_then(|mut b| b.restore(driver.autocentre_default()).map_err(|e| e.to_string()));
             match done {
                 Ok(()) => {
                     println!("wheel force   autocentre restored after the last run");

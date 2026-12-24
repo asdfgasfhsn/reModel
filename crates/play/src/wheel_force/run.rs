@@ -76,6 +76,8 @@ pub struct FirstRun {
 pub struct At {
     pub degrees: Option<f32>,
     pub wide: Option<f32>,
+    /// -1 to 1 of its whole turn.
+    pub position: Option<f32>,
 }
 
 impl FirstRun {
@@ -237,7 +239,7 @@ impl FirstRun {
 
     /// Time passing. `Err`: the run is over, and why.
     pub fn poll(&mut self, now: Instant, at: At, focused: bool) -> Result<(), Failed> {
-        self.out.tell(|i| i.unfocused = !focused);
+        self.out.tell(|i| (i.unfocused, i.steer) = (!focused, at.position));
         if let Some(failed) = self.out.report().failed {
             self.hush();
             return Err(failed);

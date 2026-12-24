@@ -2,7 +2,7 @@
 //! game's or the window's thread, because an upload can block. It ticks by
 //! its own clock, so a stalled game or window stops the force.
 
-use super::backend::{Backend, Caps};
+use super::backend::{is_lost, is_unplugged, Backend, Caps};
 use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune};
 use super::sender::Sender;
@@ -53,6 +53,8 @@ pub struct Inbox {
     /// The stop step's steady push ([`Engine::hold`]).
     pub hold: Option<(Instant, f32)>,
     pub quit: bool,
+    /// The steering as the player reads it, -1 to 1 of its turn.
+    pub steer: Option<f32>,
     /// Test hook: the thread hangs.
     #[cfg(test)]
     pub freeze: bool,
@@ -64,6 +66,8 @@ pub enum Failed {
     /// Unplugged.
     Gone,
     Upload(String),
+    /// The steering stopped arriving once the wheel was taken.
+    Silent,
     /// A panic, here or elsewhere: no output runs again in this process.
     Panic,
 }
@@ -148,8 +152,52 @@ impl Drop for Output {
     }
 }
 
+/// Refused this long while force is wanted: it is a failure.
+const REFUSED: Duration = Duration::from_secs(2);
+/// The device itself read a turn this large (-1 to 1) while the player's
+/// steering did not move at all, for [`DEAF`]: the steering has stopped
+/// arriving.
+const TURNED: f32 = 0.1;
+const DEAF: Duration = Duration::from_millis(500);
+
+/// Whether the player still hears the steering of a taken wheel.
+#[derive(Default)]
+pub struct Watch {
+    /// The player's and the device's reading when the player's last changed.
+    at: Option<(f32, f32)>,
+    since: Option<Instant>,
+}
+
+impl Watch {
+    /// True: the steering no longer arrives.
+    pub fn deaf(&mut self, player: Option<f32>, device: Option<f32>, now: Instant) -> bool {
+        let (Some(p), Some(d)) = (player, device) else {
+            *self = Watch::default();
+            return false;
+        };
+        // (At the measured ends the player's stays put while the device's
+        // goes on.)
+        match self.at {
+            Some((was, from)) if was == p && p.abs() < 0.9 => {
+                if (d - from).abs() < TURNED {
+                    self.since = None;
+                    return false;
+                }
+                now.duration_since(*self.since.get_or_insert(now)) >= DEAF
+            }
+            _ => {
+                (self.at, self.since) = (Some((p, d)), None);
+                false
+            }
+        }
+    }
+}
+
 /// Whether an error says the device is no longer there.
 fn gone(e: &std::io::Error) -> bool {
+    if is_unplugged(e) {
+        return true;
+    }
     #[cfg(unix)]
     return e.raw_os_error() == Some(libc::ENODEV);
     #[cfg(not(unix))]
@@ -159,7 +207,7 @@ fn gone(e: &std::io::Error) -> bool {
 /// Play until told to quit or something fails, a panic of our own included,
 /// then stop, put autocentre back and close.
 fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>, marker: Option<Marker>) {
-    let marker = marker.filter(|_| sender.centres_by_autocentre());
+    let marker = marker.filter(|_| sender.changes_autocentre());
     if let Some((path, text)) = &marker {
         // (Before autocentre is first written.)
         if let Err(e) = std::fs::write(path, text) {
@@ -191,6 +239,7 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
 fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>) -> Option<Failed> {
     let mut engine = Engine::default();
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
+    let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
@@ -219,7 +268,50 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             engine.pulse(i.pulse.1, now);
         }
         let command = engine.tick(now);
-        let done = sender.apply(&command, now);
+        // (A wheel is taken only while something is to play.)
+        let mut silent = false;
+        let done = if command.on {
+            match sender.backend.acquire() {
+                Ok(()) => {
+                    refused = None;
+                    silent = watch.deaf(i.steer, sender.backend.position(), now);
+                    if silent {
+                        sender.stop()
+                    } else {
+                        sender.apply(&command, now)
+                    }
+                }
+                Err(e) if is_lost(&e) => {
+                    // (Not taken yet: fade in once it is.)
+                    engine.restart();
+                    watch = Watch::default();
+                    if now.duration_since(*refused.get_or_insert(now)) >= REFUSED {
+                        return Some(Failed::Open(format!("the system will not give reModel the wheel: {e}")));
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            (refused, watch) = (None, Watch::default());
+            sender.apply(&command, now).and(sender.backend.release())
+        };
+        let done = match done {
+            // (Taken from us: stop, and arm and fade in again.)
+            Err(e) if is_lost(&e) => {
+                // (The writes fail as well: what was playing is forgotten.)
+                let _ = sender.stop();
+                let _ = sender.backend.release();
+                engine.disarm();
+                watch = Watch::default();
+                Ok(())
+            }
+            done => done,
+        };
+        if silent {
+            let _ = sender.backend.release();
+            return Some(Failed::Silent);
+        }
         let upload_us = now.elapsed().as_micros() as u64;
         {
             let mut r = locked(report);

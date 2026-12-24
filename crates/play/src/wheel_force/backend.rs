@@ -51,4 +51,66 @@ pub trait Backend {
     fn play(&mut self, e: Effect) -> io::Result<()>;
     fn stop(&mut self, e: Effect) -> io::Result<()>;
     fn autocentre(&mut self, value: u16) -> io::Result<()>;
+
+    // What only DirectInput needs; a device that is ours while open does
+    // none of it.
+
+    /// Take the device, before force is written. [`lost`]: not now.
+    fn acquire(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    /// Give it back: nothing is playing.
+    fn release(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    /// The steering as the taken device itself reads it, -1 to 1.
+    fn position(&mut self) -> Option<f32> {
+        None
+    }
+    /// The backend turns autocentre off while it has the device.
+    fn turns_autocentre_off(&self) -> bool {
+        false
+    }
+    /// Put autocentre back after a run that was killed; `default`: the
+    /// driver's at plug-in.
+    fn restore(&mut self, default: u16) -> io::Result<()> {
+        self.autocentre(default)
+    }
+}
+
+/// The device was taken from us (another window, another program): not a
+/// failure.
+#[derive(Debug)]
+pub struct Lost(pub String);
+/// The device is no longer there.
+#[derive(Debug)]
+pub struct Unplugged(pub String);
+
+macro_rules! error {
+    ($t:ident) => {
+        impl std::fmt::Display for $t {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        impl std::error::Error for $t {}
+    };
+}
+error!(Lost);
+error!(Unplugged);
+
+pub fn lost(why: impl Into<String>) -> io::Error {
+    io::Error::other(Lost(why.into()))
+}
+
+pub fn unplugged(why: impl Into<String>) -> io::Error {
+    io::Error::other(Unplugged(why.into()))
+}
+
+pub fn is_lost(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<Lost>())
+}
+
+pub fn is_unplugged(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<Unplugged>())
 }

@@ -24,6 +24,8 @@ fn unsigned(v: f32) -> u16 {
 
 pub struct Sender<B: Backend> {
     pub backend: B,
+    /// [`super::engine::Limits::total`], again: room for the centring.
+    pub total: f32,
     caps: Caps,
     driver: Driver,
     /// The constant level playing, and when it was uploaded and renewed.
@@ -45,6 +47,7 @@ impl<B: Backend> Sender<B> {
         let caps = backend.caps();
         Sender {
             backend,
+            total: TOTAL_MAX,
             caps,
             driver,
             level: None,
@@ -68,6 +71,11 @@ impl<B: Backend> Sender<B> {
         self.caps.spring && self.caps.effects >= 2
     }
 
+    /// Autocentre will be changed, by us or by the backend: to be marked.
+    pub fn changes_autocentre(&self) -> bool {
+        self.centres_by_autocentre() || self.backend.turns_autocentre_off()
+    }
+
     /// The level last sent, as a part of full, right positive.
     pub fn sent(&self) -> f32 {
         -f32::from(self.level.unwrap_or(0)) / 32767.0
@@ -84,7 +92,7 @@ impl<B: Backend> Sender<B> {
         // Centring first, in the room left by the push asked for and the one
         // still playing: it goes down before the push goes up, and up only
         // after the push went down.
-        let room = (TOTAL_MAX - c.push.abs().max(self.sent().abs())).clamp(0.0, CENTRING_MAX);
+        let room = (self.total - c.push.abs().max(self.sent().abs())).clamp(0.0, CENTRING_MAX);
         let centring = c.centring.clamp(0.0, CENTRING_MAX).min(room);
         if self.spring_works() {
             self.condition(centring, room, now)?;
@@ -168,7 +176,7 @@ impl<B: Backend> Sender<B> {
     /// Stop, and leave autocentre as the wheel had it at plug-in; a strong
     /// one comes back over [`RESTORE_RAMP`].
     pub fn close(&mut self) -> io::Result<()> {
-        let stopped = self.stop();
+        let stopped = self.stop().and(self.backend.release());
         let back = self.driver.autocentre_default();
         if self.auto.is_some_and(|v| v != back) {
             let steps: u32 = if back > u16::MAX / 2 { 10 } else { 1 };

@@ -1,0 +1,301 @@
+//! Wheel force on Windows: DirectInput as a [`Backend`], its calls behind
+//! [`Di`] so that everything here runs against a fake on any system
+//! (`directinput/win.rs` is the real one). Written from Microsoft's
+//! documentation; no wheel has ever been driven by it.
+//!
+//! The wheel is taken (exclusive, foreground) only while something is to
+//! play, so Windows unloads the effects itself when the window loses the
+//! focus. Every effect ends by itself after the lease, and is stopped and
+//! unloaded as well. Autocentre is off while the wheel is taken and put back
+//! after. Each step is logged, with the HRESULT of what fails.
+
+use super::backend::{lost, unplugged, Backend, Caps, Effect, Params, LEASE_MS};
+use std::io;
+
+#[cfg(windows)]
+pub mod win;
+
+/// DirectInput's full force (`DI_FFNOMINALMAX`).
+pub const DI_MAX: i32 = 10_000;
+/// An effect's length, in DirectInput's microseconds: never `INFINITE`.
+pub const LEASE_US: u32 = LEASE_MS as u32 * 1000;
+
+/// A failed call's HRESULT.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hr(pub u32);
+
+impl Hr {
+    pub const INPUT_LOST: Hr = Hr(0x8007_001E);
+    pub const NOT_ACQUIRED: Hr = Hr(0x8007_000C);
+    pub const NOT_EXCLUSIVE: Hr = Hr(0x8004_0205);
+    /// `DIERR_OTHERAPPHASPRIO`: not in front, or another program has it.
+    pub const OTHER_APP: Hr = Hr(0x8007_0005);
+    pub const UNPLUGGED: Hr = Hr(0x8004_0209);
+
+    /// The wheel was taken from us, or cannot be taken now.
+    fn is_lost(self) -> bool {
+        [Hr::INPUT_LOST, Hr::NOT_ACQUIRED, Hr::NOT_EXCLUSIVE, Hr::OTHER_APP].contains(&self)
+    }
+
+    fn error(self, what: &str) -> io::Error {
+        let why = format!("{what} failed with {self}");
+        if self.is_lost() {
+            lost(why)
+        } else if self == Hr::UNPLUGGED {
+            unplugged(why)
+        } else {
+            io::Error::other(why)
+        }
+    }
+}
+
+impl std::fmt::Display for Hr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "0x{:08X}", self.0)
+    }
+}
+
+/// An effect's parameters in DirectInput's units. A constant force's
+/// direction is 0 and its magnitude says the side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Constant(i32),
+    Spring { coefficient: i32, saturation: u32 },
+}
+
+/// The calls on one device, and nothing more.
+pub trait Di {
+    /// Whether the device lists this effect.
+    fn offers(&mut self, e: Effect) -> bool;
+    /// `DIPROP_AUTOCENTER`, on or off.
+    fn autocentre(&mut self) -> Result<bool, Hr>;
+    /// Only while not acquired.
+    fn set_autocentre(&mut self, on: bool) -> Result<(), Hr>;
+    fn acquire(&mut self) -> Result<(), Hr>;
+    fn unacquire(&mut self) -> Result<(), Hr>;
+    /// Make the effect, `lease_us` long, not yet started.
+    fn create(&mut self, e: Effect, s: Shape, lease_us: u32) -> Result<(), Hr>;
+    /// Change the made effect's parameters.
+    fn set(&mut self, e: Effect, s: Shape) -> Result<(), Hr>;
+    /// Play it once, from its beginning.
+    fn start(&mut self, e: Effect) -> Result<(), Hr>;
+    fn stop(&mut self, e: Effect) -> Result<(), Hr>;
+    /// Take it off the device and let it go.
+    fn unload(&mut self, e: Effect) -> Result<(), Hr>;
+    /// Stop all that plays of ours.
+    fn stop_all(&mut self) -> Result<(), Hr>;
+    /// The steering axis, -1 to 1 of its range.
+    fn position(&mut self) -> Result<f32, Hr>;
+}
+
+fn log(line: &str) {
+    println!("wheel force   dinput: {line}");
+}
+
+pub struct DiWheel<D: Di> {
+    pub(super) di: D,
+    constant: bool,
+    spring: bool,
+    /// Autocentre as it was when the device was opened; None: not reported.
+    was: Option<bool>,
+    /// We turned autocentre off and have not put it back.
+    changed: bool,
+    held: bool,
+    /// The effects made and not yet unloaded: constant, spring.
+    made: [bool; 2],
+    /// The last failure logged, so that each is said once.
+    said: Option<Hr>,
+}
+
+fn slot(e: Effect) -> usize {
+    match e {
+        Effect::Constant => 0,
+        Effect::Spring => 1,
+    }
+}
+
+impl<D: Di> DiWheel<D> {
+    pub fn new(mut di: D) -> DiWheel<D> {
+        let (constant, spring) = (di.offers(Effect::Constant), di.offers(Effect::Spring));
+        let was = di.autocentre();
+        let yes = |b| if b { "yes" } else { "no" };
+        let centre = match was {
+            Ok(true) => "on".into(),
+            Ok(false) => "off".into(),
+            Err(e) => format!("not reported ({e})"),
+        };
+        log(&format!("offers constant force: {}, spring: {}; autocentre {centre}", yes(constant), yes(spring)));
+        DiWheel { di, constant, spring, was: was.ok(), changed: false, held: false, made: [false; 2], said: None }
+    }
+
+    /// Log a failure once, and hand it on.
+    fn failed(&mut self, what: &str, hr: Hr) -> io::Error {
+        if self.said.replace(hr) != Some(hr) {
+            log(&format!("{what} failed with {hr}"));
+        }
+        if hr.is_lost() {
+            self.held = false;
+        }
+        hr.error(what)
+    }
+
+    fn held(&self) -> io::Result<()> {
+        if self.held {
+            Ok(())
+        } else {
+            Err(lost("the wheel is not taken"))
+        }
+    }
+
+    fn put_autocentre_back(&mut self) -> io::Result<()> {
+        if !self.changed {
+            return Ok(());
+        }
+        match self.di.set_autocentre(true) {
+            Ok(()) => {
+                self.changed = false;
+                log("autocentre back on");
+                Ok(())
+            }
+            Err(e) => Err(self.failed("putting autocentre back", e)),
+        }
+    }
+}
+
+impl<D: Di> Backend for DiWheel<D> {
+    fn caps(&self) -> Caps {
+        // (DirectInput says nothing of how many it holds: our two, if both
+        // are listed. Autocentre is on or off only: not our centring.)
+        Caps { constant: self.constant, spring: self.spring, autocentre: false, effects: 2 }
+    }
+
+    fn acquire(&mut self) -> io::Result<()> {
+        if self.held {
+            return Ok(());
+        }
+        // (Before it is taken: a property cannot be set afterwards.)
+        if self.was == Some(true) && !self.changed {
+            match self.di.set_autocentre(false) {
+                Ok(()) => {
+                    self.changed = true;
+                    log("autocentre off");
+                }
+                // (It then adds to ours; ours is still capped.)
+                Err(e) => {
+                    let _ = self.failed("turning autocentre off", e);
+                }
+            }
+        }
+        match self.di.acquire() {
+            Ok(()) => {
+                (self.held, self.said) = (true, None);
+                log("acquired (exclusive, foreground)");
+                Ok(())
+            }
+            Err(e) => Err(self.failed("Acquire", e)),
+        }
+    }
+
+    /// Stop and unload everything, give the wheel back, put autocentre back.
+    /// All is tried whatever fails.
+    fn release(&mut self) -> io::Result<()> {
+        let was_held = self.held;
+        let used = was_held || self.changed || self.made != [false; 2];
+        if !used {
+            return Ok(());
+        }
+        for e in [Effect::Constant, Effect::Spring] {
+            if std::mem::take(&mut self.made[slot(e)]) {
+                // (After the wheel was lost these fail: said, not handed on.)
+                if let Err(hr) = self.di.stop(e) {
+                    let _ = self.failed("Stop", hr);
+                }
+                if let Err(hr) = self.di.unload(e) {
+                    let _ = self.failed("Unload", hr);
+                }
+            }
+        }
+        if was_held {
+            if let Err(hr) = self.di.stop_all() {
+                let _ = self.failed("stopping all effects", hr);
+            }
+        }
+        if let Err(hr) = self.di.unacquire() {
+            let _ = self.failed("Unacquire", hr);
+        }
+        self.held = false;
+        log("stopped, unloaded and released");
+        self.put_autocentre_back()
+    }
+
+    fn upload(&mut self, p: Params) -> io::Result<()> {
+        self.held()?;
+        let to_di = |v: i64, full: i64| (v * i64::from(DI_MAX) / full) as i32;
+        let shape = match p {
+            // (Positive pushes left, as the level does: the sign is kept.)
+            Params::Constant { level, .. } => Shape::Constant(to_di(level.into(), 32767).clamp(-DI_MAX, DI_MAX)),
+            // (Never a negative coefficient: it would drive the wheel.)
+            Params::Spring { coefficient, saturation } => Shape::Spring {
+                coefficient: to_di(coefficient.max(0).into(), 32767),
+                saturation: to_di(saturation.into(), 65535) as u32,
+            },
+        };
+        let e = p.effect();
+        let done = if self.made[slot(e)] { self.di.set(e, shape) } else { self.di.create(e, shape, LEASE_US) };
+        match done {
+            Ok(()) => {
+                self.made[slot(e)] = true;
+                Ok(())
+            }
+            Err(hr) => Err(self.failed("sending an effect", hr)),
+        }
+    }
+
+    fn play(&mut self, e: Effect) -> io::Result<()> {
+        self.held()?;
+        self.di.start(e).map_err(|hr| self.failed("Start", hr))
+    }
+
+    fn stop(&mut self, e: Effect) -> io::Result<()> {
+        if !self.made[slot(e)] {
+            return Ok(());
+        }
+        self.di.stop(e).map_err(|hr| self.failed("Stop", hr))
+    }
+
+    /// Not ours to set: see [`Backend::acquire`].
+    fn autocentre(&mut self, _value: u16) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn position(&mut self) -> Option<f32> {
+        if !self.held {
+            return None;
+        }
+        match self.di.position() {
+            Ok(v) => Some(v),
+            Err(hr) => {
+                let _ = self.failed("reading the steering", hr);
+                None
+            }
+        }
+    }
+
+    fn turns_autocentre_off(&self) -> bool {
+        self.was == Some(true)
+    }
+
+    fn restore(&mut self, _default: u16) -> io::Result<()> {
+        // (A marker is written only for a wheel whose autocentre was on.)
+        self.di.set_autocentre(true).map_err(|hr| self.failed("putting autocentre back", hr))
+    }
+}
+
+impl<D: Di> Drop for DiWheel<D> {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
+#[cfg(test)]
+mod tests;
