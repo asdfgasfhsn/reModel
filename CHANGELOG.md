@@ -18,12 +18,14 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
 - **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, the Steam Deck and Windows. You feel the walls and the centring. Turn it on in Settings > Controls > **Wheel force**: a short test (answered by keys, mouse or gamepad, and by turning the wheel except on Windows) finds the direction, lets you choose a stop key or wheel button, and sets the strength. F10 and your stop button stop it at once; the pause menu turns it on again. It is off unless you turn it on; only the G29, G27, G25, DFGT, DFP and older Logitech wheels get force (not the G920 or G923 yet, nor direct drive or unknown wheels); F10 is no longer a key a game can be given, and **nobody has tried it on a real wheel**. **The Windows side has never even run**: it is built and tested only against a stand-in, sends at most 30% of the wheel's strength (60% on Linux), starts at 5% strength with centring off, and wants a G29's switch at PS4 (PS3 on Linux). Not on macOS. See docs/play.md, "Wheel force".
 
-## Unreleased (0.24.0-rc2)
+## 0.24.0-rc2 (2026-12-25)
+
+The changes since 0.24.0-rc1, found by trying it on a Mac and by the first full test run on Windows. The light at the corners and the new wording on the Mac have not been looked at on a Mac yet.
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
 - On a Mac, choosing the ROM folder no longer brings up macOS's question about network volumes unless you open one.
 - On a Mac, macOS's question about finding devices on your local network now says why: reModel looks for link play games hosted there.
-- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes.
+- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes. In link play, one network packet that is too large no longer holds up the ones behind it.
 - With a curved CRT filter and a lit bezel, the frame's light no longer goes dark at the corners: it is taken from the picture, not from the black outside the curve.
 
 ## 0.24.0-rc1 (2026-12-24): screen filters
