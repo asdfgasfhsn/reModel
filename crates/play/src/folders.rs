@@ -290,10 +290,14 @@ pub struct Place {
 /// The folders under `root`, and under the user's own folder there, as drives.
 #[cfg(not(windows))]
 fn mounted(root: &Path, user: &str, out: &mut Vec<Place>) {
-    // (A Mac's start-up disk is a link to `/` there: not a drive to choose.)
+    // By the names and kinds the folder itself holds, never a question to a
+    // drive: a Mac asks the user before a program may touch a network one. (Its
+    // start-up disk is a link to `/` there: not a drive to choose.)
     let dirs = |p: &Path| {
-        let mut v = list(p, &AtomicBool::new(false)).dirs;
-        v.retain(|d| !same(&d.1, Path::new("/")));
+        let all = fs::read_dir(p).into_iter().flatten().flatten();
+        let real = all.filter(|e| !hidden(e) && e.file_type().is_ok_and(|k| k.is_dir()));
+        let mut v: Vec<_> = real.map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect();
+        v.sort();
         v
     };
     for (name, path) in dirs(root) {
