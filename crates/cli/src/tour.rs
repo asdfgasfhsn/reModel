@@ -260,6 +260,7 @@ pub fn cut(item: &str, frame: u64) -> Option<String> {
 /// (nothing earlier is in it), started there if it began before, dropped if
 /// it ended before. A repeating item that began before `frame` cannot be
 /// started late (its beat is counted from its first frame): an error.
+#[cfg_attr(not(all(feature = "serve", unix)), allow(dead_code))]
 pub fn tail(item: &str, frame: u64) -> Result<Option<String>, String> {
     let Some((what, frames)) = item.rsplit_once('@') else { return Ok(Some(item.to_string())) };
     let Some((from, to)) = item_range(item) else { return Ok(Some(item.to_string())) };
@@ -335,6 +336,7 @@ pub struct ValueDef {
 /// value table (`racing|screen=7|...`), so `until screen racing` and the
 /// like read it. Numbers may be hex.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(all(feature = "serve", unix)), allow(dead_code))]
 pub struct StateDef {
     pub name: String,
     pub value: String,
@@ -344,6 +346,7 @@ pub struct StateDef {
 
 /// The game's named states (the `NAME|VALUE=NUMBER|note` lines of the value
 /// table), in file order. [`value_table`] skips them.
+#[cfg_attr(not(all(feature = "serve", unix)), allow(dead_code))]
 pub fn state_table(text: &str) -> Result<Vec<StateDef>, String> {
     let mut out: Vec<StateDef> = Vec::new();
     for (n, line) in text.lines().enumerate() {

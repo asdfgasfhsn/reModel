@@ -2559,12 +2559,11 @@ mod locate_tests {
         }
         let root = tmp("e2e");
         let cachedir = tmp("e2e-cache");
-        let abs = |p: &Path| fs::canonicalize(p).unwrap();
         for (i, p) in sets.iter().enumerate() {
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             let target = if i == 0 { name } else { format!("renamed_{name}") };
             #[cfg(unix)]
-            std::os::unix::fs::symlink(abs(p), root.join(target)).unwrap();
+            std::os::unix::fs::symlink(fs::canonicalize(p).unwrap(), root.join(target)).unwrap();
             #[cfg(not(unix))]
             fs::copy(p, root.join(target)).unwrap();
         }
