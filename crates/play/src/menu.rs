@@ -581,6 +581,11 @@ impl Menu {
         self.on_pages() && self.pages.tries()
     }
 
+    /// Controls waits for any gamepad, and keys still work the page.
+    pub fn pages_asks_pads(&self) -> bool {
+        self.on_pages() && self.pages.asks_pads()
+    }
+
     /// The same as [`Menu::pages_listen`], for what a pad may give (not a key).
     pub fn pages_listen_pad(&self) -> bool {
         self.pages_listen() && self.pages.listens_to_pads()

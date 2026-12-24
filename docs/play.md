@@ -4487,9 +4487,35 @@ comments, and lines it can't read, are dropped from it. An older version of
 the player that saves a game's `controls.txt` drops that game's lines for
 named devices; it does not touch the others.
 
-**One particular gamepad** can be bound too, by the names of its buttons and
-axes: two arcade sticks that show up as Xbox 360 controllers, one for each
-lever of Virtual-On, are in `<data>/controls/kind-twin-stick.txt`
+#### Two arcade sticks
+
+Two arcade sticks that each show up as a gamepad, one for each lever of
+Virtual-On, are set up in the menu: Settings > Controls, **Twin sticks**,
+**Set up two sticks** (greyed until two gamepads are connected). Push the
+left stick up, then press its trigger (Left shot) and its top button (Left
+dash); then the same on the right. The other directions come from the same
+lever, whether the stick sends a d-pad or an analog stick. The left stick's
+Back and Start become Coin and Start, beside whatever another device has bound
+there (change them in their rows). What you skip on a stick you answer for is
+left unbound. While it
+asks, gamepads answer and don't move the page: the keyboard or mouse works
+the buttons, and holding B stops. Nothing is written until the right stick
+has been asked.
+
+Afterwards both sticks are cards on the page and each input shows its
+binding. **Swap the two** is under Devices there. **Reset twin stick
+bindings** makes them ordinary gamepads again, and unbinds any other device
+bound by name for twin stick games. Sticks of one model can't be
+told apart after a restart, so the game asks once a session for a press on
+the left one. Nobody here has tried this with real arcade sticks: it is
+tested with simulated gamepads.
+
+#### One particular gamepad
+
+A gamepad can be bound by hand too, by the names of its buttons and axes.
+The menu above writes this into
+`<data>/controls/kind-twin-stick.txt` for two sticks that show up as Xbox 360
+controllers:
 
 ```text
 os = windows
@@ -4571,6 +4597,8 @@ gives that game anything, and the press that answers is not the game's.
   known then), or where each has buttons and axes of its own, as one wheel
   that shows as two devices. Two like that which came the other way round do
   nothing: use the Swap row below.
+- For the two sticks of a twin stick game the question reads "Which stick is
+  which?".
 - **Swap the two**, under Devices on the Controls page (Esc menu > Settings >
   Controls), exchanges them at any time.
   The row is there while the game has different uses for two of one model.

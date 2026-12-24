@@ -386,7 +386,9 @@ impl Controls {
 
     /// Where there are a named device's meters.
     pub(super) fn try_device(&self, v: &View, p: &mut Page) {
-        if devices::meters(v).is_some() {
+        // (Sticks that are gamepads move the page: there is nothing to try.)
+        let named = v.joy.devices(Some(v.b)).into_iter().any(|d| d.connected && d.class == Class::Named);
+        if named && devices::meters(v).is_some() {
             p.groups.push(Group::new("Try it", vec![Entry::Row(self.try_row(ClassSel::Named, v))]));
         }
     }

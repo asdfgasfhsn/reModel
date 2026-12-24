@@ -719,6 +719,11 @@ impl Pages {
         self.controls.end_try();
     }
 
+    /// Controls waits for any gamepad, and keys still work the page.
+    pub fn asks_pads(&self) -> bool {
+        self.listens() && self.controls.asks_pads()
+    }
+
     /// The input waited for may be a pad's.
     pub fn listens_to_pads(&self) -> bool {
         self.listens() && !self.controls.listens_to_keys()

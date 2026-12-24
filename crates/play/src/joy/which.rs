@@ -23,6 +23,8 @@ pub struct WhoAsk {
     /// The last press was on something that only the other one has bound:
     /// no answer.
     pub wrong: bool,
+    /// It is a gamepad that is one of two arcade sticks, a lever each.
+    pub sticks: bool,
 }
 
 impl WhoAsk {
@@ -30,6 +32,10 @@ impl WhoAsk {
     pub fn text(&self) -> String {
         if self.wrong {
             return format!("That button belongs to the other one. Press another on the one for: {}", self.does);
+        }
+        if self.sticks {
+            let side = if self.does == LEFT { "left" } else { "right" };
+            return format!("Which stick is which? Press a button on the {side} one.");
         }
         format!("Which {} is which? Press a button on the one for: {}", self.name, self.does)
     }
@@ -62,7 +68,17 @@ pub(super) struct Which {
     said: Option<Instant>,
     /// A capture that begins once it is answered.
     pub(super) waiting: Option<Target>,
+    /// The gamepads' model that was pressed for it.
+    pressed: Option<Model>,
+    /// Something to say once of the two sticks.
+    note: Option<String>,
+    /// Which of the two sticks were there when last looked.
+    sticks_were: Option<[bool; 2]>,
 }
+
+/// What a device that has only one lever's things is to the player.
+const LEFT: &str = "Left stick";
+const RIGHT: &str = "Right stick";
 
 #[derive(Clone, PartialEq)]
 struct Ask {
@@ -150,8 +166,11 @@ impl Joy {
         let i = pick(&uses)?;
         let roles = uses[i].iter().map(|u| Joy::role_of(b, u.0)).collect();
         let does = does(roles, b.kind(), |r| Joy::role_label(b, r));
-        let name = self.name_of(DeviceKey { model, unit: open[i] });
-        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
+        let key = DeviceKey { model, unit: open[i] };
+        let name = self.name_of(key);
+        let pad = self.dev(key).is_some_and(|d| self.class(d) == Class::Pad);
+        let sticks = pad && [LEFT, RIGHT].contains(&does.as_str());
+        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false, sticks }, others: others(&uses, i) })
     }
 
     /// The question before something new is bound: a unit's bindings in any
@@ -165,7 +184,8 @@ impl Joy {
         let i = pick(&uses)?;
         let name = self.name_of(DeviceKey { model, unit: open[i] });
         let does = say[i].first().cloned().unwrap_or_default();
-        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
+        let who = WhoAsk { model, name, unit: open[i], does, wrong: false, sticks: false };
+        Some(Ask { who, others: others(&uses, i) })
     }
 
     /// What is bound to each of `units` in any game, and it in words, the
@@ -251,6 +271,9 @@ impl Joy {
     /// The question in words, when it is time to say it (again). (Not a
     /// capture's: its page has it.)
     pub fn who_said(&mut self, now: Instant) -> Option<String> {
+        if let Some(note) = self.which.note.take() {
+            return Some(note);
+        }
         let text = self.asked().filter(|_| self.which.waiting.is_none())?.text();
         let due = self.which.said.is_none_or(|t| now.saturating_duration_since(t) >= AGAIN);
         due.then(|| {
@@ -259,9 +282,27 @@ impl Joy {
         })
     }
 
+    /// What a capture has to ask first. Of gamepads only once one of them is
+    /// pressed ([`pad_first`](Self::pad_first)): a wheel is bound without.
+    fn capture_ask(&self, b: &Bindings) -> Option<Ask> {
+        let pad = |m: Model| self.devs.iter().any(|d| d.key.model == m && self.class(d) == Class::Pad);
+        let models = self.models().into_iter().filter(|m| !pad(*m) || self.which.pressed == Some(*m));
+        models.into_iter().find_map(|m| self.who_bound(m, b))
+    }
+
+    /// A gamepad of `model` was pressed for `target`: true if it has to be
+    /// asked about first. The capture waits.
+    pub fn pad_first(&mut self, model: Model, target: Target, b: &Bindings) -> bool {
+        if self.who_bound(model, b).is_none() {
+            return false;
+        }
+        self.which.pressed = Some(model);
+        self.ask_before(target, b)
+    }
+
     /// A capture for `target` has to wait for an answer first.
     pub(super) fn ask_before(&mut self, target: Target, b: &Bindings) -> bool {
-        let ask = self.models().into_iter().find_map(|m| self.who_bound(m, b));
+        let ask = self.capture_ask(b);
         let wait = ask.is_some();
         if wait {
             (self.capture, self.cal) = (None, None);
@@ -274,7 +315,7 @@ impl Joy {
     /// Where a capture that waits for an answer is; None once it runs.
     pub(super) fn which_first(&mut self, b: &Bindings, now: Instant) -> Option<CaptureState> {
         let target = self.which.waiting?;
-        let ask = self.models().into_iter().find_map(|m| self.who_bound(m, b));
+        let ask = self.capture_ask(b);
         self.ask(ask);
         if let Some(a) = self.asked() {
             return Some(CaptureState::Which(a));
@@ -282,16 +323,23 @@ impl Joy {
         if self.which.quiet.is_some() {
             return Some(CaptureState::Waiting { moving: None, let_go: true, again: false });
         }
-        self.which.waiting = None;
+        (self.which.waiting, self.which.pressed) = (None, None);
         self.capture_begin(target, b, now);
         None
     }
 
     /// The capture that waited is given up.
     pub(super) fn which_dropped(&mut self) {
+        self.which.pressed = None;
         if self.which.waiting.take().is_some() {
             self.which.asking = None;
         }
+    }
+
+    /// As at the next start of the program.
+    #[cfg(test)]
+    pub fn forget_session(&mut self) {
+        self.which = Which::default();
     }
 
     /// Every connected unit of a model is the one its bindings mean.
@@ -419,6 +467,11 @@ impl Joy {
         if self.open(model).len() == 1 {
             self.all_known(model);
         }
+        if a.who.sticks {
+            let side = &a.who.does;
+            self.which.note =
+                Some(format!("{side}: the one you pressed. Wrong way round? Swap the two in Settings, Controls."));
+        }
         self.which.quiet = Some((id, by));
         // (`playing` asks for the next, if there is one.)
         self.which.asking = None;
@@ -452,6 +505,7 @@ impl Joy {
     pub fn who_pad(&mut self, id: Id, ev: crate::pad::Event) -> bool {
         use crate::pad::Event;
         use gilrs::Button::{Mode, Select, Start};
+        self.saw(id, ev);
         if !self.is_kept(id) {
             return false;
         }
@@ -472,6 +526,231 @@ impl Joy {
             }
             _ => true,
         }
+    }
+}
+
+/// The two levers' own roles, left beside right.
+fn lever_roles() -> impl Iterator<Item = [RoleKind; 2]> {
+    use romset::controls::Dir::{Down, Left, Right, Up};
+    let levers = [Up, Down, Left, Right].map(|d| [RoleKind::LeftLever(d), RoleKind::RightLever(d)]);
+    levers.into_iter().chain([1, 2].map(|n| [RoleKind::LeftButton(n), RoleKind::RightButton(n)]))
+}
+
+/// Two arcade sticks that are gamepads, one for each lever of a twin stick
+/// cabinet.
+impl Joy {
+    /// What a standard pad holds now, kept from every event of it.
+    fn saw(&mut self, id: Id, ev: crate::pad::Event) {
+        use crate::pad::Event;
+        use gilrs::Axis as G;
+        let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
+        let of = |b| PadButton::ALL.into_iter().find(|p| crate::controls::button(*p) == b);
+        match ev {
+            Event::Pressed(b) => d.held.extend(of(b).filter(|p| !d.held.contains(p))),
+            Event::Released(b) => d.held.retain(|p| Some(*p) != of(b)),
+            Event::Axis(a, v) => {
+                let (axis, v) = match a {
+                    G::LeftStickX => (PadAxis::LeftStickX, v),
+                    G::LeftStickY => (PadAxis::LeftStickY, -v),
+                    G::RightStickX => (PadAxis::RightStickX, v),
+                    G::RightStickY => (PadAxis::RightStickY, -v),
+                    _ => return,
+                };
+                let way = |negative| PadButton::stick_dir(axis, negative);
+                d.held.retain(|p| Some(*p) != way(true) && Some(*p) != way(false));
+                d.held.extend(way(v < 0.0).filter(|_| v.abs() > 0.6));
+            }
+        }
+    }
+
+    pub fn pad_held(&self, key: DeviceKey) -> &[PadButton] {
+        self.dev(key).map_or(&[], |d| &d.held)
+    }
+
+    /// The gamepads that are connected and not set aside.
+    pub fn gamepads(&self) -> Vec<DeviceKey> {
+        let pads = self.devs.iter().filter(|d| self.class(d) == Class::Pad && !self.ignored(d.key.model));
+        let mut v: Vec<DeviceKey> = pads.map(|d| d.key).collect();
+        v.sort();
+        v
+    }
+
+    /// A gamepad's name, numbered where there is another of its model.
+    pub fn pad_name(&self, key: DeviceKey) -> String {
+        let other = |k: DeviceKey| k.model == key.model && k.unit != key.unit;
+        let bound = self.profiles.iter().flat_map(Profile::slots).flat_map(|s| s.1.joy.iter().flatten());
+        let two = key.unit > 1 || self.devs.iter().any(|d| other(d.key)) || bound.map(|t| t.device).any(other);
+        // (One that is away is called as the other of its model is.)
+        let same = self.devs.iter().find(|d| d.key.model == key.model);
+        let name = same.map_or_else(|| self.name_of(key), |d| d.name.clone());
+        if two {
+            format!("{name} ({})", key.unit)
+        } else {
+            name
+        }
+    }
+
+    /// The gamepad bound by name to each lever of the twin stick game of
+    /// `b`, left and right.
+    pub fn stick_sides(&self, b: &Bindings) -> [Option<DeviceKey>; 2] {
+        if b.kind() != Some(Cabinet::TwinStick) {
+            return [None; 2];
+        }
+        [0, 1].map(|side| {
+            let slots = lever_roles().filter_map(|r| Joy::slot(b, RoleRef::Role(r[side])));
+            slots.flat_map(|s| b.joy_for(s)).find(|t| t.element.is_pad()).map(|t| t.device)
+        })
+    }
+
+    /// The tokens a role has here: the game's own, else the kind's.
+    fn line(&self, role: RoleKind, b: &Bindings) -> Option<Vec<JoyToken>> {
+        let role = RoleRef::Role(role);
+        let own = Joy::slot(b, role).and_then(|s| b.joy(s));
+        let kind = || self.role_in(b, role).and_then(|r| self.under(b)?.get(r)?.joy.as_deref());
+        own.or_else(kind).map(<[_]>::to_vec)
+    }
+
+    /// Set a role's tokens for every game of `b`'s kind, and drop what the
+    /// game says of it for itself.
+    fn put(&mut self, role: RoleKind, tokens: Option<Vec<JoyToken>>, b: &mut Bindings) {
+        let role = RoleRef::Role(role);
+        if let Some(s) = Joy::slot(b, role) {
+            b.set_joy(s, None);
+        }
+        if let Some(r) = self.role_in(b, role) {
+            self.entry(b, r, |e| e.joy = tokens);
+            self.changed(Scope::Kind, b);
+        }
+    }
+
+    /// Exchange two units, in what `b` and its kind have bound too.
+    fn renumber(&mut self, model: Model, units: [u8; 2], b: &mut Bindings, list: &mut [(RoleKind, Vec<JoyToken>)]) {
+        let [x, y] = units;
+        self.exchange(model, x, y);
+        let turn = |t: &mut JoyToken| {
+            if t.device.model == model {
+                t.device.unit = match t.device.unit {
+                    u if u == x => y,
+                    u if u == y => x,
+                    u => u,
+                };
+            }
+        };
+        list.iter_mut().flat_map(|l| &mut l.1).for_each(turn);
+        for slot in b.slots().iter().map(|s| s.0).collect::<Vec<_>>() {
+            if let Some(mut v) = b.joy(slot).map(<[_]>::to_vec) {
+                v.iter_mut().for_each(turn);
+                b.set_joy(slot, Some(v));
+            }
+        }
+        if let Some(p) = self.under_mut(b) {
+            let all = p.slots().iter().filter_map(|(s, e)| Some((*s, e.joy.clone()?))).collect::<Vec<_>>();
+            for (s, mut v) in all {
+                v.iter_mut().for_each(turn);
+                p.set_joy(s, Some(v));
+            }
+        }
+        self.changed(Scope::Kind, b);
+    }
+
+    /// Bind each role's tokens (none: unbound), for every game of `b`'s kind.
+    /// The sticks of one model are numbered left first, whatever order they
+    /// connected in: at the next start the left one is asked for, and alone
+    /// it is taken as the left.
+    pub fn set_sticks(&mut self, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
+        let mut list = list.to_vec();
+        let now = self.stick_sides(b);
+        // Each side's stick: the one in `list`, else the one there already.
+        let sides = [0, 1].map(|side| {
+            let lever = |r: &RoleKind| lever_roles().any(|p| p[side] == *r);
+            let said = list.iter().filter(|l| lever(&l.0)).find_map(|l| l.1.first()).map(|t| t.device);
+            let key = said.or(now[side])?;
+            self.dev(key).map(|d| (d.id, key.model))
+        });
+        let mut first = None;
+        for (id, model) in sides.into_iter().flatten() {
+            let want = if first == Some(model) { 2 } else { 1 };
+            first = Some(model);
+            let unit = self.devs.iter().find(|d| d.id == id).map_or(want, |d| d.key.unit);
+            if unit != want {
+                self.renumber(model, [unit, want], b, &mut list);
+            }
+        }
+        for (role, tokens) in &list {
+            self.put(*role, (!tokens.is_empty()).then(|| tokens.clone()), b);
+        }
+        for (id, model) in sides.into_iter().flatten() {
+            self.all_known(model);
+            // (Its name is kept: it is shown when it is away.)
+            if let Some(key) = self.devs.iter().find(|d| d.id == id).map(|d| d.key) {
+                self.known(key);
+            }
+        }
+    }
+
+    /// The left stick becomes the right one, and the right the left.
+    pub fn swap_sticks(&mut self, b: &mut Bindings) -> Result<(), JoyError> {
+        let [Some(l), Some(r)] = self.stick_sides(b) else { return Err(JoyError("There are no two sticks".into())) };
+        if l.model == r.model {
+            if self.dev(l).is_none() || self.dev(r).is_none() {
+                return Err(JoyError("Connect both sticks".into()));
+            }
+            // They go by their numbers: exchange those.
+            self.exchange(l.model, l.unit, r.unit);
+            self.who_cancel(l.model);
+            return Ok(());
+        }
+        let other = |d: DeviceKey| {
+            if d == l {
+                r
+            } else if d == r {
+                l
+            } else {
+                d
+            }
+        };
+        // A lever's whole line goes across; Coin and Start stay, and only
+        // the sticks' tokens in them change hands.
+        let pairs = lever_roles().flat_map(|p| [(p[0], p[1]), (p[1], p[0])]);
+        let mut now: Vec<_> = pairs.map(|(to, from)| (to, self.line(from, b))).collect();
+        for role in [RoleKind::Coin, RoleKind::Start] {
+            let Some(line) = self.line(role, b).filter(|v| v.iter().any(|t| [l, r].contains(&t.device))) else {
+                continue;
+            };
+            now.push((role, Some(line.into_iter().map(|t| JoyToken { device: other(t.device), ..t }).collect())));
+        }
+        // (All read before any is changed.)
+        for (role, tokens) in now {
+            self.put(role, tokens, b);
+        }
+        for model in [l.model, r.model] {
+            self.all_known(model);
+        }
+        Ok(())
+    }
+
+    /// Once a frame while the game of `b` plays: note what to say of a stick
+    /// that is not there ([`who_said`](Self::who_said) says it).
+    pub fn watch_sticks(&mut self, b: &Bindings) {
+        let [Some(l), Some(r)] = self.stick_sides(b) else { return };
+        let here = [l, r].map(|k| self.dev(k).is_some());
+        let was = self.which.sticks_were.replace(here);
+        let note = match (was, here) {
+            (None, [true, false]) if l.model == r.model => {
+                "One of the two sticks is connected. It plays the left \
+                lever. Connect the other and you are asked which is which."
+            }
+            (Some([true, true]), [false, true]) => {
+                "Left stick unplugged. The right one plays on. Plug it back in: \
+                it is known again, with no question."
+            }
+            (Some([true, true]), [true, false]) => {
+                "Right stick unplugged. The left one plays on. Plug it back in: \
+                it is known again, with no question."
+            }
+            _ => return,
+        };
+        self.which.note = Some(note.into());
     }
 }
 

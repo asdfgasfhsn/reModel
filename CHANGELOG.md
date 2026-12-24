@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.25.0 (unreleased)
+
+- **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
+
 ## Unreleased (0.24.0-rc2)
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.

@@ -700,6 +700,8 @@ impl Setup {
         Steps {
             // What was found is kept (`leave_setup`).
             back: StepBack::Leave,
+            answers: false,
+            warn: false,
             heading: "Set up".into(),
             steps: names.into_iter().map(String::from).collect(),
             at,

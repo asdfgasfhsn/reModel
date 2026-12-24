@@ -1715,3 +1715,429 @@ fn next_view_comes_before_the_single_views() {
         assert_eq!(input(&mut d, "pad.view1"), "Not set");
     }
 }
+
+/// Two arcade sticks of one model that show up as Xbox 360 controllers
+/// (docs/play.md), or of two models.
+const XBOX: (u16, u16) = (0x045e, 0x028e);
+const STICKS: &str = "Xbox 360 Controller";
+
+fn sticks(other: (u16, u16)) -> Desk {
+    let mut d = Desk::new("von");
+    d.rig.pad(0, XBOX, STICKS);
+    d.rig.pad(1, other, STICKS);
+    d
+}
+
+fn tap(d: &mut Desk, id: DeviceId, b: PadButton) {
+    let g = crate::controls::button(b);
+    d.rig.j.who_pad(id, crate::pad::Event::Pressed(g));
+    d.press(Some(id), Pressed::Button(b));
+    d.rig.j.who_pad(id, crate::pad::Event::Released(g));
+}
+
+/// The left stick pushed up, as a stick rather than a d-pad.
+fn push(d: &mut Desk, id: DeviceId) {
+    d.rig.j.who_pad(id, crate::pad::Event::Axis(gilrs::Axis::LeftStickY, 1.0));
+    d.press(Some(id), Pressed::Axis(PadAxis::LeftStickY, true));
+    d.rig.j.who_pad(id, crate::pad::Event::Axis(gilrs::Axis::LeftStickY, 0.0));
+}
+
+fn answer(d: &mut Desk, id: DeviceId, stick: bool) {
+    if stick {
+        push(d, id);
+    } else {
+        tap(d, id, PadButton::DPadUp);
+    }
+    tap(d, id, PadButton::South);
+    tap(d, id, PadButton::East);
+}
+
+fn begin(d: &mut Desk) {
+    d.act(Event::Activate("sticks".into()));
+    assert!(d.page.asks_pads() && d.page.listens() && !d.page.listens_to_keys());
+}
+
+fn set_up_sticks(d: &mut Desk, stick: bool) {
+    begin(d);
+    answer(d, 0, stick);
+    answer(d, 1, stick);
+    assert!(!d.page.listens(), "the last step's buttons are the pads' again");
+}
+
+/// What `controls/kind-twin-stick.txt` would hold, slot by slot.
+fn lines(p: &romset::bindings::profile::Profile) -> Vec<String> {
+    let mut v: Vec<String> =
+        p.slots().iter().filter_map(|(s, e)| Some(format!("{s:?} {:?}", e.joy.as_ref()?))).collect();
+    v.sort();
+    v
+}
+
+/// The first text example under "One particular gamepad", its lever and
+/// buttons of the kind.
+fn documented(up: [&str; 4]) -> Vec<String> {
+    let doc = include_str!("../../../../../docs/play.md");
+    let block = doc.split("#### One particular gamepad").nth(1).unwrap().split("```").nth(1).unwrap();
+    let here = format!("os = {}", romset::bindings::joy::this_os());
+    let mut text = block.trim_start_matches("text").replace("os = windows", &here);
+    for (from, to) in ["DPadUp", "DPadDown", "DPadLeft", "DPadRight"].into_iter().zip(up) {
+        text = text.replace(from, to);
+    }
+    lines(&romset::bindings::profile::Profile::parse(&text, romset::bindings::RESERVED_KEYS))
+}
+
+#[test]
+fn two_sticks_are_set_up_and_the_file_says_what_the_docs_do() {
+    let stick_dirs = ["LeftStickUp", "LeftStickDown", "LeftStickLeft", "LeftStickRight"];
+    for (stick, names) in [(false, ["DPadUp", "DPadDown", "DPadLeft", "DPadRight"]), (true, stick_dirs)] {
+        let mut d = sticks(XBOX);
+        assert!(
+            matches!(find(&mut d, "sticks").control, Control::Link { value, .. } if value == "2 gamepads connected")
+        );
+        set_up_sticks(&mut d, stick);
+        let s = steps(&mut d);
+        assert_eq!((s.at, s.prompt.as_str()), (2, "Both sticks are set"));
+        assert_eq!(s.buttons, ["Done", "Swap the two", "Start again"]);
+        assert!(s.note.contains("same model"), "{}", s.note);
+        assert!(d.said.contains(&Outcome::KeepBindings));
+        let kind = d.rig.b.kind().unwrap();
+        assert_eq!(lines(d.rig.j.profile(kind)), documented(names));
+        assert_eq!(d.act(Event::Button(0)), [Outcome::Focus("device.lup".into())]);
+        let lever = if stick { "L stick ↑" } else { "D-pad ↑" };
+        assert_eq!(input(&mut d, "device.lup"), format!("{lever} · {STICKS} (1)"));
+        assert_eq!(input(&mut d, "device.rshot"), format!("A · {STICKS} (2)"));
+        let p = page(&mut d);
+        let used: Vec<_> = p.devices.iter().map(|c| (c.name.clone(), c.used_for.clone())).collect();
+        assert_eq!(used[0], (format!("{STICKS} (1)"), "Left stick, Start, Coin".into()));
+        assert_eq!(used[1], (format!("{STICKS} (2)"), "Right stick".into()));
+        // Just set: nothing is asked, and both pads are the game's by name.
+        assert_eq!(d.rig.j.who(&d.rig.b), None);
+        assert_eq!(d.rig.j.claims(&d.rig.b), [0, 1]);
+        assert_eq!(problems(&all(&mut d), &[]), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn the_left_stick_again_is_said_and_waited_past() {
+    let mut d = sticks(XBOX);
+    begin(&mut d);
+    answer(&mut d, 0, false);
+    tap(&mut d, 0, PadButton::DPadUp);
+    let s = steps(&mut d);
+    assert_eq!((s.at, s.warn), (1, true));
+    assert_eq!(s.lead, "That was the left stick again. Push the other one.");
+    // Start, Select and a lever's other ways are no answer to anything.
+    tap(&mut d, 1, PadButton::DPadDown);
+    tap(&mut d, 1, PadButton::South);
+    assert_eq!(steps(&mut d).prompt, "Push the right stick up");
+    tap(&mut d, 1, PadButton::DPadUp);
+    assert!(!steps(&mut d).warn);
+    tap(&mut d, 1, PadButton::Start);
+    tap(&mut d, 1, PadButton::DPadUp);
+    assert_eq!(steps(&mut d).prompt, "Press the right stick's trigger");
+}
+
+#[test]
+fn skip_stop_and_start_again() {
+    let mut d = sticks(XBOX);
+    let kind = d.rig.b.kind().unwrap();
+    begin(&mut d);
+    answer(&mut d, 0, false);
+    // Stop here: nothing was changed.
+    assert_eq!(d.act(Event::Button(2)), [Outcome::Focus("sticks".into())]);
+    assert!(lines(d.rig.j.profile(kind)).is_empty() && !d.page.listens());
+    // Start again forgets what was answered.
+    begin(&mut d);
+    tap(&mut d, 1, PadButton::DPadUp);
+    d.act(Event::Button(1));
+    assert_eq!(steps(&mut d).prompt, "Push the left stick up");
+    // Skip the left trigger and the right top button.
+    tap(&mut d, 0, PadButton::DPadUp);
+    d.act(Event::Button(0));
+    tap(&mut d, 0, PadButton::East);
+    tap(&mut d, 1, PadButton::DPadUp);
+    tap(&mut d, 1, PadButton::South);
+    d.act(Event::Button(0));
+    assert_eq!(steps(&mut d).at, 2);
+    d.act(Event::Button(0));
+    assert_eq!(input(&mut d, "device.lshot"), "Not set");
+    assert_eq!(input(&mut d, "device.rdash"), "Not set");
+    assert!(input(&mut d, "device.ldash").starts_with("B · "));
+}
+
+#[test]
+fn a_swap_and_a_reset() {
+    for other in [XBOX, (0x1209, 0x0001)] {
+        let mut d = sticks(other);
+        set_up_sticks(&mut d, false);
+        let before = d.rig.j.stick_sides(&d.rig.b);
+        d.act(Event::Button(1));
+        let after = d.rig.j.stick_sides(&d.rig.b);
+        // The physical pad 1 is the left one now.
+        let left = d.rig.j.gamepads().into_iter().find(|k| Some(*k) == after[0]).unwrap();
+        assert_eq!(left.model, before[1].unwrap().model, "{other:?}");
+        let up = Element::of_pad_button(PadButton::DPadUp);
+        let token =
+            romset::bindings::joy::JoyToken { device: left, element: up, part: romset::bindings::joy::Part::Whole };
+        assert_eq!(d.rig.b.joy_for(d.rig.b.slot_named("lup").unwrap()), [token]);
+        assert_eq!(d.rig.b.joy_for(d.rig.b.slot_named("coin1").unwrap())[0].device, left);
+        d.rig.j.who_pad(1, crate::pad::Event::Pressed(gilrs::Button::North));
+        assert_eq!(d.rig.j.pad_held(left), [PadButton::North], "it is pad 1");
+        d.act(Event::Button(0));
+        // Again from the page's row.
+        d.act(Event::Activate("swap".into()));
+        assert_eq!(d.rig.j.stick_sides(&d.rig.b)[0].map(|k| k.model), before[0].map(|k| k.model));
+        // Reset: ordinary pads again, with no claim and nothing named.
+        assert!(find(&mut d, "reset-bindings-device").help.contains("every other device bound by name"));
+        d.act(Event::Activate("reset-bindings-device".into()));
+        assert_eq!(d.rig.j.stick_sides(&d.rig.b), [None, None]);
+        assert!(d.rig.j.claims(&d.rig.b).is_empty());
+        assert_eq!(input(&mut d, "device.lup"), "Not set");
+    }
+}
+
+#[test]
+fn a_stick_that_is_away_keeps_its_set_up() {
+    let mut d = sticks(XBOX);
+    set_up_sticks(&mut d, false);
+    d.act(Event::Button(0));
+    d.rig.unplug(1);
+    let p = page(&mut d);
+    assert_eq!(p.devices[1].state, DeviceState::NotConnected);
+    assert_eq!(p.devices[1].name, format!("{STICKS} (2)"));
+    assert!(input(&mut d, "device.rup").ends_with("(2)"));
+    let row = find(&mut d, "sticks");
+    assert_eq!(row.unavailable.as_deref(), Some("Needs two gamepads: 1 connected"));
+    assert!(find(&mut d, "swap").unavailable.is_some());
+}
+
+#[test]
+fn one_gamepad_greys_the_row_and_an_unplug_ends_the_steps() {
+    let mut d = Desk::new("von");
+    d.rig.pad(0, XBOX, STICKS);
+    assert_eq!(find(&mut d, "sticks").unavailable.as_deref(), Some("Needs two gamepads: 1 connected"));
+    d.act(Event::Activate("sticks".into()));
+    assert!(!d.page.listens());
+    d.rig.pad(1, XBOX, STICKS);
+    begin(&mut d);
+    answer(&mut d, 0, false);
+    d.rig.unplug(0);
+    let out = d.poll();
+    assert!(words(&out).contains("Nothing was changed"), "{out:?}");
+    assert!(!d.page.listens() && lines(d.rig.j.profile(d.rig.b.kind().unwrap())).is_empty());
+    // Other games have no such row.
+    let mut d = Desk::new("vf2");
+    d.rig.pad(0, XBOX, STICKS);
+    assert!(!page(&mut d)
+        .groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .any(|e| matches!(e, Entry::Row(r) if r.id == "sticks")));
+}
+
+/// What is said over the game of the two sticks.
+#[test]
+fn the_game_says_which_stick_is_missing_or_asks_which_is_which() {
+    let mut d = sticks(XBOX);
+    set_up_sticks(&mut d, false);
+    let said = |d: &mut Desk| {
+        d.rig.j.watch_sticks(&d.rig.b);
+        d.rig.j.playing(Some(&d.rig.b), true);
+        d.rig.j.who_said(d.rig.now)
+    };
+    assert_eq!(said(&mut d), None);
+    d.rig.unplug(1);
+    assert!(said(&mut d).unwrap().starts_with("Right stick unplugged. The left one plays on."));
+    d.rig.pad(1, XBOX, STICKS);
+    assert_eq!(said(&mut d), None, "known again");
+    // The next start, with one plugged in.
+    let restart = |d: &mut Desk| {
+        for id in [0, 1] {
+            d.rig.unplug(id);
+        }
+        d.rig.j.forget_session();
+    };
+    restart(&mut d);
+    d.rig.pad(1, XBOX, STICKS);
+    assert!(said(&mut d).unwrap().starts_with("One of the two sticks is connected. It plays the left lever."));
+    assert_eq!(said(&mut d), None, "once");
+    d.rig.pad(0, XBOX, STICKS);
+    assert_eq!(said(&mut d).as_deref(), Some("Which stick is which? Press a button on the left one."));
+    d.rig.j.who_pad(0, crate::pad::Event::Pressed(gilrs::Button::South));
+    let after = said(&mut d).unwrap();
+    assert_eq!(after, "Left stick: the one you pressed. Wrong way round? Swap the two in Settings, Controls.");
+}
+
+/// The next start, the pads plugged in one at a time: what is said.
+fn next_start_says(d: &mut Desk, plugged: &[DeviceId], order: [DeviceId; 2]) -> [String; 2] {
+    for id in plugged {
+        d.rig.unplug(*id);
+    }
+    d.rig.j.forget_session();
+    order.map(|id| {
+        d.rig.pad(id, XBOX, STICKS);
+        d.rig.j.watch_sticks(&d.rig.b);
+        d.rig.j.playing(Some(&d.rig.b), true);
+        d.rig.j.who_said(d.rig.now).unwrap_or_default()
+    })
+}
+
+#[test]
+fn the_left_stick_is_number_one_whatever_order_they_connected_in() {
+    // An ordinary pad of the model first; then the left stick second.
+    for (pads, left, right) in [(3, 1, 2), (2, 1, 0)] {
+        let mut d = Desk::new("von");
+        for id in 0..pads {
+            d.rig.pad(id, XBOX, STICKS);
+        }
+        begin(&mut d);
+        answer(&mut d, left, false);
+        answer(&mut d, right, false);
+        d.act(Event::Button(0));
+        // Just set, each still answers for its own lever.
+        d.rig.j.who_pad(left, crate::pad::Event::Pressed(gilrs::Button::North));
+        let sides = d.rig.j.stick_sides(&d.rig.b);
+        assert_eq!(d.rig.j.pad_held(sides[0].unwrap()), [PadButton::North]);
+        assert_eq!(sides.map(|k| k.unwrap().unit), [1, 2]);
+        let all: Vec<DeviceId> = (0..pads).collect();
+        // Plugged in as before (the ordinary pad left out).
+        let mut order = [left, right];
+        order.sort();
+        let [one, two] = next_start_says(&mut d, &all, order);
+        assert!(one.starts_with("One of the two sticks is connected. It plays the left"), "{one}");
+        assert_eq!(two, "Which stick is which? Press a button on the left one.");
+    }
+}
+
+fn add(d: &mut Desk, role: K, id: DeviceId, b: PadButton) {
+    let t = d.rig.j.pad_token(id, &Pressed::Button(b), false).unwrap();
+    let at = Target { role: RoleRef::Role(role), scope: crate::joy::Scope::Kind };
+    d.rig.j.bind(&at, Token::Joy(t), How { take: false, add: true }, &mut d.rig.b).unwrap();
+}
+
+const OTHER: (u16, u16) = (0x1209, 0x0001);
+const THIRD: (u16, u16) = (0x1209, 0x0002);
+
+#[test]
+fn a_swap_carries_whole_lines_and_leaves_other_devices_coin_and_start() {
+    let mut d = sticks(OTHER);
+    d.rig.pad(2, THIRD, "Sample pad");
+    set_up_sticks(&mut d, false);
+    add(&mut d, K::LeftLever(romset::controls::Dir::Up), 0, PadButton::North);
+    add(&mut d, K::RightButton(1), 1, PadButton::West);
+    add(&mut d, K::Coin, 2, PadButton::North);
+    add(&mut d, K::Start, 2, PadButton::West);
+    let kind = d.rig.b.kind().unwrap();
+    let before = lines(d.rig.j.profile(kind));
+    let third = d.rig.j.gamepads()[2];
+    let of = |d: &Desk, slot| d.rig.b.joy_for(d.rig.b.slot_named(slot).unwrap()).to_vec();
+    let (rup, coin) = (of(&d, "rup"), of(&d, "coin1"));
+    d.rig.j.swap_sticks(&mut d.rig.b).unwrap();
+    assert_eq!(of(&d, "lup"), rup);
+    assert_eq!(of(&d, "rup").len(), 2, "both of the left's went across");
+    let swapped = of(&d, "coin1");
+    assert_eq!(swapped.len(), coin.len());
+    assert!(swapped.iter().any(|t| t.device == third) && swapped != coin);
+    d.rig.j.swap_sticks(&mut d.rig.b).unwrap();
+    assert_eq!(lines(d.rig.j.profile(kind)), before);
+}
+
+/// The names under "From your presses".
+fn pressed_rows(d: &mut Desk) -> Vec<String> {
+    let s = steps(d);
+    let groups = s.columns.iter().flatten().filter_map(|b| match b {
+        StepBlock::Rows(g) if g.title.as_deref() == Some("From your presses") => Some(g),
+        _ => None,
+    });
+    let rows = groups.flat_map(|g| &g.entries);
+    rows.filter_map(|e| if let Entry::Row(r) = e { Some(r.name.clone()) } else { None }).collect()
+}
+
+#[test]
+fn what_is_skipped_the_second_time_is_not_left_on_the_other_stick() {
+    let mut d = sticks(OTHER);
+    set_up_sticks(&mut d, false);
+    d.act(Event::Button(0));
+    // The other way round, the left trigger skipped.
+    begin(&mut d);
+    tap(&mut d, 1, PadButton::DPadUp);
+    d.act(Event::Button(0));
+    tap(&mut d, 1, PadButton::East);
+    answer(&mut d, 0, false);
+    assert_eq!(pressed_rows(&mut d).len(), 5, "{:?}", pressed_rows(&mut d));
+    d.act(Event::Button(0));
+    assert_eq!(input(&mut d, "device.lshot"), "Not set");
+    // The left one skipped entirely: the right can't be it.
+    begin(&mut d);
+    let left = d.rig.j.stick_sides(&d.rig.b)[0];
+    (0..3).for_each(|_| drop(d.act(Event::Button(0))));
+    tap(&mut d, 1, PadButton::DPadUp);
+    let s = steps(&mut d);
+    assert_eq!((s.lead.as_str(), s.warn), ("That one is the left stick already. Push the other one.", true));
+    answer(&mut d, 0, false);
+    assert_eq!(pressed_rows(&mut d).len(), 3);
+    assert_eq!(d.rig.j.stick_sides(&d.rig.b)[0], left);
+    // The right one skipped entirely, the old right taken as the left.
+    d.act(Event::Button(0));
+    begin(&mut d);
+    answer(&mut d, 0, false);
+    (0..3).for_each(|_| drop(d.act(Event::Button(0))));
+    assert_eq!(d.rig.j.stick_sides(&d.rig.b)[1], None);
+}
+
+#[test]
+fn coin_and_start_of_another_device_stay() {
+    let mut d = sticks(OTHER);
+    d.rig.pad(2, THIRD, "Sample pad");
+    add(&mut d, K::Coin, 2, PadButton::North);
+    set_up_sticks(&mut d, false);
+    let coin = d.rig.b.joy_for(d.rig.b.slot_named("coin1").unwrap());
+    let buttons: Vec<_> = coin.iter().map(|t| t.element.pad_button().unwrap()).collect();
+    assert_eq!(buttons, [PadButton::Select, PadButton::North]);
+}
+
+#[test]
+fn start_again_with_a_stick_away_says_why() {
+    let mut d = sticks(XBOX);
+    set_up_sticks(&mut d, false);
+    d.rig.unplug(1);
+    let out = d.act(Event::Button(2));
+    assert!(words(&out).contains("Connect the second stick"), "{out:?}");
+    assert_eq!(steps(&mut d).at, 2);
+}
+
+#[test]
+fn a_wrong_pad_taken_as_the_left_keeps_nothing_after_start_again() {
+    let mut d = sticks(OTHER);
+    d.rig.pad(2, THIRD, "Sample pad");
+    begin(&mut d);
+    answer(&mut d, 2, false);
+    answer(&mut d, 1, false);
+    d.act(Event::Button(2));
+    answer(&mut d, 0, false);
+    answer(&mut d, 1, false);
+    assert_eq!(d.rig.j.claims(&d.rig.b), [0, 1]);
+    for slot in ["coin1", "start"] {
+        assert_eq!(d.rig.b.joy_for(d.rig.b.slot_named(slot).unwrap()).len(), 1, "{slot}");
+    }
+}
+
+#[test]
+fn the_last_page_stays_true_after_a_swap() {
+    let mut d = sticks(OTHER);
+    begin(&mut d);
+    // The left trigger skipped.
+    tap(&mut d, 0, PadButton::DPadUp);
+    d.act(Event::Button(0));
+    tap(&mut d, 0, PadButton::East);
+    answer(&mut d, 1, false);
+    let before = pressed_rows(&mut d);
+    d.act(Event::Button(1));
+    let after = pressed_rows(&mut d);
+    assert_eq!((before.len(), after.len()), (5, 5));
+    // The skipped one is the right one's trigger now.
+    let slot = |d: &Desk, s| d.rig.b.joy_for(d.rig.b.slot_named(s).unwrap()).len();
+    assert_eq!((slot(&d, "lshot"), slot(&d, "rshot")), (1, 0));
+    let shot = |rows: &[String], i: usize| rows.iter().filter(|r| r.ends_with("shot")).nth(i).cloned();
+    assert!(shot(&before, 0).unwrap().starts_with("Right"), "{before:?}");
+    assert!(shot(&after, 0).unwrap().starts_with("Left"), "{after:?}");
+}

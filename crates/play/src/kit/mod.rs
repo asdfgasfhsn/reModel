@@ -795,6 +795,10 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
         }
         return;
     }
+    if matches!(layout, Layout::Steps(s) if s.answers) && input.back_held >= HOLD_BACK {
+        cx.out.push(Event::Back);
+        return;
+    }
     // The wait just ended: what ended it is not also a press here.
     if cx.st.listening.take().is_some() {
         cx.st.swallow = ctx.input(|i| i.keys_down.iter().copied().collect());

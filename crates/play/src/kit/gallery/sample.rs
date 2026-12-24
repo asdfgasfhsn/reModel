@@ -470,6 +470,8 @@ fn calibrate() -> Layout {
         ]),
     );
     Layout::Steps(Steps {
+        answers: false,
+        warn: false,
         heading: "Set up".into(),
         steps: step_names(),
         at: 2,
@@ -505,6 +507,8 @@ fn report() -> Layout {
     );
     let lines: Vec<String> = (1..=20).map(|n| format!("Line {n:02}: sample entry from the made-up report.")).collect();
     Layout::Steps(Steps {
+        answers: false,
+        warn: false,
         heading: "Report a problem".into(),
         steps: ["What happened", "What to attach", "Send"].map(String::from).to_vec(),
         at: 1,
@@ -593,6 +597,9 @@ fn controls() -> Vec<Scene> {
         };
         out.screen.over = s.screen.over;
         out.figure = s.figure;
+        if s.keys {
+            out = out.keys();
+        }
         out
     };
     scenes().into_iter().map(of).collect()

@@ -358,6 +358,9 @@ struct Dev {
     has: Vec<Element>,
     /// What a standard pad holds, for the bindings that name it.
     pad: PadState,
+    /// What a standard pad holds by its events, for pages that show it
+    /// (claimed or not, and past no gate).
+    held: Vec<PadButton>,
 }
 
 /// A standard pad as the game may see it, read once a frame
@@ -668,6 +671,7 @@ impl Joy {
                     used: self.was_used.contains(&model),
                     has: s.has,
                     pad: PadState::default(),
+                    held: Vec::new(),
                 });
             }
             SrcEvent::Disconnected(id) => self.drop_dev(id),
@@ -761,11 +765,11 @@ impl Joy {
                 key: DeviceKey { model, unit: 1 },
                 name: k.name.clone(),
                 usb: if let Model::Usb(a, b) = model { Some((a, b)) } else { None },
-                class: k.class.unwrap_or(Class::Named),
+                class: k.class.unwrap_or(self.unplugged_class(model)),
                 class_override: k.class,
                 connected: false,
                 calibrated: calibrated(&model),
-                setup: self.setup(model, k.class.unwrap_or(Class::Named), b),
+                setup: self.setup(model, k.class.unwrap_or(self.unplugged_class(model)), b),
                 new: self.is_new(model),
                 twins: false,
                 rotation: k.rotation,
@@ -775,6 +779,17 @@ impl Joy {
             });
         }
         v
+    }
+
+    /// A model that bindings name by a pad's names is a pad.
+    fn unplugged_class(&self, m: Model) -> Class {
+        let slots = self.profiles.iter().flat_map(Profile::slots);
+        let pad = slots.flat_map(|s| s.1.joy.iter().flatten()).any(|t| t.device.model == m && t.element.is_pad());
+        if pad {
+            Class::Pad
+        } else {
+            Class::Named
+        }
     }
 
     fn count(&self, d: &Dev, kind: ElementKind) -> usize {
@@ -1788,7 +1803,10 @@ impl Joy {
                 None => (&[][..], Source::Manifest),
             },
         };
-        let text = |t: &JoyToken| format!("{} · {}", self.token_label(t), self.name_of(t.device));
+        let text = |t: &JoyToken| {
+            let name = if t.element.is_pad() { self.pad_name(t.device) } else { self.name_of(t.device) };
+            format!("{} · {name}", self.token_label(t))
+        };
         let named = Cell {
             tokens: joy.iter().map(JoyToken::to_string).collect(),
             text: joy.iter().map(text).collect::<Vec<_>>().join(", "),
