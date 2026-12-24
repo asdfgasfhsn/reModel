@@ -20,17 +20,20 @@ mod bloom;
 mod board;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cost;
-mod crt;
+pub mod filter;
 mod look;
 mod materials;
 mod photo;
 pub mod pipes;
 mod scale;
+mod screen;
+pub mod stamps;
 mod temporal;
 mod tiles;
 
 pub use board::BoardFrame;
 use board::BoardRef;
+pub use filter::{Filter, Mask, ScreenFilter};
 pub use look::{depth_reference, flat_id, texture_id};
 pub use model2::enhance::TexFilter;
 use model2::enhance::{Found, PreloadKind, Rgba, TexturePack};
@@ -124,15 +127,14 @@ pub struct Quality {
     /// layer at output size). Needs the 16-bit float targets temporal
     /// anti-aliasing does ([`temporal_supported`]); off without. GPU only.
     pub bloom: u8,
-    /// The CRT look's strength in percent (0: off, the default; 100: the
-    /// strongest): the finished picture (3D, 2D layers and the game's own
-    /// HUD) as an arcade monitor shows it, with scanlines for each of the
-    /// game's 384 lines, a mask, glow, a vignette and a slight curve
-    /// (`crt.wgsl`). A pass over the composed frame: it changes nothing
-    /// the machine does, and nothing else about the picture. GPU only.
-    pub crt: u8,
+    /// The screen filter (default Off): how a screen shows the finished
+    /// picture (3D, 2D layers and the game's own HUD): a tube's lines, mask
+    /// and curve, or the game's own pixels as blocks. A pass over the
+    /// composed frame (`screen.rs`): it changes nothing the machine does,
+    /// and nothing else about the picture. GPU only.
+    pub filter: ScreenFilter,
     /// The player's screen adjustment, over the finished picture (3D, 2D
-    /// layers and HUD, before the CRT pass; independent of the picture
+    /// layers and HUD, before the screen filter; independent of the picture
     /// style): brightness, -5 to 5 (0 the default; light times
     /// 1 + 0.06 b).
     pub brightness: i8,
@@ -171,7 +173,7 @@ impl Default for Quality {
             materials: false,
             materials_relief: Relief::default(),
             bloom: 0,
-            crt: 0,
+            filter: ScreenFilter::OFF,
             brightness: 0,
             gamma: 100,
             black_level: 0,
@@ -229,11 +231,6 @@ impl Quality {
             "off" | "0" => Some(0),
             n => n.parse::<u8>().ok().filter(|n| (1..=100).contains(n)),
         }
-    }
-
-    /// A `crt` setting by name: `off`, or a strength in percent, 1 to 100.
-    pub fn parse_crt(s: &str) -> Option<u8> {
-        Self::parse_bloom(s)
     }
 
     /// A `temporal` setting by name: `off`, `taa` (100) or a render scale
@@ -810,11 +807,11 @@ pub struct Renderer {
     /// Bloom's passes and the sampler the compose pass reads it with.
     bloom: bloom::Bloom,
     bloom_sampler: wgpu::Sampler,
-    /// The CRT pass and the wipe, and when they last drew.
-    crt: crt::Crt,
+    /// The screen filter's passes and the wipe, and when they last drew.
+    screen: screen::Screen,
     /// The 3D layer's upscale from a smaller render (`Quality::render`).
     upscale: Option<scale::Upscale>,
-    crt_used: u64,
+    screen_used: u64,
     /// The compose pipeline for the last output format used.
     compose: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     adapter: String,
@@ -1244,7 +1241,7 @@ impl Renderer {
         });
         let tiles = tiles::Tiles::new(&device);
         let bloom = bloom::Bloom::new(&device);
-        let crt = crt::Crt::new(&device);
+        let screen = screen::Screen::new(&device, &queue);
         let ink = look::Ink::new(&device);
         let bloom_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("bloom"),
@@ -1275,9 +1272,9 @@ impl Renderer {
             compose_layout,
             bloom,
             bloom_sampler,
-            crt,
+            screen,
             upscale: None,
-            crt_used: 0,
+            screen_used: 0,
             compose: None,
             adapter,
             ram: [None, None],
@@ -1412,8 +1409,8 @@ impl Renderer {
         if frames.saturating_sub(self.bloom_used) > KEEP_FRAMES {
             self.bloom.release();
         }
-        if frames.saturating_sub(self.crt_used) > KEEP_FRAMES {
-            self.crt.release();
+        if frames.saturating_sub(self.screen_used) > KEEP_FRAMES {
+            self.screen.release();
         }
     }
 
@@ -1464,14 +1461,13 @@ impl Renderer {
             tex_filter,
             temporal,
             bloom,
-            crt: quality.crt.min(100),
             brightness: quality.brightness.clamp(-5, 5),
             gamma: quality.gamma.clamp(80, 140),
             black_level: quality.black_level.min(64),
             ..quality
         };
-        // The CRT pass is after everything the accumulation holds.
-        if (Quality { crt: 0, ..q }) != (Quality { crt: 0, ..self.quality }) {
+        // The screen filter is after everything the accumulation holds.
+        if (Quality { filter: ScreenFilter::OFF, ..q }) != (Quality { filter: ScreenFilter::OFF, ..self.quality }) {
             self.temporal.reset();
         }
         self.quality = q;
@@ -1579,11 +1575,18 @@ impl Renderer {
         r
     }
 
+    /// The screen filter's GPU milliseconds of the frames measured since the
+    /// last call (a few frames behind): empty with no filter, or on a device
+    /// without timestamps.
+    pub fn take_filter_times(&mut self) -> Vec<f32> {
+        self.screen.take_times()
+    }
+
     /// The picture a wipe ([`Renderer::wipe`]) draws from, to be drawn into
     /// (as a `present_*` target): `w` x `h` in `format`, kept between calls.
     pub fn wipe_source(&mut self, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
-        self.crt_used = self.frames;
-        self.crt.before(&self.device, w, h, format)
+        self.screen_used = self.frames;
+        self.screen.before(&self.device, w, h, format)
     }
 
     /// Copy the rectangle `rect` (x, y, width, height in pixels) of the
@@ -1592,7 +1595,7 @@ impl Renderer {
     /// comparison.
     pub fn wipe(&mut self, target: &wgpu::TextureView, format: wgpu::TextureFormat, rect: (u32, u32, u32, u32)) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.crt.wipe(&self.device, &mut enc, target, format, rect);
+        self.screen.wipe(&self.device, &mut enc, target, format, rect);
         self.queue.submit([enc.finish()]);
     }
 
@@ -2086,7 +2089,7 @@ impl Renderer {
     /// Without (the default), a frame clears the whole target.
     pub fn set_keep_target(&mut self, keep: bool) {
         self.keep_target = keep;
-        self.crt.keep = keep;
+        self.screen.keep = keep;
     }
 
     /// Clear `target` to black and submit.
@@ -3412,11 +3415,12 @@ impl Renderer {
         let base = self.upload(0, generation, "base", &layers.base, (WIDTH + 2 * layers.side) as u32, HEIGHT as u32);
         let hud = self.upload(1, generation, "hud", &layers.hud, layers.ext_w as u32, HEIGHT as u32);
         let b = layers.backdrop.map(|c| c as f32 / 255.0);
-        // With the CRT look the picture is composed into a kept texture at
-        // the origin, and the CRT pass writes it to the target.
-        let crt = self.quality.crt > 0;
-        let crt_view = crt.then(|| self.crt.input(&self.device, w, h, format));
-        let compose_origin = if crt { (0, 0) } else { origin };
+        // With a screen filter the picture is composed into a kept texture at
+        // the origin, and the filter writes it to the target.
+        let filter = self.quality.filter;
+        let filtered = !filter.is_off();
+        let filter_input = filtered.then(|| self.screen.input(&self.device, w, h, format));
+        let compose_origin = if filtered { (0, 0) } else { origin };
         let mut params = le([view.sx, view.sy, view.pad].map(f32::to_le_bytes));
         params.extend(le([has_3d as u32, layers.ext_w as u32, layers.side as u32].map(u32::to_le_bytes)));
         params.extend(le([compose_origin.0 as f32, compose_origin.1 as f32].map(f32::to_le_bytes)));
@@ -3452,7 +3456,7 @@ impl Renderer {
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("compose"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: crt_view.as_ref().unwrap_or(target),
+                view: filter_input.as_ref().unwrap_or(target),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -3470,10 +3474,10 @@ impl Renderer {
         }
         pass.draw(0..3, 0..1);
         drop(pass);
-        if crt {
-            self.crt_used = self.frames;
-            let strength = self.quality.crt as f32 / 100.0;
-            self.crt.encode(&self.device, enc, target, format, origin, (w, h), strength, HEIGHT as f32);
+        if filtered {
+            self.screen_used = self.frames;
+            let grid = screen::Grid { sx: view.sx, sy: view.sy, pad: view.pad };
+            self.screen.encode(&self.device, enc, target, format, origin, (w, h), filter, grid);
         }
         self.mark(enc, 1);
         if let Some(t) = t_frame {

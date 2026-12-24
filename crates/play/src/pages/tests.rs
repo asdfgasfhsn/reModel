@@ -312,7 +312,9 @@ fn every_setting_has_exactly_one_home() {
     }
     let elsewhere: BTreeSet<&str> = ELSEWHERE.iter().map(|e| e.0).collect();
     for key in KEYS {
-        assert!(homes.contains_key(key) != elsewhere.contains(key), "{key}: on a page or on the list, not both");
+        // (A filter's controls are cells of the dock, kept with the row.)
+        let listed = elsewhere.contains(key) || key.starts_with("shader.");
+        assert!(homes.contains_key(key) != listed, "{key}: on a page or on the list, not both");
     }
 }
 
@@ -714,7 +716,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
             inherit.origins[i] = crate::settings::Source::Game;
         }
     }
-    let s = GameSettings { preset: Preset::Crt, ..GameSettings::default() };
+    let s = GameSettings { preset: Preset::Comic, ..GameSettings::default() };
     let scene = Scene { from: From::Game, game, s, own: inherit.own, inherit: Some(inherit) };
     let (screen, _) = build(&mut Pages::default(), &scene, (Section::Picture, Some(0)));
     assert!(format!("{screen:?}").contains("From the picture style."));
@@ -726,7 +728,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
 fn removing_the_style_keeps_smooth_motion_set_by_hand() {
     let mut s = Settings::for_test();
     let mut v = s.system_for("daytona");
-    v.apply_preset(Preset::Crt, romset::games::find("daytona").ok());
+    v.apply_preset(Preset::Comic, romset::games::find("daytona").ok());
     s.edit("daytona", &v);
     let mut v = s.resolve("daytona").0;
     let hand = !v.smooth;

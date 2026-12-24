@@ -8,13 +8,16 @@ use crate::kit::spec::{self, Control, Entry, Row};
 use crate::kit::Press;
 
 /// Each tab: its name, the section it is part of, and its rows.
-const TABS: [(&str, &str, &[&str]); 5] = [
+const TABS: [(&str, &str, &[&str]); 6] = [
     ("Style", "Picture", &["preset"]),
+    ("Filter", "Picture", &["shader", "scanlines", "mask", "curve", "screen_glow"]),
     ("Light", "Picture", &["brightness", "gamma", "black_level"]),
-    ("Rendering", "Picture", &["render", "temporal", "aa", "shading", "bloom", "crt"]),
+    ("Rendering", "Picture", &["render", "temporal", "aa", "shading", "bloom"]),
     ("Shape", "Screen", &["wide", "hud_edges"]),
     ("Frame", "Screen", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
 ];
+
+const FILTER_TAB: &str = "Filter";
 
 /// The Picture page's row that opens the dock with Compare on.
 pub(super) const COMPARE: &str = "compare";
@@ -69,8 +72,10 @@ fn cell(mut row: Row) -> Row {
 
 /// The rows of `tab`, from the settings screen's own pages.
 fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
-    let (_, section, ids) = TABS[tab];
-    if section == "Picture" {
+    let (name, section, ids) = TABS[tab];
+    if name == FILTER_TAB {
+        picture::filter_cells(cx, out);
+    } else if section == "Picture" {
         let cx = Cx { fine: (ids.contains(&"render")).then_some(0), ..*cx };
         picture::build(&cx, out);
     } else {

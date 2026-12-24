@@ -91,6 +91,7 @@ mod surround_gpu;
 mod sync;
 mod theme;
 mod thumbs;
+mod tooslow;
 mod watch;
 
 use gilrs::Gilrs;
@@ -406,9 +407,9 @@ usage: remodel-play [options]
                      colour tables are a clean ramp over one (vf2, fvipers:
                      about 64 of 255), so their black is black. Default on;
                      off draws the tables as they are
-  --crt off|N        the CRT look (scanlines, mask, glow, vignette) over the
-                     finished picture, N percent (1 to 100; 60 is the CRT
-                     style). GPU only. Default off
+  --shader NAME      the screen filter over the finished picture: off,
+                     arcade-crt, studio-crt, lines-only or game-pixels
+  --crt off|N        older form of --shader: any strength is arcade-crt
   --exact            run at the arcade's exact 57.524 frames per second
                      (default: one frame per display refresh when the
                      refresh is 60 or 120 Hz, which is 4.3% fast but smooth)
@@ -1245,12 +1246,21 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 }
                 cli("black_level", &v);
             }
+            "--shader" => {
+                let v = value()?;
+                if gpu::Filter::parse(&v).is_none() {
+                    let names = gpu::Filter::ALL.map(gpu::Filter::name).join(", ");
+                    return Err(format!("--shader wants one of {names}"));
+                }
+                cli("shader", &v);
+            }
+            // The older flag: any strength is the Arcade CRT filter.
             "--crt" => {
                 let v = value()?;
-                if gpu::Quality::parse_crt(&v).is_none() {
+                let Some(n) = gpu::Quality::parse_bloom(&v) else {
                     return Err("--crt wants off or a strength from 1 to 100".into());
-                }
-                cli("crt", &v);
+                };
+                cli("shader", if n > 0 { gpu::Filter::ArcadeCrt.name() } else { gpu::Filter::Off.name() });
             }
             "--no-splash" => o.splash = false,
             "--no-overlap" => o.overlap = false,
@@ -2322,6 +2332,10 @@ struct Play {
     last_gpu: Option<f32>,
     last_gpu_at: Instant,
     gpu_timed: bool,
+    /// The too-slow rule of the screen filters, and the filter the last
+    /// captured frame is drawn with.
+    filter_watch: tooslow::Watch,
+    drawn_filter: gpu::Filter,
     /// Overlap: emulate the next frame while the draw thread draws, when
     /// the draw is done or at this time, whichever comes first
     /// (`next_start`); waiting for it now.
@@ -3562,7 +3576,7 @@ impl Play {
         r.forget_ram();
         r.reset_history();
         r.set_light_rules(&s.game.shading, hud_mask(s.game));
-        let mut quality = self.values.quality(self.temporal_supported);
+        let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
         // A small picture: drawn at its own size.
         quality.render = gpu::RenderRes::Screen;
         if quality.temporal > 0 {
@@ -3949,7 +3963,7 @@ impl Play {
             self.menu.pages.live = live_picture(g, size, &view, origin);
             let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
-            let mut quality = self.values.quality(self.temporal_supported);
+            let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
                 // Link play: each machine in its own view of one target.
                 quality.temporal = 0;
@@ -6329,7 +6343,12 @@ impl Play {
         // rules): the game's settings, not the launcher preview's (flat).
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
-        let mut quality = if s.preview { preview_quality() } else { self.values.quality(self.temporal_supported) };
+        let mut quality = if s.preview {
+            preview_quality()
+        } else {
+            game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game)
+        };
+        self.drawn_filter = quality.filter.filter;
         // Linked and network machines draw without temporal anti-aliasing (no
         // motion data: their recording is never on) and smooth motion.
         let linked = s.link.is_some();
@@ -6426,6 +6445,8 @@ impl Play {
         self.present_rate.note(Instant::now());
         self.stats.drawing += r.draw;
         self.stats.note_acquire(r.acquire, g.refresh);
+        self.filter_watch.times(&r.filter_ms);
+        self.filter_watch.whole(&r.gpu);
         for &ms in &r.gpu {
             self.stats.gpu_n += 1;
             self.stats.gpu_sum += ms as f64;
@@ -6704,7 +6725,8 @@ impl Play {
         if wants {
             self.sync_surface_copy();
         }
-        let time_gpu = self.want_gpu_time();
+        // (The too-slow rule needs the whole picture's time too.)
+        let time_gpu = self.want_gpu_time() || self.drawn_filter != gpu::Filter::Off;
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
         // The frame before, if it is still being drawn: its core (and the
@@ -6962,6 +6984,17 @@ impl Play {
                 }
                 p.submitted(&s.machine, refresh, Duration::from_secs_f64(1.0 / FPS), vrr, inline, &ctx.join(", "));
             }
+        }
+        // A screen filter too slow for this GPU is turned off for the run.
+        let running = self.session.as_ref().is_some_and(|s| !s.preview && s.machine.frames >= 400)
+            && !(menu_up || operator_up || fading);
+        let frame = Duration::from_secs_f64(1.0 / FPS);
+        let late_after = perf::gap_limit(refresh, frame, vrr);
+        if let Some(slow) = self.filter_watch.drawn(running, self.drawn_filter, refresh, late_after, Instant::now()) {
+            let said = format!("{} made frames late ({:.1} ms a frame). It is off.", slow.filter.label(), slow.ms);
+            eprintln!("screen filter {said}");
+            self.menu.pages.turn_off_slow(slow);
+            self.menu.warn(said);
         }
         if !g.drawer.overlaps() {
             self.take_report();
@@ -8436,18 +8469,28 @@ struct Opened {
     timing: wgpu::Features,
 }
 
+/// What `game` is drawn with: the settings', without a screen filter that
+/// was too slow (`tooslow`).
+fn game_quality(values: &GameSettings, temporal: bool, pages: &pages::Pages, game: &romset::Game) -> gpu::Quality {
+    let mut q = values.quality_for(temporal, game);
+    if pages.is_slow(q.filter.filter) {
+        q.filter = gpu::ScreenFilter::OFF;
+    }
+    q
+}
+
 /// Bring up the graphics: for each candidate API in turn (`gpustart`),
 /// the instance, the surface, an adapter that can present to it, and the
 /// device. An error at any step (no adapter, a refused device) is logged
 /// with what is tried next, and the next API is tried in this process; a
 /// crash is for `gpustart`'s probe and its next-start fallback. Stops the
 /// player with every attempt listed when none works.
-fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Opened {
-    try_open_gpu(el, window, perf_log, overlay).unwrap_or_else(|msg| panic!("{msg}"))
+fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> Opened {
+    try_open_gpu(el, window, perf_log).unwrap_or_else(|msg| panic!("{msg}"))
 }
 
 /// [`open_gpu`], with every attempt listed as the error.
-fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Result<Opened, String> {
+fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> Result<Opened, String> {
     // None: `--gpu-backend` or `WGPU_BACKEND` names the API, which is then
     // the only one.
     let list: Vec<Option<gpustart::Backend>> = match gpustart::candidates() {
@@ -8503,7 +8546,10 @@ fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, over
         log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
         // `--perf-log`: timestamp queries for the GPU's time per frame
         // (`gputime`), where the adapter has them.
-        let timing = if perf_log || overlay {
+        // The screen filters' own time is measured too (the too-slow rule,
+        // `tooslow`), so the queries are asked for whether or not the
+        // whole frame's time is wanted.
+        let timing = {
             let want = gputime::features();
             if adapter.features().contains(want) {
                 want
@@ -8515,21 +8561,31 @@ fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, over
                 }
                 wgpu::Features::empty()
             }
-        } else {
-            wgpu::Features::empty()
         };
-        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("remodel"),
-            required_limits: gpu::limits(&adapter),
-            required_features: gpu::features(&adapter) | timing,
-            // Blocks of 4 to 8 MB for the small things; a larger texture
-            // gets a block of its own, its size exactly. (The default holds
-            // 192 MB in blocks of 128 and 64 MB before the first texture,
-            // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
-            // each of what doesn't fill them.)
-            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
-            ..Default::default()
-        }));
+        let request = |timing: wgpu::Features| {
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("remodel"),
+                required_limits: gpu::limits(&adapter),
+                required_features: gpu::features(&adapter) | timing,
+                // Blocks of 4 to 8 MB for the small things; a larger texture
+                // gets a block of its own, its size exactly. (The default holds
+                // 192 MB in blocks of 128 and 64 MB before the first texture,
+                // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
+                // each of what doesn't fill them.)
+                memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
+                ..Default::default()
+            }))
+        };
+        // (A driver may list the queries and not open a device with them.)
+        let mut timing = timing;
+        let device = request(timing).or_else(|e| {
+            if timing.is_empty() {
+                return Err(e);
+            }
+            eprintln!("warning: no device with timestamp queries ({e}); trying without");
+            timing = wgpu::Features::empty();
+            request(timing)
+        });
         match device {
             Ok((device, queue)) => {
                 gpustart::worked(&adapter.get_info());
@@ -8720,14 +8776,7 @@ impl ApplicationHandler<Wake> for Play {
         };
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
-        let Opened { surface, adapter, device, queue, name, timing } =
-            // (Not for `--shot`: a saved overlay never turns the timer on there.)
-            open_gpu(
-                el,
-                &window,
-                self.opts.perf_log,
-                self.overlay_set.mode != overlay::Mode::Off && self.opts.shot.is_none(),
-            );
+        let Opened { surface, adapter, device, queue, name, timing } = open_gpu(el, &window, self.opts.perf_log);
         let max_msaa = gpu::max_msaa(&adapter);
         let size = window.inner_size();
         let mut config =
@@ -8871,7 +8920,7 @@ impl ApplicationHandler<Wake> for Play {
             );
         }
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
-        let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
+        let gpu_timer = gputime::GpuTimer::new(renderer.device(), renderer.queue());
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
             surface,
@@ -9236,6 +9285,8 @@ impl Play {
             last_gpu: None,
             last_gpu_at: Instant::now(),
             gpu_timed: false,
+            filter_watch: Default::default(),
+            drawn_filter: Default::default(),
             waiting: None,
             emulate_redraw: 0.0,
             frame_log: None,

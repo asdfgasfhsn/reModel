@@ -41,7 +41,7 @@ pub const CHOICES: &[(&str, &[&str])] = &[
     ("materials", &["true", "false"]),
     ("materials_relief", &["off", "2"]),
     ("bloom", &["off", "25", "100"]),
-    ("crt", &["off", "60", "100"]),
+    ("shader", &["off", "arcade-crt", "studio-crt", "lines-only", "game-pixels"]),
     ("look", &["true", "false"]),
     ("sfx_db", &["-30", "0", "6"]),
     ("music_db", &["-30", "0", "6"]),

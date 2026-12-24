@@ -69,7 +69,7 @@ through DirectX 8/9's fixed-function pipeline.
 | Lighting | Pack-declared highlights where the game casts none | idea, deferred: a map can only scale the game's own specular; manifest keys reserved (below) |
 | Lighting | Light data on the chip geometry path (materials and smooth shading there) | idea, not investigated (below) |
 | Lighting | Bloom | done, opt-in (2026-11-13), player, browser and CLI; GPU only (below) |
-| Picture | CRT look (scanlines for the game's 384 lines, mask, glow, vignette, slight curve) | done, opt-in, player and CLI flag `--crt`; GPU only (below) |
+| Picture | Screen filters (Arcade CRT, Studio CRT, Lines only, Game pixels) | done, opt-in, player and CLI flag `--shader`; GPU only (below) |
 | Lighting | Better fog (smooth per-pixel fog from the game's own fog) | not done: the games send no fog, so there is nothing to smooth (below, "Fog") |
 | Lighting | Shadows, HDR tonemapping | idea; tonemapping skipped, the games' output isn't HDR |
 | Lighting | Hybrid ray tracing (shadows, reflections, AO) | idea; feasibility studied 2026-12-14 (below, "Ray tracing") |
@@ -1299,24 +1299,41 @@ table: flat shading. Steps:
    light) and **HDR** with tonemapping remain; **fog** has nothing to build
    on (below).
 
-#### CRT
+#### Screen filters
 
-Done, off by default and in every style but the player's CRT style (Sharp
-with strength 60), so pictures with it off are unchanged. `crt` is a
-strength in percent (`gpu::Quality::crt`, the settings key `crt`, `--crt`).
-When on, the compose pass draws the finished frame (3D, 2D layers and the
-game's own HUD, not the player's bezel or menu) into a kept texture and
-`crt.wgsl` writes it to the window: one scanline for each of the game's 384
-lines whatever the output size (three taps average the picture across a
-line; a gaussian beam, wider where brighter, so bright parts fill the gap,
-divided by its mean over the line so the picture keeps its brightness on
-average), a little blur along the line, a faint glow from what is brighter
-than 0.75, a
-stripe mask staggered on alternate lines, a soft vignette and a barrel
-curve of about 1.5% at full strength. Lines and mask fade out under about
-2 output pixels a game line. Original shader, from first principles. It is
-a pass after drawing: it changes nothing the machine does, and no state
-hash. Tests: `crt_tests.rs` (needs a GPU).
+Done, off by default and in no picture style, so pictures with the filter
+Off are unchanged (`gpu::ScreenFilter`, the settings key `shader`; the rows,
+values and the too-slow rule: docs/play.md, "Screen filter"). Each filter's
+values are together in `crates/gpu/src/filter.rs`. When one is on, the
+compose pass draws the finished frame (3D, 2D layers and the game's own HUD,
+not the player's bezel or menu) into a kept texture, and `screen.wgsl`
+writes it to the window:
+
+- **CRT filters.** A first pass averages the picture across each of the 384
+  lines (4 taps, a row per line). Each output pixel then sums a gaussian
+  beam over three lines, wider where brighter and divided by its mean over a
+  line, so brightness is kept on average. Under about 3 output rows a game
+  line that beam swings down the picture, so a steady pattern of two rows a
+  line (by the output row, before the curve) takes its place, blended in
+  between 2.83 and 2.99. Then the mask (slot, grille or
+  dots, in output pixels), a glow from two smaller copies in linear light, a
+  vignette, and for a curved tube the barrel and rounded corners.
+- **Game pixels.** Each game pixel's colour is the average of up to four
+  picture pixels about its middle, taken from those that both the 2D layers
+  (by a pixel's centre) and the 3D layer's checkerboard (by its top-left
+  corner) give to that game pixel; an output pixel on a border between game pixels is
+  their mix by coverage, in linear light, so the blocks are sharp at uneven
+  scales too.
+
+Original shaders, from first principles. Passes after drawing: they change
+nothing the machine does, and no state hash. The filter's GPU time is
+measured with timestamp queries where the device has them (a few frames
+behind). Tests: `screen_tests.rs` (needs a GPU).
+
+Cost on an integrated GPU (Intel Iris Xe, 1920x1080), in million GPU cycles
+a draw, not milliseconds, since its clock wanders: Off 0.31, the former CRT
+look 1.57, Arcade CRT 1.43, Studio CRT 1.38, Lines only 1.23, Game pixels
+1.09. All run at full speed there.
 
 #### Bloom
 

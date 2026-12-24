@@ -594,6 +594,8 @@ pub struct Report {
     /// `--perf-log`: GPU milliseconds of the frames whose timestamps were
     /// read during this draw (a few frames old).
     pub gpu: Vec<f32>,
+    /// The screen filter's own GPU milliseconds, likewise (`tooslow`).
+    pub filter_ms: Vec<f32>,
     /// The draw panicked (its message): nothing was presented, and the
     /// core came back for the next one (`run_guarded`).
     pub failed: Option<String>,
@@ -626,6 +628,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 hash: None,
                 acquire,
                 gpu: Vec::new(),
+                filter_ms: Vec::new(),
                 failed: None,
             };
         }
@@ -678,7 +681,15 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     core.renderer.queue().present(frame);
     crate::gpustart::presented();
     spans::end(spans::Kind::Present, span);
-    Report { missed: false, draw, game, hash, acquire, gpu, failed: None }
+    // A frame's filter is every view's (link play's have renderers of their
+    // own, with times of their own).
+    let mut filter_ms = core.renderer.take_filter_times();
+    for v in &mut core.views {
+        for (sum, ms) in filter_ms.iter_mut().zip(v.renderer.take_filter_times()) {
+            *sum += ms;
+        }
+    }
+    Report { missed: false, draw, game, hash, acquire, gpu, filter_ms, failed: None }
 }
 
 /// [`run`], with a panic in it (wgpu, egui-wgpu, the renderer) caught: the
@@ -700,6 +711,7 @@ pub fn run_guarded(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 hash: None,
                 acquire: Duration::ZERO,
                 gpu: Vec::new(),
+                filter_ms: Vec::new(),
                 failed: Some(msg),
             }
         }

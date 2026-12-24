@@ -2,12 +2,12 @@
 //! for each rendering setting, the texture pack and the comic look).
 
 use super::{style_cards, Cx, Did, Keys, Out};
-use crate::hints::{style_line, with_current, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
+use crate::hints::{style_line, with_current, BLOOM, BLOOM_HELP};
 use crate::kit::spec::Preview;
-use crate::kit::spec::{Control, Entry, Row, Slider, Tab};
+use crate::kit::spec::{Control, Entry, List, ListItem, Row, Slider, Tab};
 use crate::kit::Value;
 use crate::menu::{self, custom_relief, render_choices, render_help, render_label, CREASES, RELIEF};
-use crate::settings::{Preset, PICTURE_KEYS};
+use crate::settings::{filter_key, filter_row_keys, FilterTuning, Preset, PICTURE_KEYS, TUNED_FILTERS};
 
 /// The row that opens Fine tuning.
 pub(super) const FINE: &str = "fine";
@@ -42,6 +42,116 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     }
 }
 
+/// The row of the screen filter.
+pub(super) const FILTER: &str = "shader";
+const FILTER_NAME: &str = "Screen filter";
+const FILTER_HELP: &str = "How the screen shows the finished picture: a tube's lines and mask, or the game's own \
+                           pixels. It works with any picture style.";
+
+/// A light-gun game: a curve would take the picture from under the aim.
+pub(super) fn gun(game: Option<&romset::Game>) -> bool {
+    game.is_some_and(crate::settings::light_guns)
+}
+
+/// The filter's name, said to be off where it was too slow, and its help.
+fn filter_words(cx: &Cx, f: gpu::Filter) -> (String, String) {
+    match cx.slow.iter().find(|s| s.filter == f) {
+        Some(s) => (
+            format!("{}: off", f.label()),
+            format!(
+                "It took {:.1} ms a frame and frames were late; a filter has {:.1} ms on this screen. It is off \
+                 until you choose it again.",
+                s.ms, s.limit
+            ),
+        ),
+        None => (f.label().to_string(), FILTER_HELP.to_string()),
+    }
+}
+
+/// The list the Screen filter row opens.
+pub(super) fn filter_list(now: gpu::Filter, game: Option<&romset::Game>) -> List {
+    let items = gpu::Filter::ALL.map(|f| {
+        let note = match f {
+            gpu::Filter::Off => "",
+            gpu::Filter::ArcadeCrt if gun(game) => "Slot mask, flat",
+            gpu::Filter::ArcadeCrt => "Slot mask, curved",
+            gpu::Filter::StudioCrt => "Fine stripes, flat",
+            gpu::Filter::Lines => "No mask, flat",
+            gpu::Filter::Pixels => "496 × 384 blocks",
+        };
+        ListItem::choice(f.label(), note, f == now)
+    });
+    List { title: FILTER_NAME.into(), items: items.into(), ..List::default() }
+}
+
+/// The live dock's Filter tab: the filter, and a CRT's controls.
+pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
+    let s = cx.s;
+    let at = gpu::Filter::ALL.iter().position(|f| *f == s.shader).unwrap_or(0);
+    let choices = gpu::Filter::ALL.iter().map(|f| filter_words(cx, *f).0).collect();
+    let row = Row::new(FILTER, FILTER_NAME, Control::Stepper { choices, at }).help(FILTER_HELP);
+    let mut rows = vec![out.row(cx, row, filter_row_keys(s.shader), |t, did| {
+        if let Did::Set(Value::Index(i)) = did {
+            if let Some(f) = gpu::Filter::ALL.get(*i) {
+                t.choose_filter(*f);
+            }
+        }
+    })];
+    let Some(n) = TUNED_FILTERS.iter().position(|t| t.0 == s.shader) else {
+        out.group("Filter", rows);
+        return;
+    };
+    let now = s.screen_filter();
+    let own = gpu::ScreenFilter::of(s.shader);
+    let keys = |c| filter_key(s.shader, c).expect("a filter with controls");
+    // A value set back to the filter's own is not kept as a change.
+    let tune = move |t: &mut super::Target, set: &dyn Fn(&mut FilterTuning)| set(&mut t.s.shader_tuning[n]);
+    let percent = |value: u8, stop: Option<&str>| Slider {
+        min: 0.0,
+        max: 100.0,
+        step: 5.0,
+        value: value as f32,
+        unit: "%".into(),
+        named_stop: stop.map(String::from),
+        ..Slider::default()
+    };
+    let changed = |v: f32, own: u8| Some(v.round() as u8).filter(|v| *v != own);
+    rows.push(out.slider(
+        cx,
+        ("scanlines", "Scanlines"),
+        keys(0),
+        percent(now.scanlines, None),
+        "How dark the gap between two of the game's lines is.",
+        move |t, v| tune(t, &|f| f[0] = changed(v, own.scanlines)),
+    ));
+    let masks: Vec<(gpu::Mask, String)> = gpu::Mask::ALL.map(|m| (m, m.label().to_string())).into();
+    rows.push(out.pick(
+        cx,
+        ("mask", "Mask"),
+        keys(1),
+        masks,
+        &now.mask,
+        "The tube's pattern of red, green and blue.",
+        move |t, m| tune(t, &|f| f[1] = Some(m).filter(|m| *m != own.mask).map(|m| m as u8)),
+    ));
+    let (id, help) = (("curve", "Curve"), "How far the picture bulges, and its corners round.");
+    rows.push(if gun(cx.view.game) {
+        out.unavailable(cx, id, keys(2), "Light-gun games are flat", help)
+    } else {
+        let slider = percent(now.curve, Some("Flat"));
+        out.slider(cx, id, keys(2), slider, help, move |t, v| tune(t, &|f| f[2] = changed(v, own.curve)))
+    });
+    rows.push(out.slider(
+        cx,
+        ("screen_glow", "Screen glow"),
+        keys(3),
+        percent(now.glow, Some("Off")),
+        "Light spread in the glass.",
+        move |t, v| tune(t, &|f| f[3] = changed(v, own.glow)),
+    ));
+    out.group("Filter", rows);
+}
+
 /// The settings a style card sets: what dropping the game's own style
 /// removes. (Not the light or the frame: those are rows of their own; nor
 /// smooth motion and run-ahead, which a style sets but the player may have
@@ -71,8 +181,14 @@ fn top(cx: &Cx, out: &mut Out) {
             }
         }
     });
+    let (value, help) = filter_words(cx, s.shader);
+    let row = Row::link(FILTER, FILTER_NAME, &value).help(&help);
+    let filter = out.row(cx, row, filter_row_keys(s.shader), |t, did| match did {
+        Did::Activate => t.filters = true,
+        Did::Set(_) => {}
+    });
     // Over a game, beside the picture as the arcade had it.
-    let mut style = vec![cards];
+    let mut style = vec![cards, filter];
     if cx.view.playing.is_some() && cx.view.link.is_none() && cx.view.picture.is_some() {
         let row = Row::link(super::tune::COMPARE, "Compare", "")
             .help("The picture as the arcade had it, beside yours, over the game.");
@@ -183,8 +299,6 @@ fn rendering(cx: &Cx, out: &mut Out) {
     }
     rows.push(light);
     let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
-    let list = strengths(&CRT, s.crt);
-    rows.push(out.pick(cx, ("crt", "CRT"), &["crt"], list, &s.crt, CRT_HELP, |t, v| t.s.crt = v));
     if view.temporal_supported {
         let list = strengths(&BLOOM, s.bloom);
         rows.push(out.pick(cx, ("bloom", "Glow"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));

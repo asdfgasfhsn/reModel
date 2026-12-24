@@ -154,14 +154,14 @@ mod tests {
 
     #[test]
     fn only_the_lines_that_change_change() {
-        let text = "\u{feff}# mine\r\naa=4\r\n[picture]\r\n; note\r\nfuture_key = 7\r\naa = \"2\"\r\n  crt = true";
+        let text = "\u{feff}# mine\r\naa=4\r\n[picture]\r\n; note\r\nfuture_key = 7\r\naa = \"2\"\r\n  depth = true";
         let set = |c: &[(&str, Option<&str>)]| edit(text, c.iter().copied());
         assert_eq!(set(&[]), text);
-        assert_eq!(set(&[("aa", Some("2")), ("crt", Some("true"))]), text, "as it is already");
+        assert_eq!(set(&[("aa", Some("2")), ("depth", Some("true"))]), text, "as it is already");
         assert_eq!(set(&[("aa", Some("8"))]), text.replace("aa = \"2\"", "aa = 8"), "the one that counts");
         assert_eq!(set(&[("aa", None)]), text.replace("aa=4\r\n", "").replace("aa = \"2\"\r\n", ""), "all of them");
         assert_eq!(set(&[("bloom", Some("on"))]), format!("{text}\r\nbloom = on\r\n"));
-        assert_eq!(edit("\u{feff}aa=1\n", [("aa", None), ("crt", Some("on"))].into_iter()), "\u{feff}crt = on\n");
+        assert_eq!(edit("\u{feff}aa=1\n", [("aa", None), ("depth", Some("on"))].into_iter()), "\u{feff}depth = on\n");
         assert_eq!(edit("aa=1\n", [("aa", Some("2"))].into_iter()), "aa=2\n");
         assert_eq!(edit("", [("aa", Some("2"))].into_iter()), "aa = 2\n");
         // Never into a section of another program's.
@@ -169,6 +169,9 @@ mod tests {
         assert_eq!(one("# n\n[theirs]\nx = 1\n"), "# n\naa = 2\n[theirs]\nx = 1\n");
         assert_eq!(one("rom = r\n\n[theirs]\nx = 1\n"), "rom = r\naa = 2\n\n[theirs]\nx = 1\n");
         assert_eq!(one("\u{feff}[theirs]\nx = 1"), "\u{feff}aa = 2\n[theirs]\nx = 1");
-        assert_eq!(one("[Settings]\ncrt = true\n[theirs]\nx = 1"), "[Settings]\ncrt = true\naa = 2\n[theirs]\nx = 1");
+        assert_eq!(
+            one("[Settings]\ndepth = true\n[theirs]\nx = 1"),
+            "[Settings]\ndepth = true\naa = 2\n[theirs]\nx = 1"
+        );
     }
 }

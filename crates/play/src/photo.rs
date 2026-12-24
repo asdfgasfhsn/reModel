@@ -1207,7 +1207,7 @@ impl crate::Play {
         q.temporal = 0;
         q.render = gpu::RenderRes::Screen;
         // Photos are the game's picture, not the monitor's.
-        q.crt = 0;
+        q.filter = gpu::ScreenFilter::OFF;
         q.msaa = msaa;
         q.depth = m.opts.depth;
         q.bloom = if self.temporal_supported { m.opts.bloom } else { 0 };

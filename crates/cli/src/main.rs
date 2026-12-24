@@ -550,7 +550,7 @@ commands:
                       VALUE (u8 u16 u32) from frame F on; source=1: which RAM
                       bytes hold the command (docs/force-feedback.md)
   frame-cost FRAMES [from=F] [block=N] [draws=N] [csv=FILE] [aa=4|8]
-             [temporal=50..100] [render=50|1x..] [depth=on] [bloom=N] [crt=N]
+             [temporal=50..100] [render=50|1x..] [depth=on] [bloom=N] [shader=NAME]
              [shading=vertex|pixel] [look=comic] [tex=mip|2..16]
                       what each frame of a scripted run (--input) costs with
                       no window: emulation, the geometrizer's wait, the draw

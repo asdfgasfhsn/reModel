@@ -66,7 +66,7 @@ LINK='start@1560-1564,gas=0xff@2500-9000,gear1@2500-9000'
 TO=
 command -v timeout >/dev/null && TO='timeout 900' # a guard: a game that can't start now exits the player (--frames)
 ENH='--aa 8 --depth on --shading pixel'
-OFF='--aa off --temporal off --depth off --shading flat --bloom off --crt off --smooth off --tex-filter off --run-ahead 0'
+OFF='--aa off --temporal off --depth off --shading flat --bloom off --shader off --smooth off --tex-filter off --run-ahead 0'
 
 shoot() { # name game frame input size flags
 	name=$1 game=$2 frame=$3 input=$4 size=$5 flags=$6
@@ -146,7 +146,7 @@ seq/ultra|daytona|3600|@race|3440x1440|--aspect fit --hud edges @enh
 looks/original|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off preset=original
 looks/sharp|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off preset=sharp
 looks/enhanced|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off --run-ahead 0 preset=enhanced
-looks/crt|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off preset=crt
+looks/crt|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off preset=sharp shader=arcade-crt
 looks/comic|srallyc|4000|@race|1440x1080|--aspect 4:3 --bezel off preset=comic
 # Anti-aliasing: the same frame, a 640x400 crop at 2x.
 aa/off|daytona|3600|@race|1440x1080|--aspect 4:3 --bezel off crop=640x400+380+300 scale=2
@@ -205,7 +205,7 @@ sharp.png      Sharp (preset sharp): 4x multisampling, mipmapped textures
 enhanced.png   Smooth modern (preset enhanced): Sharp plus the game's recommended
                extras and smooth motion (run-ahead off here, so the frame
                matches the others)
-crt.png        CRT (preset crt): Sharp plus the CRT look, 60 percent
+crt.png        CRT (preset sharp, shader arcade-crt): Sharp with the Arcade CRT filter
 comic.png      Comic (preset comic): Sharp, smooth-lit, ink outlines, toon bands, halftone
 Custom is any other combination and is not shown.
 TXT

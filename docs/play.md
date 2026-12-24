@@ -398,7 +398,7 @@ white stay put. Black level (As the game, Deeper = 32, Deepest = 64) takes that
 many output levels off the bottom, out = max(0, v - k) * 255 / (255 - k),
 for screens that lift black. They apply in that order (black level, gamma,
 brightness), then clamp, in the compose pass (`crates/gpu/src/compose.wgsl`,
-after the game's own black-level stretch), so they work with the CRT look on
+after the game's own black-level stretch), so they work with a screen filter on
 or off and in photos; at the defaults the pass changes nothing and every
 pixel is as before. They are the player's, not a style's: they are not part
 of any preset and changing them leaves the style as it is, while they layer
@@ -1638,7 +1638,7 @@ draws every frame at 1080p: emulation, the geometrizer, the draw on the
 CPU and the GPU's own time, by blocks of frames and for the worst frames,
 the pipelines each built, and how often the game drew a new picture.
 `COST_OPTS` sets the picture (`render=50`, `aa=4`, `temporal=100`,
-`crt=60`, `look=comic`), `hash=N` hashes every Nth picture to compare two
+`shader=arcade-crt`, `look=comic`), `hash=N` hashes every Nth picture to compare two
 builds, `warm=off` leaves the pipelines to the first draw that needs them
 and `csv=FILE` keeps every frame.
 
@@ -1655,12 +1655,31 @@ reading each texel's word twice (the same pictures, bit for bit):
 
 And by setting, `daytona` at 1080p unless said (the medians of 24 frames
 from 2400): Default 6.1 (720p 3.0, 1440p 10.4, 4K 14.6), 75% internal
-resolution 2.4, 50% 1.6, Sharp 5.3, the CRT screen 8.5, Smooth modern 12 to 14, Comic
+resolution 2.4, 50% 1.6, Sharp 5.3, the former CRT style 8.5, Smooth modern 12 to 14, Comic
 15.5. So on an integrated GPU of this kind Default holds 60 at 1080p, Smooth
 modern and Comic are at the limit, and a lower internal resolution is
 what buys room. An RTX A2000 laptop GPU takes 0.6 ms for Default and 2.0
 for Smooth modern or Comic. `make perf-check` measures the same on another
 machine (`docs/usage.md`, "Performance check").
+
+The screen filters on an RTX 2080 SUPER, `daytona` frames 2400 to 2700 with
+4x anti-aliasing and mipmaps, each picture drawn 10 times running
+(`draws=10`, so the GPU does not drop its clock between), GPU milliseconds a
+draw, the median of three runs:
+
+| Picture | 1080p | 1440p | 4K |
+|---|---|---|---|
+| filter Off | 0.28 | 0.13 | 0.38 |
+| the former CRT look at 60 | 0.43 | 0.62 | 0.93 |
+| Arcade CRT | 0.98 | 0.58 | 0.84 |
+| Studio CRT | 0.40 | 0.65 | 0.79 |
+| Lines only | 0.33 | 0.56 | 0.65 |
+| Game pixels | 0.46 | 0.57 | 1.22 |
+
+At 1440p and 4K Arcade CRT costs no more than the former CRT look. The
+1080p runs scatter with the GPU's clock (Arcade CRT 0.42, 0.99, 0.98; the
+former look 0.38, 0.89, 0.43), so they settle nothing finer than that both
+are under 1 ms. An integrated GPU's figures are in docs/enhancements.md, "Screen filters".
 
 ### Run-ahead cost
 
@@ -2193,7 +2212,7 @@ resume state are likewise its own (`out/srallyc-link2/saves/`).
 **The screen.** Every machine draws into its own view of the window with
 its own renderer on the one GPU device (`gpu::Renderer::from_device`), each
 view 4:3 and letterboxed in its cell, so the picture styles (anti-aliasing,
-depth, shading, bloom, the CRT and ink looks) apply to each view as they do
+depth, shading, bloom, screen filters, the ink looks) apply to each view as they do
 to a single game. Two players are side by side or stacked, as the
 `link_layout` setting (Settings, Screen; `--link-layout auto|side|stacked`)
 says: Auto picks whichever gives each picture more room, which is side by side
@@ -2353,7 +2372,7 @@ resolution is the view's size, so a smaller cell draws fewer pixels.
 What the picture styles cost with four views (1280x720 window, the same
 race, draw ms a draw / GPU memory held by the allocator): original 4.1 / 64
 MB; anti-aliasing 4x 4.3 / 111 MB; 8x 4.2 / 157 MB; bloom 50 4.4 / 68 MB;
-the CRT look 3.7 to 5 / 80 MB; 4x, bloom, CRT and depth together 5.2 / 166
+the former CRT look 3.7 to 5 / 80 MB; 4x, bloom, CRT and depth together 5.2 / 166
 MB (158 MB, 293 MiB in the process, at 3840x2160 with 4x anti-aliasing).
 The costs are the same per view as a single game's (`docs/gpu.md`)
 and the memory is the same times the players, so the multisampling
@@ -3813,7 +3832,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   section.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
-  *Smooth modern* (recommended), *CRT*, *Comic* and *Custom*; choosing one
+  *Smooth modern* (recommended), *Comic* and *Custom*; choosing one
   applies it at once. *Custom* is whatever Fine tuning made: a row changed
   there makes the style Custom, and choosing another style and then Custom
   again restores the last custom values of that game (kept while reModel
@@ -3822,7 +3841,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   **Tuning over the game.** Over a game, **Y** (**T** on the keyboard) on
   Picture style (the panel's too), Brightness, Gamma, Black level, the
   Rendering rows, Screen shape, HUD position or a row of the frame opens the
-  live dock on that row, along the bottom of the picture: tabs Style, Light
+  live dock on that row, along the bottom of the picture: tabs Style, Filter, Light
   (with the 16 grey steps), Rendering, Shape and Frame (LB and RB, Tab), the
   settings' own rows as cells, **Hide** (Y), **Compare**, **Save for…** and
   **Back**, which returns to the row. The game stays as the menu had it:
@@ -3852,16 +3871,55 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `make look-render` draws captured frames with a look and parameters
   (docs/texture-packs.md, "Looks").
 
-  **The CRT look** (`crt` setting, 0 to 100, off by default and in every
-  other style; the CRT style is Sharp with 60) is a pass over the finished
-  picture (`crates/gpu/src/crt.wgsl`), not the bezel or menu, and changes
-  nothing the machine does. It draws one scanline for each of the game's
-  384 lines at any output size (a line's brightness a gaussian across it,
-  wider where brighter), a stripe mask staggered on alternate lines, a
-  little glow from bright parts, a soft vignette and a very slight barrel
-  curve, all scaling with the strength; the lines and mask fade out under
-  about 2 output pixels a game line (a window under 770 pixels tall), where they
-  would only beat against the pixel grid. `--crt off|N` sets it for a run.
+  **Screen filter** (the row under Picture style; setting `shader`, off by
+  default) is a last pass over the finished picture, on its own: no style
+  turns it on or takes it off, and choosing one doesn't make the style
+  *Custom*. The row opens the list:
+
+  | filter (`shader`) | what it draws | Scanlines | Mask | Curve | Screen glow |
+  |---|---|---|---|---|---|
+  | Off (`off`) | nothing: every pixel as without filters | | | | |
+  | Arcade CRT (`arcade-crt`) | a slot mask on a curved tube | 80% | Slot | 40% | 30% |
+  | Studio CRT (`studio-crt`) | fine stripes on a flat tube | 85% | Grille | Flat | 10% |
+  | Lines only (`lines-only`) | scanlines, no mask | 50% | None | Flat | Off |
+  | Game pixels (`game-pixels`) | the game's own 496 x 384 grid as square pixels | | | | |
+
+  The dock's *Filter* tab has the filter and its four controls (Game pixels
+  has none); **Y** on the row opens it. A control changed by hand is kept
+  with that filter (`shader.NAME.scanlines`, `.mask`, `.curve`, `.glow`;
+  `auto` is the filter's own), so stepping to another filter and back keeps
+  it. *Save for…* moves the filter and its controls as one. The filter is
+  drawn over the game's picture, its 2D layers and HUD, not over the bezel
+  or the menus, and changes nothing the machine does. It needs the GPU
+  path; photo mode and Compare's "before" picture have none.
+
+  Scanlines follow the game's 384 lines where a line has over about 3 rows
+  of the screen (a picture 1,150 rows tall or more); under that, where the
+  lines can't be drawn evenly, every other row is darker instead, the same
+  down the whole screen. Both, and the mask, fade out in a picture under
+  about 720 rows. Game
+  pixels takes each game pixel from the middle of it in the finished
+  picture: 2D layers and HUD come out exactly, 3D as the average of four
+  places in the pixel. In a light-gun game the curve is held flat, so the
+  gun aims where the picture shows.
+
+  **A filter too slow for the machine** (over a quarter of a refresh, 4.2
+  ms at 60 Hz, and never under 4 ms, while frames are late, two windows of
+  60 frames running; a gap of four refreshes or more is not a late frame),
+  where that would help, the GPU's time for the whole picture being over a
+  refresh with the filter and under one without it, is
+  turned off for the run, with a line saying so; the setting is kept, the
+  row reads "NAME: off" and choosing the filter again tries it again. This
+  needs GPU timestamp queries; without them nothing is turned off.
+
+  `--shader NAME` sets the filter for a run (`--shader off` starts without
+  one); the older `--crt N` and `--crt off` mean `--shader arcade-crt` and
+  `--shader off`. Settings files from before the filters: `preset = crt` is
+  *Sharp* with Arcade CRT, `crt = N` is Arcade CRT (the strength is gone)
+  and `crt = off` is Off. The old CRT look was part of a style, so a game (or
+  a board's or cabinet's file) with a style of its own and no filter line
+  has no filter while the one under it is the old look's. A `crt` line stays
+  in its file to say so until a filter is chosen there.
 
   **Picture presets.** *Original* is the arcade look and every default:
   nothing that changes the picture (and no smooth motion or run-ahead).
