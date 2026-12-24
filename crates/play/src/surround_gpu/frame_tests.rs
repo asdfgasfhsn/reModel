@@ -213,6 +213,7 @@ fn render_gloss(device: &wgpu::Device, queue: &wgpu::Queue, s: &Surround, size: 
         include_str!("../surround.wgsl"),
         include_str!("../surround_frame.wgsl"),
         include_str!("../surround_light.wgsl"),
+        include_str!("../../../gpu/src/curve.wgsl"),
         "@fragment fn fs_gloss(in: MainIn) -> @location(0) vec4f {
             let h = slice_hit(in.pos.xy);
             if (!h.ok) { return vec4f(0.0); }

@@ -223,7 +223,8 @@ mod tests {
         let e = env(None, Some("/ro/remodel-play"), None, true);
         let (d, why) = decide(&e, &["/ro"], &["/ro/data"]);
         assert_eq!(d, PathBuf::from("out"));
-        assert!(matches!(&why, DataWhy::PortableFailed(m) if m.contains("/ro/data") && m.contains("read-only")));
+        let data = Path::new("/ro").join("data").display().to_string();
+        assert!(matches!(&why, DataWhy::PortableFailed(m) if m.contains(&data) && m.contains("read-only")));
         let e = env(None, Some("/ro/remodel-play"), None, false);
         let (d, why) = decide(&e, &["/ro"], &["/ro/data"]);
         assert_eq!(d, PathBuf::from("/home/u/.local/share/remodel"));

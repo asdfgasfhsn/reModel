@@ -53,6 +53,8 @@ struct Params {
     lamp_clip: array<vec4f, 32>,
     // Where each image's four strips are in the bake (surround_frame.wgsl, `strip_org`).
     img_bake: array<vec4f, 64>,
+    // The screen filter's tube (curve.wgsl): curve, corner; curve 0: flat.
+    tube: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -119,7 +121,12 @@ fn fs_down(@builtin(position) fp: vec4f) -> @location(0) vec4f {
     // that a fine picture does not shimmer through.
     for (var j = 0; j < 6; j++) {
         for (var i = 0; i < 6; i++) {
-            let uv = (vec2f(cell) + (vec2f(f32(i), f32(j)) + 0.5) / 6.0) / CELLS;
+            var uv = (vec2f(cell) + (vec2f(f32(i), f32(j)) + 0.5) / 6.0) / CELLS;
+            // Past the curved picture is the filter's black: the light is
+            // from the picture beside it.
+            if (pr.tube.x > 0.0) {
+                uv = crt_nearest(uv, pr.pic.zw, pr.tube.x, pr.tube.y);
+            }
             sum += textureSampleLevel(tex_a, smp, uv, 0.0).rgb;
         }
     }

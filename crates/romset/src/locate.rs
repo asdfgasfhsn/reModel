@@ -493,6 +493,8 @@ impl Index {
             Some(c) => c.join(&p),
             None => p.clone(),
         };
+        // (One spelling: Windows takes both slashes, and a folder may be given with either.)
+        let abs: PathBuf = abs.components().collect();
         let key = abs.to_str().filter(|k| !k.contains(['\t', '\n'])).map(str::to_string);
         if let Some(key) = &key {
             if let Some(c) = cache.archives.get(key).filter(|c| c.stamp == stamp) {

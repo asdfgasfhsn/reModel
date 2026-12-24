@@ -2094,6 +2094,8 @@ mod locate_tests {
         let d = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../out/scratch/romset-tests")
             .join(format!("remodel-locate-{name}-{}", std::process::id()));
+        // (In the system's own spelling, as the index keeps it.)
+        let d: PathBuf = d.components().collect();
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -2209,16 +2211,17 @@ mod locate_tests {
         let w = &warnings[0];
         assert!(
             w.contains("a.3")
-                && w.contains("t_bad/a.3")
+                && w.contains(&Path::new("t_bad").join("a.3").display().to_string())
                 && w.contains(&sha1_hex(&chip(99)))
                 && w.contains(g.files[2].sha1),
             "{w}"
         );
         // With verify it is an error that says the same.
         let e = load(g, &root, true).err().unwrap();
-        assert!(matches!(&e, Error::Hash { name: "a.3", file, .. } if file.ends_with("t_bad/a.3")), "{e}");
+        assert!(matches!(&e, Error::Hash { name: "a.3", file, .. } if Path::new(file).ends_with("t_bad/a.3")), "{e}");
         let text = e.to_string();
-        assert!(text.contains("a.3") && text.contains("t_bad/a.3") && text.contains(g.files[2].sha1), "{text}");
+        let at = Path::new("t_bad").join("a.3").display().to_string();
+        assert!(text.contains(&at) && text.contains(g.files[2].sha1), "{text}");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2559,12 +2562,11 @@ mod locate_tests {
         }
         let root = tmp("e2e");
         let cachedir = tmp("e2e-cache");
-        let abs = |p: &Path| fs::canonicalize(p).unwrap();
         for (i, p) in sets.iter().enumerate() {
             let name = p.file_name().unwrap().to_string_lossy().to_string();
             let target = if i == 0 { name } else { format!("renamed_{name}") };
             #[cfg(unix)]
-            std::os::unix::fs::symlink(abs(p), root.join(target)).unwrap();
+            std::os::unix::fs::symlink(fs::canonicalize(p).unwrap(), root.join(target)).unwrap();
             #[cfg(not(unix))]
             fs::copy(p, root.join(target)).unwrap();
         }

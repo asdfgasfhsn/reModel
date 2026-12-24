@@ -1359,7 +1359,7 @@ mod tests {
         assert_eq!(m.data[..3], want[..]);
         assert!(!o.work.exists(), "work files removed");
         // Output of the wrong size: that map fails.
-        o.normalgen = Some(format!("cp {}/{name}.png {{out}}/{name}.png", dump.display()));
+        o.normalgen = Some(format!("cp {}/{name}.png {{out}}/{name}.png", dump.display()).replace('\\', "/"));
         o.force = true;
         assert!(run(&pack, &o, "topskatr").unwrap_err().contains("1 maps failed"));
         let _ = std::fs::remove_dir_all(&dir);

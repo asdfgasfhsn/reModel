@@ -42,6 +42,8 @@ pub use model2::raster::Relief;
 use model2::raster::{tex_info, Placed, Poly, Sources, TexKeys};
 use model2::video::{Layers2d, View, HEIGHT, WIDTH};
 pub use photo::{catch, GpuFault, Look as PhotoLook, Request as PhotoRequest, Shot as PhotoShot};
+#[doc(hidden)]
+pub use screen::filtered_flat;
 use std::collections::HashMap;
 pub use temporal::{step, temporal_supported, BusMotion, FrameTag, Step, TemporalDebug, Tuning as TemporalTuning};
 use temporal::{Temporal, TemporalPass};

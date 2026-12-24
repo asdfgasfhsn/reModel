@@ -123,7 +123,7 @@ fn truthy(v: &str) -> bool {
 /// An image path from a cfg, resolved against the cfg's folder as the
 /// documentation says. Windows separators are read as separators; `..` is
 /// followed (the files are the user's own; the converter says where the path
-/// ended up). A drive letter, a UNC path and `~` cannot be resolved here and
+/// ended up). A drive letter (but on Windows), a UNC path and `~` cannot be resolved here and
 /// are refused (copy the image next to the cfg); an absolute path is used as
 /// written.
 pub fn resolve_path(base: &Path, raw: &str) -> Result<PathBuf, String> {
@@ -134,7 +134,8 @@ pub fn resolve_path(base: &Path, raw: &str) -> Result<PathBuf, String> {
     if p.contains('\0') || p.chars().any(|c| c.is_control()) {
         return Err(format!("the image path {raw:?} has control characters"));
     }
-    if p.starts_with("//") || p.as_bytes().get(1) == Some(&b':') {
+    let drive = p.as_bytes().get(1) == Some(&b':') && !(cfg!(windows) && Path::new(&p).is_absolute());
+    if p.starts_with("//") || drive {
         return Err(format!("the image path {raw} is a Windows drive or network path; copy the image next to the cfg"));
     }
     if p.starts_with('~') {
@@ -702,7 +703,8 @@ mod tests {
         let base = Path::new("/x/y");
         assert_eq!(resolve_path(base, "../a.png").unwrap(), Path::new("/x/y/../a.png"));
         assert_eq!(resolve_path(base, "a\\..\\b.png").unwrap(), Path::new("/x/y/a/../b.png"));
-        assert!(resolve_path(base, "C:\\Users\\a.png").is_err());
+        assert_eq!(resolve_path(base, "C:\\Users\\a.png").is_ok(), cfg!(windows));
+        assert!(resolve_path(base, "C:a.png").is_err());
         assert!(resolve_path(base, "~/a.png").is_err());
         assert!(resolve_path(base, "\\\\host\\share\\a.png").is_err());
         assert_eq!(resolve_path(base, "sub\\a.png").unwrap(), Path::new("/x/y/sub/a.png"));
