@@ -5664,6 +5664,14 @@ impl Play {
     /// gilrs is kept up to date (its events dropped). It is never dropped:
     /// its force feedback thread would outlive it (see `ff::Host`).
     fn ff_housekeeping(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(g) = &self.gilrs {
+            use gilrs::LinuxGamepadExt;
+            self.wheel.restore(|usb| {
+                let mut pads = g.gamepads().filter(|p| p.1.vendor_id().zip(p.1.product_id()) == Some(usb));
+                pads.next().map(|p| p.1.devpath().to_path_buf())
+            });
+        }
         if self.ff_test.as_ref().is_some_and(|t| Instant::now() >= t.until) {
             self.ff_test = None;
         }
@@ -9545,6 +9553,7 @@ fn main() {
     report::facts().cli_game = opts.game.is_some();
     let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
     play.wheel.cli = play.opts.wheel_force;
+    play.wheel.keep_in(settings::data_dir());
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);

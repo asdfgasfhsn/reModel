@@ -326,7 +326,7 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
     for (name, stop, resume) in ways {
         let mut r = Rig::on(Tune::default(), 1.0, 1.0);
         let full = r.playing();
-        assert!(full != 0, "{name}");
+        assert!(full != 0 && r.calls().iter().any(|c| matches!(c.1, Call::Auto(v) if v > 0)), "{name}");
         let (mark, at) = (r.calls().len(), r.now);
         stop(&mut r);
         r.run(50);
@@ -335,6 +335,7 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
         assert!(after[zero].0 - at <= 50 * MS, "{name}");
         let stopped = after.iter().position(|c| c.1 == Call::Stop(Effect::Constant));
         assert!(stopped.is_some_and(|s| s > zero), "{name}");
+        assert_eq!(after.iter().rfind(|c| matches!(c.1, Call::Auto(_))).map(|c| c.1), Some(Call::Auto(0)), "{name}");
         r.run(500);
         assert_eq!(r.playing(), 0, "{name}: it stays stopped");
         let Some(resume) = resume else { continue };
@@ -423,6 +424,22 @@ fn only_listed_wheels_get_force() {
     for other in [(0x346e, 4), (0x0eb7, 4), (0x044f, 0xb66e), (0x046d, 0xc268), (0x1209, 1)] {
         assert!(classify(Some(other)).is_err(), "{other:?}");
     }
+}
+
+#[test]
+fn a_marker_is_restored_once() {
+    let dir = std::env::temp_dir().join(format!("remodel-wheel-marker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(MARKER), "046d:c24f").unwrap();
+    let (mut f, opens) = counted(None);
+    f.keep_in(dir.clone());
+    f.restore(|_| None);
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "not there yet");
+    for _ in 0..2 {
+        f.restore(|usb| (usb == (0x046d, 0xc24f)).then(|| "/nowhere".into()));
+    }
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // `indy500` as its bytes have it (docs/force-feedback.md, section 7.3).

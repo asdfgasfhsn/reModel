@@ -5,7 +5,7 @@
 
 use super::engine::{Frame, Tune};
 use super::evdev::Evdev;
-use super::output::Output;
+use super::output::{Failed, Output};
 use super::*;
 use ::evdev::uinput::VirtualDevice;
 use ::evdev::{
@@ -33,6 +33,8 @@ const G920: &[F] = &[
     F::FF_AUTOCENTER,
     F::FF_GAIN,
 ];
+const CONSTANT_ONLY: &[F] = &[F::FF_CONSTANT];
+const NO_CONSTANT: &[F] = &[F::FF_SPRING, F::FF_AUTOCENTER];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Got {
@@ -273,6 +275,85 @@ fn v00_opened_close_on_exec() {
 
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v12_profiles_and_their_fallbacks() {
+    for (name, ff, spring, auto) in
+        [("G29", G29, false, true), ("G920", G920, true, true), ("constant only", CONSTANT_ONLY, false, false)]
+    {
+        let Some(w) = Wheel::new(ff) else { return };
+        let marker = scratch("v12").join(MARKER);
+        let out = output(&w.node, Driver::Logitech, Some((marker.clone(), "046d:c24f".into())));
+        assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == -9830)), "{name}");
+        // Settle past the ramp, then stop.
+        drive(&out, Duration::from_millis(300), || false);
+        let got = w.got();
+        let springs: Vec<_> = got
+            .iter()
+            .filter_map(|g| match g.1 {
+                Got::Upload { kind: FFEffectKind::Spring { condition }, .. } => Some(condition),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(!springs.is_empty(), spring, "{name}");
+        for c in springs.iter().flatten() {
+            assert!(c.right_coefficient >= 0 && c.left_coefficient == c.right_coefficient, "{c:?}");
+            assert!(c.right_saturation <= 16384 && c.deadband == 0 && c.center == 0, "{c:?}");
+        }
+        let centred = got.iter().any(|g| matches!(g.1, Got::Auto(v) if v > 0));
+        assert_eq!(centred, auto && !spring, "{name}: autocentre stands in only without a spring");
+        assert!(got.iter().all(|g| !matches!(g.1, Got::Auto(v) if v > 16384) && !matches!(g.1, Got::Gain(_))));
+        assert_eq!(marker.exists(), auto && !spring, "{name}");
+        // The kick's effect as the device sees it: direction fixed, 300 ms.
+        assert!(got.iter().all(|g| !matches!(g.1, Got::Upload { kind: FFEffectKind::Constant { .. }, direction, length, .. } if direction != 0x4000 || length != 300)));
+        drop(out);
+        assert!(
+            wait(Duration::from_secs(1), || w
+                .effects()
+                .iter()
+                .all(|&id| w.got().iter().any(|g| g.1 == Got::Erase { id: id as u32 }))),
+            "{name}"
+        );
+        assert_eq!(w.playing(Instant::now(), true), Vec::<i16>::new(), "{name}");
+        let last = w.got().iter().rev().find_map(|g| match g.1 {
+            Got::Auto(v) => Some(v),
+            _ => None,
+        });
+        assert_eq!(last, auto.then_some(0), "{name}");
+        assert!(!marker.exists(), "{name}: the marker goes with a clean close");
+    }
+    let Some(w) = Wheel::new(NO_CONSTANT) else { return };
+    let out = output(&w.node, Driver::Logitech, None);
+    assert!(wait(Duration::from_secs(2), || out.report().failed.is_some()));
+    assert_eq!(out.report().failed, Some(Failed::Open("this wheel offers no constant force".into())));
+    drive(&out, Duration::from_millis(100), || false);
+    assert!(w.got().is_empty(), "{:?}", w.got());
+}
+
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v13_a_strong_autocentre_is_off_while_playing_and_comes_back() {
+    let Some(w) = Wheel::new(G920) else { return };
+    let out = output(&w.node, Driver::Pid, None);
+    let autos = || -> Vec<i32> {
+        w.got()
+            .iter()
+            .filter_map(|g| match g.1 {
+                Got::Auto(v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == -9830)));
+    assert_eq!(autos(), [0]);
+    let started = Instant::now();
+    drop(out);
+    assert!(wait(Duration::from_secs(1), || autos().last() == Some(&0xffff)), "{:?}", autos());
+    let back = autos()[1..].to_vec();
+    assert!(back.windows(2).all(|w| w[1] > w[0]) && back.len() == 10, "{back:?}");
+    assert!(started.elapsed() > Duration::from_millis(400));
+}
+
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v10_unplugged_and_plugged_in_again() {
     let Some(w) = Wheel::new(G29) else { return };
     let ready = Saved { on: true, tested: true, ..Saved::default() };
@@ -458,6 +539,33 @@ fn v09_a_killed_player_leaves_no_force() {
         assert_eq!(w.playing(Instant::now(), true), Vec::<i16>::new());
         println!("{mode}, signal {sig}: every effect erased");
     }
+}
+
+/// Autocentre outlives a killed process; the marker it leaves has the next
+/// start put it back.
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v09_autocentre_is_restored_at_the_next_start() {
+    let Some(w) = Wheel::new(G29) else { return };
+    let dir = scratch("v09a");
+    let child = Child::start(&w, "run", &dir.join(MARKER));
+    let autos = || {
+        w.got()
+            .iter()
+            .filter_map(|g| match g.1 {
+                Got::Auto(v) => Some(v),
+                _ => None,
+            })
+            .next_back()
+    };
+    assert!(w.pushing() && wait(Duration::from_secs(3), || autos().is_some_and(|v| v > 0)));
+    drop(child);
+    assert!(autos().is_some_and(|v| v > 0), "left on by the kill, as expected");
+    let mut next = Force::default();
+    next.keep_in(dir.clone());
+    let node = w.node.clone();
+    next.restore(|_| Some(node));
+    assert!(wait(Duration::from_secs(2), || autos() == Some(0) && !dir.join(MARKER).exists()));
 }
 
 #[test]

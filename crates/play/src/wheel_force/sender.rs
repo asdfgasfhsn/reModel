@@ -1,19 +1,25 @@
 //! A [`Command`] as writes to a [`Backend`]: the lease, sending only what
-//! changed, and the rates.
+//! changed, the rates, autocentre and its restore.
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION, RENEW_MS};
 use super::device::Driver;
-use super::engine::Command;
+use super::engine::{Command, CENTRING_MAX};
 use std::io;
 use std::time::{Duration, Instant};
 
 const RENEW: Duration = Duration::from_millis(RENEW_MS as u64);
 /// At least this long between changed levels on `hid-logitech-hidpp`.
 const HIDPP_GAP: Duration = Duration::from_millis(17);
+/// A strong autocentre comes back over this long.
+const RESTORE_RAMP: Duration = Duration::from_millis(500);
 
 /// A part of full force (0 to 1) as the kernel's signed and unsigned levels.
 fn signed(v: f32) -> i16 {
     (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
+fn unsigned(v: f32) -> u16 {
+    (v.clamp(0.0, 1.0) * 65535.0).round() as u16
 }
 
 pub struct Sender<B: Backend> {
@@ -49,9 +55,14 @@ impl<B: Backend> Sender<B> {
         }
     }
 
-    /// Centring is by autocentre (not written yet).
+    /// Centring is by autocentre, which outlives us: to be marked, so the
+    /// next start can put it back.
     pub fn centres_by_autocentre(&self) -> bool {
-        false
+        !self.spring_works() && self.caps.autocentre
+    }
+
+    fn spring_works(&self) -> bool {
+        self.caps.spring && self.caps.effects >= 2
     }
 
     /// The level last sent, as a part of full, right positive.
@@ -64,6 +75,21 @@ impl<B: Backend> Sender<B> {
             return self.stop();
         }
         self.constant(-signed(c.push), now)?;
+        // Autocentre off while we play, unless it is our centring.
+        if self.caps.autocentre && !self.centres_by_autocentre() && self.auto != Some(0) {
+            self.set_auto(0)?;
+        }
+        let centring = c.centring.clamp(0.0, CENTRING_MAX);
+        if self.spring_works() {
+            self.condition(centring, now)?;
+        } else if self.caps.autocentre {
+            let v = unsigned(centring);
+            let due = self.auto_at.is_none_or(|t| now.duration_since(t) >= RENEW);
+            if self.auto != Some(v) && due {
+                self.set_auto(v)?;
+                self.auto_at = Some(now);
+            }
+        }
         Ok(())
     }
 
@@ -84,6 +110,28 @@ impl<B: Backend> Sender<B> {
         Ok(())
     }
 
+    /// The spring: at most 10 times a second, an upload and a play.
+    fn condition(&mut self, centring: f32, now: Instant) -> io::Result<()> {
+        if !self.spring && centring == 0.0 {
+            return Ok(());
+        }
+        if self.spring_at.is_some_and(|t| now.duration_since(t) < RENEW) {
+            return Ok(());
+        }
+        // (Both coefficients positive: a negative one would drive the wheel.)
+        let coefficient = signed(centring).max(0);
+        self.backend.upload(Params::Spring { coefficient, saturation: unsigned(CENTRING_MAX) })?;
+        self.backend.play(Effect::Spring)?;
+        (self.spring, self.spring_at) = (true, Some(now));
+        Ok(())
+    }
+
+    fn set_auto(&mut self, v: u16) -> io::Result<()> {
+        self.backend.autocentre(v)?;
+        self.auto = Some(v);
+        Ok(())
+    }
+
     /// Everything to nothing, at once: no rate limit on the way down. All is
     /// tried even if one fails.
     pub fn stop(&mut self) -> io::Result<()> {
@@ -101,11 +149,26 @@ impl<B: Backend> Sender<B> {
         if std::mem::take(&mut self.spring) {
             keep(self.backend.stop(Effect::Spring));
         }
+        if self.auto.is_some_and(|v| v != 0) {
+            keep(self.set_auto(0));
+        }
         result
     }
 
-    /// Stop.
+    /// Stop, and leave autocentre as the wheel had it at plug-in; a strong
+    /// one comes back over [`RESTORE_RAMP`].
     pub fn close(&mut self) -> io::Result<()> {
-        self.stop()
+        let stopped = self.stop();
+        let back = self.driver.autocentre_default();
+        if self.auto.is_some_and(|v| v != back) {
+            let steps: u32 = if back > u16::MAX / 2 { 10 } else { 1 };
+            for i in 1..=steps {
+                if steps > 1 {
+                    std::thread::sleep(RESTORE_RAMP / steps);
+                }
+                self.set_auto((u32::from(back) * i / steps) as u16)?;
+            }
+        }
+        stopped
     }
 }

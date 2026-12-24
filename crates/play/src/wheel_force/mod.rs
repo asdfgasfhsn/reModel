@@ -170,8 +170,10 @@ struct Playing {
 pub struct Force {
     /// `--wheel-force`: over the wheel's own setting.
     pub cli: Option<bool>,
-    /// Where [`MARKER`] goes; None: nowhere.
+    /// Where [`MARKER`] goes; None: nowhere (tests).
     data: Option<PathBuf>,
+    /// The wheel a killed run's marker names, until it is seen to.
+    marked: Option<(u16, u16)>,
     /// Restoring it: a new output waits, so its own marker is not removed.
     restoring: Option<std::thread::JoinHandle<()>>,
     held: Option<Cause>,
@@ -186,6 +188,7 @@ impl Default for Force {
         Force {
             cli: None,
             data: None,
+            marked: None,
             restoring: None,
             held: None,
             unfocused: false,
@@ -369,6 +372,38 @@ impl Force {
             centring: r.centring,
         };
         fields
+    }
+
+    /// Keep the marker in `data`, and note one a killed run left there.
+    pub fn keep_in(&mut self, data: PathBuf) {
+        self.marked = std::fs::read_to_string(data.join(MARKER)).ok().and_then(|text| {
+            let (v, p) = text.trim().split_once(':')?;
+            Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+        });
+        self.data = Some(data);
+    }
+
+    /// Put autocentre back on the marked wheel once `find` has its event
+    /// device.
+    pub fn restore(&mut self, find: impl FnOnce((u16, u16)) -> Option<PathBuf>) {
+        let Some(usb) = self.marked else { return };
+        let (Some(data), Ok(driver)) = (self.data.clone(), classify(Some(usb))) else {
+            self.marked = None;
+            return;
+        };
+        let Some(path) = find(usb) else { return };
+        self.marked = None;
+        let open = (self.open)(&path);
+        self.restoring = Some(std::thread::spawn(move || {
+            let done = open().and_then(|mut b| b.autocentre(driver.autocentre_default()).map_err(|e| e.to_string()));
+            match done {
+                Ok(()) => {
+                    println!("wheel force   autocentre restored after the last run");
+                    let _ = std::fs::remove_file(data.join(MARKER));
+                }
+                Err(e) => println!("wheel force   could not restore autocentre: {e}"),
+            }
+        }));
     }
 }
 
