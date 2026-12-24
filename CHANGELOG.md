@@ -22,6 +22,7 @@ A release candidate, for trying out before 0.23.0. What is new since 0.22.0 is l
 - The search for games no longer holds the window up. If it takes more than a moment (a slow or network drive) it shows how far it is, and can be stopped.
 - Linux: controllers that offer only plain rumble now rumble, which should include Steam's virtual pad on a Steam Deck or with Steam Input (not yet confirmed on a Deck). The log and Report a problem say which force feedback effects a pad lists (#25).
 - Wide views with the HUD at the edges: a line of text that slides across the screen (`daytona`'s ROLLING START banner, lines in `schamp`, `topskatr` and `srallyc`) is no longer cut off where the 4:3 screen ended. `dynabb97`'s ticker and `stcc`'s help line still are.
+- Frames: the live effects of `rchase2`, `gunblade` and `zerogun` no longer stop after a continue.
 - The place kept for Continue is written beside the old one first, so a write that is cut short leaves the earlier one.
 - The hint bar shows which button undoes a save or a removal, while it can be undone.
 - Report a problem: descriptions are no longer cut off, and the button hints fit what is selected.
