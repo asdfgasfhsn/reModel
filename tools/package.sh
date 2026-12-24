@@ -88,6 +88,8 @@ app() {
     <string>public.app-category.arcade-games</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>reModel looks for link play games hosted on your network, so you can join them. If you don't use link play, you can choose Don't Allow.</string>
     <key>NSHumanReadableCopyright</key>
     <string>reModel is MIT licensed. Game software and data remain the property of their respective owners.</string>
 </dict>
