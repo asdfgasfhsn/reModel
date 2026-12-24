@@ -858,7 +858,7 @@ impl Joy {
                 }
             }
             ElementKind::Button if e.page != 0 => format!("Button {e}"),
-            ElementKind::Button => format!("Button {}", button_number(e.n, &self.os)),
+            ElementKind::Button => format!("Button {}", button_number(e.n, self.os)),
             ElementKind::HatX => "Hat left and right".into(),
             ElementKind::HatY => "Hat up and down".into(),
             ElementKind::Pad => e.to_string(),
