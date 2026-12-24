@@ -1,4 +1,4 @@
-//! A game's sky panorama, read from its ROM, for wide views.
+//! A game's sky panorama, read from its ROM or its work RAM, for wide views.
 //!
 //! Some games scroll a background panorama through one tile map of 64
 //! columns and stream the next columns into it only just ahead of the
@@ -38,6 +38,7 @@ const SIDE_COLS: i64 = 80;
 pub type Reader<'a> = &'a dyn Fn(u32, usize) -> Option<u32>;
 
 /// One panorama: `cols` columns of `rows` entries, column by column.
+#[derive(PartialEq, Eq)]
 struct Pano {
     cols: usize,
     rows: usize,
@@ -56,12 +57,12 @@ struct RamSky {
     rows: usize,
     column: usize,
     row: usize,
-    /// The bytes last held, and the game frame they first came with.
-    held: Mutex<(Vec<u8>, u64)>,
+    /// The game frame the last panorama held first came with.
+    since: Mutex<u64>,
 }
 
 /// The panoramas a game can have in a map (one for each course or mode),
-/// built from its ROM.
+/// built from its ROM, or the ones its work RAM held last.
 pub struct SkySource {
     map: usize,
     first_row: usize,
@@ -71,11 +72,11 @@ pub struct SkySource {
     ram: Option<RamSky>,
     /// Counts what was held.
     version: AtomicU64,
-    /// Where the last frame with a clear shift put the panorama (panorama,
+    /// Where the last frame with a clear shift put the panorama (which,
     /// the pixel at screen x 0, the scroll), to settle a later frame whose
     /// view fits two laps of a panorama that repeats itself but for a
     /// sector or two (`fvipers`): the lap nearest to where the sky was.
-    anchor: Mutex<Option<(usize, i64, usize)>>,
+    anchor: Mutex<Option<(Arc<Pano>, i64, usize)>>,
 }
 
 impl std::fmt::Debug for SkySource {
@@ -174,18 +175,19 @@ fn read_panos(spec: &SkySpec, rd: Reader) -> Vec<Pano> {
 }
 
 impl SkySource {
-    /// The panoramas `spec` names in the ROMs `rd` reads; None if none of
-    /// them holds one.
+    /// The panoramas `spec` names in the ROMs `rd` reads, or the place for
+    /// the one in the work RAM ([`SkySource::hold`]); None if there is
+    /// neither.
     pub fn from_rom(spec: &SkySpec, rd: Reader) -> Option<SkySource> {
         let mut panos: Vec<Pano> = Vec::new();
         for p in read_panos(spec, rd) {
-            if !panos.iter().any(|q| q.cols == p.cols && q.rows == p.rows && q.data == p.data) {
+            if !panos.contains(&p) {
                 panos.push(p);
             }
         }
         let ram = match spec.layout {
             SkyLayout::Ram { column, row, rows, .. } => {
-                Some(RamSky { cols: spec.sectors * SECTOR_COLS, rows, column, row, held: Mutex::default() })
+                Some(RamSky { cols: spec.sectors * SECTOR_COLS, rows, column, row, since: Mutex::default() })
             }
             _ => None,
         };
@@ -214,24 +216,24 @@ impl SkySource {
     /// (`lastbrnx` does again at a round's end, over four frames). Empty (a
     /// saved capture has none): no panorama.
     pub fn hold(&self, ram: &[u8], frame: u64) {
-        let Some(RamSky { cols, rows, column, row, held }) = &self.ram else { return };
+        let Some(RamSky { cols, rows, column, row, since }) = &self.ram else { return };
         let (cols, rows) = (*cols, *rows);
-        let (mut held, mut panos) = (held.lock().unwrap(), self.panos.lock().unwrap());
-        if held.0 == ram {
-            if held.1 != frame && panos.len() > 1 {
-                panos.remove(0);
-                self.version.fetch_add(1, Ordering::Relaxed);
-            }
-            return;
-        }
-        *held = (ram.to_vec(), frame);
+        let (mut since, mut panos) = (since.lock().unwrap(), self.panos.lock().unwrap());
         let at = |c: usize, r: usize| {
             let o = c * column + r * row;
             Some(u16::from_le_bytes([*ram.get(o)?, *ram.get(o + 1)?]))
         };
         let data: Option<Vec<u16>> = (0..cols).flat_map(|c| (0..rows).map(move |r| at(c, r))).collect();
-        panos.truncate(data.is_some() as usize);
-        panos.extend(data.map(|data| Arc::new(Pano { cols, rows, data })));
+        let new = data.map(|data| Arc::new(Pano { cols, rows, data }));
+        if panos.last() != new.as_ref() {
+            panos.truncate(new.is_some() as usize);
+            panos.extend(new);
+            *since = frame;
+        } else if *since != frame && panos.len() > 1 {
+            panos.remove(0);
+        } else {
+            return;
+        }
         self.version.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -261,7 +263,7 @@ impl SkySource {
 
     /// How many of the 4:3 view's columns (of 62) hold the panorama column
     /// that a position `a` (panorama pixel at screen x 0) puts there, for a
-    /// scroll of `h`: the game's own stream against the ROM's.
+    /// scroll of `h`: the game's own stream against the panorama's.
     pub fn agree(&self, tiles: &[u8], panorama: usize, h: usize, a: i64) -> (usize, usize) {
         let (Some(p), true) =
             (self.panos.lock().unwrap().get(panorama).cloned(), tiles.len() >= self.map * 0x2000 + 0x2000)
@@ -371,10 +373,10 @@ impl Located<'_> {
         let mut anchor = self.sky.anchor.lock().ok()?;
         // Where the last clear frame had the sky, carried by the scroll's
         // change since: None if that was another panorama.
-        let carried = |anchor: &Option<(usize, i64, usize)>| {
-            let (index, a, last_h) = (*anchor)?;
-            let dh = (h as i64 - last_h as i64 + 256).rem_euclid(512) - 256;
-            (index == self.index).then(|| (a - dh).rem_euclid(span))
+        let carried = |anchor: &Option<(Arc<Pano>, i64, usize)>| {
+            let (pano, a, last_h) = anchor.as_ref()?;
+            let dh = (h as i64 - *last_h as i64 + 256).rem_euclid(512) - 256;
+            (*pano == self.pano).then(|| (a - dh).rem_euclid(span))
         };
         // A clear majority of the view, and no other shift as good (blank
         // columns match anywhere and would not tell), unless the shifts
@@ -390,12 +392,12 @@ impl Located<'_> {
             if votes[s] < n || votes[s] * 2 < columns {
                 return None;
             }
-            *anchor = Some((self.index, a, h));
+            *anchor = Some((self.pano.clone(), a, h));
             return Some(s);
         }
         let tied: Vec<usize> = (0..blocks).filter(|&k| votes[k] == n).collect();
         if tied.len() == 1 {
-            *anchor = Some((self.index, position(tied[0]), h));
+            *anchor = Some((self.pano.clone(), position(tied[0]), h));
             return Some(tied[0]);
         }
         let (first, rest) = (tied[0], &tied[1..]);
@@ -418,7 +420,7 @@ impl Located<'_> {
         let nearest = *tied.iter().min_by_key(|&&s| away(s))?;
         // Close enough to be the same lap (a scroll's jump apart is not).
         (away(nearest) <= 512).then(|| {
-            *anchor = Some((self.index, position(nearest), h));
+            *anchor = Some((self.pano.clone(), position(nearest), h));
             nearest
         })
     }
@@ -626,6 +628,46 @@ mod tests {
         assert!(sky.locate(&tiles).is_none());
         sky.hold(&[], 8);
         assert!(sky.panoramas() == 0 && sky.version() != v);
+    }
+
+    #[test]
+    fn where_the_sky_was_is_not_the_next_skys() {
+        static SPEC: SkySpec = SkySpec {
+            map: 2,
+            slots: &[],
+            sectors: 4,
+            first_row: 0,
+            layout: SkyLayout::Ram { at: 0, column: 4, row: 2, rows: 2 },
+        };
+        let sky = SkySource::from_rom(&SPEC, &|_, _| None).expect("a place for one");
+        // Two laps that differ in the last two columns alone, as below.
+        let ram = |base: usize| {
+            let mut ram = vec![0u8; 4 * 128];
+            for c in 0..128usize {
+                let v = if c >= 126 { base + 0x800 + c } else { base + 2 * (c % 64) };
+                (0..2).for_each(|r| put16(&mut ram, c * 4 + r * 2, (v + r) as u16));
+            }
+            ram
+        };
+        let tiles = |base: usize| {
+            let mut tiles = vec![0u8; 0x8000];
+            for (c, r) in (0..64usize).flat_map(|c| [(c, 0), (c, 1)]) {
+                put16(&mut tiles, 2 * 0x2000 + (r * 64 + c) * 2, (base + 2 * c + r) as u16);
+            }
+            tiles
+        };
+        let at = |base: usize, h: usize| sky.locate(&tiles(base)).unwrap().shift(h);
+        sky.hold(&ram(0x1000), 1);
+        assert_eq!(at(0x1000, 16), Some(1), "a clear frame");
+        // Written again and the same once it stands: still known.
+        sky.hold(&ram(0x5000), 2);
+        sky.hold(&ram(0x1000), 3);
+        sky.hold(&ram(0x1000), 4);
+        assert_eq!((sky.panoramas(), at(0x1000, 0)), (1, Some(1)), "the same sky");
+        // Another sky in its place: a first frame that fits both laps has no shift.
+        sky.hold(&ram(0x3000), 5);
+        sky.hold(&ram(0x3000), 6);
+        assert_eq!((sky.panoramas(), at(0x3000, 0)), (1, None), "another sky");
     }
 
     #[test]

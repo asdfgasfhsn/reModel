@@ -136,10 +136,8 @@ seam"). Addresses are the i960's; "frame" is a coin-start run's frame count (`--
   running it, 32:9):* one sun on the beach, no cut beside the frame on the temple; the panorama is
   found in 4,681 of 4,713 frames of a coin-start run (from 1,500), and every view column checked in
   them equals the map's. 4:3 pictures and state hashes are unchanged.
-- *Corrected:* this section called the sky fixed when only part of it was. The panorama was then read
-  from the ROM and each block's tile base learned from the map, so blocks the map had not shown kept
-  the repeat: the beach showed three suns, the temple a cut at both edges, and a panorama was found
-  in 1,897 of those 4,713 frames.
+- *Corrected:* read from the ROM, as this section had it before, the panorama was whole only where the
+  map had already shown it (three suns on the beach, a cut at both edges of the temple).
 - *Confirmed (by forcing the stage byte `0x5555BE` from frame 1,200, 0 to 12, and by eye at 32:9):*
   stages 0-3, 8, 10 and 11 have a tile sky, all whole and without a join; 4-7 and 9 have none (indoors
   or black); 12 is an empty red room. In the seven, the characters of the whole panorama are in tile

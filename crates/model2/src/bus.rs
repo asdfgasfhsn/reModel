@@ -185,7 +185,7 @@ pub struct Model2Bus {
     /// The board revision (from the game's manifest): 2B has SHARCs where
     /// 2C has MB86235s, and moves the sound UART.
     pub board: Board,
-    /// The game's sky panorama (`sky_ram`).
+    /// Where the game's sky panorama is (`Machine::sky`, `sky_ram`).
     pub(crate) sky_spec: Option<&'static romset::SkySpec>,
     mems: Vec<Mem>,
     /// Index in `mems` of the first memory-test-only RAM (the rest follow).
