@@ -3884,7 +3884,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   path; photo mode and Compare's "before" picture have none.
 
   Scanlines follow the game's 384 lines where a line has over about 3 rows
-  of the screen (a picture 1,230 rows tall or more); under that, where the
+  of the screen (a picture 1,150 rows tall or more); under that, where the
   lines can't be drawn evenly, every other row is darker instead, the same
   down the whole screen. Both, and the mask, fade out in a picture under
   about 720 rows. Game
