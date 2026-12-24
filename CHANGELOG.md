@@ -13,16 +13,18 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## 0.23.0-rc3 (2026-12-24): choosing the ROM folder, and quitting on a Mac
+## 0.23.0-rc3 (2026-12-24): choosing the ROM folder, rumble in four more games, and quitting on a Mac
 
 A release candidate, for trying out before 0.23.0. What is new since 0.22.0 is listed under 0.23.0-rc2; these are the changes since that one.
 
 - **Mac: quitting with Cmd+Q, from the Dock or by logging out keeps your place** for Continue and the game's own saved memory, such as high scores. Before, 0.22.0 included, both were lost.
 - **Choosing the ROM folder**: a start without games asks where they are and opens a list of folders, with a pad, keyboard or mouse. It says which folders look like they hold games; a path can still be typed. The three folders in Settings > System use the same list.
 - The search for games no longer holds the window up. If it takes more than a moment (a slow or network drive) it shows how far it is, and can be stopped.
+- **Rumble in four more games** (#25): `waverunr` (hits, landings, sand and ramps), `rchase2` (damage, and the cart's jolts), `motoraid` (walls and other bikes) and `desert` (each hit, a heavy one harder). How strong each is, is reModel's choice, not yet tried on a pad.
+- `overrev`: the pad no longer rumbles for crashes in the attract demos.
 - Linux: controllers that offer only plain rumble now rumble, which should include Steam's virtual pad on a Steam Deck or with Steam Input (not yet confirmed on a Deck). The log and Report a problem say which force feedback effects a pad lists (#25).
 - Wide views with the HUD at the edges: a line of text that slides across the screen (`daytona`'s ROLLING START banner, lines in `schamp`, `topskatr` and `srallyc`) is no longer cut off where the 4:3 screen ended. `dynabb97`'s ticker and `stcc`'s help line still are.
-- Frames: the live effects of `rchase2`, `gunblade` and `zerogun` no longer stop after a continue.
+- Frames: the live effects of `rchase2`, `gunblade` and `zerogun` no longer stop after a continue, and those of `desert` work from the start of a mission, not only once the tank has moved.
 - The place kept for Continue is written beside the old one first, so a write that is cut short leaves the earlier one.
 - The hint bar shows which button undoes a save or a removal, while it can be undone.
 - Report a problem: descriptions are no longer cut off, and the button hints fit what is selected.
