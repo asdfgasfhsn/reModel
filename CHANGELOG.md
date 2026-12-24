@@ -17,6 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
 - On a Mac, choosing the ROM folder no longer brings up macOS's question about network volumes unless you open one.
+- On a Mac, macOS's question about finding devices on your local network now says why: reModel looks for link play games hosted there.
 - On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes.
 - With a curved CRT filter and a lit bezel, the frame's light no longer goes dark at the corners: it is taken from the picture, not from the black outside the curve.
 
