@@ -45,6 +45,18 @@ impl Desk {
         std::thread::sleep(Duration::from_millis(40));
     }
 
+    /// The wheel's level once a push that should be playing is there. (On a
+    /// busy machine the output thread can be late: up to a second for it.)
+    pub fn pushes(&mut self) -> i16 {
+        for _ in 0..25 {
+            if self.device.level() != 0 {
+                break;
+            }
+            self.force_run(10);
+        }
+        self.device.level()
+    }
+
     /// Press and let go a button of the wheel, as the player's loop does.
     pub fn wheel_button(&mut self, n: u16) {
         let now = self.rig.now;

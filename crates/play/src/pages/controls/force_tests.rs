@@ -241,7 +241,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.wheel_button(0);
     assert_eq!(stage(&d), Stage::Direction);
     d.force_run(3100);
-    assert!(d.device.level() > 0, "pushed left");
+    assert!(d.pushes() > 0, "pushed left");
     d.force_run(1300);
     // A button pushes again, without an answer.
     d.wheel_button(0);
@@ -253,7 +253,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     assert_eq!(stage(&d), Stage::StopKey);
     d.force_run(3100);
     d.force_run(400);
-    assert!(d.device.level() > 0, "the steady push");
+    assert!(d.pushes() > 0, "the steady push");
     d.wheel_button(7);
     assert_eq!(stage(&d), Stage::Strength);
     d.force_run(400);
@@ -263,7 +263,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     // Another button tries it; the stop button stops the try.
     d.wheel_button(2);
     d.force_run(3100);
-    assert!(d.device.level() > 0);
+    assert!(d.pushes() > 0);
     d.wheel_button(7);
     d.force_run(200);
     assert_eq!((d.device.level(), d.force.run().unwrap().push), (0, Push::None));
@@ -362,8 +362,8 @@ fn a_push_stops_without_the_focus_or_the_screen() {
         assert_eq!(d.device.level(), 0, "{at}: out of focus");
     }
     // A screen that stops asking: the steady push ends by itself.
-    let d = reach("stop");
-    assert!(d.device.level() != 0);
+    let mut d = reach("stop");
+    assert!(d.pushes() != 0);
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(d.device.level(), 0);
 }
@@ -376,7 +376,7 @@ fn the_steady_push_ends_after_half_a_minute() {
     d.act(Event::Button(1));
     d.force_run(3100);
     d.force_run(400);
-    assert!(d.device.level() != 0);
+    assert!(d.pushes() != 0);
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn a_stop_input_the_game_uses_is_asked_about() {
     d.act(Event::Button(0));
     d.force_run(3100);
     d.force_run(400);
-    assert!(d.device.level() != 0, "pushes again");
+    assert!(d.pushes() != 0, "pushes again");
     d.wheel_button(3);
     d.act(Event::Button(1));
     assert_eq!((stage(&d), saved(&d).stop), (Stage::Strength, Stop::Button(B(3))));
