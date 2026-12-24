@@ -113,12 +113,8 @@ pub fn open(usb: (u16, u16)) -> Result<DiWheel<Win>, String> {
     let feedback = caps.dwFlags & DIDC_FORCEFEEDBACK != 0;
     super::log(&format!("force feedback listed: {}", if feedback { "yes" } else { "no" }));
 
-    let mut object = DIOBJECTDATAFORMAT {
-        pguid: &GUID_XAxis,
-        dwOfs: AXIS_AT,
-        dwType: DIDFT_AXIS | DIDFT_ANYINSTANCE,
-        dwFlags: 0,
-    };
+    let mut object =
+        DIOBJECTDATAFORMAT { pguid: &GUID_XAxis, dwOfs: AXIS_AT, dwType: DIDFT_AXIS | DIDFT_ANYINSTANCE, dwFlags: 0 };
     let mut format = DIDATAFORMAT {
         dwSize: size::<DIDATAFORMAT>(),
         dwObjSize: size::<DIOBJECTDATAFORMAT>(),
@@ -133,15 +129,16 @@ pub fn open(usb: (u16, u16)) -> Result<DiWheel<Win>, String> {
     unsafe { device.SetCooperativeLevel(HWND(window as *mut c_void), DISCL_EXCLUSIVE | DISCL_FOREGROUND) }
         .map_err(|e| said("SetCooperativeLevel", e))?;
 
-    let mut range =
-        DIPROPRANGE { diph: header::<DIPROPRANGE>(AXIS_AT, DIPH_BYOFFSET), lMin: -DI_MAX, lMax: DI_MAX };
+    let mut range = DIPROPRANGE { diph: header::<DIPROPRANGE>(AXIS_AT, DIPH_BYOFFSET), lMin: -DI_MAX, lMax: DI_MAX };
     // SAFETY: the header says what `range` is.
     unsafe {
         if let Err(e) = device.SetProperty(prop(DIPROP_RANGE), (&raw mut range).cast()) {
             said("setting the axis range", e);
         }
         // (Some devices keep their own.)
-        device.GetProperty(prop(DIPROP_RANGE), (&raw mut range).cast()).map_err(|e| said("reading the axis range", e))?;
+        device
+            .GetProperty(prop(DIPROP_RANGE), (&raw mut range).cast())
+            .map_err(|e| said("reading the axis range", e))?;
     }
     let range = (range.lMin, range.lMax);
     Ok(DiWheel::new(Win { effects: [None, None], device, _input: input, feedback, range }))

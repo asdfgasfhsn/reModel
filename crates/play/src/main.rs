@@ -5694,10 +5694,8 @@ impl Play {
     fn ff_housekeeping(&mut self) {
         if let Some(g) = self.gilrs.as_ref().filter(|_| wheel_force::supported()) {
             if self.menu.on_pages() {
-                let paths = g
-                    .gamepads()
-                    .filter_map(|p| Some((usize::from(p.0), wheel_force::path_of(&p.1)?)))
-                    .collect();
+                let paths =
+                    g.gamepads().filter_map(|p| Some((usize::from(p.0), wheel_force::path_of(&p.1)?))).collect();
                 self.menu.pages.wheel.set_paths(paths);
             }
             self.menu.pages.wheel.restore(|usb| {

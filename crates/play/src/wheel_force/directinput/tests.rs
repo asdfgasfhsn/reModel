@@ -331,7 +331,8 @@ impl Game {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             let (turned, steer) = (self.turned, self.steer);
-            let f = Frame { at: Instant::now(), push: 1.0, centring: 0.0, wheel: Some(turned), swing: None, driven: true };
+            let f =
+                Frame { at: Instant::now(), push: 1.0, centring: 0.0, wheel: Some(turned), swing: None, driven: true };
             self.out.tell(|i| (i.frame, i.steer) = (Some(f), Some(steer)));
             std::thread::sleep(15 * MS);
         }

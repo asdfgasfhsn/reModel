@@ -10,8 +10,7 @@ use crate::kit::spec::{
 };
 use crate::kit::Value;
 use crate::wheel_force::{
-    Limits,
-    Cause, Ended, Offer, Push, Refusal, Saved, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
+    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
 };
 use romset::bindings::Capture as Pressed;
 use romset::bindings::Input;
@@ -208,9 +207,12 @@ impl Controls {
         };
         let centring = Row::new(CENTRING, "Centring", Control::Slider(centring))
             .help("How much of the game's pull to the middle reaches the wheel.");
-        let no_centring = matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre)
-            .then_some("No spring on this wheel");
-        p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off), grey(centring, off.or(no_centring))]));
+        let no_centring =
+            matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre).then_some("No spring on this wheel");
+        p.groups.push(Group::new(
+            "Force",
+            vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off), grey(centring, off.or(no_centring))],
+        ));
 
         let listening = self.stop_listen.then(|| Listening {
             prompt: "Press the key or wheel button".into(),
@@ -610,7 +612,11 @@ impl Controls {
                     info("name", "Name", &run.name),
                     info("kind", "Kind", "Gear or belt drive"),
                     info("offers", "Offers", offers),
-                    info("most", "Most reModel will send", &format!("{} of its strength", percent(v.force.limits().total))),
+                    info(
+                        "most",
+                        "Most reModel will send",
+                        &format!("{} of its strength", percent(v.force.limits().total)),
+                    ),
                 ];
                 s.columns = vec![
                     vec![StepBlock::Rows(Group::new("Before you go on", rules))],
@@ -696,7 +702,10 @@ impl Controls {
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 let chosen = format!("{}, pressed", run.saved.stop.name());
                 s.columns = vec![
-                    vec![StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])), meters],
+                    vec![
+                        StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])),
+                        meters,
+                    ],
                     vec![found(vec![info("direction", "Direction", went), info("stopkey", "Stop key", &chosen)])],
                 ];
                 s.buttons = buttons(&["Try it", "Turn wheel force on", "Stop here"]);
