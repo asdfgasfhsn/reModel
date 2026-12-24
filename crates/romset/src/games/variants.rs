@@ -665,15 +665,6 @@ pub static VARIANTS: &[Variant] = &[
         protection_rom: &[(0, 0x2830)],
         // The frame wait of the parent's, 0x20 higher (found by its instructions in the program).
         idle_loops: Some(&[crate::IdleLoop { start: 0x2800, end: 0x2814 }]),
-        // The same blocks and records in the data ROMs; the stage table is in this program at
-        // 0xBFCA0 (the parent's 0xC7660, found by its bytes: docs/games/doa.md).
-        sky: Some(&crate::SkySpec {
-            map: 2,
-            slots: &[],
-            sectors: 4,
-            first_row: 0,
-            layout: crate::SkyLayout::Blocks { stages: 0xbfca0, count: 32, records: 0x020c_0000 },
-        }),
         ..Variant::BASE
     },
     // Zero Gunner on the Model 2A board: its program pair (`.12/.13`) and the six 2A `opr-*`

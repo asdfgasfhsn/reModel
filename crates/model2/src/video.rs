@@ -408,7 +408,7 @@ pub struct View {
     /// window (`romset::hud_depth` entries; 0: none): see
     /// [`HudLayout::anchor`].
     pub hud_depths: [u32; romset::HUD_DEPTHS],
-    /// The game's own sky panorama, from its ROM, for the sides of a wide
+    /// The game's own sky panorama, from its ROM or RAM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
@@ -1391,7 +1391,7 @@ fn widen_base(
     let mut out =
         vec![if hud_3d.is_some_and(|h| h != (Hud::Page { black: true })) { backdrop } else { [0; 3] }; w * HEIGHT];
     // The game's own panorama (`crate::sky`), where the map holds it: the
-    // sides continue it from the ROM instead of repeating the stale map.
+    // sides continue it instead of repeating the stale map.
     let located = if has_3d && side > 0 { sky.and_then(|s| s.locate(tiles).map(|l| (s.map(), l))) } else { None };
     let mut shifts: Vec<(usize, Option<usize>)> = Vec::new();
     for y in 0..HEIGHT {
@@ -1408,7 +1408,13 @@ fn widen_base(
                 continue;
             }
             let my = (y + v) & 511;
-            let from_rom = located.as_ref().filter(|(m, _)| *m == map).and_then(|(_, l)| {
+            // (Its row there: a tall panorama goes on in the next map. None
+            // where it has no such row: that map's scroll is not its own.)
+            let row = located.as_ref().and_then(|(m, l)| {
+                let r = map.checked_sub(*m)? * 64 + my / 8;
+                l.entry(0, 0, r).map(|_| r)
+            });
+            let own = located.as_ref().filter(|_| row.is_some()).and_then(|(_, l)| {
                 let at = shifts.iter().position(|&(k, _)| k == h);
                 let shift = match at {
                     Some(i) => shifts[i].1,
@@ -1437,9 +1443,9 @@ fn widen_base(
                     continue;
                 }
                 let mut entry = rd16(tiles, map * 0x2000 + ((my / 8) * 64 + mx / 8) * 2) as usize;
-                if let Some((l, s)) = from_rom.filter(|_| !split) {
+                if let Some((l, s)) = own.filter(|_| !split) {
                     let q = (i as i64 - side as i64 - h as i64).div_euclid(8);
-                    if let Some(e) = l.entry(s, q, my / 8) {
+                    if let Some(e) = row.and_then(|r| l.entry(s, q, r)) {
                         entry = e as usize;
                     }
                 }
@@ -5847,6 +5853,37 @@ mod tests {
         // A 2D screen: pillarboxed.
         let out = widen(&tiles, false);
         assert_eq!((out[0], out[w - 1], out[side]), ([0; 3], [0; 3], red));
+    }
+
+    #[test]
+    fn the_next_maps_scroll_does_not_move_a_panorama_that_ends_in_its_own() {
+        static SPEC: romset::SkySpec = romset::SkySpec {
+            map: 2,
+            slots: &[],
+            sectors: 4,
+            first_row: 0,
+            layout: romset::SkyLayout::Ram { at: 0, column: 4, row: 2, rows: 2 },
+        };
+        let sky = crate::sky::SkySource::from_rom(&SPEC, &|_, _| None).expect("a place for one");
+        let e = |c: usize, r: usize| (0x100 + 2 * c + r) as u16;
+        let ram: Vec<u8> = (0..128).flat_map(|c| [e(c, 0), e(c, 1)]).flat_map(u16::to_le_bytes).collect();
+        sky.hold(&ram, 1);
+        // Map 2 holds half of each lap: no clear shift at its own scroll of 0, one at map 3's.
+        let mut tiles = vec![0u8; 0x20_0000];
+        let mut put = |at: usize, v: u16| tiles[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        for (c, r) in (0..64usize).flat_map(|c| [(c, 0), (c, 1)]) {
+            put(2 * 0x2000 + (r * 64 + c) * 2, e(if c < 32 { c } else { c + 64 }, r));
+        }
+        put(VSCROLL + 4, 8);
+        put(HSCROLL + 6, 256);
+        // The lower half of the screen is map 3's.
+        (HEIGHT / 2..HEIGHT).for_each(|y| (0..4).for_each(|w| put(MASK[1] + y * 8 + w * 2, 0xffff)));
+        let shift = |h| sky.probe(&tiles, h).expect("in the map").shift;
+        assert_eq!(shift(0), None);
+        let (palette, base) = (vec![0u8; 0x2_0000], vec![[0; 3]; WIDTH * HEIGHT]);
+        widen_base(&tiles, &palette, false, &base, 100, Some(Hud::Edges), (Some(&sky), &Pan::default()));
+        assert_eq!(shift(0), None, "map 3's scroll says nothing of the sky");
+        assert_eq!(shift(256), Some(0), "(what it would have said)");
     }
 
     #[test]

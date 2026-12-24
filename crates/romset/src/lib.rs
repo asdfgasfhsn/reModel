@@ -999,12 +999,11 @@ pub const fn hud_depth_on(first: usize, last: usize) -> usize {
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;
-/// `model2::sky`). Read from the game's ROMs (as the CPU sees them: the
+/// `model2::sky`). Read from the game's ROMs, or its work RAM (as the CPU sees them: the
 /// program ROM from 0, the main data ROM from 0x2000000, its second bank
 /// from 0x6000000), never written.
 ///
-/// A panorama is `sectors` sectors of 32 columns of 8 pixels (or, for
-/// [`SkyLayout::Blocks`], blocks of 64) that follow each other round the
+/// A panorama is `sectors` sectors of 32 columns of 8 pixels that follow each other round the
 /// whole picture; the map holds 64 columns of it, column `P` of the
 /// panorama at map column `P mod 64`.
 #[derive(Debug)]
@@ -1015,7 +1014,7 @@ pub struct SkySpec {
     /// what a slot is depends on the [`layout`](SkySpec::layout). Empty for
     /// layouts that find their panoramas by a table.
     pub slots: &'static [u32],
-    /// Sectors (or blocks) in a panorama.
+    /// Sectors in a panorama.
     pub sectors: usize,
     /// The map row the panorama's first row is copied to.
     pub first_row: usize,
@@ -1040,13 +1039,12 @@ pub enum SkyLayout {
     /// per sector); an id's sector pointer is the word at `ids + 4 * id`.
     /// The sector is `Sectors`'s (a header, then entries from +12).
     Stages { records: u32, count: usize, ids: u32 },
-    /// `doa`: `count` stages of four 16-bit ids from `stages`; an id's
-    /// record is 12 bytes from `records`, its third word pointing to a
-    /// block: one header word (columns, rows << 16), then 64 columns of
-    /// `rows` rows of entries, row-major, 64 a row. The copy adds a tile
-    /// base per block and masks with 0x3FFF; the bases are not in the ROM
-    /// (the sky finds them in the map).
-    Blocks { stages: u32, count: usize, records: u32 },
+    /// `doa`, `lastbrnx`: the game unpacks a stage's panorama to its work RAM
+    /// when the stage starts, tile bases added, and copies columns into the
+    /// map from there. Column `c`, row `r` is the entry at
+    /// `at + c * column + r * row` (bytes). More than 64 `rows` go on in the
+    /// next map.
+    Ram { at: u32, column: usize, row: usize, rows: usize },
 }
 
 #[derive(Clone)]

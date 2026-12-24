@@ -104,8 +104,9 @@ model as it is, once the i960 returns keep PFP's address bits 4 and 5
   ahead of the scroll (a seam moves across it), and holds a constant
   vertical scroll (`0x40`). Wide views now carry scrolled plane-B rows
   on past the frame's edges, round the map, which fills the sides; the
-  sky repeats beyond the 16 columns the game keeps off screen
-  (`model2::video` `widen_base`). The same fills fvipers', dynabb97's,
+  sky repeated beyond the 16 columns the game keeps off screen
+  (`model2::video` `widen_base`), until it was drawn from the panorama
+  ("Wide views: the sky", below). The same fills fvipers', dynabb97's,
   vstriker's and bel's skies and waverunr's water. Unscrolled rows are
   left alone: on select screens (topskatr, skisuprg, segawski, overrev)
   plane B is a page laid out for the frame and would repeat its titles.
@@ -127,33 +128,25 @@ the rules.)
 ## Wide views: the sky
 
 Found for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
-seam"), and now fixed in part (first bullet). Addresses are the i960's; "frame" is a coin-start
-run's frame count (`--jit`, blank EEPROM).
+seam"). Addresses are the i960's; "frame" is a coin-start run's frame count (`--jit`, blank EEPROM).
 
-- *Done (`model2::sky`, `SkyLayout::Blocks`; `Game::sky`, `Variant::sky` for `doaa`):*
-  `SkySpec { map: 2, sectors: 4, first_row: 0, layout: Blocks { stages: 0xC7660, count: 32,
-  records: 0x20C0000 } }`: the stage table (four ids a stage, program ROM) names each stage's
-  four blocks; 12 distinct panoramas load from the 32 rows (rows past the table's end do not
-  lead to a block header and are dropped). **The tile base is learned, not derived:** for each
-  block the locator takes the delta between a block's entries and the map's (per map column,
-  at three rows) that makes the most of the map's 64 columns equal `(entry + delta) & 0x3FFF`,
-  and accepts it for 16 or more columns. The sides are drawn from the ROM only where their
-  block has a base: the blocks not in the map keep the map's repeat, so the fix is partial
-  (the base table at `0x5AF680` in RAM was not derived from the character data: *unconfirmed*).
-  `doaa`'s stage table is at `0xBFCA0` (the parent's bytes found in its program; the data
-  ROMs are the parent's) and loads the same 12 panoramas. `make sky-check GAMES="doa doaa"`
-  (coin-start, frames from 1,500): the map held a panorama (index 3) in 3,968 of 6,784 frames,
-  a shift in 3,959, and 240,676 (`doa`) and 240,677 (`doaa`) of 245,396 carried view columns
-  (98.1%) equal the ROM's (3,396 of 3,958 frames in full; the rest are pans in progress, the
-  columns the game has not streamed yet). 32:9 before and after (frames 3,600 and 4,800, the
-  sunset and the temple): the hard seam beside the frame and the repeat of the map's clouds
-  give way to the sky running on across the sides; 4:3 and hashes unchanged.
+- *Done (`model2::sky`, `SkyLayout::Ram`; `doaa` too, at the same address):* the sides are drawn from
+  the stage's whole panorama, which the game keeps in work RAM at `0x5A7670` (below), tile bases
+  added. It is read with each frame's tile RAM and used where it matches the map. *Confirmed (by
+  running it, 32:9):* one sun on the beach, no cut beside the frame on the temple; the panorama is
+  found in 4,681 of 4,713 frames of a coin-start run (from 1,500), and every view column checked in
+  them equals the map's. 4:3 pictures and state hashes are unchanged.
+- *Corrected:* read from the ROM, as this section had it before, the panorama was whole only where the
+  map had already shown it (three suns on the beach, a cut at both edges of the temple).
+- *Confirmed (by forcing the stage byte `0x5555BE` from frame 1,200, 0 to 12, and by eye at 32:9):*
+  stages 0-3, 8, 10 and 11 have a tile sky, all whole and without a join; 4-7 and 9 have none (indoors
+  or black); 12 is an empty red room. In the seven, the characters of the whole panorama are in tile
+  RAM from the first frame it is found, and stay through the stage, so the unseen part never draws
+  unloaded tiles; the next stage's are loaded behind a full-screen page (every frame of
+  4,280-4,311). The attract and a two-player match are whole too. *Not seen:* the ending.
+- Saved captures (`--capture`) hold no work RAM: drawn from one (`gpu-check`, `scene`), the sides
+  repeat the map.
 
-- *Confirmed (by running it, `--aspect 32:9 --hud edges`, frames 3,000-5,600 of a coin-start run):*
-  **the seam and the repeat are there.** The sky is plane B's map 2, not 3D. The sunset stage shows
-  its sun every 512 map pixels across a 32:9 view (a repeat of the map), and the temple stage shows a
-  hard vertical seam just right of the 4:3 frame's edge (map column 0 holds the next block's column,
-  not the frame's), with the clouds beyond it repeating.
 - *Confirmed (by watching writes to `0x1004000`-`0x1006000`):* map 2 is scrolled with a per-line scroll
   on some stages (scroll register bit 15 set: the sunset's lines differ by a few pixels, parallax) and
   a plain scroll on others (the temple), with a constant vertical scroll. The map is 64 columns by 64
@@ -177,33 +170,9 @@ run's frame count (`--jit`, blank EEPROM).
   (blocks at `0x23F0920`, `0x23FC930`, `0x24093C0`, `0x23E4CD0`).
 - *Confirmed (by comparing):* the **tile base is per block and not in the ROM block**: the sunset's
   blocks 0 and 1 are based at `0x1180` and `0x1800`; the temple's blocks 0, 1 and 3 at `0x1180`,
-  `0x1700` and `0x2380` (block 2 was never in the map in a run). The game takes them from a work RAM
-  table (`0x5AF680`, `value << 7`); *unconfirmed:* how that table is derived from the character data's
-  sizes.
-- *Confirmed (by running it, a map dump every frame):* **predicting from the ROM matches the map.** With
-  those bases and the best alignment of the 64-column window in the 256-column panorama, 98.4% of
-  the map's cells equal the ROM's (the other 1.6% is map column 0, which holds the next block's first
-  column, streamed ahead) in every frame at rest: the temple (frames 4,500-5,300, alignment 0) and the
-  sunset (frames 3,050-3,700, block 0 from column 30); 90-92% while a pan is under way (the columns
-  not streamed yet). The sunset's blocks 2 and 3 and the temple's block 2 were never in the map, so
-  their data is *unconfirmed*; the other stages (the table at `0xC7660` has more rows, several repeating
-  one set of ids) were not reached.
-- **Fit with `SkySpec` (now done, above): partly.** Same: map 2, the `P mod 64` wrap, a panorama of tile-entry columns in
-  the data ROM, a stage-dependent choice among several (found by matching the map's columns, as
-  Daytona's courses). The generic code would need:
-  1. blocks of **64 columns** (row stride 64 entries) with a one-word header (columns, rows << 16) and
-     entries from +4, not 32-column sectors with a rows word at +4, a stride at +8 and entries from +12;
-  2. **4 blocks** (256 columns), listed through a stage table in the program ROM (four 16-bit ids a
-     stage at `0xC7660`) and an id table (`0x20C0000`, 12 bytes, pointer in the third word), instead
-     of data-ROM slots naming a structure of sector pointers;
-  3. `first_row` 0 and 48 rows (the reader takes the rows from the header);
-  4. a **per-block tile base added** to each entry, and `& 0x3FFF`: not in the ROM. Learn it by
-     matching (the entries of a block differ from the map's by one constant, found from the first map
-     column that matches, as `locate` finds shifts today) or compute it from the character data
-     (unconfirmed how).
-  The scroll is often a per-line scroll (bit 15); `widen_base` reads it per line already.
-- Version `doaa` (2A): not run for this. It uses the parent's data ROMs, so the same ids and tables are
-  expected (*unconfirmed*); its program differs, so the table at `0xC7660` will be elsewhere.
+  `0x1700` and `0x2380`. The game takes them from a work RAM table (`0x5AF680`, `value << 7`);
+  *unconfirmed:* how that table is derived from the character data's sizes. Reading the finished
+  panorama from the RAM needs neither.
 
 ## Lighting (smooth shading's side channel)
 

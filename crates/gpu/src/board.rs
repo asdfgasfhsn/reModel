@@ -14,6 +14,8 @@ pub(crate) struct BoardRef<'a> {
     pub render_ram: &'a [u8],
     pub palette: &'a [u8],
     pub tiles: &'a [u8],
+    /// `Model2Bus::sky_ram`.
+    pub sky: &'a [u8],
     pub sync: (f32, f32),
     pub versions: (u64, u64),
     /// `Model2Bus::black_level`.
@@ -30,6 +32,7 @@ impl<'a> BoardRef<'a> {
             render_ram: b.render_ram(),
             palette: b.palette_ram(),
             tiles: b.tile_ram(),
+            sky: b.sky_ram(),
             sync: b.sync_offsets(),
             versions: b.video_ram_versions(),
             black: b.black_level(),
@@ -58,7 +61,7 @@ impl<'a> BoardRef<'a> {
 /// read from the bus and its geometrizer. The texture ROM is shared, render
 /// and palette RAM are copied only when their versions changed since the
 /// last capture (render RAM is 7 MB; most frames don't touch it), tile RAM
-/// (1 MB) and the raster stream every time. Kept and reused from frame to
+/// (1 MB), a sky kept in work RAM and the raster stream every time. Kept and reused from frame to
 /// frame, so it allocates once.
 #[derive(Default)]
 pub struct BoardFrame {
@@ -66,6 +69,7 @@ pub struct BoardFrame {
     render_ram: Vec<u8>,
     palette: Vec<u8>,
     tiles: Vec<u8>,
+    sky: Vec<u8>,
     /// Versions of render and palette RAM as copied (None: not yet, or
     /// forgotten).
     copied: Option<(u64, u64)>,
@@ -107,6 +111,12 @@ impl BoardFrame {
         BoardFrame { frame, tiles, palette, ..Self::blank() }
     }
 
+    /// This frame with `sky` as its panorama (`Model2Bus::sky_ram`).
+    #[cfg(test)]
+    pub(crate) fn with_sky(self, sky: Vec<u8>) -> Self {
+        BoardFrame { sky, ..self }
+    }
+
     /// This frame with one polygon, a quad in the middle of the screen, so
     /// that it counts as one with 3D.
     #[cfg(test)]
@@ -146,7 +156,8 @@ impl BoardFrame {
             bytes += b.palette.len();
         }
         copy(&mut self.tiles, b.tiles);
-        bytes += b.tiles.len();
+        copy(&mut self.sky, b.sky);
+        bytes += b.tiles.len() + b.sky.len();
         self.copied = Some(b.versions);
         self.sync = b.sync;
         self.versions = b.versions;
@@ -182,6 +193,7 @@ impl BoardFrame {
             render_ram: f.render_ram.clone(),
             palette: f.palette.clone(),
             tiles: f.tiles.clone(),
+            sky: Vec::new(),
             copied: None,
             sync: (f.xoff, f.yoff),
             versions: (f.frame + 1, f.frame + 1),
@@ -232,6 +244,7 @@ impl BoardFrame {
             render_ram: &self.render_ram,
             palette: &self.palette,
             tiles: &self.tiles,
+            sky: &self.sky,
             sync: self.sync,
             versions: self.versions,
             black: self.black,

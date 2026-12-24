@@ -167,8 +167,28 @@ attract) three polygons are drawn behind it; the sides stay black.
 
 ## Wide views: the sky
 
-Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
-(`--aspect fit --hud edges`) in play and the top half judged by eye. *Checked again with the maps:* in 6,900 frames of a coin-start run (a tile-RAM capture every 60 frames) maps 1, 2 and 3 are all rewritten (4,628, 45,793 and 33,017 cells changed over 116 captures) and scrolled, so the backdrop is streamed tile maps, but no hard seam shows beside the frame at 32:9 and the source was not looked for: nothing was added, and whether it is a panorama a `SkySpec` fits is *unconfirmed*. *Earlier, unconfirmed:* no tile sky seen. The daytime streets' sky is mostly behind 3D buildings; where it shows (a hazy cloud gradient) it has no obvious seam or repeat across the frame's edges, and the night stage's sky is black with stars. Not investigated further (the map and its writes were not looked at).
+- *Done (`model2::sky`, `SkyLayout::Ram`; `lastbrnxj` and `lastbrnxu` too, at the same address):* the
+  sides are drawn from the stage's whole panorama in work RAM, read with each frame's tile RAM and used
+  where it matches the map (`docs/games/daytona.md`, "Wide views: the sky seam", has the method).
+- *Corrected:* this section said that no hard seam shows beside the frame. It does: at 32:9 the day
+  stage's clouds were cut at both edges of the 4:3 frame.
+- *Confirmed (by watching the writes and comparing RAM and maps):* the panorama is at `0x56DDC0`, 256
+  columns of 8 pixels (2,048 pixels round) by 128 rows, column by column (`0x100` bytes a column), tile
+  bases added. The routine at `0x44DE0` copies columns of it into map 2 (rows 0-63) and map 3 (rows
+  64-127), which plane B shows as a top/bottom split. All 64 map columns were found in it in every dump
+  compared, in all three versions.
+- *Confirmed (by running it, 32:9):* found in 4,603 of 4,713 frames of a coin-start run (from 1,500);
+  all 285,076 view columns checked equal the map's. 4:3 pictures and state hashes are unchanged.
+- *Confirmed (by forcing the stage word `0x57DEC0`, 0 to 8, and by eye at 32:9):* Dark Rooftop, Radical
+  Parking Lot, Cross Street, Lust Subway, Naked Airport, Nightmare Island, Tears Bridge, Moonlight Garden
+  and Brilliant Room draw without a join (the subway's and the room's panorama is blank). The characters
+  of the whole panorama are in tile RAM from the first frame it is found, and stay through the stage. The
+  attract and a two-player match are whole too. *Not seen:* the ending.
+- *Confirmed (every frame of a round's end, 3,262-3,281):* the game writes the panorama again there, over
+  four frames, while the last picture stands. The one before is used until the RAM has stood still for a
+  frame (`SkySource::hold`); without that the sides fell back to the repeat for two frames.
+- The day sky repeats after 128 columns; that is the game's own picture.
+- Saved captures (`--capture`) hold no work RAM: drawn from one, the sides repeat the map.
 
 ## Lighting (smooth shading's side channel)
 

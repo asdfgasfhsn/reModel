@@ -3547,7 +3547,7 @@ struct SkyLog {
 
 impl SkyLog {
     fn frame(&mut self, m: &model2::Machine) {
-        let Some(sky) = m.sky() else { return };
+        let Some(sky) = m.sky_now() else { return };
         let tiles = m.bus.tile_ram();
         let (map, h) = model2::video::sky_scroll(tiles);
         self.frames += 1;
@@ -3589,7 +3589,7 @@ impl SkyLog {
     fn report(&self, m: &model2::Machine) {
         let n = m.sky().map_or(0, |s| s.panoramas());
         println!(
-            "sky           {n} panoramas from the ROM; frames from {}: {} checked, panorama found in {}, view agrees on a shift in {}; found per panorama {:?}",
+            "sky           {n} panoramas; frames from {}: {} checked, panorama found in {}, view agrees on a shift in {}; found per panorama {:?}",
             SKY_LOG.get().copied().unwrap_or(0),
             self.frames,
             self.located,
@@ -3597,7 +3597,7 @@ impl SkyLog {
             self.panoramas
         );
         println!(
-            "sky           carried forward from the first found position: {} of {} view columns match the ROM ({} of {} frames in full); {} jumps (the sky moved with no scroll: re-anchored, not counted)",
+            "sky           carried forward from the first found position: {} of {} view columns match the panorama ({} of {} frames in full); {} jumps (the sky moved with no scroll: re-anchored, not counted)",
             self.agree.0, self.agree.1, self.agree_full, self.agree_frames, self.jumps
         );
     }
@@ -3680,7 +3680,7 @@ fn render(
     path: &std::path::Path,
 ) -> (model2::video::View, Vec<u8>) {
     let (pan, slides) = *PAN.lock().unwrap();
-    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky());
+    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky_now());
     let out_view = out_view.with_pan(pan).with_slides(slides);
     // Anti-aliasing: draw and compose larger, average down at the end.
     let k = supersample_factor(AA.get().copied().unwrap_or(1));
