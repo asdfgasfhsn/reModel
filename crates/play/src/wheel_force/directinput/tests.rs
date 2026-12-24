@@ -539,6 +539,17 @@ fn n3_the_spring_alone_driving_the_wheel_out_stops_it_for_this_game() {
 }
 
 #[test]
+fn p1_a_wheel_held_and_then_turned_far_and_back_is_the_player_s() {
+    let mut g = Game::new(true);
+    g.centring = 1.0;
+    g.drive();
+    goes(&mut g, 0.3, 2000);
+    goes(&mut g, 0.8, 300);
+    goes(&mut g, 0.0, 1800);
+    assert_ne!(g.out.report().state, State::Stopped(Cause::Drift));
+}
+
+#[test]
 fn n2_a_stall_s_stale_steering_is_not_a_silent_one() {
     let mut g = Game::new(false);
     g.drive();

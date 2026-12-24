@@ -825,7 +825,9 @@ such force.
 - The direction question is answered by turning 45 degrees and holding for 0.7 s (not on
   Windows: there only the keys and buttons). The 45 degrees are from where the wheel was
   before the push, on that side of the centre, with 20 degrees of it turned since the
-  question; a turn against what the axis saw during the push repeats the push.
+  question; a turn against what the axis saw during the push repeats the push. After a turn that does
+  not count (that one, or a wheel held over from before the question) the screen says to
+  bring it back to the middle first.
 - `devices.txt` has `wheel_tested`, `wheel_centring` and `wheel_stop` beside the spec's
   keys.
 
@@ -869,8 +871,8 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   start with, both raised by hand. Raising centring the first time says it is a force the
   test has not tried.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
-  wheel goes outward by a fifth of its half turn without coming back, is past 60% of it,
-  and has been at this for 1.5 s, it is being driven, not centred: stopped for this game.
+  wheel goes outward by a fifth of its half turn without coming back and is still out there
+  1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.
 - `DIPROP_AUTOCENTER` is set off before acquiring if it was on, and on again only when the
   wheel is closed (leaving the game, the end of the test, quitting): it is on or off, so
   it cannot be eased back. A marker file has the next start set it on after a killed run.

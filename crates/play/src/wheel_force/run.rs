@@ -77,10 +77,21 @@ pub struct FirstRun {
     /// Turning the wheel answers the direction question (not on Windows:
     /// there only the keys and buttons do).
     pub turns: bool,
+    /// A turn did not count, and no answer has come since: the player is told how.
+    pub uncounted: bool,
     /// Where the wheel was before the push now playing or asked about.
     before: Option<f32>,
     /// The furthest left and right it has been since the question.
     since_asked: Option<(f32, f32)>,
+    /// Since when the wheel has been turned without having been turned there
+    /// since the question.
+    held_over: Option<Instant>,
+}
+
+/// Whether the wheel at `at` is far enough `way` (1 right, -1 left) from
+/// `before` the push, and of the centre, to be a turn that way.
+fn turned_far(at: f32, before: f32, way: f32) -> bool {
+    (at - before) * way >= TURN_DEGREES && at * way >= TURN_SIDE_DEGREES
 }
 
 /// Where the wheel is, degrees: for the axis' answer and for the player's.
@@ -107,8 +118,10 @@ impl FirstRun {
             pulses: 0,
             second: false,
             turns: true,
+            uncounted: false,
             before: None,
             since_asked: None,
+            held_over: None,
         }
     }
 
@@ -127,13 +140,20 @@ impl FirstRun {
         (*left, *right) = (left.min(at), right.max(at));
         let (travelled_right, travelled_left) = (at - *left, *right - at);
         [(Side::Right, 1.0, travelled_right), (Side::Left, -1.0, travelled_left)].into_iter().find_map(
-            |(side, way, travelled)| {
-                let turned = (at - before) * way >= TURN_DEGREES
-                    && at * way >= TURN_SIDE_DEGREES
-                    && travelled >= TURN_TRAVEL_DEGREES;
-                turned.then_some(side)
-            },
+            |(side, way, travelled)| (turned_far(at, before, way) && travelled >= TURN_TRAVEL_DEGREES).then_some(side),
         )
+    }
+
+    /// Say why once the wheel has been held turned, as for an answer, without
+    /// having gone there since the question.
+    fn note_held_over(&mut self, at: Option<f32>, now: Instant) {
+        let held =
+            at.zip(self.before).is_some_and(|(at, before)| [1.0, -1.0].iter().any(|&w| turned_far(at, before, w)));
+        if !held {
+            self.held_over = None;
+        } else if now.duration_since(*self.held_over.get_or_insert(now)) >= TURN_HELD {
+            self.uncounted = true;
+        }
     }
 
     pub fn test(&self) -> &PushTest {
@@ -214,6 +234,7 @@ impl FirstRun {
     /// The player saw the wheel go there; None: felt nothing.
     pub fn answer(&mut self, saw: Option<Side>, now: Instant) {
         let Push::Asking { moved, .. } = self.push else { return };
+        self.uncounted = false;
         self.test.answer(moved, saw);
         match self.test.step() {
             Step::Pulse { .. } => self.warn(now),
@@ -316,7 +337,7 @@ impl FirstRun {
                 if now < until {
                     self.push = Push::Pushing { until, from, moved };
                 } else if self.stage == Stage::Direction {
-                    self.since_asked = None;
+                    (self.since_asked, self.held_over) = (None, None);
                     self.push = Push::Asking { moved, turned: None };
                 } else if std::mem::replace(&mut self.second, true) {
                     (self.push, self.second) = (Push::None, false);
@@ -330,12 +351,16 @@ impl FirstRun {
                     _ => (s, now),
                 });
                 self.push = Push::Asking { moved, turned };
+                if turned.is_none() {
+                    self.note_held_over(at.wide, now);
+                }
                 if let Some((side, since)) = turned {
                     if now.duration_since(since) >= TURN_HELD {
                         // (Against what the axis saw during the push: the same
                         // push again, rather than an answer either way.)
                         let saw = (moved.abs() > MOVED_DEGREES).then_some(moved > 0.0);
                         if saw.is_some_and(|right| right != (side == Side::Right)) {
+                            self.uncounted = true;
                             self.warn(now);
                         } else {
                             self.answer(Some(side), now);

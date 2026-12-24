@@ -512,7 +512,7 @@ struct Fake {
 impl Fake {
     fn open(device: &Arc<Device>) -> Result<Box<dyn Backend>, String> {
         if device.slow.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(10));
         }
         if device.away.load(Ordering::SeqCst) {
             return Err("no such device".into());
@@ -687,6 +687,7 @@ fn a_wheel_set_up_for_its_kind_of_cabinet_is_found() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn two_wheels_alike_do_not_arm() {
     let (mut joy, b) = driving(KIND);
     let mut second = bound(&joy, &b).unwrap().2;
@@ -712,6 +713,7 @@ fn two_wheels_alike_do_not_arm() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn nothing_until_the_window_has_the_focus() {
     let mut game = Game::new();
     game.on();
@@ -722,6 +724,7 @@ fn nothing_until_the_window_has_the_focus() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_replug_while_paused_recovers() {
     let mut game = Game::new();
     game.force.focus(true);
@@ -742,6 +745,7 @@ fn a_replug_while_paused_recovers() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_replug_does_not_lift_a_swing_stop() {
     let mut game = Game::new();
     game.force.focus(true);
@@ -768,6 +772,7 @@ fn a_replug_does_not_lift_a_swing_stop() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn an_unset_rotation_counts_wider_for_swings() {
     let mut s = steering(READY);
     (s.rotation, s.position) = (None, Some(0.1));
@@ -783,6 +788,7 @@ fn an_unset_rotation_counts_wider_for_swings() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn an_error_is_told_on_screen() {
     let mut game = Game::new();
     game.force.focus(true);
@@ -793,6 +799,7 @@ fn an_error_is_told_on_screen() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     let device = Arc::new(Device::default());
     let d = device.clone();
@@ -815,6 +822,7 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn after_an_internal_error_nothing_is_turned_on_again() {
     let mut game = Game::new();
     game.force.focus(true);
@@ -835,6 +843,7 @@ fn after_an_internal_error_nothing_is_turned_on_again() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
     let mut game = Game::new();
     game.force.focus(true);
@@ -859,6 +868,7 @@ fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_halved_force_is_said_once() {
     let mut game = Game::new();
     game.force.focus(true);

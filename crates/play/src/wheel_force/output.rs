@@ -170,8 +170,10 @@ pub const UNREAD: &str = "reModel could no longer read where the wheel is";
 /// Reads of a taken wheel failing for this long: it is not watched.
 const UNREAD_FOR: Duration = Duration::from_secs(1);
 /// With the spring alone playing, a wheel that goes outward by [`OUTWARD`] (of
-/// half its turn) without coming back, is past [`DRIFTED`] and has been at it
-/// for [`DRIFTING`] is being driven there, not centred.
+/// half its turn) without coming back, and is still doing so [`DRIFTING`] after
+/// it passed [`DRIFTED`], is being driven there, not centred. (Time spent short
+/// of [`DRIFTED`] does not count: a wheel held still there, then turned, is a
+/// player's.)
 const DRIFTED: f32 = 0.6;
 const OUTWARD: f32 = 0.2;
 const CAME_BACK: f32 = 0.02;
@@ -183,23 +185,25 @@ struct Drift {
     right: bool,
     from: f32,
     furthest: f32,
-    since: Instant,
+    /// When it passed [`DRIFTED`].
+    past: Option<Instant>,
 }
 
 impl Drift {
     /// The run carried on with the wheel at `at`, or begun anew there.
     fn on(run: Option<Drift>, at: f32, now: Instant) -> Drift {
         let (right, out) = (at > 0.0, at.abs());
-        match run {
+        let run = match run {
             Some(d) if d.right == right && out >= d.furthest - CAME_BACK => {
                 Drift { furthest: d.furthest.max(out), ..d }
             }
-            _ => Drift { right, from: out, furthest: out, since: now },
-        }
+            _ => Drift { right, from: out, furthest: out, past: None },
+        };
+        Drift { past: run.past.or((run.furthest >= DRIFTED).then_some(now)), ..run }
     }
 
     fn driven(self, now: Instant) -> bool {
-        self.furthest >= DRIFTED && self.furthest - self.from >= OUTWARD && now.duration_since(self.since) >= DRIFTING
+        self.furthest - self.from >= OUTWARD && self.past.is_some_and(|past| now.duration_since(past) >= DRIFTING)
     }
 }
 

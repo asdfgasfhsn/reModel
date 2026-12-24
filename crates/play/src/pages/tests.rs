@@ -867,7 +867,7 @@ impl Player {
     }
 
     fn wheel_button(&mut self, n: u16) {
-        let e = romset::bindings::joy::Element::button(0x120 + n);
+        let e = crate::pages::controls::force_scenes::wheel_code(n);
         let now = self.desk.rig.now;
         self.pages.wheel.input(controls::scenes::WHEEL, e, 1.0, now);
         self.frames(3);
@@ -996,7 +996,7 @@ fn waiting_row() -> Player {
     use crate::wheel_force::{Saved, Stop};
     let mut s = Player::new();
     let key = s.pages.wheel.here().unwrap().key;
-    let stop = Stop::Button(romset::bindings::joy::Element::button(0x125));
+    let stop = Stop::Button(crate::pages::controls::force_scenes::wheel_code(5));
     let saved = Saved { on: true, tested: true, stop, ..s.saved() };
     s.desk.rig.j.set_wheel(key, saved).unwrap();
     s.frames(3);
@@ -1030,6 +1030,7 @@ impl Player {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn w1_closing_the_menu_ends_the_row_s_wait() {
     let mut s = waiting_row();
     // What `Play::set_menu` does, as the Guide button has it.
@@ -1039,6 +1040,7 @@ fn w1_closing_the_menu_ends_the_row_s_wait() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn w1_esc_ends_the_row_s_wait() {
     let mut s = waiting_row();
     s.key(egui::Key::Escape);
@@ -1046,6 +1048,7 @@ fn w1_esc_ends_the_row_s_wait() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn w1_another_section_ends_the_row_s_wait() {
     let mut s = waiting_row();
     s.pages.section = Section::Sound;
@@ -1054,6 +1057,7 @@ fn w1_another_section_ends_the_row_s_wait() {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn w4_the_already_in_use_question_takes_the_keyboard() {
     let mut s = waiting_row();
     // (Gear + on the keyboard.)

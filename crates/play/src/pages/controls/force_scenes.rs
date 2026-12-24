@@ -10,7 +10,17 @@ use romset::bindings::joy::{DeviceKey, Element};
 use std::time::Duration;
 
 const A: fn(u16) -> Element = Element::axis;
-const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
+const B: fn(u16) -> Element = wheel_code;
+
+/// The wheel's button `n` (from 0) by this system's own code, as gilrs gives
+/// it: evdev's from 0x120, Windows' index from 0, macOS's HID usage from 1.
+pub fn wheel_code(n: u16) -> Element {
+    Element::button(match std::env::consts::OS {
+        "windows" => n,
+        "macos" => n + 1,
+        _ => 0x120 + n,
+    })
+}
 
 const NOT_ALLOWED: &str = "No permission to write to the wheel. Log in at the computer itself and plug the wheel in \
      again; if that does not help, the system's udev rules for wheels are missing (/dev/input/event5)";
@@ -273,7 +283,10 @@ pub fn scenes() -> Vec<PageScene> {
         figure: None,
         toast: None,
     });
-    out.push(over_game("15-game-unplugged", unplugged));
+    // (No force, no notice of its end: nothing is shown.)
+    if !unplugged.is_empty() {
+        out.push(over_game("15-game-unplugged", unplugged));
+    }
     out
 }
 

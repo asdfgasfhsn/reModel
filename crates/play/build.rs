@@ -67,6 +67,12 @@ fn frames() -> String {
 }
 
 fn main() {
+    // The systems with wheel force: `wheel_force::supported`, and the tests
+    // that need it live.
+    println!("cargo:rustc-check-cfg=cfg(force_feedback)");
+    if matches!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("linux" | "windows")) {
+        println!("cargo:rustc-cfg=force_feedback");
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
     let bezels = embed("bezels", "BEZELS", "Bezel art by set name (WebP), from `assets/bezels`.");
     std::fs::write(out.join("bezels.rs"), bezels).unwrap();

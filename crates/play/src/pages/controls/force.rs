@@ -679,8 +679,12 @@ impl Controls {
                     "Press ← or →, or use the buttons below. Any button on the wheel pushes again."
                 };
                 s.warn = first == Some(Side::Right);
+                // (Only where a turn answers.)
+                let why = "Bring the wheel back to the middle, then turn it.";
                 s.lead = match pushes {
+                    Some(p) if run.uncounted => format!("{why} {p}"),
                     Some(p) => p,
+                    None if run.uncounted => why.into(),
                     None if s.warn => "The first push went right, not left, so this wheel may be reversed. This one \
                                        is the other way: say which way it really goes."
                         .into(),

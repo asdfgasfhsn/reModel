@@ -154,7 +154,7 @@ pub fn path_of(pad: &gilrs::Gamepad<'_>) -> Option<PathBuf> {
 
 /// Whether this system has wheel force at all.
 pub const fn supported() -> bool {
-    cfg!(any(target_os = "linux", windows))
+    cfg!(force_feedback)
 }
 
 /// The player's window: Windows takes the wheel for one.

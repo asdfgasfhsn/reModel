@@ -278,7 +278,8 @@ fn the_panel_under_a_figure_fits() {
 fn descenders_are_not_clipped() {
     let mut seen = false;
     every(|at, _, log, _, _| {
-        for t in &log.texts {
+        // (Text with no ink has no box to hold.)
+        for t in log.texts.iter().filter(|t| !t.text.trim().is_empty()) {
             seen |= t.text.contains(['g', 'j', 'p', 'q', 'y']);
             assert!(t.within.expand(0.6).contains_rect(t.ink), "{at}: {:?} {:?} leaves {:?}", t.text, t.ink, t.within);
         }
