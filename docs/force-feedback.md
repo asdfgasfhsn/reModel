@@ -234,7 +234,7 @@ wheel; on a pad it would only buzz. So:
 | `Stcc` | none (the game has no crash command) | Force `0x5n` (left), `0x6n` (right): n/7; `0x38`, `0x34`, `0x30`, `0x00`: 0 | the rest |
 | `LampByte` (`overrev`, `sgt24h`) | none known | Force: bits 4-7 /15, bit 1 pushes right | the other cabinet types (section 7.5): silent |
 | `WaveRunner` (`waverunr`, bytes inverted) | Kick `0x6B`, `0x6D`, `0x68` (hits): 0.71; `0x54` (landing): 0.57. The game grades neither: our levels | none | the rest: handlebar and rocking (often), the top of a jump, and the ground (`0x57`, `0x52`), which the ground rumble plays |
-| `Ram` (`rchase2`, `motoraid`) | none: their rumble is in their RAM tables | none | all |
+| `Ram` (`rchase2`, `motoraid`, `desert`) | none: their rumble is in their RAM tables | none | all |
 
 The push is the direction of the force; the obstacle is on the other side. A pad does not use it: both
 motors get the same strength (before 2026-12-23 the "other side" was turned down by half, with the sides of
@@ -254,6 +254,7 @@ times the controller family's multiplier).
 | `waverunr` | The hit commands, 0.71, at most one a second: the game's own limit | The same: the game makes no difference | Not told apart; the command `0x68` was never seen | Sand, banks and the ramp: the ground rumble below. A landing on the water: 0.57 | Steering, waves, take-off, attract loop, operator menu |
 | `rchase2` (a ride and a gun, no wheel) | Damage to player 1: the health byte `0x501E70` falls, 0.71 | - | - | The cart thrown about: `0x501EC8` becomes 1 (a jolt, by a blast or with some of the damage) or 5 (shaken), 0.43 | The track's bends and drops, player 2's damage (the pad is player 1's), attract loop, operator menu |
 | `motoraid` | `0x57BB6C` bit 0 is set, 0.57 | The same: the game makes no difference | Another bike: `0x57BB6C` bits 1 to 4, 0.43 | Not looked for; nor are landings and the fights between riders | Steering, clean riding, choosing a bike, attract loop, operator menu |
+| `desert` (a tank) | Being shot: the armour `0x500494` falls, 0.43; by 30 or more at once, 0.71 | - | - | Not looked for; nor are the gun's own recoil and collisions | Driving, attract loop (its demo loses armour too), operator menu |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -354,6 +355,8 @@ it the flag's memory holds other things).
 With a shot every 8 frames all the way the longest silent stretch was the same 764 frames: firing is not felt.
 
 `motoraid`, the same way: a race at full throttle without steering (7,500 frames) had 71 bumps with a wall and 2 with a bike; a slow one that touched nothing was silent for all of its 3,061 frames, as were attract (9,900) and the operator menu (6,400).
+
+`desert`, the same way: a mission left alone (7,500 frames) had 25 falls of the armour, 5 to 8 or 50 at a time, all felt, five of them as heavy; attract (9,900 frames) and the operator menu (6,400) none.
 
 ### The ground (`daytona`, `indy500`, `sgt24h`, `srallyc`, `stcc`, `waverunr`)
 
@@ -630,6 +633,7 @@ C and E a byte here with another layout (it stays under `0xB0`, not decoded). Th
 | | The others (`0x96`, `0xF0`, `0xF3`, `0xFB`): the track's bends and drops | [seen] for 8, 9, 13, 24, 28; what the bytes do to a real cabinet [unconfirmed] |
 | `skisuprg` | Three layers in turn (`0x4F9E0`): `0x1n`, `0x40`/`0x7n`, `0xD1`; `0x71`-`0x77` with the skis swung one way, `0x78`-`0x7F` the other | [code] for the layers, [seen] for the sides |
 | `motoraid` | `0xFE`, always | [seen]: no signal here. Its contacts are in RAM (`docs/games/motoraid.md`, "Rumble") |
+| `desert` | Nothing: no byte on register 4 in any run | [seen] |
 | `topskatr` | A light chase, bit by bit | [code]: lamps |
 
 ### 7.6 What only a wheel or a cabinet can settle
@@ -671,6 +675,7 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | Wave Runner | `waverunr`, `coin-start,throttle=0x00@1300-1700,throttle=0x00@1900-99999` (then `handlebar=0x20` or `0xe0` `@2700-3000` and `@4200-4500`), 6500, `contact=0x51e048:u8 type=0x51dff8:i32 v=0x51df64:f32 clock=0x511fc0:u16`: hits from 2430, the ramp at 4715, the landing at 4862 |
 | Rail Chase 2 | `rchase2`, `coin-start`, 7000, `m=0x501ec8:u32 hp=0x501e70:u8 on=0x501f38:u32`: jolts from 2864, damage from 3036 |
 | Motor Raid | `motoraid`, `coin-start,throttle=0xe0@2300-99999`, 7500, `flag=0x57bb6c:u8 v=0x57b930:f32 clock=0x517bc0:u32`: walls from 2934, a bike at 3875; with `throttle=0x60@2500-99999` none |
+| Desert Tank | `desert`, `coin-start`, 7500, `armour=0x500494:u32 mode=0x521288:u32`: hits from 2767, a heavy one at 4085 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
 The drives of `stcc` and `overrev` in section 6 that need a steered line. The wheel is `FRAME:TARGET` in hex: from that

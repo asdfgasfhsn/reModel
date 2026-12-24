@@ -16,6 +16,7 @@ pub fn bumps(id: &str) -> Bumps {
         "sgt24h" => SGT24H,
         "rchase2" => RCHASE2,
         "motoraid" => MOTORAID,
+        "desert" => DESERT,
         _ => Bumps::NONE,
     }
 }
@@ -148,7 +149,26 @@ const MOTORAID: Bumps = Bumps {
         },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(0x51_7bc0),
+    and_while: Some(((0x51_7bc0, 2), 1, 0xffff)),
+};
+
+/// `0x500494` is the tank's armour, 400 when full: a shot takes 5 to 8, a
+/// heavy one 50. The byte at `0x521288` is 1 on a mission; the attract's
+/// demo has armour that goes down too. The game sends no board anything.
+const DESERT: Bumps = Bumps {
+    list: &[
+        Bump { name: "hit", at: 0x50_0494, size: 2, when: When::Falls(400), only_while: None, strength: LIGHT },
+        Bump {
+            name: "heavy hit",
+            at: 0x50_0494,
+            size: 2,
+            when: When::Loses(30),
+            only_while: None,
+            strength: 5.0 / 7.0,
+        },
+    ],
+    jolts: Jolts::Silent,
+    and_while: Some(((0x52_1288, 1), 1, 1)),
 };
 
 #[cfg(test)]
@@ -160,7 +180,8 @@ mod tests {
     fn lists_belong_to_games_that_rumble() {
         let all = || crate::games::ALL.iter().chain(crate::games::IN_PROGRESS);
         for id in [
-            "srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h", "rchase2", "motoraid",
+            "srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h", "rchase2",
+            "motoraid", "desert",
         ] {
             assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
             assert!(!bumps(id).list.is_empty(), "{id}");
@@ -174,7 +195,7 @@ mod tests {
                 // going to 0 must not be one, and then none is needed.
                 match b.when {
                     When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", g.id, b.name),
-                    When::Becomes(v) | When::Reaches(v) | When::Falls(v) | When::Sets(v) => {
+                    When::Becomes(v) | When::Reaches(v) | When::Falls(v) | When::Sets(v) | When::Loses(v) => {
                         assert!(v > 0, "{} {}", g.id, b.name)
                     }
                     When::Starts => {}

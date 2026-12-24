@@ -179,6 +179,11 @@ select is a bright blue; their sides are black. (`--aspect 21:9 --hud edges`;
 
 - *Fixed (2026-12-14, `docs/hw/model2.md` 6.2):* same as `daytona.md`: tile colours (sky, HUD) used to skip the tile column and be lifted with the pedestal; they now go through the column, which gives a sky gradient instead of flat blue (*unconfirmed* on hardware).
 
+## Rumble
+
+- The controller plays every fall of the armour while the mode byte is 1 (both below), a fall of 30 or more harder: a shot takes 5 to 8, a heavy one 50 (*confirmed* by running it, Desert mission only). The game sends no drive board anything (`docs/force-feedback.md`, section 6).
+- To feel it soon: start and do nothing. The first hit comes about 11 seconds into the mission, a heavy one at about 35.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/desert.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.

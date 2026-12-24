@@ -40,7 +40,7 @@ pub static DESERT: Game = Game {
     }),
     controls: CONTROLS,
     drive_board: None,
-    force_feedback: None,
+    force_feedback: Some(crate::FfProtocol::Ram),
     link_board: None,
     parent: None,
     backup_ram: &[],

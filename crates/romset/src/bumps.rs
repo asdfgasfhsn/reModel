@@ -40,6 +40,8 @@ pub enum When {
     /// It goes down, from this or less: a health that is full at this. The
     /// last blow may take it below 0, which reads as more than full.
     Falls(u32),
+    /// It goes down by this or more at once, but not to below 0: a big hit.
+    Loses(u32),
     /// Any of these bits is set, with none of them set before: one kind of
     /// contact in a word of several.
     Sets(u32),
@@ -52,6 +54,7 @@ impl When {
             When::Starts => now != 0 && before == 0,
             When::Restarts(from) => now == 0 && before >= from && before != 0,
             When::Reaches(size) => now >= size && before < size,
+            When::Loses(much) => before.saturating_sub(now) >= much,
             When::Sets(bits) => now & bits != 0 && before & bits == 0,
             When::Falls(full) => (1..=full).contains(&before) && (now < before || now > full),
         }
@@ -76,9 +79,9 @@ pub enum Jolts {
 pub struct Bumps {
     pub list: &'static [Bump],
     pub jolts: Jolts,
-    /// A second `u32` that must not be 0 for any bump, for a game in which
-    /// no single one says that the player is driving.
-    pub and_while: Option<u32>,
+    /// For any bump this value must also be from `.1` to `.2`, for a game in
+    /// which nothing that is just 0 or not says that the player is driving.
+    pub and_while: Option<(crate::ground::Word, u32, u32)>,
 }
 
 impl Bumps {
@@ -105,13 +108,15 @@ impl BumpReader {
     /// reads so many bytes at an address, without side effects.
     pub fn frame(&mut self, peek: impl Fn(u32, usize) -> Option<u32>) -> Option<&'static Bump> {
         let mut hardest: Option<&'static Bump> = None;
-        let set = |at: Option<u32>| at.is_none_or(|at| peek(at, 4).is_some_and(|v| v != 0));
-        let driving = set(self.bumps.and_while);
+        let driving = self
+            .bumps
+            .and_while
+            .is_none_or(|((at, size), from, to)| peek(at, size as usize).is_some_and(|v| (from..=to).contains(&v)));
         for (b, before) in self.bumps.list.iter().zip(&mut self.before) {
             let now = peek(b.at, b.size as usize);
             let last = std::mem::replace(before, now);
             let (Some(last), Some(now)) = (last, now) else { continue };
-            let on = driving && set(b.only_while);
+            let on = driving && b.only_while.is_none_or(|at| peek(at, 4).is_some_and(|v| v != 0));
             if on && b.when.is(last, now) && hardest.is_none_or(|h| b.strength > h.strength) {
                 hardest = Some(b);
             }
@@ -178,8 +183,8 @@ mod tests {
 
     #[test]
     fn both_gates_must_be_open() {
-        const TWO: Bumps = Bumps { and_while: Some(12), ..LIST };
-        for (gate, second, felt) in [(1, 1, true), (1, 0, false), (0, 1, false)] {
+        const TWO: Bumps = Bumps { and_while: Some(((12, 4), 1, 2)), ..LIST };
+        for (gate, second, felt) in [(1, 1, true), (1, 2, true), (1, 0, false), (1, 3, false), (0, 1, false)] {
             let mut r = BumpReader::new(TWO);
             play(&mut r, &[[gate, 0, 1, second]]);
             assert_eq!(play(&mut r, &[[gate, 1, 2, second]]), [felt.then_some("wall")], "{gate} {second}");
@@ -198,6 +203,18 @@ mod tests {
         let f = [0, 4, 5, 9, 0, 0x20, 3].map(|c| [1, c, 0, 0]);
         let want = [None, Some("bike"), Some("wall"), None, None, None, Some("wall")];
         assert_eq!(play(&mut r, &f), want);
+    }
+
+    #[test]
+    fn a_big_hit_is_harder() {
+        const ARMOUR: Bumps = Bumps {
+            list: &[bump("hit", 4, When::Falls(400), 0.4), bump("big hit", 4, When::Loses(30), 0.7)],
+            jolts: Jolts::Silent,
+            and_while: None,
+        };
+        let f = [400, 392, 342, 342, 400, 1, 0].map(|a| [1, a, 0, 0]);
+        let want = [None, Some("hit"), Some("big hit"), None, None, Some("big hit"), Some("hit")];
+        assert_eq!(play(&mut BumpReader::new(ARMOUR), &f), want);
     }
 
     #[test]
