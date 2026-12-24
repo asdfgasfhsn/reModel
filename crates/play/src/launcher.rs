@@ -149,8 +149,6 @@ pub enum Action {
     GameSettings,
     /// Close it (Esc, Start).
     CloseSettings,
-    /// Look for games in this ROM folder.
-    Rescan(String),
     /// The player's name for network link play was edited.
     SetPlayerName(String),
     Quit,
@@ -214,8 +212,6 @@ pub struct View<'a> {
     pub no_preview: Option<&'a str>,
     /// When its resume state was saved, if it has one.
     pub resume: Option<SystemTime>,
-    /// Sets in the ROM folder reModel doesn't support yet.
-    pub unsupported: usize,
     /// The quick resume: the last game played and its latest state.
     pub cont: Option<Continue>,
     /// The menu is open over the launcher (Settings).
@@ -363,10 +359,6 @@ pub struct Launcher {
     blurs: HashMap<String, egui::TextureHandle>,
     art: Option<crate::art::Loader>,
     logo: Option<egui::TextureHandle>,
-    /// The ROM folder being edited (no games found).
-    pub rom_text: String,
-    /// The ROM folder's field had the keys in the last frame.
-    typing: bool,
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
 }
@@ -423,8 +415,6 @@ impl Default for Launcher {
             blurs: HashMap::new(),
             art: None,
             logo: None,
-            rom_text: String::new(),
-            typing: false,
             player_name: String::new(),
         }
     }
@@ -787,6 +777,17 @@ impl Launcher {
         }
     }
 
+    /// The logo, loaded the first time: the top bar's, and the start page's.
+    pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if self.logo.is_none() {
+            if let Ok(image) = png::decode(crate::splash::LOGO) {
+                let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
+                self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
+            }
+        }
+        self.logo.clone()
+    }
+
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
     /// the keyboard's and mouse's are read here.
     pub fn ui(&mut self, ctx: &egui::Context, navs: Vec<Nav>, view: &View) -> Vec<Action> {
@@ -796,20 +797,9 @@ impl Launcher {
         self.last_frame = Some(now);
         self.art(ctx);
         let l = layout(ctx.content_rect());
-        if self.logo.is_none() {
-            if let Ok(image) = png::decode(crate::splash::LOGO) {
-                let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
-                self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
-            }
-        }
+        self.logo(ctx);
         if self.cur.is_none() {
-            // (The ROM folder's field has Esc first: it ends typing there.)
-            let esc = !self.typing && ctx.input_mut(|i| consume_press(i, egui::Key::Escape));
-            if !view.menu_open && (esc || navs.contains(&Nav::Back)) {
-                (self.pad_used, self.keys_used) = (!esc, esc);
-                actions.push(Action::AskQuit);
-            }
-            self.empty(ctx, &l, view, &mut actions);
+            // No games: the start page (`pages::start`) is up instead.
             return actions;
         }
 
@@ -896,9 +886,9 @@ impl Launcher {
                     ViewMode::Grid => self.paint_grid(ui, &p, &l, view, &mut clicks),
                 }
                 self.paint_top(ui, &p, &l, view, &mut clicks);
-                let hints = self.home_hints();
+                let hints = self.home_hints(view.cont.is_some());
                 let count = (self.mode == ViewMode::Grid).then(|| self.counts());
-                Self::paint_bar(ui, &p, &l, view, &mut self.focus, hints, count, &mut clicks);
+                Self::paint_bar(ui, &p, &l, &mut self.focus, hints, count, &mut clicks);
             });
             self.focus.end();
             self.apply_focus();
@@ -1718,10 +1708,10 @@ impl Launcher {
         });
     }
 
-    /// The home screen's hints: Choose, Open, Continue, View (the grid adds
+    /// The home screen's hints: Choose, Open, Continue (with something to continue), View (the grid adds
     /// the filter), System settings and Quit, the pad's buttons or the keys by what
     /// was used last.
-    fn home_hints(&self) -> Vec<Hint> {
+    fn home_hints(&self, cont: bool) -> Vec<Hint> {
         let grid = self.mode == ViewMode::Grid;
         // Text, not the four-way-arrow glyph: none of the bundled fonts has it.
         let choose = "D-pad";
@@ -1735,9 +1725,11 @@ impl Launcher {
             let mut h = vec![
                 hint(Chip::Key(choose), "Choose", None),
                 hint(Chip::A, "Open", Some(Click::OpenPage)),
-                hint(Chip::Y, "Continue", Some(Click::Continue)),
                 hint(Chip::Key("LB RB"), "View", Some(Click::View(self.mode.other()))),
             ];
+            if cont {
+                h.insert(2, hint(Chip::Y, "Continue", Some(Click::Continue)));
+            }
             if grid {
                 h.push(hint(Chip::Key("LT RT"), "Filter", Some(Click::NextFilter)));
             }
@@ -1748,9 +1740,11 @@ impl Launcher {
             let mut h = vec![
                 hint(Chip::Key("← → ↑ ↓"), "Choose", None),
                 hint(Chip::Key("Enter"), "Open", Some(Click::OpenPage)),
-                hint(Chip::Key("C"), "Continue", Some(Click::Continue)),
                 hint(Chip::Key("Q E"), "View", Some(Click::View(self.mode.other()))),
             ];
+            if cont {
+                h.insert(2, hint(Chip::Key("C"), "Continue", Some(Click::Continue)));
+            }
             if grid {
                 h.push(hint(Chip::Key("[ ]"), "Filter", Some(Click::NextFilter)));
             }
@@ -1767,7 +1761,6 @@ impl Launcher {
         ui: &mut Ui,
         p: &Painter,
         l: &Layout,
-        view: &View,
         focus: &mut Focus,
         hints: Vec<Hint>,
         count: Option<(usize, usize)>,
@@ -1784,23 +1777,22 @@ impl Launcher {
             let cw = theme::chip_width_at(p, chip, u, d);
             let g = p.layout_no_wrap(label, font.clone(), theme::TEXT_2);
             let r = Rect::from_min_size(pos2(x, y - 19.0 * u), vec2(cw + 8.0 * u + g.size().x + 18.0 * u, 38.0 * u));
-            let dim = matches!(click, Some(Click::Continue)) && view.cont.is_none();
-            let shown = Color32::from_white_alpha(if dim { 90 } else { 255 });
             if let Some(c) = click {
                 let id = Id::unique(("hint", i));
                 let (resp, hit) = control(focus, ui, id, r);
-                if resp.hovered() && !dim {
+                if resp.hovered() {
                     p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
                 }
                 if focus.is_on(id) {
                     theme::focus_ring(p, r, u, 10.0);
                 }
-                if hit && !dim {
+                if hit {
                     clicks.push(c);
                 }
             }
             theme::paint_chip_at(p, chip, pos2(r.left() + 6.0 * u, y), u, d);
-            p.galley(pos2(r.left() + 6.0 * u + cw + 8.0 * u, y - g.size().y / 2.0), g, shown);
+            // (Its colour is in its layout.)
+            p.galley(pos2(r.left() + 6.0 * u + cw + 8.0 * u, y - g.size().y / 2.0), g, Default::default());
             x = r.right() + 8.0 * u;
         }
         if let Some((shown, of)) = count {
@@ -1823,61 +1815,6 @@ impl Launcher {
     pub fn show_net(&mut self, page: crate::netpage::NetPage) {
         self.net_page = Some(page);
     }
-
-    /// No games: say where reModel looked, and let another folder be typed in.
-    fn empty(&mut self, ctx: &egui::Context, l: &Layout, view: &View, actions: &mut Vec<Action>) {
-        let u = l.u;
-        egui::Area::new(Id::unique("launcher empty")).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_max_width(700.0 * u);
-            ui.vertical_centered(|ui| {
-                if let Some(logo) = &self.logo {
-                    let [w, h] = logo.size();
-                    let lh = 90.0 * u;
-                    ui.add(egui::Image::new((logo.id(), vec2(lh * w as f32 / h as f32, lh))));
-                }
-                ui.add_space(24.0 * u);
-                ui.label(theme::heading(ctx, "No games found", 34.0));
-                ui.add_space(10.0 * u);
-                ui.label(
-                    egui::RichText::new(
-                        "reModel looks for MAME sets (zips, 7z archives or folders, e.g. topskatr.zip) in this folder:",
-                    )
-                    .size(18.0 * u)
-                    .color(theme::TEXT_2),
-                );
-                ui.add_space(14.0 * u);
-                ui.horizontal(|ui| {
-                    let edit = egui::TextEdit::singleline(&mut self.rom_text)
-                        .font(FontId::new(18.0 * u, FontFamily::Monospace))
-                        .desired_width(480.0 * u);
-                    let r = ui.add(edit);
-                    self.typing = r.has_focus();
-                    let scan = ui.add(egui::Button::new(egui::RichText::new("Scan").size(18.0 * u)));
-                    if scan.clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                        actions.push(Action::Rescan(self.rom_text.trim().to_string()));
-                    }
-                });
-                if view.unsupported > 0 {
-                    ui.add_space(8.0 * u);
-                    ui.label(
-                        egui::RichText::new(format!("{} other sets there aren't supported yet", view.unsupported))
-                            .size(18.0 * u)
-                            .color(DIM),
-                    );
-                }
-                ui.add_space(20.0 * u);
-                if ui.add(egui::Button::new(egui::RichText::new("Quit").size(18.0 * u))).clicked() {
-                    actions.push(Action::AskQuit);
-                }
-            });
-        });
-    }
-}
-
-/// Take a press of `key`, not a held one's repeat.
-fn consume_press(i: &mut egui::InputState, key: egui::Key) -> bool {
-    let repeat = i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, repeat: true, .. } if *k == key));
-    i.consume_key(egui::Modifiers::NONE, key) && !repeat
 }
 
 /// A horizontal gradient over `r`.
@@ -1921,7 +1858,6 @@ mod tests {
             progress: None,
             no_preview: None,
             resume: None,
-            unsupported: 0,
             cont,
             menu_open,
             capturing: false,
@@ -2336,17 +2272,15 @@ mod tests {
             repeat,
             modifiers: Default::default(),
         };
-        // The first page, and the one with no ROMs found.
-        for ids in [&SET[..], &[]] {
-            let mut r = Rig::new(ids, &[]);
-            r.press(1, Nav::Back);
-            assert_eq!(asks(&r), 1, "{ids:?}");
-            r.frame(&[], vec![esc(false)]);
-            for _ in 0..4 {
-                r.frame(&[], vec![esc(true)]);
-            }
-            assert_eq!(asks(&r), 2, "{ids:?}");
+        // (With no games the start page asks: `pages::start`.)
+        let mut r = Rig::new(&SET[..], &[]);
+        r.press(1, Nav::Back);
+        assert_eq!(asks(&r), 1);
+        r.frame(&[], vec![esc(false)]);
+        for _ in 0..4 {
+            r.frame(&[], vec![esc(true)]);
         }
+        assert_eq!(asks(&r), 2);
     }
 
     #[test]
@@ -2516,6 +2450,11 @@ mod tests {
                     .collect()
             };
             let carousel = hints(&r);
+            r.cont = None;
+            r.frame(&[], Vec::new());
+            assert_eq!(hints(&r), ["Choose", "Open", "View"], "pad {pad}: nothing to continue");
+            r.cont = continuing("stcc", Start::New);
+            r.frame(&[], Vec::new());
             assert_eq!(carousel, ["Choose", "Open", "Continue", "View"], "pad {pad}");
             // The keys' caps when the keyboard was last used, the pad's else.
             assert_eq!(r.shows("Enter"), !pad, "pad {pad}");
@@ -2563,11 +2502,6 @@ mod tests {
         r.l.set_mode(ViewMode::Carousel);
         r.frame(&[], Vec::new());
         assert!(r.shows("1 game") && !r.shows("1 games"));
-        // No games: the ROM folder prompt.
-        r.l.set_games(&[], &[]);
-        r.frame(&[], Vec::new());
-        r.frame(&[], Vec::new());
-        assert!(r.shows("NO GAMES FOUND"));
     }
 
     #[test]
@@ -2658,15 +2592,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_empty_launcher_asks_for_a_rom_folder() {
-        let mut r = Rig::new(&[], &[]);
-        r.l.rom_text = "/roms".into();
-        r.frame(&[], Vec::new());
-        assert!(r.shows("NO GAMES FOUND"));
-        assert!(r.texts().iter().all(|(_, size)| *size >= 17.99), "{:?}", r.texts());
     }
 
     fn versions(r: &Rig) -> Vec<&'static str> {

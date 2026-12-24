@@ -352,8 +352,10 @@ game when files with every chip's SHA-1 are anywhere in the folder.
   not remembered (it is tried again next start), and the keys are absolute
   paths, so a relative ROM folder shares them. A chip whose directory CRC-32
   is not the manifest's is no longer unpacked and hashed to see whether it
-  matches. The launcher still scans on the main thread before its window
-  opens, and logs `scan: N sets in T`.
+  matches. The launcher scans on a thread of its own and shows its progress
+  (`--game`, `--frames`, `--nav` and a replay scan before the window opens),
+  and logs `scan: N sets in T`. The folder is walked only when a game is not
+  there by name; a scan stopped part way keeps the archives it read.
 
 ## Picture regression baseline
 

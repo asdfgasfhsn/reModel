@@ -48,6 +48,7 @@ pub fn cap(press: Press, source: Source) -> Cap {
         Press::SubNext if pad => Cap::Key("RT"),
         Press::SubNext => Cap::Key("PgDn"),
         Press::Undo if pad => Cap::Key("View"),
+        Press::Undo if cfg!(target_os = "macos") => Cap::Key("Cmd+Z"),
         Press::Undo => Cap::Key("Ctrl+Z"),
         Press::Remove => Cap::Key("Del"),
         Press::Find => Cap::Key("/"),

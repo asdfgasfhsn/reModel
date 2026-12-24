@@ -475,13 +475,15 @@ fn act(
         Control::Binding { listening: None, .. } if press => cx.out.push(Event::Listen(id)),
         // Typing wants a keyboard.
         Control::Text { value }
-            if (control.is_some() || (hit.accepted && cx.st.source == Source::Keys))
+            if (control.is_some()
+                || (hit.accepted && cx.st.source == Source::Keys)
+                || (hit.focused && cx.st.edit.as_deref() == Some(&id)))
                 && cx.st.typing.as_ref().is_none_or(|t| t.0 != id) =>
         {
             // The caret starts at the end.
             ui.data_mut(|d| d.remove::<egui::widgets::text_edit::TextEditState>(field_id(&id)));
-            let start = if row.starts_empty { String::new() } else { value.clone() };
-            cx.st.typing = Some((id, start));
+            cx.st.typing = Some((id, value.clone()));
+            cx.st.edit = None;
             cx.st.typed = cx.time;
             ui.ctx().request_repaint();
         }

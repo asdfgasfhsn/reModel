@@ -16,6 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::archive::{Archive, EXTENSIONS};
@@ -130,7 +131,7 @@ impl HashCache {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let tmp = temporary(&path);
         if fs::write(&tmp, lines.concat()).is_ok() && fs::rename(&tmp, &path).is_ok() {
             self.dirty = false;
         } else {
@@ -307,10 +308,19 @@ impl Candidate {
     }
 }
 
+/// A name to write `path`'s next contents under, this save's own: a scan
+/// stopped and the one after it may both be saving.
+fn temporary(path: &Path) -> PathBuf {
+    static SAVES: AtomicUsize = AtomicUsize::new(0);
+    let n = SAVES.fetch_add(1, Ordering::Relaxed);
+    path.with_extension(format!("tmp{}-{n}", std::process::id()))
+}
+
 /// Version of the index cache's format; another version's file is ignored.
 const INDEX_VERSION: u32 = 1;
 
 /// One archive's directory as the index cache keeps it.
+#[derive(Clone)]
 struct CachedArchive {
     stamp: String,
     members: Vec<(String, u64, Option<u32>)>,
@@ -392,12 +402,25 @@ impl IndexCache {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let tmp = temporary(path);
         if fs::write(&tmp, text).is_err() || fs::rename(&tmp, path).is_err() {
             let _ = fs::remove_file(&tmp);
         }
     }
 }
+
+/// Where a scan of a ROM folder has got to ([`crate::sets_with_clones_watched`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ScanAt<'a> {
+    /// Files read so far, of `total` (0 while the folders are still being listed).
+    pub done: usize,
+    pub total: usize,
+    /// The file about to be read, or what is being checked.
+    pub file: &'a str,
+}
+
+/// Told where a scan is; false stops it.
+pub type Watch<'a> = dyn FnMut(ScanAt) -> bool + 'a;
 
 /// Every file under a ROM folder (and every member of its zips), by size.
 struct Index {
@@ -410,62 +433,56 @@ struct Index {
     cached: usize,
     /// Whether `seen` holds an archive the cache file does not.
     new_entries: bool,
+    /// How many files the folders hold (hidden ones and the like left out).
+    files: usize,
     /// The working folder, to make cache keys absolute when the ROM folder was given relative.
     cwd: Option<PathBuf>,
 }
 
 impl Index {
-    fn scan(root: &Path, cache: &IndexCache) -> Index {
+    /// The index, and whether it is whole: `watch` may stop it.
+    fn scan(root: &Path, cache: &IndexCache, watch: &mut Watch) -> (Index, bool) {
         let cwd = if root.is_absolute() { None } else { std::env::current_dir().ok() };
-        let mut index =
-            Index { by_size: HashMap::new(), seen: HashMap::new(), opened: 0, cached: 0, new_entries: false, cwd };
-        index.walk(root, 0, cache);
-        index
+        let mut index = Index {
+            by_size: HashMap::new(),
+            seen: HashMap::new(),
+            opened: 0,
+            cached: 0,
+            new_entries: false,
+            files: 0,
+            cwd,
+        };
+        // Listed first, so that the progress has its total.
+        let mut files = Vec::new();
+        if list(root, 0, &mut files, watch).is_none() {
+            return (index, false);
+        }
+        index.files = files.len();
+        for (done, (p, m)) in files.into_iter().enumerate() {
+            let file = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if !watch(ScanAt { done, total: index.files, file }) {
+                return (index, false);
+            }
+            index.add(p, &m, cache);
+        }
+        (index, true)
+    }
+
+    fn add(&mut self, p: PathBuf, m: &fs::Metadata, cache: &IndexCache) {
+        if p.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            if m.len() <= MAX_ZIP {
+                self.add_archive_file(p, m, cache);
+            }
+        } else if m.is_file() {
+            let c = Candidate { size: m.len(), loc: Loc::File { stamp: file_stamp(m), path: p } };
+            self.by_size.entry(c.size).or_default().push(c);
+        }
     }
 
     fn add_archive(&mut self, z: &Arc<LazyArchive>, members: &[(String, u64, Option<u32>)]) {
         for (name, size, crc) in members {
             let loc = Loc::Member { zip: z.clone(), name: name.clone(), crc: *crc };
             self.by_size.entry(*size).or_default().push(Candidate { size: *size, loc });
-        }
-    }
-
-    fn walk(&mut self, dir: &Path, depth: usize, cache: &IndexCache) {
-        let Ok(rd) = fs::read_dir(dir) else { return };
-        // (The entry's own metadata where it is not a link: no second call per file.)
-        let mut entries: Vec<(PathBuf, Option<fs::Metadata>)> = rd
-            .flatten()
-            .map(|e| {
-                let m = match e.metadata() {
-                    Ok(m) if !m.file_type().is_symlink() => Some(m),
-                    _ => fs::metadata(e.path()).ok(),
-                };
-                (e.path(), m)
-            })
-            .collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        for (p, m) in entries {
-            // (Hidden files, and the m2emu emulator download: never read, whatever its size.)
-            let hidden = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_none_or(|n| n.starts_with('.') || n.to_ascii_lowercase().starts_with("m2emu"));
-            let Some(m) = m else { continue };
-            if hidden {
-                continue;
-            }
-            if m.is_dir() {
-                if depth < MAX_DEPTH {
-                    self.walk(&p, depth + 1, cache);
-                }
-            } else if p.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                if m.len() <= MAX_ZIP {
-                    self.add_archive_file(p, &m, cache);
-                }
-            } else if m.is_file() {
-                let c = Candidate { size: m.len(), loc: Loc::File { stamp: file_stamp(&m), path: p } };
-                self.by_size.entry(c.size).or_default().push(c);
-            }
         }
     }
 
@@ -503,6 +520,44 @@ impl Index {
     }
 }
 
+/// The files under `dir`, in path order, onto `out`. None: stopped by `watch`.
+fn list(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, fs::Metadata)>, watch: &mut Watch) -> Option<()> {
+    let file = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if !watch(ScanAt { done: 0, total: 0, file }) {
+        return None;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return Some(()) };
+    // (The entry's own metadata where it is not a link: no second call per file.)
+    let mut entries: Vec<(PathBuf, Option<fs::Metadata>)> = rd
+        .flatten()
+        .map(|e| {
+            let m = match e.metadata() {
+                Ok(m) if !m.file_type().is_symlink() => Some(m),
+                _ => fs::metadata(e.path()).ok(),
+            };
+            (e.path(), m)
+        })
+        .collect();
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (p, m) in entries {
+        // (Hidden files, and the m2emu emulator download: never read, whatever its size.)
+        let hidden = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_none_or(|n| n.starts_with('.') || n.to_ascii_lowercase().starts_with("m2emu"));
+        let Some(m) = m else { continue };
+        if hidden {
+            continue;
+        }
+        if !m.is_dir() {
+            out.push((p, m));
+        } else if depth < MAX_DEPTH {
+            list(&p, depth + 1, out, watch)?;
+        }
+    }
+    Some(())
+}
+
 /// Finds chips under one ROM folder by content. The folder is walked the first time it is asked.
 pub(crate) struct Locator {
     root: PathBuf,
@@ -522,19 +577,44 @@ impl Locator {
         Locator { cache_file: cache.index_path(), ..Self::new(root) }
     }
 
-    fn index(&mut self) -> &Index {
+    /// Walk the folder now, telling `watch`: how many files it holds, or None once
+    /// `watch` stops it (the archives read by then stay in the index cache).
+    pub fn walk(&mut self, watch: &mut Watch) -> Option<usize> {
+        if let Some(index) = &self.index {
+            return Some(index.files);
+        }
         let (root, file) = (&self.root, &self.cache_file);
-        self.index.get_or_insert_with(|| {
-            let cache = IndexCache::load(file.clone());
-            let index = Index::scan(root, &cache);
-            let abs = if root.is_absolute() { root.clone() } else { index.cwd.clone().unwrap_or_default().join(root) };
-            // Rewritten only when an archive was added or one is gone.
-            let before = cache.archives.keys().filter(|k| Path::new(k.as_str()).starts_with(&abs)).count();
-            if index.new_entries || index.seen.len() != before {
+        let cache = IndexCache::load(file.clone());
+        let (mut index, whole) = Index::scan(root, &cache, watch);
+        let abs = if root.is_absolute() { root.clone() } else { index.cwd.clone().unwrap_or_default().join(root) };
+        // Rewritten only when an archive was added or one is gone.
+        let before = cache.archives.keys().filter(|k| Path::new(k.as_str()).starts_with(&abs)).count();
+        if !whole {
+            if index.new_entries {
+                // What the file had of the archives not reached stays.
+                for (k, a) in cache.archives.iter().filter(|(k, _)| Path::new(k.as_str()).starts_with(&abs)) {
+                    index.seen.entry(k.clone()).or_insert_with(|| a.clone());
+                }
                 cache.save(&abs, &index.seen);
             }
-            index
-        })
+            return None;
+        }
+        if index.new_entries || index.seen.len() != before {
+            cache.save(&abs, &index.seen);
+        }
+        Some(self.index.insert(index).files)
+    }
+
+    /// How many files the folder holds; 0 if nothing has had it walked.
+    pub fn files(&self) -> usize {
+        self.index.as_ref().map_or(0, |i| i.files)
+    }
+
+    fn index(&mut self) -> &Index {
+        if self.index.is_none() {
+            self.walk(&mut |_| true);
+        }
+        self.index.as_ref().expect("an unwatched walk is never stopped")
     }
 
     /// (archives opened, archives taken from the index cache) by the walk; for tests.

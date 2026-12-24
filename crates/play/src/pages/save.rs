@@ -285,7 +285,7 @@ fn saved_text(place: Option<&Place>, saved: &Saved) -> String {
 impl Pages {
     /// The screen's own toast, with Undo where there is something to undo.
     fn say(&mut self, word: &str, text: String) {
-        let button = (!self.undo.is_empty()).then(|| "Undo".to_string());
+        let button = (!self.undo.is_empty()).then(|| crate::kit::hints::UNDO.to_string());
         self.toasts.retain(|t| t.id != UNDO);
         self.toasts.push(Toast { id: UNDO.into(), word: word.into(), text, button });
     }

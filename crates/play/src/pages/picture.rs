@@ -118,7 +118,8 @@ fn top(cx: &Cx, out: &mut Out) {
         &["black_level"],
         levels,
         &s.black_level,
-        "As the game is its own black. Deeper and Deepest take more off the bottom.",
+        "For a screen that shows black as grey. With As the game, nothing is changed. Deeper turns the darkest \
+         shades black, Deepest more of them.",
         |t, v| t.s.black_level = v,
     ));
     out.group("Light", rows);

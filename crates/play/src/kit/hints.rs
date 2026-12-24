@@ -46,6 +46,19 @@ fn remove_note(place: &str) -> String {
     }
 }
 
+/// The word on a toast's button that [`Press::Undo`] presses too.
+pub const UNDO: &str = "Undo";
+
+impl Bar {
+    /// Name what undoes, before Back, while a toast offers it (a narrow bar
+    /// drops others first).
+    pub fn with_undo(mut self, source: Source) -> Bar {
+        let at = self.hints.iter().position(|h| h.rank == Rank::Last).unwrap_or(self.hints.len());
+        self.hints.insert(at, hint(vec![cap(Press::Undo, source)], UNDO, Some(Press::Undo), Rank::Last));
+        self
+    }
+}
+
 /// The entries for `layout` (under `over`) with `focused` focused.
 pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Source, waiting: Waiting) -> Bar {
     let pad = source == Source::Pad;
@@ -103,6 +116,15 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             return out;
         }
         None => {}
+    }
+    if let Layout::Start(page) = layout {
+        if matches!(focused, Focused::Row(_)) {
+            h.push(one(Press::Accept, "Select", Rank::Normal));
+        }
+        if !page.back.is_empty() {
+            h.push(back(&page.back));
+        }
+        return out;
     }
     let (sections, sub_tabs) = match layout {
         Layout::Page(p) => (p.sections.len() > 1, p.sub_tabs.len() > 1),
@@ -185,8 +207,13 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
         })),
-        Layout::Page(_) => h.push(back("Back")),
-        Layout::Under => {}
+        Layout::Page(p) => {
+            for (press, what) in &p.actions {
+                h.push(one(*press, what, Rank::Normal));
+            }
+            h.push(back("Back"));
+        }
+        Layout::Start(_) | Layout::Under => {}
     }
     out
 }

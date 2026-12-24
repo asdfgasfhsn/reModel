@@ -21,8 +21,9 @@ and that entry boots straight into the game.
 3. Put your ROM sets in `~/.local/share/remodel/roms/`, as MAME keeps them:
    `daytona.zip` or a `daytona/` folder. No game data is included
    ([roms.md](roms.md) lists the sets).
-   - **ROMs on an SD card or elsewhere:** start the AppImage once and type the
-     folder in on its start screen (Scan); the folder is remembered.
+   - **ROMs on an SD card or elsewhere:** start the AppImage once and pick the
+     folder on its start screen (**Choose folder**; the card is under
+     **Places**); it is remembered.
      `--rom DIR` in an entry's Launch Options also works.
    - **Everything beside the AppImage:** an empty `portable.txt` next to it
      makes reModel keep its files (ROMs in `data/roms/`, saves) in a `data/`
@@ -71,6 +72,13 @@ Select, and Menu is Start. The table of shortcuts is in
 Each game's pad layout is in [play.md](play.md) ("Keys"). The light-gun
 games (The House of the Dead, Behind Enemy Lines) aim with a crosshair the
 sticks move, so a mouse isn't needed.
+
+Rumble is on in the games that have it ([play.md](play.md), "Rumble"). Under
+Steam the pad reModel sees is usually Steam's virtual one (`Steam Virtual
+Gamepad` in the log). Versions up to 0.23.0-rc2 refused it as having no force
+feedback; later ones ask only for plain rumble. Not yet confirmed on a Deck:
+if there is none, try **Test rumble** (Settings > Controls > Pad), then send
+Help > Report a problem, whose `Pad` line says what the pad lists.
 
 ## Speed
 

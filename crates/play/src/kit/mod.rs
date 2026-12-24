@@ -26,7 +26,7 @@ mod field;
 #[cfg(test)]
 pub mod gallery;
 mod grid;
-mod hints;
+pub(crate) mod hints;
 pub mod limits;
 mod log;
 mod over;
@@ -36,6 +36,7 @@ mod pen;
 mod rows;
 mod side;
 pub mod spec;
+mod start;
 mod state;
 mod steps;
 #[cfg(test)]
@@ -150,6 +151,7 @@ fn row_of(entry: &Entry) -> Option<&Row> {
 fn rows_of(layout: &Layout) -> Vec<&Row> {
     match layout {
         Layout::Under => Vec::new(),
+        Layout::Start(p) => p.rows.iter().filter_map(row_of).collect(),
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
         Layout::Dock(d) => d.cells.iter().collect(),
@@ -172,6 +174,7 @@ fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
     match layout {
         Layout::Page(p) => Box::new(p.groups.iter().flat_map(|g| &g.entries)),
         Layout::Side(p) => Box::new(p.blocks.iter().flatten()),
+        Layout::Start(p) => Box::new(p.rows.iter()),
         _ => Box::new(std::iter::empty()),
     }
 }
@@ -230,6 +233,7 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
 fn key(layout: &Layout) -> String {
     match layout {
         Layout::Under => "under".into(),
+        Layout::Start(p) => format!("start {}", p.heading),
         Layout::Page(p) => format!("page {} {} {:?}", p.section, p.sub_tab, p.sub_page),
         Layout::Side(p) => format!("side {}", p.heading),
         // Hidden, it starts on Show and is not remembered.
@@ -286,6 +290,18 @@ impl Kit {
         self.log.texts.iter().any(|t| t.text == text)
     }
 
+    /// Whether any text of the last frame holds `part`.
+    #[cfg(test)]
+    pub fn painted_part(&self, part: &str) -> bool {
+        self.log.texts.iter().any(|t| t.text.contains(part))
+    }
+
+    /// Where the last frame painted `text`.
+    #[cfg(test)]
+    pub fn text_at(&self, text: &str) -> Option<Rect> {
+        self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
+    }
+
     /// The texts the last frame cut short: names, values, reasons, help and
     /// headings, for the tests of the pages.
     #[cfg(test)]
@@ -323,6 +339,12 @@ impl Kit {
     /// result), scrolled into view. It holds across a change of page.
     pub fn focus(&mut self, target: &str) {
         self.st.seek = Some(target.to_string());
+    }
+
+    /// Start typing into the Text row `id` when it is next shown.
+    pub fn edit(&mut self, id: &str) {
+        self.focus(id);
+        self.st.edit = Some(id.to_string());
     }
 
     /// The focus is on the dock bar's action `i`.
@@ -499,7 +521,7 @@ impl Kit {
             // Under the dock and beside the panel the game shows through and
             // keeps the pointer.
             match layout {
-                Layout::Under | Layout::Page(_) | Layout::Steps(_) => {
+                Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => {
                     ui.allocate_rect(full, Sense::hover());
                 }
                 Layout::Side(_) => {
@@ -570,7 +592,13 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Some(Over::Question(_)) => Focused::Nothing,
         None => focused,
     };
-    let bar = hints::bar(layout, over, about, cx.st.source, waiting);
+    let mut bar = hints::bar(layout, over, about, cx.st.source, waiting);
+    // (Before the hint bar, which names what a toast offers.)
+    cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
+    let undo = cx.st.toasts.iter().any(|t| t.0.button.as_deref() == Some(hints::UNDO));
+    if undo && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
+        bar = bar.with_undo(cx.st.source);
+    }
     let row = match focused {
         Focused::Row(r) => Some(r),
         _ => None,
@@ -579,6 +607,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     let under = if over.is_some() { hints::Bar::default() } else { bar.clone() };
     match layout {
         Layout::Under => {}
+        Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
         Layout::Page(p) => page::show(cx, ui, p, row, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full),
@@ -591,7 +620,9 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Under | Layout::Page(_) | Layout::Steps(_) => Some((full, grid::frame(full, cx.s))),
+            Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => {
+                Some((full, grid::frame(full, cx.s)))
+            }
             Layout::Side(_) => {
                 let r = side::panel_rect(full, cx.s);
                 let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
@@ -608,12 +639,10 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
-    let time = cx.time;
-    cx.st.toasts.retain(|t| time - t.1 < t.0.life());
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
-        Layout::Under | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
+        Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
         Layout::Dock(_) => 64.0,
         Layout::Side(_) => grid::TOAST_PAD,
     };
@@ -649,6 +678,16 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     for (t, _) in toasts {
         at.y += over::toast(cx, ui, &t, at, room) + 8.0 * cx.s;
     }
+}
+
+/// The texts among `shapes` that end in "…" for want of room.
+#[cfg(test)]
+pub(crate) fn cut_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let cut = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) if t.galley.elided => Some(t.galley.text().to_string()),
+        _ => None,
+    };
+    shapes.iter().filter_map(cut).collect()
 }
 
 /// This frame's presses, from the pad, the keyboard and hint bar clicks,
@@ -817,6 +856,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
     if let Layout::Dock(dock) = layout {
         if let Some(i) = dock.actions.iter().position(|a| a.1 == Some(p)).filter(|_| !dock.hidden) {
             cx.out.push(Event::DockAction(i));
+            return;
+        }
+    }
+    if let Layout::Page(page) = layout {
+        let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
+        if let Some(i) = page.actions.iter().position(|a| same(a.0)) {
+            cx.out.push(Event::PageAction(i));
             return;
         }
     }

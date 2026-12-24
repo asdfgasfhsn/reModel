@@ -1083,7 +1083,7 @@ const RECENT: usize = 32;
 
 /// The ROM folder until one is chosen: `rom` in the source tree (or
 /// wherever there's a `rom/` folder), else `roms` beside the settings.
-fn default_rom() -> PathBuf {
+pub fn default_rom() -> PathBuf {
     if confined_data().is_none() && (Path::new("rom").is_dir() || Path::new("out").is_dir()) {
         PathBuf::from("rom")
     } else {

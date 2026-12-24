@@ -178,6 +178,8 @@ fn name(role: RoleRef, game: Option<String>, label: &str) -> String {
     // (The group's heading says whose it is.)
     match game {
         Some(l) if !plain => l.trim_end_matches(PLAYER_2).to_string(),
+        // With no game: what every driving game calls it.
+        None if matches!(role.role(), Some((_, K::Steer))) => "Wheel".into(),
         _ => label.trim_start_matches("Player 2: ").to_string(),
     }
 }

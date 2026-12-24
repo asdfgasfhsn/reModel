@@ -1,7 +1,7 @@
 # The settings kit
 
 reModel's settings screens and in-game menus are built from one closed set:
-**4 layouts, 8 rows and 21 parts** (`crates/play/src/kit/`). A page is data;
+**5 layouts, 8 rows and 22 parts** (`crates/play/src/kit/`). A page is data;
 it holds no drawing code. The kit draws it, moves the focus, writes the hint
 bar, handles pad, keys and mouse, and reports what the player did. No page
 of the player uses it yet; they move onto it step by step.
@@ -22,6 +22,7 @@ but no window and no ROM.
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, 3 actions | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
+| Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
 
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
@@ -48,7 +49,8 @@ that can never apply to the game; show one that could as unavailable.
 Section tabs, sub-tabs, group heading, preset cards, detail panel, live
 meter, device card, hint bar, key cap, button, attention mark, toast, overlay
 list, question, slot card, text block, busy, step header, dock cell, dock bar,
-dock chip. The hint bar, key caps and marks are the kit's own: a page cannot
+dock chip, progress bar (`Progress`, on the start page: for work whose end is
+known; `busy` is for the rest). The hint bar, key caps and marks are the kit's own: a page cannot
 set them.
 
 ## Rules for choosing
@@ -58,6 +60,10 @@ set them.
 - Preset cards come first; the rows they set go one level down.
 - A sub-page only past 12 rows, or for tuning most players never open. One
   level only.
+- A Page with no sections is a chooser: the heading stays at 4:3. The folder
+  chooser's list is as long as the folder, so the row and group limits do not
+  apply to it. `Page::actions` names what the page does besides its rows (X or
+  S, Y or T); they stand in the hint bar and come back as `PageAction`.
 - Help goes in the detail panel: four lines, two at 4:3, plain words.
 - Limits: a Stepper value 20 characters; a Switch's two names 24 together; a
   group heading 20; a sub-tab 18. Row names are never shortened, so keep
@@ -146,9 +152,10 @@ next `Screen` says so.
 | `PreviousStep` | Back on a step whose `back` says so |
 | `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
 | `SaveFor(id)`, `Remove(id)`, `Tune(id)` | X or S on a row whose `scope` is `PerGame`; Del on a marked row (and the pad's X on one that can't be saved); Y or T |
-| `Undo`, `Find` | View or Ctrl+Z; "/" |
+| `Undo`, `Find` | View or Ctrl+Z (Cmd+Z on a Mac); "/" |
 | `Slot(id)`, `Device(id, i)` | a save slot; a Device card's button |
 | `Button(i)` | a step's or a Question's button |
+| `PageAction(i)` | a Page's own action, by key, pad or its hint |
 | `Choose(i)`, `Close`, `Query(text)` | your own overlay: an item, Back, Search's words |
 | `ToastButton(id)` | that toast's button |
 | `DockHidden(bool)`, `DockAction(i)` | the dock hidden or shown; an action, however it was pressed |

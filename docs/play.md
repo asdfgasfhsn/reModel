@@ -21,9 +21,9 @@ monitor was set up to show as black. reModel now takes that floor off by
 default where the game's own colour tables show one (Virtua Fighter 2 and
 Fighting Vipers, and the original Model 2 games), so blacks are black;
 `--table-black off` shows the colours as they were. For your own screen:
-Esc, then the **Picture** page: its **Screen** rows adjust the finished
-picture for the screen you play on. **Black level** (Game's, Deeper,
-Deepest) is for screens that show the game's black as grey; **Gamma**
+Esc, then the **Picture** page: its **Light** rows adjust the finished
+picture for the screen you play on. **Black level** (As the game,
+Deeper, Deepest) is for screens that show the game's black as grey; **Gamma**
 above 1.00 darkens the mid-tones; **Brightness** scales the whole
 picture. They are in Settings, Picture. Set from the launcher at "Every
 game", they apply to every game; set for one game, to that game alone. For one run: `--brightness N`, `--gamma X`,
@@ -394,7 +394,7 @@ Light rows of Settings, Picture adjust the finished picture, 3D, 2D layers and H
 for the screen you play on (issue #3, "too bright"). Brightness, -5 to 5,
 multiplies the light by 1 + 0.06 b. Gamma, 0.80 to 1.40 in steps of 0.05, is
 out = in^gamma on 0 to 1: above 1 darkens the mid-tones, and black and
-white stay put. Black level (Game's, Deeper = 32, Deepest = 64) takes that
+white stay put. Black level (As the game, Deeper = 32, Deepest = 64) takes that
 many output levels off the bottom, out = max(0, v - k) * 255 / (255 - k),
 for screens that lift black. They apply in that order (black level, gamma,
 brightness), then clamp, in the compose pass (`crates/gpu/src/compose.wgsl`,
@@ -408,7 +408,7 @@ the same formula): turn the black level up until the two darkest steps just
 merge. Compare shows the arcade original without the adjustment on its
 left side.
 
-"Game's" is the game's own black, as corrected: some games build their
+"As the game" is the game's own black, as corrected: some games build their
 colour tables over a floor that a monitor set up for them shows as black
 (the original board's `daytona`, `vcop`, `desert`, and from the tables of
 `vf2` and `fvipers` on the 2A and 2B, a floor of about 64 of 255; issue #3,
@@ -1396,7 +1396,10 @@ setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
 goes on, as the game does), photo mode and the launcher, when a state is loaded,
 when the game stands still for 150 ms, when the game ends, on quitting and when
 the pad is disconnected.
-A pad with no force feedback gets one `ff` line and no rumble. Tried with one
+A pad with no force feedback gets one `ff` line and no rumble. On Linux a pad
+needs the rumble effect (`FF_RUMBLE`) and no other; the `ff` line, and the
+`Pad` line of Help > Report a problem, end with what it lists (`; Linux lists
+rumble, gain`: of rumble, periodic, constant and gain). Tried with one
 pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a
@@ -1811,7 +1814,7 @@ the resume state, the quick save or a slot, whichever was written last, or
 from the start if it has none; the pill says which and how long ago; a card
 in the carousel, one line beside the logo in the grid) and the view switch.
 The hint bar along the foot shows what each button does, the pad's chips
-(Choose, A Open, Y Continue, LB RB View, and in the grid LT RT Filter) or, once
+(Choose, A Open, Y Continue if there is a game to continue, LB RB View, and in the grid LT RT Filter) or, once
 the keyboard was used, its keys (arrows, Enter, C, Q E, [ ]). Each entry can be
 clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
@@ -1968,8 +1971,9 @@ the hint bar's **Quit** there (the button of that name where no ROMs are
 found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
 and B or Esc closes the question, so pressing twice never quits; anywhere
 deeper in the launcher they go back a level. In a game it is the Esc menu's
-last row. The window's close button, a desktop shortcut and a signal quit
-without asking. The browser build has no quit: close the tab.
+last row. The window's close button, a desktop shortcut, a signal, and on a
+Mac Cmd+Q, the Dock's Quit and logging out quit without asking; the place and
+the game's saved memory are kept then too. The browser build has no quit: close the tab.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
@@ -2060,7 +2064,12 @@ Games slide such lines by the scroll of a tile plane, so a line of a plane whose
 scroll moves (by at most 48 pixels a frame; a larger step is a jump) is known to be
 sliding, and the high-priority tiles on it are taken out of the elements above and
 moved as pieces of their own, whole, with what they carry past the screen's sides
-counted in.
+counted in and drawn: a piece is cut by the wide picture's edge only, never where
+the game's 4:3 screen ended. Only the piece's own extent shows out there (its
+words, with gaps of at most 64 pixels), not what else the plane holds. On a
+512-pixel surface nothing past the sides is drawn, since the piece's copy one
+surface round would show beside it, so those lines (`dynabb97`'s ticker, part of
+`stcc`'s help) end where the screen did.
 
 - *On the way* a piece has the shift of the third its centre is in, but goes from
   one third's to the next over 124 pixels around the boundary. So it comes in at the
@@ -2070,6 +2079,7 @@ counted in.
   the next 96. A row of a table so starts from where the table stood.
 - *Stopping*, at any scroll, it goes in 20 frames to where it is drawn standing, by
   the rules above. For a piece that stops inside a third that is mostly no way at all.
+  Once it has settled, what it had past the 4:3 screen's sides is no longer drawn.
 - *Redrawn on the way* (a word added, or one cleared past the side), its centre goes
   over to the new one in steps, not at once.
 
@@ -3791,9 +3801,9 @@ link game the sections that lose some say so. B or Esc goes back one level.
   (not in a network game; only with a game running) and, for testing, the
   geometrizer and the catalogue.
 - **System** (from the launcher, not over a game): the ROM folder (`--rom`, remembered), the
-  texture packs folder and the photos folder. A opens a text field with the
-  path (`~/` is your home folder): Enter saves it, B or Esc cancels; an empty
-  packs or photos folder is the default again. With a packs folder set, a
+  texture packs folder and the photos folder. A opens the folder chooser
+  ([below](#choosing-the-rom-folder)); **Use the default** there puts the
+  packs or photos folder back. With a packs folder set, a
   game's pack is `<folder>/<set>/texpack/` (a clone's falls back to its
   parent's); with a photos folder, photo mode saves to `<folder>/<set>/`
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
@@ -3908,8 +3918,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `docs/usage.md`, "ROM folder layouts"), one card
   a title, and a supported variant is a version of its parent's card when its
   chips are in the parent's (`overrevb` in `overrev.zip`, `topskatrj` in
-  `topskatr.zip`'s `topskatrj/` folder). With none found, it says where
-  it looked and a ROM folder can be typed in. The ROM folder defaults to
+  `topskatr.zip`'s `topskatrj/` folder). With none found, the start page
+  comes up ([Choosing the ROM folder](#choosing-the-rom-folder)). The ROM folder defaults to
   `rom/` in the source tree (or wherever the current directory has a
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
@@ -3920,6 +3930,36 @@ link game the sections that lose some say so. B or Esc goes back one level.
   closes. A line says what becomes of the game: your place is kept for
   Continue, or in a network game the others play on without you. Link play
   and a scripted run keep no place, and it says nothing.
+
+### Choosing the ROM folder
+
+With no games, the launcher's place is taken by a page that asks for them:
+**Choose folder**, **Look again** (after copying sets in) and **Quit**. After
+a folder with nothing playable it says where it looked and what was there,
+and adds **Which games work?**, the list of supported games.
+
+The folder chooser is reModel's own, the same by pad, keyboard and mouse:
+
+| Pad | Keys | Does |
+|---|---|---|
+| A | Enter | open the highlighted folder (a click too) |
+| X | S | use the highlighted folder; on **Up**, the folder that is listed |
+| Y | T | type a path (`~/` is your home folder); it is listed, not yet used |
+| B | Esc | back to where the chooser was opened |
+
+The keys' and buttons' hints at the foot can be clicked. It lists the
+folder's own folders (hidden ones left out), and **Places**: your home
+folder, Downloads and mounted drives (the drive letters on Windows,
+`/Volumes` on macOS). "Looks like 31 games" goes by the names of the zips,
+7z files and folders there; the scan that follows looks inside them. Drives
+are not counted until they are opened, nor on macOS are Desktop, Documents
+and Downloads. A folder that can't be read changes nothing: the folder and
+games stay as they were. Nothing in the folder is changed.
+
+**The scan** runs beside the window. If it takes more than a moment, a page
+shows the file being read and how many there are; **Stop** (B, Esc) leaves
+the folder and the games as they were. `--game`, a replay and a `--frames`
+run wait for the scan instead, and show no page.
 
 ### The look
 
@@ -3935,7 +3975,7 @@ segmented control, the button-hint chips (coloured face-button circles, a
 outline with a faint fill, and a left bar on menu rows) and the toasts.
 
 Toasts are the corner notices (bottom left): a short queue, each a card with
-a status dot (green done, yellow warning, red error) that fades after 2.5 s.
+a status dot (green done, yellow warning, red error) that fades after 2.5 s, or later with more to read.
 Errors (`Menu::error`) stay until a click on them or the menu opening;
 `Menu::notify` and `Menu::warn` are the other two levels.
 
@@ -4812,4 +4852,4 @@ refuses `RECOMP=1`.
 
 Unpacked anywhere outside the source tree, it keeps its files in the
 data folder (above) and looks for sets in `roms/` there; with none
-found it opens the launcher, where another ROM folder can be typed in.
+found it opens the start page, where another ROM folder can be chosen.

@@ -103,10 +103,10 @@ cabinet's behaviour can say whether a `0x6x` is a push or a damper.
   `Weak { magnitude }` and `Strong { magnitude }` motors [src: gilrs
   `src/ff/base_effect.rs:12-20`]. Linux: the backend uploads one `FF_RUMBLE`
   effect and rewrites it [src: gilrs-core `src/platform/linux/ff.rs:27,57,124`];
-  a device counts as FF-capable only if it advertises `FF_SQUARE`,
-  `FF_TRIANGLE`, `FF_SINE` and `FF_GAIN` [src: `.../linux/gamepad.rs:703-716`]
-  (so a wheel offering only constant/spring may be reported as unsupported,
-  **[unconfirmed]**, needs a wheel). Windows: default feature is `wgi`
+  0.6.8 as released counts a device as FF-capable only if it advertises
+  `FF_SQUARE`, `FF_TRIANGLE`, `FF_SINE` and `FF_GAIN`; the build here has
+  upstream's fix, which tests `FF_RUMBLE` (below, "Which Linux pads rumble").
+  Windows: default feature is `wgi`
   [src: `Cargo.toml:40`], whose backend calls
   `GamepadVibration` via `SetVibration` [src: `.../windows_wgi/ff.rs:24`]; the
   `xinput` backend calls `XInput set_state(strong, weak)` [src:
@@ -443,9 +443,8 @@ macOS rumble ("Later: macOS rumble", below).
   with rumble on at start-up builds the player's own gilrs with it. [src]
 - Linux: gilrs uploads one `FF_RUMBLE` effect per pad and rewrites it each
   tick with a 100 ms length, so rumble stops within 100 ms of the process
-  ending. `is_ff_supported` tests FF_SQUARE/TRIANGLE/SINE/GAIN, not
-  FF_RUMBLE: a wheel offering only those could pass and then do nothing
-  (inferred, not run). It opens the event node for writing: the seat's
+  ending. `is_ff_supported` tests FF_RUMBLE (see "Which Linux pads rumble"
+  below). It opens the event node for writing: the seat's
   `uaccess` rule usually grants that, otherwise the `input` group
   (UNVERIFIED on a live pad). [src]
 - Windows: the default gilrs backend is WGI (`SetVibration` on a
@@ -468,10 +467,40 @@ macOS rumble ("Later: macOS rumble", below).
 - No source gives the smallest level or shortest pulse that is felt. On
   a DualShock 4 43% for 100 ms was almost not felt (section 6). The 25%
   minimum level is an engineering guess. Xbox Accessibility
-  Guideline 110 (off switch, strength slider) is why the feature is off by
-  default with a range. [doc]
+  Guideline 110 (off switch, strength slider) is why there is an off switch
+  and a strength range. [doc]
 - Steam Input's handling of rumble from a non-Steam-API app is not in the
   pages read: UNVERIFIED, test with a Steam-launched build.
+
+### Which Linux pads rumble (2026-12-24, issue #25)
+
+A Steam Deck player with a DualShock 4 by Bluetooth through Steam logged
+`Steam Virtual Gamepad (28de:11ff, force feedback false)`. gilrs-core 0.6.8
+called a Linux device FF-capable only if it listed `FF_SQUARE`,
+`FF_TRIANGLE`, `FF_SINE` and `FF_GAIN`, while the only effect it uploads is
+`FF_RUMBLE` [src]. That Steam's virtual pad lists `FF_RUMBLE` without those
+is **likely, not proven**: the log has no bits. From this build the `ff` line
+and the report's `Pad` line say which of rumble, periodic, constant and gain
+a pad lists (`; Linux lists rumble`, read from
+`/sys/class/input/eventN/device/capabilities/ff`, so the device is not
+opened), and the next report settles it.
+
+The fix is upstream's (gilrs merge request 178, merged 2026-10-25, in no
+release as of 2026-12-24): the root `Cargo.toml` takes gilrs-core from that
+commit, which is 0.6.8 plus this change alone (Linux files only). A test
+fails if an update drops it. Go back to crates.io when a release has it.
+
+- A pad with no motors lists no `FF_RUMBLE` and is refused, as before.
+- A wheel with `FF_CONSTANT` and no `FF_RUMBLE` is now refused (before, it
+  passed if it listed the four others, and then the upload failed). A device
+  set up as a wheel or stick is never given the game's rumble either way.
+- What is sent with no game rumbling: a device that lists `FF_RUMBLE` but
+  not all of the old four is new to gilrs' force feedback thread. Once that
+  thread runs (a game with rumble, Test rumble, or a setting that names
+  rumble) it gets one rumble effect uploaded and zero rumble 20 times a
+  second, as other pads already did. This holds for any such device, a wheel
+  included. Later gilrs code (unreleased) stops the repeated zeros.
+- Not tried: a Steam Deck, or any pad that lists `FF_RUMBLE` alone.
 
 ### Later: macOS rumble
 

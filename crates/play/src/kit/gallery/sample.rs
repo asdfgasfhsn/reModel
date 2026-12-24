@@ -610,6 +610,9 @@ fn samples_of_everything() -> Vec<Scene> {
     let mut out = vec![
         scene("page-picture", Layout::Page(picture_page())).on("black"),
         scene("page-presets", Layout::Page(picture_page())).on("style"),
+        scene("start", Layout::Start(start_page(false))).on("choose"),
+        scene("start-scan", Layout::Start(start_page(true))),
+        scene("page-folders", Layout::Page(folders_page())).on("sets"),
         scene("page-keys", Layout::Page(picture_page())).on("black").keys(),
         scene("page-foot", Layout::Page(picture_page())).on("fine"),
     ];
@@ -686,4 +689,40 @@ fn samples_of_everything() -> Vec<Scene> {
     ];
     out.push(toasts);
     out
+}
+
+fn start_page(scanning: bool) -> StartPage {
+    let rows = match scanning {
+        true => Vec::new(),
+        false => entries(vec![
+            Row::link("choose", "Choose folder", "").help(""),
+            Row::link("again", "Look again", "~/games").help(""),
+            Row::link("quit", "Quit", "").help(""),
+        ]),
+    };
+    StartPage {
+        logo: Some(PICTURE),
+        heading: if scanning { "Looking for games" } else { "Where are your games?" }.into(),
+        lead: vec![("In ".into(), false), ("/home/you/games".into(), true)],
+        rows,
+        progress: scanning.then(|| Progress {
+            fraction: 0.6,
+            count: "File 39 of 63".into(),
+            note: "Reading sample.zip".into(),
+        }),
+        back: if scanning { "Stop" } else { "Quit" }.into(),
+    }
+}
+
+fn folders_page() -> Page {
+    let rows = vec![
+        Row::link("up", "Up to /home/you", "").help("This folder."),
+        Row::link("sets", "sets", "looks like 31 games").help("Looks like 31 games: Sample Racer and 30 more."),
+    ];
+    Page {
+        heading: "Choose the folder".into(),
+        groups: vec![group("/home/you/games", rows), group("Places", vec![Row::link("home", "Home", "")])],
+        actions: vec![(Press::SaveFor, "Use this folder".into()), (Press::Extra, "Type a path".into())],
+        ..Page::default()
+    }
 }

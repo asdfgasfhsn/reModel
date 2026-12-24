@@ -155,4 +155,6 @@ pub enum Event {
     ToastButton(String),
     DockHidden(bool),
     DockAction(usize),
+    /// A page's own action ([`super::spec::Page::actions`]), by its index.
+    PageAction(usize),
 }

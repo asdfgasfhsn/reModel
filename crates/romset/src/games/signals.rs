@@ -1184,6 +1184,57 @@ mod tests {
     }
 
     /// A player's levels (and so events) wait for that player's own gate where the table has one.
+    /// A byte that is 1 in a first game may count the games: the gate has to
+    /// stay open after a continue (read by running each game with continues).
+    #[test]
+    fn a_continue_keeps_the_gate_open() {
+        /// Bytes of work RAM, and whether the gate is open with them.
+        type State = (&'static [(usize, u8)], bool);
+        let cases: [(&str, usize, &[State]); 4] = [
+            (
+                "rchase2",
+                1,
+                &[
+                    (&[(0x1d84, 9), (0x1f38, 0)], false),
+                    (&[(0x1d84, 9), (0x1f38, 1)], true),
+                    (&[(0x1d84, 9), (0x1f38, 4)], true),
+                    (&[(0x1d84, 8), (0x1f38, 2)], false),
+                ],
+            ),
+            (
+                "rchase2",
+                2,
+                &[
+                    (&[(0x1d84, 9), (0x1f3c, 0)], false),
+                    (&[(0x1d84, 9), (0x1f3c, 1)], true),
+                    (&[(0x1d84, 9), (0x1f3c, 3)], true),
+                    (&[(0x1d84, 8), (0x1f3c, 2)], false),
+                ],
+            ),
+            ("gunblade", 1, &[(&[(0x32d6c, 0)], false), (&[(0x32d6c, 1)], true), (&[(0x32d6c, 11)], true)]),
+            // The third byte is the credit's, 17 after a continue and in the demos.
+            (
+                "zerogun",
+                0,
+                &[
+                    (&[(0xd4, 4), (0x24f4, 1), (0x23c5, 1)], true),
+                    (&[(0xd4, 4), (0x24f4, 1), (0x23c5, 17)], true),
+                    (&[(0xd4, 8), (0x24f4, 1), (0x23c5, 17)], false),
+                    (&[(0xd4, 4), (0x24f4, 0), (0x23c5, 1)], false),
+                ],
+            ),
+        ];
+        for (game, player, states) in cases {
+            let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(crate::games::find(game).unwrap())))
+                .unwrap();
+            for (bytes, open) in states {
+                let mut f = Fake { ram: vec![0; 0x10_0000], regs: vec![0; 16] };
+                bytes.iter().for_each(|&(at, v)| f.ram[at] = v);
+                assert_eq!(t.read(&f).playing[player], Some(*open as u8 as f32), "{game} {bytes:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_players_levels_follow_that_players_gate() {
         let t = parse(

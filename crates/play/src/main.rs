@@ -43,6 +43,7 @@ mod factory;
 mod ff;
 mod figure;
 mod focus;
+mod folders;
 mod gpustart;
 mod gputime;
 mod gundump;
@@ -657,6 +658,12 @@ const RUN_AHEAD_GRACE: f64 = 3.0;
 const COST_FRAMES: u32 = 120;
 /// A game started from the launcher fades in from black.
 const GAME_FADE: Duration = Duration::from_millis(400);
+
+/// Whether the games must be known before the window opens: a game is named,
+/// or the run is scripted (`--frames`, `--nav`) or a replay.
+fn waits_for_games(opts: &Options, replay: bool) -> bool {
+    opts.game.is_some() || opts.frames.is_some() || !opts.nav.is_empty() || replay
+}
 
 /// Options for this run only (the game settings go into the settings'
 /// command-line layer).
@@ -1707,6 +1714,20 @@ impl Session {
         }
     }
 
+    /// Keep the place for Continue, unless it's the launcher's preview, a
+    /// scripted run or network play.
+    fn save_resume(&mut self) {
+        if self.preview || self.script.is_some() || self.net.is_some() {
+            return;
+        }
+        let data = self.save_state();
+        let path = resume_path(&self.key());
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| saves::replace(&path, &data));
+        if let Err(e) = written {
+            eprintln!("{}: can't keep the resume state: {e}", path.display());
+        }
+    }
+
     fn save_eeprom(&self) {
         if self.net.is_some() {
             // The session's settings are the master's: nothing of the player's own is touched.
@@ -2151,9 +2172,10 @@ struct Play {
     applied: GameSettings,
     values_for: String,
     session: Option<Session>,
-    /// Playable games in the ROM folder, and how many sets aren't supported.
+    /// Playable games in the ROM folder.
     games: Vec<&'static romset::Game>,
-    unsupported: usize,
+    /// The start page, the folder chooser and the scan in flight.
+    start: pages::start::Start,
     menu: menu::Menu,
     /// The save slots as the menu lists them, read when it opens and
     /// after a save (None: read again).
@@ -2326,6 +2348,11 @@ struct Play {
     live: Option<live::Live>,
     /// The replay's end was reported: the exit code (1 if it diverged).
     live_exit: Option<i32>,
+    /// [`Play::quit`] ran, and [`Play::shut_down`].
+    quitting: bool,
+    /// `exiting` has saved the place and the memory: not a second time.
+    kept: bool,
+    shut: bool,
     /// `--record-tour`: the inputs played so far, from power-on.
     tour_rec: Option<model2::input::Recorder>,
     /// `--record-tour` ended early (see where it is sampled).
@@ -2519,11 +2546,13 @@ fn describe_pad(p: &gilrs::Gamepad) -> String {
         ""
     };
     format!(
-        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, {}{steam})",
+        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, force feedback {}{}, {}{steam})",
         p.name(),
         pad_guid(p),
         p.os_name(),
         p.mapping_source(),
+        p.is_ff_supported(),
+        ff::listed_note(p),
         if p.is_connected() { "connected" } else { "not connected" }
     )
 }
@@ -2554,17 +2583,62 @@ struct FfTest {
 }
 
 impl Play {
-    /// Find the playable games in the ROM folder.
+    /// Find the playable games in the ROM folder, here and now.
     fn scan(&mut self) {
-        let started = Instant::now();
-        let sets = romset::sets_with_clones(&self.settings.rom);
-        eprintln!("scan: {} sets in {:.2?} ({})", sets.len(), started.elapsed(), self.settings.rom.display());
-        self.games = sets.iter().filter_map(|s| romset::games::playable(s)).collect();
-        self.unsupported = sets.len() - self.games.len();
-        self.launcher.rom_text = self.settings.rom.display().to_string();
+        if let Some(found) = folders::scan_now(&self.settings.rom, &mut |_| true) {
+            self.start.scanned(&found);
+            self.apply_found(found);
+        }
+    }
+
+    /// Use what a scan found, and its folder from now on.
+    fn apply_found(&mut self, found: folders::Found) {
+        if found.root != self.settings.rom {
+            self.settings.rom = found.root;
+            self.settings.save();
+        }
+        self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+    }
+
+    /// Take what the scan's thread has found, wherever the player is.
+    fn poll_scan(&mut self) {
+        match self.start.poll(&self.settings.rom, !self.games.is_empty()) {
+            Some(Ok(found)) => {
+                self.apply_found(found);
+                self.redraw();
+            }
+            Some(Err(why)) => {
+                match self.games.is_empty() {
+                    true => self.start.why = Some(format!("Failed: {why}")),
+                    // (Nothing was lost: it need not stay as an error does.)
+                    false => self.menu.warn(format!("Failed: {why}")),
+                }
+                self.redraw();
+            }
+            None => {}
+        }
+    }
+
+    /// Do what the start page or the folder chooser asked for.
+    fn folder_chosen(&mut self, out: pages::start::Out) {
+        use menu::Folder;
+        use pages::start::Out;
+        match out {
+            Out::Use(Folder::Roms, path) => {
+                if let Some(p) = path {
+                    self.start.scan(p);
+                }
+                return;
+            }
+            Out::Use(Folder::Packs, path) => self.settings.packs_root = path,
+            Out::Use(Folder::Photos, path) => self.settings.photos_root = path,
+            Out::Quit => return,
+        }
+        self.settings.use_folders();
+        self.settings.save();
     }
 
     /// Use `set`'s settings (resolved from the layers) from now on.
@@ -2738,9 +2812,6 @@ impl Play {
     /// and the games that keep their own values.
     fn system_view(&mut self) -> menu::SystemView {
         let ids: Vec<&'static str> = self.games.iter().map(|g| g.id).collect();
-        let mut titles: Vec<&str> = self.games.iter().map(|g| g.title).collect();
-        titles.sort_unstable();
-        titles.dedup();
         let keepers = std::array::from_fn(|page| {
             let kept = self.settings.games_keeping(&ids, &menu::page_keys(page));
             let mut named: Vec<String> =
@@ -2756,7 +2827,8 @@ impl Play {
         let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
-            games: titles.len(),
+            // (As the launcher counts them: a game's versions are one.)
+            games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
             packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
             packs_found,
@@ -2768,25 +2840,6 @@ impl Play {
             },
             keepers,
         }
-    }
-
-    /// A folder System settings chose (None: the default again).
-    fn set_folder(&mut self, folder: menu::Folder, path: Option<String>) {
-        let path = path.map(PathBuf::from);
-        match folder {
-            menu::Folder::Roms => {
-                if let Some(p) = path {
-                    self.settings.rom = p;
-                    self.settings.save();
-                    self.scan();
-                }
-                return;
-            }
-            menu::Folder::Packs => self.settings.packs_root = path,
-            menu::Folder::Photos => self.settings.photos_root = path,
-        }
-        self.settings.use_folders();
-        self.settings.save();
     }
 
     /// Open the launcher, leaving the game (if any) where it was.
@@ -2845,7 +2898,9 @@ impl Play {
                 println!("perf log      {}", path.display());
             }
         }
-        s.save_eeprom();
+        if !self.kept {
+            s.save_eeprom();
+        }
         s.save_jit_list();
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
@@ -2860,14 +2915,8 @@ impl Play {
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
-        if s.preview || s.script.is_some() || s.net.is_some() {
-            return;
-        }
-        let data = s.save_state();
-        let path = resume_path(&s.key());
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, data));
-        if let Err(e) = written {
-            eprintln!("{}: can't keep the resume state: {e}", path.display());
+        if !self.kept {
+            s.save_resume();
         }
     }
 
@@ -6965,7 +7014,7 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::SetFolder(..) => {}
+                menu::Action::ChooseFolder(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7214,7 +7263,6 @@ impl Play {
                     self.menu.open_pages();
                 }
                 launcher::Action::CloseSettings => self.set_menu(false),
-                launcher::Action::Rescan(rom) => self.set_folder(menu::Folder::Roms, Some(rom)),
                 launcher::Action::Quit => self.quit(el),
             }
         }
@@ -7425,7 +7473,6 @@ impl Play {
             progress: progress.filter(|_| preview_view.is_none()),
             no_preview: failed.as_deref(),
             resume,
-            unsupported: self.unsupported,
             cont,
             menu_open: self.menu.open,
             capturing: self.menu.pages_listen(),
@@ -7500,7 +7547,11 @@ impl Play {
             pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
+        let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        let rom = self.settings.rom.clone();
+        let default_rom = covered && rom == settings::default_rom();
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
+        let start = &mut self.start;
         let joy = &mut self.joy;
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
@@ -7510,7 +7561,8 @@ impl Play {
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
-        let mut folders = Vec::new();
+        let mut choose = None;
+        let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
@@ -7523,6 +7575,21 @@ impl Play {
             } else {
                 pad.clone()
             };
+            // The start page and the folder chooser have the window while they are up.
+            if covered {
+                let logo = launcher.logo(ctx);
+                let facts = pages::start::Facts { rom: &rom, default_rom, logo: logo.as_ref() };
+                chosen = start.ui(ctx, &pad, &facts);
+                launcher.pad_used = start.kit.source() == kit::Source::Pad;
+                splash.ui(ctx);
+                if animating {
+                    ctx.request_repaint();
+                }
+                let quit = chosen.contains(&pages::start::Out::Quit);
+                return Vec::from_iter(quit.then_some(launcher::Action::Quit));
+            }
+            // (While a scan has not yet shown, nothing is started under it.)
+            let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             let prefs =
@@ -7530,7 +7597,7 @@ impl Play {
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
-                    menu::Action::SetFolder(folder, path) => folders.push((folder, path)),
+                    menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7557,8 +7624,16 @@ impl Play {
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
         self.set_vrr(vrr_pref);
-        for (folder, path) in folders {
-            self.set_folder(folder, path);
+        if let Some(folder) = choose {
+            let now = match folder {
+                menu::Folder::Roms => Some(self.settings.rom.clone()).filter(|r| *r != settings::default_rom()),
+                menu::Folder::Packs => self.settings.packs_root.clone(),
+                menu::Folder::Photos => self.settings.photos_root.clone(),
+            };
+            self.start.choose(folder, now.as_deref(), self.launcher.pad_used || self.menu.pad_used);
+        }
+        for out in chosen {
+            self.folder_chosen(out);
         }
         if system_mode {
             self.keep_system_values(values, &before);
@@ -7731,6 +7806,7 @@ impl Play {
     fn launcher_should_rest(&self, now: Instant) -> bool {
         self.launcher.open
             && !self.launcher.net_open()
+            && !self.start.busy()
             && (!self.focused || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
     }
 
@@ -8033,6 +8109,7 @@ impl Play {
     }
 
     fn quit(&mut self, el: &ActiveEventLoop) {
+        self.quitting = true;
         watch::run!(watch::MAIN, "quit: saving and leaving the game");
         log::reason("quit");
         self.settings.hold_writes(false);
@@ -8058,6 +8135,23 @@ impl Play {
             std::thread::sleep(ff::STOP_REACHES_PAD.saturating_sub(stopped.elapsed()));
         }
         el.exit();
+    }
+
+    /// The last of the run, after the event loop, once: the graphics go, the
+    /// logs end.
+    fn shut_down(&mut self) {
+        if std::mem::replace(&mut self.shut, true) {
+            return;
+        }
+        gpustart::quit();
+        watch::run!(watch::MAIN, "shutting down");
+        // The draw thread's last picture, the frame log's last lines.
+        drop(self.gpu.take());
+        if let Some(mut log) = self.frame_log.take() {
+            use std::io::Write;
+            let _ = log.flush();
+        }
+        log::finish();
     }
 }
 
@@ -8456,6 +8550,7 @@ impl ApplicationHandler<Wake> for Play {
     /// unless it wakes the loop first.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         watch::run!(watch::MAIN, "event loop housekeeping");
+        self.poll_scan();
         // A fallback API got a picture on screen: keep it.
         if let Some(b) = gpustart::take_save() {
             println!("gpu           {} works; saved as gpu_backend in play-settings.txt", b.name());
@@ -8580,6 +8675,24 @@ impl ApplicationHandler<Wake> for Play {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
+    }
+
+    /// The loop ends: after [`Play::quit`], with nothing left to do, or
+    /// because the system ends it. On macOS that is Cmd+Q, the Dock's Quit
+    /// and logging out: the process ends when this returns, not after the
+    /// event loop in `main`. The game first, as there may be little time.
+    fn exiting(&mut self, el: &ActiveEventLoop) {
+        if self.quitting {
+            return;
+        }
+        log::reason("ended by the system");
+        if let Some(s) = &mut self.session {
+            s.save_eeprom();
+            s.save_resume();
+            self.kept = true;
+        }
+        self.quit(el);
+        self.shut_down();
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
@@ -9046,7 +9159,7 @@ impl Play {
             values_for: String::new(),
             session: None,
             games: Vec::new(),
-            unsupported: 0,
+            start: Default::default(),
             menu: menu::Menu::default(),
             slot_cache: None,
             launcher: {
@@ -9134,6 +9247,9 @@ impl Play {
             rec_used: false,
             live,
             live_exit: None,
+            quitting: false,
+            kept: false,
+            shut: false,
             tour_rec: None,
             tour_rec_stopped: false,
             steer_filters: Vec::new(),
@@ -9337,7 +9453,14 @@ fn main() {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);
     }
-    play.scan();
+    play.start.kit.set_source(kit::Source::Pad);
+    // A named game, a scripted run or a replay waits for the games; else the
+    // window opens and the scan shows its progress.
+    if waits_for_games(&play.opts, play.live.is_some()) {
+        play.scan();
+    } else {
+        play.start.scan(play.settings.rom.clone());
+    }
     // `--game`: straight into it (an in-progress game too, which the
     // launcher doesn't list); else the launcher.
     let in_progress = |set: &str| {
@@ -9373,7 +9496,12 @@ fn main() {
         }
         Some(set) => {
             println!("no {set} in {}: choose a game", play.settings.rom.display());
-            play.menu.error(format!("No {set} in {}", play.settings.rom.display()));
+            let why = format!("No {set} in {}", play.settings.rom.display());
+            // (With no games the start page is up: it says so there.)
+            match play.games.is_empty() {
+                true => play.start.why = Some(format!("{why}.")),
+                false => play.menu.error(why),
+            }
             play.launcher.open = true;
             play.launcher_seen = true;
         }
@@ -9437,15 +9565,7 @@ fn main() {
         }
     }
     event_loop.run_app(&mut play).expect("event loop");
-    gpustart::quit();
-    watch::run!(watch::MAIN, "shutting down");
-    // The draw thread's last picture, the frame log's last lines.
-    drop(play.gpu.take());
-    if let Some(mut log) = play.frame_log.take() {
-        use std::io::Write;
-        let _ = log.flush();
-    }
-    log::finish();
+    play.shut_down();
     if let Some(code) = play.live_exit.filter(|c| *c != 0) {
         std::process::exit(code);
     }
@@ -9487,6 +9607,26 @@ mod shot_option_tests {
         assert!(super::shot_frames_need_fast(true, true).is_ok());
         let e = super::shot_frames_need_fast(true, false).unwrap_err();
         assert!(e.contains("--shot-frames needs --fast"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod scan_wait_tests {
+    use super::*;
+
+    #[test]
+    fn a_named_game_and_a_scripted_run_wait_for_the_games() {
+        assert!(!waits_for_games(&default_options(), false));
+        assert!(waits_for_games(&default_options(), true));
+        let mut o = default_options();
+        o.nav.push_back((1.0, pad::Event::Pressed(gilrs::Button::South)));
+        assert!(waits_for_games(&o, false), "--nav");
+        let mut o = default_options();
+        o.frames = Some(1);
+        assert!(waits_for_games(&o, false), "--frames");
+        let mut o = default_options();
+        o.game = Some("daytona".into());
+        assert!(waits_for_games(&o, false), "--game");
     }
 }
 
@@ -9814,7 +9954,7 @@ mod menu_close_tests {
             }
         }
 
-        /// The settings screen, on System's first row (a folder's path).
+        /// The settings screen, on System's first row.
         fn open(&mut self) {
             self.play.set_menu(true);
             self.play.menu.system = true;
@@ -9826,9 +9966,9 @@ mod menu_close_tests {
 
         fn open_field(&mut self) {
             self.open();
-            self.frame(Some(egui::Key::Enter));
+            self.frame(Some(egui::Key::Slash));
             self.frame(None);
-            assert!(self.play.menu.holds_keys(), "the folder's field is open");
+            assert!(self.play.menu.holds_keys(), "the search's field is open");
         }
 
         fn pad(&mut self, b: Button) {

@@ -88,13 +88,17 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);
-        if !cx.narrow {
+        // (A page with no sections keeps its heading at 4:3 too.)
+        if !cx.narrow || page.sections.is_empty() {
             let l = look(24.0, Face::Display, pen::TEXT);
             let base = pen.centre_baseline(r.center().y, 24.0);
             x = pen.text(&page.heading.to_uppercase(), l, At::Left, x, base, None, Role::Other, r).1 + 22.0 * s;
         }
     }
-    let (end, chosen) = bar::tabs(cx, ui, "section", &page.sections, page.section, x, r, false);
+    let (end, chosen) = match page.sections.is_empty() {
+        true => (x, None),
+        false => bar::tabs(cx, ui, "section", &page.sections, page.section, x, r, false),
+    };
     if let Some(i) = chosen {
         cx.out.push(Event::Section(i));
     }

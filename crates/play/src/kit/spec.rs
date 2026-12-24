@@ -3,16 +3,18 @@
 //! draws it and reports what the player did as [`super::Event`]s, and the
 //! caller applies them. Ids are the caller's own; the kit never reads one.
 
-/// A screen, one of the four layouts, with what may lie over it.
+/// A screen, one of the five layouts, with what may lie over it.
 #[derive(Clone, Debug)]
 pub struct Screen {
     pub layout: Layout,
     pub over: Option<Over>,
 }
 
-/// The four layouts.
+/// The five layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
+    /// The screens before there are games ([`StartPage`]).
+    Start(StartPage),
     /// The caller draws the page itself: the kit only lays its overlay and
     /// hint bar over it.
     Under,
@@ -86,6 +88,10 @@ pub struct Page {
     /// They are left out at 4:3, for a longer list. The same for every row of
     /// a tab: the list must not move as the focus does.
     pub meters_folded_narrow: bool,
+    /// What the page itself does besides its rows, each with its press (X or
+    /// S, Y or T): listed in the hint bar, reported as
+    /// [`Event::PageAction`](super::Event::PageAction).
+    pub actions: Vec<(super::Press, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,9 +129,6 @@ pub enum Scope {
 /// One row, or (with [`Control::Presets`]) a set of preset cards.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
-    /// A text row whose value is words, not text to edit: typing starts
-    /// with nothing.
-    pub starts_empty: bool,
     pub id: String,
     pub name: String,
     pub control: Control,
@@ -494,6 +497,30 @@ pub struct TextBlock {
     pub lines: std::sync::Arc<[String]>,
 }
 
+/// The start page: the logo, a heading, a line or two, then rows or a
+/// scan's progress.
+#[derive(Clone, Debug, Default)]
+pub struct StartPage {
+    /// The handle ([`Kit::set_picture_part`](super::Kit::set_picture_part)) of the logo.
+    pub logo: Option<u64>,
+    pub heading: String,
+    /// The text under it, in pieces; a piece marked true is bold (a path).
+    pub lead: Vec<(String, bool)>,
+    pub rows: Vec<Entry>,
+    pub progress: Option<Progress>,
+    /// What B does here, as the hint bar says it ("Quit", "Stop").
+    pub back: String,
+}
+
+/// Work whose end is known: a bar, the count and what is being done.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// Of 1.
+    pub fraction: f32,
+    pub count: String,
+    pub note: String,
+}
+
 /// What lies over a screen.
 #[derive(Clone, Debug)]
 pub enum Over {
@@ -577,12 +604,9 @@ pub struct Toast {
 }
 
 impl Toast {
-    /// Seconds it shows.
+    /// Seconds it shows: longer with a button, or with more to read.
     pub fn life(&self) -> f64 {
-        if self.button.is_some() {
-            6.0
-        } else {
-            2.5
-        }
+        let least = if self.button.is_some() { 6.0 } else { 2.5 };
+        (self.text.chars().count() as f64 / 15.0).clamp(least, 8.0)
     }
 }

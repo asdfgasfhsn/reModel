@@ -132,7 +132,8 @@ struct TileParams {
 // (12-23, 0xfff none), row (24-26) and column (27-29) in the tile,
 // priority (30), map enabled (31).
 @group(1) @binding(0) var hits: texture_2d<u32>;
-// Per extended HUD column: the game column its HUD pixel comes from.
+// Per extended HUD column: which of `hits` its HUD pixel comes from, counted
+// in rows of 496.
 @group(1) @binding(1) var hud_src: texture_2d<u32>;
 @group(1) @binding(2) var atlas: texture_2d<f32>;
 // The palette as RGBA8.
@@ -217,7 +218,7 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         let sx = textureLoad(hud_src, vec2i(i32(hx), gy), 0).x;
         if sx != 0xffffffffu {
             // High-priority tiles: pen 0 transparent on both planes.
-            let hh = textureLoad(hits, vec2i(i32(sx), gy), 0).xy;
+            let hh = textureLoad(hits, vec2i(i32(sx % 496u), i32(sx / 496u)), 0).xy;
             // Plane A's opaque low-priority pixel hides plane B's high-priority one.
             let ha = hh[1];
             var a_hides = false;

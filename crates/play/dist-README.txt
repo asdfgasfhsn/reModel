@@ -22,19 +22,20 @@ Bring your own ROMs
 No game data is included. Put the sets as MAME keeps them, topskatr.zip, topskatr.7z or
 a topskatr/ folder (likewise skisuprg, stcc, segawski, waverunr,
 overrev, sgt24h, hotd, bel, dynabb97, doa, indy500, fvipers, schamp,
-vstriker, lastbrnx, srallyc, vf2, daytona, vcop, desert, vcop2, skytargt, manxtt, manxttc, motoraid, gunblade, dynamcop, zerogun, pltkids, rchase2, von), in
+sfight, vstriker, lastbrnx, srallyc, vf2, daytona, vcop, desert, vcop2, skytargt, manxtt, manxttc, motoraid, gunblade, dynamcop, zerogun, pltkids, rchase2, von), in
 the ROM folder, roms in the data folder (see Files):
 
     Linux     ~/.local/share/remodel/roms ($XDG_DATA_HOME/remodel/roms)
     macOS     ~/Library/Application Support/remodel/roms
     Windows   %APPDATA%\remodel\roms
 
-or start the player: with no supported set found, its start screen says
-where it looked, and another folder can be typed in there (Scan).
+or start the player: with no supported set found, its start screen asks
+where your games are (Choose folder), by pad, keyboard or mouse.
 `remodel-play --rom DIR` sets the folder from the command line.
 
     ./remodel-play            the start screen: choose a game (arrows or
-                              d-pad, Enter or A plays, Tab or Y settings)
+                              d-pad, Enter or A opens, Tab or the pad's
+                              menu button settings)
     ./remodel-play --game ID  straight into a game
     ./remodel-play --help     all options
 
@@ -60,15 +61,15 @@ the ROM folder, if it isn't the one above or the one chosen last.
     macOS             open -a reModel --args --game daytona
 
 A shortcut, menu entry or front-end entry for one game is that command.
-Such a game has Quit reModel in its Esc menu (Start and Select together
-on a pad), above Back to games. For a Steam Deck, a Steam entry per game:
+To leave, choose Quit reModel, the last row of the Esc menu (Start and
+Select together on a pad). For a Steam Deck, a Steam entry per game:
 https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
 Picture too bright or too dark
 ------------------------------
-Esc, then the Picture page: its Screen rows adjust the finished picture
+Esc, then the Picture page: its Light rows adjust the finished picture
 for the screen you play on. Brightness (-5 to 5), Gamma (0.80 to 1.40;
-higher darkens the mid-tones) and Black level (Game's, Deeper, Deepest:
+higher darkens the mid-tones) and Black level (As the game, Deeper, Deepest:
 for screens that show the game's black as grey). A strip of grey steps
 shows the effect while a row is chosen. Set in System settings they apply
 to every game; from a game's menu, to that game. For one run:
@@ -77,14 +78,14 @@ to every game; from a game's menu, to that game. For one run:
 Operator (test) menu
 --------------------
 The cabinet's test menu: coins, difficulty, free play, records. Choose
-Operator menu in the Esc menu, or press Select + X twice on a pad, or
+Operator menu in Settings > Game, or press Select + X twice on a pad, or
 press F2 (the cabinet's Test switch) in the attract screens. A bar along
 the bottom says how to move in it: on a pad d-pad down is Next, A is
 Choose, B is Done; on the keyboard F1 (Service), F2 (Test), Esc. What is
 changed there is kept between sessions. Leave the gun calibration, link
 and cabinet settings alone: a changed link setting can stop a game
-starting on its own. Factory settings (Esc menu, More page, press it
-twice) puts a game's settings and records back to how it left the
+starting on its own. Factory settings (Settings > Game; it asks
+first) puts a game's settings and records back to how it left the
 factory and restarts it; save slots and controls are kept.
 More: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#operator-test-menu
 
