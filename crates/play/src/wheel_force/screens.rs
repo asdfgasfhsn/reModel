@@ -58,13 +58,16 @@ pub enum Ended {
 
 type Probe = mpsc::Receiver<Result<Caps, String>>;
 
+/// A wheel asked what it offers: its path, the answer's channel, the answer.
+type Asked = (PathBuf, Option<Probe>, Option<Result<Caps, String>>);
+
 pub struct Screens {
     pub(super) run: Option<FirstRun>,
     here: Option<Here>,
     /// Each pad's event device.
     paths: BTreeMap<usize, PathBuf>,
     /// The wheel opened to see what it offers: what, or why not.
-    probe: Option<(PathBuf, Option<Probe>, Option<Result<Caps, String>>)>,
+    probe: Option<Asked>,
     ended: Option<Ended>,
     /// A wheel button pressed at the stop step, for the screen to judge.
     pressed: Option<Element>,

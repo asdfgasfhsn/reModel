@@ -83,15 +83,15 @@ impl Desk {
     }
 
     /// At the stop step with the push on.
-    pub fn to_stop_step(&mut self) {
+    pub fn reach_stop_step(&mut self) {
         self.start_test();
         self.answer_direction();
         self.force_run(3100);
         self.force_run(400);
     }
 
-    pub fn to_strength_step(&mut self) {
-        self.to_stop_step();
+    pub fn reach_strength_step(&mut self) {
+        self.reach_stop_step();
         self.wheel_button(7);
         self.force_run(50);
     }
@@ -206,7 +206,7 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(d.shot("09b-run-test-failed", On::Button(0)));
 
     let mut d = desk();
-    d.to_stop_step();
+    d.reach_stop_step();
     out.push(d.shot("10-run-3-stop-key", On::Button(0)));
     // A button the game shifts gear with.
     d.bind_button(3);
@@ -218,7 +218,7 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(d.shot("10c-run-3-push-ended", On::Button(1)));
 
     let mut d = desk();
-    d.to_strength_step();
+    d.reach_strength_step();
     out.push(d.shot("11-run-4-strength", On::Button(0)));
     d.act(Event::Button(0));
     d.force_run(500);

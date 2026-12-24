@@ -55,10 +55,10 @@ const STEPS: [&str; 7] = ["before", "warning", "pushing", "asking", "stop", "str
 fn reach(at: &str) -> Desk {
     let mut d = desk();
     match at {
-        "stop" => d.to_stop_step(),
-        "strength" => d.to_strength_step(),
+        "stop" => d.reach_stop_step(),
+        "strength" => d.reach_strength_step(),
         "trying" => {
-            d.to_strength_step();
+            d.reach_strength_step();
             d.act(Event::Button(0));
             d.force_run(3100);
         }
