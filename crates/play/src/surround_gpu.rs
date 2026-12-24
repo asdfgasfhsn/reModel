@@ -40,8 +40,10 @@ const P_IMG_SIDE: usize = P_IMG_MAP + MAX_IMAGES * 4;
 const P_LAMP_CLIP: usize = P_IMG_SIDE + MAX_IMAGES;
 /// Four rectangles for each image.
 const P_IMG_BAKE: usize = P_LAMP_CLIP + MAX_LAMPS * 4;
-/// Floats in the block (3584 bytes).
-const PARAMS_F32: usize = P_IMG_BAKE + MAX_IMAGES * 16;
+/// The screen filter's curve and corner (two floats used of four).
+const P_TUBE: usize = P_IMG_BAKE + MAX_IMAGES * 16;
+/// Floats in the block (3600 bytes).
+const PARAMS_F32: usize = P_TUBE + 4;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -59,6 +61,9 @@ pub struct Job {
     pub rows: bool,
     /// The picture in the target: x, y, width, height.
     pub pic: [u32; 4],
+    /// The screen filter's curve and corner (`ScreenFilter::curve_and_corner`):
+    /// the light is taken from inside them. Curve 0: the whole rectangle.
+    pub tube: (f32, f32),
     pub spec: Arc<Spec>,
     /// The game: a different one starts the surround afresh.
     pub game: &'static str,
@@ -375,7 +380,8 @@ impl Surround {
                 concat!(
                     include_str!("surround.wgsl"),
                     include_str!("surround_frame.wgsl"),
-                    include_str!("surround_light.wgsl")
+                    include_str!("surround_light.wgsl"),
+                    include_str!("../../gpu/src/curve.wgsl")
                 )
                 .into(),
             ),
@@ -580,6 +586,7 @@ impl Surround {
         p[0] = target[0] as f32;
         p[1] = target[1] as f32;
         p[4..8].copy_from_slice(&job.pic.map(|v| v as f32));
+        (p[P_TUBE], p[P_TUBE + 1]) = job.tube;
         let out = self.binder.step(&job.spec, &job.signals, anim_dt);
         // The streaks' phase moves by the rate of each draw (a sum, so a rate that
         // changes does not move every streak by the time so far times the change).

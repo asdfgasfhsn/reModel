@@ -133,17 +133,9 @@ fn fs_crt(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let px = frag.xy - pr.origin;
     let d0 = px / pr.size - 0.5;
 
-    // The curve: further out towards the corners, scaled so the middles of
-    // all four edges stay where they are.
-    let k = 0.25 * pr.curve;
-    let q = d0 * vec2f(1.0, 0.75);
-    let uv = 0.5 + d0 * (1.0 + k * dot(q, q)) / (1.0 + k * vec2f(0.25, 0.140625));
-
-    // Rounded corners, a pixel of soft edge.
-    let r = pr.corner * pr.size.y;
-    let e = abs(uv - 0.5) * pr.size - (pr.size * 0.5 - r);
-    let dist = length(max(e, vec2f(0.0))) + min(max(e.x, e.y), 0.0) - r;
-    let inside = clamp(0.5 - dist, 0.0, 1.0);
+    // The curve and rounded corners (curve.wgsl), a pixel of soft edge.
+    let uv = crt_curve(d0, pr.curve);
+    let inside = clamp(0.5 - crt_edge(uv, pr.size, pr.corner), 0.0, 1.0);
 
     // The beam: a scanline for each game line, in linear light. Under about
     // 2.8 output rows a line it can't be drawn evenly (the rows fall on a

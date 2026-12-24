@@ -9,7 +9,7 @@
 //! arcade original into that picture, once as chosen into the target, and
 //! shows the first on one side of a divider.
 
-use crate::filter::{ScreenFilter, CORNER_PER_CURVE};
+use crate::filter::ScreenFilter;
 use crate::stamps::Stamps;
 
 /// A kept picture: its texture, for a size and format, and its view.
@@ -89,7 +89,7 @@ impl Screen {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("screen filter"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("screen.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("screen.wgsl"), include_str!("curve.wgsl")).into()),
         });
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("screen filter"), entries })
@@ -391,11 +391,44 @@ impl Screen {
     }
 }
 
+/// For the player's tests: an even `colour` picture of `size` through
+/// `filter`, at `origin` in `target` (the rest of it goes black).
+#[doc(hidden)]
+pub fn filtered_flat(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    target: &wgpu::Texture,
+    origin: (u32, u32),
+    size: (u32, u32),
+    colour: [f64; 3],
+    filter: ScreenFilter,
+) {
+    let mut screen = Screen::new(device, queue);
+    let input = screen.input(device, size.0, size.1, target.format());
+    let mut enc = device.create_command_encoder(&Default::default());
+    let [r, g, b] = colour;
+    let clear = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 });
+    drop(enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &input,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load: clear, store: wgpu::StoreOp::Store },
+        })],
+        ..Default::default()
+    }));
+    let view = target.create_view(&Default::default());
+    let grid = Grid { sx: size.0 as f32 / 496.0, sy: size.1 as f32 / LINES as f32, pad: 0.0 };
+    screen.passes(device, &mut enc, &view, target.format(), origin, size, filter, grid);
+    queue.submit([enc.finish()]);
+}
+
 /// The shader's `Params` for a picture.
 fn params(origin: (u32, u32), size: (u32, u32), f: ScreenFilter, grid: Grid) -> [u8; PARAMS] {
     let tube = f.filter.tube();
     let of = |get: fn(&crate::filter::Tube) -> f32| tube.map_or(0.0, get);
-    let curve = f.curve.min(100) as f32 / 100.0;
+    let (curve, corner) = f.curve_and_corner();
     let floats = [
         size.0 as f32,
         size.1 as f32,
@@ -408,7 +441,7 @@ fn params(origin: (u32, u32), size: (u32, u32), f: ScreenFilter, grid: Grid) -> 
         of(|t| t.width),
         of(|t| t.soften),
         curve,
-        of(|t| t.corner) + CORNER_PER_CURVE * curve,
+        corner,
         of(|t| t.vignette),
         f.glow.min(100) as f32 / 100.0,
         of(|t| t.mask_strength),
