@@ -499,6 +499,10 @@ link-listen: ## A listening sample for the network sound trim: two Daytona playe
 
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
+wheel-test: ## Steering wheel push test, in the terminal (experimental, Linux): the wheel that steers indy500 moves by itself, small pushes each way, and is asked about; needed once before --wheel-force gives any force (docs/play.md, "Wheel force")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --wheel-force-test
+
 virtual-wheel-test: ## Wheel force's device tests on a virtual wheel made through uinput (Linux; makes an input device for a few seconds, never touches a real one; prints SKIPPED where it can't; not part of check)
 	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
 	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 600 $(CARGO) test -p remodel-play wheel_force::virtual_tests::v -- --ignored --test-threads=1 --nocapture

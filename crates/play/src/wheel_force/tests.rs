@@ -7,6 +7,7 @@ use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
 use super::*;
+use crate::joy::devices::DeviceFile;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -414,6 +415,36 @@ fn a_pulse_is_small_and_ends() {
     assert_eq!(r.playing(), -((PULSE_MAX * 32767.0).round() as i16));
     r.run(700);
     assert_eq!((r.playing(), r.last.on), (0, false));
+}
+
+#[test]
+fn the_stop_key_holds_until_resumed() {
+    let (mut f, _) = counted(None);
+    f.start();
+    f.stop_key();
+    f.frame(0, &[0x54], true, Some(&steering(READY)));
+    assert!(!f.live());
+    assert_eq!(f.status().held, Some(Cause::Key));
+    f.leave();
+    f.start();
+    f.frame(0, &[0x54], true, Some(&steering(READY)));
+    assert!(!f.live(), "held over games");
+    f.resume();
+    assert_eq!(f.status().held, None);
+}
+
+#[test]
+fn settings_are_kept_in_devices_txt() {
+    let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
+    let f = DeviceFile::parse(text, "linux");
+    let k = f.models.values().next().unwrap();
+    let want = Saved { on: true, tested: true, invert: true, strength: Some(40), min: 5, centring: Some(80) };
+    assert_eq!(k.wheel, want);
+    assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
+    let bad =
+        DeviceFile::parse("os = linux\n[046d:c24f]\nwheel_strength = 90\nwheel_min = 50\nwheel_force = yes\n", "linux");
+    let k = bad.models.values().next().unwrap();
+    assert_eq!((k.wheel, k.wheel.tune()), (Saved::default(), Tune::default()));
 }
 
 #[test]

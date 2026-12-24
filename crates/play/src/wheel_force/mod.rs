@@ -3,19 +3,17 @@
 //! test. The player (`main.rs`) calls [`Force`]; nothing here touches
 //! emulation.
 
-// (Some of it waits for the next stage.)
-#![allow(dead_code)]
 // (Elsewhere there is no device to drive yet; the rest still builds and is tested.)
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut))]
 
 mod backend;
+mod cli;
 mod device;
 mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
 mod mapping;
 mod output;
-#[cfg_attr(not(test), allow(dead_code))]
 mod push_test;
 mod sender;
 #[cfg(test)]
@@ -26,6 +24,7 @@ mod tests;
 mod virtual_tests;
 
 pub use backend::{Backend, Caps};
+pub use cli::{run_cli, FLAG as TEST_FLAG};
 pub use device::{classify, Driver, Saved};
 pub use engine::{Cause, State};
 pub use output::stop_all;
@@ -38,6 +37,8 @@ use romset::bindings::joy::DeviceKey;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// Stops the force until reModel is restarted.
+pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
@@ -118,7 +119,7 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
         return Err(Some("set the wheel's steering up first (Settings > Controls)".into()));
     }
     if !s.saved.tested {
-        return Err(Some("the push test has not been passed".into()));
+        return Err(Some(format!("do the push test first: remodel-play {TEST_FLAG}")));
     }
     Ok(driver)
 }
@@ -235,8 +236,7 @@ impl Force {
         self.tell(|i| i.unfocused = !focused);
     }
 
-    /// The stop key (not bound yet): off until reModel is restarted (or [`Force::resume`]).
-    #[allow(dead_code)]
+    /// The stop key: off until reModel is restarted (or [`Force::resume`]).
     pub fn stop_key(&mut self) {
         self.held = Some(Cause::Key);
         self.status.held = self.held;

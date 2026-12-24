@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased (0.25.0)
+
+- **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, from the command line only. You feel the walls and the centring. Run `remodel-play --wheel-force-test` once, then play; F10 turns it off. It is off unless you turn it on, gear and belt wheels from Logitech only (direct drive and unknown wheels get no force), and **nobody has tried it on a real wheel**. See docs/play.md, "Wheel force".
+
 ## Unreleased (0.24.0-rc2)
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.

@@ -491,7 +491,11 @@ usage: remodel-play [options]
   --wheel-force off|on
                      force feedback to a steering wheel in indy500,
                      over the wheel's own setting (off by default; needs
-                     the push test; experimental, Linux only)
+                     the push test; experimental, Linux only; F10 stops
+                     it; docs/play.md, \"Wheel force\")
+  --wheel-force-test
+                     the push test of the wheel that steers indy500, from
+                     the terminal (first argument; no game, no window)
   --pack-log FILE    for checking a texture pack: for each frame drawn,
                      every texture, tile pattern and region looked up in
                      the pack and whether its replacement or the original
@@ -9009,6 +9013,19 @@ impl ApplicationHandler<Wake> for Play {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         watch::run!(watch::MAIN, "window event");
+        // Before anything else: the wheel's stop key, and Esc.
+        if let WindowEvent::KeyboardInput { event: k, .. } = &event {
+            if k.state == ElementState::Pressed && !k.repeat && self.wheel.live() {
+                match k.physical_key {
+                    PhysicalKey::Code(wheel_force::STOP_KEY) => {
+                        self.wheel.stop_key();
+                        return self.menu.warn("Wheel force off until reModel is restarted");
+                    }
+                    PhysicalKey::Code(KeyCode::Escape) => self.wheel.pause(),
+                    _ => {}
+                }
+            }
+        }
         // For the launcher's rest (`LAUNCHER_REST`): focus, and the last input.
         match &event {
             WindowEvent::Focused(f) => {
@@ -9460,6 +9477,10 @@ fn main() {
             Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
             _ => {}
         }
+    }
+    // `--wheel-force-test`: the push test, no game and no window.
+    if std::env::args().nth(1).as_deref() == Some(wheel_force::TEST_FLAG) {
+        std::process::exit(wheel_force::run_cli());
     }
     // A panic stops the wheel before it unwinds.
     let panicked = std::panic::take_hook();

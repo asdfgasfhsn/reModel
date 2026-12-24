@@ -665,3 +665,25 @@ fn v20_gilrs_beside_us_reads_as_before() {
         w.got().iter().filter(|g| matches!(g.1, Got::Upload { kind: FFEffectKind::Rumble { .. }, .. })).count();
     println!("rumble uploads from gilrs' thread beside us: {rumbles}");
 }
+
+/// The terminal push test on the device: the answers scripted, the axis still.
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v21_the_push_test_from_a_terminal() {
+    let Some(w) = Wheel::new(G29) else { return };
+    let out = output(&w.node, Driver::Logitech, None);
+    let ask = |answers: &str| {
+        super::cli::ask(&out, Saved::default(), &mut || Some(0.0), &mut answers.as_bytes(), &mut Vec::new())
+    };
+    assert!(ask("no\n").is_err() && ask("").is_err());
+    assert!(w.got().is_empty(), "nothing moves unasked: {:?}", w.got());
+    let saved = ask("yes\nl\nr\ny\n").unwrap();
+    assert_eq!(saved, Saved { on: true, tested: true, ..Saved::default() });
+    let levels = w.levels();
+    // 10% each way, left first (a positive level), and nothing left on.
+    assert_eq!(levels.iter().map(|l| l.1).max(), Some(3277));
+    assert_eq!(levels.iter().map(|l| l.1).min(), Some(-3277));
+    assert!(levels.iter().position(|l| l.1 > 0) < levels.iter().position(|l| l.1 < 0));
+    assert!(wait(Duration::from_secs(1), || w.playing(Instant::now(), true).is_empty()));
+    assert!(ask("yes\nl\nl\n").is_err(), "both ways the same");
+}

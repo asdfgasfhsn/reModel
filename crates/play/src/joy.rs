@@ -1077,6 +1077,13 @@ impl Joy {
         self.file.models.values().any(|k| k.wheel.on)
     }
 
+    /// Keep a wheel's force feedback settings.
+    pub fn set_wheel(&mut self, key: DeviceKey, saved: crate::wheel_force::Saved) -> Result<(), JoyError> {
+        self.need(key)?;
+        self.known(key).wheel = saved;
+        Ok(())
+    }
+
     /// Take where an axis is now as its rest (a wheel's centre).
     pub fn set_rest(&mut self, key: DeviceKey, e: Element, b: &Bindings) -> Result<(), JoyError> {
         self.set_end(key, e, true, b)

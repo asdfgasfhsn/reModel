@@ -1,7 +1,8 @@
 # Force feedback: design note (issue #25)
 
 Status: sections 1 to 5 are research and design (2026-12-10); stage 1, pad
-rumble, is built (section 6). What the commands do was worked out from the games' code and
+rumble, is built (section 6), and wheel force for `indy500` on Linux (section 8,
+2026-12-25, untested on any real wheel). What the commands do was worked out from the games' code and
 test menus on 2026-12-23: **section 7 replaces section 1's readings and corrects the guesses in 2
 and 6**. Each claim carries a confidence marker: **[observed]** from our
 own scripted runs, **[code]** read in our own code or docs, **[src]** read in
@@ -518,7 +519,7 @@ there is not known, and it needs a Mac tester with a pad.
 
 ## 7. What the commands do (2026-12-23)
 
-Research for wheel output, which is not built. It replaces section 1's readings where they
+Research for wheel output (section 8). It replaces section 1's readings where they
 differ. Method: `make ff-trace` (`crates/cli/src/ff_trace.rs`) writes each frame's command bytes
 beside the inputs and named RAM values, finds the RAM byte a game keeps its command in
 (`source=1`) and the code that writes it (`writes=ADDR`; `hold=ADDR:TYPE:VALUE` keeps a setting in RAM at a value); that code was then read, its inputs
@@ -730,6 +731,69 @@ by how the trace counts):
 
 *Open:* `overrev`'s wall strength follows `0x595A96`, which is also high (14 to 24) in some slow hits, so those play at 1.0.
 Whether that is too strong needs a pad.
+
+## 8. Wheel force (built 2026-12-25, experimental)
+
+**Nothing here has been tried on a real wheel**: direction, strength, feel, ticks and
+latency are all unknown. What was tested used a recorder, a made-up wheel and a virtual
+device made through uinput. It follows our spec, from public documentation and driver
+behaviour. How to use it is in docs/play.md, "Wheel force".
+
+**Scope**: `indy500`, Linux, the command line. No screens yet (a mockup comes first).
+Other games and systems get no wheel force; pad rumble is as before. Nothing touches
+emulation: the state hashes are the same with it on (`make wheel-rom-test`).
+
+**Pieces** (`crates/play/src/wheel_force/`): `mapping.rs` (the game's bytes to a push and
+a centring), `engine.rs` (limits and stops), `sender.rs` (what is written and when),
+`output.rs` (a thread of its own makes every call on the device), `evdev.rs` (Linux, the
+`evdev` crate), `device.rs` (which wheels, and their settings), `push_test.rs` and
+`cli.rs`.
+
+**The game's bytes**: a kick `0x5n`/`0x6n` is a constant force n/7 away from the wall
+for that frame; a scrape drops to 60% after about a second. The centring byte `0x3n`
+is held, and dropped after 8 frames without one (kick frames not counted), so grass
+feels loose. `0xAn`, `0xBn` and `0x40` are not used.
+
+**Safety**, our own numbers unless said:
+
+- Off by default; per wheel; only after the push test.
+- Only listed Logitech gear and belt wheels. Direct drive is refused, and so is any
+  wheel not on the list, since it may be direct drive.
+- Strength 30% of full, 60% at most; the cap is applied last. Centring 25% at most.
+  Force rises at 8 full forces a second at most, falls at once.
+- No force until the wheel has been turned 5 degrees since the game started and the
+  race clock runs.
+- Ramped in over a second after any stop, jump or replug.
+- Stops: pause, menu, photo mode, state load, leaving, quitting, lost focus, 150 ms
+  without a game frame (judged by the output thread's clock), F10 and an upload error
+  (both until restart). No force in link, network or `--fast` runs.
+- Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
+  leaves the wheel free. A killed one has its effects erased by the kernel.
+- Autocentre stands in where there is no spring (stock-kernel G29). It outlives a
+  killed player, so a marker file (`wheel-autocentre` in the data folder) has the next
+  start put it back.
+- A wheel swinging over 10 degrees, four reversals in 1.5 s with our force changing
+  sides, has the force halved, then stopped a second later.
+- Gain is never written.
+
+**Our own choices**, beyond or short of the spec:
+
+- No damper yet (the `evdev` crate gives a damper effect no conditions).
+- A wheel whose old autocentre could be read (new-lg4ff's sysfs) is not read: the
+  value put back is the plug-in one, off.
+- One frame with no byte keeps the push.
+- A wheel whose rotation is not set in reModel is taken to turn 270 degrees, so arming
+  asks for a larger turn.
+- The stop key is F10, not yet bindable. Esc stops like the menu does, not until
+  restart.
+- `devices.txt` has `wheel_tested` and `wheel_centring` beside the spec's keys.
+
+**Testing**: `make test` (recorder and made-up wheel), `make virtual-wheel-test` (a
+virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside it),
+`make wheel-rom-test` (the game itself), `make wheel-replay LOG=FILE`.
+
+**Not done**: the screens, a bindable stop key, other games, a damper, Windows, and
+everything only a wheel can settle.
 
 ## Sources
 
