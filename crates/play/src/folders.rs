@@ -259,6 +259,18 @@ pub fn list(dir: &Path, stop: &AtomicBool) -> Listing {
             l.here.files += 1;
         }
     }
+    // (A full set is longer than is read: the known names are asked for.)
+    if l.here.more {
+        let ids = romset::games::ALL
+            .iter()
+            .flat_map(|g| std::iter::once(g.id).chain(romset::variants::of(g.id).filter(|v| v.plays).map(|v| v.id)));
+        for id in ids.take_while(|_| !stop.load(Ordering::Relaxed)) {
+            let zipped = ["zip", "7z"].iter().any(|x| dir.join(format!("{id}.{x}")).is_file());
+            if zipped || dir.join(id).is_dir() {
+                named.extend(title_named(id, true));
+            }
+        }
+    }
     l.here.games = romset::games::ALL.iter().filter(|g| named.contains(&g.id)).map(|g| g.id).collect();
     l.dirs.sort_by_cached_key(|d| (d.0.to_lowercase(), d.0.clone()));
     l.more = left_out || l.dirs.len() > MOST_FOLDERS;
@@ -472,6 +484,14 @@ mod tests {
         }
         let stop = AtomicBool::new(false);
         assert!(!list(&root, &stop).more);
+        // A set past what is read is still found by its name. (Whatever the
+        // order of the entries, one more than is read leaves one out.)
+        for f in ["daytona.zip", "vf2.7z"] {
+            fs::write(root.join(f), b"").unwrap();
+        }
+        let mut games = list(&root, &stop).here.games;
+        games.sort_unstable();
+        assert_eq!(games, ["daytona", "vf2"]);
         // Within the first of them or past them: listed, or said.
         fs::create_dir(root.join("folder")).unwrap();
         let l = list(&root, &stop);

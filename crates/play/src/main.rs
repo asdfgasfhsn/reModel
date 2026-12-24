@@ -1878,8 +1878,6 @@ struct Overlay {
     /// When the last pass asked to be run again (egui's repaint delay:
     /// zero for at once, an animation or a hover; long for never).
     repaint: Duration,
-    /// Presses are dropped from the next pass's input.
-    hold: bool,
 }
 
 /// What the launcher's preview draws with: the attract loop at the board's
@@ -2614,7 +2612,7 @@ impl Play {
             }
             Some(Err(why)) => {
                 match self.games.is_empty() {
-                    true => self.start.notice = Some(("Failed:", why)),
+                    true => self.start.notice = Some(why),
                     false => self.menu.error(format!("Failed: {why}")),
                 }
                 self.redraw();
@@ -7565,8 +7563,6 @@ impl Play {
         let mut choose = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
-        // (A scan too young to show: nothing is pressed under it.)
-        g.overlay.hold = start.quiet();
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -8319,9 +8315,6 @@ fn run_overlay<T: Default>(
 ) -> (draw::OverlayPaint, T) {
     let o = &mut g.overlay;
     let mut raw = o.state.take_egui_input(&g.window);
-    if std::mem::take(&mut o.hold) {
-        pages::start::hold_back(&mut raw.events);
-    }
     let ppp = ppp.unwrap_or(g.window.scale_factor() as f32);
     raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
     raw.screen_rect =
@@ -8876,7 +8869,7 @@ impl ApplicationHandler<Wake> for Play {
                 if window.fullscreen().is_some() { ", fullscreen" } else { "" }
             );
         }
-        let overlay = Overlay { ctx, state, repaint: Duration::ZERO, hold: false };
+        let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
         let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
@@ -9503,11 +9496,11 @@ fn main() {
         Some(set) => {
             println!("no {set} in {}: choose a game", play.settings.rom.display());
             let why = format!("No {set} in {}", play.settings.rom.display());
-            // (With no games the start page is up, and hides the menu's.)
-            if play.games.is_empty() {
-                play.start.notice = Some(("Not found:", format!("no {set} in {}", play.settings.rom.display())));
+            // (With no games the start page is up: it says so there.)
+            match play.games.is_empty() {
+                true => play.start.why = Some(format!("{why}.")),
+                false => play.menu.error(why),
             }
-            play.menu.error(why);
             play.launcher.open = true;
             play.launcher_seen = true;
         }

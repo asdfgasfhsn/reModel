@@ -131,7 +131,7 @@ impl HashCache {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let tmp = temporary(&path);
         if fs::write(&tmp, lines.concat()).is_ok() && fs::rename(&tmp, &path).is_ok() {
             self.dirty = false;
         } else {
@@ -308,6 +308,14 @@ impl Candidate {
     }
 }
 
+/// A name to write `path`'s next contents under, this save's own: a scan
+/// stopped and the one after it may both be saving.
+fn temporary(path: &Path) -> PathBuf {
+    static SAVES: AtomicUsize = AtomicUsize::new(0);
+    let n = SAVES.fetch_add(1, Ordering::Relaxed);
+    path.with_extension(format!("tmp{}-{n}", std::process::id()))
+}
+
 /// Version of the index cache's format; another version's file is ignored.
 const INDEX_VERSION: u32 = 1;
 
@@ -394,10 +402,7 @@ impl IndexCache {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        // (A scan stopped and the one after it may both be saving.)
-        static SAVES: AtomicUsize = AtomicUsize::new(0);
-        let n = SAVES.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
+        let tmp = temporary(path);
         if fs::write(&tmp, text).is_err() || fs::rename(&tmp, path).is_err() {
             let _ = fs::remove_file(&tmp);
         }

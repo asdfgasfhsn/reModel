@@ -336,36 +336,18 @@ fn nothing_pressed_before_a_scan_shows_counts() {
     assert!(r.start.quiet() && !r.start.covers(false, false));
     r.frame(&[Nav::Back]);
     assert!(r.start.busy(), "Stop is not offered yet, so B is not it");
-    // The keys and the mouse's buttons under it are dropped; releases pass.
-    let key = |pressed| egui::Event::Key {
-        key: egui::Key::Enter,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: Default::default(),
-    };
-    let button = |pressed| egui::Event::PointerButton {
-        pos: egui::Pos2::ZERO,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    let moved = egui::Event::PointerMoved(egui::Pos2::ZERO);
-    let mut events =
-        vec![key(true), key(false), button(true), button(false), egui::Event::Text("a".into()), moved.clone()];
-    hold_back(&mut events);
-    assert_eq!(events, [key(false), button(false), moved]);
     fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
-fn a_notice_shows_on_the_start_page() {
-    let root = tmp("notice");
+fn a_missing_game_is_said_on_the_start_page_until_a_folder_is_scanned() {
+    let root = tmp("why");
     let mut r = Rig::new(root.clone(), false);
-    r.start.notice = Some(("Not found:", "no daytona in that folder".into()));
+    r.start.why = Some("No daytona there.".into());
     r.frame(&[]);
-    r.frame(&[]);
-    assert!(r.shows("WHERE ARE YOUR GAMES?") && r.shows("Not found: no daytona in that folder"));
+    assert!(r.start.kit.painted_part("No daytona there."));
+    r.start.scan(root.clone());
+    assert!(r.start.why.is_none());
     fs::remove_dir_all(&root).unwrap();
 }
 

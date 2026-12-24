@@ -290,6 +290,12 @@ impl Kit {
         self.log.texts.iter().any(|t| t.text == text)
     }
 
+    /// Whether any text of the last frame holds `part`.
+    #[cfg(test)]
+    pub fn painted_part(&self, part: &str) -> bool {
+        self.log.texts.iter().any(|t| t.text.contains(part))
+    }
+
     /// Where the last frame painted `text`.
     #[cfg(test)]
     pub fn text_at(&self, text: &str) -> Option<Rect> {

@@ -3951,8 +3951,10 @@ The keys' and buttons' hints at the foot can be clicked. It lists the
 folder's own folders (hidden ones left out), and **Places**: your home
 folder, Downloads and mounted drives (the drive letters on Windows,
 `/Volumes` on macOS). "Looks like 31 games" goes by the names of the zips,
-7z files and folders there; the scan that follows looks inside them. Nothing
-in the folder is changed.
+7z files and folders there; the scan that follows looks inside them. Drives
+are not counted until they are opened, nor on macOS are Desktop, Documents
+and Downloads. A folder that can't be read changes nothing: the folder and
+games stay as they were. Nothing in the folder is changed.
 
 **The scan** runs beside the window. If it takes more than a moment, a page
 shows the file being read and how many there are; **Stop** (B, Esc) leaves

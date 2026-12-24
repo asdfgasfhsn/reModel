@@ -59,10 +59,15 @@ struct Chooser {
     from: Option<PathBuf>,
 }
 
-/// List `dir`, then count its folders (for the ROM folder).
-fn listing(dir: PathBuf, purpose: Folder) -> Job<ListMsg> {
+/// List `dir`, then count its folders (for the ROM folder). `from`, the
+/// folder come back from, is listed even past the most that are.
+fn listing(dir: PathBuf, purpose: Folder, from: Option<PathBuf>) -> Job<ListMsg> {
     Job::start(move |tx, stop| {
-        let l = folders::list(&dir, stop);
+        let mut l = folders::list(&dir, stop);
+        if let Some(f) = from.filter(|f| l.more && f.parent() == Some(&dir) && !l.dirs.iter().any(|d| d.1 == *f)) {
+            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            l.dirs.push((name, f));
+        }
         let dirs = l.dirs.clone();
         if tx.send(ListMsg::Listing(l)).is_err() || purpose != Folder::Roms {
             return;
@@ -127,7 +132,7 @@ impl Chooser {
     fn new(purpose: Folder, dir: PathBuf, from: Option<PathBuf>) -> Chooser {
         Chooser {
             purpose,
-            job: listing(dir.clone(), purpose),
+            job: listing(dir.clone(), purpose, from.clone()),
             dir,
             listing: None,
             listed: false,
@@ -143,7 +148,7 @@ impl Chooser {
 
     /// Show `dir`, coming from `from`.
     fn go(&mut self, kit: &mut Kit, dir: PathBuf, from: Option<PathBuf>) {
-        self.job = listing(dir.clone(), self.purpose);
+        self.job = listing(dir.clone(), self.purpose, from.clone());
         (self.dir, self.listing, self.listed, self.from) = (dir, None, false, from);
         kit.focus(first_row(&self.dir));
     }
@@ -171,19 +176,10 @@ impl Chooser {
                 ListMsg::Count(path, count) => {
                     self.counts.insert(path, count);
                 }
-                ListMsg::Listing(mut l) => {
-                    if let Some(from) = self.from.take() {
-                        let at = l.dirs.iter().position(|d| d.1 == from).or_else(|| {
-                            // (Past the most that are listed: kept, at the end.)
-                            let name = from.file_name()?.to_string_lossy().into_owned();
-                            (l.more && from.parent() == Some(&self.dir)).then(|| {
-                                l.dirs.push((name, from.clone()));
-                                l.dirs.len() - 1
-                            })
-                        });
-                        if let Some(i) = at {
-                            kit.focus(&format!("d{i}"));
-                        }
+                ListMsg::Listing(l) => {
+                    let from = self.from.take();
+                    if let Some(i) = from.and_then(|f| l.dirs.iter().position(|d| d.1 == f)) {
+                        kit.focus(&format!("d{i}"));
                     }
                     self.counts.insert(self.dir.clone(), l.here.clone());
                     self.listing = Some(l);
@@ -281,25 +277,8 @@ impl Chooser {
     }
 }
 
-/// Drop what presses or types from `events` (releases and the pointer's moves
-/// pass): for the input that comes while a scan is [`Start::quiet`].
-pub fn hold_back(events: &mut Vec<egui::Event>) {
-    use egui::Event as E;
-    events.retain(|e| {
-        !matches!(
-            e,
-            E::Key { pressed: true, .. }
-                | E::PointerButton { pressed: true, .. }
-                | E::Touch { phase: egui::TouchPhase::Start, .. }
-                | E::MouseWheel { .. }
-                | E::Text(_)
-                | E::Paste(_)
-        )
-    });
-}
-
-fn toast(word: &str, text: String) -> crate::kit::Toast {
-    crate::kit::Toast { id: FAILED.into(), word: word.into(), text, button: None }
+fn toast(text: String) -> crate::kit::Toast {
+    crate::kit::Toast { id: FAILED.into(), word: "Failed:".into(), text, button: None }
 }
 
 /// `text`, its end cut off past `max` characters.
@@ -317,8 +296,11 @@ pub struct Start {
     scan: Option<Scan>,
     /// What the last scan found.
     last: Option<Found>,
-    /// A toast's word and text, for the next frame.
-    pub notice: Option<(&'static str, String)>,
+    /// What failed, for a toast in the next frame.
+    pub notice: Option<String>,
+    /// Said on the start page until a folder is scanned (`--game`'s set
+    /// that isn't there).
+    pub why: Option<String>,
     /// "Which games work?" is open.
     which: bool,
     quitting: bool,
@@ -328,6 +310,7 @@ impl Start {
     /// Scan `root` on its own thread, in place of any scan in flight.
     pub fn scan(&mut self, root: PathBuf) {
         self.scan = Some(Scan::start(root));
+        self.why = None;
     }
 
     /// A scan is in flight.
@@ -335,8 +318,7 @@ impl Start {
         self.scan.is_some()
     }
 
-    /// A scan too young to have a page: nothing shows it, and nothing is
-    /// pressed under it.
+    /// A scan too young to have a page: nothing shows it.
     pub fn quiet(&self) -> bool {
         self.scan.as_ref().is_some_and(|s| s.started.elapsed() < QUIET)
     }
@@ -424,6 +406,9 @@ impl Start {
                 vec![("Looked in ".into(), false), (shown(facts.rom, 48), true), (rest, false)]
             }
         };
+        if let Some(why) = &self.why {
+            page.lead.push((format!(" {why}"), false));
+        }
         page.heading = if asked { "Where are your games?" } else { "No games found here" }.into();
         let choose = if asked { "Choose folder" } else { "Choose another folder" };
         let mut rows = vec![
@@ -455,8 +440,8 @@ impl Start {
             let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
             self.kit.set_picture_part(LOGO, logo.id(), all, w as f32 / h as f32);
         }
-        if let Some((word, text)) = self.notice.take() {
-            self.kit.toast(ctx, toast(word, text));
+        if let Some(text) = self.notice.take() {
+            self.kit.toast(ctx, toast(text));
         }
         // (A scan hides the chooser it was asked from, and the start page.)
         let scanning = self.busy() && !self.quiet();
@@ -526,7 +511,7 @@ impl Start {
                         _ => None,
                     };
                     if let Some(why) = why {
-                        self.kit.toast(ctx, toast("Failed:", why));
+                        self.kit.toast(ctx, toast(why));
                     } else {
                         out.push(Out::Use(c.purpose, Some(target)));
                         close = true;
