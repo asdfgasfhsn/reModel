@@ -110,6 +110,7 @@ pub(super) fn job(mode: Mode) -> Job {
     Job {
         mode,
         rows: true,
+        tube: (0.0, 0.0),
         pic: [80, 0, 160, 240],
         spec: Arc::new(Spec::default()),
         game: "test",
@@ -737,6 +738,46 @@ fn the_frame_is_lit_by_the_picture() {
     assert!(at(&none, 320, 76, 200)[0] < at(&default_band, 320, 76, 200)[0], "a black mask: no reflection");
 }
 
+/// The CRT filters' curved corners are black outside: the light is taken from
+/// the picture beside them, so a bright even picture lights the frame's
+/// corners about as it does with the curve flat.
+#[test]
+fn curved_corners_do_not_darken_the_frames_light() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let pic = [60, 30, 200, 180];
+    for filter in [gpu::Filter::ArcadeCrt, gpu::Filter::StudioCrt] {
+        let mut corners = |curve| {
+            let f = gpu::ScreenFilter {
+                curve,
+                scanlines: 0,
+                mask: gpu::Mask::None,
+                glow: 0,
+                ..gpu::ScreenFilter::of(filter)
+            };
+            let t = scene(&device, &queue);
+            gpu::filtered_flat(&device, &queue, &t, (60, 30), (200, 180), [0.9; 3], f);
+            // The picture alone, then the frame round it.
+            let mut j = job(Mode::Art);
+            j.pic = pic;
+            j.tube = f.curve_and_corner();
+            j.frame = Some(frame_round(320, 240, pic));
+            j.light = Lighting::Showroom;
+            s.release();
+            s.draw(&device, &queue, &t, &j);
+            let px = read(&device, &queue, &t);
+            [(57, 27), (262, 27), (57, 212), (262, 212)].map(|(x, y)| at(&px, 320, x, y)[0] as i32)
+        };
+        let flat = corners(0);
+        for curve in [gpu::ScreenFilter::of(filter).curve, 100] {
+            let curved = corners(curve);
+            for (c, f) in curved.iter().zip(flat) {
+                assert!(c.abs_diff(f) <= 4, "{filter:?} curve {curve}: {curved:?} against flat {flat:?}");
+            }
+        }
+    }
+}
+
 /// The strips the pass draws (the built-in art, in place of egui) are lit like a frame.
 #[test]
 fn the_strips_are_drawn_and_lit_by_the_pass() {
@@ -1259,5 +1300,5 @@ fn params_layout_matches_wgsl() {
     assert!(src.contains(&format!("MAX_LAMPS: u32 = {}u", MAX_LAMPS)));
     assert!(src.contains(&format!("lamp_rect: array<vec4f, {MAX_LAMPS}>")));
     assert!(src.contains(&format!("img_rect: array<vec4f, {MAX_IMAGES}>")));
-    assert_eq!(at["img_bake"] + MAX_IMAGES * 16, PARAMS_F32);
+    assert_eq!((at["img_bake"] + MAX_IMAGES * 16, at["tube"]), (P_TUBE, P_TUBE));
 }
