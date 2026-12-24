@@ -13,6 +13,19 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.24.0-rc1 (2026-12-24): screen filters
+
+A release candidate, for trying out before 0.24.0. These are the changes since 0.23.0. The filters were tried on Linux; the Windows and Mac files are built, but nobody has looked at the filters there yet.
+
+- **Screen filter** is its own row under Picture style (Settings > Picture) and works with any style: **Arcade CRT** (a slot mask on a curved tube), **Studio CRT** (fine stripes on a flat tube), **Lines only** and **Game pixels** (the game's own 496 x 384 grid as square pixels). Y on the row opens Scanlines, Mask, Curve and Screen glow, kept for each filter. Off is the default.
+- **The CRT picture style is gone; Arcade CRT replaces it and looks different.** A game set to CRT becomes Sharp with Arcade CRT, and a strength set for the old look is dropped. `--crt N` still works and means `--shader arcade-crt`.
+- Scanlines follow the game's lines where the picture is about 1,150 rows tall or more; on smaller screens every other row is darker instead, evenly down the screen. In a light-gun game the curve is held flat, so the gun aims where the picture shows.
+- A filter that is too slow for the machine is turned off for that run, and a message says so. This needs a graphics driver that can time its work.
+- Known: Arcade CRT's scanlines stay straight where the picture curves, and Lines only is weaker on a 1440-row screen than on a 1080-row one.
+- **Wide views of `doa` and `lastbrnx`** (#57): the sky at the sides is the stage's own, without the hard joins beside the 4:3 frame. The endings were not looked at.
+- Link play between a Mac and a PC: both now calculate alike where a game's sum has no valid result, which could make linked games drift apart. It was seen only in `skytargt`, which has no link play.
+- Guide: **Swap the two** (for two controllers of one model) is on the Controls page, not in the pause menu.
+
 ## 0.23.0 (2026-12-24): settings on one screen, controller set-up and rumble
 
 **Wheels, pedals, shifters and other controllers without a gamepad's layout have to be set up again** (Settings > Controls, **Set up**). Until 0.22 they were read as if they were gamepads, so a pedal could arrive as a trigger or not at all. Gamepads work as before.
