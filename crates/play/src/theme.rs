@@ -431,7 +431,7 @@ struct Toast {
 }
 
 /// Corner notices: a short queue, newest at the bottom, each fading out
-/// after `LIFE` (errors stay until dismissed).
+/// after `LIFE`, or later with more to read (errors stay until dismissed).
 #[derive(Default)]
 pub struct Toasts {
     list: Vec<Toast>,
@@ -439,7 +439,7 @@ pub struct Toasts {
 }
 
 impl Toasts {
-    /// How long a toast shows, and how much of that it fades over.
+    /// How long a short toast shows, and how much of that it fades over.
     pub const LIFE: Duration = Duration::from_millis(2500);
     const FADE: Duration = Duration::from_millis(400);
     /// The most shown at once.
@@ -458,8 +458,14 @@ impl Toasts {
         self.list.drain(..extra);
     }
 
+    /// How long `t` shows: 15 characters a second, up to 8 s.
+    fn life(t: &Toast) -> Duration {
+        let read = Duration::from_millis(t.text.chars().count() as u64 * 1000 / 15);
+        read.clamp(Self::LIFE, Duration::from_secs(8))
+    }
+
     fn live(t: &Toast, now: Instant) -> bool {
-        t.level == Level::Error || now.saturating_duration_since(t.at) < Self::LIFE
+        t.level == Level::Error || now.saturating_duration_since(t.at) < Self::life(t)
     }
 
     #[cfg(test)]
@@ -496,7 +502,7 @@ impl Toasts {
         egui::Area::new(Id::unique("toasts")).order(egui::Order::Foreground).anchor(anchor, offset).show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0 * s;
             for t in &self.list {
-                let left = Self::LIFE.saturating_sub(now.saturating_duration_since(t.at));
+                let left = Self::life(t).saturating_sub(now.saturating_duration_since(t.at));
                 let fade = if t.level == Level::Error {
                     1.0
                 } else {

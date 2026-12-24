@@ -2613,7 +2613,8 @@ impl Play {
             Some(Err(why)) => {
                 match self.games.is_empty() {
                     true => self.start.why = Some(format!("Failed: {why}")),
-                    false => self.menu.error(format!("Failed: {why}")),
+                    // (Nothing was lost: it need not stay as an error does.)
+                    false => self.menu.warn(format!("Failed: {why}")),
                 }
                 self.redraw();
             }

@@ -511,11 +511,13 @@ impl Driver {
 
 /// The force feedback effects the logs and reports name, by their bits
 /// (linux/input-event-codes.h). Rumble is the one the player uses.
+#[cfg(any(target_os = "linux", test))]
 const FF_LISTED: [(u32, &str); 4] = [(0x50, "rumble"), (0x51, "periodic"), (0x52, "constant"), (0x60, "gain")];
 
 /// Which of [`FF_LISTED`] a device has, from its `capabilities/ff` in sysfs:
 /// the kernel's bit set as hex words of `word_bits` bits, the highest first,
 /// leading zero words left out. `None` if it cannot be read as that.
+#[cfg(any(target_os = "linux", test))]
 fn ff_listed(caps: &str, word_bits: u32) -> Option<String> {
     let words: Vec<u64> =
         caps.split_whitespace().rev().map(|w| u64::from_str_radix(w, 16).ok()).collect::<Option<_>>()?;

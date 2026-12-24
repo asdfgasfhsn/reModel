@@ -12,13 +12,17 @@ pub(crate) fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
         eprintln!("GPU tests off (REMODEL_GPU_TESTS=0): skipped");
         return None;
     }
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .ok();
-    let Some(adapter) = adapter else {
+    // One for all tests, never dropped: they run side by side, and the Vulkan
+    // loader crashed when several instances came and went at once.
+    static ADAPTER: std::sync::LazyLock<Option<wgpu::Adapter>> = std::sync::LazyLock::new(|| {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .ok()
+    });
+    let Some(adapter) = &*ADAPTER else {
         eprintln!("no GPU adapter: skipped");
         return None;
     };
