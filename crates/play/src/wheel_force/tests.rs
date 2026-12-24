@@ -1,15 +1,17 @@
 //! The spec's tests that need no device (1-7, 14-18), and a few more.
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION};
+use super::cli::{ask, Seat};
 use super::engine::*;
 use super::mapping::Indy500;
+use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
 use super::*;
 use crate::joy::devices::DeviceFile;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MS: Duration = Duration::from_millis(1);
@@ -117,6 +119,7 @@ impl Rig {
                 push: self.push,
                 centring: self.centring,
                 wheel: self.wheel,
+                swing: self.wheel,
                 driven: self.driven,
             };
             self.engine.frame(f);
@@ -155,6 +158,7 @@ fn steering(saved: Saved) -> Steering {
         calibrated: true,
         position: Some(0.0),
         path: Some("/nowhere".into()),
+        twins: false,
     }
 }
 
@@ -164,7 +168,7 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     let o = opens.clone();
     let force = Force {
         cli,
-        open: Box::new(move |_| {
+        open: Box::new(move |_, _| {
             o.fetch_add(1, Ordering::SeqCst);
             Box::new(|| Err("test".into()))
         }),
@@ -450,7 +454,7 @@ fn settings_are_kept_in_devices_txt() {
 #[test]
 fn only_listed_wheels_get_force() {
     assert_eq!(classify(Some((0x046d, 0xc24f))), Ok(Driver::Logitech));
-    assert_eq!(classify(Some((0x046d, 0xc262))), Ok(Driver::HidPp));
+    assert_eq!(classify(Some((0x046d, 0xc29b))), Ok(Driver::Logitech));
     assert!(classify(Some((0x046d, 0xc260))).unwrap_err().contains("PS3"));
     for other in [(0x346e, 4), (0x0eb7, 4), (0x044f, 0xb66e), (0x046d, 0xc268), (0x1209, 1)] {
         assert!(classify(Some(other)).is_err(), "{other:?}");
@@ -471,6 +475,384 @@ fn a_marker_is_restored_once() {
     }
     assert_eq!(opens.load(Ordering::SeqCst), 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The safety review's findings, each with what shows it.
+
+/// What a made-up device was told and what goes wrong with it, shared by
+/// every opening of it.
+#[derive(Default)]
+struct Device {
+    calls: Mutex<Vec<Call>>,
+    /// Which plugging in this is: an earlier opening's writes fail.
+    plug: AtomicUsize,
+    away: AtomicBool,
+    fail: AtomicBool,
+    panic: AtomicBool,
+}
+
+struct Fake {
+    device: Arc<Device>,
+    plug: usize,
+}
+
+impl Fake {
+    fn open(device: &Arc<Device>) -> Result<Box<dyn Backend>, String> {
+        if device.away.load(Ordering::SeqCst) {
+            return Err("no such device".into());
+        }
+        Ok(Box::new(Fake { device: device.clone(), plug: device.plug.load(Ordering::SeqCst) }))
+    }
+
+    fn write(&self, c: Call) -> std::io::Result<()> {
+        if self.device.away.load(Ordering::SeqCst) || self.plug != self.device.plug.load(Ordering::SeqCst) {
+            return Err(std::io::Error::from_raw_os_error(libc::ENODEV));
+        }
+        if matches!(c, Call::Upload(_)) {
+            assert!(!self.device.panic.swap(false, Ordering::SeqCst), "a panic mid-force, on purpose");
+            if self.device.fail.load(Ordering::SeqCst) {
+                return Err(std::io::Error::other("refused"));
+            }
+        }
+        self.device.calls.lock().unwrap().push(c);
+        Ok(())
+    }
+}
+
+impl Backend for Fake {
+    fn caps(&self) -> Caps {
+        Caps { constant: true, spring: false, autocentre: true, effects: 4 }
+    }
+    fn upload(&mut self, p: Params) -> std::io::Result<()> {
+        self.write(Call::Upload(p))
+    }
+    fn play(&mut self, e: Effect) -> std::io::Result<()> {
+        self.write(Call::Play(e))
+    }
+    fn stop(&mut self, e: Effect) -> std::io::Result<()> {
+        self.write(Call::Stop(e))
+    }
+    fn autocentre(&mut self, v: u16) -> std::io::Result<()> {
+        self.write(Call::Auto(v))
+    }
+}
+
+impl Device {
+    /// The last constant level told, 0 if none.
+    fn level(&self) -> i16 {
+        self.calls.lock().unwrap().iter().rev().find_map(|&c| level(c)).unwrap_or(0)
+    }
+    fn forget(&self) {
+        self.calls.lock().unwrap().clear();
+    }
+    fn pushed(&self) -> bool {
+        self.calls.lock().unwrap().iter().any(|&c| level(c).is_some_and(|l| l != 0))
+    }
+}
+
+/// A `Force` on a made-up device, a game started.
+struct Game {
+    force: Force,
+    device: Arc<Device>,
+    wheel: Steering,
+    number: u64,
+}
+
+impl Game {
+    fn new() -> Game {
+        let device = Arc::new(Device::default());
+        let d = device.clone();
+        let mut force = Force {
+            cli: None,
+            open: Box::new(move |_, _| {
+                let d = d.clone();
+                Box::new(move || Fake::open(&d))
+            }),
+            ..Force::default()
+        };
+        force.start();
+        Game { force, device, wheel: steering(READY), number: 0 }
+    }
+
+    /// Game frames for `ms`, the kick byte and the wheel at `at`.
+    fn play(&mut self, byte: u8, at: f32, ms: u64) {
+        self.wheel.position = Some(at);
+        let end = Instant::now() + ms as u32 * MS;
+        while Instant::now() < end {
+            self.number += 1;
+            self.force.frame(self.number, &[byte], true, Some(&self.wheel));
+            std::thread::sleep(17 * MS);
+        }
+    }
+
+    /// Turned and ramped in.
+    fn on(&mut self) {
+        self.play(0x57, 0.0, 100);
+        self.play(0x57, 0.1, 400);
+    }
+
+    fn swing(&mut self, ms: u64) {
+        for i in 0..ms / 100 {
+            self.play(0x35, if i % 2 == 0 { 0.03 } else { -0.03 }, 100);
+        }
+    }
+}
+
+fn driving(line: &str) -> (Joy, romset::Bindings) {
+    use crate::joy::source::{Seen, SrcEvent};
+    let line = &format!("os = {}\n{line}", romset::bindings::joy::this_os());
+    let mut joy = Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+    joy.no_write = true;
+    let seen = |id| Seen {
+        id,
+        name: "Test wheel".into(),
+        usb: Some((0x046d, 0xc24f)),
+        auto: crate::joy::Class::Named,
+        values: Vec::new(),
+        has: Vec::new(),
+    };
+    joy.event(SrcEvent::Connected(seen(0)), Instant::now());
+    let reserved = romset::bindings::RESERVED_KEYS;
+    let profile = romset::bindings::profile::Profile::parse(line, reserved);
+    let game = romset::games::find(GAME).unwrap();
+    (joy, romset::Bindings::with_profile(&game.controls, &profile, "", reserved))
+}
+
+const KIND: &str = "steer.axis = joy:046d:c24f/a0\n";
+
+#[test]
+fn a_wheel_set_up_for_its_kind_of_cabinet_is_found() {
+    let (joy, b) = driving(KIND);
+    let found = bound(&joy, &b).expect("from the kind's lines");
+    assert!(!found.2.twins);
+}
+
+#[test]
+fn two_wheels_alike_do_not_arm() {
+    let (mut joy, b) = driving(KIND);
+    let mut second = bound(&joy, &b).unwrap().2;
+    assert_eq!(second.name, "Test wheel");
+    joy.event(
+        crate::joy::source::SrcEvent::Connected(crate::joy::source::Seen {
+            id: 1,
+            name: "Test wheel".into(),
+            usb: Some((0x046d, 0xc24f)),
+            auto: crate::joy::Class::Named,
+            values: Vec::new(),
+            has: Vec::new(),
+        }),
+        Instant::now(),
+    );
+    second = bound(&joy, &b).unwrap().2;
+    assert!(second.twins);
+    let mut game = Game::new();
+    game.wheel.twins = true;
+    game.on();
+    assert!(!game.force.live() && !game.device.pushed());
+    assert!(game.force.status().refusal.as_ref().is_some_and(|r| r.contains("unplug one")));
+}
+
+#[test]
+fn nothing_until_the_window_has_the_focus() {
+    let mut game = Game::new();
+    game.on();
+    assert!(game.force.live() && !game.device.pushed(), "no word of the focus yet");
+    game.force.focus(true);
+    game.play(0x57, 0.1, 400);
+    assert!(game.device.pushed());
+}
+
+#[test]
+fn a_replug_while_paused_recovers() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.on();
+    assert!(game.device.pushed());
+    game.force.pause();
+    std::thread::sleep(100 * MS);
+    // Out and in again under the same name, no frames between.
+    game.device.plug.fetch_add(1, Ordering::SeqCst);
+    game.play(0x57, 0.1, 200);
+    game.device.forget();
+    game.play(0x57, 0.1, 200);
+    assert!(game.force.live(), "opened anew");
+    assert!(!game.device.pushed(), "arming anew");
+    game.play(0x57, 0.2, 200);
+    let ramping = game.device.level().unsigned_abs();
+    assert!(ramping > 0 && ramping < 5000, "fading in: {ramping}");
+}
+
+#[test]
+fn a_replug_does_not_lift_a_swing_stop() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.play(0x35, 0.0, 100);
+    game.play(0x35, 0.1, 1100);
+    game.swing(4000);
+    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
+    assert!(game.force.take_notice().is_some_and(|n| n.contains("swinging")));
+    assert_eq!(game.force.take_notice(), None, "said once");
+    // Plugged in again as another node: a new output.
+    game.device.plug.fetch_add(1, Ordering::SeqCst);
+    game.wheel.path = Some("/elsewhere".into());
+    game.play(0x57, 0.0, 200);
+    game.play(0x57, 0.1, 200);
+    game.device.forget();
+    game.play(0x57, 0.2, 500);
+    assert!(!game.device.pushed());
+    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
+    // Leaving the game lifts it.
+    game.force.leave();
+    game.force.start();
+    game.on();
+    assert!(game.device.pushed());
+}
+
+#[test]
+fn an_unset_rotation_counts_wider_for_swings() {
+    let mut s = steering(READY);
+    (s.rotation, s.position) = (None, Some(0.1));
+    assert_eq!((s.degrees(), s.swing_degrees()), (Some(13.5), Some(45.0)));
+    // 4 degrees each way at 270, 13 at 900.
+    let mut game = Game::new();
+    game.wheel.rotation = None;
+    game.force.focus(true);
+    game.play(0x35, 0.0, 100);
+    game.play(0x35, 0.1, 1100);
+    game.swing(4000);
+    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
+}
+
+#[test]
+fn an_error_is_told_on_screen() {
+    let mut game = Game::new();
+    game.force.focus(true);
+    game.device.fail.store(true, Ordering::SeqCst);
+    game.on();
+    assert!(game.force.take_notice().is_some_and(|n| n.contains("refused")));
+    assert_eq!(game.force.status().held, Some(Cause::Error));
+}
+
+#[test]
+fn a_panic_in_the_output_thread_restores_and_is_not_on() {
+    let device = Arc::new(Device::default());
+    let d = device.clone();
+    let out = Output::start(move || Fake::open(&d), Driver::Pid, Tune::default(), None);
+    let frame = |turned| {
+        let f = Frame { at: Instant::now(), push: 1.0, centring: 0.0, wheel: Some(turned), swing: None, driven: true };
+        out.tell(|i| i.frame = Some(f));
+        std::thread::sleep(15 * MS);
+    };
+    frame(0.0);
+    (0..20).for_each(|_| frame(10.0));
+    assert_eq!(out.report().state, State::Ramping);
+    device.panic.store(true, Ordering::SeqCst);
+    (0..100).for_each(|_| frame(10.0));
+    let r = out.report();
+    assert!(matches!(r.failed, Some(Failed::Upload(_))), "{:?}", r.failed);
+    assert_eq!((r.state, r.sent), (State::Off, 0.0));
+    let last = device.calls.lock().unwrap().iter().rev().find(|c| matches!(c, Call::Auto(_))).copied();
+    assert_eq!(last, Some(Call::Auto(u16::MAX)), "autocentre put back");
+}
+
+#[test]
+fn all_forces_together_stay_under_the_cap() {
+    for spring in [false, true] {
+        let mut r = Rig::new(Tune { strength: 60, ..Tune::default() }, spring, Driver::Logitech);
+        r.run(20);
+        r.wheel = Some(10.0);
+        r.centring = 1.0;
+        for push in [0.0, 1.0, 0.0, 0.7, -1.0, 0.3, 1.0] {
+            r.push = push;
+            r.run(1500);
+        }
+        let (mut constant, mut other, mut most) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for &(_, c) in r.calls() {
+            match c {
+                Call::Upload(Params::Constant { level, .. }) => constant = f32::from(level).abs() / 32767.0,
+                Call::Upload(Params::Spring { saturation, .. }) => other = f32::from(saturation) / 65535.0,
+                Call::Stop(Effect::Spring) => other = 0.0,
+                Call::Auto(v) => other = f32::from(v) / 65535.0,
+                _ => {}
+            }
+            most = most.max(constant + other);
+        }
+        assert!(most > 0.59 && most <= 0.601, "spring {spring}: {most}");
+    }
+}
+
+#[test]
+fn the_g920_and_g923_get_no_force_yet() {
+    for p in [0xc262, 0xc266, 0xc267, 0xc26e] {
+        assert!(classify(Some((0x046d, p))).unwrap_err().contains("rumble"), "{p:04x}");
+    }
+}
+
+#[test]
+fn a_wheel_with_force_gets_no_rumble() {
+    let mut f = Force::default();
+    let g29 = (0x046d, 0xc24f);
+    assert!(f.has_wheel(g29, true) && !f.has_wheel(g29, false) && !f.has_wheel((0x054c, 0x09cc), true));
+    f.cli = Some(true);
+    assert!(f.has_wheel(g29, false));
+    f.cli = Some(false);
+    assert!(!f.has_wheel(g29, true));
+}
+
+#[test]
+fn the_stop_key_is_no_game_s_key() {
+    assert!(romset::bindings::RESERVED_KEYS.contains(&format!("{STOP_KEY:?}").as_str()));
+}
+
+#[test]
+fn a_wheel_the_player_does_not_feel_never_passes() {
+    let mut t = PushTest::default();
+    let first = t.step();
+    t.answer(-9.0, None);
+    assert_eq!(t.step(), first, "pushed again");
+    for moved in [-9.0, -9.0] {
+        t.answer(moved, None);
+    }
+    assert!(matches!(t.step(), Step::Failed(_)), "{:?}", t.step());
+}
+
+/// A seat that records what was kept and waited.
+#[derive(Default)]
+struct Sat {
+    kept: Vec<Saved>,
+    waits: Vec<Duration>,
+}
+
+impl Seat for Sat {
+    fn degrees(&mut self) -> Option<f32> {
+        Some(0.0)
+    }
+    fn wait(&mut self, time: Duration) {
+        self.waits.push(time);
+    }
+    fn keep(&mut self, saved: Saved) -> Result<(), String> {
+        self.kept.push(saved);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_retest_clears_the_pass_and_warns_before_every_push() {
+    let device = Arc::new(Device::default());
+    let out = Output::start(move || Fake::open(&device), Driver::Logitech, Tune::default(), None);
+    let (mut seat, mut said) = (Sat::default(), Vec::new());
+    // Abandoned after the first answer.
+    assert!(ask(&out, READY, &mut seat, &mut "yes\nl\n".as_bytes(), &mut said).is_err());
+    assert_eq!(seat.kept, [Saved { tested: false, ..READY }]);
+    let said = String::from_utf8(said).unwrap();
+    assert_eq!(said.matches("Hands back on the wheel").count(), 2);
+    assert!(seat.waits.len() == 2 && seat.waits.iter().all(|w| *w >= Duration::from_secs(3)));
+    let at = |what: &str| said.find(what).unwrap();
+    assert!(at("Hands back") < at("Pushing left"));
+    // Not started: nothing is touched.
+    let mut seat = Sat::default();
+    assert!(ask(&out, READY, &mut seat, &mut "no\n".as_bytes(), &mut Vec::new()).is_err());
+    assert!(seat.kept.is_empty());
 }
 
 // `indy500` as its bytes have it (docs/force-feedback.md, section 7.3).
@@ -590,7 +972,8 @@ fn t17_a_wrong_sign_is_caught_and_would_run_away() {
                 push,
                 centring: 0.0,
             });
-            test.answer(angles.last().copied().unwrap(), None);
+            let moved = angles.last().copied().unwrap();
+            test.answer(moved, (moved.abs() > 2.0).then_some(if moved > 0.0 { Side::Right } else { Side::Left }));
         }
         assert_eq!(test.step(), Step::Passed { invert: reversed });
     }
@@ -606,11 +989,11 @@ fn the_push_test_refuses() {
     use Side::{Left, Right};
     assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), Step::Passed { invert: false });
     assert_eq!(run(&[(0.0, Some(Right)), (0.0, Some(Left))]), Step::Passed { invert: true });
-    assert!(matches!(run(&[(9.0, None), (9.0, None)]), Step::Failed(w) if w.contains("same way")));
+    assert!(matches!(run(&[(9.0, Some(Right)), (9.0, Some(Right))]), Step::Failed(w) if w.contains("same way")));
     assert!(matches!(run(&[(9.0, Some(Left))]), Step::Failed(w) if w.contains("disagree")));
     assert!(matches!(run(&[(1.0, None); 3]), Step::Failed(w) if w.contains("not move")));
     assert_eq!(run(&[(0.0, None)]), Step::Pulse { side: Left, level: 0.15 });
-    assert_eq!(run(&[(0.0, None), (-3.0, None)]), Step::Pulse { side: Right, level: 0.15 });
+    assert_eq!(run(&[(0.0, None), (-3.0, Some(Left))]), Step::Pulse { side: Right, level: 0.15 });
 }
 
 #[test]
@@ -717,7 +1100,7 @@ fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)
             ms += 8;
             let now = start + Duration::from_millis(ms);
             let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
-            engine.frame(Frame { at: now, push, centring, wheel, driven });
+            engine.frame(Frame { at: now, push, centring, wheel, swing: wheel, driven });
             each(n, cmds, &engine.tick(now));
         }
     })

@@ -5605,6 +5605,9 @@ impl Play {
             let steering = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g)).map(|w| w.1);
             let driven = wheel_force::driven(|at, n| bus.peek(at, n));
             wheel_fields = self.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
+            if let Some(notice) = self.wheel.take_notice() {
+                self.menu.warn(notice);
+            }
         }
         run.read_ground(|at, n| bus.peek(at, n));
         let bump = run.bump(|at, n| bus.peek(at, n));
@@ -5622,10 +5625,18 @@ impl Play {
     /// The pad that drives the cabinet, and so gets its rumble: seat 1's,
     /// else the one last used.
     fn ff_pad(&self) -> Option<gilrs::GamepadId> {
-        match self.seats.held(0) {
+        let pad = match self.seats.held(0) {
             Some(seats::Who::Pad(id)) => Some(id),
             _ => self.pad.or(self.hub.claimed().first().copied()),
-        }
+        };
+        pad.filter(|&id| !self.is_force_wheel(id))
+    }
+
+    /// Whether pad `id` is a wheel that has wheel force: no rumble for it.
+    fn is_force_wheel(&self, id: gilrs::GamepadId) -> bool {
+        let Some(p) = self.gilrs.as_ref().and_then(|g| g.connected_gamepad(id)) else { return false };
+        let on = self.joy.wheel_on((p.vendor_id(), p.product_id()), p.os_name());
+        p.vendor_id().zip(p.product_id()).is_some_and(|usb| self.wheel.has_wheel(usb, on))
     }
 
     /// A pad of the player's gilrs as the gilrs that rumbles knows it (the

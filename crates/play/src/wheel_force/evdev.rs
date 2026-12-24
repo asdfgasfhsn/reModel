@@ -64,6 +64,14 @@ impl Evdev {
     }
 }
 
+impl Evdev {
+    /// The open device's vendor and product.
+    pub fn usb(&self) -> (u16, u16) {
+        let id = self.device.input_id();
+        (id.vendor(), id.product())
+    }
+}
+
 impl AsRawFd for Evdev {
     fn as_raw_fd(&self) -> std::os::fd::RawFd {
         self.device.as_raw_fd()

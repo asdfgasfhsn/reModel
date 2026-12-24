@@ -40,13 +40,15 @@ pub enum Step {
 pub struct PushTest {
     step: Step,
     level: usize,
+    /// Times this push moved the axis and the player felt nothing.
+    unfelt: u8,
     /// Which way the wheel went when pushed left.
     first: Option<Side>,
 }
 
 impl Default for PushTest {
     fn default() -> Self {
-        PushTest { step: Step::Pulse { side: Side::Left, level: LEVELS[0] }, level: 0, first: None }
+        PushTest { step: Step::Pulse { side: Side::Left, level: LEVELS[0] }, level: 0, unfelt: 0, first: None }
     }
 }
 
@@ -62,6 +64,14 @@ impl PushTest {
         let axis = (moved.abs() > MOVED_DEGREES).then_some(if moved > 0.0 { Side::Right } else { Side::Left });
         if axis.zip(saw).is_some_and(|(a, b)| a != b) {
             self.step = Step::Failed("the wheel's axis and your answer disagree");
+            return;
+        }
+        // (The axis alone never passes: push again.)
+        if axis.is_some() && saw.is_none() {
+            self.unfelt += 1;
+            if self.unfelt > 2 {
+                self.step = Step::Failed("the wheel's axis moved and you felt nothing");
+            }
             return;
         }
         let Some(went) = axis.or(saw) else {

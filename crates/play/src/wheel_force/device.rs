@@ -10,6 +10,8 @@ pub enum Driver {
     #[default]
     Logitech,
     /// `hid-logitech-hidpp`: queues each command, so one upload a game frame.
+    /// (No wheel of this kind is allowed yet.)
+    #[cfg_attr(not(test), allow(dead_code))]
     HidPp,
     /// A PID wheel: autocentre fully on at plug-in. (No real wheel of this
     /// kind is allowed yet; the virtual one tests it.)
@@ -36,8 +38,12 @@ const MOZA: u16 = 0x346e;
 pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, &'static str> {
     let unknown = "reModel does not know this wheel; it may be direct drive, which gets no force yet";
     match usb {
-        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294 | 0xc266 | 0xc267)) => Ok(Driver::Logitech),
-        Some((LOGITECH, 0xc262 | 0xc26e)) => Ok(Driver::HidPp),
+        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
+        // (G920 and G923: they queue commands, and it is not proven that
+        // the rumble thread stays out of the way.)
+        Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => {
+            Err("the G920 and G923 get no force yet: rumble commands might run beside the force")
+        }
         Some((LOGITECH, 0xc260)) => Err("set the switch behind the lights to PS3 and plug the wheel in again"),
         Some((MOZA, _)) => Err("direct drive wheels get no force yet"),
         _ => Err(unknown),

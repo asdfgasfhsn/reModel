@@ -12,6 +12,8 @@ pub const STRENGTH_MAX: u8 = 60;
 pub const MIN_MAX: u8 = 15;
 /// Spring or autocentre at most, of full.
 pub const CENTRING_MAX: f32 = 0.25;
+/// Every force together at most, of full: the push and the centring.
+pub const TOTAL_MAX: f32 = 0.60;
 /// How fast a force may rise, in full forces a second.
 pub const SLEW: f32 = 8.0;
 /// The longest step one tick's slew counts for.
@@ -58,6 +60,9 @@ pub struct Frame {
     pub centring: f32,
     /// The wheel from its centre, degrees, right positive; None: not read yet.
     pub wheel: Option<f32>,
+    /// The same for the swing detector, which takes a wheel of unknown
+    /// rotation to turn further.
+    pub swing: Option<f32>,
     pub driven: bool,
 }
 
@@ -172,7 +177,8 @@ pub struct Engine {
     out: f32,
     ticked: Option<Instant>,
     swing: Swing,
-    halved: bool,
+    /// A swing halved the force: until the game is left.
+    pub halved: bool,
     pulse: Option<(Instant, f32)>,
     /// Inputs that were not numbers, for the log.
     pub bad: u32,
@@ -248,7 +254,7 @@ impl Engine {
         let since = *self.since.get_or_insert(now);
         let ramp = (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0);
 
-        let swinging = f.wheel.filter(|w| w.is_finite()).is_some_and(|w| {
+        let swinging = f.swing.filter(|w| w.is_finite()).is_some_and(|w| {
             let force = if self.out != 0.0 {
                 self.out.signum()
             } else if f.centring > 0.0 {
@@ -284,9 +290,10 @@ impl Engine {
         if strength == 0.0 {
             centring = 0.0;
         }
+        let centring = centring.clamp(0.0, CENTRING_MAX).min((TOTAL_MAX - self.out.abs()).max(0.0));
         let state = if ramp < 1.0 { State::Ramping } else { State::On };
         let push = if self.tune.invert { -self.out } else { self.out };
-        Command { state, on: true, push, centring: centring.clamp(0.0, CENTRING_MAX) }
+        Command { state, on: true, push, centring }
     }
 
     fn number(&mut self, v: f32) -> f32 {

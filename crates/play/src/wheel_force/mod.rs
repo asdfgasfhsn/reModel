@@ -39,11 +39,15 @@ use std::time::Instant;
 
 /// Stops the force until reModel is restarted.
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
+/// Two alike cannot be told apart, so neither gets force.
+const TWINS: &str = "two wheels of this kind are connected: unplug one";
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
 /// the arming and the swing detector then ask for more, not less.
 const ROTATION_UNKNOWN: u16 = 270;
+/// To the swing detector it turns this far: it then trips sooner.
+const ROTATION_UNKNOWN_SWING: u16 = 900;
 /// Left beside `devices.txt` while autocentre may be on.
 pub const MARKER: &str = "wheel-autocentre";
 
@@ -60,11 +64,22 @@ pub struct Steering {
     pub position: Option<f32>,
     /// Its event device.
     pub path: Option<PathBuf>,
+    /// Another device of the same model is connected.
+    pub twins: bool,
 }
 
 impl Steering {
     pub fn degrees(&self) -> Option<f32> {
-        self.position.map(|p| p * f32::from(self.rotation.unwrap_or(ROTATION_UNKNOWN)) / 2.0)
+        self.turned(ROTATION_UNKNOWN)
+    }
+
+    /// As the swing detector counts them.
+    pub fn swing_degrees(&self) -> Option<f32> {
+        self.turned(ROTATION_UNKNOWN_SWING)
+    }
+
+    fn turned(&self, unknown: u16) -> Option<f32> {
+        self.position.map(|p| p * f32::from(self.rotation.unwrap_or(unknown)) / 2.0)
     }
 }
 
@@ -88,13 +103,17 @@ pub struct Status {
     pub centring: f32,
 }
 
-/// The named device that `b`'s steering is bound to.
-pub fn find(joy: &Joy, b: &romset::Bindings, gilrs: &gilrs::Gilrs) -> Option<(DeviceKey, Steering)> {
+/// The named device that `b`'s steering is bound to, by the game's own lines
+/// or its kind of cabinet's.
+fn bound(joy: &Joy, b: &romset::Bindings) -> Option<(DeviceKey, crate::joy::source::Id, Steering)> {
     let i = b.controls().analogs.iter().position(|a| a.steering)?;
-    let (key, id, mut s) = b
-        .joy(romset::bindings::Slot::Axis(i))?
-        .iter()
-        .find_map(|t| joy.wheel_of(t).map(|(id, s)| (t.device, id, s)))?;
+    b.joy_for(romset::bindings::Slot::Axis(i)).iter().find_map(|t| joy.wheel_of(t).map(|(id, s)| (t.device, id, s)))
+}
+
+/// [`bound`], with its event device.
+pub fn find(joy: &Joy, b: &romset::Bindings, gilrs: &gilrs::Gilrs) -> Option<(DeviceKey, Steering)> {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let (key, id, mut s) = bound(joy, b)?;
     #[cfg(target_os = "linux")]
     {
         use gilrs::LinuxGamepadExt;
@@ -115,6 +134,9 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
         return Err(Some("not supported on this system yet".into()));
     }
     let driver = classify(s.usb).map_err(|e| Some(e.to_string()))?;
+    if s.twins {
+        return Err(Some(TWINS.into()));
+    }
     if !s.calibrated {
         return Err(Some("set the wheel's steering up first (Settings > Controls)".into()));
     }
@@ -124,12 +146,22 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
     Ok(driver)
 }
 
-fn open(path: &Path) -> Result<Box<dyn Backend>, String> {
+/// Open `path` for force, if it is still the allowed wheel `usb` it was taken
+/// to be: a path can be another device's by now.
+fn open(path: &Path, usb: (u16, u16)) -> Result<Box<dyn Backend>, String> {
     #[cfg(target_os = "linux")]
-    return evdev::Evdev::open(path).map(|e| Box::new(e) as Box<dyn Backend>);
+    {
+        let e = evdev::Evdev::open(path)?;
+        let found = e.usb();
+        if found != usb || classify(Some(found)).is_err() {
+            let (v, p) = found;
+            return Err(format!("{} is {v:04x}:{p:04x}, not the wheel: not used", path.display()));
+        }
+        Ok(Box::new(e))
+    }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = path;
+        let _ = (path, usb);
         Err("not supported on this system yet".into())
     }
 }
@@ -152,7 +184,8 @@ impl Backend for Box<dyn Backend> {
     }
 }
 
-type Opener = Box<dyn Fn(&Path) -> Box<dyn FnOnce() -> Result<Box<dyn Backend>, String> + Send>>;
+type Open = Box<dyn FnOnce() -> Result<Box<dyn Backend>, String> + Send>;
+type Opener = Box<dyn Fn(&Path, (u16, u16)) -> Open>;
 
 /// A game being played.
 #[derive(Default)]
@@ -165,6 +198,12 @@ struct Playing {
     failed: Option<PathBuf>,
     /// What was last said, so it is said once.
     said: String,
+    /// The path "on" was last said of.
+    on: Option<PathBuf>,
+    /// A swing halved the force, or stopped it, in this game: a new output
+    /// keeps that.
+    halved: bool,
+    swung: bool,
 }
 
 /// The player's wheel force.
@@ -178,7 +217,10 @@ pub struct Force {
     /// Restoring it: a new output waits, so its own marker is not removed.
     restoring: Option<std::thread::JoinHandle<()>>,
     held: Option<Cause>,
-    unfocused: bool,
+    /// The window has said it has the focus.
+    focused: bool,
+    /// For the player to see on screen.
+    notice: Option<String>,
     playing: Option<Playing>,
     status: Status,
     open: Opener,
@@ -192,12 +234,13 @@ impl Default for Force {
             marked: None,
             restoring: None,
             held: None,
-            unfocused: false,
+            focused: false,
+            notice: None,
             playing: None,
             status: Status::default(),
-            open: Box::new(|path| {
+            open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
-                Box::new(move || open(&path))
+                Box::new(move || open(&path, usb))
             }),
         }
     }
@@ -232,8 +275,19 @@ impl Force {
     }
 
     pub fn focus(&mut self, focused: bool) {
-        self.unfocused = !focused;
+        self.focused = focused;
         self.tell(|i| i.unfocused = !focused);
+    }
+
+    /// What to show on screen, once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Whether the wheel `usb`, with `on` its saved setting, has force: it
+    /// then gets no pad rumble.
+    pub fn has_wheel(&self, usb: (u16, u16), on: bool) -> bool {
+        classify(Some(usb)).is_ok() && self.cli.unwrap_or(on)
     }
 
     /// The stop key: off until reModel is restarted (or [`Force::resume`]).
@@ -250,7 +304,8 @@ impl Force {
         self.status.held = None;
         // (A new output: it arms and ramps afresh.)
         if let Some(p) = &mut self.playing {
-            (p.out, p.failed) = (None, None);
+            (p.out, p.failed, p.on) = (None, None, None);
+            (p.halved, p.swung) = (false, false);
         }
     }
 
@@ -269,7 +324,7 @@ impl Force {
     /// it is being driven, and the steering device. Returns the fields for
     /// the `--ff-log` line, if a device is open.
     pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
-        let Force { cli, data, held, unfocused, playing, status, open, restoring, .. } = self;
+        let Force { cli, data, held, focused, notice, playing, status, open, restoring, .. } = self;
         let p = playing.as_mut()?;
         let (push, centring) = p.mapping.frame(cmds);
         let jumped = p.number.replace(number).is_some_and(|n| n + 1 != number);
@@ -289,7 +344,7 @@ impl Force {
             if let Some((s, driver, path)) = want.clone().filter(|w| held.is_none() && p.failed.as_ref() != Some(&w.2))
             {
                 let marker = data.as_ref().zip(s.usb).map(|(d, (v, pr))| (d.join(MARKER), format!("{v:04x}:{pr:04x}")));
-                let (open, restoring) = (open(&path), restoring.take());
+                let (open, restoring) = (open(&path, s.usb.unwrap_or_default()), restoring.take());
                 let open = move || {
                     if let Some(r) = restoring {
                         let _ = r.join();
@@ -297,8 +352,7 @@ impl Force {
                     open()
                 };
                 let out = Output::start(open, driver, s.saved.tune(), marker);
-                out.tell(|i| i.unfocused = *unfocused);
-                println!("wheel force   on {}", s.name);
+                out.tell(|i| i.unfocused = !*focused);
                 p.out = Some((path, out));
             }
         }
@@ -309,14 +363,22 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let degrees = s.degrees();
-            let frame = Frame { at: Instant::now(), push, centring, wheel: degrees, driven };
+            let (wheel, swing) = (s.degrees(), s.swing_degrees());
+            let frame = Frame { at: Instant::now(), push, centring, wheel, swing, driven };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
+            let (halved, swung) = (p.halved, p.swung);
             out.tell(|i| {
+                i.halved = halved;
+                i.held = i.held.or(swung.then_some(Cause::Swing));
                 i.frame = Some(frame);
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
             });
             let r = out.report();
+            p.halved |= r.halved;
+            if r.caps.is_some() && r.failed.is_none() && p.on.as_ref() != Some(path) {
+                println!("wheel force   on {}", s.name);
+                p.on = Some(path.clone());
+            }
             match &r.failed {
                 Some(Failed::Open(e)) => {
                     said = Some(format!("off: {e}"));
@@ -324,19 +386,25 @@ impl Force {
                     p.out = None;
                 }
                 Some(Failed::Gone) => {
-                    // (Plugged in again it is opened anew: a new ramp and arming.)
+                    // (Plugged in again it is opened anew, under the same name
+                    // too: a new ramp and arming. Still away, the open fails.)
                     said = Some("the wheel was unplugged".into());
-                    p.failed = Some(path.clone());
+                    p.on = None;
                     p.out = None;
                 }
                 Some(Failed::Upload(e)) => {
                     said = Some(format!("off until reModel is restarted: {e}"));
+                    *notice = Some("Wheel force off until reModel is restarted: the wheel refused a command".into());
                     *held = Some(Cause::Error);
                     p.out = None;
                 }
                 None => {
                     if let State::Stopped(c @ (Cause::Swing | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
+                    }
+                    if r.state == State::Stopped(Cause::Swing) && !p.swung {
+                        p.swung = true;
+                        *notice = Some("Wheel force stopped: the wheel was swinging".into());
                     }
                     fields = Some(format!(
                         " wheel={:.3} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
@@ -393,7 +461,7 @@ impl Force {
         };
         let Some(path) = find(usb) else { return };
         self.marked = None;
-        let open = (self.open)(&path);
+        let open = (self.open)(&path, usb);
         self.restoring = Some(std::thread::spawn(move || {
             let done = open().and_then(|mut b| b.autocentre(driver.autocentre_default()).map_err(|e| e.to_string()));
             match done {

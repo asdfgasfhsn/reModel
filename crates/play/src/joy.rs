@@ -1083,6 +1083,7 @@ impl Joy {
                 calibrated,
                 position,
                 path: None,
+                twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.id != d.id),
             },
         ))
     }
@@ -1090,6 +1091,12 @@ impl Joy {
     /// Whether any wheel has force turned on.
     pub fn wheel_wanted(&self) -> bool {
         self.file.models.values().any(|k| k.wheel.on)
+    }
+
+    /// Whether this device's model has wheel force turned on.
+    pub fn wheel_on(&self, (vendor, product): (Option<u16>, Option<u16>), name: &str) -> bool {
+        let model = Model::of(vendor.zip(product), name);
+        self.file.models.get(&model).is_some_and(|k| k.wheel.on)
     }
 
     /// Keep a wheel's force feedback settings.

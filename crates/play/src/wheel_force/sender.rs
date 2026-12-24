@@ -3,7 +3,7 @@
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION, RENEW_MS};
 use super::device::Driver;
-use super::engine::{Command, CENTRING_MAX};
+use super::engine::{Command, CENTRING_MAX, TOTAL_MAX};
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,8 @@ pub struct Sender<B: Backend> {
     /// The spring plays.
     spring: bool,
     spring_at: Option<Instant>,
+    /// Its coefficient and saturation.
+    sprung: (i16, u16),
     /// Autocentre as we last set it; None: never written.
     auto: Option<u16>,
     auto_at: Option<Instant>,
@@ -50,6 +52,7 @@ impl<B: Backend> Sender<B> {
             renewed: None,
             spring: false,
             spring_at: None,
+            sprung: (0, 0),
             auto: None,
             auto_at: None,
         }
@@ -74,23 +77,27 @@ impl<B: Backend> Sender<B> {
         if !c.on {
             return self.stop();
         }
-        self.constant(-signed(c.push), now)?;
         // Autocentre off while we play, unless it is our centring.
         if self.caps.autocentre && !self.centres_by_autocentre() && self.auto != Some(0) {
             self.set_auto(0)?;
         }
-        let centring = c.centring.clamp(0.0, CENTRING_MAX);
+        // Centring first, in the room left by the push asked for and the one
+        // still playing: it goes down before the push goes up, and up only
+        // after the push went down.
+        let room = (TOTAL_MAX - c.push.abs().max(self.sent().abs())).clamp(0.0, CENTRING_MAX);
+        let centring = c.centring.clamp(0.0, CENTRING_MAX).min(room);
         if self.spring_works() {
-            self.condition(centring, now)?;
+            self.condition(centring, room, now)?;
         } else if self.caps.autocentre {
             let v = unsigned(centring);
             let due = self.auto_at.is_none_or(|t| now.duration_since(t) >= RENEW);
-            if self.auto != Some(v) && due {
+            // (Down at once.)
+            if self.auto != Some(v) && (due || self.auto.is_some_and(|a| v < a)) {
                 self.set_auto(v)?;
                 self.auto_at = Some(now);
             }
         }
-        Ok(())
+        self.constant(-signed(c.push), now)
     }
 
     fn constant(&mut self, level: i16, now: Instant) -> io::Result<()> {
@@ -110,17 +117,20 @@ impl<B: Backend> Sender<B> {
         Ok(())
     }
 
-    /// The spring: at most 10 times a second, an upload and a play.
-    fn condition(&mut self, centring: f32, now: Instant) -> io::Result<()> {
+    /// The spring: at most 10 times a second, an upload and a play; at once
+    /// when it must be weaker.
+    fn condition(&mut self, centring: f32, room: f32, now: Instant) -> io::Result<()> {
         if !self.spring && centring == 0.0 {
             return Ok(());
         }
-        if self.spring_at.is_some_and(|t| now.duration_since(t) < RENEW) {
+        // (Both coefficients positive: a negative one would drive the wheel.)
+        let (coefficient, saturation) = (signed(centring).max(0), unsigned(room));
+        let weaker = self.spring && (coefficient < self.sprung.0 || saturation < self.sprung.1);
+        if !weaker && self.spring_at.is_some_and(|t| now.duration_since(t) < RENEW) {
             return Ok(());
         }
-        // (Both coefficients positive: a negative one would drive the wheel.)
-        let coefficient = signed(centring).max(0);
-        self.backend.upload(Params::Spring { coefficient, saturation: unsigned(CENTRING_MAX) })?;
+        self.backend.upload(Params::Spring { coefficient, saturation })?;
+        self.sprung = (coefficient, saturation);
         self.backend.play(Effect::Spring)?;
         (self.spring, self.spring_at) = (true, Some(now));
         Ok(())

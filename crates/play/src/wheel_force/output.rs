@@ -7,6 +7,7 @@ use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune};
 use super::sender::Sender;
 use super::Cause;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -39,6 +40,8 @@ pub struct Inbox {
     pub paused: bool,
     pub unfocused: bool,
     pub held: Option<Cause>,
+    /// A swing halved the force earlier in this game.
+    pub halved: bool,
     pub tune: Tune,
     /// The push test's pulse: a number of its own, and the push.
     pub pulse: (u32, f32),
@@ -61,6 +64,7 @@ pub struct Report {
     /// Set once the device is open.
     pub caps: Option<Caps>,
     pub state: State,
+    pub halved: bool,
     /// The constant force last sent, of full, right positive.
     pub sent: f32,
     pub centring: f32,
@@ -95,7 +99,7 @@ impl Output {
         RUNNING.fetch_add(1, Ordering::SeqCst);
         let thread = std::thread::Builder::new().name("wheel force".into()).spawn(move || {
             match open() {
-                Ok(b) if b.caps().constant && b.caps().effects > 0 => run(Sender::new(b, driver), &i, &r, marker),
+                Ok(b) if b.caps().constant && b.caps().effects > 0 => serve(Sender::new(b, driver), &i, &r, marker),
                 Ok(_) => locked(&r).failed = Some(Failed::Open("this wheel offers no constant force".into())),
                 Err(e) => locked(&r).failed = Some(Failed::Open(e)),
             }
@@ -143,7 +147,9 @@ fn gone(e: &std::io::Error) -> bool {
     return e.kind() == std::io::ErrorKind::NotFound;
 }
 
-fn run<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>, marker: Option<Marker>) {
+/// Play until told to quit or something fails, a panic of our own included,
+/// then stop, put autocentre back and close.
+fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>, marker: Option<Marker>) {
     let marker = marker.filter(|_| sender.centres_by_autocentre());
     if let Some((path, text)) = &marker {
         // (Before autocentre is first written.)
@@ -152,13 +158,34 @@ fn run<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<R
             return;
         }
     }
+    locked(report).caps = Some(sender.backend.caps());
+    let ran = catch_unwind(AssertUnwindSafe(|| run(&mut sender, inbox, report)));
+    // (A panic elsewhere in reModel stops us too: the same notice.)
+    let failed = match ran {
+        Ok(None) if !PANIC.load(Ordering::SeqCst) => None,
+        Ok(Some(f)) => Some(f),
+        _ => Some(Failed::Upload("reModel had an internal error".into())),
+    };
+    {
+        // (Both at once: a failed output is never seen as on.)
+        let mut r = locked(report);
+        (r.state, r.sent, r.centring) = (State::Off, 0.0, 0.0);
+        r.failed = failed;
+    }
+    let closed = catch_unwind(AssertUnwindSafe(|| sender.close()));
+    if let (Ok(Ok(())), Some((path, _))) = (closed, &marker) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The ticks; what ended them, if it was a failure.
+fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>) -> Option<Failed> {
     let mut engine = Engine::default();
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
-    locked(report).caps = Some(sender.backend.caps());
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
-            break;
+            return None;
         }
         #[cfg(test)]
         if i.freeze {
@@ -168,6 +195,7 @@ fn run<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<R
         let now = Instant::now();
         engine.tune = i.tune;
         engine.held = engine.held.or(i.held);
+        engine.halved |= i.halved;
         engine.unfocused = i.unfocused;
         if std::mem::replace(&mut restarts, i.restarts) != i.restarts {
             engine.restart();
@@ -186,19 +214,11 @@ fn run<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<R
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
+            r.halved = engine.halved;
         }
         if let Err(e) = done {
-            if gone(&e) {
-                locked(report).failed = Some(Failed::Gone);
-                return;
-            }
-            locked(report).failed = Some(Failed::Upload(e.to_string()));
-            break;
+            return Some(if gone(&e) { Failed::Gone } else { Failed::Upload(e.to_string()) });
         }
         std::thread::sleep(TICK);
-    }
-    let closed = sender.close();
-    if let (Ok(()), Some((path, _))) = (closed, &marker) {
-        let _ = std::fs::remove_file(path);
     }
 }

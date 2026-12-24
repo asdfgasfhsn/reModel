@@ -1409,18 +1409,20 @@ from the command line only for now. **Nobody has tried it on a real wheel.** A p
 wheel moves hard enough to hurt: keep your thumbs outside the spokes, and keep children
 and pets away from it.
 
-Only wheels reModel knows to be gear or belt driven get any force: Logitech's G29, G27,
-G25, DFGT, DFP, G920, G923 and older ones. Direct drive wheels, and wheels reModel does
-not know (all other makes, for now), get none. A G29 on Linux needs the switch behind
-its lights at PS3.
+Only Logitech's G29, G27, G25, DFGT, DFP and older wheels get any force. The G920 and
+G923 get none yet (their commands queue, and it is not proven that rumble would stay out
+of the way), and neither do direct drive wheels or wheels reModel does not know (all
+other makes, for now). Two connected wheels of the same model get none: unplug one. A G29
+on Linux needs the switch behind its lights at PS3.
 
 1. Set the wheel up first (Settings > Controls, **Set up**), with the game's steering on it.
 2. Run `remodel-play --wheel-force-test` (`make wheel-test`) from a terminal. The wheel
-   gives a small push each way and asks which way it went; Ctrl-C stops it. Until this
+   gives a small push each way, after telling you to put your hands back, and asks which
+   way it went; Ctrl-C stops it. Until this
    has passed, no game gets any force. It then asks whether to turn force on.
 3. Play. `--wheel-force off|on` overrides the wheel's setting for one run.
 
-**F10 turns the force off** until reModel is restarted. Esc, the menu, photo mode, a
+**F10 turns the force off** until reModel is restarted (no game can use F10 as a key). Esc, the menu, photo mode, a
 window that is not focused and a game that stops sending frames stop it too; it comes
 back over a second. The wheel stays free until you have turned it by a few degrees and
 a race is running: nothing happens in the attract mode or the menus.

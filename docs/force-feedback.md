@@ -736,8 +736,24 @@ Whether that is too strong needs a pad.
 
 **Nothing here has been tried on a real wheel**: direction, strength, feel, ticks and
 latency are all unknown. What was tested used a recorder, a made-up wheel and a virtual
-device made through uinput. It follows our spec, from public documentation and driver
-behaviour. How to use it is in docs/play.md, "Wheel force".
+device made through uinput. How to use it is in docs/play.md, "Wheel force".
+
+**Clean room.** A separate reader took facts from the **source code** of the projects below
+and wrote [force-feedback-spec.md](force-feedback-spec.md); the implementer saw only the
+spec (with our repo and official documents); a third agent checked for copying.
+
+| Project | Version | Licence |
+|---|---|---|
+| Linux kernel (input and HID drivers, uapi headers, documentation) | commit 569b416e5104 | GPL-2.0, most files or-later; uapi headers with the syscall note |
+| berarma/new-lg4ff | 2092db19f7b4 | GPL-2.0-or-later (file headers) |
+| gotzl/hid-fanatecff | 426b20fa841d | GPL-2.0 |
+| Kimplul/hid-tmff2 | 431d0b63e2b7 | GPL-3.0 as a repository; the two `.c` files read say GPL-2.0-or-later |
+| JacKeTUs/universal-pidff | efd9b4af075d | GPL-2.0-or-later (file headers) |
+| JacKeTUs/simagic-ff | 6fa8c4bc6e9a | GPL-2.0-or-later (file headers) |
+| libsdl-org/SDL | release-3.4.22 | Zlib |
+| Boomslangnz/FFBArcadePlugin | 85bdf2a56ff0 | GPL-3.0 |
+
+The 8 ms output tick is our own choice.
 
 **Scope**: `indy500`, Linux, the command line. No screens yet (a mockup comes first).
 Other games and systems get no wheel force; pad rumble is as before. Nothing touches
@@ -756,34 +772,44 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
 **Safety**, our own numbers unless said:
 
-- Off by default; per wheel; only after the push test.
-- Only listed Logitech gear and belt wheels. Direct drive is refused, and so is any
-  wheel not on the list, since it may be direct drive.
-- Strength 30% of full, 60% at most; the cap is applied last. Centring 25% at most.
+- Off by default; per wheel; only after the push test. Starting a new test clears the
+  pass, and it only passes on what the player felt.
+- Only the G29, G27, G25, DFGT, DFP and older Logitech wheels. Direct drive is refused,
+  and so is any wheel not on the list, since it may be direct drive. The G920 and G923
+  are refused for now: their commands queue, and it is not proven that rumble stays out
+  of the way.
+- The device opened must have the vendor and product it was taken to have. Two connected
+  wheels of one model get no force.
+- Strength 30% of full, 60% at most; centring 25% at most; both together 60% at most.
   Force rises at 8 full forces a second at most, falls at once.
-- No force until the wheel has been turned 5 degrees since the game started and the
-  race clock runs.
+- No force until the window has the focus, the wheel has been turned 5 degrees since the
+  game started and the race clock runs.
 - Ramped in over a second after any stop, jump or replug.
 - Stops: pause, menu, photo mode, state load, leaving, quitting, lost focus, 150 ms
   without a game frame (judged by the output thread's clock), F10 and an upload error
   (both until restart). No force in link, network or `--fast` runs.
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
   leaves the wheel free. A killed one has its effects erased by the kernel.
+- A panic in the output thread stops the force, puts autocentre back and turns force off.
 - Autocentre stands in where there is no spring (stock-kernel G29). It outlives a
   killed player, so a marker file (`wheel-autocentre` in the data folder) has the next
   start put it back.
 - A wheel swinging over 10 degrees, four reversals in 1.5 s with our force changing
-  sides, has the force halved, then stopped a second later.
-- Gain is never written.
+  sides, has the force halved (until the game is left), then stopped a second later,
+  with a notice.
+- A wheel with force gets no pad rumble. Gain is never written.
 
-**Our own choices**, beyond or short of the spec:
+**A damper is needed** before any game whose force follows the wheel's angle: there is
+none yet (the `evdev` crate gives a damper effect no conditions), and `indy500` has no
+such force.
 
-- No damper yet (the `evdev` crate gives a damper effect no conditions).
+**Our own choices**, beyond or short of the spec (its own list is at its top):
+
 - A wheel whose old autocentre could be read (new-lg4ff's sysfs) is not read: the
   value put back is the plug-in one, off.
 - One frame with no byte keeps the push.
-- A wheel whose rotation is not set in reModel is taken to turn 270 degrees, so arming
-  asks for a larger turn.
+- A wheel whose rotation is not set in reModel is taken to turn 270 degrees for arming
+  and 900 for the swing detector: the larger turn, the sooner it stops.
 - The stop key is F10, not yet bindable. Esc stops like the menu does, not until
   restart.
 - `devices.txt` has `wheel_tested` and `wheel_centring` beside the spec's keys.

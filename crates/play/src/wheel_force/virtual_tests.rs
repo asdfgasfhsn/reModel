@@ -3,6 +3,7 @@
 //! machine. Each makes its own, named as a test, and force feedback is opened
 //! on that node only; only axis events are ever sent from it.
 
+use super::cli::Seat;
 use super::engine::{Frame, Tune};
 use super::evdev::Evdev;
 use super::output::{Failed, Output};
@@ -52,6 +53,8 @@ struct Shared {
     quit: AtomicBool,
     /// An axis value to send.
     steer: Mutex<Vec<i32>>,
+    /// The axis goes the way the force pushes.
+    follows: AtomicBool,
 }
 
 struct Wheel {
@@ -69,13 +72,23 @@ fn name_of(node: &Path) -> String {
 impl Wheel {
     /// None, with a printed line, where no virtual device can be made.
     fn new(ff: &[F]) -> Option<Wheel> {
+        Wheel::as_ids(ff, 0x1209, 0x0001)
+    }
+
+    /// A G29's ids, for what goes by them: still a test device by its name,
+    /// and no driver binds a virtual one.
+    fn g29(ff: &[F]) -> Option<Wheel> {
+        Wheel::as_ids(ff, 0x046d, 0xc24f)
+    }
+
+    fn as_ids(ff: &[F], vendor: u16, product: u16) -> Option<Wheel> {
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let name = format!("{NAME} {}-{}", std::process::id(), MADE.fetch_add(1, Ordering::SeqCst));
         let build = || -> std::io::Result<VirtualDevice> {
             let axis = |c| UinputAbsSetup::new(c, AbsInfo::new(0, -32768, 32767, 0, 0, 1));
             VirtualDevice::builder()?
                 .name(&name)
-                .input_id(InputId::new(BusType::BUS_VIRTUAL, 0x1209, 0x0001, 1))
+                .input_id(InputId::new(BusType::BUS_VIRTUAL, vendor, product, 1))
                 .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X))?
                 .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Y))?
                 // (So it counts as a joystick; never pressed.)
@@ -98,6 +111,7 @@ impl Wheel {
             mute: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             steer: Mutex::default(),
+            follows: AtomicBool::new(false),
         });
         let node = device.enumerate_dev_nodes_blocking().unwrap().flatten().next().expect("a node");
         let s = shared.clone();
@@ -200,6 +214,12 @@ fn serve(mut device: VirtualDevice, s: &Shared) {
                     let Ok(mut up) = device.process_ff_upload(e) else { continue };
                     up.set_retval(0);
                     let e = up.effect();
+                    if let FFEffectKind::Constant { level, .. } = e.kind {
+                        if s.follows.load(Ordering::SeqCst) {
+                            // (A positive level pushes left.)
+                            s.steer.lock().unwrap().push(-i32::from(level));
+                        }
+                    }
                     note(Got::Upload {
                         id: up.effect_id(),
                         kind: e.kind,
@@ -237,7 +257,8 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 
 /// Full strength's kick, both ways armed: the frames of a driven game.
 fn frame(out: &Output, turned: f32) {
-    let f = Frame { at: Instant::now(), push: 1.0, centring: 5.0 / 7.0, wheel: Some(turned), driven: true };
+    let wheel = Some(turned);
+    let f = Frame { at: Instant::now(), push: 1.0, centring: 5.0 / 7.0, wheel, swing: wheel, driven: true };
     out.tell(|i| (i.frame, i.paused) = (Some(f), false));
 }
 
@@ -355,7 +376,7 @@ fn v13_a_strong_autocentre_is_off_while_playing_and_comes_back() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v10_unplugged_and_plugged_in_again() {
-    let Some(w) = Wheel::new(G29) else { return };
+    let Some(w) = Wheel::g29(G29) else { return };
     let ready = Saved { on: true, tested: true, ..Saved::default() };
     let steering = |node: &Path, at: f32| Steering {
         name: "test".into(),
@@ -365,8 +386,10 @@ fn v10_unplugged_and_plugged_in_again() {
         calibrated: true,
         position: Some(at),
         path: Some(node.to_path_buf()),
+        twins: false,
     };
     let mut force = Force::default();
+    force.focus(true);
     force.start();
     let mut n = 0;
     let mut run = |f: &mut Force, s: Option<&Steering>, ms: u64| {
@@ -386,7 +409,7 @@ fn v10_unplugged_and_plugged_in_again() {
     run(&mut force, Some(&steering(&old, 0.1)), 500);
     assert!(!force.live(), "dropped, not retried");
     run(&mut force, None, 200);
-    let Some(w) = Wheel::new(G29) else { return };
+    let Some(w) = Wheel::g29(G29) else { return };
     run(&mut force, Some(&steering(&w.node, 0.1)), 500);
     assert!(force.live());
     assert!(w.levels().iter().all(|l| l.1 == 0) && w.got().is_empty(), "arming anew: {:?}", w.got());
@@ -397,7 +420,7 @@ fn v10_unplugged_and_plugged_in_again() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v11_a_device_that_stops_answering_holds_up_nothing() {
-    let Some(w) = Wheel::new(G29) else { return };
+    let Some(w) = Wheel::g29(G29) else { return };
     let ready = Saved { on: true, tested: true, ..Saved::default() };
     let mut s = Steering {
         name: "test".into(),
@@ -407,8 +430,10 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
         calibrated: true,
         position: Some(0.0),
         path: Some(w.node.clone()),
+        twins: false,
     };
     let mut force = Force::default();
+    force.focus(true);
     force.start();
     let mut worst = Duration::ZERO;
     for n in 0..150u64 {
@@ -546,7 +571,7 @@ fn v09_a_killed_player_leaves_no_force() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v09_autocentre_is_restored_at_the_next_start() {
-    let Some(w) = Wheel::new(G29) else { return };
+    let Some(w) = Wheel::g29(G29) else { return };
     let dir = scratch("v09a");
     let child = Child::start(&w, "run", &dir.join(MARKER));
     let autos = || {
@@ -670,11 +695,20 @@ fn v20_gilrs_beside_us_reads_as_before() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v21_the_push_test_from_a_terminal() {
+    struct Still;
+    impl Seat for Still {
+        fn degrees(&mut self) -> Option<f32> {
+            Some(0.0)
+        }
+        fn wait(&mut self, _: Duration) {}
+        fn keep(&mut self, _: Saved) -> Result<(), String> {
+            Ok(())
+        }
+    }
     let Some(w) = Wheel::new(G29) else { return };
     let out = output(&w.node, Driver::Logitech, None);
-    let ask = |answers: &str| {
-        super::cli::ask(&out, Saved::default(), &mut || Some(0.0), &mut answers.as_bytes(), &mut Vec::new())
-    };
+    let ask =
+        |answers: &str| super::cli::ask(&out, Saved::default(), &mut Still, &mut answers.as_bytes(), &mut Vec::new());
     assert!(ask("no\n").is_err() && ask("").is_err());
     assert!(w.got().is_empty(), "nothing moves unasked: {:?}", w.got());
     let saved = ask("yes\nl\nr\ny\n").unwrap();
@@ -686,4 +720,84 @@ fn v21_the_push_test_from_a_terminal() {
     assert!(levels.iter().position(|l| l.1 > 0) < levels.iter().position(|l| l.1 < 0));
     assert!(wait(Duration::from_secs(1), || w.playing(Instant::now(), true).is_empty()));
     assert!(ask("yes\nl\nl\n").is_err(), "both ways the same");
+}
+
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v23_another_device_at_the_path_is_refused() {
+    // Said to be a G29, but the node is another's.
+    let Some(w) = Wheel::new(G29) else { return };
+    let mut force = Force::default();
+    force.focus(true);
+    force.start();
+    let mut s = Steering {
+        name: "test".into(),
+        usb: Some((0x046d, 0xc24f)),
+        rotation: Some(900),
+        saved: Saved { on: true, tested: true, ..Saved::default() },
+        calibrated: true,
+        position: Some(0.0),
+        path: Some(w.node.clone()),
+        twins: false,
+    };
+    for n in 0..60u64 {
+        s.position = Some(if n < 3 { 0.0 } else { 0.1 });
+        force.frame(n, &[0x57], true, Some(&s));
+        std::thread::sleep(Duration::from_millis(17));
+    }
+    assert!(!force.live() && w.got().is_empty(), "{:?}", w.got());
+}
+
+/// The player of v22: the command itself, on the data folder it is given.
+#[test]
+#[ignore = "a part of v22"]
+fn push_test_child() {
+    if std::env::var_os("REMODEL_WHEEL_CLI").is_some() {
+        assert_eq!(super::cli::run_cli(), 0);
+    }
+}
+
+/// `--wheel-force-test` whole, with `gilrs` seeing only the test device: a
+/// wheel set up for driving games, there before the command starts.
+/// `REMODEL_WHEEL_MAKE=1` runs `make wheel-test` instead of the test binary.
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v22_the_command_finds_a_wheel_already_there_and_tests_it() {
+    let Some(w) = Wheel::g29(G29) else { return };
+    w.shared.follows.store(true, Ordering::SeqCst);
+    let data = scratch("v22");
+    std::fs::create_dir_all(data.join("controls")).unwrap();
+    let name = name_of(&w.node).trim().to_string();
+    let devices = format!(
+        "os = linux\n\n[046d:c24f]\nname = {name}\nclass = named\nrotation = 900\na0 = steer min=-1 max=1 centre=0\n"
+    );
+    std::fs::write(data.join("devices.txt"), devices).unwrap();
+    let kind = "os = linux\nsteer.axis = joy:046d:c24f/a0\n";
+    std::fs::write(data.join("controls/kind-driving.txt"), kind).unwrap();
+    let node = w.node.to_string_lossy().into_owned();
+    let mut command = Command::new("bwrap");
+    command
+        .args(["--bind", "/", "/", "--dev", "/dev", "--dev-bind", &node, &node, "--die-with-parent", "--"])
+        .env("RECOMPLAUNCHER_DATA", &data)
+        .env("REMODEL_WHEEL_CLI", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if std::env::var_os("REMODEL_WHEEL_MAKE").is_some() {
+        command.args(["make", "-C", concat!(env!("CARGO_MANIFEST_DIR"), "/../.."), "wheel-test"]);
+    } else {
+        command.arg(std::env::current_exe().unwrap());
+        command.args(["--exact", "wheel_force::virtual_tests::push_test_child", "--ignored", "--nocapture"]);
+    }
+    let Ok(mut child) = command.spawn() else {
+        println!("SKIPPED: no bwrap to hide the machine's real devices from gilrs");
+        return;
+    };
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"yes\nl\nr\ny\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    println!("{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("Passed."));
+    let kept = std::fs::read_to_string(data.join("devices.txt")).unwrap();
+    assert!(kept.contains("wheel_tested = yes") && kept.contains("wheel_force = on"), "{kept}");
 }
