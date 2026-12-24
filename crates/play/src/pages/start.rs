@@ -296,10 +296,8 @@ pub struct Start {
     scan: Option<Scan>,
     /// What the last scan found.
     last: Option<Found>,
-    /// What failed, for a toast in the next frame.
-    pub notice: Option<String>,
-    /// Said on the start page until a folder is scanned (`--game`'s set
-    /// that isn't there).
+    /// Said on the start page until a folder is scanned: why a folder was
+    /// not taken, or `--game`'s set that isn't there.
     pub why: Option<String>,
     /// "Which games work?" is open.
     which: bool,
@@ -439,9 +437,6 @@ impl Start {
             let [w, h] = logo.size();
             let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
             self.kit.set_picture_part(LOGO, logo.id(), all, w as f32 / h as f32);
-        }
-        if let Some(text) = self.notice.take() {
-            self.kit.toast(ctx, toast(text));
         }
         // (A scan hides the chooser it was asked from, and the start page.)
         let scanning = self.busy() && !self.quiet();
