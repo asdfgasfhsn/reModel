@@ -1380,7 +1380,9 @@ fn a_layout_has_one_text_edge_per_column() {
             let edge = log.rows.iter().map(|r| r.name_left).fold(f32::MAX, f32::min);
             let edge = edge.min(*log.headings.iter().min_by(|a, b| a.total_cmp(b)).unwrap_or(&edge));
             // Prompt, lead and note stand on the first column's.
-            for t in [&steps.prompt, &steps.lead, &steps.note] {
+            // (A warned lead stands after its mark, which is on the edge.)
+            let lead = if steps.warn { &steps.prompt } else { &steps.lead };
+            for t in [&steps.prompt, lead, &steps.note] {
                 if let Some(x) = text(t.split('\n').next().unwrap_or_default()) {
                     assert!((x - edge).abs() < 3.0 * s, "{} {size:?}: {t:?} at {x}, edge {edge}", scene.name);
                 }

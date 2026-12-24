@@ -16,6 +16,7 @@ mod picture;
 #[cfg(test)]
 pub mod scenes;
 mod setup;
+mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
@@ -175,6 +176,7 @@ pub struct Controls {
     tried: Option<(Instant, Vec<f32>)>,
     ask: Option<Ask>,
     setup: Option<Setup>,
+    sticks: Option<sticks::Sticks>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
     places: BTreeMap<&'static str, Place>,
     /// The screen was opened: which tab is not chosen yet.
@@ -253,6 +255,7 @@ impl Controls {
         if self.setup.take().is_some() {
             joy.calibrate_cancel();
         }
+        self.sticks = None;
         self.filter.reset();
         self.stepped = None;
     }
@@ -283,7 +286,7 @@ impl Controls {
     /// kit's. (A press on one of the two controllers asked about never gets
     /// here: `Joy::who_pad` has it.)
     pub fn listens(&self) -> bool {
-        self.trying.is_some() || self.listen.is_some() && self.ask.is_none()
+        self.trying.is_some() || self.asks_pads() || self.listen.is_some() && self.ask.is_none()
     }
 
     /// It is a key that is waited for.
@@ -313,7 +316,7 @@ impl Controls {
         // (One that is for another kind of game, or was never set up, is not
         // what they play this with.)
         let used = |d: &crate::joy::DeviceInfo| d.class == Class::Named && devices::in_use(v.joy, v.b, d.key);
-        self.tab = if on.iter().any(used) {
+        self.tab = if on.iter().any(used) || sticks::set(v) {
             DEVICES
         } else if v.pad.connected || on.iter().any(|d| d.class == Class::Pad) {
             PAD
@@ -382,6 +385,9 @@ impl Controls {
         if self.setup.is_some() {
             return self.poll_setup(v);
         }
+        if self.sticks.is_some() {
+            return self.poll_sticks(v);
+        }
         let Some(l) = &mut self.listen else { return Vec::new() };
         if l.row.class != ClassSel::Named || matches!(self.ask, Some(Ask::Named { .. })) {
             return Vec::new();
@@ -418,6 +424,9 @@ impl Controls {
     /// A key or a pad's button or stick, while [`Controls::listens`]. `id`:
     /// the pad it is from.
     pub fn pressed(&mut self, id: Option<Id>, c: &Pressed, v: &mut View) -> Vec<Outcome> {
+        if self.sticks.is_some() {
+            return self.stick_pressed(id, c, v);
+        }
         let Some(l) = self.listen.clone().filter(|_| self.ask.is_none()) else { return Vec::new() };
         let done = match (l.row.class, c) {
             (ClassSel::Named, Pressed::Key(_)) => return Vec::new(),
@@ -460,6 +469,9 @@ impl Controls {
         if let Some(s) = &self.setup {
             return Screen { layout: Layout::Steps(s.steps(v)), over: None };
         }
+        if let Some(s) = &self.sticks {
+            return Screen { layout: Layout::Steps(self.stick_steps(s, v)), over: None };
+        }
         let mut p = Page {
             sub_tabs: vec![
                 Tab { label: binds::tab_name(v.b.kind()).into(), attention: Controls::attention(v.joy, v.b) },
@@ -495,6 +507,7 @@ impl Controls {
                 }
                 _ => {
                     self.waiting_group(v, &mut p);
+                    sticks::add_top(v, &mut p);
                     p.groups.extend(self.bind_groups(ClassSel::Named, v));
                     self.try_device(v, &mut p);
                     self.device_groups(v, &mut p);
@@ -520,7 +533,7 @@ impl Controls {
     /// The picture of what the tab is about, if there is one.
     pub fn figure(&self, v: &View) -> Option<Figure> {
         let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab)?;
-        let on = self.setup.is_none() && self.sub.is_none();
+        let on = self.setup.is_none() && self.sticks.is_none() && self.sub.is_none();
         on.then(|| picture::figure(v, *class, self.listen.is_some() || self.trying.is_some())).flatten()
     }
 
@@ -610,6 +623,8 @@ impl Controls {
             Event::Close if self.ask.is_some() => return self.answer(false, v),
             Event::Button(i) if self.setup.is_some() => return self.setup_button(i, v),
             Event::Back if self.setup.is_some() => return self.leave_setup(v),
+            Event::Button(i) if self.sticks.is_some() => return self.stick_button(i, v),
+            Event::Back if self.sticks.is_some() => return self.leave_sticks(v),
             Event::Back => {
                 self.quiet(v.joy);
                 let from = match self.sub.take() {
@@ -688,7 +703,9 @@ impl Controls {
                 self.trying = Some(Try::Devices(named.map(|d| d.key).collect()));
             }
             "check" => return vec![Outcome::Check],
+            sticks::ROW => return self.start_sticks(v),
             "rumble-test" => return vec![Outcome::TestRumble],
+            "swap" if matches!(v.joy.stick_sides(v.b), [Some(_), Some(_)]) => return self.swap_sticks(v),
             "swap" => {
                 let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };
                 return vec![match v.joy.swap(model) {

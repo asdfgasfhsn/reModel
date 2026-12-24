@@ -10,7 +10,7 @@ use crate::joy::Class;
 use crate::kit::{Event, Layout, Screen};
 use crate::settings::GameSettings;
 use romset::bindings::joy::{DeviceKey, Element};
-use romset::Bindings;
+use romset::{Bindings, PadButton};
 
 const A: fn(u16) -> Element = Element::axis;
 /// A button with a number that is a joystick's on every system (on Linux those
@@ -36,6 +36,8 @@ pub struct PageScene {
     pub on: On,
     /// A binding row with its options open.
     pub options: bool,
+    /// The keyboard was used last.
+    pub keys: bool,
     pub figure: Option<crate::figure::Figure>,
 }
 
@@ -213,7 +215,8 @@ impl Desk {
     fn scene(&mut self, name: &str, on: On) -> PageScene {
         self.focused = if let On::Row(r) = &on { Some(r.clone()) } else { None };
         let figure = self.figure();
-        PageScene { name: format!("controls-{name}"), screen: self.screen(), on, options: false, figure }
+        let screen = self.screen();
+        PageScene { name: format!("controls-{name}"), screen, on, options: false, keys: false, figure }
     }
 
     /// The first row of the page, whatever it is.
@@ -387,10 +390,58 @@ pub fn scenes() -> Vec<PageScene> {
         out.push(d.scene(link, row(first)));
         d.act(Event::Back);
     }
+    out.extend(two_sticks());
     out
 }
 
+/// Two arcade sticks that are gamepads: the row, the steps and what follows.
+fn two_sticks() -> Vec<PageScene> {
+    let mut out = Vec::new();
+    let mut d = Desk::new("von");
+    d.rig.pad(0, STICK_USB, STICK_NAME);
+    out.push(d.scene("sticks-02-one", row("sticks")));
+    d.rig.pad(1, STICK_USB, STICK_NAME);
+    out.push(d.scene("sticks-01-entry", row("sticks")));
+    d.act(Event::Activate("sticks".into()));
+    out.push(d.scene("sticks-03-up", On::Button(0)));
+    d.tap(0, PadButton::DPadUp);
+    let mut s = d.scene("sticks-04-trigger", On::Button(0));
+    s.keys = true;
+    out.push(s);
+    d.tap(0, PadButton::South);
+    d.tap(0, PadButton::East);
+    // The left one pushed again, and still held.
+    d.rig.j.who_pad(0, crate::pad::Event::Pressed(gilrs::Button::DPadUp));
+    d.press(Some(0), romset::bindings::Capture::Button(PadButton::DPadUp));
+    out.push(d.scene("sticks-06-again", On::Button(0)));
+    d.rig.j.who_pad(0, crate::pad::Event::Released(gilrs::Button::DPadUp));
+    d.tap(1, PadButton::DPadUp);
+    d.tap(1, PadButton::South);
+    out.push(d.scene("sticks-05-top", On::Button(0)));
+    d.tap(1, PadButton::East);
+    out.push(d.scene("sticks-07-done", On::Button(0)));
+    d.act(Event::Button(0));
+    out.push(d.scene("sticks-08-set", row("device.lup")));
+    let mut s = d.scene("sticks-09-foot", row("reset-bindings-device"));
+    s.keys = false;
+    out.push(s);
+    d.rig.unplug(1);
+    out.push(d.scene("sticks-12-away", row("device.lup")));
+    out
+}
+
+const STICK_USB: (u16, u16) = (0x045e, 0x028e);
+const STICK_NAME: &str = "Sample arcade stick";
+
 impl Desk {
+    /// A press on a gamepad, as the player takes it while it waits.
+    fn tap(&mut self, id: Id, b: PadButton) {
+        let g = crate::controls::button(b);
+        self.rig.j.who_pad(id, crate::pad::Event::Pressed(g));
+        self.press(Some(id), romset::bindings::Capture::Button(b));
+        self.rig.j.who_pad(id, crate::pad::Event::Released(g));
+    }
+
     /// One device with a button for each of the game's inputs but the axes.
     pub fn bind_all(&mut self) {
         use crate::joy::{Scope, Target, Token};

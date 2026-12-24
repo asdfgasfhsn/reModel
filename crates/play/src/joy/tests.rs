@@ -73,6 +73,13 @@ impl Rig {
         self.j.devs.last().unwrap().key
     }
 
+    /// A standard pad with these USB ids.
+    pub(crate) fn pad(&mut self, id: Id, usb: (u16, u16), name: &str) -> DeviceKey {
+        let s = Seen { id, name: name.into(), usb: Some(usb), auto: Class::Pad, values: Vec::new(), has: Vec::new() };
+        self.j.event(SrcEvent::Connected(s), self.now);
+        self.j.devs.last().unwrap().key
+    }
+
     pub(crate) fn unplug(&mut self, id: Id) {
         self.j.event(SrcEvent::Disconnected(id), self.now);
     }
@@ -1095,6 +1102,16 @@ fn two_identical_pads_play_one_lever_each() {
     }
 }
 
+/// One ordinary gamepad plays Virtual-On as ever.
+#[test]
+fn one_gamepad_keeps_its_ordinary_layout() {
+    let mut p = Pads::new("von", 1);
+    assert!(p.r.j.claims(&p.r.b).is_empty());
+    assert_eq!(p.r.j.stick_sides(&p.r.b), [None, None]);
+    p.press(0, PadButton::South);
+    assert!(!p.frame().is_empty());
+}
+
 #[test]
 fn a_pad_is_claimed_only_where_its_name_is_bound() {
     let mut p = Pads::new("von", 2);
@@ -1189,7 +1206,7 @@ fn which_of_two_is_which_is_asked_before_they_play() {
             p.poll(true);
             let w = p.r.j.who(&p.r.b).unwrap();
             assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
-            assert!(p.r.j.who_said(p.r.now).unwrap().contains("Left stick"));
+            assert!(p.r.j.who_said(p.r.now).unwrap().contains("the left one"));
             assert_eq!(p.r.j.who_said(p.r.now), None, "said once, then again in a while");
             assert_eq!(p.hub.claimed(), [0, 1]);
             // The press answers, and is not the game's however long it is held.

@@ -4874,6 +4874,9 @@ impl Play {
         }
         self.joy.tick(now);
         self.tell_devices(away);
+        if let Some(s) = self.session.as_ref().filter(|s| !away && !s.preview && s.script.is_none()) {
+            self.joy.watch_sticks(&s.bindings);
+        }
         if let Some(text) = self.joy.who_said(now) {
             self.menu.warn(text);
         }
@@ -9021,7 +9024,7 @@ impl ApplicationHandler<Wake> for Play {
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
-        if self.menu.pages_listen() && !self.menu.pages_tries() {
+        if self.menu.pages_listen() && !self.menu.pages_tries() && !self.menu.pages_asks_pads() {
             let event_copy = event.clone();
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
@@ -9915,6 +9918,8 @@ mod menu_close_tests {
         values: GameSettings,
         fullscreen: bool,
         game: Option<&'static romset::Game>,
+        /// That game's, lent to the menu.
+        bindings: Option<romset::bindings::Bindings>,
         /// The textures the last frame drew with.
         drawn: std::collections::HashSet<egui::TextureId>,
     }
@@ -9930,7 +9935,8 @@ mod menu_close_tests {
             assert!(play.joy.no_write && play.settings.no_write);
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            Rig { play, ctx, values: GameSettings::default(), fullscreen: false, game: None, drawn: Default::default() }
+            let values = GameSettings::default();
+            Rig { play, ctx, values, fullscreen: false, game: None, bindings: None, drawn: Default::default() }
         }
 
         fn frame(&mut self, key: Option<egui::Key>) {
@@ -9989,10 +9995,12 @@ mod menu_close_tests {
             };
             let pad = std::mem::take(&mut self.play.navs);
             let (play, values, fullscreen) = (&mut self.play, &mut self.values, &mut self.fullscreen);
+            let mut bindings = self.bindings.as_mut();
             let mut actions = Vec::new();
             let mut out = self.ctx.run_ui(input, |ui| {
                 let prefs = menu::Prefs { fullscreen, overlay: None, vrr: None };
-                actions = menu_frame(&mut play.menu, &mut play.joy, ui.ctx(), values, prefs, &view, None, &pad);
+                let b = bindings.as_deref_mut();
+                actions = menu_frame(&mut play.menu, &mut play.joy, ui.ctx(), values, prefs, &view, b, &pad);
             });
             out.textures_delta.clear();
             let of = |p: egui::ClippedPrimitive| match p.primitive {
@@ -10644,6 +10652,62 @@ mod menu_close_tests {
         give(&mut r, Released(Button::Mode), now);
         r.frame(None);
         assert!(!r.play.menu.pages_tries() && r.play.menu.on_pages());
+    }
+
+    /// While the two sticks are asked for, gamepads answer and move nothing;
+    /// keys work the buttons, and B held stops.
+    #[test]
+    fn the_two_stick_steps_hear_pads_and_keys_still_work_them() {
+        use joy::source::{Seen, SrcEvent};
+        use pad::Event::{Pressed, Released};
+        let mut r = Rig::new();
+        for id in [0, 1] {
+            let (name, usb) = ("Example Arcade Stick".into(), Some((0x045e, 0x028e)));
+            let seen = Seen { id, name, usb, auto: joy::Class::Pad, values: Vec::new(), has: Vec::new() };
+            r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+        }
+        let von = romset::games::find("von").unwrap();
+        r.game = Some(von);
+        r.bindings = Some(romset::bindings::Bindings::defaults(&von.controls));
+        r.play.set_menu(true);
+        r.play.menu.open_pages();
+        r.play.menu.pages.open(pages::Section::Controls, true);
+        r.play.menu.pages.controls_tab(0);
+        r.frame(None);
+        r.play.menu.pages.focus("sticks");
+        r.frame(None);
+        r.pad(Button::South);
+        assert!(r.play.menu.pages_asks_pads() && r.play.menu.pages_listen_pad());
+        let now = Instant::now();
+        // Nothing of a pad moves the page or its buttons.
+        for b in [Button::DPadRight, Button::LeftTrigger2, Button::South, Button::East] {
+            give(&mut r, Pressed(b), now);
+            r.frame(None);
+            give(&mut r, Released(b), now);
+            r.frame(None);
+        }
+        assert!(r.play.navs.is_empty() && r.play.menu.pages_asks_pads());
+        assert!(r.play.menu.open && r.play.menu.on_pages());
+        // Right and Enter: Start again, then Esc leaves.
+        r.frame(Some(egui::Key::ArrowRight));
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        assert!(r.play.menu.pages_asks_pads(), "started again");
+        r.frame(Some(egui::Key::Escape));
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen() && r.play.menu.on_pages(), "left");
+        r.play.menu.pages.focus("sticks");
+        r.frame(None);
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        assert!(r.play.menu.pages_asks_pads(), "again");
+        let long = now.checked_sub(Duration::from_secs(2)).unwrap();
+        give(&mut r, Pressed(Button::East), long);
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen(), "B held stops");
+        give(&mut r, Released(Button::East), now);
+        r.frame(None);
+        assert!(r.play.menu.on_pages(), "letting go of it is no Back");
     }
 
     #[test]

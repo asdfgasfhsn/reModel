@@ -76,8 +76,13 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
         let prompt = look(size, Face::Bold, pen::TEXT);
         y = detail::paragraph(&mut pen, &steps.prompt, prompt, pos2(edge, y), text_w, 2, within, Role::Other) + 6.0 * s;
         let lead = look(17.0, Face::Regular, pen::TEXT_2);
-        let w = text_w.min(720.0 * s);
-        y = detail::paragraph(&mut pen, &steps.lead, lead, pos2(edge, y), w, 3, within, Role::Help);
+        let mut w = text_w.min(720.0 * s);
+        let mut x = edge;
+        if steps.warn {
+            let took = pen.attention(x, y + 11.0 * s, 0, within) + 8.0 * s;
+            (x, w) = (x + took, w - took);
+        }
+        y = detail::paragraph(&mut pen, &steps.lead, lead, pos2(x, y), w, 3, within, Role::Help);
     }
     y += if narrow { 10.0 } else { 18.0 } * s;
     let n = steps.columns.len().max(1);
