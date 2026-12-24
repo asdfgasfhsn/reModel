@@ -2209,7 +2209,7 @@ mod locate_tests {
         let w = &warnings[0];
         assert!(
             w.contains("a.3")
-                && w.contains("t_bad/a.3")
+                && w.contains(&Path::new("t_bad").join("a.3").display().to_string())
                 && w.contains(&sha1_hex(&chip(99)))
                 && w.contains(g.files[2].sha1),
             "{w}"

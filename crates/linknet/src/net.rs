@@ -47,13 +47,16 @@ impl Transport for UdpSocket {
 /// Windows a datagram sent to a port nobody listens on any more (a player who has gone) comes back
 /// as "port unreachable", and the next read fails with "connection reset" once for it. That is not
 /// the end of what is waiting (perf-2: it stopped the read, and the session read nothing more
-/// until its next pump). None when nothing is waiting, or on another error.
+/// until its next pump). A datagram larger than the buffer is an error there too (elsewhere it
+/// arrives cut, and is refused by its size): it is passed over. None when nothing is waiting, or on another error.
 fn recv_past_resets<T>(mut recv: impl FnMut() -> std::io::Result<T>) -> Option<T> {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset};
     for _ in 0..64 {
         match recv() {
             Ok(x) => return Some(x),
             Err(e) if matches!(e.kind(), ConnectionReset | ConnectionRefused | ConnectionAborted) => {}
+            // (WSAEMSGSIZE.)
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(10040) => {}
             Err(_) => return None,
         }
     }
@@ -214,6 +217,10 @@ mod tests {
                     None
                 })
             });
+            if cfg!(windows) && n > crate::wire::MAX_DATAGRAM {
+                assert!(got.is_none(), "passed over");
+                continue;
+            }
             let (bytes, _) = got.expect("the datagram arrives");
             assert_eq!(bytes.len(), n.min(crate::wire::MAX_DATAGRAM + 1));
             assert_eq!(crate::wire::header(&bytes).is_some(), n <= crate::wire::MAX_DATAGRAM, "{n} bytes");

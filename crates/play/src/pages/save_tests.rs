@@ -35,7 +35,7 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
     for (sub, _) in [("", 0), ("daytona", 0), ("scopes", 0)] {
         for e in std::fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
             if let Ok(t) = std::fs::read_to_string(e.path()) {
-                out.insert(e.path().strip_prefix(dir).unwrap().display().to_string(), t);
+                out.insert(e.path().strip_prefix(dir).unwrap().display().to_string().replace('\\', "/"), t);
             }
         }
     }

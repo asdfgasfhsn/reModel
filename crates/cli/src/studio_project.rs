@@ -1192,7 +1192,9 @@ mod tests {
         for d in ["original", "draft", "pack", "status", "prompts", "bin", "work"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        std::fs::write(dir.join("project.txt"), "name\tws\ngame\ttopskatr\ncapture\t/gone/worktree/capture\n").unwrap();
+        let drive = if cfg!(windows) { "C:" } else { "" };
+        let text = format!("name\tws\ngame\ttopskatr\ncapture\t{drive}/gone/worktree/capture\n");
+        std::fs::write(dir.join("project.txt"), text).unwrap();
         std::fs::write(
             dir.join("selection.tsv"),
             format!("{SEL_HEADER}\n{A}\ttex\t0\t-\t100\twall\tr\n{B}\ttex\t0\t-\t90\tfloor\tr\n"),
