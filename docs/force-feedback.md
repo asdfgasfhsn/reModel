@@ -822,7 +822,10 @@ such force.
   and 900 for the swing detector: the larger turn, the sooner it stops.
 - The stop key or wheel button is the player's (F10 always works too). Esc stops like
   the menu does, not until restart.
-- The direction question is answered by turning 45 degrees and holding for 0.7 s.
+- The direction question is answered by turning 45 degrees and holding for 0.7 s (not on
+  Windows: there only the keys and buttons). The 45 degrees are from where the wheel was
+  before the push, on that side of the centre, with 20 degrees of it turned since the
+  question; a turn against what the axis saw during the push repeats the push.
 - `devices.txt` has `wheel_tested`, `wheel_centring` and `wheel_stop` beside the spec's
   keys.
 
@@ -848,8 +851,8 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 - Exclusive and foreground. In a game it is taken once a force is to play and kept through
   a short silence or a wait; a pause, a lost focus, a stop or leaving gives it back. The
   test's screens keep it from their start to their end (not without the focus), so the
-  wheel's own centring cannot move it between pushes; an answer by turning counts once the
-  wheel has been still for 0.4 s. Lost (input lost, not acquired, another program has it):
+  wheel's own centring cannot move it between pushes; turning the wheel answers nothing
+  there, only the arrows and the buttons. Lost (input lost, not acquired, another program has it):
   stop, release, arm and fade in again. Refused for 2 s: off with the code on screen,
   tried again after a pause.
 - **Unconfirmed for a kill or a hard crash:** Microsoft does not say that an effect's
@@ -866,8 +869,8 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   start with, both raised by hand. Raising centring the first time says it is a force the
   test has not tried.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
-  wheel stays 60% of half its turn or more to one side for 1.5 s, it is being driven, not
-  centred: off until restart.
+  wheel goes outward by a fifth of its half turn without coming back, is past 60% of it,
+  and has been at this for 1.5 s, it is being driven, not centred: stopped for this game.
 - `DIPROP_AUTOCENTER` is set off before acquiring if it was on, and on again only when the
   wheel is closed (leaving the game, the end of the test, quitting): it is on or off, so
   it cannot be eased back. A marker file has the next start set it on after a killed run.

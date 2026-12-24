@@ -5,7 +5,7 @@
 
 use super::engine::{HOLD_MAX, PULSE_MAX};
 use super::output::{Failed, Output};
-use super::push_test::{PushTest, Side, Step};
+use super::push_test::{PushTest, Side, Step, MOVED_DEGREES};
 use super::Caps;
 use super::{Saved, Stop};
 use std::path::PathBuf;
@@ -21,10 +21,11 @@ pub const HOLD_LONGEST: Duration = Duration::from_secs(30);
 /// swing detector counts them: an unset rotation counts wide.)
 pub const TURN_DEGREES: f32 = 45.0;
 pub const TURN_HELD: Duration = Duration::from_millis(700);
-/// Where the wheel is taken to have settled after a push: still within this
-/// for this long. A turn is measured from there.
-const SETTLED_DEGREES: f32 = 2.0;
-const SETTLED_FOR: Duration = Duration::from_millis(400);
+/// A turn that answers is also this far out on its side of the centre, and has
+/// travelled this far since the question: a wheel left where an earlier turn
+/// or a push put it, or only brought back, answers nothing.
+const TURN_SIDE_DEGREES: f32 = 20.0;
+const TURN_TRAVEL_DEGREES: f32 = 20.0;
 
 /// The step, as the header names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,8 +52,7 @@ pub enum Push {
     /// Direction: waiting to be told which way it went.
     Asking {
         moved: f32,
-        /// Where the wheel was, and a turn away from it being held.
-        from: Option<f32>,
+        /// A turn being held.
         turned: Option<(Side, Instant)>,
     },
     /// Stop step: the steady push, since then.
@@ -74,10 +74,13 @@ pub struct FirstRun {
     pulses: u32,
     /// Strength's try: its second push.
     pub second: bool,
-    /// An answer by turning counts only once the wheel is still (Windows).
-    pub settle: bool,
-    /// Where it has been still, and since when.
-    resting: Option<(f32, Instant)>,
+    /// Turning the wheel answers the direction question (not on Windows:
+    /// there only the keys and buttons do).
+    pub turns: bool,
+    /// Where the wheel was before the push now playing or asked about.
+    before: Option<f32>,
+    /// The furthest left and right it has been since the question.
+    since_asked: Option<(f32, f32)>,
 }
 
 /// Where the wheel is, degrees: for the axis' answer and for the player's.
@@ -103,8 +106,9 @@ impl FirstRun {
             test: PushTest::default(),
             pulses: 0,
             second: false,
-            settle: false,
-            resting: None,
+            turns: true,
+            before: None,
+            since_asked: None,
         }
     }
 
@@ -113,18 +117,23 @@ impl FirstRun {
         self.out.report().caps
     }
 
-    /// Where the wheel came to rest, once it has.
-    fn rested(&mut self, at: Option<f32>, now: Instant) -> Option<f32> {
+    /// The side a turn of the wheel, now at `at`, answers: far enough from
+    /// where it was before the push, on that side of the centre, and turned
+    /// that way since the question.
+    fn turned_to(&mut self, at: Option<f32>) -> Option<Side> {
         let at = at?;
-        match self.resting {
-            Some((was, since)) if (at - was).abs() <= SETTLED_DEGREES => {
-                (now.duration_since(since) >= SETTLED_FOR).then_some(at)
-            }
-            _ => {
-                self.resting = Some((at, now));
-                None
-            }
-        }
+        let before = *self.before.get_or_insert(at);
+        let (left, right) = self.since_asked.get_or_insert((at, at));
+        (*left, *right) = (left.min(at), right.max(at));
+        let (travelled_right, travelled_left) = (at - *left, *right - at);
+        [(Side::Right, 1.0, travelled_right), (Side::Left, -1.0, travelled_left)].into_iter().find_map(
+            |(side, way, travelled)| {
+                let turned = (at - before) * way >= TURN_DEGREES
+                    && at * way >= TURN_SIDE_DEGREES
+                    && travelled >= TURN_TRAVEL_DEGREES;
+                turned.then_some(side)
+            },
+        )
     }
 
     pub fn test(&self) -> &PushTest {
@@ -295,6 +304,7 @@ impl FirstRun {
                         _ => self.corrected(side, level),
                     };
                     self.pulse(push);
+                    self.before = at.wide;
                     self.push = Push::Pushing { until: now + WATCH, from: at.degrees, moved: 0.0 };
                 }
             }
@@ -306,30 +316,30 @@ impl FirstRun {
                 if now < until {
                     self.push = Push::Pushing { until, from, moved };
                 } else if self.stage == Stage::Direction {
-                    self.resting = None;
-                    let from = at.wide.filter(|_| !self.settle);
-                    self.push = Push::Asking { moved, from, turned: None };
+                    self.since_asked = None;
+                    self.push = Push::Asking { moved, turned: None };
                 } else if std::mem::replace(&mut self.second, true) {
                     (self.push, self.second) = (Push::None, false);
                 } else {
                     self.warn(now);
                 }
             }
-            Push::Asking { moved, from, turned } => {
-                let from = match from {
-                    None if self.settle => self.rested(at.wide, now),
-                    from => from.or(at.wide),
-                };
-                let turn = at.wide.zip(from).map_or(0.0, |(a, b)| a - b);
-                let side = (turn.abs() >= TURN_DEGREES).then_some(if turn > 0.0 { Side::Right } else { Side::Left });
-                let turned = side.map(|s| match turned {
+            Push::Asking { moved, turned } if self.turns => {
+                let turned = self.turned_to(at.wide).map(|s| match turned {
                     Some((was, since)) if was == s => (s, since),
                     _ => (s, now),
                 });
-                self.push = Push::Asking { moved, from, turned };
+                self.push = Push::Asking { moved, turned };
                 if let Some((side, since)) = turned {
                     if now.duration_since(since) >= TURN_HELD {
-                        self.answer(Some(side), now);
+                        // (Against what the axis saw during the push: the same
+                        // push again, rather than an answer either way.)
+                        let saw = (moved.abs() > MOVED_DEGREES).then_some(moved > 0.0);
+                        if saw.is_some_and(|right| right != (side == Side::Right)) {
+                            self.warn(now);
+                        } else {
+                            self.answer(Some(side), now);
+                        }
                     }
                 }
             }

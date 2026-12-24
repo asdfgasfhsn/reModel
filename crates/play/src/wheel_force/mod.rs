@@ -318,6 +318,11 @@ impl Backend for Counted {
     }
 }
 
+/// The marker to write in `data` for the wheel `usb`.
+fn marker_in(data: Option<&Path>, (v, p): (u16, u16)) -> Option<output::Marker> {
+    data.map(|d| (d.join(MARKER), format!("{v:04x}:{p:04x}")))
+}
+
 /// A game being played.
 #[derive(Default)]
 struct Playing {
@@ -340,7 +345,7 @@ struct Playing {
     /// keeps that.
     halved: bool,
     halved_told: bool,
-    swung: bool,
+    stopped: Option<Cause>,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
     name: String,
@@ -487,7 +492,7 @@ impl Force {
         // (A new output: it arms and ramps afresh.)
         if let Some(p) = &mut self.playing {
             (p.out, p.failed, p.on) = (None, None, None);
-            (p.halved, p.halved_told, p.swung) = (false, false, false);
+            (p.halved, p.halved_told, p.stopped) = (false, false, None);
         }
     }
 
@@ -556,7 +561,7 @@ impl Force {
             p.out = None;
             if let Some((s, driver, path)) = want.clone().filter(|w| held.is_none() && p.failed.as_ref() != Some(&w.2))
             {
-                let marker = data.as_ref().zip(s.usb).map(|(d, (v, pr))| (d.join(MARKER), format!("{v:04x}:{pr:04x}")));
+                let marker = s.usb.and_then(|usb| marker_in(data.as_deref(), usb));
                 let (open, restoring) = (counted(open(&path, s.usb.unwrap_or_default()), busy), restoring.take());
                 let open = move || {
                     if let Some(r) = restoring {
@@ -579,10 +584,10 @@ impl Force {
             let (wheel, swing) = (s.degrees(), s.swing_degrees());
             let frame = Frame { at: Instant::now(), push, centring, wheel, swing, driven };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
-            let (halved, swung) = (p.halved, p.swung);
+            let (halved, stopped) = (p.halved, p.stopped);
             out.tell(|i| {
                 i.halved = halved;
-                i.held = i.held.or(swung.then_some(Cause::Swing));
+                i.held = i.held.or(stopped);
                 i.frame = Some(frame);
                 i.steer = s.position;
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
@@ -641,14 +646,17 @@ impl Force {
                         p.halved_told = true;
                         *notice = Some("Wheel force reduced by half: the wheel was swinging.".into());
                     }
-                    if let State::Stopped(c @ (Cause::Swing | Cause::Key)) = r.state {
+                    if let State::Stopped(c @ (Cause::Swing | Cause::Drift | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
                     }
-                    if r.state == State::Stopped(Cause::Swing) && !p.swung {
-                        p.swung = true;
-                        *notice = Some(
-                            "Wheel force stopped: the wheel was swinging. Start the game again to have it back.".into(),
-                        );
+                    let why = match r.state {
+                        State::Stopped(Cause::Swing) => Some((Cause::Swing, "the wheel was swinging")),
+                        State::Stopped(Cause::Drift) => Some((Cause::Drift, "the centring drove it to one side")),
+                        _ => None,
+                    };
+                    if let Some((cause, why)) = why.filter(|_| p.stopped.is_none()) {
+                        p.stopped = Some(cause);
+                        *notice = Some(format!("Wheel force stopped: {why}. Start the game again to have it back."));
                     }
                     fields = Some(format!(
                         " wheel={:.3} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
@@ -686,6 +694,10 @@ impl Force {
             centring: r.centring,
         };
         fields
+    }
+
+    fn marker(&self, usb: (u16, u16)) -> Option<output::Marker> {
+        marker_in(self.data.as_deref(), usb)
     }
 
     /// Keep the marker in `data`, and note one a killed run left there.

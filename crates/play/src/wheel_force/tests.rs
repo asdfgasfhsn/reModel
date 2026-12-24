@@ -500,6 +500,8 @@ pub(crate) struct Device {
     mute: AtomicBool,
     /// Its own centring cannot be turned off.
     pull: AtomicBool,
+    /// Opening it hangs.
+    slow: AtomicBool,
 }
 
 struct Fake {
@@ -509,6 +511,9 @@ struct Fake {
 
 impl Fake {
     fn open(device: &Arc<Device>) -> Result<Box<dyn Backend>, String> {
+        if device.slow.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_secs(3));
+        }
         if device.away.load(Ordering::SeqCst) {
             return Err("no such device".into());
         }
@@ -561,6 +566,10 @@ impl Backend for Fake {
 
 impl Device {
     /// Offer no force; or be gone to the system.
+    pub(crate) fn set_slow(&self) {
+        self.slow.store(true, Ordering::SeqCst);
+    }
+
     pub(crate) fn set_pull(&self) {
         self.pull.store(true, Ordering::SeqCst);
     }

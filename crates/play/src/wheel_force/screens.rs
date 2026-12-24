@@ -245,12 +245,22 @@ impl Force {
             saved.strength.get_or_insert(limits.default);
             saved.centring.get_or_insert(limits.centring);
         }
-        let out = Output::start(counted((self.open)(&path, usb), &self.busy), driver, saved.tune(), None);
+        // (Killed during the test, autocentre is put back at the next start;
+        // a restore still going is let finish first.)
+        let marker = self.marker(usb);
+        let (open, restoring) = (counted((self.open)(&path, usb), &self.busy), self.restoring.take());
+        let open = move || {
+            if let Some(r) = restoring {
+                let _ = r.join();
+            }
+            open()
+        };
+        let out = Output::start(open, driver, saved.tune(), marker);
         let focused = self.focused;
         out.tell(|i| i.unfocused = !focused);
         (self.screens.ended, self.screens.pressed) = (None, None);
         let mut run = FirstRun::new(out, usb, path, s.name, saved);
-        run.settle = self.screens.os == "windows";
+        run.turns = self.screens.os != "windows";
         self.screens.run = Some(run);
         self.kept(saved);
         Some(saved)
@@ -269,10 +279,11 @@ impl Force {
         if self.screens.os != "windows" {
             return;
         }
+        // (The waits below and each output's own are all within this.)
+        let end = Instant::now() + super::SHUT_WITHIN;
         self.end_run();
         self.screens.probe = None;
         self.playing = None;
-        let end = Instant::now() + super::SHUT_WITHIN;
         while self.busy.load(Ordering::SeqCst) > 0 && Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }

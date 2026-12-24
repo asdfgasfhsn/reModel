@@ -254,6 +254,8 @@ impl Controls {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Swing) {
             "Stopped: the wheel was swinging".into()
+        } else if status.state == State::Stopped(Cause::Drift) {
+            "Stopped: centring pulled to a side".into()
         } else if status.failed.is_some() {
             "Not opened".into()
         } else if status.halved {
@@ -670,7 +672,12 @@ impl Controls {
                     _ => "Hands back on the wheel",
                 }
                 .into();
-                let ask = "Turn the wheel that way and hold it, or press ← or →. Any button on the wheel pushes again.";
+                // (On Windows turning the wheel answers nothing.)
+                let ask = if run.turns {
+                    "Turn the wheel that way and hold it, or press ← or →. Any button on the wheel pushes again."
+                } else {
+                    "Press ← or →, or use the buttons below. Any button on the wheel pushes again."
+                };
                 s.warn = first == Some(Side::Right);
                 s.lead = match pushes {
                     Some(p) => p,
@@ -697,7 +704,10 @@ impl Controls {
                 s.buttons = buttons(&["It went left", "It went right", "Push again"]);
                 s.note = LEAVING.into();
                 s.arrows = Some("Answer");
-                s.also = vec![("Turn the wheel", "Answer"), ("Any wheel button", "Push again")];
+                s.also = vec![("Any wheel button", "Push again")];
+                if run.turns {
+                    s.also.insert(0, ("Turn the wheel", "Answer"));
+                }
             }
             Stage::StopKey => {
                 s.prompt = "Press the key or wheel button you want for stopping".into();

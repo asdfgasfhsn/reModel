@@ -167,13 +167,41 @@ const DEAF: Duration = Duration::from_millis(500);
 /// [`Failed::Unsafe`]'s reasons.
 pub const SILENT: &str = "the steering stopped arriving once reModel took the wheel";
 pub const UNREAD: &str = "reModel could no longer read where the wheel is";
-pub const DRIFT: &str = "the centring drove the wheel to one side";
 /// Reads of a taken wheel failing for this long: it is not watched.
 const UNREAD_FOR: Duration = Duration::from_secs(1);
-/// With the spring alone playing, a wheel this far to one side (of half its
-/// turn) for [`DRIFTING`] is being driven there, not centred.
+/// With the spring alone playing, a wheel that goes outward by [`OUTWARD`] (of
+/// half its turn) without coming back, is past [`DRIFTED`] and has been at it
+/// for [`DRIFTING`] is being driven there, not centred.
 const DRIFTED: f32 = 0.6;
+const OUTWARD: f32 = 0.2;
+const CAME_BACK: f32 = 0.02;
 const DRIFTING: Duration = Duration::from_millis(1500);
+
+/// The spring's run outward: see [`DRIFTED`].
+#[derive(Clone, Copy)]
+struct Drift {
+    right: bool,
+    from: f32,
+    furthest: f32,
+    since: Instant,
+}
+
+impl Drift {
+    /// The run carried on with the wheel at `at`, or begun anew there.
+    fn on(run: Option<Drift>, at: f32, now: Instant) -> Drift {
+        let (right, out) = (at > 0.0, at.abs());
+        match run {
+            Some(d) if d.right == right && out >= d.furthest - CAME_BACK => {
+                Drift { furthest: d.furthest.max(out), ..d }
+            }
+            _ => Drift { right, from: out, furthest: out, since: now },
+        }
+    }
+
+    fn driven(self, now: Instant) -> bool {
+        self.furthest >= DRIFTED && self.furthest - self.from >= OUTWARD && now.duration_since(self.since) >= DRIFTING
+    }
+}
 
 /// Whether the player still hears the steering of a taken wheel.
 #[derive(Default)]
@@ -264,7 +292,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let mut engine = Engine::default();
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
-    let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<(bool, Instant)>);
+    let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<Drift>);
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
@@ -306,29 +334,22 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                     match sender.backend.position() {
                         Some(Ok(at)) => {
                             unread = None;
-                            if watch.deaf(i.steer, Some(at), now) {
+                            // (In a stall the player's reading goes stale.)
+                            if command.state == State::Stopped(Cause::Silence) {
+                                watch = Watch::default();
+                            } else if watch.deaf(i.steer, Some(at), now) {
                                 wrong = Some(SILENT);
                             }
-                            // (Only the spring plays, and the wheel stays far
-                            // out: a spring the wrong way round would do that.)
-                            let out = i.steer.filter(|p| p.abs() >= DRIFTED);
-                            match out.filter(|_| {
-                                command.on
-                                    && command.push == 0.0
-                                    && command.centring > 0.0
-                                    && sender.backend.caps().spring
-                            }) {
-                                Some(p) => {
-                                    let right = p > 0.0;
-                                    let since = drift.filter(|d| d.0 == right).map_or(now, |d| d.1);
-                                    drift = Some((right, since));
-                                    if now.duration_since(since) >= DRIFTING {
-                                        wrong = Some(DRIFT);
-                                    }
-                                }
-                                None => drift = None,
+                            let alone = command.on
+                                && command.push == 0.0
+                                && command.centring > 0.0
+                                && sender.backend.caps().spring;
+                            drift = i.steer.filter(|_| alone).map(|p| Drift::on(drift, p, now));
+                            if drift.is_some_and(|d| d.driven(now)) {
+                                engine.held = Some(Cause::Drift);
                             }
                         }
+                        Some(Err(e)) if is_unplugged(&e) => return Some(Failed::Gone),
                         Some(Err(_)) => {
                             (watch, drift) = (Watch::default(), None);
                             if now.duration_since(*unread.get_or_insert(now)) >= UNREAD_FOR {
@@ -337,7 +358,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                         }
                         None => {}
                     }
-                    if wrong.is_some() {
+                    if wrong.is_some() || engine.held == Some(Cause::Drift) {
                         sender.stop()
                     } else {
                         sender.apply(&command, now)

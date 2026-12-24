@@ -115,6 +115,8 @@ pub enum Cause {
     Error,
     /// The wheel was swinging: held until the game is left.
     Swing,
+    /// The spring drove the wheel to one side: held until the game is left.
+    Drift,
 }
 
 impl Cause {
@@ -126,6 +128,7 @@ impl Cause {
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
             Cause::Swing => "the wheel was swinging",
+            Cause::Drift => "the centring drove the wheel to one side",
         }
     }
 }

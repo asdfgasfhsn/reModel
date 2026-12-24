@@ -6,7 +6,7 @@ use super::engine::PULSE_MAX;
 /// A step is taken when the last moved nothing the player or the axis saw.
 const LEVELS: [f32; 3] = [0.10, 0.15, PULSE_MAX];
 /// The axis itself answers past this.
-const MOVED_DEGREES: f32 = 2.0;
+pub const MOVED_DEGREES: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {

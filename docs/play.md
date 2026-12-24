@@ -1413,18 +1413,20 @@ your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first; leaving it at any point leaves force off. The wheel alone can
-   answer the test's questions, but it cannot open the page or press **Turn wheel force
+   in four steps runs first; leaving it at any point leaves force off. On Linux the wheel
+   alone can answer the test's questions, but it cannot open the page or press **Turn wheel force
    on**: for those use a gamepad, the keyboard or the mouse.
    - **Before you start**: what to check.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
-     which way it went: turn the wheel that way and hold it, press the left or right
-     arrow, or use the on-screen buttons. Any button on the wheel pushes again.
+     which way it went: press the left or right arrow or use the on-screen buttons, or (not
+     on Windows) turn the wheel that way and hold it: a turn made after the question, from
+     near the middle. A turn against what the wheel was seen to do pushes again. Any
+     button on the wheel pushes again.
    - **Stop key**: the wheel pushes gently until you press the key or wheel button you
      want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
      already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
      the arrows work the menus and are not taken.
-   - **Strength**: 30% to start, 60% at most (on Windows 20% and 30%). **Try it** pushes
+   - **Strength**: 30% to start, 60% at most (on Windows 5% and 30%). **Try it** pushes
      each way, at 20% at most.
 3. Play.
 
@@ -1469,9 +1471,9 @@ driver; without one there is none. reModel asks the wheel's own autocentre off w
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
 killed it may stay off until reModel next starts. Force stops until reModel is restarted,
-and says why, if the steering stops arriving once the wheel is taken, if its position
-cannot be read, or if the centring holds it far to one side. There is no terminal test on
-Windows: use the page.
+and says why, if the steering stops arriving once the wheel is taken or if its position
+cannot be read; if the centring drives it out to one side, force stops until you leave the
+game. There is no terminal test on Windows: use the page.
 
 Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
 a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works

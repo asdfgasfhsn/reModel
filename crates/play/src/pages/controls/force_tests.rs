@@ -86,20 +86,90 @@ fn asking(d: &Desk) -> bool {
     matches!(d.force.run().expect("a run").push, Push::Asking { .. })
 }
 
-#[test]
-fn f1_on_windows_a_turn_counts_only_once_the_wheel_is_still() {
-    let mut d = windows();
+/// The direction step's first push, now playing.
+fn pushing(d: &mut Desk) {
     d.start_test();
     d.act(Event::Button(0));
-    d.after_push();
+    d.force_run(3100);
+    assert!(matches!(d.force.run().expect("a run").push, Push::Pushing { .. }));
+}
+
+#[test]
+fn n1_on_windows_a_turn_of_the_wheel_is_not_an_answer() {
+    let mut d = windows();
+    pushing(&mut d);
+    d.force_run(1300);
     assert!(asking(&d));
-    // The wheel comes to rest somewhere else by itself: no answer.
-    d.rig.set(WHEEL, Element::axis(0), 0.3);
-    d.force_run(1500);
-    assert!(asking(&d), "where it came to rest is not an answer");
-    // Then it is turned from there.
+    let step = format!("{:?}", d.screen().layout);
+    assert!(!step.contains("Turn the wheel") && step.contains("use the buttons below"), "{step}");
+    for right in [false, true] {
+        d.turn_and_hold(right);
+        assert!(asking(&d) && d.force.run().unwrap().test().first().is_none(), "{right}");
+    }
+    // ("It went left"; the arrows reach the same answer through the pages.)
+    d.act(Event::Button(0));
+    assert!(!asking(&d) && d.force.run().unwrap().test().first().is_some());
+}
+
+#[test]
+fn n1_an_early_turn_answers_nothing_and_coming_back_neither() {
+    let mut d = desk();
+    pushing(&mut d);
+    // Turned left while the push still played, and held into the question.
+    d.rig.set(WHEEL, Element::axis(0), -0.3);
+    d.force_run(1300);
+    d.force_run(1000);
+    assert!(asking(&d), "held since before the question");
+    d.rig.set(WHEEL, Element::axis(0), 0.0);
+    d.force_run(1000);
+    assert!(asking(&d), "brought back, not turned right");
+    assert!(d.force.run().unwrap().test().first().is_none());
+    // Turned after the question: that answers.
     d.turn_and_hold(false);
     assert!(!asking(&d));
+}
+
+#[test]
+fn n1_a_turn_against_what_the_axis_saw_pushes_again() {
+    let mut d = desk();
+    pushing(&mut d);
+    // The push moved the axis right; the player turns left.
+    d.rig.set(WHEEL, Element::axis(0), 0.1);
+    d.force_run(1300);
+    assert!(asking(&d));
+    d.rig.set(WHEEL, Element::axis(0), -0.3);
+    d.run(900);
+    let run = d.force.run().expect("a run");
+    assert!(matches!(run.push, Push::Warning(_)), "{:?}", run.push);
+    assert_eq!((run.stage.clone(), run.test().first()), (Stage::Direction, None));
+}
+
+#[test]
+fn n5_the_test_leaves_the_marker_while_it_has_the_wheel() {
+    let dir = std::env::temp_dir().join(format!("remodel-wheel-run-marker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut d = desk();
+    d.force.keep_in(dir.clone());
+    d.start_test();
+    d.force_run(100);
+    let marker = dir.join(crate::wheel_force::MARKER);
+    assert!(marker.exists(), "a kill now is repaired at the next start");
+    d.force.end_run();
+    assert!(!marker.exists(), "closed well");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
+    let mut d = windows();
+    d.open_force();
+    d.device.set_slow();
+    d.act(Event::Set("wheel-force".into(), Value::Index(1)));
+    assert!(d.force.run().is_some() && d.force.busy() > 0);
+    let from = std::time::Instant::now();
+    d.force.shutdown();
+    let took = from.elapsed();
+    assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::wheel_force::engine::{Command, Engine, Frame, Limits, State, Tune};
-use crate::wheel_force::output::{Failed, Output, Watch, DRIFT, SILENT, UNREAD};
+use crate::wheel_force::output::{Failed, Output, Watch, SILENT, UNREAD};
 use crate::wheel_force::sender::Sender;
 use crate::wheel_force::{Cause, Driver};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -38,8 +38,9 @@ struct World {
     panic: bool,
     /// Autocentre cannot be set.
     stuck: bool,
-    /// The axis cannot be read.
+    /// The axis cannot be read; unplugged, as the read says it.
     blind: bool,
+    pulled: bool,
     /// A property set while acquired.
     wrong: bool,
 }
@@ -129,7 +130,9 @@ impl Di for Fake {
     }
     fn position(&mut self) -> Result<f32, Hr> {
         let w = self.world();
-        if w.blind {
+        if w.pulled {
+            Err(Hr::UNPLUGGED)
+        } else if w.blind {
             Err(Hr(0x8007_0015))
         } else {
             Ok(w.position)
@@ -500,26 +503,63 @@ fn f6_a_position_that_cannot_be_read_for_a_second_stops_the_force() {
     assert!(!g.fake.world().acquired);
 }
 
+/// The wheel goes to `to` (-1 to 1) in small steps, then stays for `then` ms.
+fn goes(g: &mut Game, to: f32, then: u64) {
+    let from = g.steer;
+    for i in 1..=8 {
+        g.steer = from + (to - from) * i as f32 / 8.0;
+        g.fake.world().position = g.steer;
+        g.play(40);
+    }
+    g.play(then);
+}
+
 #[test]
-fn f4_a_wheel_held_far_out_by_the_spring_alone_stops_the_force() {
+fn n3_the_spring_alone_driving_the_wheel_out_stops_it_for_this_game() {
+    let stopped = State::Stopped(Cause::Drift);
     // With a push playing too, it is the player's business.
     let mut g = Game::new(true);
     (g.push, g.centring) = (0.5, 1.0);
     g.drive();
-    (g.steer, g.fake.world().position) = (0.8, 0.8);
-    g.play(2000);
-    assert_eq!(g.out.report().failed, None);
-    // Near the middle, with the spring alone.
+    goes(&mut g, 0.8, 1800);
+    assert_ne!(g.out.report().state, stopped);
+    // Far out and staying there, or coming back in: a player's hands.
     g.push = 0.0;
-    (g.steer, g.fake.world().position) = (0.3, 0.3);
-    g.play(2000);
-    assert_eq!(g.out.report().failed, None);
-    (g.steer, g.fake.world().position) = (-0.8, -0.8);
-    g.play(1000);
-    assert_eq!(g.out.report().failed, None, "not at once");
-    g.play(900);
-    assert_eq!(g.out.report().failed, Some(Failed::Unsafe(DRIFT)));
+    g.play(1800);
+    assert_ne!(g.out.report().state, stopped, "not moving outward");
+    goes(&mut g, 0.1, 1800);
+    assert_ne!(g.out.report().state, stopped);
+    // Going outward and on to the end.
+    goes(&mut g, -0.9, 500);
+    assert_ne!(g.out.report().state, stopped, "not at once");
+    g.play(1200);
+    let r = g.out.report();
+    assert_eq!((r.state, r.failed), (stopped, None), "for this game, the output stays");
     assert!(!g.fake.world().acquired);
+}
+
+#[test]
+fn n2_a_stall_s_stale_steering_is_not_a_silent_one() {
+    let mut g = Game::new(false);
+    g.drive();
+    // No frames for a while: the wheel is turned, the player's reading is old.
+    std::thread::sleep(Duration::from_millis(250));
+    g.fake.world().position = 0.5;
+    std::thread::sleep(Duration::from_millis(900));
+    assert_eq!(g.out.report().state, State::Stopped(Cause::Silence));
+    assert_eq!(g.out.report().failed, None);
+    g.steer = 0.5;
+    g.play(900);
+    assert_eq!(g.out.report().failed, None);
+}
+
+#[test]
+fn n7_a_read_that_says_unplugged_is_an_unplug() {
+    let mut g = Game::new(false);
+    g.drive();
+    g.fake.world().pulled = true;
+    g.play(200);
+    assert_eq!(g.out.report().failed, Some(Failed::Gone));
 }
 
 #[test]
