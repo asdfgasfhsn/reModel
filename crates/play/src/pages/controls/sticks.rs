@@ -22,8 +22,8 @@ const HELP: &str = "For a cabinet with one arcade stick for each lever, where ea
 const SCOPE: &str = "Set here, it is for all twin stick games.";
 const ONE_PAD: &str = "Connect the second stick and press a button on it: this row opens then. One gamepad alone \
     plays both levers, on the Pad tab.";
-pub const RESET_HELP: &str = "Takes the two sticks off the levers, for all twin stick games. They are ordinary \
-    gamepads again, with the usual layout and player seats. Pad and keyboard bindings stay.";
+pub const RESET_HELP: &str = "Unbinds the sticks and every other device bound by name, for all twin stick games. \
+    The sticks are ordinary gamepads again. Pad and keyboard bindings stay.";
 
 const SIDE: [&str; 2] = ["Left", "Right"];
 const STEP_BUTTONS: [&str; 3] = ["Skip this", "Start again", "Stop here"];
@@ -218,7 +218,11 @@ impl Controls {
         }
         let key = token.device;
         let lefts = side == 1 && s.got[0].key == Some(key);
-        let wrong = if lefts && ask == 0 {
+        // The left one was skipped: it is still the one it was.
+        let still = side == 1 && s.got[0].key.is_none() && v.joy.stick_sides(v.b)[0] == Some(key);
+        let wrong = if still {
+            Some("That one is the left stick already. Push the other one.".into())
+        } else if lefts && ask == 0 {
             Some("That was the left stick again. Push the other one.".into())
         } else if lefts || s.got[side].key.is_some_and(|k| k != key) {
             Some(format!("That was the other stick. Use the {} one.", SIDE[side].to_lowercase()))
@@ -252,30 +256,47 @@ impl Controls {
     /// Both were asked: bind what was said, and what follows from it.
     fn write_sticks(&mut self, v: &mut View) -> Vec<Outcome> {
         let Some(s) = &self.sticks else { return Vec::new() };
-        let mut list = Vec::new();
-        for (side, got) in s.got.iter().enumerate() {
-            let Some(device) = got.key else { continue };
-            let token = |b| JoyToken { device, element: Element::of_pad_button(b), part: Part::Whole };
-            let (lever, buttons) = roles(side);
-            if let Some(ways) = got.said[0].and_then(family) {
-                list.extend(lever.into_iter().zip(ways.map(token)));
-            }
-            for (role, b) in buttons.into_iter().zip(&got.said[1..]) {
-                list.extend(b.map(|b| (role, token(b))));
-            }
-            if side == 0 {
-                list.extend([(K::Coin, token(PadButton::Select)), (K::Start, token(PadButton::Start))]);
-            }
-        }
-        if list.is_empty() {
+        if s.got.iter().all(|g| g.key.is_none()) {
             return Vec::new();
         }
-        let failed = v.joy.set_sticks(&list, v.b).is_err();
-        let mut out = save(v);
-        if failed {
-            out.push(toast("sticks", "Failed:", "not all of it could be set"));
+        let was = v.joy.stick_sides(v.b);
+        let line = |v: &View, role: K| {
+            let slot = Joy::slot(v.b, RoleRef::Role(role));
+            slot.map_or(Vec::new(), |s| v.b.joy_for(s).to_vec())
+        };
+        let mut list: Vec<(K, Vec<JoyToken>)> = Vec::new();
+        for (side, got) in s.got.iter().enumerate() {
+            let (lever, buttons) = roles(side);
+            let Some(device) = got.key else {
+                // Left as it was, but not on the stick that is now the other.
+                let other = s.got[1 - side].key;
+                for role in lever.into_iter().chain(buttons) {
+                    let old = line(v, role);
+                    if old.iter().any(|t| Some(t.device) == other) {
+                        list.push((role, old.into_iter().filter(|t| Some(t.device) != other).collect()));
+                    }
+                }
+                continue;
+            };
+            let token = |b| JoyToken { device, element: Element::of_pad_button(b), part: Part::Whole };
+            // What was skipped of an answered one is unbound.
+            let ways = got.said[0].and_then(family);
+            list.extend(
+                lever.into_iter().enumerate().map(|(i, r)| (r, ways.map(|w| token(w[i])).into_iter().collect())),
+            );
+            list.extend(buttons.into_iter().zip(&got.said[1..]).map(|(r, b)| (r, b.map(token).into_iter().collect())));
+            if side == 0 {
+                let sticks = [Some(device), s.got[1].key.or(was[1])];
+                for (role, b) in [(K::Coin, PadButton::Select), (K::Start, PadButton::Start)] {
+                    // (What another device has bound stays beside it.)
+                    let mut all = vec![token(b)];
+                    all.extend(line(v, role).into_iter().filter(|t| !sticks.contains(&Some(t.device))));
+                    list.push((role, all));
+                }
+            }
         }
-        out
+        v.joy.set_sticks(&list, v.b);
+        save(v)
     }
 
     /// One of the step's buttons.
@@ -284,6 +305,9 @@ impl Controls {
         let buttons = if s.at < 2 { STEP_BUTTONS.to_vec() } else { done_buttons(v) };
         match buttons.get(i).copied() {
             Some("Skip this") => self.next_ask(v),
+            Some("Start again") if v.joy.gamepads().len() < 2 => {
+                vec![toast("sticks", "Connect the second stick:", "press a button on it, then start again")]
+            }
             Some("Start again") => self.start_sticks(v),
             Some("Swap the two") => self.swap_sticks(v),
             Some(_) => self.leave_sticks(v),
@@ -339,7 +363,7 @@ impl Controls {
             ..Steps::default()
         };
         if s.at == 2 {
-            self.done_step(v, &mut steps, names, info);
+            self.done_step(s, v, &mut steps, names, info);
             return steps;
         }
         let side = SIDE[s.at].to_lowercase();
@@ -410,6 +434,7 @@ impl Controls {
     /// The last step, read from the bindings as they are.
     fn done_step(
         &self,
+        s: &Sticks,
         v: &View,
         steps: &mut Steps,
         names: impl Fn(usize) -> ([String; 4], [String; 2]),
@@ -427,8 +452,16 @@ impl Controls {
         let (mut presses, mut filled) = (Vec::new(), Vec::new());
         for side in 0..2 {
             let ((lever, buttons), (ways, two)) = (names(side), roles(side));
-            presses.push(info(&lever[0], &text(ways[0], true)));
-            presses.extend(buttons.iter().zip(two).map(|(n, r)| info(n, &text(r, false))));
+            // (Only what was pressed: a skipped one is not listed.)
+            let said = s.got[side].said.map(|b| b.is_some());
+            if said[0] {
+                presses.push(info(&lever[0], &text(ways[0], true)));
+            }
+            let pressed = buttons.iter().zip(two).zip(&said[1..]).filter(|x| *x.1);
+            presses.extend(pressed.map(|((n, r), _)| info(n, &text(r, false))));
+            if !said[0] {
+                continue;
+            }
             let rest = bound(v, ways[0]).and_then(|t| t.element.pad_button()).and_then(family);
             let value = rest.map_or("Not set".to_string(), |f| format!("{} ↓ ← →, the same lever", lever_name(f[0])));
             // "Left down, left, right": the first by name, the others by their way.
@@ -442,6 +475,9 @@ impl Controls {
                 side.map_or(b.to_string(), |s| format!("{b} on the {} stick", SIDE[s].to_lowercase()))
             });
             filled.push(info(name, &value));
+        }
+        if presses.is_empty() {
+            presses.push(info("Nothing", "skipped"));
         }
         let sides = v.joy.stick_sides(v.b);
         steps.prompt = match sides {

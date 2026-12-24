@@ -1169,6 +1169,12 @@ fn next_start() -> Pads {
 }
 
 impl Pads {
+    /// A pad is pressed while a capture runs: it is asked about first.
+    fn press_first(&mut self, b: &Bindings) {
+        let model = self.r.j.devs[0].key.model;
+        assert!(self.r.j.pad_first(model, all(UP), b));
+    }
+
     /// `App`'s poll: the claims, and the question if `ask`.
     fn poll(&mut self, ask: bool) {
         let ids = self.r.j.playing(Some(&self.r.b), ask);
@@ -1469,6 +1475,7 @@ fn which_is_which_comes_before_a_capture() {
     let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
     assert_eq!(p.r.j.who(&b), None);
     p.r.j.capture_start(all(UP), &b, p.r.now);
+    p.press_first(&b);
     let CaptureState::Which(w) = p.r.j.capture_poll(&mut b, p.r.now) else { panic!() };
     assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
     assert!(p.r.j.busy() && p.r.j.who_said(p.r.now).is_none(), "the page has it");
@@ -1492,6 +1499,7 @@ fn which_is_which_comes_before_a_capture() {
     assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { .. }));
     p.r.j.which = Default::default();
     p.r.j.capture_start(all(UP), &b, p.r.now);
+    p.press_first(&b);
     assert!(p.r.j.is_kept(0));
     p.r.j.capture_cancel();
     assert!(!p.r.j.busy() && !p.r.j.is_kept(0));
@@ -1504,6 +1512,7 @@ fn a_calibration_ends_a_waiting_question() {
     let pedals = p.r.plug(7, 9, "Pedals", Class::Named, &[(A(0), -1.0)]);
     let b = Bindings::defaults(&romset::games::DAYTONA.controls);
     p.r.j.capture_start(all(UP), &b, p.r.now);
+    p.press_first(&b);
     assert!(p.r.j.is_kept(0));
     p.r.j.calibrate_start(pedals, &[], p.r.now).unwrap();
     assert!(p.r.j.which.waiting.is_none() && !p.r.j.is_kept(0));
@@ -1572,4 +1581,18 @@ fn an_ordinary_key_is_no_use() {
         assert!(counts_as_use(B(n), "windows"));
     }
     assert!(counts_as_use(A(0), "linux"));
+}
+
+/// The sticks are asked about for a wheel's binding only if one is pressed.
+#[test]
+fn a_wheel_is_bound_without_asking_about_the_sticks() {
+    let mut p = next_start();
+    let wheel_game = Bindings::defaults(&romset::games::DAYTONA.controls);
+    let mut b = wheel_game;
+    p.r.j.capture_start(all(GAS), &b, p.r.now);
+    let state = p.r.j.capture_poll(&mut b, p.r.now);
+    assert!(!matches!(state, CaptureState::Which(_)), "{state:?}");
+    p.press_first(&b);
+    let state = p.r.j.capture_poll(&mut b, p.r.now);
+    assert!(matches!(state, CaptureState::Which(_)), "{state:?}");
 }

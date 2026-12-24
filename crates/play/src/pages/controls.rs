@@ -433,6 +433,10 @@ impl Controls {
             (ClassSel::Named, c) => {
                 let token = id.and_then(|id| v.joy.pad_token(id, c, l.row.analog));
                 let (Some(token), Some(target)) = (token, l.row.target()) else { return Vec::new() };
+                // (The question shows at the next poll of the capture.)
+                if v.joy.pad_first(token.device.model, target, v.b) {
+                    return Vec::new();
+                }
                 let how = How { take: false, add: l.add };
                 match v.joy.bind(&target, Token::Joy(token), how, v.b) {
                     Err(Refused::Conflict { text, .. }) => {

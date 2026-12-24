@@ -4488,15 +4488,18 @@ Virtual-On, are set up in the menu: Settings > Controls, **Twin sticks**,
 **Set up two sticks** (greyed until two gamepads are connected). Push the
 left stick up, then press its trigger (Left shot) and its top button (Left
 dash); then the same on the right. The other directions come from the same
-lever, whether the stick sends a d-pad or an analog stick, and Coin and Start
-are the left stick's Back and Start (change them in their rows). While it
+lever, whether the stick sends a d-pad or an analog stick. The left stick's
+Back and Start become Coin and Start, beside whatever another device has bound
+there (change them in their rows). What you skip on a stick you answer for is
+left unbound. While it
 asks, gamepads answer and don't move the page: the keyboard or mouse works
 the buttons, and holding B stops. Nothing is written until the right stick
 has been asked.
 
 Afterwards both sticks are cards on the page and each input shows its
 binding. **Swap the two** is under Devices there. **Reset twin stick
-bindings** makes them ordinary gamepads again. Sticks of one model can't be
+bindings** makes them ordinary gamepads again, and unbinds any other device
+bound by name for twin stick games. Sticks of one model can't be
 told apart after a restart, so the game asks once a session for a press on
 the left one. Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.

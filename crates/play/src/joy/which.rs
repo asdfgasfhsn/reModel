@@ -68,6 +68,8 @@ pub(super) struct Which {
     said: Option<Instant>,
     /// A capture that begins once it is answered.
     pub(super) waiting: Option<Target>,
+    /// The gamepads' model that was pressed for it.
+    pressed: Option<Model>,
     /// Something to say once of the two sticks.
     note: Option<String>,
     /// Which of the two sticks were there when last looked.
@@ -280,9 +282,27 @@ impl Joy {
         })
     }
 
+    /// What a capture has to ask first. Of gamepads only once one of them is
+    /// pressed ([`pad_first`](Self::pad_first)): a wheel is bound without.
+    fn capture_ask(&self, b: &Bindings) -> Option<Ask> {
+        let pad = |m: Model| self.devs.iter().any(|d| d.key.model == m && self.class(d) == Class::Pad);
+        let models = self.models().into_iter().filter(|m| !pad(*m) || self.which.pressed == Some(*m));
+        models.into_iter().find_map(|m| self.who_bound(m, b))
+    }
+
+    /// A gamepad of `model` was pressed for `target`: true if it has to be
+    /// asked about first. The capture waits.
+    pub fn pad_first(&mut self, model: Model, target: Target, b: &Bindings) -> bool {
+        if self.who_bound(model, b).is_none() {
+            return false;
+        }
+        self.which.pressed = Some(model);
+        self.ask_before(target, b)
+    }
+
     /// A capture for `target` has to wait for an answer first.
     pub(super) fn ask_before(&mut self, target: Target, b: &Bindings) -> bool {
-        let ask = self.models().into_iter().find_map(|m| self.who_bound(m, b));
+        let ask = self.capture_ask(b);
         let wait = ask.is_some();
         if wait {
             (self.capture, self.cal) = (None, None);
@@ -295,7 +315,7 @@ impl Joy {
     /// Where a capture that waits for an answer is; None once it runs.
     pub(super) fn which_first(&mut self, b: &Bindings, now: Instant) -> Option<CaptureState> {
         let target = self.which.waiting?;
-        let ask = self.models().into_iter().find_map(|m| self.who_bound(m, b));
+        let ask = self.capture_ask(b);
         self.ask(ask);
         if let Some(a) = self.asked() {
             return Some(CaptureState::Which(a));
@@ -303,13 +323,14 @@ impl Joy {
         if self.which.quiet.is_some() {
             return Some(CaptureState::Waiting { moving: None, let_go: true, again: false });
         }
-        self.which.waiting = None;
+        (self.which.waiting, self.which.pressed) = (None, None);
         self.capture_begin(target, b, now);
         None
     }
 
     /// The capture that waited is given up.
     pub(super) fn which_dropped(&mut self) {
+        self.which.pressed = None;
         if self.which.waiting.take().is_some() {
             self.which.asking = None;
         }
@@ -581,24 +602,90 @@ impl Joy {
         })
     }
 
-    /// Bind each to its role, for every game of `b`'s kind (and drop what
-    /// the game says of it for itself). The units are as the player just
-    /// showed them.
-    pub fn set_sticks(&mut self, list: &[(RoleKind, JoyToken)], b: &mut Bindings) -> Result<(), Refused> {
-        for &(role, token) in list {
-            let role = RoleRef::Role(role);
-            if let Some(s) = Joy::slot(b, role) {
-                b.set_joy(s, None);
+    /// The tokens a role has here: the game's own, else the kind's.
+    fn line(&self, role: RoleKind, b: &Bindings) -> Option<Vec<JoyToken>> {
+        let role = RoleRef::Role(role);
+        let own = Joy::slot(b, role).and_then(|s| b.joy(s));
+        let kind = || self.role_in(b, role).and_then(|r| self.under(b)?.get(r)?.joy.as_deref());
+        own.or_else(kind).map(<[_]>::to_vec)
+    }
+
+    /// Set a role's tokens for every game of `b`'s kind, and drop what the
+    /// game says of it for itself.
+    fn put(&mut self, role: RoleKind, tokens: Option<Vec<JoyToken>>, b: &mut Bindings) {
+        let role = RoleRef::Role(role);
+        if let Some(s) = Joy::slot(b, role) {
+            b.set_joy(s, None);
+        }
+        if let Some(r) = self.role_in(b, role) {
+            self.entry(b, r, |e| e.joy = tokens);
+            self.changed(Scope::Kind, b);
+        }
+    }
+
+    /// Exchange two units, in what `b` and its kind have bound too.
+    fn renumber(&mut self, model: Model, units: [u8; 2], b: &mut Bindings, list: &mut [(RoleKind, Vec<JoyToken>)]) {
+        let [x, y] = units;
+        self.exchange(model, x, y);
+        let turn = |t: &mut JoyToken| {
+            if t.device.model == model {
+                t.device.unit = match t.device.unit {
+                    u if u == x => y,
+                    u if u == y => x,
+                    u => u,
+                };
             }
-            let at = Target { role, scope: Scope::Kind };
-            self.bind_as_is(&at, Token::Joy(token), How { take: true, add: false }, b)?;
+        };
+        list.iter_mut().flat_map(|l| &mut l.1).for_each(turn);
+        for slot in b.slots().iter().map(|s| s.0).collect::<Vec<_>>() {
+            if let Some(mut v) = b.joy(slot).map(<[_]>::to_vec) {
+                v.iter_mut().for_each(turn);
+                b.set_joy(slot, Some(v));
+            }
         }
-        for &(_, token) in list {
-            self.all_known(token.device.model);
+        if let Some(p) = self.under_mut(b) {
+            let all = p.slots().iter().filter_map(|(s, e)| Some((*s, e.joy.clone()?))).collect::<Vec<_>>();
+            for (s, mut v) in all {
+                v.iter_mut().for_each(turn);
+                p.set_joy(s, Some(v));
+            }
+        }
+        self.changed(Scope::Kind, b);
+    }
+
+    /// Bind each role's tokens (none: unbound), for every game of `b`'s kind.
+    /// The sticks of one model are numbered left first, whatever order they
+    /// connected in: at the next start the left one is asked for, and alone
+    /// it is taken as the left.
+    pub fn set_sticks(&mut self, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
+        let mut list = list.to_vec();
+        let now = self.stick_sides(b);
+        // Each side's stick: the one in `list`, else the one there already.
+        let sides = [0, 1].map(|side| {
+            let lever = |r: &RoleKind| lever_roles().any(|p| p[side] == *r);
+            let said = list.iter().filter(|l| lever(&l.0)).find_map(|l| l.1.first()).map(|t| t.device);
+            let key = said.or(now[side])?;
+            self.dev(key).map(|d| (d.id, key.model))
+        });
+        let mut first = None;
+        for (id, model) in sides.into_iter().flatten() {
+            let want = if first == Some(model) { 2 } else { 1 };
+            first = Some(model);
+            let unit = self.devs.iter().find(|d| d.id == id).map_or(want, |d| d.key.unit);
+            if unit != want {
+                self.renumber(model, [unit, want], b, &mut list);
+            }
+        }
+        for (role, tokens) in &list {
+            self.put(*role, (!tokens.is_empty()).then(|| tokens.clone()), b);
+        }
+        for (id, model) in sides.into_iter().flatten() {
+            self.all_known(model);
             // (Its name is kept: it is shown when it is away.)
-            self.known(token.device);
+            if let Some(key) = self.devs.iter().find(|d| d.id == id).map(|d| d.key) {
+                self.known(key);
+            }
         }
-        Ok(())
     }
 
     /// The left stick becomes the right one, and the right the left.
@@ -622,24 +709,22 @@ impl Joy {
                 d
             }
         };
+        // A lever's whole line goes across; Coin and Start stay, and only
+        // the sticks' tokens in them change hands.
         let pairs = lever_roles().flat_map(|p| [(p[0], p[1]), (p[1], p[0])]);
-        let cabinet = [RoleKind::Coin, RoleKind::Start].map(|k| (k, k));
-        // Read all before any is changed.
-        let now: Vec<(RoleKind, Option<JoyToken>)> = pairs
-            .chain(cabinet)
-            .map(|(to, from)| {
-                let slot = Joy::slot(b, RoleRef::Role(from));
-                let t = slot.and_then(|s| b.joy_for(s).first().copied());
-                let t = if to == from { t.map(|t| JoyToken { device: other(t.device), ..t }) } else { t };
-                (to, t)
-            })
-            .collect();
-        for (role, token) in now {
-            let at = Target { role: RoleRef::Role(role), scope: Scope::Kind };
-            match token {
-                Some(t) => self.set_sticks(&[(role, t)], b).map_err(|_| JoyError("That can't be swapped".into()))?,
-                None => self.inherit(&at, ClassSel::Named, b),
-            }
+        let mut now: Vec<_> = pairs.map(|(to, from)| (to, self.line(from, b))).collect();
+        for role in [RoleKind::Coin, RoleKind::Start] {
+            let Some(line) = self.line(role, b).filter(|v| v.iter().any(|t| [l, r].contains(&t.device))) else {
+                continue;
+            };
+            now.push((role, Some(line.into_iter().map(|t| JoyToken { device: other(t.device), ..t }).collect())));
+        }
+        // (All read before any is changed.)
+        for (role, tokens) in now {
+            self.put(role, tokens, b);
+        }
+        for model in [l.model, r.model] {
+            self.all_known(model);
         }
         Ok(())
     }
