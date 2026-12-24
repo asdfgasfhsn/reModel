@@ -755,7 +755,7 @@ spec (with our repo and official documents); a third agent checked for copying.
 
 The 8 ms output tick is our own choice.
 
-**Scope**: `indy500`, Linux, the command line. No screens yet (a mockup comes first).
+**Scope**: `indy500`, Linux. Settings > Controls > Wheel force, and the command line.
 Other games and systems get no wheel force; pad rumble is as before. Nothing touches
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
 
@@ -786,8 +786,12 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   game started and the race clock runs.
 - Ramped in over a second after any stop, jump or replug.
 - Stops: pause, menu, photo mode, state load, leaving, quitting, lost focus, 150 ms
-  without a game frame (judged by the output thread's clock), F10 and an upload error
-  (both until restart). No force in link, network or `--fast` runs.
+  without a game frame (judged by the output thread's clock), F10 or the stop key (until
+  turned on again from the pause menu) and an upload error (until restart). No force in
+  link, network or `--fast` runs.
+- The screens' own pushes are the test's only: pulses of 20% at most, warned 3 s ahead,
+  and the stop step's steady push, 15% at most, which needs renewing every 300 ms (a hung
+  screen lets go) and ends after 30 s.
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
   leaves the wheel free. A killed one has its effects erased by the kernel.
 - A panic in the output thread stops the force, puts autocentre back and turns force off.
@@ -810,16 +814,17 @@ such force.
 - One frame with no byte keeps the push.
 - A wheel whose rotation is not set in reModel is taken to turn 270 degrees for arming
   and 900 for the swing detector: the larger turn, the sooner it stops.
-- The stop key is F10, not yet bindable. Esc stops like the menu does, not until
-  restart.
-- `devices.txt` has `wheel_tested` and `wheel_centring` beside the spec's keys.
+- The stop key or wheel button is the player's (F10 always works too). Esc stops like
+  the menu does, not until restart.
+- The direction question is answered by turning 45 degrees and holding for 0.7 s.
+- `devices.txt` has `wheel_tested`, `wheel_centring` and `wheel_stop` beside the spec's
+  keys.
 
 **Testing**: `make test` (recorder and made-up wheel), `make virtual-wheel-test` (a
 virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside it),
 `make wheel-rom-test` (the game itself), `make wheel-replay LOG=FILE`.
 
-**Not done**: the screens, a bindable stop key, other games, a damper, Windows, and
-everything only a wheel can settle.
+**Not done**: other games, a damper, Windows, and everything only a wheel can settle.
 
 ## Sources
 

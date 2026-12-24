@@ -1404,10 +1404,28 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 ### Wheel force
 
-Experimental: force feedback to a steering wheel, in `indy500` only, on Linux only, and
-from the command line only for now. **Nobody has tried it on a real wheel.** A powered
-wheel moves hard enough to hurt: keep your thumbs outside the spokes, and keep children
-and pets away from it.
+Experimental: force feedback to a steering wheel, in `indy500` only, on Linux only.
+**Nobody has tried it on a real wheel.** A powered wheel moves hard enough to hurt: keep
+your thumbs outside the spokes, and keep children and pets away from it.
+
+1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
+2. On the same page, open **Wheel force** and turn it on. The first time, a short test
+   in four steps runs first; leaving it at any point leaves force off.
+   - **Before you start**: what to check.
+   - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
+     which way it went: turn the wheel that way and hold it, press the left or right
+     arrow, or use the on-screen buttons. Any button on the wheel pushes again.
+   - **Stop key**: the wheel pushes gently until you press the key or wheel button you
+     want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
+     already uses it, you are asked first.
+   - **Strength**: 30% to start, 60% at most. **Try it** pushes each way, at 20% at most.
+3. Play.
+
+| Press | What it does |
+|---|---|
+| F10, or your stop key or button | stops the force at once, in the test and in a game |
+| Pause, then **Wheel force** | turns a stopped force on again |
+| Esc, the menu, photo mode, another window | stops it until you are back, then it fades in |
 
 Only Logitech's G29, G27, G25, DFGT, DFP and older wheels get any force. The G920 and
 G923 get none yet (their commands queue, and it is not proven that rumble would stay out
@@ -1415,29 +1433,22 @@ of the way), and neither do direct drive wheels or wheels reModel does not know 
 other makes, for now). Two connected wheels of the same model get none: unplug one. A G29
 on Linux needs the switch behind its lights at PS3.
 
-1. Set the wheel up first (Settings > Controls, **Set up**), with the game's steering on it.
-2. Run `remodel-play --wheel-force-test` (`make wheel-test`) from a terminal. The wheel
-   gives a small push each way, after telling you to put your hands back, and asks which
-   way it went; Ctrl-C stops it. Until this
-   has passed, no game gets any force. It then asks whether to turn force on.
-3. Play. `--wheel-force off|on` overrides the wheel's setting for one run.
+The wheel stays free until you have turned it by a few degrees and a race is running:
+nothing happens in the attract mode or the menus. In `indy500` you feel the walls (a kick
+away from them) and the centring. There is no cornering force in this game, so outside a
+contact the wheel only centres. A wheel without a spring effect (a G29 on the stock
+kernel driver) centres with its own autocentre; if reModel is killed outright it stays
+on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
 
-**F10 turns the force off** until reModel is restarted (no game can use F10 as a key). Esc, the menu, photo mode, a
-window that is not focused and a game that stops sending frames stop it too; it comes
-back over a second. The wheel stays free until you have turned it by a few degrees and
-a race is running: nothing happens in the attract mode or the menus.
+A wheel that starts swinging has its force halved, then stopped until you leave the game.
 
-In `indy500` you feel the walls (a kick away from them) and the centring. There is no
-cornering force in this game, so outside a contact the wheel only centres. A wheel
-without a spring effect (a G29 on the stock kernel driver) centres with its own
-autocentre; if reModel is killed outright it stays on, at a quarter at most, until
-reModel next starts or the wheel is plugged in again.
-
-The settings are kept per wheel model in `devices.txt`: `wheel_force = on`,
-`wheel_strength = 0..60` (percent of the wheel's full force, default 30), `wheel_min =
-0..15` (smallest force), `wheel_centring = 0..100`, and `wheel_invert` and
-`wheel_tested`, which the test writes. `--ff-log FILE` adds what the wheel was sent to
-each line: attach it to a report.
+From a terminal: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
+`--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
+what the wheel was sent to each line (attach it to a report). The settings are kept per
+wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (percent of the
+wheel's full force), `wheel_min = 0..15` (smallest force), `wheel_centring = 0..100`,
+`wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
+test writes.
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a
 line each (`topskatr 3144 1234567890 ae`: set, game frame, bus cycle,
@@ -3048,7 +3059,7 @@ The player's own keys are the same for every game:
 | F6 | the steering feel, or Direct and back (A/B; "Steering feel", below): a notice says which is on; kept for the game being played, not saved |
 | F7 | the performance overlay: Off, Compact, Full, Off ("Performance overlay", below); saved |
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, Take photo or A takes the photo, B leaves), never a panel over the picture |
-| F10 | wheel force off, while a wheel has it ("Wheel force", above) |
+| F10 | wheel force off, while a wheel has it; the pause menu turns it on again ("Wheel force", above) |
 | F11 | fullscreen |
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).

@@ -43,7 +43,7 @@ Licences are each file's or repository's own. Nothing of these projects is in ou
 | UP | JacKeTUs/universal-pidff (`README.md`) | efd9b4af075d | GPL-2.0-or-later (file headers) |
 | SM | JacKeTUs/simagic-ff (`README.md`, part of `hid-simagic.c`) | 6fa8c4bc6e9a | GPL-2.0-or-later (file headers) |
 | SDL | libsdl-org/SDL: `SDL_haptic.h`, `SDL_hints.h`, `src/haptic/**`, wheel id list in `SDL_joystick.c`, open calls in the Linux joystick file, `README-linux.md` | release-3.4.22 | Zlib |
-| FFB | Boomslangnz/FFBArcadePlugin: `DllMain` (C++; device set-up and effect functions only), `Common Files/Game.h`, `README.md` | 85bdf2a56ff0 | GPL-3.0 |
+| FFB | Boomslangnz/FFBArcadePlugin: `DllMain.cpp` (device set-up and effect functions only), `Common Files/Game.h`, `README.md` | 85bdf2a56ff0 | GPL-3.0 |
 | MS-x | learn.microsoft.com, DirectInput: MS-dir (Effect Direction, ee417536), MS-eff (DIEFFECT, ee416616), MS-set (SetParameters, ee417952), MS-coop (Cooperative Levels, ee416848), MS-prop (SetProperty, ee417929), MS-load (Downloading and Unloading Effects, ee416813), MS-cmd (SendForceFeedbackCommand, ee417918) | read 2026-12-25 | docs |
 | WGI | learn.microsoft.com: Racing Wheel and Force Feedback; `ForceFeedbackMotor`; `ConstantForceEffect.SetParameters`; `RawGameController`; `ConditionForceEffect.SetParameters` (search summary only) | read 2026-12-25 | docs |
 | PID | usb.org, Device Class Definition for Physical Interface Devices | 1.0 (`pid1_01.pdf`) | docs |
@@ -54,7 +54,7 @@ Licences are each file's or repository's own. Nothing of these projects is in ou
 
 Downloaded, nothing used: the kernel's `hid-tmff.c`; new-lg4ff's `hid-lg.c`; hid-fanatecff's `hid-ftec.h`;
 universal-pidff's `.c` file and install script; SDL's `CMakeLists.txt`; FFB Arcade Plugin's
-`Common Files/Game` C++ source.
+`Common Files/Game.cpp`.
 
 ## A. Library or own backends
 

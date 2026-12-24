@@ -10,7 +10,22 @@ cd "$(dirname "$0")/.."
 BASE=tools/provenance-baseline.txt
 PAT='\b[A-Za-z0-9_]+\.(cpp|cxx|ipp|hpp)\b|mame master|mamedev|src/mame/|src/devices/(cpu|sound|video|machine)/|supermodel/src|github\.com/trzy|mednafen'
 SELF='^(tools/provenance-check\.sh|tools/provenance-baseline\.txt|Makefile|CLAUDE\.md)$'
-now=$(git ls-files -z --cached --others --exclude-standard | grep -zvE "$SELF" | xargs -0 grep -I -c -i -E "$PAT" 2>/dev/null | grep -v ':0$' | awk -F: '{print $NF" "substr($0,1,length($0)-length($NF)-1)}' | sort -k2) || true
+# The one exception (CLAUDE.md, clean-room: never copy or consult other
+# emulators' code). Wheel force's specification was written by a separate
+# reader of other projects' code, at the owner's decision, so that the
+# implementer never saw it (docs/force-feedback.md, section 8); it must name
+# what that reader read. Only the FFB Arcade Plugin's two file names are let
+# through, and only in that document.
+SPEC=docs/force-feedback-spec.md
+SPEC_NAMES='DllMain\.cpp|Common Files/Game\.cpp'
+now=$( {
+    git ls-files -z --cached --others --exclude-standard | grep -zvE "$SELF" | grep -zvxF "$SPEC" \
+        | xargs -0 grep -I -c -i -E "$PAT" 2>/dev/null | grep -v ':0$' | awk -F: '{print $NF" "substr($0,1,length($0)-length($NF)-1)}'
+    if [ -f "$SPEC" ]; then
+        n=$(sed -E "s~$SPEC_NAMES~~g" "$SPEC" | grep -c -i -E "$PAT" || true)
+        [ "$n" = 0 ] || echo "$n $SPEC"
+    fi
+} | sort -k2) || true
 if [ "${1:-}" = --update ]; then
     printf '%s\n' "$now" | sed '/^$/d' > "$BASE"
     echo "provenance-check: baseline rewritten ($(wc -l < "$BASE") files)"
