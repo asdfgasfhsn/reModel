@@ -320,6 +320,15 @@ fn every_setting_has_exactly_one_home() {
 
 /// The real pages for `make kit-gallery`, by name: the launcher's, and a
 /// driving game's with everything on.
+pub fn stopped_panel() -> Screen {
+    let game = romset::games::playable("indy500").unwrap();
+    let mut pages = Pages::default();
+    pages.wheel.stop_key();
+    pages.panel = Some(Panel::Esc);
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    build(&mut pages, &scene, (Section::Picture, None)).0
+}
+
 pub fn gallery_screens() -> Vec<(String, Screen)> {
     let game = romset::games::playable("daytona").unwrap();
     let [plain, all, _] = settings();
@@ -738,4 +747,245 @@ fn removing_the_style_keeps_smooth_motion_set_by_hand() {
     s.reset_keys("daytona", picture::style_keys());
     let after = s.resolve("daytona").0;
     assert_eq!((after.preset, after.smooth), (Preset::Original, hand));
+}
+
+/// The settings screen over `indy500` with a made-up wheel, driven as a
+/// player does: egui's keys and pointer.
+struct Player {
+    ctx: egui::Context,
+    pages: Pages,
+    desk: controls::scenes::Desk,
+    settings: GameSettings,
+    time: f64,
+}
+
+impl Player {
+    fn new() -> Player {
+        let mut desk = controls::scenes::Desk::new("indy500");
+        desk.force_wheel(controls::force_scenes::G29, "Logitech G29");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut pages = Pages::default();
+        std::mem::swap(&mut pages.wheel, &mut desk.force);
+        pages.open(Section::Controls, false);
+        let mut s = Player { ctx, pages, desk, settings: GameSettings::default(), time: 0.0 };
+        s.pages.controls_tab(0);
+        s.frames(3);
+        s
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        self.time += 0.02;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let game = romset::games::playable("indy500").unwrap();
+        let scene = Scene { from: From::Game, game, s: self.settings.clone(), own: [false; KEYS.len()], inherit: None };
+        let (pages, settings, rig) = (&mut self.pages, &mut self.settings, &mut self.desk.rig);
+        let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+        let mut picture = crate::menu::PictureState::default();
+        let mut out = with_view(&scene, |view| {
+            self.ctx.run_ui(raw, |ui| {
+                let mut prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+                let devices = Devices { joy: &mut rig.j, bindings: Some(&mut rig.b) };
+                let mut actions = Vec::new();
+                pages.show(ui.ctx(), settings, &mut prefs, view, Some(devices), &mut actions, &mut picture);
+            })
+        });
+        out.textures_delta.clear();
+    }
+
+    fn frames(&mut self, n: usize) {
+        (0..n).for_each(|_| self.frame(Vec::new()));
+    }
+
+    /// `ms` pass on the screen's clock.
+    fn pass(&mut self, ms: u64) {
+        for _ in 0..ms / 100 {
+            self.pages.skew += std::time::Duration::from_millis(100);
+            self.frame(Vec::new());
+        }
+        // (The output thread keeps its own time.)
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        self.frames(2);
+    }
+
+    fn key(&mut self, key: egui::Key) {
+        let press = |pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        self.frame(vec![press(true)]);
+        self.frame(vec![press(false)]);
+        // (A step's first button ignores a press just after it appears.)
+        self.time += 1.0;
+        self.frames(2);
+    }
+
+    fn pointer(&mut self, at: egui::Pos2, pressed: bool) {
+        let button = egui::PointerButton::Primary;
+        let click = egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+        self.frame(vec![egui::Event::PointerMoved(at), click]);
+    }
+
+    fn click_at(&mut self, at: egui::Pos2) {
+        self.time += 1.0;
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.pointer(at, true);
+        self.pointer(at, false);
+        self.frames(2);
+    }
+
+    fn rect(&self, id: egui::Id) -> egui::Rect {
+        self.ctx.read_response(id).expect("on screen").rect
+    }
+
+    /// A row, scrolled into view.
+    fn row(&mut self, id: &str) -> egui::Rect {
+        self.pages.focus(id);
+        self.frames(40);
+        self.pages.kit.row_rect(id).expect("on screen")
+    }
+
+    fn button(&mut self, i: usize) {
+        let at = self.rect(crate::kit::button_id(i)).center();
+        self.click_at(at);
+    }
+
+    fn saved(&self) -> crate::wheel_force::Saved {
+        self.desk.rig.j.wheel_saved(self.pages.wheel.here().unwrap().key)
+    }
+
+    fn at(&self) -> usize {
+        self.pages.wheel.run().expect("a run").at()
+    }
+
+    fn wheel_button(&mut self, n: u16) {
+        let e = romset::bindings::joy::Element::button(0x120 + n);
+        let now = self.desk.rig.now;
+        self.pages.wheel.input(controls::scenes::WHEEL, e, 1.0, now);
+        self.frames(3);
+    }
+}
+
+#[test]
+fn the_first_run_by_keyboard() {
+    use egui::Key;
+    let mut s = Player::new();
+    s.pages.focus(controls::FORCE_ROW);
+    s.frames(2);
+    s.key(Key::Enter);
+    s.key(Key::ArrowRight);
+    assert_eq!(s.at(), 0, "On starts the test");
+    s.key(Key::Enter);
+    assert_eq!(s.at(), 1);
+    s.pass(3200);
+    s.pass(1400);
+    s.key(Key::ArrowLeft);
+    s.pass(3200);
+    s.pass(1400);
+    s.key(Key::ArrowRight);
+    assert_eq!(s.at(), 2);
+    s.pass(3400);
+    // (As the player's loop gives it while the screen listens.)
+    assert!(s.pages.listens() && !s.pages.listens_to_pads());
+    s.pages.caught(None, Capture::Key("KeyK".into()));
+    s.frames(3);
+    assert_eq!(s.at(), 3);
+    // Up to the slider, one step up, and down to the buttons again.
+    // On the slider: one step up, then down to the buttons.
+    s.key(Key::ArrowRight);
+    s.key(Key::ArrowDown);
+    s.key(Key::ArrowRight);
+    s.key(Key::Enter);
+    let saved = s.saved();
+    assert!(s.pages.wheel.run().is_none() && saved.on && saved.tested, "{saved:?}");
+    assert_eq!(saved.strength, Some(35), "the slider works in a step's block");
+    assert_eq!(saved.stop, crate::wheel_force::Stop::Key(winit::keyboard::KeyCode::KeyK));
+}
+
+#[test]
+fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
+    let mut s = Player::new();
+    let at = s.row(controls::FORCE_ROW).center();
+    s.click_at(at);
+    // The switch's right half is On.
+    let r = s.row(controls::FORCE_ROW);
+    s.click_at(egui::pos2(r.right() - 32.0, r.center().y));
+    assert_eq!(s.at(), 0, "On starts the test");
+    s.button(0);
+    s.pass(3200);
+    s.pass(1400);
+    s.button(0);
+    s.pass(3200);
+    s.pass(1400);
+    s.button(1);
+    assert_eq!(s.at(), 2);
+    s.pass(3400);
+    s.wheel_button(9);
+    assert_eq!(s.at(), 3);
+    // Drag the slider to its far end.
+    let r = s.pages.kit.row_rect("wheel-strength").expect("on screen");
+    let from = egui::pos2(r.right() - 160.0, r.center().y);
+    s.time += 1.0;
+    s.pointer(from, true);
+    for x in 1..=10 {
+        s.frame(vec![egui::Event::PointerMoved(from + egui::vec2(20.0 * x as f32, 0.0))]);
+    }
+    s.pointer(from + egui::vec2(200.0, 0.0), false);
+    s.frames(2);
+    assert_eq!(s.pages.wheel.run().unwrap().saved.strength, Some(60));
+    s.button(1);
+    let saved = s.saved();
+    assert!(saved.on && saved.tested && saved.strength == Some(60), "{saved:?}");
+}
+
+#[test]
+fn leaving_by_esc_or_stop_here_leaves_it_off() {
+    let mut s = Player::new();
+    s.pages.focus(controls::FORCE_ROW);
+    s.frames(2);
+    s.key(egui::Key::Enter);
+    s.key(egui::Key::ArrowRight);
+    s.key(egui::Key::Escape);
+    assert!(s.pages.wheel.run().is_none() && !s.saved().on && !s.saved().tested);
+    s.pages.focus(controls::FORCE_ROW);
+    s.frames(2);
+    s.key(egui::Key::ArrowRight);
+    s.button(1);
+    assert!(s.pages.wheel.run().is_none() && !s.saved().on && !s.saved().tested);
+}
+
+#[test]
+fn the_pause_menu_turns_a_stopped_force_on_again() {
+    let row = |p: &Pages| {
+        let game = romset::games::playable("indy500").unwrap();
+        let own = [false; KEYS.len()];
+        let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
+        let screen = with_view(&scene, |view| {
+            let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+            let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+            p.build(&GameSettings::default(), &prefs, view).0
+        });
+        assert_eq!(limits::problems(std::slice::from_ref(&screen), &[]), Vec::<String>::new());
+        format!("{screen:?}").contains("\"wheel-force\"")
+    };
+    let mut pages = Pages::default();
+    pages.show_panel(true, false);
+    assert!(!row(&pages), "not while it is not stopped");
+    pages.wheel.stop_key();
+    assert!(row(&pages));
+    let game = romset::games::playable("indy500").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    with_view(&scene, |view| {
+        let on = Event::Set("wheel-force".into(), Value::Index(1));
+        assert!(pages.panel_event(&on, view, &mut Vec::new()));
+    });
+    assert!(!pages.wheel.stopped() && !row(&pages));
 }

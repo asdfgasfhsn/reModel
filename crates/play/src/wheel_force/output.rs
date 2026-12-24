@@ -45,6 +45,8 @@ pub struct Inbox {
     pub tune: Tune,
     /// The push test's pulse: a number of its own, and the push.
     pub pulse: (u32, f32),
+    /// The stop step's steady push ([`Engine::hold`]).
+    pub hold: Option<(Instant, f32)>,
     pub quit: bool,
     /// Test hook: the thread hangs.
     #[cfg(test)]
@@ -205,6 +207,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             engine.frame(f);
         }
         engine.paused = i.paused;
+        engine.hold = i.hold;
         if std::mem::replace(&mut pulses, i.pulse.0) != i.pulse.0 {
             engine.pulse(i.pulse.1, now);
         }

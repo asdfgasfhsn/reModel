@@ -309,6 +309,11 @@ impl Controls {
                 p.meters = self.pad_meters(v, Some(false));
                 "Triggers and sticks"
             }
+            Sub::Force => {
+                let offer = self.offer.clone().unwrap_or(crate::wheel_force::Offer::Ready(None));
+                self.force_page(&offer, v, p);
+                "Wheel force"
+            }
             Sub::Rumble => {
                 let on = s.force_feedback == ff::Mode::Rumble;
                 let gain = slider(0.0, 100.0, 10.0, s.ff_gain.unwrap_or(0) as f32, "%", Some("Auto"));

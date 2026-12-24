@@ -2191,6 +2191,14 @@ struct PreviewState {
     wanted: Option<String>,
 }
 
+/// A named device's button, for wheel force: its stop button, and what the
+/// first run takes.
+fn wheel_input(wheel: &mut wheel_force::Force, e: &joy::source::SrcEvent, now: Instant) {
+    if let joy::source::SrcEvent::Value(id, element, value) = e {
+        wheel.input(*id, *element, *value, now);
+    }
+}
+
 struct Play {
     opts: Options,
     settings: Settings,
@@ -2371,8 +2379,6 @@ struct Play {
     /// Controller rumble for the running game (`ff`), and `--ff-log`'s file.
     ff: Option<ff::Run>,
     ff_log: Option<std::io::BufWriter<std::fs::File>>,
-    /// Steering wheel force feedback (`wheel_force`).
-    wheel: wheel_force::Force,
     /// `--stick-log`: the log.
     stick_log: Option<sticklog::StickLog>,
     /// `--record`: the recording of the game being played, and whether
@@ -2907,7 +2913,7 @@ impl Play {
             f.release();
         }
         self.ff = None;
-        self.wheel.leave();
+        self.menu.pages.wheel.leave();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -4747,6 +4753,7 @@ impl Play {
                     self.last_input = now;
                     self.pad_events += 1;
                 }
+                raw.iter().for_each(|e| wheel_input(&mut self.menu.pages.wheel, e, now));
                 raw.drain(..).for_each(|e| self.joy.event(e, now));
                 let Some((ev, named)) = next else { break };
                 inputcheck::with(|l| {
@@ -4886,6 +4893,7 @@ impl Play {
         if let Some(r) = &mut self.joy_replay {
             r.at = secs;
             let evs = joy::source::JoySource::events(r);
+            evs.iter().for_each(|e| wheel_input(&mut self.menu.pages.wheel, e, now));
             evs.into_iter().for_each(|e| self.joy.event(e, now));
         }
         // A press in the launcher, the menu or photo mode is not the game's.
@@ -5553,13 +5561,14 @@ impl Play {
     fn ff_start(&mut self, s: &mut Session, values: &GameSettings) {
         self.ff = None;
         s.machine.bus.ff_tap = None;
-        self.wheel.leave();
+        self.menu.pages.wheel.leave();
         let wheel = s.game.id == wheel_force::GAME
             && !s.preview
             && s.link.is_none()
             && s.net.is_none()
             && !self.opts.fast
-            && self.wheel.cli.unwrap_or_else(|| self.joy.wheel_wanted());
+            // (Turned on in the menu, it starts in the game being played.)
+            && self.menu.pages.wheel.cli != Some(false);
         let want = values.force_feedback == ff::Mode::Rumble;
         if want && cfg!(target_os = "macos") {
             println!("ff            no rumble on macOS (gilrs has none there)");
@@ -5584,7 +5593,7 @@ impl Play {
         s.machine.bus.ff_tap = Some(Vec::new());
         self.ff = Some(run);
         if wheel {
-            self.wheel.start();
+            self.menu.pages.wheel.start();
         }
     }
 
@@ -5601,11 +5610,12 @@ impl Play {
         let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
         let mut wheel_fields = String::new();
-        if self.wheel.active() {
+        if self.menu.pages.wheel.active() {
             let steering = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g)).map(|w| w.1);
             let driven = wheel_force::driven(|at, n| bus.peek(at, n));
-            wheel_fields = self.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
-            if let Some(notice) = self.wheel.take_notice() {
+            wheel_fields =
+                self.menu.pages.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
+            if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
             }
         }
@@ -5636,7 +5646,7 @@ impl Play {
     fn is_force_wheel(&self, id: gilrs::GamepadId) -> bool {
         let Some(p) = self.gilrs.as_ref().and_then(|g| g.connected_gamepad(id)) else { return false };
         let on = self.joy.wheel_on((p.vendor_id(), p.product_id()), p.os_name());
-        p.vendor_id().zip(p.product_id()).is_some_and(|usb| self.wheel.has_wheel(usb, on))
+        p.vendor_id().zip(p.product_id()).is_some_and(|usb| self.menu.pages.wheel.has_wheel(usb, on))
     }
 
     /// A pad of the player's gilrs as the gilrs that rumbles knows it (the
@@ -5685,10 +5695,18 @@ impl Play {
         #[cfg(target_os = "linux")]
         if let Some(g) = &self.gilrs {
             use gilrs::LinuxGamepadExt;
-            self.wheel.restore(|usb| {
+            if self.menu.on_pages() {
+                let paths = g.gamepads().map(|p| (usize::from(p.0), p.1.devpath().to_path_buf())).collect();
+                self.menu.pages.wheel.set_paths(paths);
+            }
+            self.menu.pages.wheel.restore(|usb| {
                 let mut pads = g.gamepads().filter(|p| p.1.vendor_id().zip(p.1.product_id()) == Some(usb));
                 pads.next().map(|p| p.1.devpath().to_path_buf())
             });
+        }
+        // The first run ends with its screen.
+        if !self.menu.on_pages() {
+            self.menu.pages.wheel.end_run();
         }
         if self.ff_test.as_ref().is_some_and(|t| Instant::now() >= t.until) {
             self.ff_test = None;
@@ -5761,9 +5779,29 @@ impl Play {
         }
     }
 
+    /// A key, before anything else has it: the wheel's stop key, and Esc.
+    /// True: it was F10 stopping the force, and is done with.
+    fn wheel_key(&mut self, code: KeyCode) -> bool {
+        let wheel = &mut self.menu.pages.wheel;
+        if !(wheel.live() || wheel.run().is_some()) {
+            return false;
+        }
+        if code == KeyCode::Escape {
+            wheel.pause();
+        }
+        if !wheel.stops(code) {
+            return false;
+        }
+        wheel.stop_pressed();
+        if let Some(notice) = self.menu.pages.wheel.take_notice() {
+            self.menu.warn(notice);
+        }
+        code == wheel_force::STOP_KEY
+    }
+
     /// Stop all rumble (paused, in the menu, quitting).
     fn ff_stop(&mut self) {
-        self.wheel.pause();
+        self.menu.pages.wheel.pause();
         if let Some(f) = &mut self.ff {
             f.stop();
         }
@@ -9029,14 +9067,9 @@ impl ApplicationHandler<Wake> for Play {
         watch::run!(watch::MAIN, "window event");
         // Before anything else: the wheel's stop key, and Esc.
         if let WindowEvent::KeyboardInput { event: k, .. } = &event {
-            if k.state == ElementState::Pressed && !k.repeat && self.wheel.live() {
-                match k.physical_key {
-                    PhysicalKey::Code(wheel_force::STOP_KEY) => {
-                        self.wheel.stop_key();
-                        return self.menu.warn("Wheel force off until reModel is restarted");
-                    }
-                    PhysicalKey::Code(KeyCode::Escape) => self.wheel.pause(),
-                    _ => {}
+            if let (ElementState::Pressed, false, PhysicalKey::Code(code)) = (k.state, k.repeat, k.physical_key) {
+                if self.wheel_key(code) {
+                    return;
                 }
             }
         }
@@ -9044,7 +9077,7 @@ impl ApplicationHandler<Wake> for Play {
         match &event {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
-                self.wheel.focus(*f);
+                self.menu.pages.wheel.focus(*f);
                 // (A button let go elsewhere is never heard of.)
                 if let (false, Some(m)) = (*f, &mut self.photo) {
                     m.drag = None;
@@ -9369,7 +9402,6 @@ impl Play {
             sound_log: None,
             ff: None,
             ff_log: None,
-            wheel: Default::default(),
             stick_log: None,
             rec: None,
             rec_used: false,
@@ -9587,8 +9619,8 @@ fn main() {
     }
     report::facts().cli_game = opts.game.is_some();
     let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
-    play.wheel.cli = play.opts.wheel_force;
-    play.wheel.keep_in(settings::data_dir());
+    play.menu.pages.wheel.cli = play.opts.wheel_force;
+    play.menu.pages.wheel.keep_in(settings::data_dir());
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);

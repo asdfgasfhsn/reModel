@@ -31,7 +31,7 @@ mod system;
 mod tests;
 mod tune;
 #[cfg(test)]
-pub use tests::gallery_screens;
+pub use tests::{gallery_screens, stopped_panel};
 
 use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
@@ -485,6 +485,11 @@ enum Quitting {
 #[derive(Default)]
 pub struct Pages {
     kit: Kit,
+    /// The player's wheel force: the screens show it and the game drives it.
+    pub wheel: crate::wheel_force::Force,
+    /// Time passed on a test's clock.
+    #[cfg(test)]
+    skew: std::time::Duration,
     section: Section,
     /// The side panel's page that shows, in the settings screen's place.
     panel: Option<Panel>,
@@ -808,6 +813,13 @@ impl Pages {
                 self.panel = Some(Panel::Esc);
                 self.kit.focus(from);
             }
+            // The wheel's force, stopped by its key: On lifts that.
+            Event::Set(id, Value::Index(i)) if id == esc::WHEEL => {
+                if *i == 1 {
+                    self.wheel.resume();
+                    self.kit.focus(esc::RESUME);
+                }
+            }
             // (No search over the panel.)
             Event::Find => {}
             _ => return false,
@@ -880,7 +892,9 @@ impl Pages {
         let tunes = view.playing.is_some() && view.picture.is_some();
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
-            let side = esc::build(&cx, panel, &esc::Facts { waiting: self.waiting, pictures }, &mut out);
+            let stopped = self.wheel.stopped();
+            let facts = esc::Facts { waiting: self.waiting, pictures, stopped };
+            let side = esc::build(&cx, panel, &facts, &mut out);
             let over = match self.quitting {
                 Some(_) => Some(esc::quit_list(esc::leaving(view))),
                 None => self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0),
@@ -945,6 +959,8 @@ impl Pages {
         picture: &mut PictureState,
     ) -> Option<Leave> {
         let now = Instant::now();
+        #[cfg(test)]
+        let now = now + self.skew;
         let mut leave = None;
         // (A game that ended took its dock with it.)
         if view.playing.is_none() || view.picture.is_none() {
@@ -998,6 +1014,7 @@ impl Pages {
                             testing: view.rumble.testing,
                             never: cfg!(target_os = "macos"),
                         },
+                        force: &mut self.wheel,
                         focused: focused.as_deref(),
                         now,
                     }),
@@ -1150,6 +1167,36 @@ impl Pages {
                 })
             });
             picture.move_divider(steps);
+        }
+        // Left and right answer which way the wheel pushed.
+        if on_controls && self.save.is_none() && self.wheel.asks_side() {
+            let mut side = None;
+            pad.retain(|p| match p.0 {
+                Nav::Left | Nav::Right => {
+                    side = Some(p.0 == Nav::Right);
+                    false
+                }
+                _ => true,
+            });
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    let egui::Event::Key { key, pressed, repeat, .. } = e else { return true };
+                    let right = match key {
+                        egui::Key::ArrowLeft => false,
+                        egui::Key::ArrowRight => true,
+                        _ => return true,
+                    };
+                    if *pressed && !*repeat {
+                        side = Some(right);
+                    }
+                    false
+                })
+            });
+            if let Some(mut v) = lent!(settings) {
+                if let Some(right) = side {
+                    self.controls.answer_side(right, &mut v);
+                }
+            }
         }
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });

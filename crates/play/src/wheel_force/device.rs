@@ -2,6 +2,50 @@
 //! `devices.txt`.
 
 use super::engine::{Tune, MIN_MAX, STRENGTH_DEFAULT, STRENGTH_MAX};
+use romset::bindings::joy::{Element, ElementKind};
+use winit::keyboard::KeyCode;
+
+/// The player's own stop input, beside F10 (which always works).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stop {
+    #[default]
+    F10,
+    Key(KeyCode),
+    /// A button of the wheel.
+    Button(Element),
+}
+
+impl Stop {
+    /// As the screens and notices name it.
+    pub fn name(self) -> String {
+        match self {
+            Stop::F10 => "F10".into(),
+            Stop::Key(k) => {
+                crate::controls::code_name(k).map_or("a key".into(), |c| romset::bindings::Input::Key(c.into()).text())
+            }
+            Stop::Button(e) if e.page != 0 => format!("Button {e}"),
+            // (As the Controls page numbers them: Windows counts from 0.)
+            Stop::Button(e) => format!("Button {}", u32::from(e.n) + u32::from(cfg!(windows))),
+        }
+    }
+
+    fn parse(v: &str) -> Option<Stop> {
+        if let Some(code) = v.strip_prefix("key:") {
+            return crate::controls::key_code(code).map(Stop::Key);
+        }
+        let (n, page) = v.strip_prefix("button:")?.split_once(':')?;
+        let e = Element { kind: ElementKind::Button, n: n.parse().ok()?, page: page.parse().ok()? };
+        Some(Stop::Button(e))
+    }
+
+    fn text(self) -> Option<String> {
+        match self {
+            Stop::F10 => None,
+            Stop::Key(k) => crate::controls::code_name(k).map(|c| format!("key:{c}")),
+            Stop::Button(e) => Some(format!("button:{}:{}", e.n, e.page)),
+        }
+    }
+}
 
 /// How the wheel's driver takes commands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,21 +76,40 @@ impl Driver {
 const LOGITECH: u16 = 0x046d;
 const MOZA: u16 = 0x346e;
 
+/// Why a wheel model gets no force.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The G920 and G923.
+    Queued,
+    /// A G29 with its switch at PS4.
+    Switch,
+    DirectDrive,
+    Unknown,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Refusal::Queued => "the G920 and G923 get no force yet: rumble commands might run beside the force",
+            Refusal::Switch => "set the switch behind the lights to PS3 and plug the wheel in again",
+            Refusal::DirectDrive => "direct drive wheels get no force yet",
+            Refusal::Unknown => "reModel does not know this wheel; it may be direct drive, which gets no force yet",
+        })
+    }
+}
+
 /// The driver of a wheel we know to be gear or belt driven, or why it gets no
 /// force. Only wheels on the list: any other may be direct drive, which is
 /// refused.
-pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, &'static str> {
-    let unknown = "reModel does not know this wheel; it may be direct drive, which gets no force yet";
+pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, Refusal> {
     match usb {
         Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
         // (G920 and G923: they queue commands, and it is not proven that
         // the rumble thread stays out of the way.)
-        Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => {
-            Err("the G920 and G923 get no force yet: rumble commands might run beside the force")
-        }
-        Some((LOGITECH, 0xc260)) => Err("set the switch behind the lights to PS3 and plug the wheel in again"),
-        Some((MOZA, _)) => Err("direct drive wheels get no force yet"),
-        _ => Err(unknown),
+        Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => Err(Refusal::Queued),
+        Some((LOGITECH, 0xc260)) => Err(Refusal::Switch),
+        Some((MOZA, _)) => Err(Refusal::DirectDrive),
+        _ => Err(Refusal::Unknown),
     }
 }
 
@@ -60,6 +123,7 @@ pub struct Saved {
     pub strength: Option<u8>,
     pub min: u8,
     pub centring: Option<u8>,
+    pub stop: Stop,
 }
 
 impl Saved {
@@ -73,6 +137,7 @@ impl Saved {
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
             "wheel_min" => self.min = percent(MIN_MAX).unwrap_or(0),
             "wheel_centring" => self.centring = percent(100),
+            "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),
             _ => return false,
         }
         true
@@ -97,6 +162,9 @@ impl Saved {
         }
         if let Some(n) = self.centring {
             s += &format!("wheel_centring = {n}\n");
+        }
+        if let Some(v) = self.stop.text() {
+            s += &format!("wheel_stop = {v}\n");
         }
         s
     }

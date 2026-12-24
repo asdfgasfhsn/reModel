@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Ends, Layout, ListItem, Over, Row, Scope, StepBack};
+use super::spec::{BackTo, Control, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -194,11 +194,22 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         }
         Focused::Nothing => {}
         Focused::Device(_) | Focused::Slot => h.push(one(Press::Accept, "Select", Rank::Normal)),
-        Focused::Button(label) => {
-            h.push(one(Press::Accept, label, Rank::Normal));
-            h.push(change("Button"));
-        }
+        Focused::Button(label) => match layout {
+            // (Arrows that answer are no way between the buttons.)
+            Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),
+            _ => {
+                h.push(one(Press::Accept, label, Rank::Normal));
+                h.push(change("Button"));
+            }
+        },
         Focused::Text => h.push(change("Scroll")),
+    }
+    if let Layout::Steps(s) = layout {
+        let also = s.also.iter().map(|(cap, what)| hint(vec![Cap::Key(cap)], what, None, Rank::Normal));
+        // (Before "Button": what answers stands together.)
+        let at = h.len().saturating_sub(usize::from(s.arrows.is_none() && matches!(focused, Focused::Button(_))));
+        h.splice(at..at, also);
+        out.note.clone_from(&s.aside);
     }
     let pair = |a: Press, b: Press, what: &str| hint(vec![cap(a, source), cap(b, source)], what, Some(b), Rank::First);
     if sections {

@@ -1,0 +1,280 @@
+//! Every state of wheel force's screens, reached as a player would on a
+//! made-up wheel (`force-NN` follows the mockup's numbers; a letter is a state
+//! the mockup does not draw). The force tests use the same steps.
+
+use super::scenes::{Desk, On, PageScene, WHEEL};
+use crate::kit::spec::Toast;
+use crate::kit::{Event, Layout, Screen, Value};
+use crate::wheel_force::{Cause, State};
+use romset::bindings::joy::{DeviceKey, Element};
+use std::time::Duration;
+
+const A: fn(u16) -> Element = Element::axis;
+const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
+
+pub const G29: (u16, u16) = (0x046d, 0xc24f);
+
+impl Desk {
+    /// A wheel with these USB ids, plugged in and set up.
+    pub fn force_wheel(&mut self, usb: (u16, u16), name: &str) -> DeviceKey {
+        let mut values = vec![(A(0), 0.0), (A(1), -1.0), (A(2), 1.0)];
+        values.extend((0..12).map(|n| (B(n), 0.0)));
+        let key = self.rig.plug_usb(WHEEL, usb, name, &values);
+        self.measure(key);
+        self.run(20);
+        key
+    }
+
+    /// Time passing with the wheel force thread running.
+    pub fn force_run(&mut self, ms: u64) {
+        self.run(ms);
+        // (The output thread keeps its own time.)
+        std::thread::sleep(Duration::from_millis(40));
+    }
+
+    /// Press and let go a button of the wheel, as the player's loop does.
+    pub fn wheel_button(&mut self, n: u16) {
+        let now = self.rig.now;
+        self.rig.set(WHEEL, B(n), 1.0);
+        self.force.input(WHEEL, B(n), 1.0, now);
+        self.run(20);
+        self.rig.set(WHEEL, B(n), 0.0);
+        self.force.input(WHEEL, B(n), 0.0, self.rig.now);
+        self.run(20);
+    }
+
+    /// Open the page and turn wheel force on: the first run's first step.
+    pub fn open_force(&mut self) {
+        self.act(Event::Activate(super::force::ROW.into()));
+        self.force_run(100);
+    }
+
+    pub fn start_test(&mut self) {
+        self.open_force();
+        self.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
+        self.force_run(20);
+    }
+
+    /// Past the warning and the push, to the question.
+    pub fn after_push(&mut self) {
+        self.force_run(3100);
+        self.force_run(1300);
+    }
+
+    /// Turn the wheel one way and hold it, then let it go back.
+    pub fn turn_and_hold(&mut self, right: bool) {
+        self.rig.set(WHEEL, A(0), if right { 0.3 } else { -0.3 });
+        self.run(900);
+        self.rig.set(WHEEL, A(0), 0.0);
+        self.run(20);
+    }
+
+    /// The direction step answered both ways, by the step's buttons.
+    pub fn answer_direction(&mut self) {
+        self.act(Event::Button(0));
+        self.force_run(20);
+        self.after_push();
+        self.act(Event::Button(0));
+        self.after_push();
+        self.act(Event::Button(1));
+    }
+
+    /// At the stop step with the push on.
+    pub fn to_stop_step(&mut self) {
+        self.start_test();
+        self.answer_direction();
+        self.force_run(3100);
+        self.force_run(400);
+    }
+
+    pub fn to_strength_step(&mut self) {
+        self.to_stop_step();
+        self.wheel_button(7);
+        self.force_run(50);
+    }
+
+    fn shot(&mut self, name: &str, on: On) -> PageScene {
+        self.scene(&format!("force-{name}"), on)
+    }
+}
+
+fn row(id: &str) -> On {
+    On::Row(id.into())
+}
+
+fn desk() -> Desk {
+    let mut d = Desk::new("indy500");
+    d.force_wheel(G29, "Logitech G29");
+    d
+}
+
+/// The game's picture with a notice over it.
+fn over_game(name: &str, text: String) -> PageScene {
+    let toast = Toast { id: name.into(), word: String::new(), text, button: None };
+    PageScene {
+        name: format!("controls-force-{name}"),
+        screen: Screen { layout: Layout::Under, over: None },
+        on: On::Button(9),
+        options: false,
+        keys: false,
+        figure: None,
+        toast: Some(toast),
+    }
+}
+
+/// The wheel driven, then stopped with its key, then unplugged: the notices
+/// as the game says them.
+fn notices() -> (String, String) {
+    let mut d = desk();
+    d.open_force();
+    let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
+    (wheel.saved.on, wheel.saved.tested) = (true, true);
+    d.force.start();
+    d.force.frame(1, &[], true, Some(&wheel));
+    std::thread::sleep(Duration::from_millis(60));
+    d.force.frame(2, &[], true, Some(&wheel));
+    d.force.stop_key();
+    let stopped = d.force.take_notice().unwrap_or_default();
+    d.force.frame(3, &[], true, None);
+    (stopped, d.force.take_notice().unwrap_or_default())
+}
+
+pub fn scenes() -> Vec<PageScene> {
+    let mut out = Vec::new();
+    let force = super::force::ROW;
+
+    let mut d = desk();
+    out.push(d.shot("01-controls-entry", row(force)));
+    d.open_force();
+    out.push(d.shot("02-force-off-untested", row(force)));
+
+    for (name, usb, wheel) in [
+        ("04-g29-switch", (0x046d, 0xc260), "Logitech G29"),
+        ("06-direct-drive", (0x346e, 0x0004), "Moza R9"),
+        ("06b-g920", (0x046d, 0xc262), "Logitech G920"),
+    ] {
+        let mut d = Desk::new("indy500");
+        d.force_wheel(usb, wheel);
+        d.open_force();
+        out.push(d.shot(name, row(force)));
+    }
+    let mut d = desk();
+    d.device.set_mute();
+    d.open_force();
+    out.push(d.shot("03-no-force-offered", row(force)));
+    let mut d = desk();
+    d.force.not_linux();
+    d.open_force();
+    out.push(d.shot("05-not-on-this-system", row(force)));
+    let mut d = desk();
+    d.device.set_away();
+    d.open_force();
+    out.push(d.shot("06c-not-opened", row(force)));
+    let mut d = desk();
+    d.rig.plug_usb(77, G29, "Logitech G29", &[(A(0), 0.0)]);
+    d.open_force();
+    out.push(d.shot("06d-two-alike", row(force)));
+    // Bound by hand and never measured.
+    let mut d = Desk::new("indy500");
+    let key = d.rig.plug_usb(WHEEL, G29, "Logitech G29", &[(A(0), 0.0), (B(0), 0.0)]);
+    d.bind_steering(key);
+    d.open_force();
+    out.push(d.shot("06e-not-measured", row(force)));
+
+    let mut d = desk();
+    d.start_test();
+    out.push(d.shot("07-run-1-before", On::Button(0)));
+    d.act(Event::Button(0));
+    d.force_run(500);
+    out.push(d.shot("08a-run-2-warning", On::Button(0)));
+    d.force_run(2700);
+    out.push(d.shot("08b-run-2-pushing", On::Button(0)));
+    d.force_run(1300);
+    out.push(d.shot("08-run-2-first-push", On::Button(0)));
+    d.act(Event::Activate("wheel-nothing".into()));
+    d.after_push();
+    out.push(d.shot("08c-run-2-nothing-felt", On::Button(0)));
+    // It went right though pushed left.
+    d.act(Event::Button(1));
+    d.after_push();
+    out.push(d.shot("09-run-2-reversed", On::Button(0)));
+    d.act(Event::Button(1));
+    d.after_push();
+    out.push(d.shot("09b-run-test-failed", On::Button(0)));
+
+    let mut d = desk();
+    d.to_stop_step();
+    out.push(d.shot("10-run-3-stop-key", On::Button(0)));
+    // A button the game shifts gear with.
+    d.bind_button(3);
+    d.wheel_button(3);
+    out.push(d.shot("10b-run-3-already-in-use", On::Button(0)));
+    d.act(Event::Button(0));
+    d.force_run(3100);
+    d.force_run(31_000);
+    out.push(d.shot("10c-run-3-push-ended", On::Button(1)));
+
+    let mut d = desk();
+    d.to_strength_step();
+    out.push(d.shot("11-run-4-strength", On::Button(0)));
+    d.act(Event::Button(0));
+    d.force_run(500);
+    out.push(d.shot("11b-run-4-trying", On::Button(0)));
+    d.force_run(10_000);
+    let done = d.act(Event::Button(1));
+    d.open_force();
+    let mut s = d.shot("12-force-on", row("wheel-status"));
+    s.toast = done.into_iter().find_map(|o| match o {
+        super::Outcome::Toast(t) => Some(t),
+        _ => None,
+    });
+    out.push(s);
+    d.force.stop_key();
+    out.push(d.shot("12b-force-stopped-by-key", row("wheel-status")));
+    d.force.set_stopped(None, State::Stopped(Cause::Swing));
+    out.push(d.shot("12c-force-stopped-swinging", row("wheel-status")));
+    d.force.set_stopped(Some(Cause::Error), State::Off);
+    out.push(d.shot("12d-force-off-error", row("wheel-status")));
+    d.force.set_stopped(None, State::Off);
+    d.rig.unplug(WHEEL);
+    d.run(40);
+    out.push(d.shot("16-force-unplugged", row("wheel-status")));
+
+    let (stopped, unplugged) = notices();
+    out.push(over_game("13-game-stopped", stopped));
+    out.push(PageScene {
+        name: "controls-force-14-pause-resume-force".into(),
+        screen: crate::pages::stopped_panel(),
+        on: row(force),
+        options: false,
+        keys: false,
+        figure: None,
+        toast: None,
+    });
+    out.push(over_game("15-game-unplugged", unplugged));
+    out
+}
+
+impl Desk {
+    /// Wheel button `n` as the game's Gear +.
+    pub fn bind_button(&mut self, n: u16) {
+        use crate::joy::{How, RoleRef, Scope, Target, Token};
+        use romset::bindings::joy::{JoyToken, Part};
+        let device = self.force.here().unwrap().key;
+        let role = RoleRef::Role(romset::controls::RoleKind::ShiftUp);
+        let token = Token::Joy(JoyToken { device, element: B(n), part: Part::Whole });
+        let how = How { take: true, add: false };
+        self.rig.j.bind(&Target { role, scope: Scope::Kind }, token, how, &mut self.rig.b).unwrap();
+    }
+
+    /// The wheel's first axis as the steering, unmeasured.
+    fn bind_steering(&mut self, device: DeviceKey) {
+        use crate::joy::{Scope, Target, Token};
+        use romset::bindings::joy::{JoyToken, Part};
+        let rows = self.rig.j.bindings(&self.rig.b);
+        let steer = |r: &&crate::joy::RoleRow| r.role == crate::joy::RoleRef::Role(romset::controls::RoleKind::Steer);
+        let role = rows.iter().find(steer).unwrap().role;
+        let token = Token::Joy(JoyToken { device, element: A(0), part: Part::Whole });
+        self.rig.j.bind(&Target { role, scope: Scope::Kind }, token, Default::default(), &mut self.rig.b).unwrap();
+    }
+}

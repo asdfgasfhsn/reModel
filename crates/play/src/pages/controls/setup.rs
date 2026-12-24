@@ -714,6 +714,7 @@ impl Setup {
                 .collect(),
             buttons: self.buttons().into_iter().map(String::from).collect(),
             note,
+            ..Steps::default()
         }
     }
 }

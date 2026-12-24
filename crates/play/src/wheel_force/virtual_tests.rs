@@ -379,6 +379,7 @@ fn v10_unplugged_and_plugged_in_again() {
     let Some(w) = Wheel::g29(G29) else { return };
     let ready = Saved { on: true, tested: true, ..Saved::default() };
     let steering = |node: &Path, at: f32| Steering {
+        id: 1,
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
@@ -423,6 +424,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
     let Some(w) = Wheel::g29(G29) else { return };
     let ready = Saved { on: true, tested: true, ..Saved::default() };
     let mut s = Steering {
+        id: 1,
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
@@ -731,6 +733,7 @@ fn v23_another_device_at_the_path_is_refused() {
     force.focus(true);
     force.start();
     let mut s = Steering {
+        id: 1,
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),

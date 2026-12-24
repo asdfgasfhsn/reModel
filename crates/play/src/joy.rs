@@ -1076,6 +1076,7 @@ impl Joy {
         Some((
             d.id,
             crate::wheel_force::Steering {
+                id: d.id,
                 name: d.name.clone(),
                 usb: d.usb,
                 rotation: known.and_then(|k| k.rotation),
@@ -1086,6 +1087,11 @@ impl Joy {
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.id != d.id),
             },
         ))
+    }
+
+    /// The force settings kept of this device's model.
+    pub fn wheel_saved(&self, key: DeviceKey) -> crate::wheel_force::Saved {
+        self.file.models.get(&key.model).map(|k| k.wheel).unwrap_or_default()
     }
 
     /// Whether any wheel has force turned on.

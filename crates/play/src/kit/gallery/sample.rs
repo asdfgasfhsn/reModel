@@ -493,6 +493,7 @@ fn calibrate() -> Layout {
         back: StepBack::PreviousStep,
         note: "This step moves on by itself when both pedals are found. Leaving now keeps the wheel and the gas."
             .into(),
+        ..Steps::default()
     })
 }
 
@@ -526,6 +527,7 @@ fn report() -> Layout {
         buttons: ["Next", "Cancel"].map(String::from).to_vec(),
         back: StepBack::PreviousStep,
         note: "Folders under your home are written as ~.".into(),
+        ..Steps::default()
     })
 }
 
@@ -597,6 +599,7 @@ fn controls() -> Vec<Scene> {
         };
         out.screen.over = s.screen.over;
         out.figure = s.figure;
+        out.toasts = s.toast.into_iter().collect();
         if s.keys {
             out = out.keys();
         }

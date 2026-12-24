@@ -39,6 +39,7 @@ pub struct PageScene {
     /// The keyboard was used last.
     pub keys: bool,
     pub figure: Option<crate::figure::Figure>,
+    pub toast: Option<crate::kit::spec::Toast>,
 }
 
 /// The page over a game and its devices.
@@ -51,6 +52,9 @@ pub struct Desk {
     pub rumble: Rumble,
     pub focused: Option<String>,
     pub said: Vec<Outcome>,
+    pub force: crate::wheel_force::Force,
+    /// What the made-up wheel was told.
+    pub device: std::sync::Arc<crate::wheel_force::tests::Device>,
 }
 
 macro_rules! view {
@@ -62,6 +66,7 @@ macro_rules! view {
             game: $d.game,
             pad: $d.pad,
             rumble: $d.rumble.clone(),
+            force: &mut $d.force,
             focused: $d.focused.as_deref(),
             now: $d.rig.now,
         }
@@ -73,7 +78,11 @@ impl Desk {
         let g = romset::games::find(game).unwrap();
         let mut rig = Rig::new();
         rig.b = Bindings::defaults(&g.controls);
+        let (mut force, device) = crate::wheel_force::tests::made_up();
+        force.set_paths([(WHEEL, "/made/up/wheel".into())].into());
         Desk {
+            force,
+            device,
             rig,
             page: Controls::default(),
             settings: GameSettings::default(),
@@ -202,6 +211,11 @@ impl Desk {
     /// A wheel with everything set up.
     pub fn set_up(&mut self) -> DeviceKey {
         let key = self.wheel();
+        self.measure(key)
+    }
+
+    /// Set up the wheel just plugged in, step by step.
+    pub fn measure(&mut self, key: DeviceKey) -> DeviceKey {
         self.begin_set_up(key);
         self.turn();
         self.gas();
@@ -212,11 +226,11 @@ impl Desk {
         key
     }
 
-    fn scene(&mut self, name: &str, on: On) -> PageScene {
+    pub fn scene(&mut self, name: &str, on: On) -> PageScene {
         self.focused = if let On::Row(r) = &on { Some(r.clone()) } else { None };
         let figure = self.figure();
         let screen = self.screen();
-        PageScene { name: format!("controls-{name}"), screen, on, options: false, keys: false, figure }
+        PageScene { name: format!("controls-{name}"), screen, on, options: false, keys: false, figure, toast: None }
     }
 
     /// The first row of the page, whatever it is.
@@ -391,6 +405,7 @@ pub fn scenes() -> Vec<PageScene> {
         d.act(Event::Back);
     }
     out.extend(two_sticks());
+    out.extend(super::force_scenes::scenes());
     out
 }
 

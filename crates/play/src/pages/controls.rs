@@ -12,6 +12,11 @@
 mod binds;
 mod devices;
 mod find;
+mod force;
+#[cfg(test)]
+pub mod force_scenes;
+#[cfg(test)]
+mod force_tests;
 mod picture;
 #[cfg(test)]
 pub mod scenes;
@@ -20,6 +25,8 @@ mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
+#[cfg(test)]
+pub use force::ROW as FORCE_ROW;
 pub use tune::{lend, KEYS as TUNED};
 
 use crate::controls::PadLive;
@@ -51,6 +58,8 @@ pub struct View<'a> {
     pub game: Option<&'a str>,
     pub pad: PadLive,
     pub rumble: Rumble,
+    /// The wheel's force feedback.
+    pub force: &'a mut crate::wheel_force::Force,
     /// The row with focus ([`crate::kit::Kit::focused_row`]).
     pub focused: Option<&'a str>,
     pub now: Instant,
@@ -126,6 +135,7 @@ enum Sub {
     Steering,
     Response,
     Rumble,
+    Force,
 }
 
 /// Waiting for an input.
@@ -162,6 +172,11 @@ enum Ask {
         add: bool,
         text: String,
     },
+    /// The input chosen to stop wheel force is used by the game.
+    Stop {
+        stop: crate::wheel_force::Stop,
+        text: String,
+    },
 }
 
 #[derive(Default)]
@@ -177,6 +192,11 @@ pub struct Controls {
     ask: Option<Ask>,
     setup: Option<Setup>,
     sticks: Option<sticks::Sticks>,
+    /// Wheel force's stop row waits for a key or button, or its step does.
+    stop_listen: bool,
+    stop_step: bool,
+    /// What the wheel can do, as of the last poll.
+    offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
     places: BTreeMap<&'static str, Place>,
     /// The screen was opened: which tab is not chosen yet.
@@ -256,6 +276,7 @@ impl Controls {
             joy.calibrate_cancel();
         }
         self.sticks = None;
+        (self.stop_listen, self.stop_step) = (false, false);
         self.filter.reset();
         self.stepped = None;
     }
@@ -286,12 +307,13 @@ impl Controls {
     /// kit's. (A press on one of the two controllers asked about never gets
     /// here: `Joy::who_pad` has it.)
     pub fn listens(&self) -> bool {
-        self.trying.is_some() || self.asks_pads() || self.listen.is_some() && self.ask.is_none()
+        let stop = self.wants_stop() && self.ask.is_none();
+        self.trying.is_some() || self.asks_pads() || self.listen.is_some() && self.ask.is_none() || stop
     }
 
     /// It is a key that is waited for.
     pub fn listens_to_keys(&self) -> bool {
-        self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
+        self.wants_stop() || self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
     }
 
     /// The settings screen was opened: start at the top. A device noticed is
@@ -382,6 +404,16 @@ impl Controls {
             (self.sub, self.asked) = (None, None);
             return Controls::first_button(v).map(Outcome::Focus).into_iter().collect();
         }
+        let force = self.poll_force(v);
+        if !force.is_empty() {
+            return force;
+        }
+        if v.force.run().is_some() {
+            return Vec::new();
+        }
+        if self.sub == Some(Sub::Force) && v.force.here().is_none() {
+            self.sub = None;
+        }
         if self.setup.is_some() {
             return self.poll_setup(v);
         }
@@ -426,6 +458,9 @@ impl Controls {
     pub fn pressed(&mut self, id: Option<Id>, c: &Pressed, v: &mut View) -> Vec<Outcome> {
         if self.sticks.is_some() {
             return self.stick_pressed(id, c, v);
+        }
+        if self.wants_stop() && self.ask.is_none() {
+            return self.stop_key_pressed(c, v);
         }
         let Some(l) = self.listen.clone().filter(|_| self.ask.is_none()) else { return Vec::new() };
         let done = match (l.row.class, c) {
@@ -475,6 +510,10 @@ impl Controls {
         }
         if let Some(s) = &self.sticks {
             return Screen { layout: Layout::Steps(self.stick_steps(s, v)), over: None };
+        }
+        if let Some(s) = self.run_steps(v) {
+            let over = self.ask.as_ref().map(|a| Over::Question(self.question(a)));
+            return Screen { layout: Layout::Steps(s), over };
         }
         let mut p = Page {
             sub_tabs: vec![
@@ -558,6 +597,7 @@ impl Controls {
                 buttons: ["Keep this order".into(), "Swap them".into()],
                 safe: 0,
             },
+            Ask::Stop { text, .. } => Controls::stop_question(text),
             Ask::Captured(text) | Ask::Named { text, .. } => Question {
                 title: "Already in use".into(),
                 sentence: format!("{text}. Use it for {row} instead?"),
@@ -571,6 +611,7 @@ impl Controls {
     fn answer(&mut self, yes: bool, v: &mut View) -> Vec<Outcome> {
         let name = self.listen.as_ref().map(|l| l.row.said()).unwrap_or_default();
         match self.ask.take() {
+            Some(Ask::Stop { stop, .. }) => self.stop_answer(stop, yes, v),
             // The wait for an input goes on by itself.
             Some(Ask::Which(who)) if yes => match v.joy.swap(who.model) {
                 Ok(()) => Vec::new(),
@@ -625,6 +666,12 @@ impl Controls {
         match e {
             Event::Button(i) if self.ask.is_some() => return self.answer(i == 1, v),
             Event::Close if self.ask.is_some() => return self.answer(false, v),
+            Event::Button(i) if v.force.run().is_some() => return self.run_button(i, v),
+            Event::Back if v.force.run().is_some() => return self.leave_run(v),
+            Event::Activate(ref id) if self.felt_nothing(id, v) => {}
+            Event::Set(ref id, ref value) if v.force.run().is_some() => {
+                return self.set_force(id, value, v).unwrap_or_default();
+            }
             Event::Button(i) if self.setup.is_some() => return self.setup_button(i, v),
             Event::Back if self.setup.is_some() => return self.leave_setup(v),
             Event::Button(i) if self.sticks.is_some() => return self.stick_button(i, v),
@@ -642,6 +689,7 @@ impl Controls {
                     Some(Sub::Steering) => "steering",
                     Some(Sub::Response) => "response",
                     Some(Sub::Rumble) => "rumble",
+                    Some(Sub::Force) => force::ROW,
                     None => return vec![Outcome::Leave],
                 };
                 return vec![Outcome::Focus(from.into())];
@@ -650,6 +698,13 @@ impl Controls {
                 self.quiet(v.joy);
                 (self.tab, self.sub) = (i.min(SHORTCUTS), None);
             }
+            Event::Listen(id) if Controls::is_stop_row(&id) => {
+                self.quiet(v.joy);
+                self.force_listen(true, v);
+            }
+            Event::CancelListen(id) if Controls::is_stop_row(&id) => self.force_listen(false, v),
+            Event::Option(id, _) if Controls::is_stop_row(&id) => return self.default_stop(v),
+            Event::Remove(id) if Controls::is_stop_row(&id) => return self.default_stop(v),
             Event::Listen(id) => {
                 if let Some(r) = self.row(&id, v) {
                     self.listen_to(r, false, v);
@@ -682,7 +737,12 @@ impl Controls {
             Event::Remove(id) if self.places.contains_key(id.as_str()) => return self.unset(&id),
             Event::Device(id, i) => return self.device_button(&id, i, v),
             Event::Activate(id) => return self.activate(&id, v),
-            Event::Set(id, value) => return self.set(&id, &value, v),
+            Event::Set(id, value) => {
+                return match self.set_force(&id, &value, v) {
+                    Some(out) => out,
+                    None => self.set(&id, &value, v),
+                };
+            }
             Event::Section(_) => {
                 self.close(v.joy);
                 return vec![Outcome::Pass(e)];
@@ -701,6 +761,7 @@ impl Controls {
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
+            force::ROW => self.sub = Some(Sub::Force),
             "try-pad" if v.pad.connected => self.trying = Some(Try::Pad),
             "try-device" => {
                 let named = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named);
@@ -718,6 +779,9 @@ impl Controls {
                 }];
             }
             _ => {
+                if let Some(out) = self.force_activate(id, v) {
+                    return out;
+                }
                 if let Some(out) = self.it_is(id, v).or_else(|| self.reset(id, v)) {
                     return out;
                 }

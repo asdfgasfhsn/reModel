@@ -31,7 +31,7 @@ pub fn find(joy: &Joy, b: &Bindings, wanted: &str) -> Option<DeviceKey> {
 }
 
 /// What each device has in the game: the roles, with the tokens.
-fn uses(joy: &Joy, b: &Bindings) -> Vec<(JoyToken, RoleRef, String)> {
+pub(super) fn uses(joy: &Joy, b: &Bindings) -> Vec<(JoyToken, RoleRef, String)> {
     let rows = joy.bindings(b).into_iter().filter(|r| r.in_game);
     let of = |r: crate::joy::RoleRow| {
         let label = r.game_label.unwrap_or(r.label);
@@ -277,6 +277,7 @@ impl Controls {
         let (list, beside) = listed(v);
         let done: Vec<&Card> = beside.iter().filter(|c| matches!(c.info.state, DeviceState::Ready(_))).collect();
         let mut rows = Vec::new();
+        let force = super::force::row(v);
         // (Nothing to tune without a wheel.)
         if setup::steers(v.b.kind()) && list.len() + beside.len() > 0 {
             let lock = format!("Full lock {}°", v.settings.wheel.lock);
@@ -284,6 +285,8 @@ impl Controls {
                 "How far the wheel turns the car, how finely it steers near the middle, and what the gear lever is.",
             ));
         }
+        // (Beside the tuning: both are the wheel's.)
+        rows.extend(force);
         let mut again = Vec::new();
         let task = setup::Task::of(v.b.kind());
         for c in done.iter().filter(|c| task.is_some_and(|t| setup::drives(c.key, t, v))) {

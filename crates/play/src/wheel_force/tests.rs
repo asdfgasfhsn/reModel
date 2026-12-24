@@ -151,6 +151,7 @@ impl Rig {
 
 fn steering(saved: Saved) -> Steering {
     Steering {
+        id: 1,
         name: "Test wheel".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
@@ -177,7 +178,8 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     (force, opens)
 }
 
-const READY: Saved = Saved { on: true, tested: true, invert: false, strength: None, min: 0, centring: None };
+const READY: Saved =
+    Saved { on: true, tested: true, invert: false, strength: None, min: 0, centring: None, stop: Stop::F10 };
 
 #[test]
 fn t01_nothing_is_opened_until_everything_says_so() {
@@ -442,7 +444,8 @@ fn settings_are_kept_in_devices_txt() {
     let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
     let f = DeviceFile::parse(text, "linux");
     let k = f.models.values().next().unwrap();
-    let want = Saved { on: true, tested: true, invert: true, strength: Some(40), min: 5, centring: Some(80) };
+    let want =
+        Saved { on: true, tested: true, invert: true, strength: Some(40), min: 5, centring: Some(80), stop: Stop::F10 };
     assert_eq!(k.wheel, want);
     assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
     let bad =
@@ -455,7 +458,7 @@ fn settings_are_kept_in_devices_txt() {
 fn only_listed_wheels_get_force() {
     assert_eq!(classify(Some((0x046d, 0xc24f))), Ok(Driver::Logitech));
     assert_eq!(classify(Some((0x046d, 0xc29b))), Ok(Driver::Logitech));
-    assert!(classify(Some((0x046d, 0xc260))).unwrap_err().contains("PS3"));
+    assert!(classify(Some((0x046d, 0xc260))).unwrap_err().to_string().contains("PS3"));
     for other in [(0x346e, 4), (0x0eb7, 4), (0x044f, 0xb66e), (0x046d, 0xc268), (0x1209, 1)] {
         assert!(classify(Some(other)).is_err(), "{other:?}");
     }
@@ -482,13 +485,15 @@ fn a_marker_is_restored_once() {
 /// What a made-up device was told and what goes wrong with it, shared by
 /// every opening of it.
 #[derive(Default)]
-struct Device {
+pub(crate) struct Device {
     calls: Mutex<Vec<Call>>,
     /// Which plugging in this is: an earlier opening's writes fail.
     plug: AtomicUsize,
     away: AtomicBool,
     fail: AtomicBool,
     panic: AtomicBool,
+    /// It lists no constant force.
+    mute: AtomicBool,
 }
 
 struct Fake {
@@ -525,7 +530,8 @@ impl Fake {
 
 impl Backend for Fake {
     fn caps(&self) -> Caps {
-        Caps { constant: true, spring: false, autocentre: true, effects: 4 }
+        let constant = !self.device.mute.load(Ordering::SeqCst);
+        Caps { constant, spring: false, autocentre: true, effects: 4 }
     }
     fn upload(&mut self, p: Params) -> std::io::Result<()> {
         self.write(Call::Upload(p))
@@ -542,16 +548,37 @@ impl Backend for Fake {
 }
 
 impl Device {
+    /// Offer no force; or be gone to the system.
+    pub(crate) fn set_mute(&self) {
+        self.mute.store(true, Ordering::SeqCst);
+    }
+    pub(crate) fn set_away(&self) {
+        self.away.store(true, Ordering::SeqCst);
+    }
+
     /// The last constant level told, 0 if none.
-    fn level(&self) -> i16 {
+    pub(crate) fn level(&self) -> i16 {
         self.calls.lock().unwrap().iter().rev().find_map(|&c| level(c)).unwrap_or(0)
     }
-    fn forget(&self) {
+    pub(crate) fn forget(&self) {
         self.calls.lock().unwrap().clear();
     }
-    fn pushed(&self) -> bool {
+    pub(crate) fn pushed(&self) -> bool {
         self.calls.lock().unwrap().iter().any(|&c| level(c).is_some_and(|l| l != 0))
     }
+}
+
+/// A `Force` on a made-up device, the window focused: for the screens' tests.
+pub(crate) fn made_up() -> (Force, Arc<Device>) {
+    let device = Arc::new(Device::default());
+    let d = device.clone();
+    let open = move |_: &std::path::Path, _| -> Open {
+        let d = d.clone();
+        Box::new(move || Fake::open(&d))
+    };
+    let mut force = Force { open: Box::new(open), ..Force::default() };
+    force.focus(true);
+    (force, device)
 }
 
 /// A `Force` on a made-up device, a game started.
@@ -788,7 +815,7 @@ fn all_forces_together_stay_under_the_cap() {
 #[test]
 fn the_g920_and_g923_get_no_force_yet() {
     for p in [0xc262, 0xc266, 0xc267, 0xc26e] {
-        assert!(classify(Some((0x046d, p))).unwrap_err().contains("rumble"), "{p:04x}");
+        assert!(classify(Some((0x046d, p))).unwrap_err().to_string().contains("rumble"), "{p:04x}");
     }
 }
 

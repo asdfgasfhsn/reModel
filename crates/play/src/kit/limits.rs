@@ -12,6 +12,8 @@ pub const GROUP_ROWS: usize = 6;
 /// The side panel.
 pub const SIDE_ROWS: usize = 13;
 pub const SIDE_BLOCKS: usize = 3;
+/// The one row the side panel may have over that.
+pub const SIDE_EXTRA: &str = "wheel-force";
 /// The dock.
 pub const DOCK_CELLS: usize = 6;
 pub const DOCK_TABS: usize = 6;
@@ -19,7 +21,7 @@ pub const DOCK_ACTIONS: usize = 3;
 /// Step by step.
 pub const STEPS: usize = 5;
 pub const STEP_BUTTONS: usize = 3;
-pub const PROMPT: usize = 48;
+pub const PROMPT: usize = 52;
 /// Characters.
 pub const NAME: usize = 32;
 pub const CHOICE: usize = 20;
@@ -134,7 +136,9 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
             Layout::Side(p) => {
                 let at = format!("side panel {}", p.heading);
                 rows.extend(p.blocks.iter().flatten().filter_map(super::row_of));
-                many(&mut out, &at, "rows", rows.len(), SIDE_ROWS);
+                // ("Wheel force" is there only while the force is stopped.)
+                let counted = rows.iter().filter(|r| r.id != SIDE_EXTRA).count();
+                many(&mut out, &at, "rows", counted, SIDE_ROWS);
                 many(&mut out, &at, "blocks", p.blocks.len(), SIDE_BLOCKS);
                 at
             }

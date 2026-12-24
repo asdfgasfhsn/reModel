@@ -73,6 +73,14 @@ impl Rig {
         self.j.devs.last().unwrap().key
     }
 
+    /// A named device with these USB ids.
+    pub(crate) fn plug_usb(&mut self, id: Id, usb: (u16, u16), name: &str, values: &[(Element, f32)]) -> DeviceKey {
+        let auto = Class::Named;
+        let s = Seen { id, name: name.into(), usb: Some(usb), auto, values: values.to_vec(), has: Vec::new() };
+        self.j.event(SrcEvent::Connected(s), self.now);
+        self.j.devs.last().unwrap().key
+    }
+
     /// A standard pad with these USB ids.
     pub(crate) fn pad(&mut self, id: Id, usb: (u16, u16), name: &str) -> DeviceKey {
         let s = Seen { id, name: name.into(), usb: Some(usb), auto: Class::Pad, values: Vec::new(), has: Vec::new() };

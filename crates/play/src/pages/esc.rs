@@ -45,7 +45,12 @@ pub(super) struct Facts {
     pub waiting: Option<u32>,
     /// The thumbnails that are loaded.
     pub pictures: [bool; SLOTS as usize],
+    /// The stop key holds the wheel's force off.
+    pub stopped: bool,
 }
+
+/// The row that turns a stopped wheel force on again; there only then.
+pub(super) const WHEEL: &str = crate::kit::limits::SIDE_EXTRA;
 
 /// What the cheats' page says about their lifetime.
 pub(super) const CHEATS_LEAD: &str = "Cheats are off each time a game starts. Saves made with one on are \
@@ -166,7 +171,11 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
             to(out, Row::link("cheats", "Cheats", &cheats_value(cx)), Panel::Cheats)
         });
     }
-    let mut middle = borrowed(cx, out, picture::build, &["preset"]);
+    let mut middle = Vec::new();
+    if facts.stopped {
+        middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
+    }
+    middle.extend(borrowed(cx, out, picture::build, &["preset"]));
     // (A game with a music board has the effects' level here.)
     middle.extend(borrowed(cx, out, sound::build, &["sfx_db"]));
     let mut settings = Row::link("settings", "Settings", "");

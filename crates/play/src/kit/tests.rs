@@ -323,6 +323,10 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
         if matches!(&scene.screen.layout, Layout::Start(p) if p.rows.is_empty()) {
             return;
         }
+        // (A game's notice over the running game: the game has the input.)
+        if matches!(scene.screen.layout, Layout::Under) && scene.screen.over.is_none() {
+            return;
+        }
         assert_eq!(log.focused.len(), 1, "{at}");
         // All of it in view (a list scrolls to it).
         let (item, clip) = log.focused[0];

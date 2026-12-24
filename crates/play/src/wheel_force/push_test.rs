@@ -57,6 +57,16 @@ impl PushTest {
         self.step
     }
 
+    /// The strength of full the last push had.
+    pub fn level(&self) -> f32 {
+        LEVELS[self.level.min(LEVELS.len() - 1)]
+    }
+
+    /// Which way the first push went, once it was answered.
+    pub fn first(&self) -> Option<Side> {
+        self.first
+    }
+
     /// After a pulse: how far the axis moved (degrees, right positive) and
     /// what the player saw (None: nothing).
     pub fn answer(&mut self, moved: f32, saw: Option<Side>) {

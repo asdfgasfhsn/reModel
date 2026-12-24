@@ -45,6 +45,9 @@ mod tests;
 pub use event::{Event, Input, Press, Value};
 pub use spec::{Layout, Over, Screen, Toast};
 pub use state::{Source, HOLD_BACK};
+/// Where a test's pointer finds things.
+#[cfg(test)]
+pub use steps::button_id;
 
 use crate::theme;
 use egui::{Context, Id, Rect, Response, Sense, TextureId, Ui};
@@ -324,6 +327,12 @@ impl Kit {
 
     pub fn set_source(&mut self, source: Source) {
         self.st.source = source;
+    }
+
+    /// What has the focus, row or button.
+    #[cfg(test)]
+    pub fn on(&self) -> Option<Id> {
+        self.st.focus.focused()
     }
 
     /// The focused row's id.

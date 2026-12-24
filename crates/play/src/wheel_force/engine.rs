@@ -27,6 +27,9 @@ pub const ARM_DEGREES: f32 = 5.0;
 pub const PULSE_RAMP: Duration = Duration::from_millis(300);
 pub const PULSE_HOLD: Duration = Duration::from_millis(500);
 pub const PULSE_MAX: f32 = 0.20;
+/// The stop step's steady push: at most this, and only while it is renewed.
+pub const HOLD_MAX: f32 = 0.15;
+pub const HOLD_LEASE: Duration = Duration::from_millis(300);
 
 /// A reversal counts when the wheel swung this far since the last one.
 const SWING_DEGREES: f32 = 10.0;
@@ -180,6 +183,9 @@ pub struct Engine {
     /// A swing halved the force: until the game is left.
     pub halved: bool,
     pulse: Option<(Instant, f32)>,
+    /// A steady push: when the screen last asked for it, and how much.
+    pub hold: Option<(Instant, f32)>,
+    holding: Option<Instant>,
     /// Inputs that were not numbers, for the log.
     pub bad: u32,
 }
@@ -227,8 +233,21 @@ impl Engine {
         };
         let stop = self.held.or(self.unfocused.then_some(Cause::Focus));
         if let Some(c) = stop {
-            self.pulse = None;
+            (self.pulse, self.hold, self.holding) = (None, None, None);
             return self.stop(State::Stopped(c));
+        }
+        // (A screen that hangs or is gone stops asking: the push ends.)
+        let live = |h: &(Instant, f32)| now.saturating_duration_since(h.0) <= HOLD_LEASE && h.1.is_finite();
+        if let Some((_, push)) = self.hold.filter(live) {
+            // (An earlier pulse must not come back once it ends.)
+            self.pulse = None;
+            let since = *self.holding.get_or_insert(now);
+            let up = (now.saturating_duration_since(since).as_secs_f32() / PULSE_RAMP.as_secs_f32()).min(1.0);
+            self.out = self.slew(push.clamp(-HOLD_MAX, HOLD_MAX) * up, dt);
+            return Command { state: State::On, on: true, push: self.out, centring: 0.0 };
+        }
+        if self.holding.take().is_some() {
+            return self.stop(State::Off);
         }
         if let Some((at, push)) = self.pulse {
             let t = now.saturating_duration_since(at);

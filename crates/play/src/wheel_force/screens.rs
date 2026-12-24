@@ -1,0 +1,335 @@
+//! What the screens ask of [`Force`]: the wheel that steers, whether it can
+//! have force, the first run and the stop input.
+
+use super::output::{Failed, Output};
+use super::run::{At, FirstRun, Push, Stage};
+use super::{bound, classify, Backend, Caps, Cause, Force, Refusal, Saved, Steering, Stop};
+use crate::joy::Joy;
+use romset::bindings::joy::{DeviceKey, Element, ElementKind};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Instant;
+use winit::keyboard::KeyCode;
+
+/// The wheel bound to the steering, connected or not.
+#[derive(Clone, Debug)]
+pub struct Here {
+    pub key: DeviceKey,
+    pub saved: Saved,
+    /// None: not connected.
+    pub wheel: Option<Steering>,
+}
+
+/// Why a wheel cannot have force.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Only Linux so far.
+    System,
+    Model(Refusal),
+    Twins,
+    Uncalibrated,
+    /// Its driver offers no constant force.
+    NoForce,
+    /// The system would not open it.
+    Open(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// None: not looked yet.
+    Ready(Option<Caps>),
+    NotConnected,
+    Not(Why),
+}
+
+/// Why the first run ended by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Unplugged,
+    Twins,
+    /// The stop input, or F10.
+    Stopped,
+}
+
+type Probe = mpsc::Receiver<Result<Caps, String>>;
+
+pub struct Screens {
+    pub(super) run: Option<FirstRun>,
+    here: Option<Here>,
+    /// Each pad's event device.
+    paths: BTreeMap<usize, PathBuf>,
+    /// The wheel opened to see what it offers: what, or why not.
+    probe: Option<(PathBuf, Option<Probe>, Option<Result<Caps, String>>)>,
+    ended: Option<Ended>,
+    /// A wheel button pressed at the stop step, for the screen to judge.
+    pressed: Option<Element>,
+    /// The page waits for a wheel button for the stop input.
+    listening: bool,
+    linux: bool,
+}
+
+impl Default for Screens {
+    fn default() -> Self {
+        Screens {
+            run: None,
+            here: None,
+            paths: BTreeMap::new(),
+            probe: None,
+            ended: None,
+            pressed: None,
+            listening: false,
+            linux: cfg!(target_os = "linux"),
+        }
+    }
+}
+
+impl Force {
+    /// Where each connected pad's event device is.
+    pub fn set_paths(&mut self, paths: BTreeMap<usize, PathBuf>) {
+        self.screens.paths = paths;
+    }
+
+    /// Find the wheel `b` steers with.
+    pub fn look(&mut self, joy: &Joy, b: &romset::Bindings) {
+        self.screens.here = match bound(joy, b) {
+            Some((key, id, mut s)) => {
+                s.path = self.screens.paths.get(&id).cloned();
+                Some(Here { key, saved: s.saved, wheel: Some(s) })
+            }
+            None => b.controls().analogs.iter().position(|a| a.steering).and_then(|i| {
+                let t = b.joy_for(romset::bindings::Slot::Axis(i)).iter().find(|t| !t.element.is_pad())?;
+                Some(Here { key: t.device, saved: joy.wheel_saved(t.device), wheel: None })
+            }),
+        };
+    }
+
+    /// The wheel's settings were just changed.
+    pub fn kept(&mut self, saved: Saved) {
+        if let Some(h) = &mut self.screens.here {
+            h.saved = saved;
+            if let Some(w) = &mut h.wheel {
+                w.saved = saved;
+            }
+        }
+    }
+
+    pub fn here(&self) -> Option<&Here> {
+        self.screens.here.as_ref()
+    }
+
+    /// Whether the wheel found can have force.
+    pub fn offer(&mut self) -> Offer {
+        if !self.screens.linux {
+            return Offer::Not(Why::System);
+        }
+        let Some(s) = self.screens.here.as_ref().and_then(|h| h.wheel.clone()) else {
+            self.screens.probe = None;
+            return Offer::NotConnected;
+        };
+        if let Err(e) = classify(s.usb) {
+            return Offer::Not(Why::Model(e));
+        }
+        if s.twins {
+            return Offer::Not(Why::Twins);
+        }
+        if !s.calibrated {
+            return Offer::Not(Why::Uncalibrated);
+        }
+        let Some(path) = s.path.clone() else { return Offer::NotConnected };
+        if self.screens.probe.as_ref().is_none_or(|p| p.0 != path) {
+            // (Opening can block: on a thread of its own. Nothing is written.)
+            let open = (self.open)(&path, s.usb.unwrap_or_default());
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || tx.send(open().map(|b: Box<dyn Backend>| b.caps())));
+            self.screens.probe = Some((path, Some(rx), None));
+        }
+        let Some((_, rx, got)) = &mut self.screens.probe else { return Offer::Ready(None) };
+        if let Some(found) = rx.as_ref().and_then(|r| r.try_recv().ok()) {
+            (*got, *rx) = (Some(found), None);
+        }
+        match got {
+            None => Offer::Ready(None),
+            Some(Ok(c)) if c.constant && c.effects > 0 => Offer::Ready(Some(*c)),
+            Some(Ok(_)) => Offer::Not(Why::NoForce),
+            Some(Err(e)) => Offer::Not(Why::Open(e.clone())),
+        }
+    }
+
+    /// What the wheel was found to offer, once looked.
+    pub fn probed(&self) -> Option<Caps> {
+        self.screens.probe.as_ref().and_then(|p| p.2.as_ref()?.as_ref().ok().copied())
+    }
+
+    /// The page waits (or no longer) for a wheel button.
+    pub fn listen(&mut self, on: bool) {
+        self.screens.listening = on;
+        self.screens.pressed = None;
+    }
+
+    /// The system wheel force is for; the gallery shows the others.
+    #[cfg(test)]
+    pub fn not_linux(&mut self) {
+        self.screens.linux = false;
+    }
+
+    pub fn run(&self) -> Option<&FirstRun> {
+        self.screens.run.as_ref()
+    }
+
+    pub fn run_mut(&mut self) -> Option<&mut FirstRun> {
+        self.screens.run.as_mut()
+    }
+
+    /// Start the first run on the wheel found. Returns what to keep of it at
+    /// once: off and untested, however the run ends.
+    pub fn begin(&mut self) -> Option<Saved> {
+        let Offer::Ready(_) = self.offer() else { return None };
+        let s = self.screens.here.as_ref()?.wheel.clone()?;
+        let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
+        let mut saved = s.saved;
+        (saved.on, saved.tested) = (false, false);
+        // (A game under the menu gives the wheel up.)
+        if let Some(p) = &mut self.playing {
+            (p.out, p.on) = (None, None);
+        }
+        let out = Output::start((self.open)(&path, usb), driver, saved.tune(), None);
+        let focused = self.focused;
+        out.tell(|i| i.unfocused = !focused);
+        (self.screens.ended, self.screens.pressed) = (None, None);
+        self.screens.run = Some(FirstRun::new(out, usb, path, s.name, saved));
+        self.kept(saved);
+        Some(saved)
+    }
+
+    /// Leave the first run; its push stops.
+    pub fn end_run(&mut self) {
+        self.screens.run = None;
+        self.screens.pressed = None;
+    }
+
+    /// The last step's "Turn wheel force on": what to keep.
+    pub fn finish_run(&mut self) -> Option<Saved> {
+        let saved = self.screens.run.take()?.finish()?;
+        // (Turned on anew: a stop from before is past.)
+        self.resume();
+        self.kept(saved);
+        Some(saved)
+    }
+
+    /// The last frame's state as a swing or an error would leave it.
+    #[cfg(test)]
+    pub fn set_stopped(&mut self, held: Option<Cause>, state: super::State) {
+        (self.held, self.status.held, self.status.state) = (held, held, state);
+    }
+
+    /// Once a frame while the screens are up, after [`Force::look`].
+    pub fn poll_run(&mut self, now: Instant) {
+        let Some(run) = &mut self.screens.run else { return };
+        let wheel = self.screens.here.as_ref().and_then(|h| h.wheel.as_ref());
+        let Some(s) = wheel.filter(|s| s.path.as_ref() == Some(&run.path) && s.usb == Some(run.usb)) else {
+            return self.ended(Ended::Unplugged);
+        };
+        if s.twins {
+            return self.ended(Ended::Twins);
+        }
+        if matches!(run.stage, Stage::Failed(_)) {
+            return;
+        }
+        let at = At { degrees: s.degrees(), wide: s.swing_degrees() };
+        match run.poll(now, at, self.focused) {
+            Ok(()) => {}
+            Err(Failed::Gone) => self.ended(Ended::Unplugged),
+            Err(Failed::Open(e)) => run.stage = Stage::Failed(format!("The wheel could not be opened: {e}.")),
+            Err(Failed::Upload(e)) => {
+                run.stage = Stage::Failed(format!("The wheel refused a command: {e}."));
+                self.held = Some(Cause::Error);
+            }
+        }
+    }
+
+    fn ended(&mut self, why: Ended) {
+        self.end_run();
+        self.screens.ended = Some(why);
+    }
+
+    pub fn take_ended(&mut self) -> Option<Ended> {
+        self.screens.ended.take()
+    }
+
+    /// The wheel button pressed at the stop step.
+    pub fn take_pressed(&mut self) -> Option<Element> {
+        self.screens.pressed.take()
+    }
+
+    /// The stop input in force now, beside F10.
+    pub fn stop_input(&self) -> Stop {
+        let played = self.playing.as_ref().and_then(|p| p.wheel).map(|w| w.1);
+        let run = self.screens.run.as_ref().map(|r| r.saved.stop);
+        run.or(played).or(self.screens.here.as_ref().map(|h| h.saved.stop)).unwrap_or_default()
+    }
+
+    /// Whether `code` stops the force now: F10, or the player's own key. (At
+    /// the stop step the steady push takes F10 as the key chosen.)
+    pub fn stops(&self, code: KeyCode) -> bool {
+        if let Some(run) = &self.screens.run {
+            if run.stage == Stage::StopKey && matches!(run.push, Push::Holding(_) | Push::Rested) {
+                return false;
+            }
+        }
+        code == super::STOP_KEY || self.stop_input() == Stop::Key(code)
+    }
+
+    /// The stop key or button stopped the force in this game.
+    pub fn stopped(&self) -> bool {
+        self.held == Some(Cause::Key)
+    }
+
+    /// The direction step waits to be told which way the wheel went.
+    pub fn asks_side(&self) -> bool {
+        self.screens.run.as_ref().is_some_and(|r| r.stage == Stage::Direction && matches!(r.push, Push::Asking { .. }))
+    }
+
+    /// F10 or the player's stop key went down, with [`Force::live`] or a run:
+    /// stop at once.
+    pub fn stop_pressed(&mut self) {
+        if self.screens.run.is_some() {
+            self.ended(Ended::Stopped);
+        } else {
+            self.stop_key();
+        }
+    }
+
+    /// A button or axis of a named device changed: the stop button, and the
+    /// buttons the first run takes.
+    pub fn input(&mut self, id: usize, e: Element, value: f32, now: Instant) {
+        if e.kind != ElementKind::Button || value <= 0.5 {
+            return;
+        }
+        let here = self.screens.here.as_ref().and_then(|h| h.wheel.as_ref()).is_some_and(|w| w.id == id);
+        let Some(run) = &mut self.screens.run else {
+            if self.screens.listening && here {
+                self.screens.pressed = Some(e);
+                return;
+            }
+            let is_stop = self.playing.as_ref().is_some_and(|p| p.wheel == Some((id, Stop::Button(e))));
+            if is_stop && self.live() && self.held.is_none() {
+                self.stop_key();
+            }
+            return;
+        };
+        if !here {
+            return;
+        }
+        let stops = run.saved.stop == Stop::Button(e);
+        match run.stage {
+            Stage::Before => run.go_on(now),
+            Stage::Direction if stops => self.ended(Ended::Stopped),
+            Stage::Direction => run.again(now),
+            Stage::StopKey => self.screens.pressed = Some(e),
+            Stage::Strength if stops => run.hush(),
+            Stage::Strength => run.try_it(now),
+            Stage::Failed(_) => {}
+        }
+    }
+}

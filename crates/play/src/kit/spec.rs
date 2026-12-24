@@ -473,6 +473,13 @@ pub struct Steps {
     pub answers: bool,
     /// The lead says what was wrong: it gets the attention mark.
     pub warn: bool,
+    /// What else answers the step, for the hint bar ("Any wheel button", "Go
+    /// on").
+    pub also: Vec<(&'static str, &'static str)>,
+    /// What left and right do where they are not "Button".
+    pub arrows: Option<&'static str>,
+    /// Said at the hint bar's right.
+    pub aside: String,
 }
 
 /// What Back does on a step.

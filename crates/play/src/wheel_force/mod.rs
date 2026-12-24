@@ -15,19 +15,24 @@ mod evdev;
 mod mapping;
 mod output;
 mod push_test;
+mod run;
+mod screens;
 mod sender;
 #[cfg(test)]
 mod sim;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(all(test, target_os = "linux"))]
 mod virtual_tests;
 
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
-pub use device::{classify, Driver, Saved};
-pub use engine::{Cause, State};
+pub use device::{classify, Driver, Refusal, Saved, Stop};
+pub use engine::{Cause, State, PULSE_MAX, STRENGTH_DEFAULT, STRENGTH_MAX, TOTAL_MAX};
 pub use output::stop_all;
+pub use push_test::Side;
+pub use run::{Push, Stage, WARNING};
+pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
 use engine::Frame;
@@ -54,6 +59,8 @@ pub const MARKER: &str = "wheel-autocentre";
 /// The named device that steers player 1, as the player reads it.
 #[derive(Clone, Debug)]
 pub struct Steering {
+    /// Its number in `joy`.
+    pub id: usize,
     pub name: String,
     pub usb: Option<(u16, u16)>,
     pub rotation: Option<u16>,
@@ -83,7 +90,7 @@ impl Steering {
     }
 }
 
-/// For the screens, which are not built yet.
+/// The last game frame's state, for the screens.
 #[derive(Clone, Default)]
 #[allow(dead_code)]
 pub struct Status {
@@ -141,7 +148,7 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
         return Err(Some("set the wheel's steering up first (Settings > Controls)".into()));
     }
     if !s.saved.tested {
-        return Err(Some(format!("do the push test first: remodel-play {TEST_FLAG}")));
+        return Err(Some("do the test first: Settings > Controls > Wheel force".into()));
     }
     Ok(driver)
 }
@@ -204,6 +211,9 @@ struct Playing {
     /// keeps that.
     halved: bool,
     swung: bool,
+    /// The wheel and its stop input, as of the last frame.
+    wheel: Option<(usize, Stop)>,
+    name: String,
 }
 
 /// The player's wheel force.
@@ -224,6 +234,8 @@ pub struct Force {
     playing: Option<Playing>,
     status: Status,
     open: Opener,
+    /// What the screens see (`screens.rs`).
+    screens: screens::Screens,
 }
 
 impl Default for Force {
@@ -238,6 +250,7 @@ impl Default for Force {
             notice: None,
             playing: None,
             status: Status::default(),
+            screens: Default::default(),
             open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
                 Box::new(move || open(&path, usb))
@@ -292,13 +305,14 @@ impl Force {
 
     /// The stop key: off until reModel is restarted (or [`Force::resume`]).
     pub fn stop_key(&mut self) {
+        let stop = self.stop_input().name();
+        self.notice = Some(format!("Wheel force stopped with {stop}. To have it back: pause, then Wheel force."));
         self.held = Some(Cause::Key);
         self.status.held = self.held;
         self.tell(|i| i.held = Some(Cause::Key));
     }
 
     /// Turn force on again after the stop key or an error.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn resume(&mut self) {
         self.held = None;
         self.status.held = None;
@@ -309,7 +323,6 @@ impl Force {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn status(&self) -> &Status {
         &self.status
     }
@@ -324,9 +337,19 @@ impl Force {
     /// it is being driven, and the steering device. Returns the fields for
     /// the `--ff-log` line, if a device is open.
     pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
+        let self_run = self.screens.run.is_some();
         let Force { cli, data, held, focused, notice, playing, status, open, restoring, .. } = self;
         let p = playing.as_mut()?;
         let (push, centring) = p.mapping.frame(cmds);
+        // (The screens' first run has the wheel to itself.)
+        if self_run {
+            p.out = None;
+            return None;
+        }
+        if let Some(s) = steering {
+            p.wheel = Some((s.id, s.saved.stop));
+            p.name.clone_from(&s.name);
+        }
         let jumped = p.number.replace(number).is_some_and(|n| n + 1 != number);
         p.restarts += u32::from(jumped);
 
@@ -339,6 +362,12 @@ impl Force {
             Some((_, Err(why))) => why.clone(),
             _ => None,
         };
+        let unplugged = |name: &str| {
+            format!("{name} unplugged. Wheel force is off. Plugged in again, it fades back in once you drive.")
+        };
+        if steering.is_none() && p.on.take().is_some() {
+            *notice = Some(unplugged(&p.name));
+        }
         if p.out.as_ref().map(|o| &o.0) != want.as_ref().map(|w| &w.2) {
             p.out = None;
             if let Some((s, driver, path)) = want.clone().filter(|w| held.is_none() && p.failed.as_ref() != Some(&w.2))
@@ -389,7 +418,9 @@ impl Force {
                     // (Plugged in again it is opened anew, under the same name
                     // too: a new ramp and arming. Still away, the open fails.)
                     said = Some("the wheel was unplugged".into());
-                    p.on = None;
+                    if p.on.take().is_some() {
+                        *notice = Some(unplugged(&p.name));
+                    }
                     p.out = None;
                 }
                 Some(Failed::Upload(e)) => {
@@ -404,7 +435,9 @@ impl Force {
                     }
                     if r.state == State::Stopped(Cause::Swing) && !p.swung {
                         p.swung = true;
-                        *notice = Some("Wheel force stopped: the wheel was swinging".into());
+                        *notice = Some(
+                            "Wheel force stopped: the wheel was swinging. Start the game again to have it back.".into(),
+                        );
                     }
                     fields = Some(format!(
                         " wheel={:.3} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
