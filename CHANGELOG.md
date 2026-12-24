@@ -13,6 +13,29 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.23.0 (2026-12-24): settings on one screen, controller set-up and rumble
+
+**Wheels, pedals, shifters and other controllers without a gamepad's layout have to be set up again** (Settings > Controls, **Set up**). Until 0.22 they were read as if they were gamepads, so a pedal could arrive as a trigger or not at all. Gamepads work as before.
+
+**Not tried yet:** real steering wheels, pedals and arcade sticks (only made-up devices and recorded input), and rumble on a Steam Deck. The Windows files are built, but nobody on the project has run them. If something is wrong there, please use Report a problem.
+
+This lists what is new since 0.22.0; the sections for 0.23.0-rc2 and rc3 have the details. The program is the same as 0.23.0-rc3.
+
+- **Settings are one full screen** with sections along the top, the most used rows first and the focused row explained beside the list. "/" finds a setting, by its old name too. **Save for...** keeps a setting for this game, its kind of game or every game, and can be undone.
+- **The Esc menu is a panel at the side of the paused game**, with Picture style, Volume and pictures of the save slots. **Quit reModel** is its last row in every game.
+- **Tuning over the game**: Y (T on the keyboard) on a picture, shape or frame setting opens it in a dock, with the game in full view.
+- **Controls** (#39, #42, #55): wheels, pedals, shifters, sticks and other devices are read by their own axes and buttons and set up step by step, once for every game of the same kind. The page shows your device with the game's actions on it, and **Try the pad** shows what it sends. Two sticks that show up as gamepads can each drive a lever of `von`, for now by a text file (docs/play.md, "One particular gamepad").
+- **Rumble in ten games, on by default for gamepads** (#25; Settings > Controls > Pad > Rumble): `daytona`, `srallyc`, `indy500`, `stcc`, `overrev`, `sgt24h`, `waverunr`, `rchase2`, `motoraid` and `desert`. Crashes, touches and hits are felt, and in most driving games grass. Tried with a DualShock 4 on Linux; macOS has none. Force feedback on wheels is not in yet.
+- Linux: controllers that offer only plain rumble now rumble, which should include Steam's virtual pad on a Steam Deck or with Steam Input.
+- **Choosing the ROM folder**: a start without games asks where they are and opens a list of folders. A slow search shows how far it is and can be stopped.
+- **Mac: quitting with Cmd+Q, from the Dock or by logging out keeps your place** for Continue and the game's own saved memory, such as high scores. In 0.22.0 both were lost.
+- **Pictures wider than 4:3** (#57): needles, map markers and other parts stay with their dials, messages and tables are no longer pulled apart, the sides of menus are black, and sliding text crosses the whole picture. Still open: joins in the sky of `doa` and `lastbrnx`, `dynabb97`'s ticker and `stcc`'s help line, and places where a game's own scenery ends.
+- Sega Rally: the windows of the stone building at the Desert start no longer flicker (#56).
+- `daytona` and `desert`: **Next view**, on Y (G on the keyboard), steps through the views with one button.
+- The five fighting games with three buttons share one arcade stick order: guard, punch, kick.
+- Frames: the light-gun frame widens with the picture, and the live effects of `rchase2`, `gunblade` and `zerogun` no longer stop after a continue.
+- `remodel-play --gun-dump` records what light guns and mice send (#22), for a report. Guns themselves work as before.
+
 ## 0.23.0-rc3 (2026-12-24): choosing the ROM folder, rumble in four more games, and quitting on a Mac
 
 A release candidate, for trying out before 0.23.0. What is new since 0.22.0 is listed under 0.23.0-rc2; these are the changes since that one.
