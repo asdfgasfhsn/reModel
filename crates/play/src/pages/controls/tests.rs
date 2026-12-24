@@ -2104,3 +2104,40 @@ fn start_again_with_a_stick_away_says_why() {
     assert!(words(&out).contains("Connect the second stick"), "{out:?}");
     assert_eq!(steps(&mut d).at, 2);
 }
+
+#[test]
+fn a_wrong_pad_taken_as_the_left_keeps_nothing_after_start_again() {
+    let mut d = sticks(OTHER);
+    d.rig.pad(2, THIRD, "Sample pad");
+    begin(&mut d);
+    answer(&mut d, 2, false);
+    answer(&mut d, 1, false);
+    d.act(Event::Button(2));
+    answer(&mut d, 0, false);
+    answer(&mut d, 1, false);
+    assert_eq!(d.rig.j.claims(&d.rig.b), [0, 1]);
+    for slot in ["coin1", "start"] {
+        assert_eq!(d.rig.b.joy_for(d.rig.b.slot_named(slot).unwrap()).len(), 1, "{slot}");
+    }
+}
+
+#[test]
+fn the_last_page_stays_true_after_a_swap() {
+    let mut d = sticks(OTHER);
+    begin(&mut d);
+    // The left trigger skipped.
+    tap(&mut d, 0, PadButton::DPadUp);
+    d.act(Event::Button(0));
+    tap(&mut d, 0, PadButton::East);
+    answer(&mut d, 1, false);
+    let before = pressed_rows(&mut d);
+    d.act(Event::Button(1));
+    let after = pressed_rows(&mut d);
+    assert_eq!((before.len(), after.len()), (5, 5));
+    // The skipped one is the right one's trigger now.
+    let slot = |d: &Desk, s| d.rig.b.joy_for(d.rig.b.slot_named(s).unwrap()).len();
+    assert_eq!((slot(&d, "lshot"), slot(&d, "rshot")), (1, 0));
+    let shot = |rows: &[String], i: usize| rows.iter().filter(|r| r.ends_with("shot")).nth(i).cloned();
+    assert!(shot(&before, 0).unwrap().starts_with("Right"), "{before:?}");
+    assert!(shot(&after, 0).unwrap().starts_with("Left"), "{after:?}");
+}

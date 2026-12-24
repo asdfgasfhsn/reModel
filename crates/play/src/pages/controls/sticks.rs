@@ -286,7 +286,7 @@ impl Controls {
             );
             list.extend(buttons.into_iter().zip(&got.said[1..]).map(|(r, b)| (r, b.map(token).into_iter().collect())));
             if side == 0 {
-                let sticks = [Some(device), s.got[1].key.or(was[1])];
+                let sticks = [Some(device), s.got[1].key, was[0], was[1]];
                 for (role, b) in [(K::Coin, PadButton::Select), (K::Start, PadButton::Start)] {
                     // (What another device has bound stays beside it.)
                     let mut all = vec![token(b)];
@@ -319,6 +319,10 @@ impl Controls {
     pub(super) fn swap_sticks(&mut self, v: &mut View) -> Vec<Outcome> {
         match v.joy.swap_sticks(v.b) {
             Ok(()) => {
+                // (The last step lists what was pressed by side.)
+                if let Some(s) = &mut self.sticks {
+                    s.got.swap(0, 1);
+                }
                 let mut out = save(v);
                 out.push(toast("which", "Swapped", "the two sticks"));
                 out
