@@ -13,12 +13,14 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased (0.24.0-rc2)
+## 0.24.0-rc2 (2026-12-25)
+
+The changes since 0.24.0-rc1, found by trying it on a Mac and by the first full test run on Windows. The light at the corners and the new wording on the Mac have not been looked at on a Mac yet.
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
 - On a Mac, choosing the ROM folder no longer brings up macOS's question about network volumes unless you open one.
 - On a Mac, macOS's question about finding devices on your local network now says why: reModel looks for link play games hosted there.
-- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes.
+- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes. In link play, one network packet that is too large no longer holds up the ones behind it.
 - With a curved CRT filter and a lit bezel, the frame's light no longer goes dark at the corners: it is taken from the picture, not from the black outside the curve.
 
 ## 0.24.0-rc1 (2026-12-24): screen filters
