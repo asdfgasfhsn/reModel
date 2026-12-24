@@ -755,8 +755,9 @@ spec (with our repo and official documents); a third agent checked for copying.
 
 The 8 ms output tick is our own choice.
 
-**Scope**: `indy500`, Linux. Settings > Controls > Wheel force, and the command line.
-Other games and systems get no wheel force; pad rumble is as before. Nothing touches
+**Scope**: `indy500`; Linux (evdev) and, since 2026-12-25, Windows (DirectInput, never run
+on Windows, below). Settings > Controls > Wheel force, and on Linux the command line.
+Other games and macOS get no wheel force; pad rumble is as before. Nothing touches
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
 
 **Pieces** (`crates/play/src/wheel_force/`): `mapping.rs` (the game's bytes to a push and
@@ -827,7 +828,52 @@ such force.
 virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside it),
 `make wheel-rom-test` (the game itself), `make wheel-replay LOG=FILE`.
 
-**Not done**: other games, a damper, Windows, and everything only a wheel can settle.
+**Not done**: other games, a damper, and everything only a wheel can settle.
+
+### Windows (experimental, never run)
+
+Written from the spec and Microsoft's documentation, checked by clippy for the Windows
+target and by tests against a stand-in for the calls. **No line of it has run on Windows
+or driven a wheel.** `directinput.rs` holds the logic (and builds with the tests on any
+system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
+
+- One game controller with the steering's vendor and product (`DIPROP_VIDPID`); two get no
+  force. Same list of wheels as on Linux, except that a G29 at PS4 (046d:c260), which has
+  no driver on Linux, is allowed.
+- One axis, direction 0; magnitude = -push x strength. Effects are 300 ms long, never
+  infinite; renewed every 100 ms (`SetParameters`, then `Start`); stopped and unloaded
+  before the wheel is given back.
+- Exclusive and foreground, acquired only while a force is to play. Lost (input lost, not
+  acquired, another program has it): stop, release, arm and fade in again. Refused for 2 s:
+  off with the code on screen, tried again after a pause.
+- Total 30% of full (Linux 60%), set in `engine::Limits`; default strength 20%.
+- Centring by the spring effect if listed, else none. `DIPROP_AUTOCENTER` is set off
+  before acquiring if it was on, and on again after release; a marker file has the next
+  start set it on after a killed run.
+- Steering check: DirectInput's own reading of the axis is compared with the steering
+  reModel reads (`gilrs`, Windows.Gaming.Input). If the first turns a tenth of its half
+  range while the second stays exactly where it was for half a second, the wheel is
+  released and force is off until restart.
+
+**For a tester** (`play.log`, the lines starting `wheel force`), with a hand on the power
+switch:
+
+1. Which ids the wheel shows with the switch at PS4, with and without Logitech's software,
+   and that "force feedback listed" is yes, constant force and spring.
+2. Does `SetCooperativeLevel` succeed from the force thread, and `Acquire` with the player
+   in front (no `0x80070005` or `0x80040205` that stays)?
+3. Is autocentre reported, turned off, and back on after the game, the test and quitting?
+   Does `SetProperty` succeed before `Acquire`?
+4. The direction test: does each push go the way said, at a gentle strength?
+5. Does steering still arrive while the wheel is taken (the log says so)? Does force stop
+   falsely with "the steering stayed" while it works?
+6. Renewal: any tick, gap or weakening every 100 ms under a steady push?
+7. Alt-Tab, Windows key, a notification, the pause menu: free at once, back after a turn
+   of the wheel?
+8. F10 and the stop button; then end the process in Task Manager while pushed: free
+   within a moment? Is autocentre on after the next start?
+9. Unplug while pushed, plug in again.
+10. Spring: centres towards the middle and never away from it.
 
 ## Sources
 

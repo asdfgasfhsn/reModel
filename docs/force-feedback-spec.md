@@ -15,11 +15,14 @@ The text below is the specification as written. As built:
   the way. So nothing uses the HID++ upload limit yet.
 - No damper (the `evdev` crate gives a damper effect no conditions). One is needed before any game whose
   force follows the wheel's angle (E13).
-- Force and centring together are capped at 60% of full.
+- Force and centring together are capped at 60% of full on Linux, 30% on Windows (default strength 20% there).
 - No "my wheel is weak" override.
 - Esc stops like the menu does, not until turned on again. The stop key is F10, not bindable yet.
 - Autocentre is not read back from a driver; the plug-in value is put back.
-- No DirectInput code: other systems say it is not supported.
+- Windows has a DirectInput backend that has never run on Windows; macOS says it is not supported. There:
+  the wheel is taken only while a force is to play; a G29 at PS4 (046d:c260) is allowed; autocentre is on or
+  off only, so it is never the centring (no spring, no centring) and a killed run's is set on; the terminal
+  test is refused; reading the axis through DirectInput checks that the steering still arrives.
 - A swing halves the force until the game is left; the detector takes a wheel of unset rotation to turn 900
   degrees (arming takes it as 270).
 - Two connected wheels of one model: neither gets force.

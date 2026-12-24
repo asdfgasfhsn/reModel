@@ -131,7 +131,7 @@ make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Sele
 make play GAME=srallyc PLAYERS=2   # link play: 2 to 4 linked machines of the game on one split screen, one controller each (keyboard P1, gamepads join with a button press; --players N, the launcher's Link play button; docs/play.md, "Link play")
 make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-start --input3 coin-start"   # a scripted run of the link-play seats: --input is every seat's script unless --input2, --input3 or --input4 give that seat its own (docs/play.md, "Link play")
 make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself; --net-delay sharp|smooth, how the Automatic delay follows the network: sharp, the default, recovers in seconds and stays at 5 or under, smooth covers more and comes down after 30 s); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
-make wheel-test            # steering wheel push test (experimental, Linux): the wheel moves by itself; needed before --wheel-force (docs/play.md, "Wheel force")
+make wheel-test            # steering wheel push test (experimental, Linux only): the wheel moves by itself; needed before --wheel-force (docs/play.md, "Wheel force")
 make virtual-wheel-test    # wheel force's device tests on a virtual wheel made through uinput (never a real one)
 make wheel-rom-test        # wheel force against indy500 itself (needs the ROM)
 make wheel-replay LOG=FILE # an --ff-log of indy500 through the mapping and a made-up wheel

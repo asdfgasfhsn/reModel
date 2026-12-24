@@ -1406,8 +1406,9 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 ### Wheel force
 
-Experimental: force feedback to a steering wheel, in `indy500` only, on Linux only.
-**Nobody has tried it on a real wheel.** A powered wheel moves hard enough to hurt: keep
+Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
+Steam Deck) and Windows, not on macOS. **Nobody has tried it on a real wheel, and the
+Windows side has never run on Windows at all.** A powered wheel moves hard enough to hurt: keep
 your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
@@ -1421,9 +1422,10 @@ your thumbs outside the spokes, and keep children and pets away from it.
      arrow, or use the on-screen buttons. Any button on the wheel pushes again.
    - **Stop key**: the wheel pushes gently until you press the key or wheel button you
      want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
-     already uses it, you are asked first. Enter, Space, Tab, Esc and the arrows work the
-     menus and are not taken.
-   - **Strength**: 30% to start, 60% at most. **Try it** pushes each way, at 20% at most.
+     already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
+     the arrows work the menus and are not taken.
+   - **Strength**: 30% to start, 60% at most (on Windows 20% and 30%). **Try it** pushes
+     each way, at 20% at most.
 3. Play.
 
 | Press | What it does |
@@ -1435,8 +1437,10 @@ your thumbs outside the spokes, and keep children and pets away from it.
 Only Logitech's G29, G27, G25, DFGT, DFP and older wheels get any force. The G920 and
 G923 get none yet (their commands queue, and it is not proven that rumble would stay out
 of the way), and neither do direct drive wheels or wheels reModel does not know (all
-other makes, for now). Two connected wheels of the same model get none: unplug one. A G29
-on Linux needs the switch behind its lights at PS3.
+other makes, for now). Two connected wheels of the same model get none: unplug one.
+
+**A G29's switch** (behind its lights): **PS3 on Linux and the Steam Deck, PS4 on
+Windows**. Set it before plugging the wheel in.
 
 The wheel stays free until you have turned it by a few degrees and a race is running:
 nothing happens in the attract mode or the menus. In `indy500` you feel the walls (a kick
@@ -1445,15 +1449,31 @@ contact the wheel only centres. A wheel without a spring effect (a G29 on the st
 kernel driver) centres with its own autocentre; if reModel is killed outright it stays
 on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
 
+**On Windows** reModel takes the wheel for itself (DirectInput, exclusive) only while a
+force is to play and its window is in front, and gives it back otherwise. It sends at
+most 30% of the wheel's strength, force and centring together. Centring needs a spring
+effect from the driver; without one there is none. The wheel's own autocentre is switched
+off while reModel has it and switched on again after; if reModel is killed it may stay
+off until reModel next starts or the wheel is plugged in again. If the steering stops
+arriving once the wheel is taken, force stops until reModel is restarted and says so.
+There is no terminal test on Windows: use the page.
+
+Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
+a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works
+without it, whether it holds the wheel so that reModel cannot take it, or whether its own
+settings (strength, centring spring) add to or override what reModel sends. If force does
+not work, try with it closed and then open, and send the report: `play.log` has lines
+starting `wheel force` with the wheel's ids, what it offers, and each error's code.
+
 A wheel that starts swinging has its force halved, then stopped until you leave the game;
 both are said on screen. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 
-From a terminal: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
+From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
 wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (percent of the
-wheel's full force), `wheel_min = 0..15` (smallest force), `wheel_centring = 0..100`,
+wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..15` (smallest force), `wheel_centring = 0..100`,
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 
