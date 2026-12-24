@@ -51,6 +51,8 @@ pub struct Known {
     pub ignored: bool,
     /// The player has been told of it.
     pub told: Told,
+    /// Its force feedback settings (`wheel_force`).
+    pub wheel: crate::wheel_force::Saved,
     pub axes: BTreeMap<Element, AxisCal>,
 }
 
@@ -115,6 +117,7 @@ impl DeviceFile {
             pick(&a.rotation, &b.rotation, &mut t.rotation);
             pick(&a.ignored, &b.ignored, &mut t.ignored);
             pick(&a.told, &b.told, &mut t.told);
+            pick(&a.wheel, &b.wheel, &mut t.wheel);
             for (e, c) in a.axes.iter().filter(|(e, c)| b.axes.get(e) != Some(c)) {
                 t.axes.insert(*e, *c);
             }
@@ -141,6 +144,7 @@ impl DeviceFile {
                 "rotation" => known.rotation = v.parse().ok().filter(|r| ROTATION.contains(r)),
                 "ignored" => known.ignored = v == "yes",
                 "seen" => known.told = [Told::Early, Told::Yes].into_iter().find(|t| t.name() == v).unwrap_or_default(),
+                k if known.wheel.parse(k, v) => {}
                 k => {
                     let axis = Element::parse(k).filter(|e| e.kind == ElementKind::Axis);
                     if let (Some(e), Some(c)) = (axis, AxisCal::parse(v)) {
@@ -173,6 +177,7 @@ impl DeviceFile {
             if k.told != Told::No {
                 s += &format!("seen = {}\n", k.told.name());
             }
+            s += &k.wheel.text();
             for (e, c) in &k.axes {
                 s += &format!("{e} = {}\n", c.text());
             }

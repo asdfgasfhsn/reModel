@@ -1,0 +1,204 @@
+//! The output thread: all calls on the device are made here, never on the
+//! game's or the window's thread, because an upload can block. It ticks by
+//! its own clock, so a stalled game or window stops the force.
+
+use super::backend::{Backend, Caps};
+use super::device::Driver;
+use super::engine::{Engine, Frame, State, Tune};
+use super::sender::Sender;
+use super::Cause;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+pub const TICK: Duration = Duration::from_millis(8);
+/// How long closing waits for the thread; one stuck in an upload is left (the
+/// lease frees the wheel).
+const CLOSE_WAIT: Duration = Duration::from_millis(600);
+
+/// A panic: every thread stops its force and restores.
+static PANIC: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// From the panic and second-signal handlers, best effort.
+pub fn stop_all() {
+    PANIC.store(true, Ordering::SeqCst);
+    if RUNNING.load(Ordering::SeqCst) > 0 {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// What the player tells the thread; it takes the latest.
+#[derive(Clone, Default)]
+pub struct Inbox {
+    pub frame: Option<Frame>,
+    /// Counts the game's jumps.
+    pub restarts: u32,
+    pub paused: bool,
+    pub unfocused: bool,
+    pub held: Option<Cause>,
+    pub tune: Tune,
+    /// The push test's pulse: a number of its own, and the push.
+    pub pulse: (u32, f32),
+    pub quit: bool,
+    /// Test hook: the thread hangs.
+    #[cfg(test)]
+    pub freeze: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    Open(String),
+    /// Unplugged.
+    Gone,
+    Upload(String),
+}
+
+#[derive(Clone, Default)]
+pub struct Report {
+    /// Set once the device is open.
+    pub caps: Option<Caps>,
+    pub state: State,
+    /// The constant force last sent, of full, right positive.
+    pub sent: f32,
+    pub centring: f32,
+    /// What the last tick's writes took.
+    pub upload_us: u64,
+    pub failed: Option<Failed>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Output {
+    inbox: Arc<Mutex<Inbox>>,
+    report: Arc<Mutex<Report>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// The file that says autocentre may have been left on, and what it holds.
+pub type Marker = (PathBuf, String);
+
+impl Output {
+    pub fn start<B: Backend + 'static>(
+        open: impl FnOnce() -> Result<B, String> + Send + 'static,
+        driver: Driver,
+        tune: Tune,
+        marker: Option<Marker>,
+    ) -> Output {
+        let inbox = Arc::new(Mutex::new(Inbox { tune, ..Inbox::default() }));
+        let report = Arc::new(Mutex::new(Report::default()));
+        let (i, r) = (inbox.clone(), report.clone());
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        let thread = std::thread::Builder::new().name("wheel force".into()).spawn(move || {
+            match open() {
+                Ok(b) if b.caps().constant && b.caps().effects > 0 => run(Sender::new(b, driver), &i, &r, marker),
+                Ok(_) => locked(&r).failed = Some(Failed::Open("this wheel offers no constant force".into())),
+                Err(e) => locked(&r).failed = Some(Failed::Open(e)),
+            }
+            RUNNING.fetch_sub(1, Ordering::SeqCst);
+        });
+        let thread = match thread {
+            Ok(t) => Some(t),
+            Err(e) => {
+                RUNNING.fetch_sub(1, Ordering::SeqCst);
+                locked(&report).failed = Some(Failed::Open(format!("no thread: {e}")));
+                None
+            }
+        };
+        Output { inbox, report, thread }
+    }
+
+    pub fn tell(&self, f: impl FnOnce(&mut Inbox)) {
+        f(&mut locked(&self.inbox));
+    }
+
+    pub fn report(&self) -> Report {
+        locked(&self.report).clone()
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.tell(|i| i.quit = true);
+        let Some(t) = self.thread.take() else { return };
+        let end = Instant::now() + CLOSE_WAIT;
+        while !t.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if t.is_finished() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Whether an error says the device is no longer there.
+fn gone(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    return e.raw_os_error() == Some(libc::ENODEV);
+    #[cfg(not(unix))]
+    return e.kind() == std::io::ErrorKind::NotFound;
+}
+
+fn run<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>, marker: Option<Marker>) {
+    let marker = marker.filter(|_| sender.centres_by_autocentre());
+    if let Some((path, text)) = &marker {
+        // (Before autocentre is first written.)
+        if let Err(e) = std::fs::write(path, text) {
+            locked(report).failed = Some(Failed::Open(format!("{}: {e}", path.display())));
+            return;
+        }
+    }
+    let mut engine = Engine::default();
+    let (mut restarts, mut pulses, mut framed) = (0, 0, None);
+    locked(report).caps = Some(sender.backend.caps());
+    loop {
+        let i = locked(inbox).clone();
+        if i.quit || PANIC.load(Ordering::SeqCst) {
+            break;
+        }
+        #[cfg(test)]
+        if i.freeze {
+            std::thread::sleep(TICK);
+            continue;
+        }
+        let now = Instant::now();
+        engine.tune = i.tune;
+        engine.held = engine.held.or(i.held);
+        engine.unfocused = i.unfocused;
+        if std::mem::replace(&mut restarts, i.restarts) != i.restarts {
+            engine.restart();
+        }
+        if let Some(f) = i.frame.filter(|f| framed != Some(f.at)) {
+            framed = Some(f.at);
+            engine.frame(f);
+        }
+        engine.paused = i.paused;
+        if std::mem::replace(&mut pulses, i.pulse.0) != i.pulse.0 {
+            engine.pulse(i.pulse.1, now);
+        }
+        let command = engine.tick(now);
+        let done = sender.apply(&command, now);
+        let upload_us = now.elapsed().as_micros() as u64;
+        {
+            let mut r = locked(report);
+            (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
+        }
+        if let Err(e) = done {
+            if gone(&e) {
+                locked(report).failed = Some(Failed::Gone);
+                return;
+            }
+            locked(report).failed = Some(Failed::Upload(e.to_string()));
+            break;
+        }
+        std::thread::sleep(TICK);
+    }
+    let closed = sender.close();
+    if let (Ok(()), Some((path, _))) = (closed, &marker) {
+        let _ = std::fs::remove_file(path);
+    }
+}

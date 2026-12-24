@@ -1050,6 +1050,33 @@ impl Joy {
         Ok(())
     }
 
+    /// The named device behind a binding of the steering, if it is connected
+    /// (`wheel_force`; its event device is the caller's to add).
+    pub fn wheel_of(&self, t: &JoyToken) -> Option<(Id, crate::wheel_force::Steering)> {
+        let d = self.dev(t.device).filter(|d| t.element.kind == ElementKind::Axis && self.active(d))?;
+        let known = self.file.models.get(&d.key.model);
+        let calibrated = self.cal(d.key, t.element).is_some_and(|c| !c.provisional);
+        let heard = calibrated && d.raw.contains_key(&t.element);
+        let position = heard.then(|| self.axis(t, AxisUse::TwoWay, WheelTuning::default(), Tuning::default()));
+        Some((
+            d.id,
+            crate::wheel_force::Steering {
+                name: d.name.clone(),
+                usb: d.usb,
+                rotation: known.and_then(|k| k.rotation),
+                saved: known.map(|k| k.wheel).unwrap_or_default(),
+                calibrated,
+                position,
+                path: None,
+            },
+        ))
+    }
+
+    /// Whether any wheel has force turned on.
+    pub fn wheel_wanted(&self) -> bool {
+        self.file.models.values().any(|k| k.wheel.on)
+    }
+
     /// Take where an axis is now as its rest (a wheel's centre).
     pub fn set_rest(&mut self, key: DeviceKey, e: Element, b: &Bindings) -> Result<(), JoyError> {
         self.set_end(key, e, true, b)

@@ -488,6 +488,10 @@ usage: remodel-play [options]
   --ff-log FILE      a line a game frame that has a force feedback
                      command: the bytes, what they decode to and the
                      motor magnitudes (for tuning; works with no pad)
+  --wheel-force off|on
+                     force feedback to a steering wheel in indy500,
+                     over the wheel's own setting (off by default; needs
+                     the push test; experimental, Linux only)
   --pack-log FILE    for checking a texture pack: for each frame drawn,
                      every texture, tile pattern and region looked up in
                      the pack and whether its replacement or the original
@@ -749,6 +753,8 @@ struct Options {
     sound_log: Option<PathBuf>,
     /// `--ff-log`: where to log the force feedback commands.
     ff_log: Option<PathBuf>,
+    /// `--wheel-force off|on`, over the wheel's own setting.
+    wheel_force: Option<bool>,
     /// `--stick-log`: write what the pad's sticks read, a line a frame.
     stick_log: Option<PathBuf>,
     /// `--record-tour`: where to write the played inputs as a tour line.
@@ -916,6 +922,7 @@ fn default_options() -> Options {
         pack_fixes: Default::default(),
         sound_log: None,
         ff_log: None,
+        wheel_force: None,
         stick_log: None,
         record_tour: None,
         photo: Default::default(),
@@ -1271,6 +1278,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--pack-fixes" => o.pack_fixes = model2::packlog::Fixes::parse(&value()?)?,
             "--sound-log" => o.sound_log = Some(PathBuf::from(value()?)),
             "--ff-log" => o.ff_log = Some(PathBuf::from(value()?)),
+            "--wheel-force" => {
+                o.wheel_force = match value()?.as_str() {
+                    "on" => Some(true),
+                    "off" => Some(false),
+                    _ => return Err("--wheel-force wants off or on".into()),
+                };
+            }
             "--force-feedback" => {
                 let v = value()?;
                 if ff::Mode::parse(&v).is_none() {
@@ -2353,6 +2367,8 @@ struct Play {
     /// Controller rumble for the running game (`ff`), and `--ff-log`'s file.
     ff: Option<ff::Run>,
     ff_log: Option<std::io::BufWriter<std::fs::File>>,
+    /// Steering wheel force feedback (`wheel_force`).
+    wheel: wheel_force::Force,
     /// `--stick-log`: the log.
     stick_log: Option<sticklog::StickLog>,
     /// `--record`: the recording of the game being played, and whether
@@ -2887,6 +2903,7 @@ impl Play {
             f.release();
         }
         self.ff = None;
+        self.wheel.leave();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -5529,12 +5546,19 @@ impl Play {
     fn ff_start(&mut self, s: &mut Session, values: &GameSettings) {
         self.ff = None;
         s.machine.bus.ff_tap = None;
+        self.wheel.leave();
+        let wheel = s.game.id == wheel_force::GAME
+            && !s.preview
+            && s.link.is_none()
+            && s.net.is_none()
+            && !self.opts.fast
+            && self.wheel.cli.unwrap_or_else(|| self.joy.wheel_wanted());
         let want = values.force_feedback == ff::Mode::Rumble;
         if want && cfg!(target_os = "macos") {
             println!("ff            no rumble on macOS (gilrs has none there)");
             return;
         }
-        if s.preview || s.link.is_some() || !(want || self.opts.ff_log.is_some()) {
+        if s.preview || s.link.is_some() || !(want || wheel || self.opts.ff_log.is_some()) {
             return;
         }
         let Some(proto) = s.game.force_feedback else {
@@ -5552,6 +5576,9 @@ impl Play {
         }
         s.machine.bus.ff_tap = Some(Vec::new());
         self.ff = Some(run);
+        if wheel {
+            self.wheel.start();
+        }
     }
 
     /// After a game frame: the commands the game wrote to its drive board
@@ -5566,6 +5593,12 @@ impl Play {
         let bus = &mut s.machine.bus;
         let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
+        let mut wheel_fields = String::new();
+        if self.wheel.active() {
+            let steering = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g)).map(|w| w.1);
+            let driven = wheel_force::driven(|at, n| bus.peek(at, n));
+            wheel_fields = self.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
+        }
         run.read_ground(|at, n| bus.peek(at, n));
         let bump = run.bump(|at, n| bus.peek(at, n));
         let wheel = s.game.controls.analogs.iter().find(|a| a.steering);
@@ -5575,7 +5608,7 @@ impl Play {
         let ground = run.ground_note();
         if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty() && bump.is_none() && ground.is_empty()) {
             use std::io::Write;
-            let _ = writeln!(log, "{}{ground}", ff::log_line(s.machine.frames, &step, sink));
+            let _ = writeln!(log, "{}{ground}{wheel_fields}", ff::log_line(s.machine.frames, &step, sink));
         }
     }
 
@@ -5704,6 +5737,7 @@ impl Play {
 
     /// Stop all rumble (paused, in the menu, quitting).
     fn ff_stop(&mut self) {
+        self.wheel.pause();
         if let Some(f) = &mut self.ff {
             f.stop();
         }
@@ -8450,6 +8484,7 @@ static STOP_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 fn on_stop_signal(proxy: winit::event_loop::EventLoopProxy<Wake>) {
     let set = ctrlc::set_handler(move || {
         if STOP_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            wheel_force::stop_all();
             std::process::exit(130);
         }
         let _ = proxy.send_event(Wake);
@@ -8970,6 +9005,7 @@ impl ApplicationHandler<Wake> for Play {
         match &event {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
+                self.wheel.focus(*f);
                 // (A button let go elsewhere is never heard of.)
                 if let (false, Some(m)) = (*f, &mut self.photo) {
                     m.drag = None;
@@ -9294,6 +9330,7 @@ impl Play {
             sound_log: None,
             ff: None,
             ff_log: None,
+            wheel: Default::default(),
             stick_log: None,
             rec: None,
             rec_used: false,
@@ -9416,6 +9453,12 @@ fn main() {
             _ => {}
         }
     }
+    // A panic stops the wheel before it unwinds.
+    let panicked = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        wheel_force::stop_all();
+        panicked(info);
+    }));
     watch::start();
     recomp::register();
     model2::set_app_version(remodel_version::VERSION);
@@ -9501,6 +9544,7 @@ fn main() {
     }
     report::facts().cli_game = opts.game.is_some();
     let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
+    play.wheel.cli = play.opts.wheel_force;
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);

@@ -499,6 +499,18 @@ link-listen: ## A listening sample for the network sound trim: two Daytona playe
 
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
+virtual-wheel-test: ## Wheel force's device tests on a virtual wheel made through uinput (Linux; makes an input device for a few seconds, never touches a real one; prints SKIPPED where it can't; not part of check)
+	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
+	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 600 $(CARGO) test -p remodel-play wheel_force::virtual_tests::v -- --ignored --test-threads=1 --nocapture
+
+wheel-rom-test: ## Wheel force against indy500 itself: silent in attract and the test menu, a race's forces, the same state hashes with it on (needs the ROM; a few minutes)
+	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
+	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test -p remodel-play wheel_force::tests::t1 -- --ignored --nocapture
+
+wheel-replay: ## Play an --ff-log of indy500 (LOG=FILE) through wheel force's mapping and a made-up wheel: the most force and how far it turned
+	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
+	$(LOCK_TEST) env REMODEL_WHEEL_REPLAY=$(abspath $(LOG)) MEMCAP=4G $(CAP) timeout 300 $(CARGO) test -p remodel-play wheel_force::tests::replay_a_log -- --ignored --nocapture
+
 joy-dump: ## Print every raw event of the connected controllers (wheels, pedals, anything gilrs sees) with its native code and value for JOY_SECS= seconds (default 20), no game and no window: what a device sends, for a bug report (docs/play.md, "Controller check")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --joy-dump $(JOY_SECS)

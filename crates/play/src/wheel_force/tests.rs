@@ -1,12 +1,14 @@
-//! The spec's tests that need no device (2-7, 14, 16-18), and a few more.
+//! The spec's tests that need no device (1-7, 14-18), and a few more.
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION};
-use super::device::{classify, Driver};
 use super::engine::*;
 use super::mapping::Indy500;
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MS: Duration = Duration::from_millis(1);
@@ -141,6 +143,66 @@ impl Rig {
         }
         v
     }
+}
+
+fn steering(saved: Saved) -> Steering {
+    Steering {
+        name: "Test wheel".into(),
+        usb: Some((0x046d, 0xc24f)),
+        rotation: Some(900),
+        saved,
+        calibrated: true,
+        position: Some(0.0),
+        path: Some("/nowhere".into()),
+    }
+}
+
+/// A `Force` whose opens are counted and fail.
+fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let o = opens.clone();
+    let force = Force {
+        cli,
+        open: Box::new(move |_| {
+            o.fetch_add(1, Ordering::SeqCst);
+            Box::new(|| Err("test".into()))
+        }),
+        ..Force::default()
+    };
+    (force, opens)
+}
+
+const READY: Saved = Saved { on: true, tested: true, invert: false, strength: None, min: 0, centring: None };
+
+#[test]
+fn t01_nothing_is_opened_until_everything_says_so() {
+    let base = steering(READY);
+    let cases: Vec<(Option<bool>, Option<Steering>)> = vec![
+        (None, Some(steering(Saved { on: false, ..READY }))),
+        (Some(false), Some(base.clone())),
+        (Some(true), Some(steering(Saved { tested: false, ..READY }))),
+        (Some(true), None),
+        (None, Some(Steering { calibrated: false, ..base.clone() })),
+        (None, Some(Steering { path: None, ..base.clone() })),
+        (None, Some(Steering { usb: None, ..base.clone() })),
+        (None, Some(Steering { usb: Some((0x346e, 4)), ..base.clone() })),
+        (None, Some(Steering { usb: Some((0x046d, 0xc268)), ..base.clone() })),
+        (None, Some(Steering { usb: Some((0x046d, 0xc260)), ..base.clone() })),
+    ];
+    for (i, (cli, s)) in cases.into_iter().enumerate() {
+        let (mut f, opens) = counted(cli);
+        f.start();
+        for n in 0..3 {
+            f.frame(n, &[0x54], true, s.as_ref());
+        }
+        assert_eq!((opens.load(Ordering::SeqCst), f.live()), (0, false), "case {i}");
+    }
+    let (mut f, opens) = counted(None);
+    f.frame(0, &[0x54], true, Some(&base));
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no game started");
+    f.start();
+    f.frame(0, &[0x54], true, Some(&base));
+    assert_eq!(opens.load(Ordering::SeqCst), usize::from(cfg!(target_os = "linux")));
 }
 
 fn pushes(invert: bool) -> Vec<i16> {
@@ -552,4 +614,120 @@ fn replay_a_log() {
         (lines, most, furthest) = (lines + 1, most.max(r.last.push.abs()), furthest.max(wheel.angle.abs()));
     }
     println!("{lines} frames: most force {most:.2} of full, the wheel at most {furthest:.1} degrees out");
+}
+
+// With the game itself (`make wheel-rom-test`).
+
+/// Run `indy500` for `frames` with `script`, each frame's bytes and whether
+/// it is driven given to `each` when `tapped`; returns the state hash. None
+/// (with a line) without the ROM.
+fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8], bool)) -> Option<u64> {
+    let game = romset::games::find(GAME).unwrap();
+    let rom = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom"));
+    let roms = match romset::RomSet::load(game, rom, false) {
+        Ok(r) => r,
+        Err(e) => {
+            println!("SKIPPED: no {GAME} ROM ({e})");
+            return None;
+        }
+    };
+    let script = model2::input::InputScript::parse(script, &game.controls).unwrap();
+    let mut m = model2::Machine::new(&roms);
+    m.enable_jit_with(model2::jit::Config::default(), None).expect("the JIT");
+    m.bus.geo.set_mode(model2::geo::GeoMode::Native);
+    if tapped {
+        m.bus.ff_tap = Some(Vec::new());
+    }
+    let mut last = m.frames;
+    script.apply(last, &mut m.bus);
+    while m.frames < frames {
+        m.run_slice(u64::MAX / 2).expect("the machine");
+        if m.frames == last {
+            continue;
+        }
+        last = m.frames;
+        if tapped {
+            let cmds = m.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+            let driven = driven(|at, n| m.bus.peek(at, n));
+            each(last, &cmds, driven);
+        }
+        script.apply(last, &mut m.bus);
+    }
+    Some(m.bus.state_hash())
+}
+
+/// The game's frames through the mapping and the engine, the wheel turned at
+/// the start so that only the game decides.
+fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)) -> Option<u64> {
+    let mut game = Indy500::default();
+    let mut engine = Engine::new(Tune { strength: STRENGTH_MAX, ..Tune::default() });
+    let start = Instant::now();
+    let mut ms = 0;
+    play(script, frames, true, |n, cmds, driven| {
+        let (push, centring) = game.frame(cmds);
+        for _ in 0..2 {
+            ms += 8;
+            let now = start + Duration::from_millis(ms);
+            let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
+            engine.frame(Frame { at: now, push, centring, wheel, driven });
+            each(n, cmds, &engine.tick(now));
+        }
+    })
+}
+
+#[test]
+#[ignore = "needs the ROM: make wheel-rom-test"]
+fn t15_attract_and_the_test_menu_say_nothing() {
+    // 30,000 frames of attract, then the test menu: down its items, into one
+    // and out again.
+    let mut script = String::from("test@30000-30030");
+    for i in 0..40 {
+        let at = 30500 + i * 300;
+        script += &format!(",service@{at}-{},test@{}-{}", at + 10, at + 100, at + 110);
+    }
+    let mut frames = 0;
+    let done = through(&script, 45_000, |n, _, c| {
+        assert!(!c.on && c.push == 0.0 && c.centring == 0.0, "frame {n}: {c:?}");
+        frames = n;
+    });
+    assert!(done.is_none() || frames >= 44_999);
+}
+
+/// A race: a clean stretch, then into the walls. The bytes and the forces.
+#[test]
+#[ignore = "needs the ROM: make wheel-rom-test"]
+fn t14_indy500_the_game_itself() {
+    let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
+    let (mut walls, mut centred, mut flicker, mut last) = (0, 0, 0, 0.0);
+    let (mut left, mut right) = (false, false);
+    let done = through(script, 9000, |n, cmds, c| {
+        for &b in cmds {
+            match b >> 4 {
+                // (The push of the frame, once ramped in.)
+                5 if b & 7 > 0 && n > 2600 => (walls, left) = (walls + 1, left || c.push < 0.0),
+                6 if b & 7 > 0 && n > 2600 => (walls, right) = (walls + 1, right || c.push > 0.0),
+                _ => {}
+            }
+        }
+        centred += u32::from(c.centring > 0.0);
+        flicker += u32::from(c.centring > 0.0 && last == 0.0 && n > 3000);
+        last = c.centring;
+    });
+    if done.is_some() {
+        println!("kick frames {walls}, centred ticks {centred}, centring came back {flicker} times; left {left}, right {right}");
+        assert!(walls > 0 && centred > 1000 && (left || right) && flicker < 20);
+    }
+}
+
+#[test]
+#[ignore = "needs the ROM: make wheel-rom-test"]
+fn t19_the_machine_is_the_same_with_and_without() {
+    let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
+    let mut forces = 0;
+    let with = through(script, 5000, |_, _, c| forces += u32::from(c.on));
+    let without = play(script, 5000, false, |_, _, _| {});
+    assert_eq!(with, without);
+    if with.is_some() {
+        assert!(forces > 100, "it did play");
+    }
 }

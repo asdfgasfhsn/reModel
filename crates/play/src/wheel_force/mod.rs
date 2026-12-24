@@ -1,16 +1,382 @@
-//! Steering wheel force feedback (issue #25): so far the limits, `indy500`'s
-//! mapping and what would be written to a wheel. No device yet.
+//! Steering wheel force feedback (issue #25, docs/force-feedback.md section
+//! 8): `indy500` only, Linux only, off until the wheel has passed the push
+//! test. The player (`main.rs`) calls [`Force`]; nothing here touches
+//! emulation.
 
-// (Nothing calls it until there is a backend.)
+// (Some of it waits for the next stage.)
 #![allow(dead_code)]
+// (Elsewhere there is no device to drive yet; the rest still builds and is tested.)
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut))]
 
 mod backend;
 mod device;
 mod engine;
+#[cfg(target_os = "linux")]
+mod evdev;
 mod mapping;
+mod output;
+#[cfg_attr(not(test), allow(dead_code))]
 mod push_test;
 mod sender;
 #[cfg(test)]
 mod sim;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, target_os = "linux"))]
+mod virtual_tests;
+
+pub use backend::{Backend, Caps};
+pub use device::{classify, Driver, Saved};
+pub use engine::{Cause, State};
+pub use output::stop_all;
+
+use crate::joy::Joy;
+use engine::Frame;
+use mapping::Indy500;
+use output::{Failed, Output};
+use romset::bindings::joy::DeviceKey;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// The one game with wheel force.
+pub const GAME: &str = "indy500";
+/// A wheel whose rotation the player has not said is taken to turn this far:
+/// the arming and the swing detector then ask for more, not less.
+const ROTATION_UNKNOWN: u16 = 270;
+/// Left beside `devices.txt` while autocentre may be on.
+pub const MARKER: &str = "wheel-autocentre";
+
+/// The named device that steers player 1, as the player reads it.
+#[derive(Clone, Debug)]
+pub struct Steering {
+    pub name: String,
+    pub usb: Option<(u16, u16)>,
+    pub rotation: Option<u16>,
+    pub saved: Saved,
+    /// The steering axis' ends and centre were measured.
+    pub calibrated: bool,
+    /// Its steering axis, -1 to 1 of its whole turn; None: nothing read yet.
+    pub position: Option<f32>,
+    /// Its event device.
+    pub path: Option<PathBuf>,
+}
+
+impl Steering {
+    pub fn degrees(&self) -> Option<f32> {
+        self.position.map(|p| p * f32::from(self.rotation.unwrap_or(ROTATION_UNKNOWN)) / 2.0)
+    }
+}
+
+/// For the screens, which are not built yet.
+#[derive(Clone, Default)]
+#[allow(dead_code)]
+pub struct Status {
+    /// The steering device, if a named one is bound.
+    pub device: Option<String>,
+    /// Why this wheel has no force.
+    pub refusal: Option<String>,
+    /// Its settings and whether it passed the push test.
+    pub saved: Saved,
+    /// The stop key or an error holds the force off.
+    pub held: Option<Cause>,
+    pub state: State,
+    /// The effects it offers, once open.
+    pub caps: Option<Caps>,
+    /// What is being sent, of full.
+    pub force: f32,
+    pub centring: f32,
+}
+
+/// The named device that `b`'s steering is bound to.
+pub fn find(joy: &Joy, b: &romset::Bindings, gilrs: &gilrs::Gilrs) -> Option<(DeviceKey, Steering)> {
+    let i = b.controls().analogs.iter().position(|a| a.steering)?;
+    let (key, id, mut s) = b
+        .joy(romset::bindings::Slot::Axis(i))?
+        .iter()
+        .find_map(|t| joy.wheel_of(t).map(|(id, s)| (t.device, id, s)))?;
+    #[cfg(target_os = "linux")]
+    {
+        use gilrs::LinuxGamepadExt;
+        s.path = gilrs.gamepads().find(|g| usize::from(g.0) == id).map(|g| g.1.devpath().to_path_buf());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (gilrs, id);
+    Some((key, s))
+}
+
+/// What keeps a wheel from having force, or how its driver is spoken to.
+fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
+    // (Not asked for: nothing is said.)
+    if !cli.unwrap_or(s.saved.on) {
+        return Err(None);
+    }
+    if !cfg!(target_os = "linux") {
+        return Err(Some("not supported on this system yet".into()));
+    }
+    let driver = classify(s.usb).map_err(|e| Some(e.to_string()))?;
+    if !s.calibrated {
+        return Err(Some("set the wheel's steering up first (Settings > Controls)".into()));
+    }
+    if !s.saved.tested {
+        return Err(Some("the push test has not been passed".into()));
+    }
+    Ok(driver)
+}
+
+fn open(path: &Path) -> Result<Box<dyn Backend>, String> {
+    #[cfg(target_os = "linux")]
+    return evdev::Evdev::open(path).map(|e| Box::new(e) as Box<dyn Backend>);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Err("not supported on this system yet".into())
+    }
+}
+
+impl Backend for Box<dyn Backend> {
+    fn caps(&self) -> Caps {
+        (**self).caps()
+    }
+    fn upload(&mut self, p: backend::Params) -> std::io::Result<()> {
+        (**self).upload(p)
+    }
+    fn play(&mut self, e: backend::Effect) -> std::io::Result<()> {
+        (**self).play(e)
+    }
+    fn stop(&mut self, e: backend::Effect) -> std::io::Result<()> {
+        (**self).stop(e)
+    }
+    fn autocentre(&mut self, value: u16) -> std::io::Result<()> {
+        (**self).autocentre(value)
+    }
+}
+
+type Opener = Box<dyn Fn(&Path) -> Box<dyn FnOnce() -> Result<Box<dyn Backend>, String> + Send>>;
+
+/// A game being played.
+#[derive(Default)]
+struct Playing {
+    mapping: Indy500,
+    out: Option<(PathBuf, Output)>,
+    number: Option<u64>,
+    restarts: u32,
+    /// A path that could not be opened, not tried again.
+    failed: Option<PathBuf>,
+    /// What was last said, so it is said once.
+    said: String,
+}
+
+/// The player's wheel force.
+pub struct Force {
+    /// `--wheel-force`: over the wheel's own setting.
+    pub cli: Option<bool>,
+    /// Where [`MARKER`] goes; None: nowhere.
+    data: Option<PathBuf>,
+    /// Restoring it: a new output waits, so its own marker is not removed.
+    restoring: Option<std::thread::JoinHandle<()>>,
+    held: Option<Cause>,
+    unfocused: bool,
+    playing: Option<Playing>,
+    status: Status,
+    open: Opener,
+}
+
+impl Default for Force {
+    fn default() -> Self {
+        Force {
+            cli: None,
+            data: None,
+            restoring: None,
+            held: None,
+            unfocused: false,
+            playing: None,
+            status: Status::default(),
+            open: Box::new(|path| {
+                let path = path.to_path_buf();
+                Box::new(move || open(&path))
+            }),
+        }
+    }
+}
+
+impl Force {
+    /// Whether a game is being listened to.
+    pub fn active(&self) -> bool {
+        self.playing.is_some()
+    }
+
+    /// A game that has wheel force started (not a preview, a link or a
+    /// network game, or `--fast`).
+    pub fn start(&mut self) {
+        self.playing = Some(Playing::default());
+    }
+
+    /// The game was left: stop, restore and close.
+    pub fn leave(&mut self) {
+        self.playing = None;
+        self.status = Status { held: self.held, ..Status::default() };
+    }
+
+    /// A device is open for force (the stop key then has something to stop).
+    pub fn live(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.out.is_some())
+    }
+
+    /// Paused, in a menu, photo mode, or a state loading.
+    pub fn pause(&mut self) {
+        self.tell(|i| i.paused = true);
+    }
+
+    pub fn focus(&mut self, focused: bool) {
+        self.unfocused = !focused;
+        self.tell(|i| i.unfocused = !focused);
+    }
+
+    /// The stop key (not bound yet): off until reModel is restarted (or [`Force::resume`]).
+    #[allow(dead_code)]
+    pub fn stop_key(&mut self) {
+        self.held = Some(Cause::Key);
+        self.status.held = self.held;
+        self.tell(|i| i.held = Some(Cause::Key));
+    }
+
+    /// Turn force on again after the stop key or an error.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn resume(&mut self) {
+        self.held = None;
+        self.status.held = None;
+        // (A new output: it arms and ramps afresh.)
+        if let Some(p) = &mut self.playing {
+            (p.out, p.failed) = (None, None);
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+
+    fn tell(&self, f: impl FnOnce(&mut output::Inbox)) {
+        if let Some((_, out)) = self.playing.as_ref().and_then(|p| p.out.as_ref()) {
+            out.tell(f);
+        }
+    }
+
+    /// Once after each game frame: its number, its drive-board bytes, whether
+    /// it is being driven, and the steering device. Returns the fields for
+    /// the `--ff-log` line, if a device is open.
+    pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
+        let Force { cli, data, held, unfocused, playing, status, open, restoring, .. } = self;
+        let p = playing.as_mut()?;
+        let (push, centring) = p.mapping.frame(cmds);
+        let jumped = p.number.replace(number).is_some_and(|n| n + 1 != number);
+        p.restarts += u32::from(jumped);
+
+        let wheel = steering.map(|s| (s, allowed(*cli, s)));
+        let want = match &wheel {
+            Some((s, Ok(driver))) => s.path.as_ref().map(|path| (*s, *driver, path.clone())),
+            _ => None,
+        };
+        let refusal = match &wheel {
+            Some((_, Err(why))) => why.clone(),
+            _ => None,
+        };
+        if p.out.as_ref().map(|o| &o.0) != want.as_ref().map(|w| &w.2) {
+            p.out = None;
+            if let Some((s, driver, path)) = want.clone().filter(|w| held.is_none() && p.failed.as_ref() != Some(&w.2))
+            {
+                let marker = data.as_ref().zip(s.usb).map(|(d, (v, pr))| (d.join(MARKER), format!("{v:04x}:{pr:04x}")));
+                let (open, restoring) = (open(&path), restoring.take());
+                let open = move || {
+                    if let Some(r) = restoring {
+                        let _ = r.join();
+                    }
+                    open()
+                };
+                let out = Output::start(open, driver, s.saved.tune(), marker);
+                out.tell(|i| i.unfocused = *unfocused);
+                println!("wheel force   on {}", s.name);
+                p.out = Some((path, out));
+            }
+        }
+        let mut said = refusal.clone().map(|w| format!("off: {w}"));
+        if wheel.is_none() && *cli == Some(true) {
+            said = Some("off: no wheel is set up on the game's steering".into());
+        }
+        let mut report = None;
+        let mut fields = None;
+        if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
+            let degrees = s.degrees();
+            let frame = Frame { at: Instant::now(), push, centring, wheel: degrees, driven };
+            let (tune, restarts) = (s.saved.tune(), p.restarts);
+            out.tell(|i| {
+                i.frame = Some(frame);
+                (i.paused, i.tune, i.restarts) = (false, tune, restarts);
+            });
+            let r = out.report();
+            match &r.failed {
+                Some(Failed::Open(e)) => {
+                    said = Some(format!("off: {e}"));
+                    p.failed = Some(path.clone());
+                    p.out = None;
+                }
+                Some(Failed::Gone) => {
+                    // (Plugged in again it is opened anew: a new ramp and arming.)
+                    said = Some("the wheel was unplugged".into());
+                    p.failed = Some(path.clone());
+                    p.out = None;
+                }
+                Some(Failed::Upload(e)) => {
+                    said = Some(format!("off until reModel is restarted: {e}"));
+                    *held = Some(Cause::Error);
+                    p.out = None;
+                }
+                None => {
+                    if let State::Stopped(c @ (Cause::Swing | Cause::Key)) = r.state {
+                        said = Some(format!("stopped: {}", c.text()));
+                    }
+                    fields = Some(format!(
+                        " wheel={:.3} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
+                        s.position.unwrap_or(0.0),
+                        if driven { "yes" } else { "no" },
+                        push,
+                        r.sent,
+                        r.centring,
+                        r.state.text().replace(' ', "-"),
+                        r.upload_us,
+                    ));
+                }
+            }
+            report = Some(r);
+        }
+        // (A wheel gone from the list may come back under the same name.)
+        if want.is_none() {
+            p.failed = None;
+        }
+        if let Some(said) = said.filter(|s| *s != p.said) {
+            println!("wheel force   {said}");
+            p.said = said;
+        }
+        let r = report.unwrap_or_default();
+        *status = Status {
+            device: steering.map(|s| s.name.clone()),
+            refusal,
+            saved: steering.map(|s| s.saved).unwrap_or_default(),
+            held: *held,
+            state: r.state,
+            caps: r.caps,
+            force: r.sent,
+            centring: r.centring,
+        };
+        fields
+    }
+}
+
+/// Whether `indy500` is being driven, as its ground table says: the drive
+/// board is also sent centring outside a race.
+pub fn driven(peek: impl Fn(u32, usize) -> Option<u32>) -> bool {
+    romset::games::ground::ground(GAME).is_some_and(|g| {
+        let ((at, len), from, to) = g.only_while;
+        peek(at, len as usize).is_some_and(|v| (from..=to).contains(&v))
+    })
+}
