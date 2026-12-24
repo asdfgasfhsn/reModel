@@ -354,9 +354,9 @@ it the flag's memory holds other things).
 `rchase2`, the same way: 7,000 frames of a ride left alone had 33 falls of the health, all felt, and jolts in between, 32 rumbles in all; attract (9,900 frames) and the operator menu (6,400) none. The game asks for a jolt again while a blast lasts, so one can go on for a while: 78 frames (1.3 s) was the longest here, 180 (3 s, going down after 60) in a run of 24,000 frames.
 With a shot every 8 frames all the way the longest silent stretch was the same 764 frames: firing is not felt.
 
-`motoraid`, the same way: a race at full throttle without steering (7,500 frames) had 71 bumps with a wall and 2 with a bike; a slow one that touched nothing was silent for all of its 3,061 frames, as were attract (9,900) and the operator menu (6,400).
+`motoraid`, in the player (`--ff-log`): a run at full throttle without steering (9,000 frames) had 85 bumps with walls and bikes; a slow one that touched nothing (6,500) and the operator menu (6,400) had none.
 
-`desert`, the same way: a mission left alone (7,500 frames) had 25 falls of the armour, 5 to 8 or 50 at a time, all felt, five of them as heavy; attract (9,900 frames) and the operator menu (6,400) none.
+`desert`, the same way: a mission with nothing touched had 6 hits, all heavy. One that drives and shoots (`coin-start`, 7,500 frames) had 25 falls of the armour, 5 to 8 or 50 at a time, five of them heavy, all felt. The operator menu (6,400) had none.
 
 ### The ground (`daytona`, `indy500`, `sgt24h`, `srallyc`, `stcc`, `waverunr`)
 

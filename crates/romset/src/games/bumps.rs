@@ -129,8 +129,10 @@ const RIDING: Option<u32> = Some(0x50_1f38);
 
 /// `0x57BB6C`, a byte in the player's bike's record (`0x57B89C` on): bit 0 is
 /// set in a frame that hits a wall, bits 1 to 4 hold the number of a bike it
-/// touches. `0x57B930` is the speed, 0 in the attract race, whose own bikes
-/// use this memory; `0x517BC0` the race clock, 0 as the bike is chosen. The game sends its board nothing.
+/// touches. The word `0x517A80` is 1 in a game and 4 in the attract race,
+/// whose own bikes use this memory with the clock standing at 1200;
+/// `0x517BC0` is that clock, 0 as the bike is chosen. The game sends its
+/// board nothing.
 const MOTORAID: Bumps = Bumps {
     list: &[
         Bump {
@@ -138,7 +140,7 @@ const MOTORAID: Bumps = Bumps {
             at: 0x57_bb6c,
             size: 1,
             when: When::Sets(1),
-            only_while: Some(0x57_b930),
+            only_while: Some(0x51_7bc0),
             strength: 4.0 / 7.0,
         },
         Bump {
@@ -146,17 +148,18 @@ const MOTORAID: Bumps = Bumps {
             at: 0x57_bb6c,
             size: 1,
             when: When::Sets(0x1e),
-            only_while: Some(0x57_b930),
+            only_while: Some(0x51_7bc0),
             strength: LIGHT,
         },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(((0x51_7bc0, 2), 1, 0xffff)),
+    and_while: Some(((0x51_7a80, 2), 1, 1)),
 };
 
 /// `0x500494` is the tank's armour, 400 when full: a shot takes 5 to 8, a
-/// heavy one 50. The byte at `0x521288` is 1 on a mission; the attract's
-/// demo has armour that goes down too. The game sends no board anything.
+/// heavy one 50. The byte at `0x521288` is 1 on a mission, but 0 in
+/// one until the player first moves, and 3 in attract, whose demo has armour
+/// that goes down too. The game sends no board anything.
 const DESERT: Bumps = Bumps {
     list: &[
         Bump { name: "hit", at: 0x50_0494, size: 2, when: When::Falls(400), only_while: None, strength: LIGHT },
@@ -170,12 +173,34 @@ const DESERT: Bumps = Bumps {
         },
     ],
     jolts: Jolts::Silent,
-    and_while: Some(((0x52_1288, 1), 1, 1)),
+    and_while: Some(((0x52_1288, 1), 0, 1)),
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The demos crash and are shot at too, in the same memory: what each
+    /// game holds in a race and in its demo, read by running it.
+    #[test]
+    fn a_demo_is_not_felt() {
+        for (id, hit, race, demo) in [
+            ("overrev", (0x59_5a45, 0, 2), [(0x59_5ca5, 1); 2], [(0x59_5ca5, 0); 2]),
+            ("motoraid", (0x57_bb6c, 0, 1), [(0x51_7a80, 1), (0x51_7bc0, 900)], [(0x51_7a80, 4), (0x51_7bc0, 1200)]),
+            ("desert", (0x50_0494, 400, 350), [(0x52_1288, 0); 2], [(0x52_1288, 3); 2]),
+        ] {
+            for (state, felt) in [(race, true), (demo, false)] {
+                let mut r = crate::bumps::BumpReader::new(bumps(id));
+                let mut frame = |v: u32| {
+                    r.frame(|at, _| {
+                        Some(if at == hit.0 { v } else { state.iter().find(|s| s.0 == at).map_or(0, |s| s.1) })
+                    })
+                };
+                assert_eq!(frame(hit.1), None);
+                assert_eq!(frame(hit.2).is_some(), felt, "{id} {state:?}");
+            }
+        }
+    }
 
     /// Lists are for sets that exist and rumble, and hold sane entries.
     #[test]

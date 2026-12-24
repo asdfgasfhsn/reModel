@@ -1185,12 +1185,24 @@ mod tests {
 
     /// A player's levels (and so events) wait for that player's own gate where the table has one.
     /// A byte that is 1 in a first game may count the games: the gate has to
-    /// stay open after a continue (read by running each game with continues).
+    /// stay open after a continue (read by running each game with continues),
+    /// and in a mission in which the player does nothing.
     #[test]
-    fn a_continue_keeps_the_gate_open() {
+    fn gates_stay_open_for_a_whole_game() {
         /// Bytes of work RAM, and whether the gate is open with them.
         type State = (&'static [(usize, u8)], bool);
-        let cases: [(&str, usize, &[State]); 4] = [
+        let cases: [(&str, usize, &[State]); 5] = [
+            // The mode, which stays 0 until the player moves, and the clock.
+            (
+                "desert",
+                0,
+                &[
+                    (&[(0x2_1288, 0), (0x2_1041, 10)], true),
+                    (&[(0x2_1288, 1), (0x2_1041, 10)], true),
+                    (&[(0x2_1288, 3), (0x2_1041, 10)], false),
+                    (&[(0x2_1288, 0)], false),
+                ],
+            ),
             (
                 "rchase2",
                 1,

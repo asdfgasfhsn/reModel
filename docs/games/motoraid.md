@@ -162,7 +162,7 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 ## Rumble
 
 - *Confirmed (from the code and by running it):* the player's bike has a record at `0x57B89C`; its byte `+0x2D0` (`0x57BB6C`) is the contact: bit 0 set in a frame that hits a wall, bits 1 to 4 the number of a bike it touches. The word after it (`+0x2D4`) counts down from 7 after a wall. Found by comparing the whole record with the sharp drops of the speed in two races (29 of 30 and 35 of 38 of them); pictures show the sparks and the other bike.
-- The attract race uses the same memory for other things, and the byte is set once while the bike is chosen, so the rumble asks for a speed (`0x57B930`) and the race clock (`0x517BC0`).
+- The attract race uses the same memory for its own bikes, with the clock (`0x517BC0`) standing at 1200, and the byte is set once while the bike is chosen, with the clock at 0. So the rumble asks for the mode word `0x517A80` to be 1 (4 in attract) and for the clock. The first version asked for the speed `0x57B930` in place of the mode and rumbled all through the attract race: that word holds small whole numbers there, which read as an `f32` look like 0.
 - To feel it soon: hold the throttle and do not steer. The first wall comes about 5 seconds after the bikes set off.
 
 ## Surround signals
