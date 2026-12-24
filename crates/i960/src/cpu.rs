@@ -12,6 +12,8 @@
 //!   can only tell by reading a cached frame from memory, whose contents the
 //!   architecture leaves undefined until `flushreg`.
 //! - fp0-fp3 hold `f64` rather than 80-bit extended values.
+//! - A NaN an operation gives is made here ([`Cpu::nan_result`]), not left to
+//!   the host's processor or its maths library, which differ in it.
 //! - Faults stop execution with `Stop::Fault` instead of entering the fault
 //!   table; the handlers in this ROM only print a message and halt.
 
@@ -419,12 +421,33 @@ impl Cpu {
             Operand::Reg(r) => {
                 let r = r as usize;
                 match kind {
-                    Real::Single => f32::from_bits(self.r[r]) as f64,
+                    Real::Single => single_to_f64(self.r[r]),
                     Real::Double => f64::from_bits(((self.r[(r + 1) & 31] as u64) << 32) | self.r[r] as u64),
                 }
             }
             _ => 0.0,
         }
+    }
+
+    /// The NaN an operation on `ops` gives (80960KB Programmer's Reference
+    /// Manual, 270567-001, "Operations on NaNs"): the operand that is one,
+    /// quieted; of two, the one with the greater fraction (as they are in the
+    /// registers; of two alike the first: the manual doesn't say); of none,
+    /// [`NEW_NAN`].
+    #[cold]
+    fn nan_result(&self, ops: &[Operand], kind: Real) -> f64 {
+        const FRACTION: u64 = (1 << 52) - 1;
+        let mut best: Option<u64> = None;
+        for op in ops {
+            let v = match (op, kind) {
+                (Operand::Reg(r), Real::Single) => widen_nan(self.r[*r as usize]),
+                _ => self.get_real(op, kind).to_bits(),
+            };
+            if f64::from_bits(v).is_nan() && best.is_none_or(|b| v & FRACTION > b & FRACTION) {
+                best = Some(v);
+            }
+        }
+        f64::from_bits(best.map_or(NEW_NAN, |b| b | QUIET))
     }
 
     fn set_real(&mut self, op: &Operand, v: f64, kind: Real) {
@@ -433,7 +456,7 @@ impl Cpu {
             Operand::Reg(r) => {
                 let r = r as usize;
                 match kind {
-                    Real::Single => self.r[r] = (v as f32).to_bits(),
+                    Real::Single => self.r[r] = f64_to_single(v),
                     Real::Double => {
                         let b = v.to_bits();
                         self.r[r] = b as u32;
@@ -890,7 +913,10 @@ impl Cpu {
             }
             0x676 | 0x677 => {
                 let n = self.get(&ops[0]) as i32;
-                let v = self.get_real(&ops[1], k) * 2f64.powi(n);
+                let mut v = self.get_real(&ops[1], k) * 2f64.powi(n);
+                if v.is_nan() {
+                    v = self.nan_result(&ops[1..2], k);
+                }
                 self.set_real(&ops[2], v, k)
             }
             0x684 | 0x685 | 0x694 | 0x695 => {
@@ -902,7 +928,7 @@ impl Cpu {
                 let base = full & !0x10;
                 let unary = matches!(base, 0x688..=0x68e);
                 let a = r1(self);
-                let v = if unary {
+                let mut v = if unary {
                     match base {
                         0x688 => a.sqrt(),
                         0x689 => a.exp2() - 1.0,
@@ -922,6 +948,9 @@ impl Cpu {
                     }
                 };
                 let dst = if unary { &ops[1] } else { &ops[2] };
+                if v.is_nan() {
+                    v = self.nan_result(&ops[..if unary { 1 } else { 2 }], k);
+                }
                 self.set_real(dst, v, k)
             }
             0x6c0..=0x6c3 => {
@@ -967,12 +996,15 @@ impl Cpu {
             }
             0x78b..=0x79f => {
                 let (a, b) = (r1(self), r2(self));
-                let v = match full & 0xf {
+                let mut v = match full & 0xf {
                     0xb => b / a,
                     0xc => b * a,
                     0xd => b - a,
                     _ => b + a,
                 };
+                if v.is_nan() {
+                    v = self.nan_result(&ops[..2], k);
+                }
                 self.set_real(&ops[2], v, k)
             }
             _ => return Err(FaultKind::Unimplemented(insn.mnemonic)),
@@ -1159,6 +1191,42 @@ fn write_frame(bus: &mut impl Bus, fp: u32, locals: &[u32; 16]) {
 }
 
 state::fields!(LocalCache { sets, len });
+
+/// The quiet bit of an `f64` NaN.
+const QUIET: u64 = 1 << 51;
+
+/// The NaN an invalid operation without a NaN operand gives. Its fraction is
+/// the manual's "standard QNaN"; the manual does not give the sign (it is "not
+/// interpreted"), which is set here, as an x86's is, *unconfirmed*: an ARM's is
+/// clear, and `skytargt` stores one (`divr` at 0xAE50).
+const NEW_NAN: u64 = 0xfff8_0000_0000_0000;
+
+/// A single real NaN's bits as an `f64`'s, the fraction extended with zeros.
+fn widen_nan(v: u32) -> u64 {
+    if !f32::from_bits(v).is_nan() {
+        return f64::from(f32::from_bits(v)).to_bits();
+    }
+    u64::from(v >> 31) << 63 | 0x7ff << 52 | u64::from(v & 0x7f_ffff) << 29
+}
+
+/// A single real's value; a NaN quieted, with its sign and fraction.
+fn single_to_f64(v: u32) -> f64 {
+    let x = f32::from_bits(v);
+    if x.is_nan() {
+        f64::from_bits(widen_nan(v) | QUIET)
+    } else {
+        f64::from(x)
+    }
+}
+
+/// `v` as a single real's bits; a NaN's fraction truncated.
+fn f64_to_single(v: f64) -> u32 {
+    if v.is_nan() {
+        let b = v.to_bits();
+        return (b >> 63 << 31) as u32 | 0x7fc0_0000 | (b >> 29) as u32 & 0x3f_ffff;
+    }
+    (v as f32).to_bits()
+}
 
 /// 80-bit extended real (in three registers: mantissa lo, hi, sign/exp) to f64.
 fn ext80_to_f64(lo: u32, hi: u32, se: u32) -> f64 {

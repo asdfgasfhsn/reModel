@@ -68,6 +68,12 @@ fn no_infinities_or_nans() {
     assert_eq!(word(&mut c, &[0x7f00_0000, 0x7f00_0000]), [0x7f80_0000]);
     let mut c = Cpu::new(prog(16), Vec::new());
     assert_eq!(word(&mut c, &[0, 1.0f32.to_bits()]), [0x7fff_ffff]);
+    // 0/0, of either sign, is one word on every host.
+    for (a, b) in [(0, 0), (0x8000_0000, 0), (0, 0x8000_0000)] {
+        let mut c = Cpu::new(prog(16), Vec::new());
+        assert_eq!(word(&mut c, &[a, b]), [0xffff_ffff]);
+    }
+    assert_eq!([f64::NAN, -f64::NAN].map(super::word), [0xffff_ffff; 2]);
     // 2^128 * 0 = 0, and 2^128 * 1.5 = 1.5 * 2^128.
     let mut c = Cpu::new(vec![mov(R10, IN), mov(R13, IN), alu(8, NOP), mov(OUT, P), jmp(0)], Vec::new());
     assert_eq!(word(&mut c, &[0x7f80_0000, 0, 0x7f80_0000, 1.5f32.to_bits()]), [0, 0x7fc0_0000]);
