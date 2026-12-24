@@ -3810,7 +3810,9 @@ impl Play {
     /// `snap`: a still, which takes the picture at once.
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<surround_gpu::Job> {
         let s = self.session.as_ref().filter(|s| s.draws_surround())?;
-        let target = surround::session::Target { w, h, pic, pad, snap };
+        let quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
+        let tube = quality.filter.curve_and_corner();
+        let target = surround::session::Target { w, h, pic, pad, snap, tube };
         self.surround.job(&s.machine, &scene!(self), &target)
     }
 

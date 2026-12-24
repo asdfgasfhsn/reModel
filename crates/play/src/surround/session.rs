@@ -60,6 +60,8 @@ pub struct Target {
     pub pad: f32,
     /// A still, which takes the picture at once.
     pub snap: bool,
+    /// The screen filter's curve and corner, as the picture is drawn.
+    pub tube: (f32, f32),
 }
 
 /// A sidecar's `wide = spill` with Edge glow off needs the surface copy the
@@ -201,7 +203,7 @@ impl Surround {
     /// What the surround pass draws for `target` (None: nothing; the egui
     /// strips, if any, are the surround).
     pub fn job(&mut self, machine: &impl link::Board, scene: &Scene, target: &Target) -> Option<surround_gpu::Job> {
-        let Target { w, h, pic, pad, snap } = *target;
+        let Target { w, h, pic, pad, snap, tube } = *target;
         let values = scene.values;
         // Nothing round the picture, a session that draws none (a launcher
         // preview, a same-screen link), photo mode (it has its own draw) or a
@@ -277,6 +279,7 @@ impl Surround {
             mode,
             rows,
             pic,
+            tube,
             spec,
             game,
             frame: image,

@@ -177,4 +177,12 @@ impl ScreenFilter {
     pub fn is_off(&self) -> bool {
         self.filter == Filter::Off
     }
+
+    /// The tube's shape as drawn (`curve.wgsl`): the curve, 0 to 1, and the
+    /// corners' radius as a share of the height. (0, 0) without a tube.
+    pub fn curve_and_corner(&self) -> (f32, f32) {
+        let Some(t) = self.filter.tube() else { return (0.0, 0.0) };
+        let curve = self.curve.min(100) as f32 / 100.0;
+        (curve, t.corner + CORNER_PER_CURVE * curve)
+    }
 }

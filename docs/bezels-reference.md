@@ -449,6 +449,10 @@ copied from (the glow needs the picture; the strips are then drawn by egui,
 unlit). A hidden frame's suggestion does not apply to the strips drawn
 instead.
 
+A curved CRT filter leaves the picture's corners black outside the tube. The
+light and the spill are taken from the picture beside them instead (the small
+copy reads the nearest place the tube shows; `crates/gpu/src/curve.wgsl`).
+
 | Effect | Subtle | Cabinet | Showroom |
 |---|---|---|---|
 | **Glow**: the picture's nearest edge colour on the frame, strongest at the window, falling off by a factor of e every sixth of the picture's height | 0.45 | 0.80 | 1.25 |
