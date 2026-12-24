@@ -139,7 +139,14 @@ fn the_start_page_by_pad_alone() {
 fn a_folder_with_nothing_to_play_says_where_it_looked_and_lists_what_works() {
     let root = tmp("wrong");
     let mut r = Rig::new(root.clone(), false);
-    r.start.scanned(&Found { root: root.clone(), sets: Vec::new(), files: 14, readable: true, empty: false });
+    r.start.scanned(&Found {
+        root: root.clone(),
+        sets: Vec::new(),
+        files: 14,
+        readable: true,
+        empty: false,
+        denied: false,
+    });
     r.settle();
     assert!(r.shows("NO GAMES FOUND HERE"));
     assert!(r.shows("Choose another folder"));
@@ -216,13 +223,13 @@ fn stop_drops_the_scan_and_a_new_scan_takes_the_old_ones_place() {
     r.frame(&[]);
     assert!(r.shows("LOOKING FOR GAMES") && r.shows("Stop"), "nobody has polled: it is still in flight");
     r.frame(&[Nav::Back]);
-    assert!(!r.start.busy() && r.start.poll().is_none(), "stopped");
+    assert!(!r.start.busy() && r.start.poll(&a, false).is_none(), "stopped");
     assert!(r.start.last.is_none(), "and nothing of it is kept");
     r.start.scan(a.clone());
     r.start.scan(b.clone());
     let from = Instant::now();
     let found = loop {
-        if let Some(found) = r.start.poll() {
+        if let Some(found) = r.start.poll(&a, false) {
             break found.unwrap();
         }
         assert!(from.elapsed() < Duration::from_secs(20));
@@ -360,4 +367,32 @@ fn a_notice_shows_on_the_start_page() {
     r.frame(&[]);
     assert!(r.shows("WHERE ARE YOUR GAMES?") && r.shows("Not found: no daytona in that folder"));
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_takes_nothing_s_place() {
+    let root = tmp("refused");
+    let gone = root.join("gone");
+    let mut r = Rig::new(root.clone(), false);
+    let mut scanned = |folder: &PathBuf, games: bool| {
+        r.start.scan(folder.clone());
+        let from = Instant::now();
+        loop {
+            if let Some(out) = r.start.poll(&root, games) {
+                return (out, r.start.last.clone().map(|l| l.root));
+            }
+            assert!(from.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    // Another folder, with or without games in the one in use.
+    for games in [false, true] {
+        let (out, last) = scanned(&gone, games);
+        assert_eq!((out, last), (Err(format!("{UNREADABLE}.")), None), "{games}");
+    }
+    // The one in use, gone, with games loaded; and on a start with none, when the page says it.
+    fs::remove_dir_all(&root).unwrap();
+    assert!(scanned(&root, true).0.is_err());
+    let (out, last) = scanned(&root, false);
+    assert!(out.is_ok_and(|f| !f.readable) && last == Some(root.clone()));
 }

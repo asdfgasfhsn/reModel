@@ -2607,15 +2607,14 @@ impl Play {
 
     /// Take what the scan's thread has found, wherever the player is.
     fn poll_scan(&mut self) {
-        match self.start.poll() {
+        match self.start.poll(&self.settings.rom, !self.games.is_empty()) {
             Some(Ok(found)) => {
                 self.apply_found(found);
                 self.redraw();
             }
-            Some(Err(())) => {
-                let why = "the scan of the ROM folder stopped unexpectedly";
+            Some(Err(why)) => {
                 match self.games.is_empty() {
-                    true => self.start.notice = Some(("Failed:", why.into())),
+                    true => self.start.notice = Some(("Failed:", why)),
                     false => self.menu.error(format!("Failed: {why}")),
                 }
                 self.redraw();

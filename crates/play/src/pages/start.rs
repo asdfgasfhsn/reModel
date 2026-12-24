@@ -3,7 +3,7 @@
 //! take the whole window and the input while they are up.
 
 use super::esc;
-use crate::folders::{self, shown, Count, Found, Job, Listing, Place, Scan};
+use crate::folders::{self, allow, shown, Count, Found, Job, Listing, Place, Scan};
 use crate::kit::spec::*;
 use crate::kit::{Event, Input, Kit, Press, Source, Value};
 use crate::launcher::Nav;
@@ -17,6 +17,7 @@ pub const QUIET: Duration = Duration::from_millis(300);
 /// The logo's picture in the kit.
 const LOGO: u64 = 1000;
 const FAILED: &str = "folder-failed";
+const UNREADABLE: &str = "that folder can't be read";
 
 /// What the player asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,24 +67,14 @@ fn listing(dir: PathBuf, purpose: Folder) -> Job<ListMsg> {
         if tx.send(ListMsg::Listing(l)).is_err() || purpose != Folder::Roms {
             return;
         }
+        let count_of = folders::counted_in(&dir, stop);
         for (_, path) in dirs {
-            if private(&path) {
-                continue;
-            }
-            let count = folders::list(&path, stop).here;
+            let count = count_of(&path);
             if tx.send(ListMsg::Count(path, count)).is_err() {
                 return;
             }
         }
     })
-}
-
-/// Folders a Mac asks the user about before a program may look in them: not
-/// counted until they are opened.
-fn private(path: &Path) -> bool {
-    cfg!(target_os = "macos")
-        && path.parent().is_some_and(|p| Some(p) == dirs::home_dir().as_deref())
-        && ["Desktop", "Documents", "Downloads"].iter().any(|n| path.ends_with(n))
 }
 
 /// "3 files", "500+ folders".
@@ -105,8 +96,11 @@ fn value(c: &Count) -> String {
 /// The detail panel's words about a folder.
 fn about(c: Option<&Count>) -> String {
     let Some(c) = c else { return "Looking…".into() };
+    if c.unopened {
+        return "Open it to see what it holds.".into();
+    }
     if !c.readable {
-        return "This folder can't be read.".into();
+        return format!("This folder can't be read.{}", allow(c.denied));
     }
     if c.games.is_empty() {
         return match (c.files, c.folders) {
@@ -170,6 +164,10 @@ impl Chooser {
                 }
             };
             match msg {
+                // (What is known of a folder that was opened stays.)
+                ListMsg::Count(path, count) if count.unopened => {
+                    self.counts.entry(path).or_insert(count);
+                }
                 ListMsg::Count(path, count) => {
                     self.counts.insert(path, count);
                 }
@@ -248,7 +246,6 @@ impl Chooser {
                     let c = self.counts.get(path);
                     let help = match c {
                         _ if !roms => "A folder.".into(),
-                        None if private(path) => "Open it to see what it holds.".into(),
                         c => about(c),
                     };
                     rows.push(folder(format!("d{i}"), name, &c.map(value).unwrap_or_default(), help));
@@ -344,14 +341,20 @@ impl Start {
         self.scan.as_ref().is_some_and(|s| s.started.elapsed() < QUIET)
     }
 
-    /// The scan that ended since the last call; Err if it died.
-    pub fn poll(&mut self) -> Option<Result<Found, ()>> {
+    /// The scan that ended since the last call, `rom` being the folder in use
+    /// and `games` whether it has any; Err: why nothing is to change.
+    pub fn poll(&mut self, rom: &Path, games: bool) -> Option<Result<Found, String>> {
         let done = self.scan.as_mut()?.poll()?;
         self.scan = None;
-        if let Ok(found) = &done {
-            self.scanned(found);
-        }
-        Some(done)
+        Some(match done {
+            Err(()) => Err("the scan of the ROM folder stopped unexpectedly".into()),
+            // A folder that can't be read takes nothing's place.
+            Ok(f) if !f.readable && (games || f.root != rom) => Err(format!("{UNREADABLE}.{}", allow(f.denied))),
+            Ok(f) => {
+                self.scanned(&f);
+                Ok(f)
+            }
+        })
     }
 
     /// What a scan found, for the words of the start page.
@@ -412,7 +415,7 @@ impl Start {
             )],
             Some(l) => {
                 let rest = match l.files {
-                    _ if !l.readable => ". It isn't there, or can't be read.".into(),
+                    _ if !l.readable => format!(". It isn't there, or can't be read.{}", allow(l.denied)),
                     _ if l.empty => ". It is empty.".into(),
                     0 => ". There is no game in it.".into(),
                     1 => ". It holds 1 file, but it is no game that reModel plays.".into(),
@@ -517,13 +520,13 @@ impl Start {
                 Event::PageAction(0) => {
                     let target = highlighted.clone().unwrap_or_else(|| c.dir.clone());
                     // (Settings are saved as text.)
-                    let why = match () {
-                        () if c.counts.get(&target).is_some_and(|n| !n.readable) => Some("that folder can't be read"),
-                        () if target.to_str().is_none() => Some("that folder's name can't be saved"),
-                        () => None,
+                    let why = match c.counts.get(&target) {
+                        Some(n) if !n.readable => Some(format!("{UNREADABLE}.{}", allow(n.denied))),
+                        _ if target.to_str().is_none() => Some("that folder's name can't be saved".into()),
+                        _ => None,
                     };
                     if let Some(why) = why {
-                        self.kit.toast(ctx, toast("Failed:", why.into()));
+                        self.kit.toast(ctx, toast("Failed:", why));
                     } else {
                         out.push(Out::Use(c.purpose, Some(target)));
                         close = true;
@@ -535,7 +538,7 @@ impl Start {
                 }
                 Event::Set(id, Value::Text(text)) if id == "path" => {
                     c.typing = None;
-                    let text = expand(text.trim());
+                    let text = expand(&text);
                     // (A relative path has a way up once it is absolute.)
                     if let Ok(path) = std::path::absolute(text) {
                         c.go(&mut self.kit, path, None);

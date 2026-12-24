@@ -13,6 +13,8 @@ use std::time::Instant;
 /// The most folders a listing shows, and entries a count looks at.
 pub const MOST_FOLDERS: usize = 500;
 const MOST_ENTRIES: usize = 5000;
+/// How much further a longer folder is read, for folders only.
+const MOST_PAST: usize = 50_000;
 
 /// Work on a thread of its own, told to stop when this is dropped. A thread
 /// that is stuck on a drive is left behind.
@@ -57,6 +59,57 @@ pub struct Found {
     pub readable: bool,
     /// There is nothing at all in it.
     pub empty: bool,
+    /// The system refused it.
+    pub denied: bool,
+}
+
+/// What to do about a refusal, on a Mac.
+pub fn allow(denied: bool) -> &'static str {
+    match denied && cfg!(target_os = "macos") {
+        true => " Allow it in System Settings > Privacy & Security > Files and Folders.",
+        false => "",
+    }
+}
+
+fn refused(dir: &std::io::Result<fs::ReadDir>) -> bool {
+    dir.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// Whether two paths are one folder, however each is spelled.
+fn same(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| fs::metadata(p).map(|m| (m.dev(), m.ino())).ok();
+        if id(a).is_some_and(|a| Some(a) == id(b)) {
+            return true;
+        }
+    }
+    a == b
+}
+
+/// Folders of `home` a Mac asks the user about before a program may look in
+/// them.
+fn guarded(path: &Path, home: &Path) -> bool {
+    ["Desktop", "Documents", "Downloads"].iter().any(|n| same(path, &home.join(n)))
+}
+
+/// Whether the folders in `dir` are drives.
+fn holds_drives(dir: &Path) -> bool {
+    let is = |d: &Path, roots: &[&str]| roots.iter().any(|r| same(d, Path::new(r)));
+    is(dir, &["/Volumes", "/media", "/mnt", "/run/media"])
+        || dir.parent().is_some_and(|p| is(p, &["/media", "/run/media"]))
+}
+
+/// The count of each of `dir`'s `folders`, for the chooser: a drive, and a
+/// folder the user would be asked about, is not looked in until it is opened.
+pub fn counted_in<'a>(dir: &Path, stop: &'a AtomicBool) -> impl Fn(&Path) -> Count + 'a {
+    let drives = holds_drives(dir);
+    let home = dirs::home_dir().filter(|_| cfg!(target_os = "macos"));
+    move |path| match drives || home.as_ref().is_some_and(|h| guarded(path, h)) {
+        true => Count { readable: true, unopened: true, ..Count::default() },
+        false => list(path, stop).here,
+    }
 }
 
 /// Scan `root` here and now: None once `watch` stops it.
@@ -66,8 +119,11 @@ pub fn scan_now(root: &Path, watch: &mut romset::Watch) -> Option<Found> {
     let readable = dir.is_ok();
     let empty = dir.is_ok_and(|mut d| d.next().is_none());
     let done = romset::sets_with_clones_watched(root, watch)?;
+    // (Asked again: it may have gone while it was scanned.)
+    let after = fs::read_dir(root);
+    let (readable, denied) = (readable && after.is_ok(), refused(&after));
     eprintln!("scan: {} sets in {:.2?} ({})", done.sets.len(), started.elapsed(), root.display());
-    Some(Found { root: root.to_path_buf(), sets: done.sets, files: done.files, readable, empty })
+    Some(Found { root: root.to_path_buf(), sets: done.sets, files: done.files, readable, empty, denied })
 }
 
 enum ScanMsg {
@@ -128,6 +184,9 @@ pub struct Count {
     /// There is more than was looked at.
     pub more: bool,
     pub readable: bool,
+    pub denied: bool,
+    /// Not looked in.
+    pub unopened: bool,
 }
 
 fn hidden(e: &fs::DirEntry) -> bool {
@@ -176,12 +235,18 @@ pub struct Listing {
 /// Read `dir`, looking no deeper.
 pub fn list(dir: &Path, stop: &AtomicBool) -> Listing {
     let mut l = Listing::default();
-    let Ok(entries) = fs::read_dir(dir) else { return l };
+    let entries = fs::read_dir(dir);
+    l.here.denied = refused(&entries);
+    let Ok(entries) = entries else { return l };
     l.here.readable = true;
     let mut named = Vec::new();
-    for (n, e) in entries.flatten().enumerate() {
+    let mut entries = entries.flatten();
+    let folder = |e: &fs::DirEntry| !hidden(e) && is_dir(e) == Some(true);
+    let mut left_out = false;
+    for (n, e) in entries.by_ref().enumerate() {
         if n >= MOST_ENTRIES || stop.load(Ordering::Relaxed) {
             l.here.more = true;
+            left_out = folder(&e) || entries.take(MOST_PAST).any(|e| stop.load(Ordering::Relaxed) || folder(&e));
             break;
         }
         let Some(dir) = (!hidden(&e)).then(|| is_dir(&e)).flatten() else { continue };
@@ -196,7 +261,7 @@ pub fn list(dir: &Path, stop: &AtomicBool) -> Listing {
     }
     l.here.games = romset::games::ALL.iter().filter(|g| named.contains(&g.id)).map(|g| g.id).collect();
     l.dirs.sort_by_cached_key(|d| (d.0.to_lowercase(), d.0.clone()));
-    l.more = l.here.more || l.dirs.len() > MOST_FOLDERS;
+    l.more = left_out || l.dirs.len() > MOST_FOLDERS;
     l.dirs.truncate(MOST_FOLDERS);
     l
 }
@@ -213,7 +278,12 @@ pub struct Place {
 /// The folders under `root`, and under the user's own folder there, as drives.
 #[cfg(not(windows))]
 fn mounted(root: &Path, user: &str, out: &mut Vec<Place>) {
-    let dirs = |p: &Path| list(p, &AtomicBool::new(false)).dirs;
+    // (A Mac's start-up disk is a link to `/` there: not a drive to choose.)
+    let dirs = |p: &Path| {
+        let mut v = list(p, &AtomicBool::new(false)).dirs;
+        v.retain(|d| !same(&d.1, Path::new("/")));
+        v
+    };
     for (name, path) in dirs(root) {
         let inside = match name == user {
             true => dirs(&path),
@@ -326,7 +396,8 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
         // (Root reads it all the same.)
         if fs::read_dir(&root).is_err() {
-            assert!(!list(&root, &AtomicBool::new(false)).here.readable);
+            let c = list(&root, &AtomicBool::new(false)).here;
+            assert!(!c.readable && c.denied);
         }
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_dir_all(&root).unwrap();
@@ -357,11 +428,55 @@ mod tests {
         let found = end(&mut scan).unwrap();
         assert_eq!(
             found,
-            Found { root: b.clone(), sets: romset::sets_with_clones(&b), files: 1, readable: true, empty: false }
+            Found {
+                root: b.clone(),
+                sets: romset::sets_with_clones(&b),
+                files: 1,
+                readable: true,
+                empty: false,
+                denied: false
+            }
         );
         assert_eq!((scan.done, scan.total), (1, 1), "the last word is the check, all files read");
         fs::remove_dir_all(&a).unwrap();
         fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_guarded_folder_and_a_drive_are_known_however_they_are_spelled() {
+        use std::os::unix::fs::symlink;
+        let root = tmp("same");
+        fs::create_dir_all(root.join("home/Desktop")).unwrap();
+        fs::create_dir_all(root.join("home/Games")).unwrap();
+        symlink(root.join("home"), root.join("other")).unwrap();
+        assert!(guarded(&root.join("other/Desktop"), &root.join("home")));
+        assert!(!guarded(&root.join("home/Games"), &root.join("home")));
+        for d in ["/Volumes", "/mnt", "/media/you", "/run/media/you"] {
+            assert!(holds_drives(Path::new(d)), "{d}");
+        }
+        assert!(!holds_drives(&root) && !holds_drives(Path::new("/mnt/disk")));
+        // A link to `/` is no drive.
+        symlink("/", root.join("home/disk")).unwrap();
+        let mut out = Vec::new();
+        mounted(&root.join("home"), "", &mut out);
+        assert_eq!(out.iter().map(|p| p.value.as_str()).collect::<Vec<_>>(), ["Desktop", "Games"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn more_is_said_only_when_folders_were_left_out() {
+        let root = tmp("many");
+        for i in 0..=MOST_ENTRIES {
+            fs::write(root.join(i.to_string()), b"").unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        assert!(!list(&root, &stop).more);
+        // Within the first of them or past them: listed, or said.
+        fs::create_dir(root.join("folder")).unwrap();
+        let l = list(&root, &stop);
+        assert_eq!(l.dirs.is_empty(), l.more);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

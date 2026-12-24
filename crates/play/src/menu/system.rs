@@ -113,10 +113,14 @@ pub fn keepers_text(titles: &[String]) -> String {
     }
 }
 
-/// `~/` as the home folder.
+/// A typed path: without the quotes a pasted one may have, and `~` as the
+/// home folder.
 pub(crate) fn expand(text: &str) -> String {
+    let text = text.trim();
+    let text = ['"', '\''].iter().find_map(|&q| text.strip_prefix(q)?.strip_suffix(q)).unwrap_or(text);
     match (text.strip_prefix("~/"), dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest).display().to_string(),
+        (None, Some(home)) if text == "~" => home.display().to_string(),
         _ => text.to_string(),
     }
 }
@@ -124,6 +128,17 @@ pub(crate) fn expand(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::settings::GameSettings;
+
+    #[test]
+    fn a_typed_path_may_be_quoted_or_start_at_home() {
+        assert_eq!(super::expand(" \"/a b\" "), "/a b");
+        assert_eq!(super::expand("'/a'"), "/a");
+        assert_eq!(super::expand("\"/a"), "\"/a");
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(super::expand("~"), home.display().to_string());
+            assert_eq!(super::expand("'~/x'"), home.join("x").display().to_string());
+        }
+    }
 
     #[test]
     fn rumble_settings_round_trip_through_the_file() {
