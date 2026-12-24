@@ -604,12 +604,9 @@ pub struct Toast {
 }
 
 impl Toast {
-    /// Seconds it shows.
+    /// Seconds it shows: longer with a button, or with more to read.
     pub fn life(&self) -> f64 {
-        if self.button.is_some() {
-            6.0
-        } else {
-            2.5
-        }
+        let least = if self.button.is_some() { 6.0 } else { 2.5 };
+        (self.text.chars().count() as f64 / 15.0).clamp(least, 8.0)
     }
 }

@@ -3975,7 +3975,7 @@ segmented control, the button-hint chips (coloured face-button circles, a
 outline with a faint fill, and a left bar on menu rows) and the toasts.
 
 Toasts are the corner notices (bottom left): a short queue, each a card with
-a status dot (green done, yellow warning, red error) that fades after 2.5 s.
+a status dot (green done, yellow warning, red error) that fades after 2.5 s, or later with more to read.
 Errors (`Menu::error`) stay until a click on them or the menu opening;
 `Menu::notify` and `Menu::warn` are the other two levels.
 
