@@ -166,6 +166,8 @@ pub struct Watch {
     /// The player's and the device's reading when the player's last changed.
     at: Option<(f32, f32)>,
     since: Option<Instant>,
+    /// Said in the log that it arrives.
+    heard: bool,
 }
 
 impl Watch {
@@ -183,9 +185,16 @@ impl Watch {
                     self.since = None;
                     return false;
                 }
-                now.duration_since(*self.since.get_or_insert(now)) >= DEAF
+                let deaf = now.duration_since(*self.since.get_or_insert(now)) >= DEAF;
+                if deaf {
+                    println!("wheel force   the wheel turned ({from:.2} to {d:.2}) and the steering stayed at {p:.2}");
+                }
+                deaf
             }
             _ => {
+                if self.at.is_some_and(|a| a.0 != p) && !std::mem::replace(&mut self.heard, true) {
+                    println!("wheel force   the steering arrives while the wheel is taken");
+                }
                 (self.at, self.since) = (Some((p, d)), None);
                 false
             }
