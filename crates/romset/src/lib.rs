@@ -2094,6 +2094,8 @@ mod locate_tests {
         let d = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../out/scratch/romset-tests")
             .join(format!("remodel-locate-{name}-{}", std::process::id()));
+        // (In the system's own spelling, as the index keeps it.)
+        let d: PathBuf = d.components().collect();
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -2216,9 +2218,10 @@ mod locate_tests {
         );
         // With verify it is an error that says the same.
         let e = load(g, &root, true).err().unwrap();
-        assert!(matches!(&e, Error::Hash { name: "a.3", file, .. } if file.ends_with("t_bad/a.3")), "{e}");
+        assert!(matches!(&e, Error::Hash { name: "a.3", file, .. } if Path::new(file).ends_with("t_bad/a.3")), "{e}");
         let text = e.to_string();
-        assert!(text.contains("a.3") && text.contains("t_bad/a.3") && text.contains(g.files[2].sha1), "{text}");
+        let at = Path::new("t_bad").join("a.3").display().to_string();
+        assert!(text.contains(&at) && text.contains(g.files[2].sha1), "{text}");
         fs::remove_dir_all(&root).unwrap();
     }
 
