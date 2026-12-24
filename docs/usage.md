@@ -597,7 +597,7 @@ check` runs (fmt-check, lint, test, web-check) on Ubuntu for every push to
 main and every pull request, except those that only change `docs/`, `site/`
 or Markdown files. A second job beside it runs lint, the unit tests (without the
 GPU ones), `lock-test` and `capped-test` on macOS (about 11 minutes with an
-empty cache). The runners have no GPU, so the GPU tests
+empty cache). A third runs lint and the unit tests on Windows. The runners have no GPU, so the GPU tests
 skip (they print "no GPU adapter: skipped"); run `make check` here as
 before. The runner is small (4 CPUs, 16 GB): CI builds without debug info
 and gives up after 40 minutes. A test must never signal anything but its

@@ -45,6 +45,7 @@ mod sharing_collect;
 mod sound_render;
 mod soundtrack;
 mod spec_stats;
+#[cfg(all(feature = "serve", unix))]
 mod spine;
 mod studio;
 mod studio_answer;

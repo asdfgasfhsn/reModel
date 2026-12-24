@@ -21,6 +21,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased (0.24.0-rc2)
 
 - The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
+- On a Mac, choosing the ROM folder no longer brings up macOS's question about network volumes unless you open one.
+- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes.
 
 ## 0.24.0-rc1 (2026-12-24): screen filters
 
