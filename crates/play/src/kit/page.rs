@@ -90,9 +90,9 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         pen.hline(r.x_range(), r.bottom() - 0.5);
         // (A page with no sections keeps its heading at 4:3 too.)
         if !cx.narrow || page.sections.is_empty() {
-            let l = look(24.0, Face::Display, pen::TEXT);
-            let base = pen.centre_baseline(r.center().y, 24.0);
-            x = pen.text(&page.heading.to_uppercase(), l, At::Left, x, base, None, Role::Other, r).1 + 22.0 * s;
+            let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
+            let base = pen.centre_baseline(r.center().y, grid::HEADING_SIZE);
+            x = pen.text(&page.heading, l, At::Left, x, base, None, Role::Other, r).1 + 22.0 * s;
         }
     }
     let (end, chosen) = match page.sections.is_empty() {

@@ -75,6 +75,8 @@ pub const LINE: f32 = 1.3;
 /// The smallest size of text that carries meaning, and the key caps'.
 pub const TEXT: f32 = 16.0;
 pub const NAME_SIZE: f32 = 18.0;
+/// The heading in a page's bar.
+pub const HEADING_SIZE: f32 = 22.0;
 pub const CAP_SIZE: f32 = 14.0;
 
 /// Under this many points wide (4:3) the detail panel goes.

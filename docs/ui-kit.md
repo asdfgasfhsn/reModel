@@ -318,6 +318,10 @@ listed, and a page gets a picture through `Page::figure`.
 
 ## Alignment
 
+Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
+page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
+on the start page. Group headings are small capitals.
+
 Layout positions come from `kit/grid.rs`: row names, group headings and card
 titles share one left edge, marks have their own column, every value ends on
 one right edge, and a row's text sits on one baseline. Change a number there,

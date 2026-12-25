@@ -28,9 +28,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &StartPage, hint: hints::Bar,
     }
     let mut y = {
         let mut pen = Pen::new(ui, s, cx.log);
-        let heading = look(32.0, Face::Display, pen::TEXT);
+        let heading = look(30.0, Face::Bold, pen::TEXT);
         let base = top + grid::START_HEADING_BASE * s;
-        pen.text(&page.heading.to_uppercase(), heading, At::Left, edge, base, Some(text_w), Role::Heading, column);
+        pen.text(&page.heading, heading, At::Left, edge, base, Some(text_w), Role::Heading, column);
         let mut job = egui::text::LayoutJob::default();
         for (text, bold) in &page.lead {
             let l = match bold {

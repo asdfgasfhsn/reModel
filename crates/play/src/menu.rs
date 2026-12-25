@@ -736,14 +736,12 @@ pub(crate) fn side_panel(
                 FontId::new(13.0 * s, theme::semibold()),
                 theme::CYAN_LIGHT,
             );
-            let size = if spec.heading.len() > 12 { 22.0 } else { 26.0 };
-            p.text(
-                pos2(x, reg.header.top() + 40.0 * s),
-                Align2::LEFT_TOP,
-                spec.heading.to_uppercase(),
-                FontId::new(size * s, theme::display()),
-                theme::TEXT,
-            );
+            // (Room up to the Back button; set smaller where it is long.)
+            let room = reg.header.right() - x - 70.0 * s;
+            let font = |size: f32| FontId::new(size * s, theme::bold());
+            let wide = p.layout_no_wrap(spec.heading.to_string(), font(24.0), theme::TEXT).size().x;
+            let size = if wide > room { 18.0 } else { 24.0 };
+            p.text(pos2(x, reg.header.top() + 40.0 * s), Align2::LEFT_TOP, spec.heading, font(size), theme::TEXT);
             if spec.back {
                 let r = Rect::from_center_size(
                     pos2(reg.header.right() - 26.0 * s - 16.0 * s, reg.header.top() + 30.0 * s),
@@ -1826,7 +1824,7 @@ mod tests {
         // The quick slot is saved: its list starts on Load.
         let mut r = Rig::new("topskatr");
         r.run(&[&[]]).take("slots");
-        assert!(r.shows("SAVE SLOTS") && r.shows("Quick save") && r.shows("Slot 4"), "{:?}", r.texts);
+        assert!(r.shows("Save slots") && r.shows("Quick save") && r.shows("Slot 4"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[], &[]]);
         assert!(r.shows("Load") && r.shows("Save over this slot"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
@@ -1897,10 +1895,10 @@ mod tests {
     fn a_network_games_menu_is_not_paused_and_has_no_photo_mode() {
         let mut r = Rig::new("vf2");
         r.run(&[&[]]);
-        assert!(r.shows("PAUSED") && r.shows("Photo mode"), "{:?}", r.texts);
+        assert!(r.shows("Paused") && r.shows("Photo mode"), "{:?}", r.texts);
         r.running = true;
         r.run(&[&[]]);
-        assert!(r.shows("MENU") && !r.shows("PAUSED") && !r.shows("Photo mode"), "{:?}", r.texts);
+        assert!(r.shows("Menu") && !r.shows("Paused") && !r.shows("Photo mode"), "{:?}", r.texts);
         r.take("games");
         assert_eq!(r.names(), ["games"]);
     }
@@ -2019,7 +2017,7 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.open_report();
         assert_eq!(r.menu.page, Page::Report);
-        assert!(r.shows("WHAT WENT WRONG"));
+        assert!(r.shows("What went wrong"));
         for kind in ["Crash or freeze", "Slow or stuttering", "Picture", "Sound", "Controls or input", "Something else"]
         {
             assert!(r.shows(kind), "{kind}");
@@ -2060,7 +2058,7 @@ mod tests {
         r.press(2, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
         assert_eq!(r.menu.report.step, Step::Check);
         assert!(r.menu.checking());
-        assert!(r.shows("CONTROLLER CHECK") && r.shows("Clear counters") && r.shows("Raw events"));
+        assert!(r.shows("Controller check") && r.shows("Clear counters") && r.shows("Raw events"));
         assert!(crate::inputcheck::with(|l| l.on), "the counters run while the page is up");
         // Every button is the check's: only Back leaves, to the report.
         r.run(&[&[Nav::Accept], &[Nav::Down], &[]]);

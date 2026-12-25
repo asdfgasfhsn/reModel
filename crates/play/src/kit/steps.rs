@@ -31,9 +31,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
         let x = left;
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(top.x_range(), top.bottom() - 0.5);
-        let base = pen.centre_baseline(top.center().y, 24.0);
-        let l = look(24.0, Face::Display, pen::TEXT);
-        let end = pen.text(&steps.heading.to_uppercase(), l, At::Left, x, base, None, Role::Other, top).1;
+        let base = pen.centre_baseline(top.center().y, grid::HEADING_SIZE);
+        let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
+        let end = pen.text(&steps.heading, l, At::Left, x, base, None, Role::Other, top).1;
         let end = bar::step_header(cx, ui, &steps.steps, steps.at, end + 18.0 * s, top);
         if !narrow {
             let mut pen = Pen::new(ui, s, cx.log);

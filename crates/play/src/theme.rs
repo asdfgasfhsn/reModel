@@ -4,8 +4,9 @@
 //! points and scales with the window's height from there (`scale`), so one
 //! layout serves a laptop window and a 4K screen alike.
 //!
-//! Headings are Exo 2 Black Italic in capitals, everything else Inter; both
-//! are bundled (`assets/fonts/`, SIL OFL 1.1).
+//! Headings are Inter Bold in sentence case, like the rest in Inter. The
+//! Classic launcher and the Players screen keep Exo 2 Black Italic capitals.
+//! Both faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, Response,
@@ -48,7 +49,7 @@ pub const ROW_H: f32 = 40.0;
 /// The Esc menu's rows: a little closer, so all of them fit at 720 high.
 pub const CARD_RADIUS: f32 = 16.0;
 
-/// The heading family (Exo 2 Black Italic); semibold and bold Inter.
+/// The old heading family (Exo 2 Black Italic), for what is not moved to the kit; semibold and bold Inter.
 pub fn display() -> FontFamily {
     FontFamily::Name("display".into())
 }
@@ -164,9 +165,9 @@ pub fn sync(ctx: &Context, height: f32) {
     }
 }
 
-/// A heading's text: capitals in Exo 2 Black Italic, `size` points at 720p.
+/// A heading's text: Inter Bold, `size` points at 720p.
 pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
-    RichText::new(text.to_uppercase()).font(FontId::new(px(ctx, size), display())).color(TEXT)
+    RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(TEXT)
 }
 
 /// The focus ring round `r`: a 4 point cyan outline standing outside it

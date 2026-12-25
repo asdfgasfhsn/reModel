@@ -618,7 +618,7 @@ fn paint_full(
     let mut y = rect.top() + pad;
 
     // Title.
-    p.text(pos2(left, y), Align2::LEFT_TOP, "Performance", FontId::new(1.35 * em, theme::display()), theme::TEXT);
+    p.text(pos2(left, y), Align2::LEFT_TOP, "Performance", FontId::new(1.35 * em, theme::bold()), theme::TEXT);
     p.text(
         pos2(right, y + 0.3 * em),
         Align2::RIGHT_TOP,

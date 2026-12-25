@@ -33,7 +33,6 @@ pub enum Face {
     Regular,
     Semi,
     Bold,
-    Display,
 }
 
 impl Face {
@@ -42,7 +41,6 @@ impl Face {
             Face::Regular => FontFamily::Proportional,
             Face::Semi => theme::semibold(),
             Face::Bold => theme::bold(),
-            Face::Display => theme::display(),
         }
     }
 }

@@ -34,17 +34,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         let room = panel.right() - edge - 16.0 * s;
         let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
         pen.text(&side.game, dim, At::Left, edge, panel.top() + 36.0 * s, Some(room), Role::Other, panel);
-        let l = look(24.0, Face::Display, pen::TEXT);
-        pen.text(
-            &side.heading.to_uppercase(),
-            l,
-            At::Left,
-            edge,
-            panel.top() + 70.0 * s,
-            Some(room),
-            Role::Other,
-            panel,
-        );
+        // A title too long for the panel is set smaller before it is cut.
+        let mut l = look(24.0, Face::Bold, pen::TEXT);
+        if pen.width(&side.heading, l) > room {
+            l = look(18.0, Face::Bold, pen::TEXT);
+        }
+        pen.text(&side.heading, l, At::Left, edge, panel.top() + 70.0 * s, Some(room), Role::Other, panel);
         if !side.lead.is_empty() {
             let at = pos2(edge, panel.top() + 80.0 * s);
             let end = detail::paragraph(&mut pen, &side.lead, dim, at, room, 4, panel, Role::Other);

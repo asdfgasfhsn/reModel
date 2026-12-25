@@ -4196,7 +4196,7 @@ logical points and scaled by the window's height (`theme::scale`: 1.0 at
 720, a floor of 0.85, so a 4K screen and a small laptop window share one
 layout). It holds the palette (background `#04060b`, cyan `#22e5ff`, blue,
 red, yellow, green), the type (Inter for text, body 16 and never under 14
-points at 720p; Exo 2 Black Italic in capitals for headings), egui's style,
+points at 720p; headings in Inter Bold and sentence case), egui's style,
 and the pieces screens are built from: the panel, the menu row, the
 segmented control, the button-hint chips (coloured face-button circles, a
 "≡" chip for Start, grey chips for keys), the focus ring (a 4 point cyan
@@ -4209,7 +4209,8 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
 Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0), static TrueType because egui doesn't instance variable
+(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher and the
+Players screen), static TrueType because egui doesn't instance variable
 fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
 `THIRD-PARTY-NOTICES.txt`.
 
