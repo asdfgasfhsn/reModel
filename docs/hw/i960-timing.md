@@ -97,7 +97,10 @@ either. Cabinets pass that car at 20 to 23.5 s. **The first car is passed at
 - Frames that overran after GO: none in low and mid, 11 in high. The board's
   race clock shows no regular misses (`docs/games/srallyc.md`).
 
-`REMODEL_TIMING` varies a profile, e.g. `tgp=12,fifo=8` (`Vary` in
+The delay from the vblank interrupt to the frame bit's flip (`0x98000C`) is a
+further unknown: reModel has none (`docs/games/srallyc.md`, issue #36).
+
+`REMODEL_TIMING` varies a profile, e.g. `tgp=12,fifo=8,bit=41000` (`Vary` in
 `timing.rs`).
 
 **One independent check.** The "DESERT START!" picture stays up while the

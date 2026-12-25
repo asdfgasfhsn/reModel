@@ -46,13 +46,15 @@ pub(crate) fn from_default() -> Option<Box<Timing>> {
 /// What `REMODEL_TIMING` changes in a profile, to vary one thing at a time:
 /// `ram=A/B`, `rom=A/B`, `io=A/B` (wait states), `tgp=M` (million words a
 /// second; 0: its results never make the i960 wait), `fifo=N` (words the TGP's
-/// input holds before a store waits; 0: no limit), `cvt=swap`.
+/// input holds before a store waits; 0: no limit), `cvt=swap`, `bit=N` (clocks
+/// the frame bit at 0x98000C flips after the vblank interrupt; negative: before).
 #[derive(Clone, Default, Debug)]
 struct Vary {
     waits: [Option<(u64, u64)>; 3],
     tgp: Option<f64>,
     fifo: usize,
     swap: bool,
+    bit: i64,
 }
 
 impl Vary {
@@ -70,6 +72,7 @@ impl Vary {
                 "io" => v.waits[2] = pair(),
                 "tgp" => v.tgp = Some(x.parse().unwrap()),
                 "fifo" => v.fifo = x.parse().unwrap(),
+                "bit" => v.bit = x.parse().unwrap(),
                 "cvt" => v.swap = x == "swap",
                 _ => panic!("REMODEL_TIMING: {k}?"),
             }
@@ -373,6 +376,7 @@ impl Timing {
     /// Run one instruction and charge it.
     pub(crate) fn step(&mut self, m: &mut Machine) -> Result<(), Stop> {
         let entry = m.cpu.ip;
+        m.bus.frame_bit_lag = self.vary.bit;
         m.cpu.take_interrupts(&mut m.bus);
         let ip = m.cpu.ip;
         let t0 = m.bus.now;

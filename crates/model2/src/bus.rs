@@ -232,6 +232,8 @@ pub struct Model2Bus {
     /// The next retire's (clocks, TGP words) from the cost model
     /// (`timing`), in place of the constants.
     pub(crate) timed: Option<(u64, u64)>,
+    /// Clocks the frame bit flips after the vblank interrupt (`timing`).
+    pub(crate) frame_bit_lag: i64,
 
     // Geometry coprocessor (MB86235) interface.
     copro_ctrl: u32,
@@ -585,6 +587,7 @@ impl Model2Bus {
             raised_lines: [false; 4],
             timers: [timer(), timer(), timer(), timer()],
             timed: None,
+            frame_bit_lag: 0,
             copro_ctrl: 0,
             copro_uploading: false,
             copro_program: Vec::new(),
@@ -959,6 +962,15 @@ impl Model2Bus {
         }
     }
 
+    /// The frame bit as the i960 reads it: `frame_toggle`, unless the cost
+    /// model moves its flip away from the vblank interrupt (not in 30 Hz mode).
+    fn frame_bit(&self) -> bool {
+        let lag = self.frame_bit_lag;
+        let since = self.now as i64 - (self.next_vblank - FRAME_CYCLES) as i64;
+        let other = !self.video_30hz && if lag >= 0 { since < lag } else { since >= FRAME_CYCLES as i64 + lag };
+        self.frame_toggle ^ (lag != 0 && other)
+    }
+
     /// Cycles since timer `n` was started, or -1 once it has expired.
     pub(crate) fn timer_elapsed(&self, n: usize) -> i64 {
         let t = &self.timers[n];
@@ -1215,7 +1227,7 @@ impl Model2Bus {
             }
             0x0098_0000 => self.copro_ctrl,
             0x0098_0004 => self.tgp.fifo_out.is_empty() as u32,
-            0x0098_000c => (self.frame_toggle as u32) << 2,
+            0x0098_000c => (self.frame_bit() as u32) << 2,
             // All ones while the copro holds no program: from reset until
             // an upload's first word, and again once a new upload starts.
             // bel uploads its program only if it reads bit 0 set at boot.
