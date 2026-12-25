@@ -1952,6 +1952,15 @@ Leaving a game shrinks its last picture back to where the launcher shows it,
 and "Your place is kept" stands at the header's right (a toast in Classic) to
 say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
 
+### Menu sounds
+
+The launcher and the menus answer presses with six short sounds (moving,
+changing place, choosing, going back, a press with nowhere to go, starting a
+game), made in code (`menusound.rs`), on a stream of their own to the default
+output. A running game makes none; its menu does. Settings > Sound > **Menu
+sounds**, from the launcher, turns them off (`menu_sounds = false`);
+`--no-sound` and a machine with no output leave them unheard.
+
 ### Channels
 
 **A channel** is one game across the window: its attract preview at 4:3 with

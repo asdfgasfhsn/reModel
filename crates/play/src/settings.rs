@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 18] = [
+pub const GLOBAL_KEYS: [&str; 19] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1072,6 +1072,7 @@ pub const GLOBAL_KEYS: [&str; 18] = [
     "horizon",
     "motion",
     "startup",
+    "menu_sounds",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1122,6 +1123,9 @@ pub struct Settings {
     /// Whether a start covers the board's own screens (`startup =
     /// covered|shown`): System settings.
     pub startup: crate::starting::Setting,
+    /// Whether the launcher and menus make their sounds (`menu_sounds =
+    /// false` turns them off).
+    pub menu_sounds: bool,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1174,6 +1178,7 @@ impl Default for Settings {
             horizon: Default::default(),
             motion: Default::default(),
             startup: Default::default(),
+            menu_sounds: true,
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1579,6 +1584,7 @@ impl Settings {
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
                 "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
                 "startup" => s.startup = crate::starting::Setting::parse(v).unwrap_or_default(),
+                "menu_sounds" => s.menu_sounds = v != "false",
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1644,6 +1650,9 @@ impl Settings {
         }
         if self.startup != Default::default() {
             text += &format!("startup = {}\n", self.startup.name());
+        }
+        if !self.menu_sounds {
+            text += "menu_sounds = false\n";
         }
         if self.vrr {
             text += "vrr = true\n";

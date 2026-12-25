@@ -1,7 +1,9 @@
 //! Sound: the two boards' levels, and what a link game plays.
 
-use super::{Cx, Out};
-use crate::kit::spec::Slider;
+use super::{Cx, Did, Out};
+use crate::kit::spec::{Row, Slider};
+use crate::kit::Value;
+use crate::menu::Action;
 use crate::settings::GameSettings;
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
@@ -23,6 +25,18 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         vec![effects, music]
     };
     out.group("Volume", rows);
+    if let Some(v) = &view.system {
+        let at = usize::from(!v.menu_sounds);
+        let row = Row::switch("menu_sounds", "Menu sounds", ["On", "Off"], at)
+            .every_game()
+            .help("The launcher and the menus answer presses with a short sound. Never during a game.");
+        let row = out.row(cx, row, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.push(Action::MenuSounds(*i == 0));
+            }
+        });
+        out.group("Menus", vec![row]);
+    }
     if cx.can_link() && !cx.playing_alone() {
         let (id, help) = (("link_audio", "Link play sound"), "Which of the linked machines you hear.");
         let list = crate::link::Audio::ALL.iter().map(|a| (*a, a.label().to_string())).collect();

@@ -48,6 +48,7 @@ pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen,
 use crate::focus::Focus;
 use crate::library::{self, Continue, Filter, Place, Sort, Start, Style, ViewMode};
 use crate::menu;
+use crate::menusound::Cue;
 use crate::saves::{self, SlotInfo};
 use crate::theme::{self, Chip};
 use egui::{
@@ -395,6 +396,7 @@ pub struct Launcher {
     logo: Option<egui::TextureHandle>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
+    cue: Option<Cue>,
     /// What the header has to say, and since when.
     note: Option<(&'static str, Instant)>,
     /// What draws the game's panel over them ([`panel`]).
@@ -467,6 +469,7 @@ impl Default for Launcher {
             logo: None,
             front: Default::default(),
             note: None,
+            cue: None,
             panel: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
@@ -548,6 +551,38 @@ fn fit_text(p: &Painter, text: &str, font: &FontId, width: f32) -> String {
         }
     }
     "…".to_string()
+}
+
+/// What a press can change that has a sound.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Heard {
+    place: Section,
+    game: Option<&'static str>,
+    filter: Filter,
+    page: bool,
+}
+
+/// The sound for a frame that went from `was` to `is` with `navs` pressed.
+fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue> {
+    let pressed = |want: &[Nav]| navs.iter().any(|n| want.contains(n));
+    if actions.iter().any(|a| matches!(a, Action::Play { .. } | Action::PlayLink { .. } | Action::PlayNet { .. })) {
+        Some(Cue::Start)
+    } else if was.place != is.place {
+        Some(Cue::Section)
+    } else if was.page != is.page {
+        Some(if is.page { Cue::Select } else { Cue::Back })
+    } else if was.game != is.game || was.filter != is.filter {
+        Some(Cue::Move)
+    } else if pressed(&[Nav::Back]) {
+        Some(Cue::Back)
+    } else if pressed(&[Nav::Accept]) {
+        Some(Cue::Select)
+    } else if pressed(&[Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::PrevGroup, Nav::NextGroup]) {
+        // (In a page the focus moves and nothing here shows it.)
+        Some(if is.page || is.place == Section::Together { Cue::Move } else { Cue::End })
+    } else {
+        None
+    }
 }
 
 impl Launcher {
@@ -996,6 +1031,7 @@ impl Launcher {
             if page_view { all.into_iter().filter(|&n| n != Nav::View).collect() } else { Nav::view_as_back(&all) };
         let mut clicks = Vec::new();
         self.poll_lan(ctx);
+        let before = self.heard_state();
         if self.page.is_some() {
             let page_navs = if blocked { Vec::new() } else { all.clone() };
             match self.style {
@@ -1070,6 +1106,9 @@ impl Launcher {
         }
         for click in clicks {
             self.apply(click, view, &mut actions);
+        }
+        if !blocked {
+            self.cue = cue_of(before, self.heard_state(), &all, &actions);
         }
         if let Some(page) = &mut self.net_page {
             let show = self.pad_used || self.keys_used;
@@ -1222,6 +1261,20 @@ impl Launcher {
     }
 
     /// Whether anything is still moving (else redraws needn't animate).
+    /// The sound this frame's presses call for.
+    pub fn take_cue(&mut self) -> Option<Cue> {
+        self.cue.take()
+    }
+
+    fn heard_state(&self) -> Heard {
+        Heard {
+            place: self.section(),
+            game: self.selected().map(|g| g.id),
+            filter: self.filter,
+            page: self.page.is_some(),
+        }
+    }
+
     /// Say `text` in the header for a few seconds.
     pub fn say(&mut self, text: &'static str) {
         self.note = Some((text, Instant::now()));
@@ -3228,5 +3281,26 @@ mod tests {
         r.l.pad_used = false;
         assert_eq!(r.l.chip(Chip::None, "V"), Chip::Key("V"));
         assert_eq!(r.l.chip(Chip::None, "J"), Chip::Key("J"));
+    }
+}
+
+#[cfg(test)]
+mod cue_tests {
+    use super::*;
+
+    #[test]
+    fn a_press_sounds_by_what_it_did() {
+        let at = |place, game| Heard { place, game: Some(game), filter: Filter::All, page: false };
+        let here = at(Section::Channels, "vf2");
+        let cue = |is, navs: &[Nav]| cue_of(here, is, navs, &[]);
+        assert_eq!(cue(here, &[]), None, "nothing pressed, nothing heard");
+        assert_eq!(cue(at(Section::Channels, "doa"), &[Nav::Right]), Some(Cue::Move));
+        assert_eq!(cue(here, &[Nav::Right]), Some(Cue::End), "nowhere to go");
+        assert_eq!(cue(at(Section::Wall, "vf2"), &[Nav::NextGroup]), Some(Cue::Section));
+        assert_eq!(cue(Heard { page: true, ..here }, &[Nav::Accept]), Some(Cue::Select));
+        assert_eq!(cue_of(Heard { page: true, ..here }, here, &[Nav::Back], &[]), Some(Cue::Back));
+        assert_eq!(cue(here, &[Nav::Accept]), Some(Cue::Select));
+        // The pointer: a game chosen with no press still answers.
+        assert_eq!(cue(at(Section::Channels, "doa"), &[]), Some(Cue::Move));
     }
 }
