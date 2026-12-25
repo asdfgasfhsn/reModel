@@ -379,7 +379,10 @@ where the menu, settings, `saves.rs` and window handlers already act
    `render` lock, and is a real-time GPU run, so keep agent runs short.
    A direct run: `XDG_DATA_HOME=DIR remodel-play --rom rom --replay FILE`
    from a folder with no `out/`.
-   The headless sway has no input devices. To drive a player's mouse there,
+   The headless sway has no input devices, and the player sees none of the
+   machine's gamepads (`bwrap`, from bubblewrap, hides them), so a pad in
+   somebody's hands cannot join in; `make replay-live` keeps the sound devices
+   (`-s`), whose clock is part of what it times. To drive a player's mouse there,
    `tools/headless-pointer` makes a virtual pointer and plays a timed script
    of moves, presses and wheel notches (`--help`); it refuses any display
    headless-sway did not make:

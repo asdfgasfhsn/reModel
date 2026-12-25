@@ -126,7 +126,7 @@ run_case() {
         # The log exists before the watch loop below reads it (the background job opens it later).
         : > "$dir/p$i.log"
         REMODEL_TEST_REDRAW_MS=$redraw REMODEL_TEST_EMU_MS=$emu REMODEL_TEST_BLOCK_MS=$block REMODEL_NET_FAULTS=$f \
-            "$root/tools/headless-sway" -t "$limit" -- "$root/tools/capped" "$bin" \
+            "$root/tools/headless-sway" -s -t "$limit" -- "$root/tools/capped" "$bin" \
             --game "$game" --rom "$roms" "${role[@]}" --perf-log --input coin-start \
             > "$dir/p$i.log" 2>&1 &
         pids[i]=$!
