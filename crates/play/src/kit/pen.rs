@@ -54,6 +54,10 @@ pub const CABINET_LINE: Color32 = Color32::from_rgb(0xdf, 0xe5, 0xf0);
 pub const PICTURE: Color32 = Color32::WHITE;
 
 /// A hairline.
+pub fn black(a: u8) -> Color32 {
+    Color32::from_black_alpha(a)
+}
+
 pub fn line() -> Color32 {
     white(26)
 }

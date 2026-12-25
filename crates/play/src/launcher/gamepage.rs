@@ -273,7 +273,7 @@ impl Launcher {
         if !std::mem::replace(&mut page.placed, true) {
             let (full, s) = (ctx.content_rect(), crate::theme::scale(ctx));
             page.from = match self.mode {
-                ViewMode::Wall => self.front.chosen_tile(),
+                ViewMode::Wall => self.front.tile(),
                 _ => Some(crate::kit::front::picture_rect(crate::kit::marquee::pane(full, s), CHANNEL_SHAPE)),
             };
         }

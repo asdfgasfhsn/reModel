@@ -13,15 +13,25 @@ pub struct Params {
     pub phase: f32,
     pub drift: f32,
     pub level: f32,
-    pub _pad: f32,
+    pub offset: f32,
+    pub tint: [f32; 3],
+    pub flash: f32,
+    /// 1 under Channels and the Wall: stronger lines, on the window's ground
+    /// colour. 0: Classic, on black.
+    pub marquee: f32,
 }
+
+/// The grid's own colour, and Classic's always.
+pub const CYAN: [f32; 3] = [0.184, 0.902, 0.937];
+/// The size of `Params` in the shader.
+const PARAMS: usize = 64;
 
 impl Params {
     fn bytes(&self) -> Vec<u8> {
-        [self.size[0], self.size[1], self.horizon, self.scale, self.phase, self.drift, self.level, self._pad]
-            .iter()
-            .flat_map(|f| f.to_le_bytes())
-            .collect()
+        let [r, g, b] = self.tint;
+        let [w, h] = self.size;
+        let start = [w, h, self.horizon, self.scale, self.phase, self.drift, self.level, self.offset];
+        start.iter().chain(&[r, g, b, self.flash, self.marquee, 0.0, 0.0, 0.0]).flat_map(|f| f.to_le_bytes()).collect()
     }
 }
 
@@ -78,7 +88,7 @@ impl Backdrop {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("backdrop"),
-            size: 32,
+            size: PARAMS as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -113,5 +123,98 @@ impl Backdrop {
             pass.draw(0..3, 0..1);
         }
         queue.submit([enc.finish()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The backdrop as drawn: RGBA rows of `size`.
+    fn render(device: &wgpu::Device, queue: &wgpu::Queue, params: &Params) -> Vec<u8> {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let [w, h] = params.size.map(|v| v as u32);
+        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        Backdrop::new(device, format).draw(device, queue, &texture.create_view(&Default::default()), params);
+        let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
+        enc.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &buffer, layout },
+            size,
+        );
+        queue.submit([enc.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let mapped = buffer.slice(..).get_mapped_range().expect("mapped");
+        mapped.chunks(row as usize).flat_map(|r| r[..w as usize * 4].to_vec()).collect()
+    }
+
+    fn luminance(rgb: [u8; 3]) -> f32 {
+        let lin = |c: u8| {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+    }
+
+    /// The Wall's name line lies on the floor with nothing under it: its
+    /// dimmest text reads there, over every tint's brightest line.
+    #[test]
+    fn the_walls_name_line_reads_over_the_floor() {
+        let Some((device, queue)) = crate::surround_gpu::tests::gpu(false) else { return };
+        let dim = crate::theme::TEXT_DIM;
+        let text = luminance([dim.r(), dim.g(), dim.b()]);
+        let (horizon, level) = crate::launcher::Layout::backdrop(crate::library::ViewMode::Wall);
+        for (w, h) in [(1280.0, 720.0), (1024.0, 768.0)] {
+            for kind in romset::Kind::ALL {
+                for offset in [0.0, 0.5] {
+                    let tint = crate::horizon::tint_of(Some(kind));
+                    let marquee = 1.0;
+                    let p =
+                        Params { size: [w, h], horizon, scale: 1.0, level, offset, tint, marquee, ..Params::default() };
+                    let pixels = render(&device, &queue, &p);
+                    // The line's band, above the hint bar (design points at
+                    // 720 lines; the text scales with the smaller side).
+                    let s = (w / 1280.0f32).min(h / 720.0).max(0.85);
+                    let (top, bottom) = (h - 90.0 * s, h - 46.0 * s);
+                    let rows = top as usize..bottom as usize;
+                    // Under the words lies the line's shade (`kit/front.rs`).
+                    let shade = crate::kit::LINE_SHADE;
+                    let (ground, a) = ([shade.r(), shade.g(), shade.b()], f32::from(shade.a()) / 255.0);
+                    // (The colour is premultiplied by its strength.)
+                    let under = |i: usize, c: u8| (f32::from(ground[i]) + f32::from(c) * (1.0 - a)) as u8;
+                    let brightest = rows
+                        .flat_map(|y| {
+                            let row = &pixels[y * w as usize * 4..(y + 1) * w as usize * 4];
+                            row.chunks(4).map(|p| luminance([under(0, p[0]), under(1, p[1]), under(2, p[2])]))
+                        })
+                        .fold(0.0, f32::max);
+                    let contrast = (text + 0.05) / (brightest + 0.05);
+                    assert!(contrast >= 4.5, "{kind:?} {w}x{h}: {contrast:.2}");
+                }
+            }
+        }
     }
 }

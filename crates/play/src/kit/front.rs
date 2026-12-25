@@ -141,6 +141,11 @@ fn press_of(nav: Nav) -> Press {
 }
 
 impl Kit {
+    /// The Wall's focused tile, as it was last drawn.
+    pub fn tile(&self) -> Option<Rect> {
+        self.st.tile
+    }
+
     /// Draw a view of the launcher over the whole window, its caps the
     /// pad's (`pad`) or the keys'.
     pub fn front(&mut self, ctx: &Context, front: &Front, pad: bool) -> Vec<Event> {
@@ -172,7 +177,6 @@ impl Kit {
         let area = egui::Area::new(Id::unique("launcher-front")).fixed_pos(full.min).constrain(false).fade_in(false);
         area.order(egui::Order::Background).show(ctx, |ui| {
             ui.allocate_rect(full, Sense::hover());
-            ui.painter().rect_filled(full, 0.0, pen::BG);
             let (left, right) = grid::frame(full, s);
             // The chosen one last, over the others' edges.
             let others = front.beside.iter().map(|(i, b)| (*i, b));
@@ -349,6 +353,9 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
     p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
 }
 
+/// Behind the Wall's name line.
+pub const LINE_SHADE: Color32 = Color32::from_rgba_premultiplied(3, 5, 9, 204);
+
 /// The chosen game's picture in `full`: the preview, or until there is one
 /// its cover over a blurred copy.
 pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
@@ -481,7 +488,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
         if !cx.inert {
-            cx.st.chosen_tile = Some(r);
+            cx.st.tile = Some(r);
         }
         tile_click(&click(ui, "focused-tile", r), cursor, true, out);
     }
@@ -500,13 +507,20 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         pen.text("No games here.", l, At::Left, left, base, None, Role::Other, line);
         return;
     }
+    // A soft shade behind the words only: the floor is at its brightest beside
+    // them.
+    let shade = pen.p.add(Shape::Noop);
+    let mut said = left;
     let name = look(18.0, Face::Bold, pen::TEXT);
     let (_, end) = pen.text(&w.line.0, name, At::Left, left, base, Some(right - left), Role::Other, line);
     let rest = right - end - 14.0 * s;
     if rest > 60.0 * s {
         let facts = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line);
+        said = pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line).1;
     }
+    let behind = line.with_min_x(left - 16.0 * s).with_max_x(said.max(end) + 24.0 * s).expand2(vec2(0.0, 4.0 * s));
+    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, LINE_SHADE).with_blur_width(8.0 * s);
+    pen.p.set(shade, soft);
 }
 
 #[cfg(test)]
