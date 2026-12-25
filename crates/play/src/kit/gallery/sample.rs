@@ -1,6 +1,6 @@
 //! Made-up sample screens. None of it is a real game, device or setting.
 
-use super::super::front::{Body, Cap, Front, Hint as FrontHint, Wall};
+use super::super::front::{Body, Cap, Channel, Front, Hint as FrontHint, Still, Wall};
 use super::super::poster::Tile;
 use super::super::spec::*;
 use super::super::{parts, rows, steps, Press, Source};
@@ -755,6 +755,13 @@ fn launcher() -> Vec<Scene> {
         s
     };
     vec![
+        of("launcher-channel", |t| channel(t, Still::Cover(Some(t), Some(t)), "Sample Racer", None)),
+        of("launcher-channel-preparing", |t| {
+            channel(t, Still::Cover(Some(t), Some(t)), "Sample Racer", Some("Getting the preview ready 40%"))
+        }),
+        of("launcher-channel-no-artwork", |t| {
+            channel(t, Still::Title, "Sample Speedway Championship: The Very Long Twin Edition", None)
+        }),
         of("launcher-wall-100", |t| wall(t, 100, 100, 0)),
         of("launcher-wall-filtered", |t| wall(t, 27, 100, 2)),
         of("launcher-wall-8", |t| wall(t, 8, 8, 0)),
@@ -797,4 +804,23 @@ fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
         first_row: 0,
     };
     front(1, who, Body::Wall(wall))
+}
+
+fn channel(picture: TextureId, still: Still, title: &str, busy: Option<&str>) -> Front {
+    let channel = Channel {
+        aspect: 4.0 / 3.0,
+        live: None,
+        still,
+        bezel: Some(match still {
+            Still::Title => None,
+            _ => Some((picture, 16.0 / 9.0)),
+        }),
+        title: title.into(),
+        facts: "Model 2A · 1996 · Racing".into(),
+        state: "Not played yet".into(),
+        version: Some(("Version 1 of 3".into(), "Revision B · Prototype".into())),
+        busy: busy.map(str::to_string),
+        shown: 1.0,
+    };
+    front(0, "3 of 96".into(), Body::Channel(channel))
 }

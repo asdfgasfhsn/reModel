@@ -1903,9 +1903,47 @@ instruction credited.
 
 The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
-aren't there) in one of two views, switched by the Carousel | Grid switch
-in the top bar or LB and RB (Q and E), and kept in `play-settings.txt`
-(`view = grid`) for next time.
+aren't there), one card a title. It comes in two styles, chosen in Settings >
+System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
+**Channels**, the default, and **Classic**. Each has two views, switched with
+LB and RB (Q and E) or a click on the tabs, and the one in use is kept
+(`view = wall`) for next time.
+
+### Channels
+
+**A channel** is one game across the window: its attract preview at 4:3 with
+the game's bezel beside it (the plain frame art; lit frames are drawn only in
+a game), or a blurred fill where there is none. Until the preview runs, its
+cover stands there; a game without a cover has its title on a plain panel. At
+the foot are the title, board, year, kind and when you last played it, and at
+the right its version. The bar and the title fade after 5 seconds without a
+press or a movement of the mouse; the hint bar stays. The preview starts half
+a second after you stop on a game, so stepping quickly through them starts
+none. A first preview takes some seconds to make, and says how far it has got.
+
+**The Wall** is every game at once, as large as fits, in A to Z order; tiles
+get no narrower than 48 points before the rows scroll. Above are the filters
+(All; Recent, once something was played; Racing, Fighting, Shooting and Sports
+for each kind there is a game of; and the board families, where the games span
+two). Under it, the chosen game's name, board, year, kind and versions. The
+first time, before anything has been played, the launcher opens here.
+
+| | Channel | Wall | Keys | Mouse |
+|---|---|---|---|---|
+| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
+| Play | A | A | Enter | double-click the picture or a tile |
+| Game page | X | X | S | |
+| Continue | Y | Y | C | the hint bar |
+| Views | LB, RB | LB, RB | Q, E | the tabs |
+| Filter | | LT, RT | [ ] | the sub-tabs |
+| Settings | Start | Start | Tab | the hint bar |
+| Back | B: quit (asks) | B: all games, then quit | Esc | the hint bar |
+
+The game page is the one described below ("The game page"), for both styles;
+B returns to the view, filter and game you came from. A game hosted on your
+network is named at the right of the top bar: click it, or press J, to join.
+
+### Classic
 
 The **carousel**: at the right the selected game's poster large, the next
 games' beside it (the strip wraps round), at the left its name, what kind of
@@ -2036,7 +2074,9 @@ Everything is drawn in the theme's look (`theme.rs`: Inter and Exo 2) on a
 it reads the same at 1080p, a 3440x1440 ultrawide and 4K; no text is under
 14 points at 720p.
 
-**Live previews.** Once a game has been selected in the carousel for half a
+**Live previews** (in Channels, a channel is where the preview is, at 4:3,
+and the Wall runs none; what follows of "the carousel" holds for a channel
+too). Once a game has been selected in the carousel for half a
 second, it starts in the background and its attract mode plays dimmed behind
 the carousel, in place of the blurred poster, fading in, its sound fading in
 9 dB under the game's mix (the texture is the window's shape at 0.6 of its

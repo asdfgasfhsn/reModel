@@ -474,6 +474,33 @@ mod tests {
     }
 
     #[test]
+    fn flicking_leaves_no_time_for_a_preview_to_start() {
+        let mut r = rig(&SET, &["stcc"]);
+        for _ in 0..SET.len() {
+            r.press(1, Nav::Right);
+            // (A preview starts after SETTLE on one game; a held pad repeats
+            // well inside it.)
+            assert!(r.l.selected_at.elapsed() < SETTLE);
+        }
+    }
+
+    #[test]
+    fn a_game_and_back_returns_to_the_same_view_filter_and_game() {
+        for view in [ViewMode::Channels, ViewMode::Wall] {
+            let mut r = rig(&SET, &["stcc"]);
+            r.l.set_mode(view);
+            r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+            r.press(1, Nav::Right);
+            let game = r.selected();
+            // As `open_launcher` does after playing it.
+            r.l.set_games(&games(&SET), &[game.to_string(), "stcc".to_string()]);
+            r.l.select_set(game);
+            settle(&mut r);
+            assert_eq!((r.l.mode, r.l.filter, r.selected()), (view, Filter::Kind(romset::Kind::Racing), game));
+        }
+    }
+
+    #[test]
     fn a_channel_steps_games_and_versions_round() {
         let mut r = rig(&["daytona", "daytonase", "hotd", "vf2"], &["daytona"]);
         let (n, first) = (r.l.grid.len(), r.l.cur.unwrap().id);

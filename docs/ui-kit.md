@@ -1,7 +1,7 @@
 # The settings kit
 
 reModel's settings screens and in-game menus are built from one closed set:
-**5 layouts, 8 rows and 22 parts** (`crates/play/src/kit/`). A page is data;
+**5 layouts, 8 rows and 23 parts** (`crates/play/src/kit/`). A page is data;
 it holds no drawing code. The kit draws it, moves the focus, writes the hint
 bar, handles pad, keys and mouse, and reports what the player did. No page
 of the player uses it yet; they move onto it step by step.
@@ -55,7 +55,14 @@ meter, device card, hint bar, key cap, button, attention mark, toast, overlay
 list, question, slot card, text block, busy, step header, dock cell, dock bar,
 dock chip, progress bar (`Progress`, on the start page: for work whose end is
 known; `busy` is for the rest). The hint bar, key caps and marks are the kit's own: a page cannot
-set them.
+set them. The **Poster tile**
+(`kit/poster.rs`) is a game's cover at 2:3, with its title where it has no
+cover of its own; `poster::fit` packs a wall of them.
+
+The launcher's Channels and Wall views are drawn by `kit/front.rs` from data,
+with the section tabs, sub-tabs, hint bar and Poster tile. They are not a
+layout: a page cannot ask for them, and their focus is the launcher's chosen
+game, not a widget.
 
 ## Rules for choosing
 

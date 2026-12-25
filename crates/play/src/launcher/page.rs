@@ -517,6 +517,10 @@ impl Launcher {
         if main && cont {
             h.push(hint(if self.pad_used { Chip::Y } else { Chip::Key("C") }, "Continue", Some(Click::Continue)));
         }
+        // Back is last, as on Channels and the Wall.
+        if self.style == Style::Channels {
+            h[1..].rotate_left(1);
+        }
         h
     }
 

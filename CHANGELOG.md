@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **A new launcher, Channels.** A channel is one game's attract preview across the window with its bezel beside it: left and right step through the games, up and down through a game's versions, A plays and X opens the game page. LB and RB (Q and E) switch to the **Wall**, every game at once, which is where a new library opens. Continue (Y) names the game it goes back to. The carousel and grid are still there, unchanged, as **Classic**: Settings > System > Games > Launcher.
+
 ## 0.25.0 (unreleased)
 
 - **Picture settings over the game**: the pause menu's **Picture** row (in place of Picture style) and **Tune over the game**, first on Settings > Picture, open a dock along the bottom with tabs Look, Light, Shape, Frame and Rendering. Left and right go from setting to setting and up and down change it (up for more), stopping at the ends; a hint bar says what every button does. Pressing Y on a single settings row no longer opens it; the search does, on the setting found.

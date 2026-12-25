@@ -228,10 +228,12 @@ the ROM folder is scanned again, so a new cover shows up then
   Off alone saves little ([Costs and limits](bezels-reference.md#costs-and-limits)).
 - **Restart the game after editing a file.** Files are read when a game
   starts or when the Frame setting changes, not when they change.
-- **No frame in a same-screen link, the launcher's previews, photo mode or
-  the web build.** Frames are drawn for a game you play alone or over the
-  network (`--host`, `--join`): each machine reads its own game and nothing is
-  sent.
+- **No frame in a same-screen link, photo mode or the web build.** Frames
+  are drawn for a game you play alone or over the network (`--host`,
+  `--join`): each machine reads its own game and nothing is sent. The
+  launcher's Channels view shows the game's bezel art beside its preview, as a
+  plain picture: no light, lamps or your own frame files (and nothing with
+  Frame set to Off). Its other previews have none.
 - **Very large files.** A picture over 16384 pixels on a side or 64 million
   pixels in all is refused with a message, and one over 4096 a side is
   scaled down when it loads ([Costs and limits](bezels-reference.md#costs-and-limits)).
