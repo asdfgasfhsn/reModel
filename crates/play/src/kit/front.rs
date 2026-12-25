@@ -28,8 +28,8 @@ const SHADE_H: f32 = 230.0;
 const SOLID_H: f32 = 120.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
-const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 214);
-const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 232);
+const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 236);
+const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 245);
 
 /// An entry of the hint bar: its caps, what it does, the press a click on it
 /// makes, and whether it goes first when the bar is full (what only says how
@@ -50,6 +50,8 @@ pub struct Front {
     pub tab: usize,
     /// At the bar's right: "3 of 96".
     pub who: String,
+    /// A filter is on, and `who` stands out.
+    pub filtered: bool,
     /// A game hosted on the network, in place of `who`; a click joins.
     pub banner: Option<String>,
     pub hints: Vec<Hint>,
@@ -93,12 +95,10 @@ pub struct Channel {
     pub title: String,
     /// "Model 2 · 1994 · Racing".
     pub facts: String,
-    /// "Not played yet", after the facts.
+    /// "Not played yet", after the facts; or what is being waited for.
     pub state: String,
     /// "Version 1 of 3" and its name.
     pub version: Option<(String, String)>,
-    /// "Getting the preview ready".
-    pub busy: Option<String>,
     /// The bar's and the title's opacity (they fade when left alone).
     pub shown: f32,
 }
@@ -123,7 +123,7 @@ pub enum Event {
     /// A tab: Channels or the Wall.
     View(usize),
     Filter(usize),
-    /// A tile clicked, and clicked twice.
+    /// A tile clicked, and the chosen one clicked.
     Tile(usize),
     Play(usize),
     Banner,
@@ -230,12 +230,10 @@ pub fn frame(screen: Rect, s: f32) -> (f32, f32) {
     grid::frame(screen, s)
 }
 
-/// A click chooses a tile's game; a second one right after plays it.
-fn tile_click(resp: &egui::Response, i: usize, out: &mut Vec<Event>) {
-    if resp.double_clicked() {
-        out.push(Event::Play(i));
-    } else if resp.clicked() {
-        out.push(Event::Tile(i));
+/// A click on a tile chooses its game; on the chosen one it plays.
+fn tile_click(resp: &egui::Response, i: usize, chosen: bool, out: &mut Vec<Event>) {
+    if resp.clicked() {
+        out.push(if chosen { Event::Play(i) } else { Event::Tile(i) });
     }
 }
 
@@ -273,7 +271,8 @@ fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: 
             out.push(Event::Banner);
         }
     } else {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let colour = if front.filtered { pen::TEXT_2 } else { pen::TEXT_DIM };
+        let l = look(grid::TEXT, Face::Regular, colour);
         pen.text(&front.who, l, At::Right, right, base, Some(room), Role::Value, band);
     }
 }
@@ -284,16 +283,20 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
     let pen = Pen::new(ui, s, cx.log);
     let text = |t: &str| pen.width(t, look(grid::TEXT, Face::Regular, pen::TEXT_2));
     // The kit's own measure of an entry, and its gap between two.
-    let wide: f32 = front.hints.iter().map(|h| pen.cap_width(&h.cap) + 7.0 * s + text(&h.what) + 20.0 * s).sum();
-    let full_bar = wide - 20.0 * s > right - left;
-    let hints = front
-        .hints
-        .iter()
+    let wide = |h: &Hint| pen.cap_width(&h.cap) + 7.0 * s + text(&h.what) + 20.0 * s;
+    // Too many, or too wide: what only says how to move goes, the first first.
+    let mut shown: Vec<&Hint> = front.hints.iter().collect();
+    while shown.len() > HINTS || shown.iter().map(|h| wide(h)).sum::<f32>() - 20.0 * s > right - left {
+        let Some(at) = shown.iter().position(|h| h.spare) else { break };
+        shown.remove(at);
+    }
+    let hints = shown
+        .into_iter()
         .map(|h| bar::Hint {
             caps: vec![h.cap.clone()],
             what: h.what.clone(),
             press: Some(press_of(h.press)),
-            rank: if h.spare && full_bar { Rank::First } else { Rank::Normal },
+            rank: if h.press == Nav::Back { Rank::Last } else { Rank::Normal },
         })
         .collect();
     let r = Rect::from_min_max(pos2(full.left(), full.bottom() - grid::HINT_H * s), full.max);
@@ -326,7 +329,7 @@ pub fn picture_rect(full: Rect, aspect: f32) -> Rect {
 }
 
 /// The picture, and the bezel and fill beside it.
-fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) -> Rect {
+fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
     let s = cx.s;
     let p = ui.painter().clone();
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -385,12 +388,11 @@ fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) -> Rect {
     if let Some(live) = c.live {
         p.image(live.texture, pic, live.uv, Color32::from_white_alpha((live.alpha * 255.0) as u8));
     }
-    pic
 }
 
 fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Event>) {
     let s = cx.s;
-    let pic = picture(cx, ui, c, full);
+    picture(cx, ui, c, full);
     let (left, right) = grid::frame(full, s);
     let foot = full.bottom() - grid::HINT_H * s;
     let body = Rect::from_min_max(pos2(full.left(), full.top() + BAR_H * s), pos2(full.right(), foot));
@@ -424,18 +426,6 @@ fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Even
         if resp.clicked() {
             out.push(Event::Press(nav));
         }
-    }
-    if let Some(busy) = &c.busy {
-        let mut pen = Pen::new(ui, s, cx.log);
-        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
-        let w = pen.width(busy, l).min(pic.width() - 48.0 * s);
-        let r = Rect::from_center_size(
-            pos2(pic.center().x, full.top() + full.height() * 0.44),
-            vec2(w + 32.0 * s, 40.0 * s),
-        );
-        pen.fill(r, 10.0, pen::PANEL);
-        let base = pen.centre_baseline(r.center().y, grid::TEXT);
-        pen.text(busy, l, At::Centre, r.center().x, base, Some(w + 1.0), Role::Other, r);
     }
     ui.scope(|ui| {
         ui.set_opacity(c.shown);
@@ -559,14 +549,14 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
         if resp.hovered() {
             pen.outline(r, 4.0, 2.0, pen::white(120));
         }
-        tile_click(&resp, i, out);
+        tile_click(&resp, i, false, out);
     }
     if let Some(r) = big {
         pen.p
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
-        tile_click(&click(ui, "focused-tile", r), cursor, out);
+        tile_click(&click(ui, "focused-tile", r), cursor, true, out);
     }
     // Where the rows scroll: how far down, in the frame's margin.
     if f.scroll && f.rows > shown_rows {
@@ -622,13 +612,13 @@ mod tests {
                 facts: "Model 2 · 1996 · Racing".into(),
                 state: "Not played yet".into(),
                 version: Some(("Version 1 of 3".into(), "Revision B".into())),
-                busy: None,
                 shown: 1.0,
             };
             let front = Front {
                 logo: None,
                 tab: 0,
                 who: "3 of 96".into(),
+                filtered: false,
                 banner: None,
                 hints: Vec::new(),
                 covered: false,

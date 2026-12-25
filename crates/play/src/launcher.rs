@@ -39,6 +39,7 @@ mod covers;
 mod page;
 mod players;
 mod wall;
+pub use channels::broken_file;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::focus::Focus;

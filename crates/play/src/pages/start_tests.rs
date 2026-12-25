@@ -112,7 +112,7 @@ impl Rig {
     /// The folder the chooser lists, and the focused row.
     fn at(&self) -> (PathBuf, String) {
         let c = self.start.chooser.as_ref().expect("the chooser is open");
-        let screen = c.screen(true);
+        let screen = c.screen();
         (c.dir.clone(), self.start.kit.focused_row(&screen).unwrap_or_default().to_string())
     }
 }
@@ -251,7 +251,7 @@ fn a_short_scan_shows_no_page_and_a_folder_for_photos_counts_no_games() {
     r.start.scan = None;
     r.start.choose(Folder::Photos, Some(&root.join("shots")), true);
     r.settle();
-    assert!(r.shows("CHOOSE THE PHOTOS FOLDER"));
+    assert!(r.shows("CHOOSE YOUR PHOTOS FOLDER"));
     assert!(r.start.chooser.as_ref().is_some_and(|c| c.counts.len() == 1), "only the listed folder");
     // The last row of its own group.
     r.press(Nav::Down);
@@ -274,7 +274,9 @@ fn keys_and_mouse_do_what_the_pad_does() {
     r.settle();
     r.click("d0");
     assert_eq!(r.at().0, root.join("games"));
-    let hint = r.start.kit.text_at("Use this folder").expect("the hint is shown");
+    // The hint names what it would take: the focused row's folder.
+    let hint = r.start.kit.text_at("Use games").or_else(|| r.start.kit.text_at("Use inner"));
+    let hint = hint.expect("the hint is shown");
     assert_eq!(r.click_at(hint.center()), [Out::Use(Folder::Roms, Some(root.join("games")))]);
     // T opens a field for a path; Enter lists it, and the field goes.
     r.start.choose(Folder::Roms, Some(&root.join("games")), false);

@@ -19,6 +19,8 @@ const TEXT_FROM: f32 = 96.0;
 const FOCUS: f32 = 1.3;
 const FOCUS_W: f32 = 80.0;
 const FOCUS_MOST: f32 = 1.6;
+/// The most width it gains, design points.
+const FOCUS_MORE: f32 = 24.0;
 /// Tiles this near the largest size may be taken for a fuller layout, and
 /// the gap between columns may grow to this part of a tile to fill the width.
 const NEARLY: f32 = 0.85;
@@ -97,7 +99,8 @@ pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
 
 /// How much larger the focused tile is drawn.
 pub fn focus_scale(w: f32) -> f32 {
-    (FOCUS_W / w).clamp(FOCUS, FOCUS_MOST)
+    // (A big tile needs less to stand out, and would bury its neighbour.)
+    (FOCUS_W / w).clamp(FOCUS, FOCUS_MOST).min(1.0 + FOCUS_MORE / w)
 }
 
 /// Draw `tile` in `r`.
@@ -183,6 +186,14 @@ mod tests {
     }
 
     #[test]
+    fn the_focused_tile_never_grows_by_more_than_it_needs() {
+        for w in [48.0, 60.0, 98.0, 160.0, 220.0, 400.0] {
+            let more = w * (focus_scale(w) - 1.0);
+            assert!(more > 0.0 && more <= FOCUS_MORE + 0.01, "{w}: {more}");
+        }
+    }
+
+    #[test]
     fn nine_games_are_five_and_four_where_no_row_of_them_fills_the_width() {
         let f = fit(9, AREA.0, AREA.1);
         assert_eq!((f.cols, f.rows, f.gap), (5, 2, GAP), "{f:?}");
@@ -194,7 +205,7 @@ mod tests {
             // What it covers of the one beside it.
             let over = (focus_scale(w) - 1.0) * w / 2.0 - GAP;
             assert!(over < 0.2 * w, "{w}: covers {over}");
-            assert!(focus_scale(w) >= FOCUS);
+            assert!(focus_scale(w) >= (1.0 + FOCUS_MORE / w).min(FOCUS));
         }
     }
 }

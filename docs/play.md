@@ -1931,13 +1931,13 @@ first time, before anything has been played, the launcher opens here.
 | | Channel | Wall | Keys | Mouse |
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
-| Play | A | A | Enter | double-click the picture or a tile |
+| Play | A | A | Enter | double-click the picture; click the chosen tile |
 | Game page | X | X | S | |
 | Continue | Y | Y | C | the hint bar |
 | Views | LB, RB | LB, RB | Q, E | the tabs |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
-| Back | B: quit (asks) | B: all games, then quit | Esc | the hint bar |
+| Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
 
 The game page is the one described below ("The game page"), for both styles;
 B returns to the view, filter and game you came from. A game hosted on your
@@ -2543,7 +2543,7 @@ seat.
   of a pad that holds no seat takes the next free one (the seat it had if it is
   free); that press is the join, never the game's or the screen's. The
   keyboard, once it has left, comes back with **J** (to the selected seat if free)
-  or a click on an empty seat. **Leaving** (Y, Delete) frees the selected seat
+  or a click on an empty seat. **Leaving** (X, Delete) frees the selected seat
   and forgets who held it; **moving** (LB RB, Q E) swaps the selected seat's
   device with its neighbour's (or moves it to an empty seat). An unplugged pad frees its seat,
   but it is remembered there.
@@ -2582,7 +2582,7 @@ and says "Press a button on a controller". Under them a line says
 "3 of 4 seats held. Empty seats' cars stay on the grid."), and the button
 starts the game: **Play**, or **Start, N players** for Play together (always as
 many machines as were chosen); from the Esc menu it is **Done**. The hint bar:
-LB RB (Q E) move my seat, Y (Delete) leave seat, A (Enter) play, B (Esc) back.
+LB RB (Q E) move my seat, X (Delete) leave seat, A (Enter) play, B (Esc) back.
 Left and right choose a seat, down the button. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**) and over a
 running game (Esc menu > Settings > Controls > Players, to swap who is P1
@@ -4162,7 +4162,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
 ### Choosing the ROM folder
 
 With no games, the launcher's place is taken by a page that asks for them:
-**Choose folder**, **Look again** (after copying sets in) and **Quit**. After
+**Choose a folder**, **Look again** (after copying sets in) and **Quit**. After
 a folder with nothing playable it says where it looked and what was there,
 and adds **Which games work?**, the list of supported games.
 
@@ -4171,7 +4171,7 @@ The folder chooser is reModel's own, the same by pad, keyboard and mouse:
 | Pad | Keys | Does |
 |---|---|---|
 | A | Enter | open the highlighted folder (a click too) |
-| X | S | use the highlighted folder; on **Up**, the folder that is listed |
+| X | S | use the highlighted folder; on **Up**, the folder that is listed (the hint names it) |
 | Y | T | type a path (`~/` is your home folder); it is listed, not yet used |
 | B | Esc | back to where the chooser was opened |
 

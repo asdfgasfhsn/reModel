@@ -5,7 +5,7 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still, HINTS};
+use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still};
 use romset::VariantKind;
 
 /// A channel's picture, preview and cover alike: the original 4:3, the bezel
@@ -17,6 +17,20 @@ const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
 /// movement, over [`FADE`].
 const LEFT_ALONE: f32 = 5.0;
 const FADE: f32 = 0.3;
+
+/// What to say of a ROM file that cannot be read, from the loader's own
+/// words (`path: what`); None for any other trouble.
+pub fn broken_file(why: &str) -> Option<String> {
+    let mut parts = why.split(": ");
+    let file = parts.find(|p| p.ends_with(".zip") || p.ends_with(".7z"))?;
+    let broken = ["not a zip archive", "not a 7z archive", "damaged", "truncated", "bad central directory"];
+    if !parts.any(|p| broken.iter().any(|b| p.starts_with(b))) {
+        return None;
+    }
+    let name = std::path::Path::new(file).file_name()?.to_string_lossy();
+    let kind = if name.ends_with(".7z") { "7z" } else { "zip" };
+    Some(format!("{name} is damaged or is not a {kind} file"))
+}
 
 impl Launcher {
     /// Where the preview is drawn, for its size.
@@ -132,7 +146,8 @@ impl Launcher {
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.push(Click::Play),
             Nav::Saves => clicks.push(Click::OpenPage),
-            Nav::Back if wall && self.filter != Filter::All => self.set_filter(Filter::All),
+            // (A filter holds in both views, so B leaves it in both.)
+            Nav::Back if self.filter != Filter::All => self.set_filter(Filter::All),
             Nav::Back => clicks.push(Click::Quit),
             Nav::PrevFilter if wall => self.cycle_filter(-1),
             Nav::NextFilter if wall => self.cycle_filter(1),
@@ -181,7 +196,6 @@ impl Launcher {
     }
 
     fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
-        let shown = self.shown(ctx, view);
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
         // Only this game's preview: the last one is still fading out.
@@ -198,8 +212,20 @@ impl Launcher {
         let bezel = view
             .bezel
             .then(|| self.covers.bezel(game).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32)));
+        let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
+        // (Left alone, the title stays while it says what is being waited for.)
+        if busy.is_some() {
+            self.touched = Instant::now();
+        }
+        let shown = self.shown(ctx, view);
         let state = match (view.no_preview, view.resume) {
-            (Some(why), _) => format!("No preview: {why}"),
+            (Some(why), _) => match broken_file(why) {
+                Some(broken) => format!("Can't start: {broken}"),
+                None => format!("No preview: {why}"),
+            },
+            _ if busy.is_some() => {
+                format!("Getting the preview ready, {:.0}%", busy.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0)
+            }
             _ if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
             (None, Some(t)) => format!("You left off {}", age(t)),
             (None, None) if library::played_rank(&self.recent, card).is_some() => "Played before".into(),
@@ -215,7 +241,6 @@ impl Launcher {
             }
             (format!("Version {} of {}", at + 1, versions.len()), name)
         });
-        let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
         Channel {
             aspect: CHANNEL_SHAPE,
             live,
@@ -225,7 +250,6 @@ impl Launcher {
             facts: super::wall::facts(game),
             state,
             version,
-            busy: busy.map(|p| format!("Getting the preview ready {:.0}%", p.clamp(0.0, 1.0) * 100.0)),
             shown,
         }
     }
@@ -257,10 +281,8 @@ impl Launcher {
             None => "Settings".into(),
         };
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-        if out.len() < HINTS {
-            let back = if wall && self.filter != Filter::All { "All games" } else { "Quit" };
-            out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
-        }
+        let back = if self.filter != Filter::All { "All games" } else { "Quit" };
+        out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
         out
     }
 
@@ -290,6 +312,7 @@ impl Launcher {
             who,
             banner,
             hints: self.hints(view),
+            filtered: shown != of,
             covered: view.menu_open,
             body,
         }
@@ -408,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_chooses_a_tile_and_two_play_it() {
+    fn a_click_chooses_a_tile_and_one_on_the_chosen_tile_plays() {
         let mut r = wall(&SET, &["stcc"]);
         let was = r.l.cur.unwrap().id;
         // The last tile drawn is the focused one, over its neighbours.
@@ -417,11 +440,43 @@ mod tests {
         click(&mut r, at);
         assert_ne!(r.l.cur.unwrap().id, was);
         assert!(r.played().is_empty());
-        // (A frame between, as there always is: the tile has grown.)
+        // Again, well after (no double click needed): it has the focus now.
         r.frame(&[], Vec::new());
-        r.time -= 0.15;
+        r.time += 2.0;
         click(&mut r, at);
         assert_eq!(r.played().len(), 1);
+    }
+
+    #[test]
+    fn b_leaves_a_filter_in_both_views_before_it_asks_to_quit() {
+        for view in [ViewMode::Channels, ViewMode::Wall] {
+            let mut r = rig(&SET, &["stcc"]);
+            r.l.set_mode(view);
+            r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+            settle(&mut r);
+            assert!(r.l.front.painted("All games"), "{view:?}");
+            r.press(1, Nav::Back);
+            assert_eq!(r.l.filter, Filter::All, "{view:?}");
+            assert!(r.actions.is_empty(), "{view:?}: {} actions", r.actions.len());
+        }
+    }
+
+    #[test]
+    fn the_preview_s_progress_and_a_broken_file_are_said_in_the_title_block() {
+        let mut r = rig(&SET, &["stcc"]);
+        let ctx = r.ctx.clone();
+        let mut view = tests_view(&r);
+        view.progress = Some(0.66);
+        assert_eq!(r.l.channel_data(&ctx, &view).state, "Getting the preview ready, 66%");
+        view.no_preview = Some("stcc.zip: not a zip archive");
+        assert_eq!(r.l.channel_data(&ctx, &view).state, "Can't start: stcc.zip is damaged or is not a zip file");
+        view.no_preview = Some("the game stopped (Halted)");
+        assert_eq!(r.l.channel_data(&ctx, &view).state, "No preview: the game stopped (Halted)");
+        assert_eq!(
+            broken_file("vf2.7z: mpr-1.bin: damaged (checksum mismatch)").as_deref(),
+            Some("vf2.7z is damaged or is not a 7z file")
+        );
+        assert_eq!(broken_file("vf2.zip: chips missing"), None);
     }
 
     #[test]
@@ -590,19 +645,22 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_bar_has_six_at_most_and_every_tile_can_be_clicked() {
+    fn the_hint_bar_keeps_the_buttons_and_the_way_back() {
         let mut r = wall(&SET, &["stcc"]);
         r.cont = continuing("stcc", Start::Resume);
         r.frame(&[], Vec::new());
-        let view = tests_view(&r);
-        assert!(r.l.hints(&view).len() <= HINTS);
         // All of them at 4:3 too, the way back included.
         for size in [r.size, egui::vec2(1024.0, 768.0)] {
             r.size = size;
             r.frame(&[], Vec::new());
             r.frame(&[], Vec::new());
-            for what in ["Play", "Game page", "Settings", "Quit"] {
-                assert!(r.l.front.painted(what), "{size:?} {what}");
+            for view in [ViewMode::Wall, ViewMode::Channels] {
+                r.l.set_mode(view);
+                r.frame(&[], Vec::new());
+                r.frame(&[], Vec::new());
+                for what in ["Play", "Game page", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
+                    assert!(r.l.front.painted(what), "{size:?} {view:?} {what}");
+                }
             }
         }
     }

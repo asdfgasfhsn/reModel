@@ -3396,7 +3396,11 @@ impl Play {
                 // By its title, and the file without the folder the player chose.
                 let title = romset::games::find(set).map_or(set, |g| g.title);
                 let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
-                self.menu.error(format!("Can't start {title}: {}", e.to_string().replace(&folder, "")));
+                let why = e.to_string().replace(&folder, "");
+                self.menu.error(match launcher::broken_file(&why) {
+                    Some(broken) => format!("Can't start {title}. {broken}."),
+                    None => format!("Can't start {title}: {why}"),
+                });
                 self.launcher.open = true;
                 self.launcher_seen = true;
             }

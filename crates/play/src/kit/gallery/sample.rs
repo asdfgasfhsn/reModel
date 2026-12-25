@@ -757,7 +757,7 @@ fn launcher() -> Vec<Scene> {
     vec![
         of("launcher-channel", |t| channel(t, Still::Cover(Some(t), Some(t)), "Sample Racer", None)),
         of("launcher-channel-preparing", |t| {
-            channel(t, Still::Cover(Some(t), Some(t)), "Sample Racer", Some("Getting the preview ready 40%"))
+            channel(t, Still::Cover(Some(t), Some(t)), "Sample Racer", Some("Getting the preview ready, 40%"))
         }),
         of("launcher-channel-no-artwork", |t| {
             channel(t, Still::Title, "Sample Speedway Championship: The Very Long Twin Edition", None)
@@ -782,7 +782,7 @@ fn front(tab: usize, who: String, body: Body) -> Front {
         hint(Cap::B, "Quit"),
     ];
     hints[0].spare = true;
-    Front { logo: None, tab, who, banner: None, hints, covered: false, body }
+    Front { logo: None, tab, who, filtered: false, banner: None, hints, covered: false, body }
 }
 
 /// Every third game has no cover.
@@ -817,9 +817,8 @@ fn channel(picture: TextureId, still: Still, title: &str, busy: Option<&str>) ->
         }),
         title: title.into(),
         facts: "Model 2A · 1996 · Racing".into(),
-        state: "Not played yet".into(),
+        state: busy.unwrap_or("Not played yet").into(),
         version: Some(("Version 1 of 3".into(), "Revision B · Prototype".into())),
-        busy: busy.map(str::to_string),
         shown: 1.0,
     };
     front(0, "3 of 96".into(), Body::Channel(channel))

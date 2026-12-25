@@ -22,7 +22,7 @@ and that entry boots straight into the game.
    `daytona.zip` or a `daytona/` folder. No game data is included
    ([roms.md](roms.md) lists the sets).
    - **ROMs on an SD card or elsewhere:** start the AppImage once and pick the
-     folder on its start screen (**Choose folder**; the card is under
+     folder on its start screen (**Choose a folder**; the card is under
      **Places**); it is remembered.
      `--rom DIR` in an entry's Launch Options also works.
    - **Everything beside the AppImage:** an empty `portable.txt` next to it

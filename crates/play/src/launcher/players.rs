@@ -193,8 +193,8 @@ impl PlayersScreen {
             self.pad_used = false;
         }
         let mut cmds: Vec<Cmd> = Vec::new();
-        // (The keyboard's C is the launcher's Continue: not leaving a seat; Delete is.)
-        for &nav in Nav::view_as_back(navs).iter().chain(keys.iter().filter(|&&k| k != Nav::Continue)) {
+        // (The keyboard's S is the game page's key: not leaving a seat; Delete is.)
+        for &nav in Nav::view_as_back(navs).iter().chain(keys.iter().filter(|&&k| k != Nav::Saves)) {
             let n = self.n;
             match nav {
                 Nav::Left if !self.on_button => self.sel = self.sel.saturating_sub(1),
@@ -203,7 +203,7 @@ impl PlayersScreen {
                 Nav::Up => self.on_button = false,
                 Nav::PrevGroup => cmds.push(Cmd::MoveBy(-1)),
                 Nav::NextGroup => cmds.push(Cmd::MoveBy(1)),
-                Nav::Continue => cmds.push(Cmd::Leave),
+                Nav::Saves => cmds.push(Cmd::Leave),
                 Nav::Accept => cmds.push(Cmd::Go),
                 Nav::Back => cmds.push(Cmd::Back),
                 _ => {}
@@ -477,7 +477,7 @@ impl PlayersScreen {
         let mut hints: Vec<(Chip, &str, Option<Cmd>)> = if self.pad_used {
             vec![
                 (Chip::Key("LB RB"), "Move my seat", None),
-                (Chip::Y, "Leave seat", Some(Cmd::Leave)),
+                (Chip::X, "Leave seat", Some(Cmd::Leave)),
                 (Chip::A, go, Some(Cmd::Go)),
                 (Chip::B, "Back", Some(Cmd::Back)),
             ]
@@ -622,7 +622,7 @@ mod tests {
         ));
     }
 
-    /// LB and RB (Q and E) move the selected seat's player, Y (Delete) has them leave; the
+    /// LB and RB (Q and E) move the selected seat's player, X (Delete) has them leave; the
     /// keyboard comes back with J.
     #[test]
     fn a_player_moves_leaves_and_the_keyboard_rejoins() {
@@ -640,8 +640,11 @@ mod tests {
         // Q moves it back.
         frame(&mut s, &mut seats, &ctx, &[], &[egui::Key::Q]);
         assert_eq!(seats.keyboard_seat(), Some(0));
-        // Y leaves the selected seat: P1, the keyboard.
+        // (Y is Continue elsewhere: it takes no seat away.)
         frame(&mut s, &mut seats, &ctx, &[Nav::Continue], &[]);
+        assert_eq!(seats.taken(2), 2);
+        // X leaves the selected seat: P1, the keyboard.
+        frame(&mut s, &mut seats, &ctx, &[Nav::Saves], &[]);
         assert_eq!((seats.held(0), seats.held(1)), (None, Some(Who::Pad(1))));
         // Delete leaves the pad's seat (P2) once it is selected.
         frame(&mut s, &mut seats, &ctx, &[Nav::Right], &[]);

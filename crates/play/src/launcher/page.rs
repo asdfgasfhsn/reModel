@@ -754,7 +754,15 @@ impl Launcher {
             }
             Level::Version => {
                 for v in &info.versions {
-                    let mut spec = Row::new(v.id, library::version_label(v)).sub(note_of(v));
+                    // In Channels only what differs: the tag says hack and prototype.
+                    let note = match self.style {
+                        Style::Classic => note_of(v),
+                        Style::Channels if crate::link::title_links(v.id) && crate::link::play_for(v.id).is_none() => {
+                            "No link play".into()
+                        }
+                        Style::Channels => String::new(),
+                    };
+                    let mut spec = Row::new(v.id, library::version_label(v)).sub(note);
                     spec.tag = tag_of(v);
                     spec.radio = Some(v.id == info.game.id);
                     go(row(ui, focus, level, &spec, u), Click::SetVersion(v), clicks);
