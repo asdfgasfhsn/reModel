@@ -464,7 +464,11 @@ fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32),
         room -= w + 26.0 * s + 32.0 * s;
         arrows = Some(right - 8.0 * s);
     }
-    let title = look(38.0, Face::Bold, pen::TEXT);
+    // A title too long for the line is set smaller before it is cut.
+    let mut title = look(38.0, Face::Bold, pen::TEXT);
+    if pen.width(&c.title, title) > room {
+        title = look(28.0, Face::Bold, pen::TEXT);
+    }
     pen.text(&c.title, title, At::Left, left, base - 34.0 * s, Some(room), Role::Other, r);
     let facts = look(18.0, Face::Regular, pen::TEXT_2);
     let (_, end) = pen.text(&c.facts, facts, At::Left, left, base, Some(room), Role::Other, r);
