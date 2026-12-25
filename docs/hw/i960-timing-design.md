@@ -144,41 +144,31 @@ time was skipped already.
 | | Effect |
 |---|---|
 | Play | Sega Rally's second rival is met later (about 17.5 s, not 8.3; cabinets 20 to 23.5). The first stays too early (5.5 s, cabinets 8.2 to 9.3): **a known gap**. Other games may slow down in heavy scenes. Every 2A game needs playing by hand |
-| Save states | The tags and the TGP's clock are new state, so 2A needs a new format. Old 2A saves are either refused with a clear message or read (below); the owner doesn't require reading them |
+| Save states | The tags and the TGP's clock are new state, so 2A needs a new format. **Old 2A saves stop loading** (owner's decision, 2026-12-25): the refusal says why, and the release notes say so. Other boards' saves are unaffected |
 | Recordings and replays | Made before, a 2A recording diverges and says so. It needs a timing revision in the header, so that replay says "older timing" instead of blaming the game. Other boards' are unaffected |
 | Link play | Joining already needs the same reModel version on both sides, so timings can't mix. Linked 2A games (`srallyc`, `manxtt`, `motoraid`) need their link tests and a real session |
 | Hashes | Every 2A entry in `tools/expected-hashes.txt`, `tools/expected-variant-hashes.txt` and `docs/games/` changes; no other may |
 | Practice, tours, moves | Input scripts for 2A games are timed to frames: each has to be checked, some redone |
 
-### Reading old saves (optional)
+### Old saves
 
-About 20 lines in the loader and 60 to 80 of tests, then a version branch to
-keep with every later format. Refusing them instead: about 10 lines, for a
-message that says why. Either way 2A alone writes the new format (first point
-below). Lean: refuse, unless someone asks. How reading them would work:
+**Decided (owner, 2026-12-25): old 2A saves are not read, and we are clear
+about it.** The project is young and free; if people ask, a loader can come
+later (about 20 lines, 60 to 80 of tests, and a version branch to keep).
 
-`REMODEL-STATE-2` is today's layout. The new state is one part, for 2A only:
-the 32 cache tags, the clock at which the TGP is done, and the fraction of a
-TGP word carried over.
-
-- **2A machines write format 3; every other board goes on writing format 2**,
-  byte for byte as now, as `REMODEL-SAVE-4` is written only when cheats are on.
-  Their saves stay readable both ways.
-- **The part goes after the TGP interface and before the geometrizer's halt**,
-  which has to stay last: it is optional and found by there being bytes left,
-  so a second optional part at the end could not be told from it.
-- **The loader accepts 2 and 3** and tells `load_parts` which. From 2 the tags
-  are empty and the TGP is done at the state's own clock: at most a few
-  thousand clocks off once, then exact. Loading an old save always gives the
-  same result, but it isn't what the old build would have played on to.
-- A format 1 state is refused, as today. An older reModel refuses a format 3
-  state with its "update reModel" message.
-- Run-ahead's copies use the same list of parts, so they carry it without
-  more work.
-- Tests: a test-only writer makes a format 2 state of a 2A machine, which must
-  load, run and save as 3; the same for a halted geometrizer; other boards'
-  states compared byte for byte with the build before; and by hand, real 2A
-  saves from 0.23.0 (they hold game memory, so none is committed).
+- **2A machines write machine state format 3; every other board goes on
+  writing and reading format 2**, byte for byte as now, so only 2A saves are
+  lost.
+- A 2A machine refuses format 2 with a message a player understands: this
+  save was made before the game's timing changed and can't be loaded; start
+  the game again. Not today's "machine state format 2 is older than ...".
+- The release notes name the games whose saves stop working, before the
+  download, not in a footnote.
+- The new part goes before the geometrizer's halt, which has to stay last: it
+  is optional and found by there being bytes left.
+- Tests: a 2A format 2 state is refused with that message and leaves the
+  game running; other boards' states compared byte for byte with the build
+  before.
 
 ## 7. Test plan
 
@@ -201,7 +191,7 @@ TGP word carried over.
 ## 8. Order, with places to stop
 
 1. The JIT prototype on `srallyc` and `vf2`: speed and match. Stop if either fails.
-2. The shared cost function, the interpreter, old saves readable. Off by default.
+2. The shared cost function, the interpreter, the new save format. Off by default.
 3. JIT, recompiler, idle skip, with their tests.
 4. On for 2A: hashes, scripts, documents.
 5. Playing by hand, a release candidate. Not in 0.24.0.
