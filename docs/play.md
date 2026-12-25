@@ -469,7 +469,9 @@ any scale; `keep` keeps the pattern, where the 3D layer has at least 1.5
 pixels a game pixel (else it blends anyway). The accumulation starts
 again on a camera cut, a save state load, a game start, a resize, a
 change of quality settings and a switch between run-ahead's machine and
-the game's. The launcher's previews never use it. Nothing the game
+the game's. While the game is paused the picture is held as it is after
+48 redraws (about a second): the offsets would otherwise keep moving its
+edges a little. The launcher's previews never use it. Nothing the game
 computes changes. How it works and what was measured are in
 `docs/enhancements.md`; the browser build doesn't have it.
 
@@ -682,7 +684,10 @@ drawn (`model2::runahead`; RetroArch's idea, done here from scratch). The
 game itself never runs those frames: its sound, save states, EEPROM and
 state hash are exactly as without (`make run-ahead-check`), and nothing
 the frames ahead do leaves the second machine (their sound commands are
-dropped, its EEPROM and drive board are never read). How much there is
+dropped, its EEPROM and drive board are never read). Turned on in the
+middle of a game, the second machine is built in the background (the
+picture goes on without run-ahead for a moment), and it is kept while
+run-ahead is off, so turning it on again is immediate. How much there is
 to hide depends on the game (`make input-lag`, each game's `docs/games/<set>.md`):
 
 | Game | Control | Input lag (frames) | Offered by the menu (`run_ahead_max`) |

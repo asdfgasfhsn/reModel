@@ -30,6 +30,7 @@
 //! (`bezel`). With the texture pack setting on, replacement textures come
 //! from the game's pack directory, decoded in the background (`pack`).
 
+mod ahead;
 mod art;
 mod backdrop;
 mod bezel;
@@ -1468,6 +1469,8 @@ struct Session {
     /// Run-ahead, when it's on: what's drawn is its frames ahead of
     /// `machine`, which stays on the game's real timeline (sound, saves).
     run_ahead: Option<model2::runahead::RunAhead>,
+    /// Its machine while it is off or being built.
+    ahead: ahead::Ahead,
     /// Run-ahead was turned off because the machine couldn't keep up.
     run_ahead_dropped: bool,
     /// The last frame drawn was run-ahead's (so the renderer's copy of
@@ -1658,6 +1661,7 @@ impl Session {
             bindings: settings::load_bindings(game, profile),
             preview: false,
             run_ahead: None,
+            ahead: Default::default(),
             run_ahead_dropped: false,
             drew_ahead: false,
             geo_chip,
@@ -1820,32 +1824,33 @@ impl Session {
     /// Run-ahead of `frames` (0: off; never for the preview) and smooth
     /// motion's recording `smooth` (for in-betweens or temporal
     /// anti-aliasing), where it goes: the machine drawn, the frames run
-    /// ahead while they are. `roms` if at hand, else loaded from `rom`.
+    /// ahead while they are. `roms` if at hand; else the kept second machine,
+    /// or one built from `rom` in the background ([`Session::poll_run_ahead`]).
     fn set_run_ahead(&mut self, frames: u32, smooth: bool, roms: Option<&romset::RomSet>, rom: &Path) {
         // More than the game's lag can use only judders and costs a frame's
         // emulation each: never more than the game takes.
         let frames = frames.min(self.game.run_ahead_max as u32);
         if frames == 0 || self.preview {
-            self.run_ahead = None;
+            self.ahead.park(self.run_ahead.take());
         } else if let Some(ra) = &mut self.run_ahead {
             ra.set_frames(frames);
-        } else {
-            let loaded = match roms {
-                Some(_) => None,
-                None => match romset::RomSet::load(self.game, rom, false) {
-                    Ok(r) => Some(r),
-                    Err(e) => {
-                        eprintln!("run-ahead: {e}");
-                        return;
-                    }
-                },
-            };
-            let roms = roms.or(loaded.as_ref()).unwrap();
+        } else if let Some(roms) = roms {
             self.run_ahead = Some(model2::runahead::RunAhead::new(roms, &mut self.machine, frames));
+        } else {
+            self.run_ahead = self.ahead.resume(&mut self.machine, frames, smooth, self.game, rom);
         }
         self.machine.bus.geo.set_smooth(smooth && self.run_ahead.is_none());
         if let Some(ra) = &mut self.run_ahead {
             ra.set_smooth(smooth);
+        }
+    }
+
+    /// Run-ahead, once the machine it waited for is built.
+    fn poll_run_ahead(&mut self) {
+        if let Some((mut ra, smooth)) = self.ahead.ready(&mut self.machine) {
+            self.machine.bus.geo.set_smooth(false);
+            ra.set_smooth(smooth);
+            self.run_ahead = Some(ra);
         }
     }
 
@@ -3971,7 +3976,8 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint =
                 self.surround.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
-            let has_frame = self.surround.frame.is_some() && self.values.bezel;
+            // (One being decoded counts, so the rows do not flicker.)
+            let has_frame = (self.surround.frame.is_some() || self.surround.frame_load.is_some()) && self.values.bezel;
             let fill_hint = self.fill_hint();
             let has_wings = self.surround.frame.as_ref().is_some_and(|f| f.has_wings());
             let shape = self.surround.shape_facts(&scene!(self), w, h);
@@ -6436,6 +6442,7 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
+        let paused = scene!(self).paused;
         // (Network play runs on the exact clock, like variable refresh.)
         let vrr = self.vrr_active() || self.session.as_ref().is_some_and(|s| s.net.is_some());
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
@@ -6510,6 +6517,8 @@ impl Play {
         Some(draw::GameJob {
             forget_ram: switched,
             reset_history: switched,
+            // (A linked set's views share no history worth holding.)
+            still: paused && !linked,
             quality,
             look,
             rules: (&s.game.shading, hud_mask(s.game)),
@@ -6797,6 +6806,9 @@ impl Play {
         if let Some(s) = self.session.as_mut().filter(|s| s.jit_saved.elapsed() > Duration::from_secs(30)) {
             s.save_jit_list();
         }
+        if let Some(s) = &mut self.session {
+            s.poll_run_ahead();
+        }
         // `--photo`: a scripted photo session once its frame is reached.
         self.photo_script();
         if self.photo.is_some() {
@@ -6841,6 +6853,9 @@ impl Play {
         let time_gpu = self.want_gpu_time() || self.drawn_filter != gpu::Filter::Off;
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
+        // The layout all of this redraw is for: a setting changed in the menu
+        // below lays the picture out again, for the next redraw.
+        let laid = (g.view, g.origin);
         // The frame before, if it is still being drawn: its core (and the
         // copy of its frame) is needed for this one.
         let t_wait = Instant::now();
@@ -6876,7 +6891,8 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint =
                 self.surround.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
-            let has_frame = self.surround.frame.is_some() && self.values.bezel;
+            // (One being decoded counts, so the rows do not flicker.)
+            let has_frame = (self.surround.frame.is_some() || self.surround.frame_load.is_some()) && self.values.bezel;
             let fill_hint = self.fill_hint();
             let has_wings = self.surround.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
@@ -7058,11 +7074,14 @@ impl Play {
             gj.compare = compare;
             gj.live = g.live.as_ref().filter(|_| shows).map(|t| t.view.clone());
         }
+        if (g.origin, g.view.width, g.view.height) != (laid.1, laid.0.width, laid.0.height) {
+            g.window.request_redraw();
+        }
         let job = draw::Job {
             game,
             photo: None,
-            view: g.view,
-            origin: g.origin,
+            view: laid.0,
+            origin: laid.1,
             config: g.config.clone(),
             overlay,
             surround: surround_job,

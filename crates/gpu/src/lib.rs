@@ -1478,6 +1478,12 @@ impl Renderer {
         self.quality
     }
 
+    /// Build the screen filters' pipelines for a picture in `format`
+    /// (`screen::Screen::warm`); like [`Renderer::warm`], before each draw.
+    pub fn warm_filters(&mut self, format: wgpu::TextureFormat) {
+        self.screen.warm(&self.device, format);
+    }
+
     /// Build the raster pipelines that frames of this quality, texture pack
     /// and look can need and that aren't there yet, on a thread of their
     /// own: those for a lit polygon or a replaced texture are otherwise
@@ -1647,6 +1653,12 @@ impl Renderer {
         self.temporal.pending = Some((Some(tag), step, centres));
     }
 
+    /// Whether the game is paused, so that redraws show the same frame:
+    /// temporal accumulation then holds the picture once it has settled.
+    pub fn set_still(&mut self, still: bool) {
+        self.temporal.still = still;
+    }
+
     /// Test hook: jitter on (the default) or off (every frame drawn at the
     /// pixel centres, as the first frame after a reset is).
     pub fn set_temporal_jitter(&mut self, on: bool) {
@@ -1673,6 +1685,7 @@ impl Renderer {
     /// the originals, the default). Images are uploaded when first drawn
     /// and kept, up to a memory budget, until the pack changes.
     pub fn set_pack(&mut self, pack: Option<Box<dyn TexturePack + Send>>) {
+        self.temporal.settled = 0;
         self.pack = pack;
         self.pack_tex.clear();
         self.selflit_keys.clear();
@@ -2249,6 +2262,8 @@ impl Renderer {
                 }
                 std::collections::hash_map::Entry::Vacant(e) => match pack.find(&info) {
                     Found::Pending => {
+                        // An image still to come: a paused picture is not settled.
+                        self.temporal.settled = 0;
                         miss = Some(if self.stable.evicted.contains(&ikey) { "evicted" } else { "pending" })
                     }
                     Found::Missing => {

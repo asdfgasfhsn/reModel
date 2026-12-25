@@ -48,6 +48,14 @@ impl FrameTag {
     }
 }
 
+/// Redraws of a paused picture after which it is held as it is
+/// ([`Renderer::set_still`]): the jitter has been round its longest cycle
+/// (32) and the history has settled.
+const SETTLE: u32 = 48;
+
+/// What of a view changes the picture a redraw makes.
+type ViewKey = (usize, usize, f32, f32, f32, model2::video::Hud);
+
 /// How a displayed frame follows the last one ([`step`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -355,6 +363,11 @@ pub(crate) struct Temporal {
     pub pending: Option<(Option<FrameTag>, Step, Vec<Centres>)>,
     /// Test hook: jitter on.
     pub jitter: bool,
+    /// The game is paused ([`Renderer::set_still`]).
+    pub still: bool,
+    /// Redraws of the same picture in a row while it is.
+    pub settled: u32,
+    view: Option<ViewKey>,
     /// Which of the ping-pong targets ("a" / "b") this frame writes.
     flip: bool,
     pub last_frame: Option<LastFrame>,
@@ -557,6 +570,9 @@ impl Temporal {
             centres: Vec::new(),
             pending: None,
             jitter: true,
+            still: false,
+            settled: 0,
+            view: None,
             flip: false,
             last_frame: None,
             passthrough: false,
@@ -574,6 +590,7 @@ impl Temporal {
     /// Start accumulating again.
     pub(crate) fn reset(&mut self) {
         self.count = 0;
+        self.settled = 0;
         self.last = None;
         self.centres.clear();
     }
@@ -747,6 +764,24 @@ impl Renderer {
         let aux = aux[flip].0.clone();
         let history = history[flip].0.clone();
         let count = self.temporal.count;
+        // A paused picture that has settled is shown as it is: each new
+        // jitter would move its edges a little, for ever.
+        let key = (view.width, view.height, view.sx, view.sy, view.pad, view.hud);
+        let same = self.temporal.still
+            && count > 0
+            && self.temporal.view.replace(key) == Some(key)
+            && matches!(step, Step::Repeat | Step::NoMotion);
+        self.temporal.settled = if same { self.temporal.settled.saturating_add(1) } else { 0 };
+        if self.temporal.settled > SETTLE {
+            // (The targets above are still asked for, so none is dropped.)
+            let shown = if self.temporal.tuning.sharpen > 0.0 {
+                let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+                self.kept_target("3d sharpened", (dw, dh), HISTORY_FORMAT, usage).0
+            } else {
+                history_prev
+            };
+            return shown.create_view(&Default::default());
+        }
         let jitter_prev = self.temporal.last_frame.as_ref().map_or((0.0, 0.0), |l| l.jitter);
         let j = if self.temporal.jitter { jitter(count, scale) } else { (0.0, 0.0) };
         // Keep the pattern only where it can be reconstructed.
@@ -1712,6 +1747,59 @@ mod tests {
                 assert_eq!(bad_px, 0, "scale {scale} frame {k}");
             }
         }
+    }
+
+    /// A paused picture stops changing once it has settled, and starts
+    /// again on what changes it; a running one's redraws do not.
+    #[test]
+    fn paused_picture_is_held_once_settled() {
+        let Some(mut gpu) = Renderer::for_test() else { return };
+        let (render, palette) = (vec![0x5au8; 0x480000], vec![0x3cu8; 0x20000]);
+        let src = Sources {
+            z_low: &[],
+            texture_rom: &[],
+            texture_point_ram: &[],
+            render_ram: &render,
+            palette: &palette,
+            xoff: 0.0,
+            yoff: 0.0,
+        };
+        let view = View::new(480, 4.0 / 3.0, Hud::Center);
+        let layers = Layers2d {
+            base: vec![40; WIDTH * HEIGHT * 4],
+            side: 0,
+            hud: vec![0; WIDTH * HEIGHT * 4],
+            ext_w: WIDTH,
+            backdrop: [0, 0, 0],
+            tiles: None,
+        };
+        let mut polys = scene();
+        let placed = place(&mut polys, &view);
+        gpu.set_quality(Quality { temporal: 100, ..Default::default() });
+        let draw = |gpu: &mut Renderer, step| {
+            gpu.set_temporal_frame(FrameTag::game(1), step, Vec::new());
+            gpu.frame(&polys, &placed, &src, &view, &layers)
+        };
+        draw(&mut gpu, Step::NoMotion);
+        gpu.set_still(true);
+        for _ in 0..SETTLE + 1 {
+            draw(&mut gpu, Step::Repeat);
+        }
+        let held = draw(&mut gpu, Step::Repeat);
+        assert_eq!(gpu.temporal.settled, SETTLE + 1);
+        for _ in 0..12 {
+            assert_eq!(draw(&mut gpu, Step::Repeat), held);
+        }
+        // A change of quality starts again.
+        gpu.set_quality(Quality { temporal: 50, ..Default::default() });
+        draw(&mut gpu, Step::Repeat);
+        assert_eq!(gpu.temporal.settled, 0);
+        // Running: never held.
+        gpu.set_still(false);
+        for _ in 0..SETTLE + 4 {
+            draw(&mut gpu, Step::Repeat);
+        }
+        assert_eq!(gpu.temporal.settled, 0);
     }
 
     /// A still scene converges: frames repeated with jitter change less

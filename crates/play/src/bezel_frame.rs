@@ -133,6 +133,7 @@ struct Extras {
 /// them through one binding: `rects` are where each is in it (x, y, w, h in
 /// texels), in the spec's order; a picture that could not be read has the
 /// rectangle 0,0,0,0 and is not drawn.
+#[derive(PartialEq)]
 pub struct Atlas {
     /// The names of the spec's images it was made for, in its order.
     pub names: Vec<String>,
@@ -278,6 +279,7 @@ impl TexFormat {
 
 /// One source picture for the GPU: premultiplied, at the size it was loaded
 /// (the shader averages what it needs from it: `surround_frame.wgsl`).
+#[derive(PartialEq)]
 pub struct Tex {
     pub size: [u32; 2],
     pub format: TexFormat,
@@ -336,6 +338,23 @@ pub struct Sources {
 }
 
 static SOURCE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Frame {
+    /// Which upload its pictures are (`Sources::id`).
+    #[cfg(test)]
+    pub fn upload_id(&self) -> u64 {
+        self.sources.id
+    }
+
+    /// The same frame read again: nothing to draw would differ.
+    pub fn same_as(&self, other: &Frame) -> bool {
+        let (a, b) = (&*self.sources, &*other.sources);
+        self.name == other.name
+            && self.sidecar == other.sidecar
+            && (&a.art, &a.gloss, &a.wings, &a.marquee, &a.images)
+                == (&b.art, &b.gloss, &b.wings, &b.marquee, &b.images)
+    }
+}
 
 impl Sources {
     fn new(art: &Art, extras: Extras, gloss: Option<Tex>) -> Sources {

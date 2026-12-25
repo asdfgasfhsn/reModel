@@ -80,8 +80,14 @@ pub struct Surround {
     /// The player's own frame for the game (`bezel_frame`), looked up when
     /// the game starts and again when the Bezel setting changes.
     pub frame: Option<bezel_frame::Frame>,
-    /// What `frame` was looked up for: game, bezel on, the pick.
+    /// What was last asked for: game, Frame on, the pick (none with it off).
     frame_for: Option<(String, bool, String)>,
+    /// What `frame` was decoded for: game and pick. It is kept while Frame is
+    /// off, so turning it back on draws it at once.
+    frame_of: Option<(String, String)>,
+    /// Frame was turned on and nothing is decoded for it yet: the picture
+    /// and what is round it stay as with Frame off until it is.
+    held: bool,
     /// A lookup of `frame_for`'s frame running on a thread (decoding a PNG
     /// or WebP takes long enough to show as a hitch).
     pub frame_load: Option<std::sync::mpsc::Receiver<Option<bezel_frame::Frame>>>,
@@ -104,6 +110,9 @@ impl Surround {
     /// with Edge glow Auto following the frame in use: on when its sidecar
     /// declares surround layers.
     pub fn mode(&self, values: &GameSettings) -> surround::Mode {
+        if self.held {
+            return surround::Mode::of(false, values.edge_glow.on(false));
+        }
         values.surround_for(self.frame_layers(values))
     }
 
@@ -333,63 +342,92 @@ impl Surround {
     }
 
     /// Look the player's frame up again if the game or the Bezel settings
-    /// it depends on are not what it was looked up for. True if it changed.
+    /// it depends on are not what it was looked up for. True if what is
+    /// drawn changed, or the layout has to be made again.
     /// `wake`: made only when a lookup is started, the way to ask the window
     /// to redraw when it is done.
     pub fn refresh_frame(&mut self, scene: &Scene, wake: impl FnOnce() -> Option<bezel_frame::Wake>) -> bool {
         let values = scene.values;
-        let want = self.art_game(scene);
+        let on = values.bezel;
         // Nothing to look up again (no allocation until something changed).
-        let unchanged = match (&want, &self.frame_for) {
+        let unchanged = match (&scene.game, &self.frame_for) {
             (None, None) => true,
-            (Some(k), Some((fid, true, pick))) => fid == k.id && *pick == values.bezel_frame,
+            (Some(k), Some((fid, was, pick))) => fid == k.id && *was == on && (!on || *pick == values.bezel_frame),
             _ => false,
         };
         if unchanged {
-            // A lookup that has finished: the frame, for the next draw.
-            let done = self.frame_load.as_ref().map(|rx| rx.try_recv());
-            return match done {
-                Some(Ok(frame)) => {
-                    self.frame_load = None;
-                    self.frame = frame;
-                    true
-                }
-                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                    // The lookup failed: its pick has no frame (not the earlier pick's).
-                    self.frame_load = None;
-                    self.frame.take().is_some()
-                }
-                _ => false,
-            };
+            return self.take_lookup();
         }
-        let key = want.map(|k| (k.id.to_string(), true, values.bezel_frame.clone()));
-        let same_game = key.as_ref().zip(self.frame_for.as_ref()).is_some_and(|(a, b)| a.0 == b.0);
-        self.frame_for = key.clone();
         self.frame_load = None;
-        let (Some(game), Some((_, _, pick))) = (want, &key) else {
-            self.frame = None;
+        let Some(game) = scene.game else {
+            (self.frame_for, self.frame, self.frame_of, self.held) = (None, None, None, false);
             return true;
         };
+        let id = game.id.to_string();
+        // What this game had asked for before, if it was this game.
+        let before = self.frame_for.take().filter(|(fid, ..)| *fid == id);
+        // Another game's frame is not drawn for this one.
+        if self.frame_of.as_ref().is_some_and(|(fid, _)| *fid != id) {
+            (self.frame, self.frame_of) = (None, None);
+        }
+        if !on {
+            (self.frame_for, self.held) = (Some((id, false, String::new())), false);
+            return true;
+        }
+        let pick = values.bezel_frame.clone();
+        self.frame_for = Some((id.clone(), true, pick.clone()));
+        let of = (id, pick.clone());
         // A still (`--shot`, `--shot-frames`) needs its frame at once; a
         // window decodes on a thread and draws without it until it is there.
         if scene.still {
-            self.frame = bezel_frame::lookup(&bezel_frame::dir(), &game, pick);
+            self.frame = bezel_frame::lookup(&bezel_frame::dir(), &game, &pick);
+            (self.frame_of, self.held) = (Some(of), false);
             return true;
         }
-        // Asked to redraw when the lookup (the frame's decoding) is done.
+        let kept = self.frame.is_some() && self.frame_of.as_ref() == Some(&of);
+        // Asked to redraw when the lookup (the frame's decoding) is done. One
+        // thread decodes, the latest request only. A kept frame is read again
+        // too, in case its file has changed since.
         let wake = wake();
-        // One thread decodes, the latest request only.
-        let asked = self.lookups.ask(&game, pick, wake);
-        let spawned_ok = asked.is_ok();
-        if let Ok(rx) = asked {
-            self.frame_load = Some(rx);
+        let Ok(rx) = self.lookups.ask(&game, &pick, wake) else {
+            self.held = false;
+            if !kept {
+                (self.frame, self.frame_of) = (None, None);
+            }
+            return true;
+        };
+        self.frame_load = Some(rx);
+        match before {
+            _ if kept => self.held = false,
+            // Turned on: as with it off until the frame is there.
+            Some((_, false, _)) => self.held = true,
+            // A new pick: the old frame stays until the new one is decoded.
+            Some(_) => return false,
+            None => (self.frame, self.frame_of, self.held) = (None, None, false),
         }
-        // Another game's frame is not drawn for this one; a new pick for the
-        // same game keeps the old frame until the new one is decoded.
-        if !same_game || !spawned_ok {
-            self.frame = None;
+        true
+    }
+
+    /// A lookup that has finished: the frame, for the next draw.
+    fn take_lookup(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(done) = self.frame_load.as_ref().map(|rx| rx.try_recv()) else { return false };
+        let frame = match done {
+            Err(TryRecvError::Empty) => return false,
+            Ok(frame) => frame,
+            // The lookup failed: its pick has no frame (not the earlier pick's).
+            Err(TryRecvError::Disconnected) => None,
+        };
+        let of = self.frame_for.as_ref().map(|(id, _, pick)| (id.clone(), pick.clone()));
+        // A kept frame read again and found as it was: it stays, so nothing
+        // is uploaded or laid out again.
+        let as_kept = self.frame_of == of && self.frame.as_ref().zip(frame.as_ref()).is_some_and(|(a, b)| a.same_as(b));
+        let changed = !as_kept && (frame.is_some() || self.frame.is_some() || self.held);
+        (self.frame_load, self.frame_of, self.held) = (None, of, false);
+        if !as_kept {
+            self.frame = frame;
         }
-        !same_game || !spawned_ok
+        changed
     }
 
     /// The names the Bezel row lists for `game`: the frames that apply.
@@ -401,5 +439,68 @@ impl Surround {
         }
         self.list.1 = shown;
         self.list.2.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(values: &GameSettings, still: bool) -> Scene<'_> {
+        Scene {
+            values,
+            game: Some(GameKey::of(romset::games::playable("srallyc").expect("a game"))),
+            strips: None,
+            photo: false,
+            paused: true,
+            shot_frames: false,
+            still,
+            copy_offered: true,
+            fps: 57.5,
+        }
+    }
+
+    /// Redraws until the lookup is done.
+    fn wait(s: &mut Surround, values: &GameSettings) {
+        for _ in 0..2000 {
+            s.refresh_frame(&scene(values, false), || None);
+            if s.frame_load.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the lookup never finished");
+    }
+
+    #[test]
+    fn frame_turned_on_stays_as_off_until_decoded_and_is_then_kept() {
+        // A built-in pick: the player's bezels folder is not read.
+        let mut on = GameSettings { bezel: true, ..GameSettings::default() };
+        on.bezel_frame = format!("{}kind-driving", bezel_frame::BUILT_IN);
+        let off = GameSettings { bezel: false, ..on.clone() };
+        let mut s = Surround::default();
+        assert!(s.refresh_frame(&scene(&off, false), || None));
+        assert!(!s.mode(&off).art());
+        // On: no art, no strips and no frame layout while it decodes.
+        assert!(s.refresh_frame(&scene(&on, false), || None));
+        if s.frame_load.is_some() && s.frame.is_none() {
+            assert!(s.art_game(&scene(&on, false)).is_none());
+            assert_eq!(s.mode(&on), s.mode(&off));
+        }
+        wait(&mut s, &on);
+        assert!(s.frame.is_some() && s.art_game(&scene(&on, false)).is_some());
+        // Off keeps it decoded; on again draws it at once, and reading it
+        // again leaves it as it is.
+        let id = s.frame.as_ref().map(|f| f.upload_id());
+        s.refresh_frame(&scene(&off, false), || None);
+        assert!(s.frame.is_some() && s.art_game(&scene(&off, false)).is_none());
+        s.refresh_frame(&scene(&on, false), || None);
+        assert!(s.frame.is_some() && s.art_game(&scene(&on, false)).is_some());
+        wait(&mut s, &on);
+        assert_eq!(s.frame.as_ref().map(|f| f.upload_id()), id);
+        // Leaving the game drops it.
+        let none = Scene { game: None, ..scene(&on, false) };
+        assert!(s.refresh_frame(&none, || None));
+        assert!(s.frame.is_none());
     }
 }
