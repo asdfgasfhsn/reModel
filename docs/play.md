@@ -4266,8 +4266,10 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
 Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher), static TrueType because egui doesn't instance variable
-fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
+(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher) and Saira
+Semi Condensed Bold (Omnibus-Type, for game titles and the header's plates),
+static TrueType because egui doesn't instance variable
+fonts. All are SIL OFL 1.1, and `make dist` copies the licences into
 `THIRD-PARTY-NOTICES.txt`.
 
 ### Catalogue
@@ -5156,7 +5158,7 @@ and at the root of the AppImage, which is named
 `remodel-<version>-linux-x86_64.AppImage`), and `THIRD-PARTY-NOTICES.txt`, which
 `tools/notices.py` writes from `cargo metadata`: every crate linked in, its
 licence, and the licence texts it ships, plus the player's own bundled fonts
-(Inter and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
+(Inter, Saira Semi Condensed and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
 `git describe`. It runs the i960 on the interpreter only: recompiled code is
 derived from the game's ROMs, so the target builds from the checkout's own
 workspace (in its own `target/dist`), never the generated one in

@@ -6,7 +6,7 @@
 use super::covers::Want;
 use super::*;
 use crate::kit::front::Together;
-use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still};
+use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
 use romset::VariantKind;
 
 /// A channel's picture, preview and cover alike: the original 4:3, the bezel
@@ -31,6 +31,21 @@ pub fn broken_file(why: &str) -> Option<String> {
     let name = std::path::Path::new(file).file_name()?.to_string_lossy();
     let kind = if name.ends_with(".7z") { "7z" } else { "zip" };
     Some(format!("{name} is damaged or is not a {kind} file"))
+}
+
+/// What is in front of the player, after the facts.
+fn cabinet_words(cabinet: romset::Cabinet) -> Option<&'static str> {
+    use romset::Cabinet as C;
+    Some(match cabinet {
+        C::Driving => "Wheel and pedals",
+        C::Handlebar => "Handlebars",
+        C::RideOn => "A board or skis you ride",
+        C::Gun => "Light guns",
+        C::TwinStick => "Two levers",
+        C::StickAndButtons => "A lever and buttons",
+        C::FlightStick => "Flight stick",
+        C::Special => return None,
+    })
 }
 
 impl Launcher {
@@ -67,7 +82,9 @@ impl Launcher {
         let mut cards: Vec<(usize, &'static romset::Game)> = self.cards.iter().copied().enumerate().collect();
         cards.sort_by_key(|(i, _)| i.abs_diff(at));
         let cards: Vec<&'static romset::Game> = cards.into_iter().map(|c| c.1).collect();
-        self.covers.frame(ctx, Want { full: &full, cards: &cards }, &mut self.posters, &mut self.blurs);
+        let picture = self.pictures.get(shown(card).id).map(|p| p.as_path());
+        let want = Want { full: &full, cards: &cards, picture };
+        self.covers.frame(ctx, want, &mut self.posters, &mut self.blurs);
     }
 
     /// One frame of Channels or the Wall: the presses (none while something
@@ -205,46 +222,80 @@ impl Launcher {
             && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
     }
 
+    /// Whether the picture now drawn gets light round it.
+    pub fn lights_the_picture(&self) -> bool {
+        self.style == Style::Channels && self.mode == ViewMode::Channels && !self.together
+    }
+
+    /// What stands `by` places from the chosen game.
+    fn item(&self, card: &'static romset::Game) -> Item {
+        let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
+        // (A version may have a cover where its title has none.)
+        let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
+        let stand_in = cover.is_none() && self.covers.bare(game.id);
+        Item {
+            set: game.id,
+            title: card.title.to_string(),
+            poster: cover.or_else(|| self.covers.placeholder().filter(|_| stand_in)).map(|t| t.id()),
+            blur: self.blurs.get(game.id).or_else(|| self.blurs.get(card.id)).map(|t| t.id()),
+            stand_in,
+        }
+    }
+
+    /// The row: the chosen game and those beside it, none twice.
+    fn row(&self) -> Vec<(i32, Item)> {
+        let n = self.grid.len() as i32;
+        let (before, after) = (((n - 1) / 2).min(3), (n / 2).min(3));
+        (-before..=after).filter_map(|by| Some((by, self.item(self.neighbour(by)?)))).collect()
+    }
+
+    /// Right of the title: where the chosen version was left.
+    fn left_off(&self, view: &View, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
+        let versions = self.versions_of(card);
+        let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
+        let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
+        let from = |at: SystemTime, head: String| {
+            let mut line = crate::saves::when(at);
+            if !version.is_empty() {
+                line = format!("{line} · {version}");
+            }
+            LeftOff { head, line, picture }
+        };
+        let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
+        match (self.place(), view.resume) {
+            (Some(p), _) => match p.why_not {
+                Some(why) => from(p.at, why.to_string()),
+                None => from(p.at, format!("You left off {}", age(p.at))),
+            },
+            (None, Some(t)) => from(t, format!("You left off {}", age(t))),
+            _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
+            _ if library::played_rank(&self.recent, card).is_some() => said("Played before"),
+            _ => said("Not played yet"),
+        }
+    }
+
     fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
         // Only this game's preview: the last one is still fading out.
         let live = view.preview.filter(|p| p.set == game.id).map(|p| {
             let [x, y, w, h] = p.picture;
-            Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }
+            let uv = Rect::from_min_size(pos2(x, y), vec2(w, h));
+            Live { set: p.set, texture: p.texture, uv, alpha: p.alpha, light: p.light }
         });
-        // (A version may have a cover where its title has none.)
-        let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
-        let still = if cover.is_none() && self.covers.bare(game.id) {
-            Still::Title
-        } else {
-            Still::Cover(cover.map(|t| t.id()), self.blurs.get(game.id).map(|t| t.id()))
-        };
-        let bezel = view
-            .bezel
-            .then(|| self.covers.bezel(game).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32)));
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
-        // (Left alone, the title stays while it says what is being waited for.)
+        // (Left alone, the title stays while something is being waited for.)
         if busy.is_some() {
             self.touched = Instant::now();
         }
         let shown = self.shown(ctx, view);
-        let place = self.place();
-        let state = match (view.no_preview, view.resume) {
-            (Some(why), _) => match broken_file(why) {
+        let state = match view.no_preview {
+            Some(why) => match broken_file(why) {
                 Some(broken) => format!("Can't start: {broken}"),
                 None => format!("No preview: {why}"),
             },
-            _ if busy.is_some() => {
-                format!("Getting the preview ready, {:.0}%", busy.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0)
-            }
-            _ if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
-            _ if place.is_some() => place
-                .map(|p| p.why_not.map_or_else(|| format!("You left off {}", age(p.at)), str::to_string))
-                .unwrap_or_default(),
-            (None, Some(t)) => format!("You left off {}", age(t)),
-            (None, None) if library::played_rank(&self.recent, card).is_some() => "Played before".into(),
-            (None, None) => "Not played yet".into(),
+            None if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
+            None => String::new(),
         };
         let version = (versions.len() > 1).then(|| {
             let at = versions.iter().position(|g| g.id == game.id).unwrap_or(0);
@@ -254,17 +305,24 @@ impl Launcher {
                 Some(VariantKind::Prototype) => name += " · Prototype",
                 _ => {}
             }
-            (format!("Version {} of {}", at + 1, versions.len()), name)
+            (format!("{} of {}", at + 1, versions.len()), name)
         });
+        let mut facts = super::wall::facts(game);
+        if let Some(cabinet) = cabinet_words(game.cabinet) {
+            facts = format!("{facts} · {cabinet}");
+        }
         Channel {
             aspect: CHANNEL_SHAPE,
             live,
-            still,
-            bezel,
+            row: self.row(),
+            turn: self.turned,
+            progress: busy,
             title: card.title.to_string(),
-            facts: super::wall::facts(game),
+            facts,
             state,
+            left_off: Some(self.left_off(view, card, game)),
             version,
+            drawing: self.covers.drawing(game.id),
             shown,
         }
     }
@@ -540,7 +598,8 @@ mod tests {
         let ctx = r.ctx.clone();
         let mut view = tests_view(&r);
         view.progress = Some(0.66);
-        assert_eq!(r.l.channel_data(&ctx, &view).state, "Getting the preview ready, 66%");
+        let data = r.l.channel_data(&ctx, &view);
+        assert_eq!((data.progress, data.state.as_str()), (Some(0.66), ""), "a line under the screen, no words");
         view.no_preview = Some("stcc.zip: not a zip archive");
         assert_eq!(r.l.channel_data(&ctx, &view).state, "Can't start: stcc.zip is damaged or is not a zip file");
         view.no_preview = Some("the game stopped (Halted)");
@@ -818,7 +877,6 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
-            bezel: true,
             picture: "",
         }
     }
@@ -879,7 +937,9 @@ mod tests {
         r.l.covers.say_bare("daytona");
         r.l.posters.insert("daytonase".into(), tex);
         let view = tests_view(&r);
-        assert!(matches!(r.l.channel_data(&ctx, &view).still, Still::Cover(Some(_), _)));
+        let data = r.l.channel_data(&ctx, &view);
+        let chosen = &data.row.iter().find(|i| i.0 == 0).expect("the chosen").1;
+        assert!(chosen.poster.is_some() && !chosen.stand_in);
     }
 
     /// The hint bar's words.

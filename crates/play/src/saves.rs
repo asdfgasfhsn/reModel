@@ -273,16 +273,20 @@ pub fn cannot_load(info: &SlotInfo) -> Option<&'static str> {
     })
 }
 
-/// The latest state saved in `dir`, the one Continue goes back to.
-pub fn place(dir: &Path) -> Option<crate::library::Place> {
+/// The file in `dir` that `from` loads.
+pub fn place_file(dir: &Path, from: crate::library::Start) -> PathBuf {
     use crate::library::Start;
-    let (from, at) = crate::library::latest(&crate::library::saved_in(dir))?;
-    let file = match from {
+    dir.join(match from {
         Start::Slot(0) => "quick.save".to_string(),
         Start::Slot(n) => format!("slot{n}.save"),
         _ => "resume.save".to_string(),
-    };
-    let why_not = read_info(&dir.join(file)).as_ref().and_then(cannot_load);
+    })
+}
+
+/// The latest state saved in `dir`, the one Continue goes back to.
+pub fn place(dir: &Path) -> Option<crate::library::Place> {
+    let (from, at) = crate::library::latest(&crate::library::saved_in(dir))?;
+    let why_not = read_info(&place_file(dir, from)).as_ref().and_then(cannot_load);
     Some(crate::library::Place { from, at, why_not })
 }
 

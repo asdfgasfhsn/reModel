@@ -33,6 +33,8 @@
 mod ahead;
 mod art;
 mod backdrop;
+mod drawing;
+mod glow;
 mod bezel;
 mod bezel_frame;
 mod bezel_light;
@@ -2001,6 +2003,8 @@ struct Gpu {
     refresh: Option<f64>,
     overlay: Overlay,
     preview: Option<PreviewTarget>,
+    /// The small copy of it that the launcher's light comes from.
+    glow: Option<glow::Glow>,
     /// The settings screen's preview of the running game, while it is up.
     live: Option<PreviewTarget>,
     /// The surface, renderer and the frame drawn: on the draw thread while
@@ -7646,12 +7650,30 @@ impl Play {
                     self.stats.smooth += 1;
                     self.stats.smoothing += t;
                 }
+                // Its light, from a small copy of what was just drawn.
+                if self.launcher.lights_the_picture() {
+                    let set = self.session.as_ref().map_or("", |s| s.game.id);
+                    let pic = [
+                        origin.0 as f32 / pw as f32,
+                        origin.1 as f32 / ph as f32,
+                        view.width as f32 / pw as f32,
+                        view.height as f32 / ph as f32,
+                    ];
+                    let g = self.gpu.as_mut().unwrap();
+                    let core = g.drawer.core();
+                    let (device, queue) = (core.renderer.device(), core.renderer.queue());
+                    let glow = g.glow.get_or_insert_with(|| glow::Glow::new(device, &mut core.egui));
+                    glow.take(device, queue, set, &pview, pic);
+                }
             }
             let shown = *self.preview.shown.get_or_insert(now);
             let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
             let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
+            let set = self.session.as_ref().map_or("", |s| s.game.id);
+            let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
             preview_view = Some(launcher::PreviewView {
-                set: self.session.as_ref().map_or("", |s| s.game.id),
+                light,
+                set,
                 texture: id,
                 alpha: (fade_in * fade_out).clamp(0.0, 1.0),
                 picture: [
@@ -7678,7 +7700,6 @@ impl Play {
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
-            bezel: self.values.bezel,
             picture: self.values.preset.label(),
         };
         // Settings is the menu's side panel over the launcher, for the
@@ -9155,6 +9176,7 @@ impl ApplicationHandler<Wake> for Play {
             refresh,
             overlay,
             preview: None,
+            glow: None,
             live: None,
             drawer,
             pack_stats: gpu::PackStats::default(),

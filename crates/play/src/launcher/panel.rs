@@ -590,7 +590,6 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
-            bezel: false,
             picture: "",
         }
     }

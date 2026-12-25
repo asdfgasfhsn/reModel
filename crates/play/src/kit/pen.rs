@@ -33,6 +33,8 @@ pub enum Face {
     Regular,
     Semi,
     Bold,
+    /// Saira Semi Condensed Bold: game titles and the header's plates only.
+    Title,
 }
 
 impl Face {
@@ -41,6 +43,7 @@ impl Face {
             Face::Regular => FontFamily::Proportional,
             Face::Semi => theme::semibold(),
             Face::Bold => theme::bold(),
+            Face::Title => theme::title(),
         }
     }
 }

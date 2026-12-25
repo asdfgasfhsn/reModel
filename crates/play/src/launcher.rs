@@ -230,8 +230,6 @@ pub struct View<'a> {
     pub menu_owns_keys: bool,
     /// Left alone: the preview holds still and silent until a press.
     pub resting: bool,
-    /// The picture's bezel setting is on.
-    pub bezel: bool,
     /// What the selected game's settings are now, for the game page's rows.
     /// The selected game's picture style.
     pub picture: &'static str,
@@ -248,6 +246,8 @@ pub struct PreviewView {
     /// The picture in the texture, as fractions (x, y, width, height): a
     /// 4:3 picture is narrower than the texture, the bezel beside it.
     pub picture: [f32; 4],
+    /// The small copy of the picture that its light comes from (`glow`).
+    pub light: Option<egui::TextureId>,
 }
 
 /// A save slot's entry in the Saves panel.
@@ -361,6 +361,10 @@ pub struct Launcher {
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
     places: HashMap<&'static str, Place>,
+    /// The picture of that place, where there is one.
+    pictures: HashMap<&'static str, std::path::PathBuf>,
+    /// The steps made along Channels' row, one a step, back or on.
+    turned: i64,
     /// The last input came from a gamepad (or none yet: the couch's
     /// buttons are the default).
     pub pad_used: bool,
@@ -444,6 +448,8 @@ impl Default for Launcher {
             together: false,
             settings_open: false,
             places: HashMap::new(),
+            pictures: HashMap::new(),
+            turned: 0,
             pad_used: true,
             keys_used: false,
             focus: Focus::default(),
@@ -662,6 +668,14 @@ impl Launcher {
     /// so that flicking through them reads nothing.
     pub fn read_places(&mut self, dir: impl Fn(&str) -> std::path::PathBuf) {
         self.places = self.all.iter().filter_map(|g| Some((g.id, crate::saves::place(&dir(g.id))?))).collect();
+        self.pictures = self
+            .places
+            .iter()
+            .filter_map(|(&set, place)| {
+                let picture = crate::saves::thumb_path(&crate::saves::place_file(&dir(set), place.from));
+                picture.is_file().then_some((set, picture))
+            })
+            .collect();
     }
 
     /// The selected game's chosen version's place.
@@ -762,6 +776,9 @@ impl Launcher {
         if to != at {
             let game = self.view_list()[to as usize];
             self.select(game);
+            if self.mode == ViewMode::Channels {
+                self.turned += i64::from(d);
+            }
             if self.mode == ViewMode::Carousel && d.abs() == 1 {
                 self.slide = (self.slide + d as f32).clamp(-1.5, 1.5);
             }
@@ -2053,7 +2070,6 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
-            bezel: true,
             picture: "",
         }
     }

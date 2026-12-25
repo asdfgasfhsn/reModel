@@ -23,14 +23,9 @@ const FILTER_TOP: f32 = 8.0;
 const FILTER_H: f32 = 43.0;
 const WALL_TOP: f32 = 75.0;
 const LINE_H: f32 = 44.0;
-/// The shade under the title block: a fade, then this much solid fill,
-/// which holds all of its text.
-const SHADE_H: f32 = 230.0;
-const SOLID_H: f32 = 120.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
 const DIM_ALPHA: u8 = 150;
-const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 245);
 
 /// An entry of the hint bar: its caps, what it does, the press a click on it
 /// makes, and whether it goes first when the bar is full (what only says how
@@ -81,42 +76,9 @@ pub struct Together {
     pub lines: Vec<String>,
 }
 
-/// The live preview: its texture and the picture's part of it.
-#[derive(Clone, Copy, Debug)]
-pub struct Live {
-    pub texture: TextureId,
-    pub uv: Rect,
-    pub alpha: f32,
-}
-
-/// What stands for the game until its preview runs.
-#[derive(Clone, Copy, Debug)]
-pub enum Still {
-    /// Its cover, whole, over a blurred copy.
-    Cover(Option<TextureId>, Option<TextureId>),
-    /// It has none: its title on a plain panel.
-    Title,
-}
-
-#[derive(Clone, Debug)]
-pub struct Channel {
-    /// The picture's width over its height.
-    pub aspect: f32,
-    pub live: Option<Live>,
-    pub still: Still,
-    /// Bezels are on: the game's (and its width over its height), else a
-    /// plain one.
-    pub bezel: Option<Option<(TextureId, f32)>>,
-    pub title: String,
-    /// "Model 2 · 1994 · Racing".
-    pub facts: String,
-    /// "Not played yet", after the facts; or what is being waited for.
-    pub state: String,
-    /// "Version 1 of 3" and its name.
-    pub version: Option<(String, String)>,
-    /// The bar's and the title's opacity (they fade when left alone).
-    pub shown: f32,
-}
+pub use super::channel::{Channel, Item, LeftOff, Live};
+/// Where the picture is in a pane.
+pub use super::channel::screen_rect as picture_rect;
 
 #[derive(Clone, Debug)]
 pub struct Wall {
@@ -387,113 +349,15 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
     p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
 }
 
-/// Where the picture is in the window: as large as fits, centred.
-pub fn picture_rect(full: Rect, aspect: f32) -> Rect {
-    let w = full.width().min(full.height() * aspect);
-    Rect::from_center_size(full.center(), vec2(w, w / aspect))
-}
-
-/// The picture, and the bezel and fill beside it.
-fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
-    let s = cx.s;
-    let p = ui.painter().clone();
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    p.rect_filled(full, 0.0, Color32::BLACK);
-    let pic = picture_rect(full, c.aspect);
-    let blur = match c.still {
-        Still::Cover(_, blur) => blur,
-        Still::Title => None,
-    };
-    if pic.width() < full.width() - 2.0 {
-        // The blurred cover over the whole window, the bezel over that.
-        if let Some(blur) = blur {
-            let k = (full.width() / 2.0).max(full.height() / 3.0);
-            let crop = vec2(full.width() / (2.0 * k), full.height() / (3.0 * k));
-            p.image(blur, full, Rect::from_center_size(pos2(0.5, 0.5), crop), Color32::from_gray(110));
-        }
-        match c.bezel {
-            Some(Some((texture, aspect))) => {
-                let h = pic.height();
-                let w = h * aspect;
-                let art = [full.center().x - w / 2.0, pic.top(), w, h];
-                crate::bezel::paint_on(&p, texture, art, (pic.left(), pic.right()), full.right(), 1.0);
-            }
-            Some(None) => {
-                let r = Rect::from_center_size(full.center(), vec2(pic.height() * 16.0 / 9.0, pic.height()));
-                shade(&p, r.intersect(full), Color32::from_rgb(27, 32, 43), Color32::from_rgb(11, 14, 20));
-            }
-            None => {}
-        }
-    }
-    p.rect_filled(pic, 0.0, Color32::BLACK);
-    let faded = c.live.is_none_or(|l| l.alpha < 1.0);
-    if faded {
-        match c.still {
-            Still::Cover(cover, blur) => {
-                if let Some(blur) = blur {
-                    p.image(blur, pic, uv, Color32::from_gray(90));
-                }
-                if let Some(cover) = cover {
-                    let h = pic.height().min(pic.width() * 1.5);
-                    let r = Rect::from_center_size(pic.center(), vec2(h / 1.5, h));
-                    p.image(cover, r, uv, Color32::from_gray(200));
-                }
-            }
-            Still::Title => {
-                shade(&p, pic, Color32::from_rgb(24, 34, 52), Color32::from_rgb(9, 13, 22));
-                let mut pen = Pen::new(ui, s, cx.log);
-                let mut job = pen.job(&c.title, look(32.0, Face::Bold, pen::TEXT));
-                job.halign = egui::Align::Center;
-                let g = pen.wrapped(job, pic.width() * 0.7, 3);
-                let at = pos2(pic.center().x, pic.center().y - g.size().y / 2.0);
-                pen.put_centred(g, at, Role::Other, 32.0, pic);
-            }
-        }
-    }
-    if let Some(live) = c.live {
-        p.image(live.texture, pic, live.uv, Color32::from_white_alpha((live.alpha * 255.0) as u8));
-    }
-}
-
-fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
-    let s = cx.s;
-    picture(cx, ui, c, full);
-    let foot = full.bottom();
-    let body = full;
-    // Twice on the picture plays; the wheel steps through the channels.
-    if !cx.inert && click(ui, "picture", body).double_clicked() {
-        out.push(Event::Press(Nav::Accept));
-    }
-    if !cx.inert && ui.rect_contains_pointer(body) {
+fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, edges: (f32, f32), out: &mut Vec<Event>) {
+    let navs = super::channel::draw(cx.log, ui, cx.s, c, full, edges, cx.inert);
+    out.extend(navs.into_iter().map(Event::Press));
+    // The wheel steps through the channels.
+    if !cx.inert && ui.rect_contains_pointer(full) {
         let turned = notches(cx, ui, |d| d.x + d.y);
         let nav = if turned > 0 { Nav::Left } else { Nav::Right };
         out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
     }
-    // An arrow at each side, shown under the pointer.
-    for (nav, dir) in [(Nav::Left, -1.0), (Nav::Right, 1.0)] {
-        let w = 80.0 * s;
-        let x = if dir < 0.0 { full.left() } else { full.right() - w };
-        let r = Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom() - SHADE_H * s / 2.0));
-        if cx.inert {
-            break;
-        }
-        let resp = click(ui, ("side", dir < 0.0), r);
-        if resp.hovered() {
-            ui.painter().circle_filled(r.center(), 26.0 * s, Color32::from_black_alpha(150));
-            triangle(ui.painter(), r.center(), vec2(dir, 0.0), 11.0 * s, pen::TEXT);
-        }
-        if resp.clicked() {
-            out.push(Event::Press(nav));
-        }
-    }
-    ui.scope(|ui| {
-        ui.set_opacity(c.shown);
-        let r = Rect::from_min_max(pos2(full.left(), foot - SHADE_H * s), pos2(full.right(), foot));
-        let mid = r.bottom() - SOLID_H * s;
-        shade(ui.painter(), r.with_max_y(mid), Color32::TRANSPARENT, SHADE_FILL);
-        ui.painter().rect_filled(r.with_min_y(mid), 0.0, SHADE_FILL);
-        title_block(cx, ui, c, (left, right), r, out);
-    });
 }
 
 /// A notch of the wheel, in the points a trackpad's turns are in.
@@ -516,50 +380,6 @@ fn notches(cx: &mut Cx, ui: &Ui, along: fn(egui::Vec2) -> f32) -> i32 {
     let whole = (cx.st.wheel / NOTCH).trunc();
     cx.st.wheel -= whole * NOTCH;
     whole as i32
-}
-
-/// The game at the foot: its title, its facts, and the version at the right.
-fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32), r: Rect, out: &mut Vec<Event>) {
-    let s = cx.s;
-    let base = r.bottom() - 24.0 * s;
-    let mut pen = Pen::new(ui, s, cx.log);
-    let mut room = right - left;
-    let mut arrows = None;
-    if let Some((of, name)) = &c.version {
-        let x = right - 26.0 * s;
-        let name_l = look(20.0, Face::Semi, pen::TEXT);
-        let of_l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        let w = pen.width(name, name_l).max(pen.width(of, of_l)).min(room * 0.4);
-        pen.text(name, name_l, At::Right, x, base, Some(w + 1.0), Role::Value, r);
-        pen.text(of, of_l, At::Right, x, base - 30.0 * s, Some(w + 1.0), Role::Other, r);
-        room -= w + 26.0 * s + 32.0 * s;
-        arrows = Some(right - 8.0 * s);
-    }
-    // A title too long for the line is set smaller before it is cut.
-    let mut title = look(38.0, Face::Bold, pen::TEXT);
-    if pen.width(&c.title, title) > room {
-        title = look(28.0, Face::Bold, pen::TEXT);
-    }
-    pen.text(&c.title, title, At::Left, left, base - 34.0 * s, Some(room), Role::Other, r);
-    let facts = look(18.0, Face::Regular, pen::TEXT_2);
-    let (_, end) = pen.text(&c.facts, facts, At::Left, left, base, Some(room), Role::Other, r);
-    let state = look(18.0, Face::Regular, pen::TEXT_DIM);
-    let rest = left + room - end;
-    if !c.state.is_empty() && rest > 40.0 * s {
-        pen.text(&format!(" · {}", c.state), state, At::Left, end, base, Some(rest), Role::Other, r);
-    }
-    if let Some(x) = arrows {
-        // Stacked, as up and down are.
-        let mid = base - 7.0 * s;
-        for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
-            let side = if up { -1.0 } else { 1.0 };
-            pen.arrow_upright(x, mid + side * 5.0 * s, up, pen::CYAN);
-            let hit = Rect::from_two_pos(pos2(x - 16.0 * s, mid), pos2(x + 16.0 * s, mid + side * 20.0 * s));
-            if c.shown > 0.0 && click(ui, ("version", up), hit).clicked() {
-                out.push(Event::Press(nav));
-            }
-        }
-    }
 }
 
 fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
@@ -660,66 +480,12 @@ mod tests {
 
     #[test]
     fn text_over_a_white_picture_reads() {
-        for fill in [SHADE_FILL, pen::PANEL] {
+        for fill in [pen::PANEL] {
             for text in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
                 assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
             }
             assert!(over_white(pen::CYAN, &[fill]) >= 3.0, "symbols on {fill:?}");
             assert!(fill.a() < 255, "still see-through");
-        }
-    }
-
-    #[test]
-    fn all_the_title_block_stands_on_the_solid_fill() {
-        for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
-            let ctx = crate::kit::gallery::context(size);
-            let mut kit = Kit::default();
-            let channel = Channel {
-                aspect: 4.0 / 3.0,
-                live: None,
-                still: Still::Title,
-                bezel: None,
-                title: "A Very Long Title of a Game That Goes On: Twin Ride".into(),
-                facts: "Model 2 · 1996 · Racing".into(),
-                state: "Not played yet".into(),
-                version: Some(("Version 1 of 3".into(), "Revision B".into())),
-                shown: 1.0,
-            };
-            let front = Front {
-                logo: None,
-                place: 0,
-                who: "3 of 96".into(),
-                filtered: false,
-                banner: None,
-                hints: Vec::new(),
-                covered: false,
-                dim: false,
-                body: Body::Channel(channel),
-                beside: Vec::new(),
-            };
-            let s = crate::theme::scale(&ctx);
-            let input =
-                egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
-            for _ in 0..2 {
-                let mut out = ctx.run_ui(input.clone(), |ui| {
-                    kit.front(ui.ctx(), &front, true);
-                });
-                out.textures_delta.clear();
-            }
-            let solid = size.y - (grid::HINT_H + SOLID_H) * s;
-            let head = marquee::HEADER_H * s;
-            let texts = &kit.log.texts;
-            for t in texts {
-                // (The picture's own title, in its middle, is on no video.)
-                let middle = t.ink.center().y > head && t.ink.center().y < size.y / 2.0 + 120.0 * s;
-                assert!(
-                    middle || t.ink.bottom() <= head || t.ink.top() >= solid,
-                    "{size:?} {} {:?}",
-                    t.text,
-                    t.ink
-                );
-            }
-            assert!(texts.iter().any(|t| t.text == "Revision B"), "{size:?}");
         }
     }
 }

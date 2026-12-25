@@ -18,6 +18,7 @@
 #![allow(dead_code)]
 
 mod bar;
+mod channel;
 pub mod bare;
 mod detail;
 mod dock;

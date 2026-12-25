@@ -1,4 +1,4 @@
-//! The one motion system (docs/ui-kit.md, "Motion"): five paces, their
+//! The one motion system (docs/ui-kit.md, "Motion"): six paces, their
 //! easings, and values that retarget from where they are. Nothing here waits
 //! on a motion or blocks input: a new press gives a value a new target and it
 //! goes on from where it was.
@@ -14,6 +14,8 @@ pub enum Pace {
     /// 90 ms, linear: the focus ring, key caps, colour changes; every fade
     /// under reduced motion.
     Quick,
+    /// 120 ms, out: the row of Channels under fast presses.
+    Flick,
     /// 160 ms, out: tile growth, the end of a row's give, a version change,
     /// toasts, the pause panel.
     Move,
@@ -68,6 +70,7 @@ impl Pace {
     pub const fn secs(self) -> f64 {
         match self {
             Pace::Quick => 0.090,
+            Pace::Flick => 0.120,
             Pace::Move => 0.160,
             Pace::Shift => 0.240,
             Pace::Scene => 0.420,
@@ -78,7 +81,7 @@ impl Pace {
     const fn ease(self) -> Ease {
         match self {
             Pace::Quick => Ease::Linear,
-            Pace::Move | Pace::Scene => Ease::Out,
+            Pace::Flick | Pace::Move | Pace::Scene => Ease::Out,
             Pace::Shift | Pace::Launch => Ease::InOut,
         }
     }
@@ -285,7 +288,7 @@ mod tests {
     #[test]
     fn each_pace_takes_its_time_and_ends_on_the_target() {
         for (pace, ms) in
-            [(Pace::Quick, 90), (Pace::Move, 160), (Pace::Shift, 240), (Pace::Scene, 420), (Pace::Launch, 640)]
+            [(Pace::Quick, 90), (Pace::Flick, 120), (Pace::Move, 160), (Pace::Shift, 240), (Pace::Scene, 420), (Pace::Launch, 640)]
         {
             let mut v = Value::at_rest(0.0);
             v.travel(100.0, pace, 1.0, false);
