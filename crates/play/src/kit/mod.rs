@@ -1012,7 +1012,9 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
         (Press::Back, _) => cx.out.push(Event::Back),
         // Under the header LB and RB walk the tabs without coming round: past
         // the first is the place before.
-        (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if cx.under_header && !page.sections.is_empty() => {
+        (Press::SectionPrev | Press::SectionNext, Layout::Page(page))
+            if cx.under_header && !page.sections.is_empty() =>
+        {
             match (page.section, d) {
                 (0, -1) => cx.out.push(Event::Before),
                 (at, _) => {

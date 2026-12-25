@@ -139,14 +139,7 @@ fn plate(r: Rect) -> Vec<Pos2> {
 }
 
 /// Draw the header over the top of `full`.
-pub(super) fn header(
-    state: &mut State,
-    log: &mut Log,
-    ui: &mut Ui,
-    s: f32,
-    full: Rect,
-    h: &Header,
-) -> Option<Clicked> {
+pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full: Rect, h: &Header) -> Option<Clicked> {
     let ctx = ui.ctx().clone();
     let (now, reduced) = (ctx.input(|i| i.time), motion::reduced(&ctx));
     let (left, right) = grid::frame(full, s);
@@ -170,9 +163,8 @@ pub(super) fn header(
         pen.p.image(texture, r, uv, Color32::WHITE);
         x = r.right() + 24.0 * s;
     }
-    let hit = |ui: &Ui, id: &str, i: usize, r: Rect| {
-        ui.interact(r, Id::unique(("marquee", id, i)), Sense::CLICK).clicked()
-    };
+    let hit =
+        |ui: &Ui, id: &str, i: usize, r: Rect| ui.interact(r, Id::unique(("marquee", id, i)), Sense::CLICK).clicked();
     // LB and RB at the two ends: a click goes one along.
     let cap = |pen: &mut Pen, x: f32, c: &Cap| {
         let w = pen.cap(c, x, mid, band);
@@ -186,7 +178,7 @@ pub(super) fn header(
     let mut chosen = Rect::NOTHING;
     for (i, name) in PLACES.iter().enumerate() {
         let lit = i == h.place;
-        let l = look(17.0, Face::Bold, if lit { pen::TEXT } else { pen::TEXT_DIM });
+        let l = look(18.0, Face::Title, if lit { pen::TEXT } else { pen::TEXT_DIM });
         let w = pen.width(name, l) + 2.0 * PLATE_PAD * s;
         let r = Rect::from_min_size(pos2(x, band.top() + PLATE_TOP * s), vec2(w, PLATE_H * s));
         if lit {
@@ -202,7 +194,7 @@ pub(super) fn header(
             let edge = Stroke::new(1.5 * s, pen::white(41));
             pen.p.add(Shape::convex_polygon(plate(r), pen::white(8), edge));
         }
-        let base = pen.centre_baseline(r.center().y, 17.0);
+        let base = pen.centre_baseline(r.center().y, 18.0);
         pen.text(name, l, At::Centre, r.center().x, base, None, Role::Value, band);
         if hit(ui, "plate", i, r) {
             clicked = Some(Clicked::Place(i));

@@ -712,12 +712,7 @@ mod tests {
             for t in texts {
                 // (The picture's own title, in its middle, is on no video.)
                 let middle = t.ink.center().y > head && t.ink.center().y < size.y / 2.0 + 120.0 * s;
-                assert!(
-                    middle || t.ink.bottom() <= head || t.ink.top() >= solid,
-                    "{size:?} {} {:?}",
-                    t.text,
-                    t.ink
-                );
+                assert!(middle || t.ink.bottom() <= head || t.ink.top() >= solid, "{size:?} {} {:?}", t.text, t.ink);
             }
             assert!(texts.iter().any(|t| t.text == "Revision B"), "{size:?}");
         }

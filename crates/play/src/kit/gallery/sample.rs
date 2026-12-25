@@ -783,7 +783,18 @@ fn front(tab: usize, who: String, body: Body) -> Front {
     ];
     hints[0].spare = true;
     let beside = Vec::new();
-    Front { logo: None, place: tab, who, filtered: false, banner: None, hints, covered: false, dim: false, body, beside }
+    Front {
+        logo: None,
+        place: tab,
+        who,
+        filtered: false,
+        banner: None,
+        hints,
+        covered: false,
+        dim: false,
+        body,
+        beside,
+    }
 }
 
 /// Every third game has no cover.
