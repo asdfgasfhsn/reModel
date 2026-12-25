@@ -396,6 +396,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         controls: None,
         place: place.into(),
         dock: false,
+        off: false,
     };
     let rows = vec![
         found("smooth", "In-between frames", "Speed and input lag"),

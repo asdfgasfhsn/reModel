@@ -240,7 +240,7 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 ## The Esc panel
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
-Save slots, Photo mode, Cheats; Picture style, Volume, Settings; Reset game,
+Save slots, Photo mode, Cheats; Picture, Volume, Settings; Reset game,
 Report a problem, Back to games, Quit reModel (which asks: an overlay list,
 focus on Stay): at most 13
 rows, 4 apart so the focus ring stays off their text. Save slots and Cheats

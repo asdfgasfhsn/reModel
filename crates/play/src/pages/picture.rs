@@ -188,19 +188,22 @@ fn top(cx: &Cx, out: &mut Out) {
         Did::Set(_) => {}
     });
     // Over a game, the dock is the first thing here.
-    if cx.view.playing.is_some() && cx.view.picture.is_some() {
+    let over = cx.view.playing.is_some() && cx.view.picture.is_some();
+    if over {
         let value = match s.shader {
             gpu::Filter::Off => s.preset.label().to_string(),
             f => format!("{}, {}", s.preset.label(), f.label()),
         };
         let row = Row::link(super::tune::OVER, "Tune over the game", &value)
             .help("Picture style, screen filter, light, shape, frame and rendering, set on the game's own picture.");
-        let over = out.row(cx, row, &[], |t, did| {
+        let dock = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.tune = Some((0, "preset".into(), super::tune::OVER.into()));
             }
         });
-        out.group("", vec![over]);
+        // (Fine tuning with it: at the foot of the page it was out of sight.)
+        let fine = fine_link(cx, out);
+        out.group("", vec![dock, fine]);
     }
     // Beside the picture as the arcade had it.
     let mut style = vec![cards, filter];
@@ -254,9 +257,16 @@ fn top(cx: &Cx, out: &mut Out) {
         |t, v| t.s.black_level = v,
     ));
     out.group("Light", rows);
+    if !over {
+        let fine = fine_link(cx, out);
+        out.group("", vec![fine]);
+    }
+}
+
+/// The row that opens Fine tuning.
+fn fine_link(cx: &Cx, out: &mut Out) -> Entry {
     let row = Row::link(FINE, "Fine tuning", "").help("Rendering, the texture pack and the comic look, one by one.");
-    let fine = out.row(cx, row, &[], |t, did| t.fine |= matches!(did, Did::Activate));
-    out.group("", vec![fine]);
+    out.row(cx, row, &[], |t, did| t.fine |= matches!(did, Did::Activate))
 }
 
 fn rendering(cx: &Cx, out: &mut Out) {

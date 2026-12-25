@@ -2259,11 +2259,11 @@ struct Play {
     /// this frame.
     pad_nav: pad::PadNav,
     view_tap: pages::ViewTap,
-    /// The pad's presses for the menu and the launcher, each with whether it
-    /// is a held direction repeating.
     /// LT and RT down in the scripted presses (`--nav`), which no gamepad's
     /// state shows.
     scripted_triggers: [bool; 2],
+    /// The pad's presses for the menu and the launcher, each with whether it
+    /// is a held direction repeating.
     navs: Vec<(launcher::Nav, bool)>,
     /// Between the pad and the game: the menu's buttons, and buttons kept
     /// from the game.

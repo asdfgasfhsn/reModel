@@ -6,6 +6,7 @@
 use super::{picture, screen, Cx, Did, Keys, Out};
 use crate::kit::spec::{self, Control, Entry, Row};
 use crate::kit::Value;
+use crate::settings::GameSettings;
 
 /// Each tab and its cells.
 const TABS: [(&str, &[&str]); 5] = [
@@ -34,6 +35,9 @@ pub(super) struct Undo {
     pub name: String,
     /// The keys it changed, with what they were.
     pub was: Vec<(&'static str, String)>,
+    /// The focus has not left the cell: a further change to it is part of
+    /// this one.
+    pub open: bool,
 }
 
 /// A setting changed since the dock was opened.
@@ -52,13 +56,43 @@ pub(super) struct Tune {
     /// on the Esc panel).
     pub from: String,
     pub from_page: bool,
+    /// The cells changed since the dock opened. Which of them still differ
+    /// is for [`Tune::differing`].
     pub visit: Vec<Changed>,
     pub undo: Option<Undo>,
+    /// The settings as the dock opened, but for what was saved since.
+    pub start: Option<Box<GameSettings>>,
+    /// `start` as it was before the last save, for its Undo.
+    pub before_save: Option<Box<GameSettings>>,
 }
 
 impl Tune {
     pub fn new(tab: usize, from: &str, from_page: bool) -> Tune {
-        Tune { tab, hidden: false, compare: false, from: from.into(), from_page, visit: Vec::new(), undo: None }
+        Tune {
+            tab,
+            hidden: false,
+            compare: false,
+            from: from.into(),
+            from_page,
+            visit: Vec::new(),
+            undo: None,
+            start: None,
+            before_save: None,
+        }
+    }
+
+    /// The keys and names of the visit's cells that are not as they were: a
+    /// change taken back is none.
+    pub fn differing(&self, now: &GameSettings) -> (Vec<&'static str>, Vec<String>) {
+        let (mut keys, mut names) = (Vec::new(), Vec::new());
+        let Some(start) = &self.start else { return (keys, names) };
+        for c in &self.visit {
+            if c.keys.iter().any(|k| now.get(k) != start.get(k)) {
+                keys.extend(c.keys.iter().copied());
+                names.push(c.name.clone());
+            }
+        }
+        (keys, names)
     }
 }
 
@@ -152,6 +186,7 @@ fn cell(mut row: Row) -> Row {
         if let Some(auto) = c.strip_prefix("Auto: ") {
             let auto = auto.to_string();
             row.help = match whose {
+                _ if auto == "strips" => format!("{} Auto is the built-in side art for this game.", row.help),
                 "here" => format!("{} Auto is {auto} here.", row.help),
                 _ => format!("{} Auto is {auto} for {whose}.", row.help),
             };
@@ -171,6 +206,9 @@ pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
     let (name, ids) = TABS[tab];
     let rows = match name {
         "Look" => {
+            // (The page's own rows, also with the dock opened from Fine
+            // tuning.)
+            let cx = &Cx { fine: None, ..*cx };
             picture::build(cx, out);
             let mut rows = take_rows(out);
             // (The page's filter row opens a list; the dock steps through.)

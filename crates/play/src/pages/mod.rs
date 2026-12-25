@@ -551,6 +551,8 @@ pub struct Pages {
     save: Option<SaveList>,
     find: Option<Find>,
     todo: Option<Todo>,
+    /// What `undo` would take back, as the dock's tab line names it.
+    undo_of: &'static str,
     /// The place of the save that waits, for what is said of it.
     picked: Option<save::Place>,
     /// What the last save or removal did, for Undo.
@@ -839,9 +841,9 @@ impl Pages {
 
     /// Open the live dock on `tab` with the cell `on` focused; Back returns to
     /// the row `from`, with Compare on if it opened that way.
-    fn open_tune(&mut self, tab: usize, on: &str, from: &str) {
+    fn open_tune(&mut self, tab: usize, on: &str, from: &str, compare: bool) {
         let mut tune = Tune::new(tab, from, self.panel.is_none());
-        tune.compare = from == tune::COMPARE;
+        tune.compare = compare;
         self.tune = Some(tune);
         // (The Esc panel's row lands on the cell last left.)
         if from != tune::PANEL {
@@ -876,11 +878,37 @@ impl Pages {
         true
     }
 
-    /// What was changed in this visit of the dock was saved or removed.
-    fn end_visit(&mut self) {
+    /// The dock saved `keys` as `now` has them: they are no longer changes.
+    /// `all`: every change of the visit was.
+    fn saved_in_dock(&mut self, keys: &[&'static str], now: &GameSettings, all: bool) {
+        let Some(t) = &mut self.tune else { return };
+        t.before_save = t.start.clone();
+        if let Some(start) = &mut t.start {
+            for k in keys {
+                start.set(k, &now.get(k));
+            }
+        }
+        if all {
+            t.visit.clear();
+        }
+        t.undo = None;
+    }
+
+    /// A save is being undone: what it saved is a change again.
+    fn unsaved_in_dock(&mut self) {
+        if let Some(t) = &mut self.tune {
+            if let Some(start) = t.before_save.take() {
+                t.start = Some(start);
+            }
+        }
+    }
+
+    /// The dock removed all it changed: the values are read again, and the
+    /// visit starts over from them.
+    fn removed_in_dock(&mut self) {
         if let Some(t) = &mut self.tune {
             t.visit.clear();
-            t.undo = None;
+            (t.undo, t.start, t.before_save) = (None, None, None);
         }
     }
 
@@ -921,7 +949,23 @@ impl Pages {
             for r in tune::cells(&cx, tab, &mut Out::default()) {
                 let place = format!("Over the game · {}", tune::tab_name(tab));
                 let (section, fine, controls, dock) = (self.section, self.fine, None, true);
-                rows.push(Found { id: r.id, name: r.name, help: r.help, section, fine, controls, place, dock });
+                let (id, name, help, off) = (r.id, r.name, r.help, false);
+                rows.push(Found { id, name, help, section, fine, controls, place, dock, off });
+            }
+        }
+        // A CRT filter's controls are found with the filter off too.
+        if !crate::settings::TUNED_FILTERS.iter().any(|t| t.0 == settings.shader) {
+            let mut crt = settings.clone();
+            crt.shader = gpu::Filter::ArcadeCrt;
+            let look = tune::cells(&Cx { s: &crt, ..cx }, 0, &mut Out::default());
+            for r in look {
+                if rows.iter().any(|f| f.id == r.id) {
+                    continue;
+                }
+                let place = format!("Over the game · {} · needs a CRT filter", tune::tab_name(0));
+                let (section, fine, controls, dock) = (self.section, self.fine, None, true);
+                let (id, name, help, off) = (r.id, r.name, r.help, true);
+                rows.push(Found { id, name, help, section, fine, controls, place, dock, off });
             }
         }
         rows
@@ -948,7 +992,11 @@ impl Pages {
         };
         let mut out = Out::default();
         if let Some(t) = &self.tune {
-            let dock = tune::dock(&cx, t, &mut out);
+            let mut dock = tune::dock(&cx, t, &mut out);
+            // A save or removal is what View takes back first.
+            if !self.undo.is_empty() {
+                dock.undo = Some(self.undo_of.into());
+            }
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
         if self.quitting == Some(Quitting::Launcher) {
@@ -1192,10 +1240,13 @@ impl Pages {
         for t in self.toasts.drain(..) {
             self.kit.toast(ctx, t);
         }
+        if let Some(t) = &mut self.tune {
+            t.start.get_or_insert_with(|| Box::new(settings.clone()));
+        }
         let mut pad = std::mem::take(&mut self.pad);
         // The pad's View undoes only while something offers it: a toast, or
         // the dock's tab line.
-        let dock_undo = self.tune.as_ref().is_some_and(|t| !t.hidden && t.undo.is_some());
+        let dock_undo = self.tune.as_ref().is_some_and(|t| !t.hidden && (t.undo.is_some() || !self.undo.is_empty()));
         if !self.kit.has_toast(save::UNDO) && !dock_undo {
             // (On the panel View still goes back, as it does in the menus.)
             if self.panel.is_some() && self.tune.is_none() {
@@ -1236,6 +1287,9 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers });
         self.focused = self.kit.focused_row(&screen).map(String::from);
+        if let Some(u) = self.tune.as_mut().and_then(|t| t.undo.as_mut()) {
+            u.open &= self.focused.as_deref() == Some(u.id.as_str());
+        }
         // (A list over the dock takes all of the window; so does nothing else.)
         picture.over = if self.save.is_some() || self.filters || self.kit.holds_keys() {
             Some(ctx.content_rect())
@@ -1342,14 +1396,12 @@ impl Pages {
                     let mut visit = Vec::new();
                     match &self.tune {
                         // What was changed since the dock opened, on any tab.
-                        Some(tune) if tune.visit.len() > 1 => {
-                            for c in &tune.visit {
-                                changed.0.extend(c.keys.iter().copied());
-                                visit.push(c.name.clone());
+                        Some(tune) => {
+                            let (keys, names) = tune.differing(settings);
+                            if names.len() > 1 {
+                                (changed, visit) = ((keys, names.len()), names);
                             }
-                            changed.1 = visit.len();
                         }
-                        Some(_) => {}
                         None => {
                             for r in settings_rows(&screen) {
                                 let k = keys_of(&wired, &r.id, on_controls);
@@ -1379,26 +1431,34 @@ impl Pages {
                             let keys = list.changed.0.clone();
                             let what = format!("this game's own {} settings", list.changed.1);
                             self.todo = Some(Todo::Remove { scope: None, keys, what });
-                            self.end_visit();
+                            self.removed_in_dock();
                         }
                         Some(Line::Remove) => self.replay = Some(Event::Remove(list.row.clone())),
                         Some(line @ Line::Place(at)) => {
                             self.todo = list.save(line, settings);
                             self.picked = list.places.as_ref().and_then(|p| p.get(*at).cloned());
-                            self.end_visit();
+                            let all = list.all;
+                            let keys = if all { list.changed.0.clone() } else { list.keys.clone() };
+                            self.saved_in_dock(&keys, settings, all);
                         }
                         _ => continue,
                     }
                     self.save = None;
                 }
-                Event::Undo if !self.undo.is_empty() => self.todo = Some(Todo::Undo),
+                Event::Undo if !self.undo.is_empty() => {
+                    self.todo = Some(Todo::Undo);
+                    self.unsaved_in_dock();
+                }
                 Event::Undo if self.tune.is_some() => {
                     let undo = self.tune.as_mut().and_then(|t| t.undo.take());
                     if let Some(u) = undo {
                         self.take_back(u, settings, prefs, view);
                     }
                 }
-                Event::ToastButton(id) if id == save::UNDO => self.todo = Some(Todo::Undo),
+                Event::ToastButton(id) if id == save::UNDO => {
+                    self.todo = Some(Todo::Undo);
+                    self.unsaved_in_dock();
+                }
                 Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking => {
                     let (section, fine) = (self.section, self.fine);
                     // Over a game, what the dock has is found there.
@@ -1428,7 +1488,17 @@ impl Pages {
                                 if !rows.iter().any(|f: &Found| in_dock(f) || f.section == *s && f.id == r.id) {
                                     let (id, name, help) = (r.id.clone(), r.name.clone(), r.help.clone());
                                     let (section, fine, controls, place) = (*s, *tab, None, place.clone());
-                                    rows.push(Found { id, name, help, section, fine, controls, place, dock: false });
+                                    rows.push(Found {
+                                        id,
+                                        name,
+                                        help,
+                                        section,
+                                        fine,
+                                        controls,
+                                        place,
+                                        dock: false,
+                                        off: false,
+                                    });
                                 }
                             }
                         }
@@ -1444,6 +1514,7 @@ impl Pages {
                             controls: Some((0, None)),
                             place: "Controls".into(),
                             dock: false,
+                            off: false,
                         });
                     }
                     if let Some(v) = lent!(settings) {
@@ -1456,6 +1527,7 @@ impl Pages {
                             controls: Some(r.at),
                             place: r.place,
                             dock: false,
+                            off: false,
                         }));
                     }
                     self.find = Some(Find { query: String::new(), rows });
@@ -1471,7 +1543,18 @@ impl Pages {
                     if let Some(tab) = tune::tab_of(&to.id).filter(|_| to.dock) {
                         // (Back returns to the row the search was opened on.)
                         let from = self.focused.clone().or_else(|| was_on.clone()).unwrap_or_default();
-                        self.open_tune(tab, &to.id, &from);
+                        // (A filter's control with the filter off has
+                        // no cell: the filter's own.)
+                        let on = match to.off {
+                            true => {
+                                let text = format!("Turn a CRT filter on first: {} is one of its controls.", to.name);
+                                let id = "crt".into();
+                                self.toasts.push(Toast { id, word: "Screen filter:".into(), text, button: None });
+                                picture::FILTER.to_string()
+                            }
+                            false => to.id.clone(),
+                        };
+                        self.open_tune(tab, &on, &from, false);
                         continue;
                     }
                     (self.section, self.chosen, self.fine) = (to.section, to.section, to.fine);
@@ -1620,7 +1703,27 @@ impl Pages {
                 if !t.visit.iter().any(|c| c.id == id) {
                     t.visit.push(tune::Changed { id: id.clone(), name: name.clone(), keys: keys.to_vec() });
                 }
-                t.undo = Some(tune::Undo { id, name, was });
+                // While the same cell is being set, the value it had before
+                // that is the one View returns to.
+                match &mut t.undo {
+                    Some(u) if u.open && u.id == id => {
+                        for (key, value) in was {
+                            if !u.was.iter().any(|w| w.0 == key) {
+                                u.was.push((key, value));
+                            }
+                        }
+                        // (The picture style goes back before what it sets.)
+                        u.was.sort_by_key(|w| KEYS.iter().position(|k| *k == w.0));
+                    }
+                    _ => t.undo = Some(tune::Undo { id, name, was, open: true }),
+                }
+                // Back where it was by hand: nothing to take back.
+                if let Some(u) = &mut t.undo {
+                    u.was.retain(|(key, value)| now.get(key) != *value);
+                    if u.was.is_empty() {
+                        t.undo = None;
+                    }
+                }
             }
         }
         if target.fine {
@@ -1654,7 +1757,8 @@ impl Pages {
         }
         let leave = target.goto.map(Leave::To).or(leave);
         if let Some((tab, on, from)) = open {
-            self.open_tune(tab, &on, &from);
+            let compare = from == tune::COMPARE;
+            self.open_tune(tab, &on, &from, compare);
             ctx.request_repaint();
         }
         // A slider being dragged changes its value many times a second: it is

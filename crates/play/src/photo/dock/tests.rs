@@ -2,6 +2,8 @@ use super::*;
 use crate::photo::{saved_notice, Options, Res};
 use crate::theme;
 use egui::{pos2, vec2};
+use gilrs::Button;
+use winit::keyboard::KeyCode;
 
 fn options() -> Options {
     Options {
@@ -66,6 +68,19 @@ impl Rig {
     /// that lets the focus settle.
     fn press(&mut self, nav: Nav) -> &mut Rig {
         self.m.press(nav);
+        self.frame(vec![]).frame(vec![])
+    }
+
+    /// A key, as the player hands it to photo mode.
+    fn key(&mut self, code: KeyCode) -> &mut Rig {
+        self.actions.extend(self.m.key(code, false));
+        self.frame(vec![]).frame(vec![])
+    }
+
+    /// A gamepad button, pressed and let go.
+    fn button(&mut self, b: Button) -> &mut Rig {
+        self.actions.extend(self.m.button(b));
+        self.m.repeat_held(std::time::Instant::now(), |_| false);
         self.frame(vec![]).frame(vec![])
     }
 
@@ -201,12 +216,35 @@ fn the_hint_bar_says_what_photo_mode_has() {
         assert!(r.shows(what), "{what}: {:?}", r.texts());
     }
     assert!(!r.shows("Compare") && !r.shows("Save for…"));
-    // The keyboard's own keys, where the arrows move the camera.
-    r.m.pad_used = false;
-    r.frame(vec![]).frame(vec![]);
-    for cap in ["[", "]", "PgUp", "PgDn", ",", ".", "Z", "X", "H", "Enter", "Esc"] {
-        assert!(r.shows(cap), "{cap}: {:?}", r.texts());
+    // The keyboard's own keys, where the arrows move the camera: from the
+    // first key on, also one that moves the dock or changes its tab.
+    for code in [KeyCode::Period, KeyCode::BracketRight] {
+        r.button(Button::DPadRight);
+        assert!(!r.shows("PgUp") && r.shows("A"), "{:?}", r.texts());
+        r.key(code);
+        for cap in ["[", "]", "PgUp", "PgDn", ",", ".", "Z", "X", "H", "Enter", "Esc"] {
+            assert!(r.shows(cap), "{code:?} {cap}: {:?}", r.texts());
+        }
     }
+}
+
+/// Hidden, B and Esc leave photo mode for the game, and the hint says so.
+#[test]
+fn hidden_the_way_out_is_named_for_where_it_goes() {
+    let mut r = Rig::new();
+    r.button(Button::North);
+    assert!(r.shows("Back to the game"), "{:?}", r.texts());
+    r.button(Button::East);
+    r.key(KeyCode::Escape);
+    assert_eq!(r.actions, [Action::Leave, Action::Leave]);
+}
+
+#[test]
+fn a_cells_help_says_what_it_does() {
+    let mut r = Rig::new();
+    assert!(r.texts().iter().any(|t| t.0.contains("narrower view")), "{:?}", r.texts());
+    r.button(Button::DPadDown);
+    assert!(r.texts().iter().any(|t| t.0.contains("Tilts the camera")), "{:?}", r.texts());
 }
 
 #[test]

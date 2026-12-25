@@ -36,6 +36,8 @@ pub(super) struct Found {
     pub place: String,
     /// The live dock's cell, which choosing it opens.
     pub dock: bool,
+    /// The cell is not there as things are: it needs a CRT filter on.
+    pub off: bool,
 }
 
 pub(super) struct Find {

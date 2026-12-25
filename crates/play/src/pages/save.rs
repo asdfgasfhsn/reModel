@@ -211,8 +211,10 @@ impl SaveList {
             lines.push(Line::Switch);
         }
         for (i, (p, value)) in places.iter().zip(worded).enumerate() {
+            // (With the switch on, no one row's value speaks for them all.)
+            let value = if self.all && matches!(p.scope, Scope::Game(_)) { "" } else { value.as_str() };
             let value = match if self.all { p.own_all } else { p.own } {
-                0 => value.clone(),
+                0 => value.to_string(),
                 1 => format!("{value} · 1 keeps its own"),
                 n => format!("{value} · {n} keep their own"),
             };
@@ -305,6 +307,7 @@ impl Pages {
     /// The screen's own toast, with Undo where there is something to undo.
     fn say(&mut self, word: &str, text: String) {
         let button = (!self.undo.is_empty()).then(|| crate::kit::hints::UNDO.to_string());
+        self.undo_of = if word == "Saved" { "the save" } else { "the removal" };
         self.toasts.retain(|t| t.id != UNDO);
         self.toasts.push(Toast { id: UNDO.into(), word: word.into(), text, button });
     }

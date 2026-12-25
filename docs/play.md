@@ -3895,7 +3895,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
 
 - **Picture**: the picture style's cards; brightness, gamma and black level;
   **Fine tuning** (tabs Rendering, Texture pack and the comic look; the comic
-  look's values only with a game running). Over a game, the panel beside the
+  look's values only with a game running; over a game its row is at the top,
+  under **Tune over the game**). Over a game, the panel beside the
   list shows the game as it is now.
 - **Screen**: screen shape, fullscreen, HUD position, link play layout; the
   frame (bezel), its lighting, the edge glow, frame fit and side fill.
@@ -3941,7 +3942,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   **Tuning over the game.** The pause menu's **Picture** row, and **Tune over
   the game** at the top of Settings > Picture, open a dock along the bottom of
   the picture. The search (below) opens it on the setting chosen. **B** (Esc)
-  goes back to where it was opened from. The game stays as the menu had it:
+  goes back to where it was opened from. Searching for one of a CRT filter's
+  controls with the filter off opens the dock on Screen filter and says so. The game stays as the menu had it:
   paused, or running on in a network game.
 
   | tab | cells |
@@ -3956,17 +3958,20 @@ link game the sections that lose some say so. B or Esc goes back one level.
   |---|---|---|---|
   | Next or previous setting | d-pad up and down | Up and Down | click a cell |
   | Change it | d-pad left and right (they stop at the ends) | Left and Right | the cell's arrows |
-  | Open a long list; step a short value round | A | Enter | click the focused cell |
+  | Open a long list; step a short value round or flip On and Off | A | Enter | click the focused cell (a long list, On and Off) |
   | Tab | LB, RB | Tab, Shift+Tab | click its name |
   | Compare on or off; hold to move the divider | tap or hold LT or RT | PageUp, PageDown | click the hint; drag the divider |
   | Save for… | X | S | click the hint |
   | Take the last change back | View | Ctrl+Z | click "Undo" |
   | Hide the dock, and show it | Y | T | click the hint |
 
-  A cell with a value kept for this game has a small square. When more than
-  one setting was changed in a visit, **Save for…** starts with "All N
-  settings changed this visit" on, so one choice saves them all for a kind of
-  game or for every game.
+  A cell with a value kept for this game has a small square. One **View**
+  takes back everything done to a cell since you came to it, a held direction
+  included. When more than one setting differs from what it was as the dock
+  opened, **Save for…** starts with "All N settings changed this visit" on, so
+  one choice saves them all for a kind of game or for every game; a change
+  taken back is not among them. After a save or a removal the tab line offers
+  to undo that, until something else is changed.
 
   **Compare** (also the button under Picture style; not in link play, where
   the game would be drawn twice) shows the arcade original left of a vertical

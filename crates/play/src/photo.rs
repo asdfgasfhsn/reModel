@@ -212,12 +212,10 @@ impl Mode {
         let tabs = self.tabs();
         let at = tabs.iter().position(|t| *t == self.tab).unwrap_or(0) as i32;
         self.tab = tabs[(at + d).clamp(0, tabs.len() as i32 - 1) as usize];
-        self.pad_used = true;
     }
 
     /// A navigation press from the pad or keys for the dock.
     pub fn press(&mut self, nav: Nav) {
-        self.pad_used = true;
         self.dock.navs.push(nav);
     }
 
@@ -237,6 +235,113 @@ impl Mode {
         } else if now - start > Duration::from_millis(400) && now - last > Duration::from_millis(60) {
             self.press(nav);
             self.dock.held = Some((nav, start, now));
+        }
+    }
+}
+
+impl Mode {
+    /// A key pressed: what it asks of the player, if anything.
+    pub fn key(&mut self, code: KeyCode, repeat: bool) -> Option<Action> {
+        // (The hints name the keyboard's keys from here.)
+        self.pad_used = false;
+        // The dock's keys repeat while held; the rest act once.
+        let nav = match code {
+            KeyCode::PageUp => Some(Nav::Up),
+            KeyCode::PageDown => Some(Nav::Down),
+            KeyCode::Comma => Some(Nav::Left),
+            KeyCode::Period => Some(Nav::Right),
+            _ => None,
+        };
+        if let Some(n) = nav {
+            self.press(n);
+            return None;
+        }
+        if repeat {
+            return None;
+        }
+        match code {
+            KeyCode::Escape | KEY => Some(Action::Leave),
+            // (On a button of the dock it presses that.)
+            KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter if self.ui => {
+                self.press(Nav::Accept);
+                None
+            }
+            KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter => Some(Action::Take),
+            KeyCode::F5 => Some(Action::Save),
+            // (T is what the dock's cap says, as in the other dock.)
+            KeyCode::KeyH | KeyCode::KeyT => {
+                self.ui = !self.ui;
+                None
+            }
+            KeyCode::Tab => {
+                self.opts.hud = !self.opts.hud;
+                None
+            }
+            KeyCode::Backspace => {
+                self.reset_camera();
+                None
+            }
+            KeyCode::BracketLeft => {
+                self.step_tab(-1);
+                None
+            }
+            KeyCode::BracketRight => {
+                self.step_tab(1);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// A gamepad button pressed.
+    pub fn button(&mut self, b: gilrs::Button) -> Option<Action> {
+        use gilrs::Button::*;
+        self.pad_used = true;
+        match b {
+            // With the dock hidden there is only the shutter for A.
+            South if !self.ui => Some(Action::Take),
+            South => {
+                self.dock.navs.push(Nav::Accept);
+                None
+            }
+            East | Start | Mode => Some(Action::Leave),
+            North => {
+                self.ui = !self.ui;
+                None
+            }
+            West => {
+                self.opts.hud = !self.opts.hud;
+                None
+            }
+            Select => {
+                self.reset_camera();
+                None
+            }
+            LeftTrigger => {
+                self.step_tab(-1);
+                None
+            }
+            RightTrigger => {
+                self.step_tab(1);
+                None
+            }
+            DPadUp => {
+                self.press_held(Nav::Up);
+                None
+            }
+            DPadDown => {
+                self.press_held(Nav::Down);
+                None
+            }
+            DPadLeft => {
+                self.press_held(Nav::Left);
+                None
+            }
+            DPadRight => {
+                self.press_held(Nav::Right);
+                None
+            }
+            _ => None,
         }
     }
 }
@@ -1453,111 +1558,14 @@ impl crate::Play {
         if !pressed {
             return;
         }
-        let Some(m) = &mut self.photo else { return };
-        // The dock's keys repeat while held; the rest act once.
-        let nav = match code {
-            KeyCode::PageUp => Some(Nav::Up),
-            KeyCode::PageDown => Some(Nav::Down),
-            KeyCode::Comma => Some(Nav::Left),
-            KeyCode::Period => Some(Nav::Right),
-            _ => None,
-        };
-        if let Some(n) = nav {
-            m.press(n);
-            return;
-        }
-        if repeat {
-            return;
-        }
-        let action = match code {
-            KeyCode::Escape | KEY => Some(Action::Leave),
-            // (On a button of the dock it presses that.)
-            KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter if m.ui => {
-                m.press(Nav::Accept);
-                None
-            }
-            KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter => Some(Action::Take),
-            KeyCode::F5 => Some(Action::Save),
-            // (T is what the dock's cap says, as in the other dock.)
-            KeyCode::KeyH | KeyCode::KeyT => {
-                m.ui = !m.ui;
-                None
-            }
-            KeyCode::Tab => {
-                m.opts.hud = !m.opts.hud;
-                None
-            }
-            KeyCode::Backspace => {
-                m.reset_camera();
-                None
-            }
-            KeyCode::BracketLeft => {
-                m.step_tab(-1);
-                None
-            }
-            KeyCode::BracketRight => {
-                m.step_tab(1);
-                None
-            }
-            _ => None,
-        };
-        if let Some(a) = action {
+        if let Some(a) = self.photo.as_mut().and_then(|m| m.key(code, repeat)) {
             self.photo_action(a);
         }
     }
 
     /// A gamepad button pressed in photo mode.
     pub(crate) fn photo_button(&mut self, b: gilrs::Button) {
-        use gilrs::Button::*;
-        let Some(m) = &mut self.photo else { return };
-        m.pad_used = true;
-        let action = match b {
-            // With the dock hidden there is only the shutter for A.
-            South if !m.ui => Some(Action::Take),
-            South => {
-                m.dock.navs.push(Nav::Accept);
-                None
-            }
-            East | Start | Mode => Some(Action::Leave),
-            North => {
-                m.ui = !m.ui;
-                None
-            }
-            West => {
-                m.opts.hud = !m.opts.hud;
-                None
-            }
-            Select => {
-                m.reset_camera();
-                None
-            }
-            LeftTrigger => {
-                m.step_tab(-1);
-                None
-            }
-            RightTrigger => {
-                m.step_tab(1);
-                None
-            }
-            DPadUp => {
-                m.press_held(Nav::Up);
-                None
-            }
-            DPadDown => {
-                m.press_held(Nav::Down);
-                None
-            }
-            DPadLeft => {
-                m.press_held(Nav::Left);
-                None
-            }
-            DPadRight => {
-                m.press_held(Nav::Right);
-                None
-            }
-            _ => None,
-        };
-        if let Some(a) = action {
+        if let Some(a) = self.photo.as_mut().and_then(|m| m.button(b)) {
             self.photo_action(a);
         }
     }

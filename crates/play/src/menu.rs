@@ -1236,6 +1236,15 @@ mod tests {
             self
         }
 
+        /// A gamepad button, pressed and let go, as the player reads it.
+        fn button(&mut self, b: gilrs::Button) -> &mut Rig {
+            let now = std::time::Instant::now();
+            let mut pad = crate::pad::PadNav::default();
+            let nav = pad.event(crate::pad::Event::Pressed(b), now);
+            let nav = nav.or_else(|| pad.event(crate::pad::Event::Released(b), now));
+            self.run(&[&[nav.expect("a button the menu reads")], &[], &[]])
+        }
+
         fn click_row(&mut self, id: &str) -> &mut Rig {
             let at = self.menu.pages.row_rect(id).unwrap_or_else(|| panic!("no row {id}")).center();
             let button = |pressed| egui::Event::PointerButton {
@@ -1463,6 +1472,15 @@ mod tests {
         r.menu.open = true;
         r.run(&[&[], &[]]);
         assert!(r.shows("Resume") && !r.shows("Rendering"), "{:?}", r.texts);
+        assert_eq!(r.on(), "resume");
+        // Also when Start closed it, from the dock.
+        r.take("picture").run(&[&[Nav::Start]]);
+        assert!(r.names().contains(&"resume"), "{:?}", r.names());
+        r.menu.open = false;
+        r.run(&[&[]]);
+        r.menu.open = true;
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "resume");
     }
 
     /// A Fine tuning row waiting on a dock setting leads to its cell, and B
@@ -1505,16 +1523,83 @@ mod tests {
 
     #[test]
     fn a_dock_cell_changes_its_setting_and_hides_with_t() {
+        use gilrs::Button;
         let mut r = Rig::new("daytona");
-        r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
-        r.run(&[&[Nav::Right], &[], &[]]);
+        // Down the panel to Picture, A, RB to Light, right on Brightness.
+        r.run(&[&[]]);
+        for _ in 0..12 {
+            if r.on() == "picture" {
+                break;
+            }
+            r.button(Button::DPadDown);
+        }
+        r.button(Button::South).button(Button::RightTrigger).button(Button::DPadRight);
         assert_eq!(r.s.brightness, 1);
+        r.key(egui::Key::ArrowLeft);
+        assert_eq!(r.s.brightness, 0);
         assert!(r.shows("Turn Black level down"), "the test strip: {:?}", r.texts);
-        // Y hides the dock, and shows it again.
-        r.key(egui::Key::T).run(&[&[], &[]]);
+        // T and Y hide the dock, and show it again.
+        r.key(egui::Key::T);
         assert!(r.shows("Show the settings") && !r.shows("Shape"), "{:?}", r.texts);
-        r.key(egui::Key::T).run(&[&[], &[]]);
+        r.button(Button::North);
         assert!(r.shows("Shape"), "{:?}", r.texts);
+    }
+
+    /// The Look tab has its Picture style however the dock was opened.
+    #[test]
+    fn the_dock_from_fine_tuning_has_the_picture_style() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "fine");
+        r.s.shading = gpu::Shading::Flat;
+        r.button(gilrs::Button::South).go("crease");
+        r.button(gilrs::Button::South);
+        assert_eq!(r.on(), "shading", "{:?}", r.texts);
+        for _ in 0..tune_tabs() {
+            r.button(gilrs::Button::LeftTrigger);
+        }
+        assert!(r.shows("Picture style") && r.shows("Screen filter"), "{:?}", r.texts);
+    }
+
+    fn tune_tabs() -> usize {
+        4
+    }
+
+    /// An arrow held on another cell moves the focus there first.
+    #[test]
+    fn holding_a_cells_arrow_focuses_it() {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("picture").button(gilrs::Button::RightTrigger);
+        assert_eq!(r.on(), "brightness");
+        let cell = r.menu.pages.row_rect("gamma").expect("the cell");
+        let at = egui::pos2(cell.right() - 10.0, cell.top() + 12.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![button(true)]);
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "gamma", "while it is held");
+        r.frame(&[], vec![button(false)]);
+        r.run(&[&[], &[]]);
+        assert_eq!((r.on(), r.s.gamma), ("gamma", 105));
+    }
+
+    /// Fine tuning is in sight on the Picture page over a game.
+    #[test]
+    fn fine_tuning_is_in_sight_over_a_game() {
+        use crate::pages::Section;
+        for size in [egui::vec2(1920.0, 1080.0), egui::vec2(3440.0, 1440.0), egui::vec2(1024.0, 768.0)] {
+            let mut r = Rig::new("daytona");
+            r.size = size;
+            r.run(&[&[]]).take("settings");
+            r.menu.pages.open(Section::Picture, true);
+            r.run(&[&[], &[], &[]]);
+            let row = r.menu.pages.row_rect("fine").expect("the row");
+            assert!(row.bottom() < size.y * 0.8, "{size}: {row}");
+        }
     }
 
     /// Compare: the Picture page's row opens the dock with it on; a trigger

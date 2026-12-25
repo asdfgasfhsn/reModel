@@ -60,6 +60,8 @@ struct Player {
     joy: Joy,
     from: From,
     time: f64,
+    /// The text drawn in the last frame.
+    texts: Vec<String>,
 }
 
 impl Player {
@@ -68,7 +70,7 @@ impl Player {
         crate::theme::install(&ctx);
         let mut joy = Joy::load(dir.join("no-devices"));
         joy.no_write = true;
-        Player { ctx, pages: Pages::default(), s: Settings::for_test_in(dir), joy, from, time: 1.0 }
+        Player { ctx, pages: Pages::default(), s: Settings::for_test_in(dir), joy, from, time: 1.0, texts: Vec::new() }
     }
 
     /// The game whose settings the screen is about.
@@ -117,7 +119,14 @@ impl Player {
             });
         });
         out.textures_delta.clear();
-        self.pages.commit(&mut self.s, set);
+        self.texts = crate::kit::texts(&out.shapes);
+        // (As the player keeps them: a save or removal is in the files, and
+        // the values are read again.)
+        if !self.pages.commit(&mut self.s, set) && values != scene.s {
+            if let Some(set) = set {
+                self.s.edit(set, &values);
+            }
+        }
     }
 
     fn idle(&mut self) {
@@ -380,7 +389,7 @@ fn undo_is_gone_once_anything_else_is_changed() {
     p.save_for().unwrap();
     p.send(Event::Choose(lines.iter().rposition(|l| matches!(l, Line::Place(_))).unwrap()));
     let file = dir.join("play-settings.txt");
-    let text = std::fs::read_to_string(&file).unwrap().replace("brightness = 1", "brightness = 3");
+    let text = std::fs::read_to_string(&file).unwrap().replace("brightness = 2", "brightness = 3");
     std::fs::write(&file, text).unwrap();
     p.send(Event::Undo);
     assert!(std::fs::read_to_string(&file).unwrap().contains("brightness = 3"));
@@ -561,4 +570,228 @@ fn undoing_a_style_saved_for_every_game_keeps_what_else_the_file_holds() {
     p.s.save();
     assert!(!Settings::for_test_in(&dir).vrr, "{}", std::fs::read_to_string(&file).unwrap());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The live dock, over files, by the keyboard.
+impl Player {
+    fn key(&mut self, key: egui::Key) -> &mut Player {
+        self.frame(Some(key), Default::default());
+        self.idle();
+        self.idle();
+        self
+    }
+
+    fn keys(&mut self, n: usize, key: egui::Key) -> &mut Player {
+        for _ in 0..n {
+            self.key(key);
+        }
+        self
+    }
+
+    fn undo(&mut self) -> &mut Player {
+        self.frame(Some(egui::Key::Z), egui::Modifiers::COMMAND);
+        self.idle();
+        self.idle();
+        self
+    }
+
+    /// A pad press, as the player hands it on.
+    fn pad(&mut self, nav: Nav) -> &mut Player {
+        self.pages.feed(&[(nav, false)]);
+        self.idle();
+        self.idle();
+        self.idle();
+        self
+    }
+
+    /// The Picture page over the game, with its row `id` focused.
+    fn picture_row(&mut self, id: &str) {
+        self.pages.section = Section::Picture;
+        self.pages.stale = true;
+        self.idle();
+        self.pages.kit.focus(id);
+        self.idle();
+        self.idle();
+    }
+
+    /// The dock, opened from "Tune over the game".
+    fn dock(dir: &Path) -> Player {
+        seed(dir);
+        let mut p = Player::new(dir, From::Game);
+        p.picture_row(tune::OVER);
+        p.key(egui::Key::Enter);
+        assert!(p.pages.tune.is_some());
+        p
+    }
+
+    fn own(&mut self, dir: &Path, key: &str) -> Option<String> {
+        let text = std::fs::read_to_string(dir.join("daytona/settings.txt")).unwrap();
+        let line = format!("{key} = ");
+        text.lines().find_map(|l| l.strip_prefix(&line)).map(String::from)
+    }
+
+    /// Choose "Save for…" for the driving games.
+    fn save_for_driving(&mut self) {
+        self.save_for().expect("the list");
+        self.save_for_driving_from_open();
+    }
+
+    fn save_for_driving_from_open(&mut self) {
+        let (_, lines) = self.pages.save.as_ref().and_then(SaveList::list).expect("the list");
+        let driving = |p: &Player, l: &Line| {
+            p.place_of(l).is_some_and(|x| matches!(x.scope, Scope::Cabinet(romset::Cabinet::Driving)))
+        };
+        let i = lines.iter().position(|l| driving(self, l)).expect("driving games");
+        self.send(Event::Choose(i));
+        self.idle();
+    }
+}
+
+fn driving(dir: &Path) -> BTreeMap<String, String> {
+    let text = &files(dir)["scopes/kind-driving.txt"];
+    text.lines().filter_map(|l| l.split_once(" = ")).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+/// A change taken back, by View, by hand or by Del, is not saved.
+#[test]
+fn save_for_in_the_dock_offers_only_what_still_differs() {
+    use egui::Key;
+    for way in ["view", "hand", "del"] {
+        let dir = folder(&format!("dock-taken-back-{way}"));
+        let mut p = Player::dock(&dir);
+        // Screen filter and Curve.
+        p.key(Key::ArrowDown).key(Key::ArrowRight).keys(3, Key::ArrowDown).key(Key::ArrowRight);
+        // Brightness and Gamma.
+        p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
+        assert_eq!(p.own(&dir, "gamma").as_deref(), Some("1.25"), "{way}");
+        match way {
+            "view" => drop(p.undo()),
+            "hand" => drop(p.key(Key::ArrowLeft)),
+            _ => {
+                p.key(Key::ArrowLeft).key(Key::ArrowRight).key(Key::Delete);
+                // (Its own 1.20 is gone with Del: put back by hand.)
+                p.keys(3, Key::ArrowRight);
+            }
+        }
+        assert_eq!(p.own(&dir, "gamma").as_deref(), Some("1.20"), "{way}");
+        p.save_for_driving();
+        let saved = driving(&dir);
+        assert_eq!(saved["gamma"], "1.05", "{way}: {saved:?}");
+        assert_eq!(saved["brightness"], "2", "{way}: {saved:?}");
+        assert!(saved.contains_key("shader"), "{way}: {saved:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A setting that was inherited is inherited again once taken back: View
+/// leaves no line of the game's own, for it or for the picture style the
+/// change turned Custom.
+#[test]
+fn a_change_taken_back_leaves_no_line_of_the_games_own() {
+    use egui::Key;
+    let dir = folder("dock-inherited");
+    seed(&dir);
+    let kind = dir.join("scopes/kind-driving.txt");
+    let text = std::fs::read_to_string(&kind).unwrap() + "bloom = 50\n";
+    std::fs::write(&kind, text).unwrap();
+    let mut p = Player::new(&dir, From::Game);
+    p.picture_row(tune::OVER);
+    p.key(Key::Enter).keys(tune::RENDERING, Key::Tab).keys(3, Key::ArrowDown);
+    let before = files(&dir);
+    assert_eq!(p.own(&dir, "bloom"), None);
+    p.key(Key::ArrowRight);
+    assert!(p.own(&dir, "bloom").is_some());
+    p.undo();
+    assert_eq!((p.own(&dir, "bloom"), p.own(&dir, "preset")), (None, None), "{:?}", files(&dir));
+    assert!(differing(&before["daytona/settings.txt"], &files(&dir)["daytona/settings.txt"]).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// One undo takes back all of a cell's steps, until another cell is gone to.
+#[test]
+fn one_undo_returns_a_cell_to_where_it_was_before_it_was_set() {
+    use egui::Key;
+    let dir = folder("dock-held");
+    let mut p = Player::dock(&dir);
+    p.key(Key::Tab);
+    let was = p.scene().s.brightness;
+    p.keys(3, Key::ArrowRight).undo();
+    assert_eq!(p.scene().s.brightness, was, "keys");
+    for _ in 0..3 {
+        p.pad(Nav::Right);
+    }
+    p.pad(Nav::View);
+    assert_eq!(p.scene().s.brightness, was, "pad");
+    p.key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowUp);
+    p.keys(2, Key::ArrowRight).undo();
+    assert_eq!(p.scene().s.brightness, was + 1, "since it was come back to");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Saving one setting leaves the visit's others to be saved, and View takes
+/// the save back, also once its notice has gone.
+#[test]
+fn after_a_save_the_dock_says_so_and_keeps_the_other_changes() {
+    use egui::Key;
+    let dir = folder("dock-saved-one");
+    let mut p = Player::dock(&dir);
+    p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
+    p.key(Key::ArrowDown).key(Key::ArrowRight);
+    let (list, _) = p.save_for().unwrap();
+    assert!(format!("{list:?}").contains("All 3 settings"), "{list:?}");
+    p.send(Event::Set(save::ALL.into(), Value::Index(0)));
+    let before = files(&dir);
+    p.save_for_driving_from_open();
+    assert_ne!(files(&dir), before);
+    assert!(p.texts.iter().any(|t| t == "Undo the save"), "{:?}", p.texts);
+    let (list, _) = p.save_for().unwrap();
+    assert!(format!("{list:?}").contains("All 2 settings"), "{list:?}");
+    p.send(Event::Close);
+    p.time += 60.0;
+    p.idle();
+    p.pad(Nav::View);
+    assert_eq!(files(&dir), before, "View");
+    let (list, _) = p.save_for().unwrap();
+    assert!(format!("{list:?}").contains("All 3 settings"), "{list:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// With the switch on, "This game" has its tick and no one row's value.
+#[test]
+fn all_changes_show_no_one_value_for_this_game() {
+    use egui::Key;
+    let dir = folder("dock-this-game");
+    let mut p = Player::dock(&dir);
+    p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
+    let (list, _) = p.save_for().unwrap();
+    let text = format!("{list:?}");
+    assert!(text.contains("name: \"This game\", value: \"\""), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Search from the Compare row does not turn Compare on; a CRT control is
+/// found with the filter off, and leads to the filter.
+#[test]
+fn search_opens_the_dock_without_compare_and_finds_the_crt_controls() {
+    for (query, name) in [("brightness", "Brightness"), ("curve", "Curve"), ("screen glow", "CRT glow")] {
+        let dir = folder(&format!("dock-search-{}", query.replace(' ', "-")));
+        seed(&dir);
+        let mut p = Player::new(&dir, From::Game);
+        p.picture_row(tune::COMPARE);
+        p.send(Event::Find);
+        p.send(Event::Query(query.into()));
+        p.send(Event::Choose(0));
+        p.idle();
+        p.idle();
+        let tune = p.pages.tune.as_ref().expect("the dock");
+        assert!(!tune.compare, "{query}");
+        if query == "brightness" {
+            assert_eq!(p.pages.focused.as_deref(), Some("brightness"));
+        } else {
+            assert_eq!((tune.tab, p.pages.focused.as_deref()), (0, Some(picture::FILTER)), "{query}");
+            let said = format!("Turn a CRT filter on first: {name} is one of its controls.");
+            assert!(p.texts.iter().any(|t| t.contains(&said)), "{:?}", p.texts);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

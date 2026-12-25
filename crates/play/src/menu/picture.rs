@@ -33,7 +33,7 @@ pub(crate) struct State {
 
 impl State {
     /// One frame of Compare: the divider over the game's picture, and where
-    /// the "before" picture goes. `under_chip`: the dock's chip is up.
+    /// the "before" picture goes.
     pub(crate) fn show_wipe(&mut self, ctx: &egui::Context, style: Preset, filter: gpu::Filter, view: &View) {
         self.start_wipe();
         self.wipe_overlay(ctx, style, filter, view);

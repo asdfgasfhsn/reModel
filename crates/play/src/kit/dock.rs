@@ -302,6 +302,8 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     if let Some(dir) = down.map(zone).filter(|d| *d != 0 && cx.takes(false)) {
         let t = ui.input(|i| i.pointer.press_start_time().map_or(0.0, |at| i.time - at));
         let k = if t < 0.4 { -1 } else { ((t - 0.4) / 0.07) as i64 };
+        // (The cell being set is the focused one.)
+        cx.st.focus.focus_to(resp.id);
         match cx.st.hold.clone() {
             Some((id, n)) if id == row.id => {
                 if k > n {

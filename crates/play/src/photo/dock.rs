@@ -83,7 +83,7 @@ pub struct Dock {
     /// ids and the one with the focus.
     pub top: f32,
     pub height: f32,
-    /// What of the window is the dock's (hidden: its two buttons).
+    /// What of the window the dock's strip covers (none while hidden).
     pub rect: Option<Rect>,
     pub cells: Vec<String>,
     pub focused: Option<String>,
@@ -108,6 +108,38 @@ fn name_of(row: Row, name: &str) -> String {
         _ => name,
     }
     .to_string()
+}
+
+/// What the setting does.
+fn help_of(row: Row) -> &'static str {
+    match row {
+        Row::Frame => "The moment photographed.",
+        Row::Zoom => "A higher zoom is a narrower view, as with a longer lens.",
+        Row::Roll => "Tilts the camera to one side or the other.",
+        Row::Near => "Geometry closer to the camera than this is not drawn, to see past what is in the way.",
+        Row::Reset => "Puts the camera back where the game had it.",
+        Row::Dof => "Blurs what is nearer or farther than the focus distance.",
+        Row::Focus => "The distance that is sharp. A double-click on the picture sets it too.",
+        Row::Aperture => "The wider the opening, the stronger the blur.",
+        Row::Bokeh => "The shape that out-of-focus points of light take.",
+        Row::Exposure => "Makes the whole picture lighter or darker.",
+        Row::Contrast => "How far the darks and lights stand apart.",
+        Row::Saturation => "How strong the colours are.",
+        Row::Warmth => "Shifts the colours towards orange or blue.",
+        Row::Tint => "Shifts the colours towards magenta or green.",
+        Row::Shading => "How light is spread across the polygons.",
+        Row::Vignette => "Darkens the corners.",
+        Row::Grain => "Adds the grain of film.",
+        Row::Aberration => "Fringes of colour towards the edges, as from a cheap lens.",
+        Row::Bloom => "A glow round the bright parts.",
+        Row::Blur => "Motion blur: more frames of movement averaged into one.",
+        Row::Shutter => "How much of each frame's time the motion blur covers.",
+        Row::Letterbox => "Black bars that crop the photo to a wider shape.",
+        Row::Resolution => "The size the photo is rendered at.",
+        Row::Hud => "The game's own overlay: scores, timers and maps.",
+        Row::Background => "The game's 2D backdrop behind the 3D.",
+        Row::Depth => "Sorts surfaces by distance, dot by dot, in place of the board's polygon order.",
+    }
 }
 
 /// The value as the dock writes it.
@@ -146,7 +178,7 @@ impl Mode {
             // (A step either way of the value shown is a step of the setting.)
             _ => spec::Row::stepper(&id, &name, &["", &value, ""], 1),
         }
-        .help(&format!("{name}, for the photo only."))
+        .help(help_of(row))
     }
 
     /// The tab's cells: those of its settings that do something now.
@@ -211,7 +243,8 @@ impl Mode {
                 accept: Some("Take photo".into()),
                 triggers: Some("Zoom".into()),
                 keys: &KEYS,
-                back: if self.ui { "Back" } else { "Back to the menu" }.into(),
+                // (Either way it leaves photo mode, for the game.)
+                back: if self.ui { "Back" } else { "Back to the game" }.into(),
                 note: readout.into(),
                 hidden: !self.ui,
                 ..Default::default()

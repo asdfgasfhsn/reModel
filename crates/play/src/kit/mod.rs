@@ -694,6 +694,16 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     }
 }
 
+/// Every text among `shapes`.
+#[cfg(test)]
+pub(crate) fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    let text = |c: &egui::epaint::ClippedShape| match &c.shape {
+        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+        _ => None,
+    };
+    shapes.iter().filter_map(text).collect()
+}
+
 /// The texts among `shapes` that end in "…" for want of room.
 #[cfg(test)]
 pub(crate) fn cut_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
