@@ -100,7 +100,7 @@ impl State {
                         rect = rect.translate(vec2(0.0, size.y + 6.0 * s));
                     }
                     taken.set(rect.right() + 8.0 * s);
-                    p.rect_filled(rect, 6.0 * s, Color32::from_black_alpha(178));
+                    p.rect_filled(rect, 6.0 * s, theme::TAG_FILL);
                     p.galley(rect.min + vec2(12.0 * s, 5.0 * s), g, colour);
                 };
                 let top = vis.top() + 14.0 * s;

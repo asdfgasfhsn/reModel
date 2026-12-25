@@ -1,6 +1,6 @@
 //! Photo mode's dock: the kit's live dock, never a panel over the picture,
 //! with the tabs Camera, Time, Focus, Look, Effects and Frame. LB and RB
-//! switch tabs; up and down walk the cells and left and right change the one
+//! switch tabs; left and right walk the cells and up and down change the one
 //! focused; A takes the photo wherever the focus is, but on a button (Reset,
 //! Save this moment); LT and RT zoom. The picture the shot is drawn from never
 //! includes any of this.
@@ -232,7 +232,7 @@ impl Mode {
             navs.clear();
         }
         // (A held direction stops at the ends.)
-        let pad: Vec<(Nav, bool)> = navs.into_iter().map(|n| (n, matches!(n, Nav::Left | Nav::Right))).collect();
+        let pad: Vec<(Nav, bool)> = navs.into_iter().map(|n| (n, matches!(n, Nav::Up | Nav::Down))).collect();
         let screen = Screen {
             layout: Layout::Dock(spec::Dock {
                 scope: format!("Photo mode · {readout}"),

@@ -258,8 +258,8 @@ fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
         out.note.clone_from(&d.note);
         return out;
     }
-    h.push(hint(arrows(Cap::UpDown, Press::Up, Press::Down), "Setting", Some(Press::Down), Rank::Normal));
-    h.push(hint(arrows(Cap::Arrows, Press::Left, Press::Right), "Change", Some(Press::Right), Rank::Normal));
+    h.push(hint(arrows(Cap::Arrows, Press::Left, Press::Right), "Setting", Some(Press::Right), Rank::Normal));
+    h.push(hint(arrows(Cap::UpDown, Press::Up, Press::Down), "Change", Some(Press::Up), Rank::Normal));
     let row = match focused {
         Focused::Row(r) if r.unavailable.is_none() => Some(r),
         _ => None,

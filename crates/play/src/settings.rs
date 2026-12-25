@@ -1207,6 +1207,17 @@ use romset::datadir::DataWhy;
 
 static DATA: std::sync::OnceLock<(PathBuf, DataWhy)> = std::sync::OnceLock::new();
 
+/// In tests a folder of the run's own, not there until a test writes to it:
+/// they must neither see the settings of whoever runs them nor change them.
+#[cfg(test)]
+fn resolved() -> &'static (PathBuf, DataWhy) {
+    DATA.get_or_init(|| {
+        let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch");
+        (scratch.join(format!("play-test-data-{}", std::process::id())), DataWhy::Platform)
+    })
+}
+
+#[cfg(not(test))]
 fn resolved() -> &'static (PathBuf, DataWhy) {
     DATA.get_or_init(|| {
         let r = romset::datadir::resolve();
@@ -1317,11 +1328,6 @@ pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> 
 /// `<data dir>/scopes/<name>.txt`: a board family's, board revision's or
 /// cabinet kind's settings (`board-model2`, `board-model2a`, `kind-driving`).
 fn scope_path(name: &str) -> PathBuf {
-    // (Tests read no real data folder: a scope file there would change what
-    // every test resolves. A test that wants scopes sets them on `Settings`.)
-    #[cfg(test)]
-    return PathBuf::from("out/scratch/no-scope-files-in-tests").join(format!("{name}.txt"));
-    #[cfg(not(test))]
     data_dir().join("scopes").join(format!("{name}.txt"))
 }
 
@@ -3354,6 +3360,16 @@ mod tests {
                 assert_eq!(again.resolve(set).0.shader, gpu::Filter::Off, "{file} {old}: {text} / {game}");
                 std::fs::remove_dir_all(d).unwrap();
             }
+        }
+    }
+
+    /// What a player saved on this machine can't change a test, nor a test it.
+    #[test]
+    fn tests_have_a_data_folder_of_their_own() {
+        let own = data_dir();
+        assert_ne!(own, romset::datadir::resolve().0);
+        for p in [path(), game_path("topskatr"), scope_path("board-model2")] {
+            assert!(p.starts_with(&own) && !p.exists(), "{}", p.display());
         }
     }
 

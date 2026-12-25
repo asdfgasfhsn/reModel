@@ -3961,8 +3961,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
 
   | what | gamepad | keyboard | mouse |
   |---|---|---|---|
-  | Next or previous setting | d-pad up and down | Up and Down | click a cell |
-  | Change it | d-pad left and right (they stop at the ends) | Left and Right | the cell's arrows |
+  | Next or previous setting | d-pad left and right (they stop at the ends) | Left and Right | click a cell |
+  | Change it: up for more or the next choice, down for less or the one before | d-pad up and down (they stop at the ends) | Up and Down | the cell's arrows |
   | Open a long list; step a short value round or flip On and Off | A | Enter | click the focused cell (a long list, On and Off) |
   | Tab | LB, RB | Tab, Shift+Tab | click its name |
   | Compare on or off; hold to move the divider | tap or hold LT or RT | PageUp, PageDown | click the hint; drag the divider |

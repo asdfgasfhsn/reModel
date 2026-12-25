@@ -660,17 +660,17 @@ fn save_for_in_the_dock_offers_only_what_still_differs() {
         let dir = folder(&format!("dock-taken-back-{way}"));
         let mut p = Player::dock(&dir);
         // Screen filter and Curve.
-        p.key(Key::ArrowDown).key(Key::ArrowRight).keys(3, Key::ArrowDown).key(Key::ArrowRight);
+        p.key(Key::ArrowRight).key(Key::ArrowUp).keys(3, Key::ArrowRight).key(Key::ArrowUp);
         // Brightness and Gamma.
-        p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
+        p.key(Key::Tab).key(Key::ArrowUp).key(Key::ArrowRight).key(Key::ArrowUp);
         assert_eq!(p.own(&dir, "gamma").as_deref(), Some("1.25"), "{way}");
         match way {
             "view" => drop(p.undo()),
-            "hand" => drop(p.key(Key::ArrowLeft)),
+            "hand" => drop(p.key(Key::ArrowDown)),
             _ => {
-                p.key(Key::ArrowLeft).key(Key::ArrowRight).key(Key::Delete);
+                p.key(Key::ArrowDown).key(Key::ArrowUp).key(Key::Delete);
                 // (Its own 1.20 is gone with Del: put back by hand.)
-                p.keys(3, Key::ArrowRight);
+                p.keys(3, Key::ArrowUp);
             }
         }
         assert_eq!(p.own(&dir, "gamma").as_deref(), Some("1.20"), "{way}");
@@ -696,10 +696,10 @@ fn a_change_taken_back_leaves_no_line_of_the_games_own() {
     std::fs::write(&kind, text).unwrap();
     let mut p = Player::new(&dir, From::Game);
     p.picture_row(tune::OVER);
-    p.key(Key::Enter).keys(tune::RENDERING, Key::Tab).keys(3, Key::ArrowDown);
+    p.key(Key::Enter).keys(tune::RENDERING, Key::Tab).keys(3, Key::ArrowRight);
     let before = files(&dir);
     assert_eq!(p.own(&dir, "bloom"), None);
-    p.key(Key::ArrowRight);
+    p.key(Key::ArrowUp);
     assert!(p.own(&dir, "bloom").is_some());
     p.undo();
     assert_eq!((p.own(&dir, "bloom"), p.own(&dir, "preset")), (None, None), "{:?}", files(&dir));
@@ -715,15 +715,15 @@ fn one_undo_returns_a_cell_to_where_it_was_before_it_was_set() {
     let mut p = Player::dock(&dir);
     p.key(Key::Tab);
     let was = p.scene().s.brightness;
-    p.keys(3, Key::ArrowRight).undo();
+    p.keys(3, Key::ArrowUp).undo();
     assert_eq!(p.scene().s.brightness, was, "keys");
     for _ in 0..3 {
-        p.pad(Nav::Right);
+        p.pad(Nav::Up);
     }
     p.pad(Nav::View);
     assert_eq!(p.scene().s.brightness, was, "pad");
-    p.key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowUp);
-    p.keys(2, Key::ArrowRight).undo();
+    p.key(Key::ArrowUp).key(Key::ArrowRight).key(Key::ArrowLeft);
+    p.keys(2, Key::ArrowUp).undo();
     assert_eq!(p.scene().s.brightness, was + 1, "since it was come back to");
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -735,8 +735,8 @@ fn after_a_save_the_dock_says_so_and_keeps_the_other_changes() {
     use egui::Key;
     let dir = folder("dock-saved-one");
     let mut p = Player::dock(&dir);
-    p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
-    p.key(Key::ArrowDown).key(Key::ArrowRight);
+    p.key(Key::Tab).key(Key::ArrowUp).key(Key::ArrowRight).key(Key::ArrowUp);
+    p.key(Key::ArrowRight).key(Key::ArrowUp);
     let (list, _) = p.save_for().unwrap();
     assert!(format!("{list:?}").contains("All 3 settings"), "{list:?}");
     p.send(Event::Set(save::ALL.into(), Value::Index(0)));
@@ -762,7 +762,7 @@ fn all_changes_show_no_one_value_for_this_game() {
     use egui::Key;
     let dir = folder("dock-this-game");
     let mut p = Player::dock(&dir);
-    p.key(Key::Tab).key(Key::ArrowRight).key(Key::ArrowDown).key(Key::ArrowRight);
+    p.key(Key::Tab).key(Key::ArrowUp).key(Key::ArrowRight).key(Key::ArrowUp);
     let (list, _) = p.save_for().unwrap();
     let text = format!("{list:?}");
     assert!(text.contains("name: \"This game\", value: \"\""), "{text}");
