@@ -850,8 +850,8 @@ impl Model2Bus {
     /// running: no vblank, no timer expiring, no sound UART interrupt (all
     /// `retire_insn` does besides).
     pub(crate) fn quiet_clocks(&mut self) -> u64 {
-        if self.irq_enable_written {
-            // Its retire has the UART to hold.
+        if self.irq_enable_written || self.waits.as_ref().is_some_and(|w| w.owed != 0) {
+            // The next retire has the UART to hold, or an interrupt to charge.
             return 0;
         }
         if self.events_dirty {
@@ -2178,6 +2178,18 @@ impl i960::cpu::Host for Model2Bus {
 }
 
 impl Bus for Model2Bus {
+    fn interrupt_taken(&mut self, nested: bool) {
+        if let Some(w) = &mut self.waits {
+            w.owed += i960::cost::interrupt_entry(nested);
+        }
+    }
+
+    fn interrupt_returned(&mut self) {
+        if let Some(w) = &mut self.waits {
+            w.owed += i960::cost::INTERRUPT_RETURN;
+        }
+    }
+
     #[inline]
     fn read8(&mut self, a: u32) -> u8 {
         self.read(a, 1) as u8

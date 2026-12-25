@@ -375,15 +375,14 @@ impl Timing {
 
     /// Run one instruction and charge it.
     pub(crate) fn step(&mut self, m: &mut Machine) -> Result<(), Stop> {
-        let entry = m.cpu.ip;
+        let (entry, nested) = (m.cpu.ip, m.cpu.pc & 0x2000 != 0);
         m.bus.frame_bit_lag = self.vary.bit;
         m.cpu.take_interrupts(&mut m.bus);
         let ip = m.cpu.ip;
         let t0 = m.bus.now;
         let mut t = t0;
         if ip != entry {
-            // Interrupt entry: a call and more. *Unknown.*
-            t += self.pick(30, 50, 80);
+            t += u64::from(i960::cost::interrupt_entry(nested));
         }
         let word = m.bus.peek(ip, 4).unwrap_or(0);
         let insn = match self.decoded.get(&ip) {
@@ -402,6 +401,9 @@ impl Timing {
         t += self.fetch(t, ip, insn.size);
 
         let n = insn.mnemonic;
+        if n == "ret" && m.cpu.reg(0) & 7 == 7 {
+            t += u64::from(i960::cost::INTERRUPT_RETURN);
+        }
         let load = n.starts_with("ld") && n != "lda";
         let store = n.starts_with("st");
         let words = match n {

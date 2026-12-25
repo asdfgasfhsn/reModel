@@ -29,6 +29,11 @@ pub trait Bus {
     fn write8(&mut self, addr: u32, v: u8);
     fn write16(&mut self, addr: u32, v: u16);
     fn write32(&mut self, addr: u32, v: u32);
+    /// An interrupt was taken (`nested`: in another's handler). The board
+    /// charges it with the next instruction.
+    fn interrupt_taken(&mut self, _nested: bool) {}
+    /// The `ret` running returns from an interrupt, which takes longer.
+    fn interrupt_returned(&mut self) {}
     /// Side-effect-free instruction fetch. `None` for unmapped/non-code.
     fn fetch(&self, addr: u32) -> Option<u32>;
     /// True if `addr` is read-only memory, so decoded instructions there
@@ -299,6 +304,7 @@ impl Cpu {
             if self.pending[w] == 0 {
                 self.pending_words &= !(1 << w);
             }
+            bus.interrupt_taken(self.pc & PC_INTERRUPTED != 0);
             self.take_interrupt(bus, v, level);
         }
     }
@@ -390,6 +396,9 @@ impl Cpu {
             1 | 7 => {
                 let pc = bus.read32(frame - 16);
                 let ac = bus.read32(frame - 12);
+                if ret_type == 7 {
+                    bus.interrupt_returned();
+                }
                 restore(self, bus);
                 self.ac = ac;
                 // Only supervisor code may restore the full process controls.

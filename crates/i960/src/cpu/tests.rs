@@ -8,11 +8,12 @@ const G4: u32 = 20;
 const G5: u32 = 21;
 const R4: u32 = 4;
 
-struct Ram(Vec<u8>);
+/// Memory, and the interrupts taken and returned from.
+struct Ram(Vec<u8>, Vec<&'static str>);
 
 impl Ram {
     fn new() -> Self {
-        Ram(vec![0; 0x10_0000])
+        Ram(vec![0; 0x10_0000], Vec::new())
     }
     fn at(&self, a: u32) -> usize {
         a as usize & (self.0.len() - 1)
@@ -25,6 +26,12 @@ impl Ram {
 }
 
 impl Bus for Ram {
+    fn interrupt_taken(&mut self, nested: bool) {
+        self.1.push(if nested { "nested" } else { "taken" });
+    }
+    fn interrupt_returned(&mut self) {
+        self.1.push("returned");
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.0[self.at(a)]
     }
@@ -432,6 +439,32 @@ fn interrupt_enters_and_returns() {
     assert_eq!(cpu.ac, 0b010);
     cpu.step(&mut ram).unwrap();
     assert_eq!((cpu.r[G0 as usize], cpu.r[G1 as usize], cpu.r[G2 as usize]), (1, 2, 9));
+}
+
+/// The board is told of every interrupt taken, whether in another's handler,
+/// and every return from one, but not of plain calls and returns.
+#[test]
+fn the_board_hears_of_interrupts_and_their_returns() {
+    let (mut cpu, mut ram) = setup(&[mov_lit(1, G0), mov_lit(2, G1)]);
+    let table = 0x7000;
+    cpu.prcb = 0x6000;
+    (cpu.int_table, cpu.int_stack) = (table, 0xa000);
+    for (vector, handler) in [(0x52u32, 0x3000), (0x92, 0x3100)] {
+        ram.write32(table + 36 + (vector - 8) * 4, handler);
+        ram.load(handler, &[mov_lit(9, G2), RET]);
+    }
+    cpu.pc = PC_SUPERVISOR;
+    cpu.step(&mut ram).unwrap();
+    assert!(ram.1.is_empty());
+    cpu.post_interrupt(0x52);
+    cpu.step(&mut ram).unwrap(); // the first handler's mov
+    cpu.post_interrupt(0x92);
+    cpu.step(&mut ram).unwrap(); // the second's
+    assert_eq!(ram.1, ["taken", "nested"]);
+    cpu.step(&mut ram).unwrap(); // its ret
+    cpu.step(&mut ram).unwrap(); // the first's
+    assert_eq!(cpu.ip, 0x1004);
+    assert_eq!(ram.1, ["taken", "nested", "returned", "returned"]);
 }
 
 #[test]

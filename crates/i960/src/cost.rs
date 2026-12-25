@@ -144,6 +144,22 @@ impl Costs {
     }
 }
 
+/// Clocks from an interrupt to its handler's first instruction: Intel,
+/// *32-Bit Embedded Controller Handbook* (1989), 80960KB Hardware Reference,
+/// 3.9.9, table 5 (base interrupt latency 85, broken down in table 6), and
+/// table 7 for one taken in another's handler (14 more).
+pub fn interrupt_entry(nested: bool) -> u32 {
+    if nested {
+        85 + 14
+    } else {
+        85
+    }
+}
+
+/// What returning from an interrupt takes beyond a plain `ret`'s 7 clocks: 78
+/// in all (table 5, "Return").
+pub const INTERRUPT_RETURN: u32 = 78 - 7;
+
 /// The cache lines instruction `i` is in.
 pub fn lines(i: &Insn) -> std::ops::RangeInclusive<u32> {
     (i.addr >> 4)..=((i.addr + i.size - 1) >> 4)

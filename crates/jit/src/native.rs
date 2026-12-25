@@ -1547,6 +1547,12 @@ impl<H: JitHost> Plain<'_, H> {
 }
 
 impl<H: JitHost> i960::cpu::Bus for Plain<'_, H> {
+    fn interrupt_taken(&mut self, nested: bool) {
+        self.h.interrupt_taken(nested);
+    }
+    fn interrupt_returned(&mut self) {
+        self.h.interrupt_returned();
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.read(a, 1).map_or_else(|| self.h.read8(a), |v| v as u8)
     }

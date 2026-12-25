@@ -148,6 +148,12 @@ impl Mapped {
 }
 
 impl Bus for Mapped {
+    fn interrupt_taken(&mut self, nested: bool) {
+        self.owed += 1 + nested as u32;
+    }
+    fn interrupt_returned(&mut self) {
+        self.owed += 16;
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.read(a, 1) as u8
     }
@@ -439,4 +445,13 @@ fn the_helpers_plain_bus_matches_the_machine() {
         }
     }
     assert!(x.mem == y.mem && x.writes == y.writes && x.gens == y.gens && x.io == y.io);
+    // An interrupt a fallback lets in (`modpc`), and a return from one, are
+    // the board's to charge there too.
+    let fast = y.fast.as_ptr();
+    y.owed = 0;
+    let mut p = Plain { h: &mut *y, fast };
+    p.interrupt_taken(false);
+    p.interrupt_taken(true);
+    p.interrupt_returned();
+    assert_eq!(y.owed, 1 + 2 + 16);
 }
