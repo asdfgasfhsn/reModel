@@ -4230,8 +4230,7 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
 Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher and the
-Players screen), static TrueType because egui doesn't instance variable
+(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher), static TrueType because egui doesn't instance variable
 fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
 `THIRD-PARTY-NOTICES.txt`.
 

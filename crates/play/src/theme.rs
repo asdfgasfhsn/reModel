@@ -5,7 +5,7 @@
 //! layout serves a laptop window and a 4K screen alike.
 //!
 //! Headings are Inter Bold in sentence case, like the rest in Inter. The
-//! Classic launcher and the Players screen keep Exo 2 Black Italic capitals.
+//! Classic launcher keeps Exo 2 Black Italic capitals.
 //! Both faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
 use egui::{
