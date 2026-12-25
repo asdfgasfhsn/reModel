@@ -58,6 +58,8 @@ pub enum Action {
     /// Leave the game for the launcher.
     Games,
     /// System settings: open the folder chooser.
+    /// System settings chose the launcher.
+    Launcher(crate::library::Style),
     ChooseFolder(Folder),
     /// Start the game again from power-on.
     Reset,
@@ -1274,6 +1276,7 @@ mod tests {
                 Action::Save(_) => "save",
                 Action::Load(_) => "load",
                 Action::Games => "games",
+                Action::Launcher(..) => "launcher",
                 Action::ChooseFolder(..) => "choose-folder",
                 Action::Reset => "reset",
                 Action::Operator => "operator",

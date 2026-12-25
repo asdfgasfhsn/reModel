@@ -77,6 +77,8 @@ pub struct SystemView {
     /// The ROM folder, and how many games are in it.
     pub rom: String,
     pub games: usize,
+    /// Which launcher the player has.
+    pub launcher: crate::library::Style,
     /// The texture packs and photos folders chosen, and where they are
     /// without (the default); how many games have a pack folder.
     pub packs: Option<String>,

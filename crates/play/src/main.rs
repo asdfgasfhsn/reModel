@@ -2876,6 +2876,7 @@ impl Play {
         let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
+            launcher: self.settings.launcher,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
@@ -7183,7 +7184,7 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::ChooseFolder(..) => {}
+                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7731,6 +7732,7 @@ impl Play {
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
         let mut choose = None;
+        let mut style = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -7767,6 +7769,7 @@ impl Play {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
+                    menu::Action::Launcher(s) => style = Some(s),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7793,6 +7796,11 @@ impl Play {
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
         self.set_vrr(vrr_pref);
+        if let Some(style) = style {
+            self.settings.launcher = style;
+            self.settings.save();
+            self.launcher.set_style(style);
+        }
         if let Some(folder) = choose {
             let now = match folder {
                 menu::Folder::Roms => Some(self.settings.rom.clone()).filter(|r| *r != settings::default_rom()),
@@ -9340,7 +9348,7 @@ impl Play {
     ) -> Play {
         let seats = pad_seats(gilrs.as_ref(), &joy);
         let splash = splash::Splash::new(opts.splash);
-        let launcher_view = settings.launcher_view;
+        let (launcher_view, launcher_style) = (settings.launcher_view, settings.launcher);
         let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
         // A stress run's changes are not the player's: no path writes them.
         settings.no_write |= stress.is_some();
@@ -9363,7 +9371,8 @@ impl Play {
             slot_cache: None,
             launcher: {
                 let mut l = launcher::Launcher::default();
-                l.mode = launcher_view;
+                l.set_style(launcher_style);
+                l.mode = launcher_view.under(launcher_style);
                 l
             },
             previews: preview::Previews::default(),

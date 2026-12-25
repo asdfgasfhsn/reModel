@@ -71,7 +71,49 @@ pub fn chosen_version(
     })
 }
 
-/// The launcher's two looks.
+/// Which launcher the player has (System settings). Each has two views.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// The game's preview over the whole window, and the Wall of covers.
+    /// The default: to change it, move `#[default]`.
+    #[default]
+    Channels,
+    /// The carousel and the grid.
+    Classic,
+}
+
+impl Style {
+    pub const ALL: [Style; 2] = [Style::Channels, Style::Classic];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Style::Channels => "Channels",
+            Style::Classic => "Classic",
+        }
+    }
+
+    /// The name the settings file keeps it under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Channels => "channels",
+            Style::Classic => "classic",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Style> {
+        Style::ALL.into_iter().find(|v| v.name() == text.trim().to_lowercase())
+    }
+
+    /// Its two views: one game, and all of them.
+    pub fn views(self) -> [ViewMode; 2] {
+        match self {
+            Style::Channels => [ViewMode::Channels, ViewMode::Wall],
+            Style::Classic => [ViewMode::Carousel, ViewMode::Grid],
+        }
+    }
+}
+
+/// The launcher's views: two a [`Style`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewMode {
     /// One game large, the next ones beside it.
@@ -79,15 +121,21 @@ pub enum ViewMode {
     Carousel,
     /// Every game as a poster, with filters.
     Grid,
+    /// One game's preview over the whole window.
+    Channels,
+    /// Every game as a cover at once, with filters.
+    Wall,
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 2] = [ViewMode::Carousel, ViewMode::Grid];
+    pub const ALL: [ViewMode; 4] = [ViewMode::Carousel, ViewMode::Grid, ViewMode::Channels, ViewMode::Wall];
 
     pub fn label(self) -> &'static str {
         match self {
             ViewMode::Carousel => "Carousel",
             ViewMode::Grid => "Grid",
+            ViewMode::Channels => "Channels",
+            ViewMode::Wall => "Wall",
         }
     }
 
@@ -96,6 +144,8 @@ impl ViewMode {
         match self {
             ViewMode::Carousel => "carousel",
             ViewMode::Grid => "grid",
+            ViewMode::Channels => "channels",
+            ViewMode::Wall => "wall",
         }
     }
 
@@ -108,7 +158,16 @@ impl ViewMode {
         match self {
             ViewMode::Carousel => ViewMode::Grid,
             ViewMode::Grid => ViewMode::Carousel,
+            ViewMode::Channels => ViewMode::Wall,
+            ViewMode::Wall => ViewMode::Channels,
         }
+    }
+
+    /// The view of `style` that does this one's job (one game, or all of
+    /// them), so that a remembered view holds across the two launchers.
+    pub fn under(self, style: Style) -> ViewMode {
+        let all = matches!(self, ViewMode::Grid | ViewMode::Wall);
+        style.views()[all as usize]
     }
 }
 
@@ -282,6 +341,21 @@ mod tests {
         assert_eq!(ViewMode::parse(" Grid "), Some(ViewMode::Grid));
         assert_eq!(ViewMode::parse("list"), None);
         assert_eq!(ViewMode::default(), ViewMode::Carousel);
+    }
+
+    #[test]
+    fn each_launcher_has_its_pair_of_views() {
+        for style in Style::ALL {
+            assert_eq!(Style::parse(style.name()), Some(style));
+            let [one, all] = style.views();
+            assert_eq!((one.other(), all.other()), (all, one));
+            for v in ViewMode::ALL {
+                assert!(style.views().contains(&v.under(style)));
+            }
+        }
+        assert_eq!(ViewMode::Grid.under(Style::Channels), ViewMode::Wall);
+        assert_eq!(ViewMode::Channels.under(Style::Classic), ViewMode::Carousel);
+        assert_eq!(Style::default(), Style::Channels);
     }
 
     #[test]

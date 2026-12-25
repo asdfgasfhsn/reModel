@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 14] = [
+pub const GLOBAL_KEYS: [&str; 15] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1068,6 +1068,7 @@ pub const GLOBAL_KEYS: [&str; 14] = [
     "recent",
     "fullscreen",
     "view",
+    "launcher",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1106,8 +1107,10 @@ pub struct Settings {
     /// and `WGPU_BACKEND` come first; a start that died in the driver
     /// saves the one that worked (docs/play.md, "Startup crash").
     pub gpu_backend: Option<crate::gpustart::Backend>,
-    /// The launcher's view (carousel or grid), kept for next time.
+    /// The launcher's view (one game or all of them), kept for next time.
     pub launcher_view: crate::library::ViewMode,
+    /// Which launcher (`launcher = channels|classic`): System settings.
+    pub launcher: crate::library::Style,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1156,6 +1159,7 @@ impl Default for Settings {
             vrr: false,
             gpu_backend: None,
             launcher_view: Default::default(),
+            launcher: Default::default(),
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1551,6 +1555,7 @@ impl Settings {
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
+                "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1604,6 +1609,9 @@ impl Settings {
         }
         if self.overlay.corner != default.corner {
             text += &format!("overlay_corner = {}\n", self.overlay.corner.name());
+        }
+        if self.launcher != Default::default() {
+            text += &format!("launcher = {}\n", self.launcher.name());
         }
         if self.vrr {
             text += "vrr = true\n";
@@ -3442,6 +3450,18 @@ mod tests {
         // A file without it, or with a name it doesn't know, is the carousel.
         assert_eq!(Settings::parse("rom = x\n").launcher_view, ViewMode::Carousel);
         assert_eq!(Settings::parse("view = list\n").launcher_view, ViewMode::Carousel);
+    }
+
+    #[test]
+    fn the_launcher_is_channels_unless_the_file_says_classic() {
+        use crate::library::Style;
+        assert_eq!(Settings::parse("rom = x\n").launcher, Style::Channels);
+        assert_eq!(Settings::parse("launcher = list\n").launcher, Style::Channels);
+        let mut s = Settings::default();
+        assert!(!s.text().contains("launcher ="), "the default is not written, so it can move");
+        s.launcher = Style::Classic;
+        assert_eq!(Settings::parse(&s.text()).launcher, Style::Classic);
+        assert!(!Settings::parse(&s.text()).defaults.contains_key("launcher"));
     }
 
     #[test]

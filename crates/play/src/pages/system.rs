@@ -4,6 +4,8 @@
 use super::{Cx, Did, Out};
 use crate::folders::shown;
 use crate::kit::spec::{Entry, Row};
+use crate::kit::Value;
+use crate::library::Style;
 use crate::menu::{Action, Folder, Page};
 use std::path::Path;
 
@@ -64,6 +66,17 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
             ),
         ];
         out.group("Folders", rows);
+        let styles = Style::ALL.map(Style::label);
+        let at = Style::ALL.iter().position(|s| *s == v.launcher).unwrap_or(0);
+        let row = Row::switch("launcher", "Launcher", styles, at)
+            .every_game()
+            .help("Channels: the game's preview over the window, and a wall of covers. Classic: carousel and grid.");
+        let row = out.row(cx, row, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
+            }
+        });
+        out.group("Games", vec![row]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

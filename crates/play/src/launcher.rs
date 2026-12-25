@@ -39,7 +39,7 @@ mod players;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::focus::Focus;
-use crate::library::{self, Continue, Filter, Sort, Start, ViewMode};
+use crate::library::{self, Continue, Filter, Sort, Start, Style, ViewMode};
 use crate::menu;
 use crate::saves::{self, SlotInfo};
 use crate::theme::{self, Chip};
@@ -197,7 +197,7 @@ impl Layout {
     pub fn backdrop(mode: ViewMode) -> (f32, f32) {
         match mode {
             ViewMode::Carousel => (0.64, 1.0),
-            ViewMode::Grid => (0.92, 0.3),
+            ViewMode::Grid | ViewMode::Channels | ViewMode::Wall => (0.92, 0.3),
         }
     }
 }
@@ -313,6 +313,8 @@ pub struct Launcher {
     /// The version of each title chosen (title to set id), kept by the
     /// player's settings.
     chosen: BTreeMap<String, String>,
+    /// Which launcher ([`Launcher::set_style`]), and its view.
+    style: Style,
     pub mode: ViewMode,
     pub filter: Filter,
     pub sort: Sort,
@@ -387,7 +389,8 @@ impl Default for Launcher {
             versions_n: HashMap::new(),
             recent: Vec::new(),
             chosen: BTreeMap::new(),
-            mode: ViewMode::default(),
+            style: Style::default(),
+            mode: ViewMode::default().under(Style::default()),
             filter: Filter::All,
             sort: Sort::default(),
             chips: vec![Filter::All],
@@ -521,6 +524,22 @@ impl Launcher {
         }
     }
 
+    /// The other launcher from now on (System settings), in the view that
+    /// does the same job, on the same game.
+    pub fn set_style(&mut self, style: Style) {
+        if self.style == style {
+            return;
+        }
+        self.style = style;
+        self.mode = self.mode.under(style);
+        self.posters.clear();
+        self.blurs.clear();
+        if !self.all.is_empty() {
+            let (all, recent) = (self.all.clone(), self.recent.clone());
+            self.set_games(&all, &recent);
+        }
+    }
+
     /// The lists, from the games, the recent, the filter and the sort.
     fn relist(&mut self) {
         self.carousel = library::list(&self.cards, &self.recent, Filter::All, Sort::Recent);
@@ -530,8 +549,8 @@ impl Launcher {
     /// The games the current view lists.
     fn view_list(&self) -> &[&'static romset::Game] {
         match self.mode {
-            ViewMode::Carousel => &self.carousel,
-            ViewMode::Grid => &self.grid,
+            ViewMode::Carousel | ViewMode::Channels => &self.carousel,
+            ViewMode::Grid | ViewMode::Wall => &self.grid,
         }
     }
 
@@ -613,8 +632,8 @@ impl Launcher {
         let n = self.view_list().len() as i32;
         let Some(at) = self.index().map(|i| i as i32).filter(|_| n > 0) else { return };
         let to = match self.mode {
-            ViewMode::Carousel => (at + d).rem_euclid(n),
-            ViewMode::Grid => (at + d).clamp(0, n - 1),
+            ViewMode::Carousel | ViewMode::Channels => (at + d).rem_euclid(n),
+            ViewMode::Grid | ViewMode::Wall => (at + d).clamp(0, n - 1),
         };
         if to != at {
             let game = self.view_list()[to as usize];
@@ -882,8 +901,8 @@ impl Launcher {
                 let p = ui.painter().clone();
                 self.paint_background(&p, &l, view);
                 match self.mode {
-                    ViewMode::Carousel => self.paint_carousel(ui, &p, &l, view, dt, &mut clicks),
-                    ViewMode::Grid => self.paint_grid(ui, &p, &l, view, &mut clicks),
+                    ViewMode::Carousel | ViewMode::Channels => self.paint_carousel(ui, &p, &l, view, dt, &mut clicks),
+                    ViewMode::Grid | ViewMode::Wall => self.paint_grid(ui, &p, &l, view, &mut clicks),
                 }
                 self.paint_top(ui, &p, &l, view, &mut clicks);
                 let hints = self.home_hints(view.cont.is_some());
@@ -1032,7 +1051,7 @@ impl Launcher {
     fn paint_background(&self, p: &Painter, l: &Layout, view: &View) {
         let s = l.screen;
         match self.mode {
-            ViewMode::Carousel => {
+            ViewMode::Carousel | ViewMode::Channels => {
                 let cover = |tex: egui::TextureId, uv: Rect, alpha: u8| {
                     p.image(tex, s, uv, Color32::from_white_alpha(alpha));
                 };
@@ -1060,7 +1079,7 @@ impl Launcher {
                 hgradient(p, Rect::from_min_max(s.min, pos2(mid, s.bottom())), a, b);
                 hgradient(p, Rect::from_min_max(pos2(mid, s.top()), s.max), b, c);
             }
-            ViewMode::Grid => {
+            ViewMode::Grid | ViewMode::Wall => {
                 // A cool glow at the top right fading to black.
                 let glow = Color32::from_rgba_unmultiplied(15, 42, 68, 200);
                 vgradient(
@@ -1173,7 +1192,8 @@ impl Launcher {
         }
         // The view switch, at the right (the carousel's count beside it).
         let font = FontId::new(18.0 * u, theme::bold());
-        let labels = ViewMode::ALL.map(|m| m.label());
+        let views = self.style.views();
+        let labels = views.map(|m| m.label());
         let widths: Vec<f32> =
             labels.iter().map(|t| p.layout_no_wrap(t.to_string(), font.clone(), FG).size().x + 40.0 * u).collect();
         let total = widths.iter().sum::<f32>() + 16.0 * u;
@@ -1193,7 +1213,7 @@ impl Launcher {
         let capsule = Rect::from_min_size(pos2(right - total, l.top.center().y - 25.0 * u), vec2(total, 50.0 * u));
         p.rect_filled(capsule, 999.0, Color32::from_white_alpha(20));
         let mut sx = capsule.left() + 8.0 * u;
-        for (mode, w) in ViewMode::ALL.into_iter().zip(widths) {
+        for (mode, w) in views.into_iter().zip(widths) {
             let seg = Rect::from_min_size(pos2(sx, capsule.top() + 5.0 * u), vec2(w, capsule.height() - 10.0 * u));
             let id = button_id(mode.name());
             let (r, hit) = control(&mut self.focus, ui, id, seg);
@@ -1884,7 +1904,9 @@ mod tests {
         fn new(ids: &[&str], recent: &[&str]) -> Rig {
             let ctx = egui::Context::default();
             theme::install(&ctx);
+            // The tests of the carousel and the grid: the Classic launcher.
             let mut l = Launcher { lan_off: true, ..Default::default() };
+            l.set_style(Style::Classic);
             let recent: Vec<String> = recent.iter().map(|s| s.to_string()).collect();
             l.set_games(&games(ids), &recent);
             let mut rig = Rig {
@@ -2392,7 +2414,7 @@ mod tests {
 
     #[test]
     fn every_control_is_reachable_from_the_pad() {
-        for mode in ViewMode::ALL {
+        for mode in Style::Classic.views() {
             let mut r = Rig::new(&SET, &["stcc"]);
             r.cont = continuing("stcc", Start::Resume);
             r.l.set_mode(mode);
@@ -2425,6 +2447,7 @@ mod tests {
                     ("Sort", button_id("sort")),
                     ("a hint", Id::unique(("hint", 1))),
                 ],
+                ViewMode::Channels | ViewMode::Wall => unreachable!("Classic's two views"),
             };
             for (what, id) in must {
                 assert!(seen.contains(&id), "{mode:?}: the pad never reached {what}");
@@ -2471,7 +2494,7 @@ mod tests {
 
     #[test]
     fn text_is_never_under_14_points_at_720p() {
-        for mode in ViewMode::ALL {
+        for mode in Style::Classic.views() {
             for cont in [None, continuing("stcc", Start::Resume)] {
                 let mut r = Rig::new(&SET, &["stcc"]);
                 r.cont = cont;
@@ -2553,7 +2576,7 @@ mod tests {
     /// and the keyboard moving it.
     #[test]
     fn draws_headless() {
-        for mode in ViewMode::ALL {
+        for mode in Style::Classic.views() {
             for (size, ppp) in [
                 (vec2(1920.0, 1080.0), 1.0),
                 (vec2(3840.0, 2160.0), 2.0),
