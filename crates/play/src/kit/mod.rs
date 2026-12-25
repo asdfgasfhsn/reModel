@@ -983,11 +983,6 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
                 cx.open(Open { row: r.id.clone(), options: true });
             }
         }
-        (Press::Extra | Press::Tune, _) => {
-            if let Some(r) = usable.filter(|r| r.dock) {
-                cx.out.push(Event::Tune(r.id.clone()));
-            }
-        }
         (Press::Remove, _) => {
             if let Some(r) = row.filter(|r| r.changed.is_some()) {
                 cx.out.push(Event::Remove(r.id.clone()));

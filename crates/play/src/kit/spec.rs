@@ -143,8 +143,6 @@ pub struct Row {
     pub pattern: Option<String>,
     /// The detail panel's line on where the value comes from.
     pub scope_line: Option<String>,
-    /// One of the rows that can be tuned over the game (the Live dock).
-    pub dock: bool,
     /// What the hint bar says A does here, where "Open" says too little.
     pub accept_hint: Option<String>,
 }
@@ -312,11 +310,6 @@ impl Row {
 
     pub fn help(mut self, text: &str) -> Row {
         self.help = text.into();
-        self
-    }
-
-    pub fn dock(mut self) -> Row {
-        self.dock = true;
         self
     }
 

@@ -135,8 +135,6 @@ pub enum Event {
     Section(usize),
     SubTab(usize),
     SaveFor(String),
-    /// Open the dock on this row.
-    Tune(String),
     /// Remove this game's own value.
     Remove(String),
     Undo,

@@ -133,7 +133,7 @@ fn borrowed(cx: &Cx, out: &mut Out, build: fn(&Cx, &mut Out), ids: &[&str]) -> V
     if let Control::Presets { cards, at } = &row.control {
         row.control = Control::Stepper { choices: cards.iter().map(|c| c.title.clone()).collect(), at: *at };
     }
-    (row.scope, row.changed, row.dock) = (Scope::None, None, false);
+    (row.scope, row.changed) = (Scope::None, None);
     let id = row.id.clone();
     if let Some(w) = from.wired.into_iter().find(|w| w.id == id) {
         out.wired.push(Wired { keys: Keys::default(), ..w });

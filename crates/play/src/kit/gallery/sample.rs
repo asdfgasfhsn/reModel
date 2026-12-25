@@ -78,7 +78,6 @@ fn slider(value: f32, min: f32, max: f32, step: f32, decimals: usize, unit: &str
 fn brightness(id: &str, name: &str, value: f32) -> Row {
     Row::new(id, name, Control::Slider(slider(value, -50.0, 50.0, 5.0, 0, "")))
         .saved_per_game()
-        .dock()
         .help("How light the whole picture is. Leave it at 0 unless your screen is very dark or very bright.")
 }
 
@@ -92,15 +91,12 @@ fn presets() -> Row {
     ];
     Row::new("style", "Picture style", Control::Presets { cards, at: 2 })
         .saved_per_game()
-        .dock()
         .help("A starting point for the whole picture. Each one sets several rows of Fine tuning at once.")
 }
 
 fn black_level() -> Row {
-    let mut row = Row::stepper("black", "Black level", &["As the game", "Deeper", "Deepest"], 1)
-        .changed("This game")
-        .dock()
-        .help(
+    let mut row =
+        Row::stepper("black", "Black level", &["As the game", "Deeper", "Deepest"], 1).changed("This game").help(
             "How dark black is. As the game leaves it alone. Deeper and Deepest make the darkest greys darker. \
              Use them if black looks grey on your screen.",
         );

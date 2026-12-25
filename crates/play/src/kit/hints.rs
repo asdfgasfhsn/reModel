@@ -179,10 +179,6 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             } else if row.changed.is_some() && pad {
                 h.push(one(Press::SaveFor, "Remove", Rank::Normal));
             }
-            if row.dock {
-                let press = if pad { Press::Extra } else { Press::Tune };
-                h.push(one(press, "Tune over the game", Rank::First));
-            }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
                 out.note = remove_note(place);
             }

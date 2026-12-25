@@ -412,7 +412,7 @@ fn kinds_rows() -> Vec<Row> {
     };
     let slider = Slider { min: 0.0, max: 10.0, step: 1.0, value: 10.0, ..Slider::default() };
     vec![
-        Row::stepper("stepper", "Stepper", &["One", "Two", "Three"], 2).saved_per_game().dock(),
+        Row::stepper("stepper", "Stepper", &["One", "Two", "Three"], 2).saved_per_game(),
         Row::switch("switch", "Switch", ["Off", "On"], 0),
         Row::new("slider", "Slider", Control::Slider(slider)),
         Row::list("list", "List", &["a", "b", "c", "d", "e", "f", "g"], 3),
@@ -704,16 +704,13 @@ fn typing_keeps_on_enter_and_drops_on_esc_and_needs_a_keyboard() {
 
 #[test]
 fn every_pad_action_has_a_key() {
-    let changed = Row::stepper("s", "Stepper", &["a", "b", "c"], 0).changed("This game").dock();
+    let changed = Row::stepper("s", "Stepper", &["a", "b", "c"], 0).changed("This game");
     let mut r = Rig::page(vec![changed]);
     let shift = egui::Modifiers::SHIFT;
     let ctrl = egui::Modifiers::COMMAND;
     let save = vec![Event::SaveFor("s".into())];
     assert_eq!(r.pad(Nav::Saves), save);
     assert_eq!(r.press(egui::Key::S), save);
-    let tune = vec![Event::Tune("s".into())];
-    assert_eq!(r.pad(Nav::Continue), tune);
-    assert_eq!(r.press(egui::Key::T), tune);
     assert_eq!(r.pad(Nav::NextGroup), vec![Event::Section(1)]);
     assert_eq!(r.press(egui::Key::Tab), vec![Event::Section(1)]);
     assert_eq!(r.pad(Nav::PrevGroup), vec![Event::Section(2)]);

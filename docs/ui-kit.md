@@ -155,7 +155,7 @@ next `Screen` says so.
 | `Back` | one level back; on the top page, close |
 | `PreviousStep` | Back on a step whose `back` says so |
 | `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
-| `SaveFor(id)`, `Remove(id)`, `Tune(id)` | X or S on a row whose `scope` is `PerGame`; Del on a marked row (and the pad's X on one that can't be saved); Y or T |
+| `SaveFor(id)`, `Remove(id)` | X or S on a row whose `scope` is `PerGame`; Del on a marked row (and the pad's X on one that can't be saved) |
 | `Undo`, `Find` | View or Ctrl+Z (Cmd+Z on a Mac); "/" |
 | `Slot(id)`, `Device(id, i)` | a save slot; a Device card's button |
 | `Button(i)` | a step's or a Question's button |
