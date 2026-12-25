@@ -68,11 +68,34 @@ pub struct Stats {
     pub copied: usize,
 }
 
+/// A second machine built before there is a real one to copy, on any
+/// thread: building it (and loading its ROM set) is most of what turning
+/// run-ahead on costs.
+pub struct Spare(Box<Machine>);
+
+// SAFETY: the invariant of `photo::Shadow` (guarded in `lib.rs` by the SAFETY
+// note above `Machine` and its test): the only non-`Send` part of a `Machine`
+// is the i960's instruction cache, shared with no other machine. This one is
+// new: it has not run, has no JIT and no remote geometrizer, and moves whole.
+#[allow(unsafe_code)]
+unsafe impl Send for Spare {}
+
+impl Spare {
+    pub fn new(roms: &RomSet) -> Self {
+        Spare(Box::new(Machine::new(roms)))
+    }
+}
+
 impl RunAhead {
     /// Run-ahead of `frames` (1 to [`MAX_FRAMES`]) for `real`, built from
     /// `roms`, running the way it does ([`Machine::configure_like`]).
     pub fn new(roms: &RomSet, real: &mut Machine, frames: u32) -> Self {
-        let mut shadow = Box::new(Machine::new(roms));
+        Self::from_spare(Spare::new(roms), real, frames)
+    }
+
+    /// [`RunAhead::new`] with the second machine already built.
+    pub fn from_spare(spare: Spare, real: &mut Machine, frames: u32) -> Self {
+        let mut shadow = spare.0;
         shadow.configure_like(real);
         RunAhead {
             shadow,
@@ -82,6 +105,18 @@ impl RunAhead {
             marks_loads: real.loads(),
             stats: Stats::default(),
         }
+    }
+
+    /// Take up again after a while off: `real` has run, loaded or changed
+    /// how it runs since. The next [`RunAhead::run`] copies all of it, and
+    /// smooth motion starts afresh.
+    pub fn resume(&mut self, real: &mut Machine, frames: u32) {
+        self.shadow.configure_like(real);
+        self.shadow.bus.geo.set_smooth(false);
+        self.marks = CopyMarks::default();
+        self.marks_loads = real.loads();
+        self.from = None;
+        self.set_frames(frames);
     }
 
     pub fn frames(&self) -> u32 {
@@ -152,5 +187,55 @@ impl RunAhead {
     /// The shadow, as last run (tests and checks).
     pub fn shadow(&mut self) -> &mut Machine {
         &mut self.shadow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A machine whose program branches to itself: frames pass.
+    fn idling() -> (RomSet, Machine) {
+        let game = romset::games::find("topskatr").expect("a game");
+        let mut program = vec![0; 0x1000];
+        // The start address (the boot record's fourth word), and `b .` there.
+        program[12..16].copy_from_slice(&0x100u32.to_le_bytes());
+        program[0x100..0x104].copy_from_slice(&0x0800_0000u32.to_le_bytes());
+        let roms = RomSet { game, program, chips: vec![Vec::new(); game.files.len()], sources: Vec::new() };
+        let m = Machine::new(&roms);
+        (roms, m)
+    }
+
+    /// One frame of a game that changes RAM, with its run-ahead if on.
+    fn frame(m: &mut Machine, ra: Option<&mut RunAhead>, n: u32) {
+        m.bus.poke(0x50_0000 + n * 0x404, n + 1, 4);
+        m.run_slice(u64::MAX).expect("runs");
+        if let Some(ra) = ra {
+            ra.run(m).expect("runs ahead");
+        }
+    }
+
+    #[test]
+    fn run_ahead_turned_off_and_on_is_as_if_never_off() {
+        let (roms, mut steady) = idling();
+        let mut toggled = Machine::new(&roms);
+        let mut on = RunAhead::new(&roms, &mut steady, 2);
+        let mut again = RunAhead::from_spare(Spare::new(&roms), &mut toggled, 2);
+        for n in 0..40 {
+            // Off from frame 10 to 30, the game running on.
+            let off = (10..30).contains(&n);
+            if n == 30 {
+                again.resume(&mut toggled, 2);
+                assert!(!again.is_ahead_of(&toggled), "nothing run ahead yet");
+            }
+            frame(&mut steady, Some(&mut on), n);
+            frame(&mut toggled, (!off).then_some(&mut again), n);
+            if !off {
+                assert_eq!(again.shadow().bus.state_hash(), on.shadow().bus.state_hash(), "shown frame {n}");
+                assert_eq!(again.shadow().frames, on.shadow().frames);
+            }
+        }
+        assert_eq!(toggled.bus.state_hash(), steady.bus.state_hash());
+        assert!(toggled.frames >= 40, "frames passed: {}", toggled.frames);
     }
 }

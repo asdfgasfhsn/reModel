@@ -276,6 +276,8 @@ pub struct GameJob {
     pub forget_ram: bool,
     /// Start temporal anti-aliasing's accumulation again.
     pub reset_history: bool,
+    /// The game is paused (`gpu::Renderer::set_still`).
+    pub still: bool,
     pub quality: gpu::Quality,
     /// The look (ink outlines, toon lighting; `gpu::Renderer::set_look`).
     pub look: Option<std::sync::Arc<model2::look::Look>>,
@@ -405,7 +407,9 @@ fn draw_game_on(
     r.set_light_rules(job.rules.0, job.rules.1);
     let temporal = r.set_quality(job.quality).temporal > 0;
     r.set_look(job.look.clone());
+    r.set_still(job.still);
     r.warm();
+    r.warm_filters(format);
     // Compare: the original's picture first, so what the renderer keeps of
     // the last frame drawn (shading and texture pack counts) is the chosen
     // one's.

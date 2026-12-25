@@ -11,6 +11,7 @@
 
 use crate::filter::ScreenFilter;
 use crate::stamps::Stamps;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A kept picture: its texture, for a size and format, and its view.
 struct Kept {
@@ -56,17 +57,95 @@ fn whole(view: &wgpu::TextureView) -> Into<'_> {
     Into { label: "screen filter", view, load, viewport: None, scissor: None }
 }
 
+/// Every filter pass's entry point, with its target's format when that is not
+/// the picture's.
+#[cfg(not(target_arch = "wasm32"))]
+const ENTRIES: [(&str, Option<wgpu::TextureFormat>); 6] = [
+    ("fs_pixels", None),
+    ("fs_crt", None),
+    ("fs_copy", None),
+    ("fs_lines", Some(LINES_FORMAT)),
+    ("fs_bright", Some(GLOW_FORMAT)),
+    ("fs_half", Some(GLOW_FORMAT)),
+];
+
+/// A pipeline made once: a thread that asks while another builds it waits.
+type Cell = Arc<OnceLock<wgpu::RenderPipeline>>;
+/// The pipelines made: entry point and target format.
+type Made = Vec<(&'static str, wgpu::TextureFormat, Cell)>;
+
+/// The passes' pipelines, shared with the thread that builds them ahead.
+#[derive(Clone)]
+struct Pipelines {
+    /// One source picture; and the CRT's, with its lines and glow copies.
+    one: wgpu::BindGroupLayout,
+    crt: wgpu::BindGroupLayout,
+    shader: wgpu::ShaderModule,
+    made: Arc<Mutex<Made>>,
+}
+
+impl Pipelines {
+    fn get(&self, device: &wgpu::Device, entry: &'static str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        let cell = {
+            let mut made = self.made.lock().unwrap();
+            match made.iter().find(|p| p.0 == entry && p.1 == format) {
+                Some(p) => p.2.clone(),
+                None => {
+                    made.push((entry, format, Cell::default()));
+                    made[made.len() - 1].2.clone()
+                }
+            }
+        };
+        cell.get_or_init(|| self.make(device, entry, format)).clone()
+    }
+
+    fn make(&self, device: &wgpu::Device, entry: &'static str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+        let bind = if entry == "fs_crt" { &self.crt } else { &self.one };
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("screen filter"),
+            bind_group_layouts: &[Some(bind)],
+            immediate_size: 0,
+        });
+        crate::pipes::build(
+            device,
+            "screen filter",
+            &wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            },
+        )
+    }
+}
+
 pub(crate) struct Screen {
     /// Draw over what `target` holds instead of clearing it first (a
     /// picture in part of a shared target).
     pub keep: bool,
-    /// One source picture; and the CRT's, with its lines and glow copies.
-    one: wgpu::BindGroupLayout,
-    crt: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    shader: wgpu::ShaderModule,
-    /// The pipelines made: entry point and target format.
-    pipelines: Vec<(&'static str, wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    pipes: Pipelines,
+    /// The picture formats [`Screen::warm`] has built for.
+    warmed: Vec<wgpu::TextureFormat>,
     /// The compose pass's output for the filter to read, and the picture
     /// the wipe draws from.
     input: Option<Kept>,
@@ -112,11 +191,9 @@ impl Screen {
         });
         Screen {
             keep: false,
-            one,
-            crt,
+            pipes: Pipelines { one, crt, shader, made: Default::default() },
+            warmed: Vec::new(),
             sampler,
-            shader,
-            pipelines: Vec::new(),
             input: None,
             before: None,
             lines: None,
@@ -140,46 +217,28 @@ impl Screen {
         entry: &'static str,
         format: wgpu::TextureFormat,
     ) -> wgpu::RenderPipeline {
-        if let Some(p) = self.pipelines.iter().find(|p| p.0 == entry && p.1 == format) {
-            return p.2.clone();
+        self.pipes.get(device, entry, format)
+    }
+
+    /// Build every filter's pipelines for a picture in `format` on a thread
+    /// of their own, once: switching to a filter in the middle of a game
+    /// would otherwise build them in that frame. No effect on the pictures.
+    pub fn warm(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        if self.warmed.contains(&format) {
+            return;
         }
-        let bind = if entry == "fs_crt" { &self.crt } else { &self.one };
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("screen filter"),
-            bind_group_layouts: &[Some(bind)],
-            immediate_size: 0,
-        });
-        let pipeline = crate::pipes::build(
-            device,
-            "screen filter",
-            &wgpu::RenderPipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            },
-        );
-        self.pipelines.push((entry, format, pipeline.clone()));
-        pipeline
+        self.warmed.push(format);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (pipes, device) = (self.pipes.clone(), device.clone());
+            crate::pipes::ahead_thread(move || {
+                for (entry, lines) in ENTRIES {
+                    pipes.get(&device, entry, lines.unwrap_or(format));
+                }
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = device;
     }
 
     fn kept(
@@ -239,7 +298,7 @@ impl Screen {
         for (binding, view) in [1, 3, 4, 5].into_iter().zip(textures) {
             entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
         }
-        let layout = if textures.len() > 1 { &self.crt } else { &self.one };
+        let layout = if textures.len() > 1 { &self.pipes.crt } else { &self.pipes.one };
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("screen filter"), layout, entries: &entries })
     }
 

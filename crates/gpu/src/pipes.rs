@@ -66,6 +66,16 @@ pub fn build(device: &wgpu::Device, what: &'static str, desc: &wgpu::RenderPipel
     }
 }
 
+/// Run `build` on a thread of its own, its pipelines noted as built ahead.
+/// Without the thread, the frame that needs one builds it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn ahead_thread(build: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
+        AHEAD.set(true);
+        build();
+    });
+}
+
 /// The pipelines built since `from`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn since(from: Instant) -> Vec<Built> {
@@ -142,9 +152,7 @@ impl Raster {
             return;
         }
         let this = self.clone();
-        // Without the thread, the frame that needs one builds it.
-        let _ = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
-            AHEAD.set(true);
+        ahead_thread(move || {
             for k in keys {
                 this.get(k);
             }
