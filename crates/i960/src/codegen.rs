@@ -269,7 +269,8 @@ pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: 
     s.push_str(
         "#[allow(unused_imports)]\nuse i960::{cpu::{Bus, Cpu, Host, Stop}, Flow, InsnRef, MemRef, Operand};\n\n",
     );
-    let _ = writeln!(s, "pub const HASH: u64 = {hash:#018x};\n");
+    // (The costs are in it, so code made with others is not found.)
+    let _ = writeln!(s, "pub const HASH: u64 = {:#018x};\n", hash ^ costs.key());
     let _ = writeln!(s, "pub type Block<H> = fn(&mut Cpu, &mut H) -> Result<(), Stop>;\n");
     let (mut translated, mut total) = (0, 0);
     let order: Vec<u32> = leaders.iter().copied().collect();

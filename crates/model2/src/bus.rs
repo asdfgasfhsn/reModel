@@ -303,6 +303,9 @@ pub struct Model2Bus {
     pub uart_log: Vec<(u64, bool, u8)>,
     /// The sound link UART's transmitter, for its TxRDY interrupt.
     uart: Uart,
+    /// The instruction running wrote the interrupt enable register (never
+    /// set between instructions, so no part of the state).
+    irq_enable_written: bool,
     /// Video status bit 2 at 0x98000C. Hypothesis (from the boot code, which
     /// times how long it takes to change): toggles once per frame, or once
     /// per two frames in 30 Hz mode (`video_30hz`).
@@ -641,6 +644,7 @@ impl Model2Bus {
             video_30hz: false,
             board_ctrl: 0,
             uart: Uart::default(),
+            irq_enable_written: false,
             inputs: [0xff; 4],
             holds: Default::default(),
             gear: Default::default(),
@@ -756,6 +760,10 @@ impl Model2Bus {
             }
         }
         self.now += u64::from(clocks + self.take_waits());
+        if std::mem::take(&mut self.irq_enable_written) {
+            self.uart.hold(self.now + UART_IRQ_LATENCY);
+            self.events_dirty = true;
+        }
         self.tick_timers();
         // The UART's TxRDY pin holds request bit 10 while it's enabled: set
         // again whenever the game clears it with the transmitter ready.
@@ -842,6 +850,10 @@ impl Model2Bus {
     /// running: no vblank, no timer expiring, no sound UART interrupt (all
     /// `retire_insn` does besides).
     pub(crate) fn quiet_clocks(&mut self) -> u64 {
+        if self.irq_enable_written {
+            // Its retire has the UART to hold.
+            return 0;
+        }
         if self.events_dirty {
             self.event_at = self.compute_event_at();
             self.events_dirty = false;
@@ -1447,9 +1459,9 @@ impl Model2Bus {
             }
             0x00e8_0004 => {
                 self.irq_enable = v;
-                // The TxRDY line follows an enable write a few instructions
-                // later, not within the next one (`Uart::hold`).
-                self.uart.hold(self.now + UART_IRQ_LATENCY);
+                // The TxRDY line follows an enable write a little later,
+                // not within the next instruction (`retire_insn` holds it).
+                self.irq_enable_written = true;
                 self.events_dirty = true;
             }
             0x00f0_0000..=0x00f0_000f => {
@@ -2504,12 +2516,20 @@ macro_rules! bus_state {
         present!($m, $bus, $io; tgp2a);
         // Model 2A's timing: when its TGP is done.
         pick!($m,
-            { if let Some(t) = &$bus.waits { t.busy.save($io); } },
+            {
+                // (The cost model has none: 0, done long ago.)
+                if costs_of($bus.board).flat == 0 {
+                    $bus.waits.as_ref().map_or(0, |t| t.busy).save($io);
+                }
+            },
             {
                 let run = $bus.tgp2a.as_ref().map_or(0, |t| t.words_run());
-                if let Some(t) = &mut $bus.waits {
-                    t.busy.load($io)?;
-                    (t.words, t.owed) = (run, 0);
+                if costs_of($bus.board).flat == 0 {
+                    let mut busy = 0u64;
+                    busy.load($io)?;
+                    if let Some(t) = &mut $bus.waits {
+                        (t.busy, t.words, t.owed) = (busy, run, 0);
+                    }
                 }
             });
         pick!($m,
@@ -2660,14 +2680,16 @@ state::fields!(Timer { reload, started_at, running });
 /// One byte on the sound link: 10 bits at 31.25 kbaud, in 25 MHz cycles.
 const UART_BYTE_CYCLES: u64 = 8_000;
 
-/// Cycles from a write to the interrupt enable register to the UART's TxRDY
-/// interrupt reaching the i960: four instructions. vcop2's (and the Sega
+/// Cycles from the end of an instruction that writes the interrupt enable
+/// register to the UART's TxRDY interrupt reaching the i960: with the flat 3
+/// clocks, four instructions from the write. Counted from the end because the
+/// instruction's own cache miss comes before its write. vcop2's (and the Sega
 /// library's) command queue enables the interrupt one instruction before it
 /// stores the new queue length; an interrupt taken in between saw an empty
 /// queue, reset it, and lost the message just queued (the second of two in
 /// one frame, as stage 1's music; docs/games/vcop2.md). The number is a
 /// guess: the game needs more than one instruction, nothing bounds it above.
-const UART_IRQ_LATENCY: u64 = 12;
+const UART_IRQ_LATENCY: u64 = 9;
 
 /// The sound link UART's transmit side (an 8251-type uPD71051), as far as
 /// its TxRDY interrupt needs: bel sends its sound commands a byte per
@@ -3044,6 +3066,29 @@ pub(crate) mod tests {
         b.write32(0x00e8_0004, 0x401);
         b.retire_insn(&mut cpu, 3);
         assert_eq!(b.read32(0x00e8_0000) & IRQ_UART, 0);
+    }
+
+    /// However long the enable write itself takes (a cache miss comes before
+    /// the write), the interrupt isn't there for the next instruction:
+    /// vcop2's queue would lose its message (issue #30).
+    #[test]
+    fn uart_interrupt_waits_out_a_cache_miss_on_the_enable_write() {
+        for clocks in [1, 3, 12, 26, 49, 75, 500] {
+            let mut b = bus("vcop2");
+            let mut cpu = i960::cpu::Cpu::default();
+            b.write16(0x01c8_0002, 0x4e); // mode
+            b.write16(0x01c8_0002, 0x37); // command: transmitter on
+            b.write32(0x00e8_0004, 0x401);
+            assert_eq!(b.quiet_clocks(), 0, "the write's own retire is a full one");
+            b.retire_insn(&mut cpu, clocks);
+            assert_eq!(b.irq_request & IRQ_UART, 0, "a write of {clocks} clocks");
+            b.retire_insn(&mut cpu, 3);
+            assert_eq!(b.irq_request & IRQ_UART, 0, "the instruction after a write of {clocks} clocks");
+            for _ in 0..3 {
+                b.retire_insn(&mut cpu, 3);
+            }
+            assert_ne!(b.irq_request & IRQ_UART, 0, "and then it comes");
+        }
     }
 
     /// `copy_from` leaves the state a load of a save would (the same state

@@ -496,6 +496,62 @@ mod tests {
         assert!(other.load_state(&newer).unwrap_err().contains("newer reModel"));
     }
 
+    /// Time, the cached lines and the TGP's clock (all in a state) are the
+    /// same on the JIT as interpreted at stops anywhere, and go on the same
+    /// from a state loaded and from a copy.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn engines_keep_the_same_clocks_through_saves_and_copies() {
+        for game in ["vf2", "topskatr"] {
+            for (code, l) in [(&VBLANK[..], VBLANK_LOOP), (&STORE[..], STORE_LOOP)] {
+                let mut jit = machine(game, code, &[l], true);
+                jit.enable_jit(jit::Config { hot: 0, background: false, ..Default::default() }).unwrap();
+                let mut plain = machine(game, code, &[l], false);
+                let mut marks = crate::bus::CopyMarks::default();
+                let mut n = 1u64;
+                for i in 0..120 {
+                    n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let max = 1 + (n >> 33) % if i % 5 == 0 { 60_000 } else { 90 };
+                    assert_eq!(jit.run_slice(max).unwrap(), plain.run_slice(max).unwrap(), "{game} slice {i}");
+                    assert!(jit.clocks() == plain.clocks(), "{game} slice {i}: clocks differ");
+                    // (Not the whole state: a copy's page versions only grow.)
+                    assert!(jit.cpu.arch_state() == plain.cpu.arch_state(), "{game} slice {i}: CPUs differ");
+                    assert_eq!(jit.bus.state_hash(), plain.bus.state_hash(), "{game} slice {i}");
+                    if i % 10 == 9 {
+                        let mut loaded = machine(game, code, &[l], true);
+                        loaded.load_state(&jit.save_state()).unwrap();
+                        assert!(loaded.clocks() == plain.clocks(), "{game} slice {i}: a loaded state's clocks");
+                        let mut copy = machine(game, code, &[l], false);
+                        copy.copy_from(&mut jit, &mut marks);
+                        marks = Default::default();
+                        jit = loaded;
+                        jit.enable_jit(jit::Config { hot: 0, background: false, ..Default::default() }).unwrap();
+                        plain = copy;
+                    }
+                }
+                assert_eq!(jit.cpu.tags.iter().any(|&t| t != u32::MAX), game == "vf2", "{game}: a cache only on 2A");
+            }
+        }
+    }
+
+    /// The opt-in cost model has no cache tags of the cheap form's, but reads
+    /// and writes the board's own state format.
+    #[test]
+    fn the_cost_model_shares_model_2as_state_format() {
+        let mut m = machine("vf2", &BYTE, &[], false);
+        m.run_slice(1000).unwrap();
+        let state = m.save_state();
+        let mut t = machine("vf2", &BYTE, &[], false);
+        let level = crate::timing::Level::Mid;
+        t.timing = Some(Box::new(crate::timing::Timing::new(&crate::timing::Config { level, probe: None, log: None })));
+        let mut t = t.timed();
+        t.load_state(&state).unwrap();
+        let timed = t.save_state();
+        assert!(timed.starts_with(b"REMODEL-STATE-3\n"));
+        assert_eq!(timed.len(), state.len());
+        m.load_state(&timed).unwrap();
+    }
+
     /// Off, or with no loops, nothing is probed.
     #[test]
     fn off_switch() {

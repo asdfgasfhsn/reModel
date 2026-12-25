@@ -124,7 +124,7 @@ pub struct Timing {
 }
 
 impl Timing {
-    fn new(c: &Config) -> Self {
+    pub(crate) fn new(c: &Config) -> Self {
         Self {
             level: c.level,
             probe: c.probe,

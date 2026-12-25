@@ -118,7 +118,7 @@ impl Machine {
         cpu.set_costs(bus::costs_of(roms.game.board));
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
-        let native = recomp::i960_blocks(program_hash).map(|blocks| {
+        let native = recomp::i960_blocks(program_hash ^ cpu.costs().key()).map(|blocks| {
             let mut table = vec![None; (PROGRAM_END / 4) as usize];
             // Only word-aligned starts can be dispatched; a block at an
             // odd address (from a build before `remodel recomp` dropped
@@ -444,21 +444,27 @@ impl Machine {
         w.buf
     }
 
+    /// The time so far, the instruction cache's lines and when the 2A TGP is
+    /// done: what a lockstep compares beside the CPU.
+    pub fn clocks(&self) -> (u64, &[u32], Option<u64>) {
+        (self.bus.now, &self.cpu.tags, self.bus.waits.as_ref().map(|w| w.busy))
+    }
+
     /// The layout this machine's states have (`REMODEL-STATE-<n>`).
     fn state_format(&self) -> u32 {
-        if self.bus.waits.is_some() {
+        if bus::costs_of(self.bus.board).flat == 0 {
             STATE_FORMAT_2A
         } else {
             STATE_FORMAT
         }
     }
 
-    /// The CPU's state and, where they count, the lines its instruction
-    /// cache holds.
+    /// The CPU's state and, where the format has them (the opt-in cost model
+    /// runs without them), the lines its instruction cache holds.
     fn save_cpu(&self, w: &mut state::Writer) {
         use state::State as _;
         self.cpu.save(w);
-        if self.cpu.costs().flat == 0 {
+        if self.state_format() == STATE_FORMAT_2A {
             self.cpu.tags.save(w);
         }
     }
@@ -466,7 +472,7 @@ impl Machine {
     fn load_cpu(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
         use state::State as _;
         self.cpu.load(r)?;
-        if self.cpu.costs().flat == 0 {
+        if self.state_format() == STATE_FORMAT_2A {
             self.cpu.tags.load(r)?;
         }
         Ok(())

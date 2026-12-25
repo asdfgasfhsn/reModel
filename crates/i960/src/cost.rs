@@ -25,6 +25,17 @@ impl Costs {
     /// Three clocks an instruction.
     pub const FLAT: Costs = Costs { flat: 3, rom_miss: 0, ram_miss: 0, load: 0 };
 
+    /// What recompiled code made with these costs is told apart by, beside
+    /// its program's hash (0 for [`Costs::FLAT`]).
+    pub fn key(&self) -> u64 {
+        if *self == Costs::FLAT {
+            return 0;
+        }
+        [self.flat, self.rom_miss, self.ram_miss, self.load]
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325, |h, &v| (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3))
+    }
+
     /// Clocks to fill cache line `line` (address / 16).
     #[inline]
     pub fn miss(&self, line: u32) -> u32 {

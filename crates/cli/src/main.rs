@@ -2930,6 +2930,7 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             || n.ac != r.ac
             || n.pc != r.pc
             || n.locals != r.locals
+            || native.clocks() != reference.clocks()
         {
             println!("diverged after {} instructions, in the {how} from {ip:#x}:", r.icount);
             if how == "block" {
@@ -2942,6 +2943,10 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             }
             println!("  results: recompiled {a:?}, interpreter {b:?}");
             println!("  ip {:#x} / {:#x}  ac {:#x} / {:#x}  pc {:#x} / {:#x}", n.ip, r.ip, n.ac, r.ac, n.pc, r.pc);
+            if native.clocks() != reference.clocks() {
+                let ((t, tags, busy), (u, want, done)) = (native.clocks(), reference.clocks());
+                println!("  clocks {t} / {u}  tgp done {busy:?} / {done:?}  cached lines equal: {}", tags == want);
+            }
             if n.locals != r.locals {
                 println!("  cached frames: recompiled {:x?}", n.locals.sets());
                 println!("               interpreter {:x?}", r.locals.sets());
