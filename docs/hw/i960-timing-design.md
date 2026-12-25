@@ -29,10 +29,23 @@ and I/O and says nothing about the TGP. *Measured*, each game's missed frames:
 | `srallyc`, latest timer read near GO (107,500 fixes the second rival) | 118,958 | 119,593 | 121,008 | 121,609 |
 
 **Proposed: `rom=5/4, tgp=16`.** `srallyc` hardly cares; the others miss least.
-Missed frames are only a soft argument: a real board may have slowed down in
-these places too. The TGP's datasheet relative (MB86232, 75 ns a cycle)
-suggests 13, *inferred* for the MB86234. The delay of the frame bit after the
-vblank interrupt stays unknown and 0. With `rom=6/5`, `skytargt` reaches a
+What this rests on, and how firmly:
+
+- **The stopwatch**: the picture lasts 28 frames at this setting (*measured*,
+  14 at flat 3). A filmed cabinet gives 29 +/- 2: it fits. A capture gives
+  30.7 +/- 1: about 2 frames too quick, unless the board's frame bit flips
+  late (41,000 clocks would bring that target to about 27.7). So it's
+  acceptable, **at the quick edge**. It's one stopwatch; a second that disagrees
+  changes the setting.
+- **`tgp=16` is chosen for `vf2`'s sake; it isn't a fact about the chip.** The
+  datasheet of a relative (MB86232, 75 ns a cycle) suggests 13, *inferred* for
+  the MB86234.
+- **Missed frames are a soft argument**: a real board may have slowed down in
+  these places too.
+- **The first rival isn't fixed** (section 6), and was not used to choose.
+
+The delay of the frame bit after the vblank interrupt stays unknown and 0.
+With `rom=6/5`, `skytargt` reaches a
 480-step countdown scene earlier than in the other runs (its own wait loop at
 `0x32954`): the run took another course; it is not a hang.
 
@@ -44,21 +57,28 @@ What must stay, *measured* by leaving terms out:
 |---|---|
 | No wait for TGP results | `srallyc`'s latest read 15% low, `vf2`'s median load 45% low: **the wait must stay** |
 | Fixed clocks an instruction and a load | fits at the `mid` CPU timings, not here: with 2 an instruction and 6 a load `srallyc`'s latest read is 18% high while `vcop2`'s load is 21% low |
-| **Cache tags kept, fixed clocks a miss and a load (6)** | one set of numbers for all, below |
+| **Cache tags kept, fixed clocks a miss and a load** | one set of numbers for all seven games, below |
 
-| Game | median load, full | cheap | |
+Clocks a busy instruction (outside the idle loop, the TGP wait included),
+which compares runs that take different courses better than load a frame does:
+
+| Game | full | 6 clocks a load | 8 clocks a load |
 |---|---|---|---|
-| `manxtt` | 301,190 | 297,116 | -1% |
-| `srallyc` | 200,091 | 206,139 | +3% (latest read 116,502 for 118,958, -2%) |
-| `vcop2` | 196,009 | 185,502 | -5% |
-| `vf2` | 406,799 | 378,634 | -7% |
-| `skytargt` | 294,789 | 269,008 | -9% |
+| `manxtt` | 7.38 | +1% | +6% |
+| `srallyc` | 6.96 | -2% | +4% |
+| `vcop2` | 8.33 | -6% | -2% |
+| `vf2` | 11.08 | -8% | -4% |
+| `skytargt` | 11.27 | -7% | -3% |
+| `dynamcop` | 12.36 | -7% | -1% |
+| `motoraid` | 10.06 | -3% | +2% |
+| `srallyc`'s latest read (118,958) | | 116,502 (-2%) | 127,170 (+7%) |
 
-`dynamcop` and `motoraid` were not run in this form. 7 a load may fit better;
-not tried. So the cheap form is:
+(`dynamcop`'s median load a frame is 33% high at 8: that run stayed in a
+heavier scene from frame 2700, it isn't dearer work.) The constant lies
+between 6 and 8; 7 was not run. So the cheap form is:
 
 - **A constant per basic block**, worked out at translation: each
-  instruction's documented clocks, multi-word moves, 6 clocks a load.
+  instruction's documented clocks, multi-word moves, 6 to 8 clocks a load.
   `mulo`/`muli` get a typical 14, so no cost depends on data.
 - **The instruction cache's 32 tags**, checked once per 16-byte line a block
   enters: a compare, and on a miss a fixed cost by where the line is.
@@ -96,8 +116,8 @@ all call; no engine has its own table.
 Tests: the existing lockstep tests and `state_hash` in all three engines;
 new random programs that straddle cache lines, evict each other and end a
 frame at every offset in a block; idle skip on against off; and the cheap
-model against the full one, per game, with a limit (10% on median load) that
-fails when it drifts.
+model against the full one, per game, with a limit (10% on clocks a busy instruction) that
+fails when it drifts. Compare clocks a busy instruction, not load a frame.
 
 ## 4. Speed
 
@@ -133,11 +153,36 @@ rest is built.
 | | Effect |
 |---|---|
 | Play | Sega Rally's second rival is met later (about 17.5 s, not 8.3; cabinets 20 to 23.5). The first stays too early (5.5 s, cabinets 8.2 to 9.3): **a known gap**. Other games may slow down in heavy scenes. Every 2A game needs playing by hand |
-| Save states | The tags and the TGP's clock are new state. A machine state of an older format is **refused** today (`Machine::load_state`), for every board: the change must read the old format with empty tags and an idle TGP, or everyone loses their saves |
+| Save states | The tags and the TGP's clock are new state. A machine state of an older format is **refused** today (`Machine::load_state`), for every board: decided below, so that nobody loses a save |
 | Recordings and replays | Made before, a 2A recording diverges and says so. It needs a timing revision in the header, so that replay says "older timing" instead of blaming the game. Other boards' are unaffected |
 | Link play | Joining already needs the same reModel version on both sides, so timings can't mix. Linked 2A games (`srallyc`, `manxtt`, `motoraid`) need their link tests and a real session |
 | Hashes | Every 2A entry in `tools/expected-hashes.txt`, `tools/expected-variant-hashes.txt` and `docs/games/` changes; no other may |
 | Practice, tours, moves | Input scripts for 2A games are timed to frames: each has to be checked, some redone |
+
+### Reading old saves
+
+`REMODEL-STATE-2` is today's layout. The new state is one part, for 2A only:
+the 32 cache tags, the clock at which the TGP is done, and the fraction of a
+TGP word carried over.
+
+- **2A machines write format 3; every other board goes on writing format 2**,
+  byte for byte as now, as `REMODEL-SAVE-4` is written only when cheats are on.
+  Their saves stay readable both ways.
+- **The part goes after the TGP interface and before the geometrizer's halt**,
+  which has to stay last: it is optional and found by there being bytes left,
+  so a second optional part at the end could not be told from it.
+- **The loader accepts 2 and 3** and tells `load_parts` which. From 2 the tags
+  are empty and the TGP is done at the state's own clock: at most a few
+  thousand clocks off once, then exact. Loading an old save always gives the
+  same result, but it isn't what the old build would have played on to.
+- A format 1 state is refused, as today. An older reModel refuses a format 3
+  state with its "update reModel" message.
+- Run-ahead's copies use the same list of parts, so they carry it without
+  more work.
+- Tests: a test-only writer makes a format 2 state of a 2A machine, which must
+  load, run and save as 3; the same for a halted geometrizer; other boards'
+  states compared byte for byte with the build before; and by hand, real 2A
+  saves from 0.23.0 (they hold game memory, so none is committed).
 
 ## 7. Test plan
 
@@ -145,7 +190,7 @@ rest is built.
    every game that isn't 2A.
 2. **Engines agree**: each 2A game interpreted, on the JIT, recompiled, with
    and without idle skip, and across a save and load: the same new hash.
-3. **Against the full model**: median load and missed frames of all seven
+3. **Against the full model**: clocks a busy instruction and missed frames of all seven
    games within the limit in section 3.
 4. **Missed frames**: `vf2`'s CPU_FAIL under 2% in play, attract and a longer
    match; `dynamcop` and `skytargt` no more than in section 1.
