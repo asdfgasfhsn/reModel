@@ -3,6 +3,7 @@
 
 use super::{Cx, Did, Out};
 use crate::folders::shown;
+use crate::kit::motion::Choice;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::library::Style;
@@ -76,7 +77,16 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
             }
         });
-        out.group("Games", vec![row]);
+        let at = Choice::ALL.iter().position(|c| *c == v.motion).unwrap_or(0);
+        let motion = Row::stepper("motion", "Menu motion", &Choice::ALL.map(Choice::label), at)
+            .every_game()
+            .help("Reduced: nothing slides or grows, changes fade quickly.");
+        let motion = out.row(cx, motion, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.extend(Choice::ALL.get(*i).map(|c| Action::Motion(*c)));
+            }
+        });
+        out.group("Games", vec![row, motion]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

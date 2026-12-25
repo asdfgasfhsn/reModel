@@ -59,6 +59,8 @@ pub enum Action {
     Games,
     /// System settings chose the launcher.
     Launcher(crate::library::Style),
+    /// System settings chose how much the menus move.
+    Motion(crate::kit::motion::Choice),
     /// System settings: open the folder chooser.
     ChooseFolder(Folder),
     /// Start the game again from power-on.
@@ -1285,6 +1287,7 @@ mod tests {
                 Action::Load(_) => "load",
                 Action::Games => "games",
                 Action::Launcher(..) => "launcher",
+                Action::Motion(..) => "motion",
                 Action::ChooseFolder(..) => "choose-folder",
                 Action::Reset => "reset",
                 Action::Operator => "operator",

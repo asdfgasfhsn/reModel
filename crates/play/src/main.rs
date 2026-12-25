@@ -2887,6 +2887,7 @@ impl Play {
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
+            motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
@@ -7204,7 +7205,7 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) => {}
+                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) | menu::Action::Motion(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7761,6 +7762,7 @@ impl Play {
         let mut vrr_pref = vrr_now;
         let mut choose = None;
         let mut style = None;
+        let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -7798,6 +7800,7 @@ impl Play {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
+                    menu::Action::Motion(c) => motion = Some(c),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7824,6 +7827,13 @@ impl Play {
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
         self.set_vrr(vrr_pref);
+        if let Some(c) = motion {
+            self.settings.motion = c;
+            self.settings.save();
+            if let Some(g) = &self.gpu {
+                kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
+            }
+        }
         if let Some(style) = style {
             self.settings.launcher = style;
             self.settings.save();
@@ -9059,6 +9069,7 @@ impl ApplicationHandler<Wake> for Play {
         log::step("graphics renderer");
         let ctx = egui::Context::default();
         theme::install(&ctx);
+        kit::motion::set_reduced(&ctx, self.settings.motion.reduced(kit::motion::system_reduced));
         let state = egui_winit::State::new(
             ctx.clone(),
             egui::ViewportId::ROOT,

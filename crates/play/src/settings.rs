@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 15] = [
+pub const GLOBAL_KEYS: [&str; 16] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1069,6 +1069,7 @@ pub const GLOBAL_KEYS: [&str; 15] = [
     "fullscreen",
     "view",
     "launcher",
+    "motion",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1111,6 +1112,8 @@ pub struct Settings {
     pub launcher_view: crate::library::ViewMode,
     /// Which launcher (`launcher = channels|classic`): System settings.
     pub launcher: crate::library::Style,
+    /// Whether the menus move (`motion = system|full|reduced`): System settings.
+    pub motion: crate::kit::motion::Choice,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1160,6 +1163,7 @@ impl Default for Settings {
             gpu_backend: None,
             launcher_view: Default::default(),
             launcher: Default::default(),
+            motion: Default::default(),
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1562,6 +1566,7 @@ impl Settings {
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
+                "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1618,6 +1623,9 @@ impl Settings {
         }
         if self.launcher != Default::default() {
             text += &format!("launcher = {}\n", self.launcher.name());
+        }
+        if self.motion != Default::default() {
+            text += &format!("motion = {}\n", self.motion.name());
         }
         if self.vrr {
             text += "vrr = true\n";
