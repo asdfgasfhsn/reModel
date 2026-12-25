@@ -63,6 +63,10 @@ pub struct Timing {
     /// The last instruction set the condition code.
     next_cc_set: bool,
     tgp_acc: f64,
+    /// Model 2A: the chip's words so far, and the cycle it would have run
+    /// them by (the board model runs each call to its end at once).
+    tgp_words: u64,
+    tgp_busy: u64,
     decoded: HashMap<u32, (u32, Insn)>,
     frame: u64,
     frame_start: u64,
@@ -87,6 +91,8 @@ impl Timing {
             last_dst: None,
             next_cc_set: false,
             tgp_acc: 0.0,
+            tgp_words: 0,
+            tgp_busy: 0,
             decoded: HashMap::new(),
             frame: 0,
             frame_start: 0,
@@ -288,6 +294,17 @@ impl Timing {
         }
     }
 
+    /// Add the 2A chip's words since the last look to its backlog.
+    fn tgp_catch_up(&mut self, m: &Machine, at: u64) {
+        let Some(chip) = &m.bus.tgp2a else { return };
+        let words = chip.words_run();
+        let new = words.saturating_sub(self.tgp_words);
+        self.tgp_words = words;
+        if new != 0 {
+            self.tgp_busy = self.tgp_busy.max(at) + (new as f64 / self.tgp_rate()) as u64;
+        }
+    }
+
     /// Run one instruction and charge it.
     pub(crate) fn step(&mut self, m: &mut Machine) -> Result<(), Stop> {
         let entry = m.cpu.ip;
@@ -357,8 +374,14 @@ impl Timing {
             (true, _, Some(ea)) => {
                 t += 1 + mem.map_or(0, |x| self.address_cost(&x));
                 // The FIFO read holds READY until the TGP has a result.
-                let waited = m.bus.tgp.steps - tgp_before;
-                let wait = (waited as f64 / self.tgp_rate()) as u64;
+                let wait = if !matches!(ea, 0x0088_4000..=0x0088_7fff) {
+                    0
+                } else if m.bus.tgp2a.is_some() {
+                    self.tgp_catch_up(m, t);
+                    self.tgp_busy.saturating_sub(t)
+                } else {
+                    ((m.bus.tgp.steps - tgp_before) as f64 / self.tgp_rate()) as u64
+                };
                 self.fifo += wait;
                 let (go, end) = self.request(t, ea, words.into(), wait);
                 t = go;
@@ -385,6 +408,7 @@ impl Timing {
                 }
             }
         }
+        self.tgp_catch_up(m, t);
         self.last_dst = match insn.operands.last() {
             Some(&Operand::Reg(r)) if !store => Some(r),
             _ => None,
@@ -416,7 +440,8 @@ impl Timing {
 
     fn report(&mut self, m: &mut Machine, what: &str) {
         let now = m.bus.now;
-        let (start, frame, insns, idle, fifo, ip) = (self.frame_start, self.frame, self.insns, self.idle, self.fifo, m.cpu.ip);
+        let (start, frame, insns, idle, fifo, ip) =
+            (self.frame_start, self.frame, self.insns, self.idle, self.fifo, m.cpu.ip);
         let timer = m.bus.timer_elapsed(2);
         let count = m.bus.peek(0x20_2000, 4).unwrap_or(0) as i32;
         if let Some(f) = &mut self.log {

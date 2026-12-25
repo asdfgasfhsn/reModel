@@ -312,6 +312,11 @@ impl Tgp2a {
         self.tables.get(..0x1_0000).unwrap_or(&self.tables).to_vec()
     }
 
+    /// Instruction words the chip has run.
+    pub(crate) fn words_run(&self) -> u64 {
+        self.cpu.as_ref().map_or(0, |c| c.steps)
+    }
+
     /// Run the chip until it waits for input.
     fn run(&mut self, bus: &mut Shared) {
         if let Some(c) = &mut self.cpu {

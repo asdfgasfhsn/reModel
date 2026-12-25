@@ -864,6 +864,7 @@ mod tests {
             frame_profile,
             loads,
             idle,
+            timing: _,
         } = m;
         send(frames);
         send(program_hash);
