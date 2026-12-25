@@ -256,7 +256,7 @@ fn top(cx: &Cx, out: &mut Out) {
     out.group("Light", rows);
     let row = Row::link(FINE, "Fine tuning", "").help("Rendering, the texture pack and the comic look, one by one.");
     let fine = out.row(cx, row, &[], |t, did| t.fine |= matches!(did, Did::Activate));
-    out.group("Detail", vec![fine]);
+    out.group("", vec![fine]);
 }
 
 fn rendering(cx: &Cx, out: &mut Out) {
@@ -304,6 +304,13 @@ fn rendering(cx: &Cx, out: &mut Out) {
             })
         });
     }
+    let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
+    if view.temporal_supported {
+        let list = strengths(&BLOOM, s.bloom);
+        rows.push(out.pick(cx, ("bloom", "Bloom"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
+    }
+    out.group("Rendering", rows);
+
     let list = [(gpu::Shading::Flat, "Flat"), (gpu::Shading::Vertex, "Blended"), (gpu::Shading::Pixel, "Per pixel")];
     let list = list.iter().map(|(v, n)| (*v, n.to_string())).collect();
     let help = "Flat is the board's own. Blended smooths light across polygons; per pixel does each dot.";
@@ -312,13 +319,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
     if let (Entry::Row(row), false) = (&mut light, note.is_empty()) {
         row.scope_line = Some(note.into());
     }
-    rows.push(light);
-    let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
-    if view.temporal_supported {
-        let list = strengths(&BLOOM, s.bloom);
-        rows.push(out.pick(cx, ("bloom", "Bloom"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
-    }
-    out.group("Rendering", rows);
+    let mut shaded = vec![light];
 
     let help = "Polygons that cross sort right. Off draws them in the game's order.";
     let mut rows = vec![out.switch(cx, ("depth", "Depth buffer"), &["depth"], s.depth, help, |t, v| t.s.depth = v)];
@@ -338,7 +339,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
     let (id, help) = (("crease", "Crease angle"), "Faces meeting more sharply than this keep a hard edge.");
     let flat = s.shading == gpu::Shading::Flat;
     let shading = ("shading", "Shading");
-    rows.push(if flat && on_dock {
+    shaded.push(if flat && on_dock {
         waiting(cx, out, id, "Shading is Flat", help, shading)
     } else if flat {
         out.unavailable(cx, id, &["crease"], "Shading is Flat", help)
@@ -356,7 +357,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
         ("shading_fine", "Blend brightness levels"),
         "No banding on large smooth surfaces. Off keeps the game's 64 levels.",
     );
-    rows.push(if s.light_on() {
+    shaded.push(if s.light_on() {
         out.switch(cx, id, &["shading_fine"], s.shading_fine, help, |t, v| t.s.shading_fine = v)
     } else if flat && on_dock {
         waiting(cx, out, id, why, help, shading)
@@ -367,13 +368,14 @@ fn rendering(cx: &Cx, out: &mut Out) {
         ("shading_balance", "Brightness balance"),
         "Smooth surfaces as bright as the game's. Off, bumpy ones come out brighter.",
     );
-    rows.push(if s.light_on() {
+    shaded.push(if s.light_on() {
         out.switch(cx, id, &["shading_balance"], s.shading_balance, help, |t, v| t.s.shading_balance = v)
     } else if flat && on_dock {
         waiting(cx, out, id, why, help, shading)
     } else {
         out.unavailable(cx, id, &["shading_balance"], why, help)
     });
+    out.group("Shading", shaded);
     out.group("Geometry", rows);
 }
 

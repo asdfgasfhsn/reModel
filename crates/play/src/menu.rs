@@ -902,27 +902,25 @@ mod tests {
     }
 
     /// The render resolution rows' choices for a picture's height, the
-    /// most lines first; the board's multiples only while smaller than the
-    /// picture; with temporal smoothing none under half.
+    /// shares of the screen and then the board's multiples, each largest
+    /// first; the multiples only while smaller than the picture; with
+    /// temporal smoothing none under half.
     #[test]
     fn render_resolution_choices() {
         use gpu::RenderRes::{Board, Percent, Screen};
         use picture::render_choices;
-        assert_eq!(render_choices(1080, false), [Screen, Percent(75), Board(2), Percent(67), Percent(50), Board(1)]);
-        assert_eq!(render_choices(720, false), [Screen, Percent(75), Percent(67), Board(1), Percent(50)]);
-        assert_eq!(
-            render_choices(2160, false),
-            [Screen, Board(5), Percent(75), Board(4), Percent(67), Board(3), Percent(50), Board(2), Board(1)]
-        );
+        let shares = [Screen, Percent(75), Percent(67), Percent(50)];
+        let with =
+            |boards: &[usize]| shares.into_iter().chain(boards.iter().map(|k| Board(*k as _))).collect::<Vec<_>>();
+        assert_eq!(render_choices(1080, false), with(&[2, 1]));
+        assert_eq!(render_choices(720, false), with(&[1]));
+        assert_eq!(render_choices(2160, false), with(&[5, 4, 3, 2, 1]));
         // A picture of exactly the board's lines has no multiple.
-        assert_eq!(render_choices(384, false), [Screen, Percent(75), Percent(67), Percent(50)]);
+        assert_eq!(render_choices(384, false), with(&[]));
         // Temporal: nothing under 50%.
-        assert_eq!(render_choices(1080, true), [Screen, Percent(75), Board(2), Percent(67), Percent(50)]);
-        assert_eq!(render_choices(720, true), [Screen, Percent(75), Percent(67), Board(1), Percent(50)]);
-        assert_eq!(
-            render_choices(2160, true),
-            [Screen, Board(5), Percent(75), Board(4), Percent(67), Board(3), Percent(50)]
-        );
+        assert_eq!(render_choices(1080, true), with(&[2]));
+        assert_eq!(render_choices(720, true), with(&[1]));
+        assert_eq!(render_choices(2160, true), with(&[5, 4, 3]));
     }
 
     /// The row's value names the choice; the help gives its real size and

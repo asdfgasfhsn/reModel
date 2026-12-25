@@ -225,19 +225,19 @@ pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     ]
 }
 
-/// The render resolution choices for a picture `height` lines high, the
-/// most lines first: the screen's own, 75%, 67%, 50% and the board's
-/// multiples that are smaller than the picture. With temporal smoothing,
-/// whose upscaler draws no smaller than half, none under 50%.
+/// The render resolution choices for a picture `height` lines high: the
+/// screen's own, 75%, 67%, 50%, then the board's multiples that are smaller
+/// than the picture, largest first. With temporal smoothing, whose upscaler
+/// draws no smaller than half, none under 50%.
 pub(crate) fn render_choices(height: u32, temporal: bool) -> Vec<gpu::RenderRes> {
     use gpu::RenderRes::{Board, Percent, Screen};
     let mut list = vec![Screen, Percent(75), Percent(67), Percent(50)];
     let line = model2::video::HEIGHT as u32;
-    list.extend((1..=gpu::BOARD_MULTIPLES).filter(|k| line * *k as u32 <= height.saturating_sub(1)).map(Board));
+    let boards = (1..=gpu::BOARD_MULTIPLES).rev().filter(|k| line * *k as u32 <= height.saturating_sub(1));
+    list.extend(boards.map(Board));
     // The width does not change the lines (a 16:9 stand-in).
     let lines = |r: gpu::RenderRes| r.size(height * 16 / 9, height).1;
     list.retain(|r| !temporal || lines(*r) * 2 >= height);
-    list.sort_by_key(|r| std::cmp::Reverse(lines(*r)));
     list
 }
 

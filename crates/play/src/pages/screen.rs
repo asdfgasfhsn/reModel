@@ -48,13 +48,6 @@ fn shape(cx: &Cx, out: &mut Out) {
         row.scope_line = Some(note.text());
     }
     let mut rows = vec![row];
-    let help = "Fills the screen. F11 does the same at any time.";
-    let mut full =
-        out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
-    if let Entry::Row(row) = &mut full {
-        *row = row.clone().every_game();
-    }
-    rows.push(full);
     let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
     rows.push(if s.aspect.wide() {
         let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
@@ -62,6 +55,13 @@ fn shape(cx: &Cx, out: &mut Out) {
     } else {
         out.unavailable(cx, id, &["hud_edges"], "The picture is 4:3", help)
     });
+    let help = "Fills the screen. F11 does the same at any time.";
+    let mut full =
+        out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
+    if let Entry::Row(row) = &mut full {
+        *row = row.clone().every_game();
+    }
+    rows.push(full);
     // Two machines share a window: over a game, only when two are linked.
     if cx.can_link() && (view.playing.is_none() || view.link == Some(2)) {
         let (id, help) = (("link_layout", "Link play layout"), "How two players share the window.");
