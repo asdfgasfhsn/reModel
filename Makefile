@@ -556,7 +556,7 @@ replay-check: release ## Replay every recording under out/GAME/recordings/ (RECO
 replay-live: ## Replay RECORDING=FILE.rmrec in the real player at the arcade's speed on a private headless sway (tools/headless-sway: no window, its own data folder; SWAY_MODE=WxH@HZ, SECS= the time limit, default 300) with --perf-log (written beside the recording as NAME.live-STAMP.perf.log): EVENTS=frame (default; menu, settings and window events at their game frame, the menu's pause skipped) or wall (at their recorded time); every state hash is checked as it goes, a wrong one flagged diverged and exit 1; a real-time run, as long as the recording (docs/replay.md; PLAY_ARGS)
 	$(call release_build,remodel-play)
 	@test -n "$(RECORDING)" || { echo "replay-live: RECORDING=FILE.rmrec is required (make record GAME= makes one)"; exit 2; }
-	$(LOCK_RENDER) tools/headless-sway $(if $(SWAY_MODE),-r $(SWAY_MODE)) -t $(or $(SECS),300) -- $(CAP) $(abspath $(PLAY)) --rom $(abspath $(ROM)) $(if $(filter 0,$(JIT)),--no-jit) --replay $(abspath $(RECORDING)) --events $(or $(EVENTS),frame) $(PLAY_ARGS)
+	$(LOCK_RENDER) tools/headless-sway -s $(if $(SWAY_MODE),-r $(SWAY_MODE)) -t $(or $(SECS),300) -- $(CAP) $(abspath $(PLAY)) --rom $(abspath $(ROM)) $(if $(filter 0,$(JIT)),--no-jit) --replay $(abspath $(RECORDING)) --events $(or $(EVENTS),frame) $(PLAY_ARGS)
 
 # The launcher in the desktop's app menu, running this checkout's player
 # (from the repo, so it finds rom/ and keeps its files in out/).

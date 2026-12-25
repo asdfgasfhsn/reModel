@@ -17,7 +17,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - **A new launcher, Channels.** A channel is one game's attract preview across the window with its bezel beside it: left and right step through the games, up and down through a game's versions, A plays and X opens the game page. LB and RB (Q and E) switch to the **Wall**, every game at once, which is where a new library opens. Continue (Y) names the game it goes back to. The carousel and grid are still there, unchanged, as **Classic**: Settings > System > Games > Launcher.
 
-## 0.25.0 (unreleased)
+## 0.25.0-rc1 (2026-12-26): picture settings over the game
+
+A release candidate, for trying out before 0.25.0. These are the changes since 0.24.0. They were tried by hand on Linux; the Windows and Mac files are built and pass the automatic tests, but nobody has used the new picture settings there yet. Two sticks and wheel force have not been tried on real hardware: if you have either, a report helps (#42, #25).
 
 - **Picture settings over the game**: the pause menu's **Picture** row (in place of Picture style) and **Tune over the game**, first on Settings > Picture, open a dock along the bottom with tabs Look, Light, Shape, Frame and Rendering. Left and right go from setting to setting and up and down change it (up for more), stopping at the ends; a hint bar says what every button does. Pressing Y on a single settings row no longer opens it; the search does, on the setting found.
 - **Compare from anywhere in the dock**: tap LT or RT (PageUp, PageDown) to turn it on or off, hold to move the divider. View (Ctrl+Z) takes the last change back, and after several changes **Save for…** can save them all at once.
