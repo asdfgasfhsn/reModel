@@ -100,6 +100,8 @@ pub struct Menu {
     pub open: bool,
     /// The corner notices.
     toasts: Toasts,
+    /// Show the notices under the top bar at the right (the caller's).
+    pub toasts_high: bool,
     /// The menu was open last frame (opening it dismisses error toasts).
     was_open: bool,
     /// Which screen the menu is on.
@@ -475,7 +477,13 @@ impl Menu {
             self.toasts.dismiss_errors();
         }
         self.was_open = self.open;
-        self.notices(ctx);
+        if self.toasts_high && view.playing.is_none() {
+            // Over Channels: off the hint bar, the title and the chosen game's line.
+            let s = theme::scale(ctx);
+            self.toasts.show_at(ctx, egui::Align2::LEFT_TOP, [24.0 * s, 130.0 * s]);
+        } else {
+            self.notices(ctx);
+        }
         if !self.checking() {
             crate::inputcheck::with(|l| l.on = false);
         }

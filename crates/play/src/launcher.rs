@@ -563,6 +563,10 @@ impl Launcher {
         }
     }
 
+    pub fn style(&self) -> Style {
+        self.style
+    }
+
     /// The other launcher from now on (System settings), in the view that
     /// does the same job, on the same game.
     pub fn set_style(&mut self, style: Style) {

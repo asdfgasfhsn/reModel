@@ -7772,6 +7772,7 @@ impl Play {
             let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
+            menu.toasts_high = launcher.style() == library::Style::Channels;
             let prefs =
                 menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref), vrr: Some(&mut vrr_pref) };
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
