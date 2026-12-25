@@ -39,6 +39,8 @@ mod covers;
 mod page;
 mod panel;
 mod players;
+mod sections;
+pub use sections::Section;
 mod wall;
 pub use channels::broken_file;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
@@ -312,6 +314,8 @@ pub(crate) enum Click {
     OpenCard(&'static romset::Game),
     /// The panel's Continue row.
     Resume,
+    /// A plate of the header.
+    Place(Section),
     /// Start from a save slot.
     Load(Start),
     /// Open the menu on a page of the game's settings.
@@ -354,6 +358,10 @@ pub struct Launcher {
     grow: HashMap<&'static str, f32>,
     last_frame: Option<Instant>,
     wheel: f32,
+    /// Play together is the place shown.
+    together: bool,
+    /// The menu over the launcher is its Settings (the fourth place).
+    pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
     places: HashMap<&'static str, Place>,
     /// The last input came from a gamepad (or none yet: the couch's
@@ -436,6 +444,8 @@ impl Default for Launcher {
             grow: HashMap::new(),
             last_frame: None,
             wheel: 0.0,
+            together: false,
+            settings_open: false,
             places: HashMap::new(),
             pad_used: true,
             keys_used: false,
@@ -763,6 +773,7 @@ impl Launcher {
 
     /// Show `mode`, keeping the selected game.
     pub fn set_mode(&mut self, mode: ViewMode) {
+        self.together = false;
         if self.mode == mode {
             return;
         }
@@ -807,7 +818,7 @@ impl Launcher {
     /// Classic's game page show it; the grid and the Wall don't, nor does
     /// the panel over them.
     pub fn wants_preview(&self) -> bool {
-        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels)
+        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels) && !self.together
             || (self.page.is_some() && self.style == Style::Classic)
     }
 
@@ -1161,6 +1172,20 @@ impl Launcher {
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
             Click::PlayCard(card) => self.play_card(card, actions),
+            Click::Place(to) => {
+                if self.settings_open && to != Section::Settings {
+                    actions.push(Action::CloseSettings);
+                    self.settings_open = false;
+                }
+                // (Its plate again is no second opening.)
+                if to != self.section() {
+                    let mut more = Vec::new();
+                    self.go(to, &mut more);
+                    for click in more {
+                        self.apply(click, view, actions);
+                    }
+                }
+            }
             Click::Resume => {
                 if let Some(card) = self.cur {
                     self.play_card(card, actions);

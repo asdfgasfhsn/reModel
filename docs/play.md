@@ -1905,9 +1905,19 @@ The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
 aren't there), one card a title. It comes in two styles, chosen in Settings >
 System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
-**Channels**, the default, and **Classic**. Each has two views, switched with
-LB and RB (Q and E) or a click on the tabs, and the one in use is kept
-(`view = wall`) for next time.
+**Channels**, the default, and **Classic**.
+
+Channels has four places, named on plates along the top: **Channels**,
+**Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
+does a click on a plate or on the edge of the next place, which shows at the
+side. In Settings LB and RB change its tabs, and LB on the first tab goes
+back to Together; B and Start return to where you came from. Classic has two
+views, switched with LB and RB or a click on the tabs. Which of Channels and
+Wall (or which of Classic's views) you were in is kept (`view = wall`) for
+next time.
+
+**Together** says who is hosting on your network. To host or join, open a
+game and choose Play together.
 
 **The horizon.** Channels and the Wall stand on the wireframe floor and hills.
 It slides a step with each game, takes the colour of the game's kind (racing
@@ -1945,7 +1955,7 @@ the game's bezel beside it (the plain frame art; lit frames are drawn only in
 a game), or a blurred fill where there is none. Until the preview runs, its
 cover stands there; a game without a cover has its title on a plain panel. At
 the foot are the title, board, year, kind and when you last played it, and at
-the right its version. The bar and the title fade after 5 seconds without a
+the right its version. The title fades after 5 seconds without a
 press or a movement of the mouse; the hint bar stays. The preview starts half
 a second after you stop on a game, so stepping quickly through them starts
 none. A first preview takes some seconds to make, and says how far it has got.
@@ -1963,7 +1973,7 @@ first time, before anything has been played, the launcher opens here.
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
 | More: the game's panel | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
-| Views | LB, RB | LB, RB | Q, E | the tabs |
+| Places | LB, RB | LB, RB | Q, E | the plates, the next place's edge |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
@@ -4286,8 +4296,10 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
 Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher), static TrueType because egui doesn't instance variable
-fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
+(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher) and Saira
+Semi Condensed Bold (Omnibus-Type, for game titles and the header's plates),
+static TrueType because egui doesn't instance variable
+fonts. All are SIL OFL 1.1, and `make dist` copies the licences into
 `THIRD-PARTY-NOTICES.txt`.
 
 ### Catalogue
@@ -5185,7 +5197,7 @@ and at the root of the AppImage, which is named
 `remodel-<version>-linux-x86_64.AppImage`), and `THIRD-PARTY-NOTICES.txt`, which
 `tools/notices.py` writes from `cargo metadata`: every crate linked in, its
 licence, and the licence texts it ships, plus the player's own bundled fonts
-(Inter and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
+(Inter, Saira Semi Condensed and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
 `git describe`. It runs the i960 on the interpreter only: recompiled code is
 derived from the game's ROMs, so the target builds from the checkout's own
 workspace (in its own `target/dist`), never the generated one in

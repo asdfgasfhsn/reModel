@@ -204,5 +204,5 @@ doesn't buy anything extra: there are no paid builds or perks.
 
 MIT for reModel's own code ([LICENSE](LICENSE)). `make dist` and `make web`
 also ship `THIRD-PARTY-NOTICES.txt` for the crates they link and the
-player's bundled fonts, Inter and Exo 2 under the SIL OFL (`tools/notices.py`). Game software and data remain the property of their
+player's bundled fonts, Inter, Saira Semi Condensed and Exo 2 under the SIL OFL (`tools/notices.py`). Game software and data remain the property of their
 respective owners.

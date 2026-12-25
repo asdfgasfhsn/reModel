@@ -7291,7 +7291,8 @@ impl Play {
                 | menu::Action::Launcher(..)
                 | menu::Action::Horizon(..)
                 | menu::Action::Motion(..)
-                | menu::Action::Startup(..) => {}
+                | menu::Action::Startup(..)
+                | menu::Action::PreviousPlace => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7934,7 +7935,12 @@ impl Play {
             // (While a scan has not yet shown, nothing is started under it.)
             let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
+            launcher.settings_open = menu.open && menu.system && !menu.quitting();
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
+            // Settings is the fourth place: its page stands under the header
+            // and slides in.
+            let under = launcher.settings_open && launcher.style() == library::Style::Channels;
+            menu.pages.set_below_header(under.then(|| launcher.settings_offset(ctx)));
             menu.toasts_high = launcher.style() == library::Style::Channels;
             let prefs =
                 menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref), vrr: Some(&mut vrr_pref) };
@@ -7946,6 +7952,11 @@ impl Play {
                     menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Startup(s) => startup = Some(s),
                     menu::Action::Motion(c) => motion = Some(c),
+                    menu::Action::PreviousPlace => {
+                        launcher.settings_open = false;
+                        launcher.open_together();
+                        actions.push(launcher::Action::CloseSettings);
+                    }
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),

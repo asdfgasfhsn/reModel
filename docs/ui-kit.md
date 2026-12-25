@@ -59,8 +59,8 @@ set them. The **Poster tile**
 (`kit/poster.rs`) is a game's cover at 2:3, with its title where it has no
 cover of its own; `poster::fit` packs a wall of them.
 
-The launcher's Channels and Wall views are drawn by `kit/front.rs` from data,
-with the section tabs, sub-tabs, hint bar and Poster tile. They are not a
+The launcher's places are drawn by `kit/front.rs` from data, under the
+Marquee header, with the sub-tabs, hint bar and Poster tile. They are not a
 layout: a page cannot ask for them, and their focus is the launcher's chosen
 game, not a widget.
 
@@ -330,6 +330,27 @@ its line under the heading may run to several paragraphs (About this version).
 Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
 on the start page. Group headings are small capitals.
+
+One other face, in two places only: a game's title in the Channels view (and
+where else it names the game large) and the header's plates are Saira Semi
+Condensed Bold (`Face::Title`), upright, in sentence case. Everything else
+stays Inter.
+
+## The Marquee header
+
+`kit/marquee.rs`, 64 points high: the logo, then a plate for each of
+`marquee::PLACES` (Channels, Wall, Together, Settings) between LB and RB, and
+at the right what is shown ("3 of 96") or who is hosting. The chosen plate is
+lit; the logo's red bar runs along the foot and is bright under it. The
+places stand side by side in `marquee::pane`, with the edge of the next one
+in view, and slide (`Shift`); the ones beside are faint, take no input and a
+click on their edge goes there. LB and RB go one place along and stop at the
+ends.
+
+Settings is the menu's own page, started below the header
+(`Kit::set_below_header`): it has no heading of its own, its tabs are its
+top row, LB and RB walk them and stop at the last, and LB on the first goes
+back to the place before. B and Start close it, to where you came from.
 
 ## Motion
 

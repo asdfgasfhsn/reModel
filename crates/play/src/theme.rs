@@ -6,7 +6,7 @@
 //!
 //! Headings are Inter Bold in sentence case, like the rest in Inter. The
 //! Classic launcher keeps Exo 2 Black Italic capitals.
-//! Both faces are bundled (`assets/fonts/`, SIL OFL 1.1).
+//! The faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, Response,
@@ -60,14 +60,21 @@ pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
+/// The face of game titles and the header's plates, and of nothing else:
+/// Saira Semi Condensed Bold, upright.
+pub fn title() -> FontFamily {
+    FontFamily::Name("title".into())
+}
+
 /// Install the fonts. Inter leads the proportional family (the stock fonts
 /// stay behind it for the symbols Inter lacks).
 fn install_fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
-    let faces: [(&str, &'static [u8]); 4] = [
+    let faces: [(&str, &'static [u8]); 5] = [
         ("inter", include_bytes!("../assets/fonts/inter/Inter-Regular.ttf")),
         ("inter-semibold", include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf")),
         ("inter-bold", include_bytes!("../assets/fonts/inter/Inter-Bold.ttf")),
+        ("saira-bold", include_bytes!("../assets/fonts/saira/SairaSemiCondensed-Bold.ttf")),
         ("exo2-black-italic", include_bytes!("../assets/fonts/exo2/Exo2-BlackItalic.ttf")),
     ];
     for (name, bytes) in faces {
@@ -78,6 +85,7 @@ fn install_fonts(ctx: &Context) {
     f.families.insert(FontFamily::Proportional, with("inter"));
     f.families.insert(semibold(), with("inter-semibold"));
     f.families.insert(bold(), with("inter-bold"));
+    f.families.insert(title(), with("saira-bold"));
     f.families.insert(display(), with("exo2-black-italic"));
     ctx.set_fonts(f);
 }

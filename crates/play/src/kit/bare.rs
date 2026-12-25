@@ -49,6 +49,8 @@ impl Kit {
             typed: None,
             dock: None,
             foot_rect: None,
+            inert: false,
+            under_header: false,
         };
         let (left, right) = grid::frame(full, s);
         let top = Rect::from_min_size(full.min, vec2(full.width(), grid::BAR_H * s));

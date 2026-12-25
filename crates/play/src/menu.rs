@@ -63,6 +63,8 @@ pub enum Action {
     Horizon(crate::horizon::Setting),
     /// System settings: whether a start covers the board's own screens.
     Startup(crate::starting::Setting),
+    /// LB at the first settings tab: the place before Settings.
+    PreviousPlace,
     /// System settings chose how much the menus move.
     Motion(crate::kit::motion::Choice),
     /// System settings: open the folder chooser.
@@ -587,6 +589,11 @@ impl Menu {
     /// own.
     pub fn on_pages(&self) -> bool {
         self.open && matches!(self.page, Page::Pause | Page::Pages)
+    }
+
+    /// It is asking whether to leave.
+    pub fn quitting(&self) -> bool {
+        self.pages.quitting()
     }
 
     /// The settings screen's Controls waits for an input to bind.
@@ -1294,6 +1301,7 @@ mod tests {
                 Action::Horizon(..) => "horizon",
                 Action::Startup(..) => "startup",
                 Action::Motion(..) => "motion",
+                Action::PreviousPlace => "previous-place",
                 Action::ChooseFolder(..) => "choose-folder",
                 Action::Reset => "reset",
                 Action::Operator => "operator",

@@ -176,6 +176,7 @@ impl Launcher {
         match &mut front.body {
             Body::Channel(c) => c.shown = 0.0,
             Body::Wall(_) => front.dim = true,
+            Body::Together(_) | Body::Settings => {}
         }
         // (So the bar is there again when the panel goes.)
         self.touched = Instant::now();
@@ -365,7 +366,7 @@ mod tests {
         r.l.set_mode(ViewMode::Wall);
         r.press(1, Nav::Saves);
         assert!(r.l.page.is_some() && !r.l.wants_preview());
-        assert!(!r.l.front.painted("Settings"), "no hint of the Wall's beside the panel's");
+        assert!(!r.l.front.painted("Quit"), "no hint of the Wall's beside the panel's");
         r.press(1, Nav::Back);
         assert!(r.l.page.is_none());
         assert_eq!((r.l.mode, r.selected()), (ViewMode::Wall, "stcc"));

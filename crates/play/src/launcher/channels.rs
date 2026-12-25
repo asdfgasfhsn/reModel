@@ -5,6 +5,7 @@
 
 use super::covers::Want;
 use super::*;
+use crate::kit::front::Together;
 use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still};
 use romset::VariantKind;
 
@@ -36,7 +37,8 @@ impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
         if self.style == Style::Channels && self.mode == ViewMode::Channels {
-            front::picture_rect(l.screen, CHANNEL_SHAPE)
+            let s = crate::theme::scale_for(l.screen.height());
+            front::picture_rect(crate::kit::marquee::pane(l.screen, s), CHANNEL_SHAPE)
         } else {
             l.hero()
         }
@@ -82,13 +84,13 @@ impl Launcher {
         // Nothing here takes a widget's focus.
         self.pending_focus = None;
         let blocked = view.menu_open || self.net_page.is_some();
-        let links = self.cur.is_some_and(|c| crate::link::title_links(c.id));
+        let links = !self.together && self.cur.is_some_and(|c| crate::link::title_links(c.id));
         if !blocked {
             let key = |k: egui::Key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
             if links && key(egui::Key::L) {
                 clicks.push(Click::OpenAt(page::Level::Together));
             }
-            if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) && key(egui::Key::V) {
+            if !self.together && self.cur.is_some_and(|c| self.versions_of(c).len() > 1) && key(egui::Key::V) {
                 clicks.push(Click::OpenAt(page::Level::Version));
             }
             if !self.lan_hosts.is_empty() && key(egui::Key::J) {
@@ -112,12 +114,16 @@ impl Launcher {
                 self.packed = (cols, first_row);
                 continue;
             }
+            // (The header stays in reach while Settings lies under it.)
             if blocked {
+                if let (Event::Place(i), true) = (event, self.settings_open && self.net_page.is_none()) {
+                    clicks.extend(Section::ALL.get(i).map(|&s| Click::Place(s)));
+                }
                 continue;
             }
             match event {
                 Event::Press(nav) => self.front_nav(nav, clicks),
-                Event::View(i) => self.set_mode(Style::Channels.views()[i.min(1)]),
+                Event::Place(i) => clicks.extend(Section::ALL.get(i).map(|&s| Click::Place(s))),
                 Event::Filter(i) => {
                     if let Some(&f) = self.chips.get(i) {
                         self.set_filter(f);
@@ -141,8 +147,12 @@ impl Launcher {
         let wall = self.mode == ViewMode::Wall;
         match nav {
             Nav::Start | Nav::Settings => clicks.push(Click::Settings),
-            Nav::PrevGroup | Nav::NextGroup => self.set_mode(self.mode.other()),
+            Nav::PrevGroup => self.turn(-1, clicks),
+            Nav::NextGroup => self.turn(1, clicks),
             Nav::Continue => clicks.push(Click::Continue),
+            // (Together has nothing of its own to press yet: B goes home.)
+            Nav::Back if self.together => self.set_mode(ViewMode::Channels),
+            _ if self.together => {}
             // A plays and X opens the game's panel, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
@@ -259,6 +269,22 @@ impl Launcher {
         }
     }
 
+    fn together_data(&self) -> Together {
+        let mut lines: Vec<String> = self
+            .lan_hosts
+            .iter()
+            .map(|f| {
+                let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
+                format!("{} is hosting {title}.", f.name)
+            })
+            .collect();
+        if lines.is_empty() {
+            lines.push("Nobody is hosting on your network.".into());
+        }
+        lines.push("To host or join, open a game and choose Play together.".into());
+        Together { lines }
+    }
+
     fn hints(&self, view: &View) -> Vec<Entry> {
         let wall = self.mode == ViewMode::Wall;
         let pad = self.pad_used;
@@ -267,6 +293,19 @@ impl Launcher {
         // What only says how to move goes first when the bar is full.
         let moving = |cap, what| Entry { spare: true, ..entry(cap, what, Nav::Right) };
         let mut out = Vec::new();
+        let settings = match self.waiting {
+            Some(1) => "1 device to set up".to_string(),
+            Some(n) => format!("{n} devices to set up"),
+            None => "Settings".into(),
+        };
+        if self.together {
+            if let Some(c) = view.cont {
+                out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
+            }
+            out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
+            out.push(entry(either(Cap::B, "Esc"), "Channels", Nav::Back));
+            return out;
+        }
         if wall {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
         } else {
@@ -293,11 +332,6 @@ impl Launcher {
         if let Some(c) = view.cont.filter(|c| !twice(c)) {
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
         }
-        let settings = match self.waiting {
-            Some(1) => "1 device to set up".to_string(),
-            Some(n) => format!("{n} devices to set up"),
-            None => "Settings".into(),
-        };
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
         let back = if self.filter != Filter::All { "All games" } else { "Quit" };
         out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
@@ -308,16 +342,33 @@ impl Launcher {
     pub(super) fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
         let logo = self.logo(ctx).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         let (shown, of) = self.counts();
-        let body = match self.mode {
-            ViewMode::Wall => Body::Wall(self.wall_data()),
-            _ => Body::Channel(self.channel_data(ctx, view)),
+        let place = self.section().index();
+        let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
+            Section::Channels => Body::Channel(launcher.channel_data(ctx, view)),
+            Section::Wall => Body::Wall(launcher.wall_data()),
+            Section::Together => Body::Together(launcher.together_data()),
+            Section::Settings => Body::Settings,
         };
+        // (Under Settings nothing of them is seen.)
+        let beside = (0..Section::ALL.len())
+            .filter(|&i| i != place && place != Section::Settings.index())
+            .map(|i| {
+                let mut body = body_of(self, ctx, i);
+                // (A channel seen at the side has no title to read.)
+                if let Body::Channel(c) = &mut body {
+                    c.shown = 0.0;
+                }
+                (i, body)
+            })
+            .collect();
+        let body = body_of(self, ctx, place);
         let at = self.index().map_or(1, |i| i + 1);
-        let who = match (&body, shown == of) {
-            (Body::Wall(_), true) => format!("{of} game{}", if of == 1 { "" } else { "s" }),
-            (Body::Wall(_), false) => format!("{shown} of {of} games"),
-            (Body::Channel(_), true) => format!("{at} of {shown}"),
-            (Body::Channel(_), false) => format!("{} · {at} of {shown}", self.filter.label()),
+        let who = match (Section::ALL[place], shown == of) {
+            (Section::Together | Section::Settings, _) => String::new(),
+            (Section::Wall, true) => format!("{of} game{}", if of == 1 { "" } else { "s" }),
+            (Section::Wall, false) => format!("{shown} of {of} games"),
+            (Section::Channels, true) => format!("{at} of {shown}"),
+            (Section::Channels, false) => format!("{} · {at} of {shown}", self.filter.label()),
         };
         let pad = self.pad_used;
         let banner = self.lan_hosts.first().map(|f| {
@@ -326,7 +377,7 @@ impl Launcher {
         });
         Front {
             logo,
-            tab: usize::from(self.mode == ViewMode::Wall),
+            place,
             who,
             banner,
             hints: self.hints(view),
@@ -334,6 +385,7 @@ impl Launcher {
             covered: view.menu_open,
             dim: false,
             body,
+            beside,
         }
     }
 }
@@ -356,8 +408,10 @@ mod tests {
     }
 
     fn settle(r: &mut Rig) {
-        r.frame(&[], Vec::new());
-        r.frame(&[], Vec::new());
+        // (Long enough for the places to have slid.)
+        for _ in 0..5 {
+            r.frame(&[], Vec::new());
+        }
         r.actions.clear();
     }
 
@@ -600,6 +654,73 @@ mod tests {
         assert_eq!(r.l.shown(&r.ctx, &tests_view(&r)), 0.0);
         r.press(1, Nav::Right);
         assert_eq!(r.l.shown(&r.ctx, &tests_view(&r)), 1.0);
+    }
+
+    /// What a frame of the places costs the CPU at 1080p, sliding and at
+    /// rest: `cargo test -p remodel-play places_frame_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn places_frame_cost() {
+        let ids = all_games();
+        let mut r = rig(&ids, &["stcc"]);
+        r.size = egui::vec2(1920.0, 1080.0);
+        settle(&mut r);
+        for (what, nav) in [("at rest", None), ("sliding", Some(()))] {
+            let mut ms = Vec::new();
+            for i in 0..240 {
+                // A turn every 8 frames keeps the row moving.
+                let press = match (nav, i % 16) {
+                    (Some(()), 0) => vec![Nav::NextGroup],
+                    (Some(()), 8) => vec![Nav::PrevGroup],
+                    _ => Vec::new(),
+                };
+                r.time -= 0.084;
+                let start = Instant::now();
+                r.frame(&press, Vec::new());
+                let shapes = std::mem::take(&mut r.shapes);
+                let n = r.ctx.tessellate(shapes, 1.0).len();
+                ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                assert!(n > 0);
+            }
+            ms.sort_by(f64::total_cmp);
+            println!("{what}: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms", ms[120], ms[237], ms[239]);
+        }
+    }
+
+    #[test]
+    fn lb_and_rb_walk_the_places_and_stop_at_the_ends() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.press(1, Nav::PrevGroup);
+        assert_eq!(r.l.section(), Section::Channels);
+        for to in [Section::Wall, Section::Together] {
+            r.press(1, Nav::NextGroup);
+            assert_eq!(r.l.section(), to);
+        }
+        assert!(!r.l.wants_preview());
+        assert!(r.l.front.painted("Play together"));
+        // Settings is asked for, and the place behind it is kept.
+        r.press(1, Nav::NextGroup);
+        assert!(r.actions.iter().any(|a| matches!(a, Action::Settings)));
+        assert_eq!(r.l.section(), Section::Together);
+        // B from Together goes to Channels, and asks to quit only from there.
+        r.actions.clear();
+        r.press(1, Nav::Back);
+        assert_eq!(r.l.section(), Section::Channels);
+        assert!(r.actions.is_empty());
+    }
+
+    #[test]
+    fn a_plate_and_the_edge_beside_are_clicked_to() {
+        let mut r = rig(&SET, &["stcc"]);
+        let full = Rect::from_min_size(egui::Pos2::ZERO, r.size);
+        let s = crate::theme::scale(&r.ctx);
+        let pane = crate::kit::marquee::pane(full, s);
+        click(&mut r, egui::pos2((pane.right() + full.right()) / 2.0, pane.center().y));
+        assert_eq!(r.l.section(), Section::Wall);
+        settle(&mut r);
+        let plate = r.l.front.text_at("Together").expect("its plate").center();
+        click(&mut r, plate);
+        assert_eq!(r.l.section(), Section::Together);
     }
 
     #[test]
