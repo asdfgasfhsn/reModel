@@ -308,14 +308,18 @@ pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: 
                 if fallback && !ends {
                     // Some "sequential" instructions can still move the IP: an
                     // IAC reinit, or an interrupt taken by `modpc`.
-                    let _ = writeln!(s, "    if c.ip != {next:#x} {{ h.retire(c, {clocks}); return Ok(()); }}");
+                    let _ =
+                        writeln!(s, "    if c.ip != {next:#x} {{ let t = {clocks}; h.retire(c, t); return Ok(()); }}");
                 }
                 if ends {
-                    let _ = writeln!(s, "    h.retire(c, {clocks});\n    Ok(())\n}}\n");
+                    let _ = writeln!(s, "    let t = {clocks};\n    h.retire(c, t);\n    Ok(())\n}}\n");
                     break;
                 }
                 if !insns.contains_key(&next) || leaders.contains(&next) {
-                    let _ = writeln!(s, "    h.retire(c, {clocks});\n    c.ip = {next:#x};\n    Ok(())\n}}\n");
+                    let _ = writeln!(
+                        s,
+                        "    let t = {clocks};\n    h.retire(c, t);\n    c.ip = {next:#x};\n    Ok(())\n}}\n"
+                    );
                     break;
                 }
                 let _ = writeln!(s, "    let t = {clocks};");
@@ -366,11 +370,13 @@ mod tests {
         assert_eq!(translate(&p[&0]).unwrap(), "c.r[16] = 0x1;");
         assert!(translate(&p[&4]).unwrap().contains("c.cond(2)"));
         let m = program_module(&p, &BTreeSet::new(), 1, Costs::FLAT);
-        assert!(m.contains("h.retire(c, 3)") && !m.contains("touch"), "{m}");
+        assert!(m.contains("let t = 3;") && !m.contains("touch"), "{m}");
         // With costs of its own: `mov 1` a clock, and the line looked at once.
         let costs = Costs { flat: 0, rom_miss: 23, ram_miss: 11, load: 7 };
         let t = program_module(&prog(&[0x5c80_0e01, 0x5c80_0e02, 0x0a00_0000]), &BTreeSet::new(), 1, costs);
-        assert!(t.contains("let t = 1 + c.touch(0x0, 23);") && t.contains("h.retire(c, 7)"), "{t}");
+        assert!(t.contains("let t = 1 + c.touch(0x0, 23);") && t.contains("let t = 7;"), "{t}");
+        // (The cache is looked at before the call that borrows the CPU.)
+        assert_eq!(t.matches("h.retire(").count(), t.matches("h.retire(c, t)").count(), "{t}");
         assert_eq!(t.matches("touch").count(), 1, "{t}");
         assert!(m.contains("fn b00000000<H: Host>") && m.contains("(0x8, b00000008::<H>)"), "{m}");
     }
