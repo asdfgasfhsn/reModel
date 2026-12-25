@@ -22,8 +22,14 @@ const FILTER_TOP: f32 = 68.0;
 const FILTER_H: f32 = 43.0;
 const WALL_TOP: f32 = 135.0;
 const LINE_H: f32 = 44.0;
-/// The shade under the title block.
+/// The shade under the title block: a fade, then this much solid fill,
+/// which holds all of its text.
 const SHADE_H: f32 = 230.0;
+const SOLID_H: f32 = 120.0;
+/// What is behind the text over a moving picture: see-through, and dark
+/// enough that the dimmest text reads over pure white (tested).
+const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 214);
+const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 232);
 
 /// An entry of the hint bar: its caps, what it does, the press a click on it
 /// makes, and a shorter wording for when the bar is full.
@@ -196,7 +202,7 @@ impl Kit {
                 top_bar(&mut cx, ui, front, full, pad, &mut out);
             });
             if !front.covered {
-                foot(&mut cx, ui, front, full, pad);
+                foot(&mut cx, ui, front, full);
             }
         });
         out.extend(std::mem::take(&mut cx.st.queued).into_iter().filter_map(nav_of).map(Event::Press));
@@ -217,7 +223,7 @@ fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: 
     let (left, right) = grid::frame(full, s);
     let band = Rect::from_min_size(full.min, vec2(full.width(), BAR_H * s));
     let over_picture = matches!(front.body, Body::Channel(_));
-    let fill = if over_picture { Color32::from_rgba_unmultiplied(4, 6, 11, 214) } else { pen::BG };
+    let fill = if over_picture { BAR_FILL } else { pen::BG };
     ui.painter().rect_filled(band, 0.0, fill);
     ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
     let mut x = left;
@@ -246,7 +252,7 @@ fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: 
     }
 }
 
-fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool) {
+fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
     let s = cx.s;
     let (left, right) = grid::frame(full, s);
     let pen = Pen::new(ui, s, cx.log);
@@ -261,7 +267,7 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool) {
             caps: vec![h.cap.clone()],
             what: h.short.clone().filter(|_| full_bar).unwrap_or_else(|| h.what.clone()),
             press: Some(press_of(h.press)),
-            rank: if h.press == Nav::Back && pad { Rank::First } else { Rank::Normal },
+            rank: Rank::Normal,
         })
         .collect();
     let r = Rect::from_min_max(pos2(full.left(), full.bottom() - grid::HINT_H * s), full.max);
@@ -408,10 +414,9 @@ fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Even
     ui.scope(|ui| {
         ui.set_opacity(c.shown);
         let r = Rect::from_min_max(pos2(full.left(), foot - SHADE_H * s), pos2(full.right(), foot));
-        let dark = Color32::from_rgba_unmultiplied(4, 6, 11, 232);
-        let mid = r.top() + r.height() * 0.62;
-        shade(ui.painter(), r.with_max_y(mid), Color32::TRANSPARENT, dark);
-        ui.painter().rect_filled(r.with_min_y(mid), 0.0, dark);
+        let mid = r.bottom() - SOLID_H * s;
+        shade(ui.painter(), r.with_max_y(mid), Color32::TRANSPARENT, SHADE_FILL);
+        ui.painter().rect_filled(r.with_min_y(mid), 0.0, SHADE_FILL);
         title_block(cx, ui, c, (left, right), r, out);
     });
 }
@@ -554,5 +559,86 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
     if rest > 60.0 * s {
         let facts = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
         pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::Rgba;
+
+    /// WCAG contrast of `text` on `fill` laid over pure white.
+    fn over_white(text: Color32, fill: Color32) -> f32 {
+        // (Blended as the screen blends it: on the stored values.)
+        let [r, g, b, a] = fill.to_array();
+        let on = |c: u8| (u16::from(c) + (255 - u16::from(a))).min(255) as u8;
+        let back = Color32::from_rgb(on(r), on(g), on(b));
+        let light = |c: Color32| {
+            let c = Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+        };
+        (light(text) + 0.05) / (light(back) + 0.05)
+    }
+
+    #[test]
+    fn text_over_a_white_picture_reads() {
+        for fill in [BAR_FILL, SHADE_FILL, pen::PANEL] {
+            for text in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
+                assert!(over_white(text, fill) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, fill));
+            }
+            assert!(over_white(pen::CYAN, fill) >= 3.0, "symbols on {fill:?}");
+            assert!(fill.a() < 255, "still see-through");
+        }
+    }
+
+    #[test]
+    fn all_the_title_block_stands_on_the_solid_fill() {
+        for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
+            let ctx = crate::kit::gallery::context(size);
+            let mut kit = Kit::default();
+            let channel = Channel {
+                aspect: 4.0 / 3.0,
+                live: None,
+                still: Still::Title,
+                bezel: None,
+                title: "A Very Long Title of a Game That Goes On: Twin Ride".into(),
+                facts: "Model 2 · 1996 · Racing".into(),
+                state: "Not played yet".into(),
+                version: Some(("Version 1 of 3".into(), "Revision B".into())),
+                busy: None,
+                shown: 1.0,
+            };
+            let front = Front {
+                logo: None,
+                tab: 0,
+                who: "3 of 96".into(),
+                banner: None,
+                hints: Vec::new(),
+                covered: false,
+                body: Body::Channel(channel),
+            };
+            let s = crate::theme::scale(&ctx);
+            let input =
+                egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    kit.front(ui.ctx(), &front, true);
+                });
+                out.textures_delta.clear();
+            }
+            let solid = size.y - (grid::HINT_H + SOLID_H) * s;
+            let texts = &kit.log.texts;
+            for t in texts {
+                // (The picture's own title, in its middle, is on no video.)
+                let middle = t.ink.center().y > BAR_H * s && t.ink.center().y < size.y / 2.0 + 120.0 * s;
+                assert!(
+                    middle || t.ink.bottom() <= BAR_H * s || t.ink.top() >= solid,
+                    "{size:?} {} {:?}",
+                    t.text,
+                    t.ink
+                );
+            }
+            assert!(texts.iter().any(|t| t.text == "Revision B"), "{size:?}");
+        }
     }
 }

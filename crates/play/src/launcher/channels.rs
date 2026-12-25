@@ -296,7 +296,15 @@ mod tests {
         r.frame(&[], Vec::new());
         let view = tests_view(&r);
         assert!(r.l.hints(&view).len() <= HINTS);
-        assert!(r.l.front.painted("Watch") && r.l.front.painted("Settings"));
+        // All of them at 4:3 too, the way back included.
+        for size in [r.size, egui::vec2(1024.0, 768.0)] {
+            r.size = size;
+            r.frame(&[], Vec::new());
+            r.frame(&[], Vec::new());
+            for what in ["Watch", "Game page", "Settings", "Quit"] {
+                assert!(r.l.front.painted(what), "{size:?} {what}");
+            }
+        }
     }
 
     fn tests_view(r: &Rig) -> View<'static> {

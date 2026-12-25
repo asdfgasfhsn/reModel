@@ -15,8 +15,8 @@ pub const MIN_W: f32 = 48.0;
 const TEXT_FROM: f32 = 96.0;
 /// The focused tile is drawn at least this wide, and at most this many
 /// times its size.
-const FOCUS_W: f32 = 128.0;
-const FOCUS_MOST: f32 = 2.7;
+const FOCUS_W: f32 = 136.0;
+const FOCUS_MOST: f32 = 2.85;
 const RADIUS: f32 = 4.0;
 
 /// One tile's content.
@@ -86,7 +86,7 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     let style = look(grid::TEXT, Face::Semi, pen::TEXT);
     // A word is never broken: a tile too narrow for one has no title (the
     // Wall's line names the focused game).
-    if title.split_whitespace().any(|w| pen.width(w, style) > inner.width()) {
+    if title.split_whitespace().any(|w| pen.width(w, style) > inner.width() - 4.0 * pen.s) {
         return;
     }
     let job = pen.job(title, style);
