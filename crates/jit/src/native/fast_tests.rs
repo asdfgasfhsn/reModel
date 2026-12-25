@@ -194,7 +194,7 @@ impl JitHost for Mapped {
         let q = EVERY - 1 - self.now % EVERY;
         q + (self.bug == Some(Bug::QuietOverrun)) as u64
     }
-    fn retire_quiet(&mut self, _cpu: &mut Cpu, n: u64) {
+    fn retire_quiet(&mut self, _cpu: &mut Cpu, _units: u64, n: u64) {
         self.now += n;
     }
 }

@@ -133,6 +133,12 @@ pub struct Cpu {
     /// entry keeps the words it was decoded from and is used only while
     /// memory still holds them.
     ram_cache: Vec<Option<Box<[RamSlot]>>>,
+    /// PROTOTYPE (docs/hw/i960-timing-design.md): the cost model, when on;
+    /// the chip's instruction cache tags (line numbers), and the clocks of
+    /// the instruction last interpreted. Not saved.
+    pub meter: Option<crate::cost::Meter>,
+    pub tags: [u32; crate::cost::LINES],
+    pub last_cost: u32,
 }
 
 /// A decoded instruction from writable memory, with its second word.
@@ -168,6 +174,9 @@ impl Cpu {
             unhandled_iac: Vec::new(),
             icache: Vec::new(),
             ram_cache: Vec::new(),
+            meter: None,
+            tags: [u32::MAX; crate::cost::LINES],
+            last_cost: 0,
         }
     }
 
@@ -564,6 +573,9 @@ impl Cpu {
     pub fn step_insn(&mut self, bus: &mut impl Bus) -> Result<(u32, Flow), Stop> {
         let insn = self.fetch_insn(bus);
         let ip = self.ip;
+        if let Some(m) = &mut self.meter {
+            self.last_cost = m.charge(&insn, &mut self.tags);
+        }
         self.exec(bus, &insn.view()).map_err(|kind| Stop::Fault { kind, ip })?;
         self.icount += 1;
         Ok((ip, insn.flow))

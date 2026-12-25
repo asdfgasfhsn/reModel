@@ -232,6 +232,9 @@ pub struct Model2Bus {
     /// The next retire's (clocks, TGP words) from the cost model
     /// (`timing`), in place of the constants.
     pub(crate) timed: Option<(u64, u64)>,
+    /// PROTOTYPE (docs/hw/i960-timing-design.md): instructions take their
+    /// own clocks (`i960::cost`), and what the bus adds.
+    pub(crate) costed: Option<Waits>,
     /// Clocks the frame bit flips after the vblank interrupt (`timing`).
     pub(crate) frame_bit_lag: i64,
 
@@ -587,6 +590,7 @@ impl Model2Bus {
             raised_lines: [false; 4],
             timers: [timer(), timer(), timer(), timer()],
             timed: None,
+            costed: None,
             frame_bit_lag: 0,
             copro_ctrl: 0,
             copro_uploading: false,
@@ -813,6 +817,41 @@ impl Model2Bus {
         }
     }
 
+    /// [`Model2Bus::quiet_retires`], or with costs on how many clocks may
+    /// pass before anything happens.
+    pub(crate) fn quiet_units(&mut self) -> u64 {
+        if self.costed.is_none() {
+            return self.quiet_retires();
+        }
+        if self.events_dirty {
+            self.event_at = self.compute_event_at();
+            self.events_dirty = false;
+        }
+        self.event_at.saturating_sub(self.now).saturating_sub(1)
+    }
+
+    /// Have the next retire take `cost` clocks and the bus's waits.
+    pub(crate) fn cost_next(&mut self, cost: u64) {
+        if let Some(w) = &mut self.costed {
+            self.timed = Some((cost + std::mem::take(&mut w.owed), 0));
+        }
+    }
+
+    /// An access to the 2A TGP was made: what the chip has run since keeps
+    /// it busy, and a read of a result waits for it.
+    fn tgp_waits(&mut self, read: bool) {
+        let (Some(w), Some(t)) = (&mut self.costed, &self.tgp2a) else { return };
+        let words = t.words_run();
+        let new = words.saturating_sub(std::mem::replace(&mut w.words, words));
+        let at = (self.now + w.owed) << 8;
+        if new != 0 {
+            w.busy = w.busy.max(at) + new * w.tgp_word;
+        }
+        if read {
+            w.owed += w.busy.saturating_sub(at) >> 8;
+        }
+    }
+
     /// How many i960 instructions from now retire with nothing happening
     /// but time passing and the copro running: no vblank, no timer
     /// expiring, no sound UART interrupt (all `retire_insn` does besides).
@@ -905,13 +944,13 @@ impl Model2Bus {
     /// runs of a few words stop where one long one does (it stalls only
     /// on an empty input FIFO, which nothing fills meanwhile, and stays
     /// stalled), and so is the SHARC's (`sharc::Copro::run_calls`).
-    pub(crate) fn idle_advance(&mut self, n: u64, k: u64, io_reads: &[u32]) {
+    pub(crate) fn idle_advance(&mut self, n: u64, k: u64, io_reads: &[u32], clocks: Option<u64>) {
         if self.copro_lazy {
             self.copro_owed += n;
         } else {
             self.run_copro(n);
         }
-        self.now += crate::CYCLES_PER_INSN * n;
+        self.now += clocks.unwrap_or(crate::CYCLES_PER_INSN * n);
         for &a in io_reads.iter().filter(|_| self.diagnostics) {
             self.io_log.entry(a & !3).or_default().reads += k;
         }
@@ -1116,8 +1155,14 @@ impl Model2Bus {
         let bus =
             &mut Shared { buffer: &mut self.mems[BUFFER_RAM].data, commands: self.geo.commands(), rom: &self.tgp_rom };
         match addr & !3 {
-            0x0088_4000..=0x0088_7fff => t.data_write(addr & 0x3fff, v, self.frames, self.cur_ip, bus),
-            0x0088_0000..=0x0088_3fff => t.command_write(addr & 0x3fff, v, self.frames, self.cur_ip, bus),
+            0x0088_4000..=0x0088_7fff => {
+                t.data_write(addr & 0x3fff, v, self.frames, self.cur_ip, bus);
+                self.tgp_waits(false);
+            }
+            0x0088_0000..=0x0088_3fff => {
+                t.command_write(addr & 0x3fff, v, self.frames, self.cur_ip, bus);
+                self.tgp_waits(false);
+            }
             0x0098_0000 => {
                 t.control(self.copro_ctrl, v);
                 self.copro_ctrl = v;
@@ -1200,9 +1245,18 @@ impl Model2Bus {
     }
 
     fn io_read32(&mut self, addr: u32) -> Option<u32> {
+        if let Some(w) = &mut self.costed {
+            w.owed += w.io;
+        }
         let board_hit = match self.board {
             Board::Model2B => self.io_read32_2b(addr),
-            Board::Model2A => self.io_read32_2a(addr),
+            Board::Model2A => {
+                let v = self.io_read32_2a(addr);
+                if matches!(addr, 0x0088_4000..=0x0088_7fff) {
+                    self.tgp_waits(true);
+                }
+                v
+            }
             Board::Model2 => self.io_read32_2a(addr).or_else(|| self.io_read32_m2(addr)),
             Board::Model2C | Board::Unconfirmed => None,
         };
@@ -2090,16 +2144,25 @@ impl jit::JitHost for Model2Bus {
         if (!self.copro_lazy && !self.copro_idle()) || self.raised_lines.iter().any(|&l| l) {
             return 0;
         }
-        self.quiet_retires().min(self.budget.saturating_sub(1))
+        self.quiet_units().min(self.budget.saturating_sub(1))
     }
     /// What that many `retire`s do then: time passes, the budget goes
     /// down, and a copro that runs behind is owed their work.
     #[inline]
-    fn retire_quiet(&mut self, _cpu: &mut i960::cpu::Cpu, n: u64) {
+    fn retire_cost(&mut self, cpu: &mut i960::cpu::Cpu, cost: u64) -> bool {
+        self.cost_next(cost);
+        i960::cpu::Host::retire(self, cpu)
+    }
+    #[inline]
+    fn take_waits(&mut self) -> u64 {
+        self.costed.as_mut().map_or(0, |w| std::mem::take(&mut w.owed))
+    }
+    #[inline]
+    fn retire_quiet(&mut self, _cpu: &mut i960::cpu::Cpu, units: u64, n: u64) {
         if self.copro_lazy {
             self.copro_owed += n;
         }
-        self.now += crate::CYCLES_PER_INSN * n;
+        self.now += if self.costed.is_some() { units } else { crate::CYCLES_PER_INSN * n };
         self.budget -= n;
     }
 }
@@ -2260,6 +2323,19 @@ fn next_id() -> u64 {
 fn verify_copies() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(debug_assertions) || *ON.get_or_init(|| std::env::var_os("REMODEL_VERIFY_COPY").is_some())
+}
+
+/// PROTOTYPE: what the bus adds to the i960's clocks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Waits {
+    /// Clocks of an I/O register read; a TGP word's, in 1/256.
+    pub io: u64,
+    pub tgp_word: u64,
+    /// When the TGP is done, in 1/256 clocks, and the words counted so far.
+    pub busy: u64,
+    pub words: u64,
+    /// Clocks the instruction running has waited.
+    pub owed: u64,
 }
 
 /// What the last [`Model2Bus::copy_from`] into a bus did, so the next can

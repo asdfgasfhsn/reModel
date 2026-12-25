@@ -10,6 +10,7 @@
 //!         MEMB (bit12=1): mode[13:10] scale[9:7] index[4:0] (+ 32-bit disp word)
 
 pub mod codegen;
+pub mod cost;
 pub mod cpu;
 pub mod lower;
 

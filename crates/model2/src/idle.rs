@@ -237,13 +237,16 @@ impl Machine {
         // Not worth a probe unless two more passes could follow it (taking
         // the loop's words for a pass's length).
         let words = ((end - start) / 4).max(1) as u64;
-        let quiet = self.bus.quiet_retires();
-        if self.cpu.interrupt_due() || quiet < 3 * words || left < 3 * words {
+        // (With costs on `quiet` is in clocks, some eight an instruction.)
+        let costed = self.bus.costed.is_some();
+        let quiet = self.bus.quiet_units();
+        if self.cpu.interrupt_due() || quiet < 3 * words * if costed { 8 } else { 1 } || left < 3 * words {
             return Ok(false);
         }
         self.idle.stats.probes += 1;
         let before = self.cpu.arch_state();
         let (i0, f0) = (self.cpu.icount, self.frames);
+        let (now, tags) = (self.bus.now, self.cpu.tags);
         let copro_idle = self.bus.copro_idle();
         let limit = left.min(MAX_PASS);
         self.idle.ips.clear();
@@ -252,8 +255,12 @@ impl Machine {
         let probe = self.bus.probe_end();
         ran?;
         let p = self.cpu.icount - i0;
+        // What a pass takes of `quiet`. The next takes the same only if it
+        // starts with the same lines in the instruction cache.
+        let u = if costed { self.bus.now - now } else { p };
         let fixed = p > 0
-            && p <= quiet
+            && u <= quiet
+            && self.cpu.tags == tags
             && self.cpu.ip == start
             && self.frames == f0
             && !probe.impure
@@ -272,14 +279,14 @@ impl Machine {
             return Ok(true);
         };
         self.idle.fails = 0;
-        let k = (quiet - p).min(left - p) / p;
+        let k = ((quiet - u) / u).min((left - p) / p);
         if k > 0 {
             let n = k * p;
             self.cpu.icount += n;
             for (r, d) in deltas {
                 self.cpu.r[r] = self.cpu.r[r].wrapping_add(d.wrapping_mul(k as u32));
             }
-            self.bus.idle_advance(n, k, &probe.io_reads);
+            self.bus.idle_advance(n, k, &probe.io_reads, costed.then_some(k * u));
             for &ip in &self.idle.ips {
                 self.frame_profile.add(ip, k);
             }

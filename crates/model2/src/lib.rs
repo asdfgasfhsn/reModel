@@ -146,6 +146,23 @@ impl Machine {
             timing: timing::from_default(),
         }
         .timed()
+        .costed()
+    }
+
+    /// PROTOTYPE (docs/hw/i960-timing-design.md): `REMODEL_COSTS=1` runs
+    /// `srallyc` and `vf2` with each instruction's own clocks, on the
+    /// interpreter or the JIT (no recompiled code, no saves or run-ahead).
+    fn costed(mut self) -> Self {
+        let on = std::env::var("REMODEL_COSTS").is_ok_and(|v| v == "1");
+        if on && matches!(self.game_id, "srallyc" | "vf2") {
+            // rom=5/4, ram=2/1, io=4/4: a line's fill, and a load's share.
+            let costs = i960::cost::Costs { rom_miss: 23, ram_miss: 11, load: 7 };
+            self.cpu.meter = Some(i960::cost::Meter::new(costs));
+            // 25 MHz against 16 million TGP words a second.
+            self.bus.costed = Some(bus::Waits { io: 4, tgp_word: (25 << 8) / 16, busy: 0, words: 0, owed: 0 });
+            self.native = None;
+        }
+        self
     }
 
     /// The game's own sky panorama, from its ROM or work RAM, for wide views
@@ -200,6 +217,7 @@ impl Machine {
             self.indirect.insert((ip, self.cpu.ip));
         }
 
+        self.bus.cost_next(self.cpu.last_cost.into());
         if self.bus.retire_insn(&mut self.cpu) {
             self.frames = self.bus.frames;
             self.frame_profile.clear();
@@ -249,6 +267,7 @@ impl Machine {
         config: jit::Config,
         list: Option<std::sync::Arc<jit::HotList>>,
     ) -> Result<(), String> {
+        let config = jit::Config { costs: self.cpu.meter.as_ref().map(|m| m.costs), ..config };
         let mut j = jit::Jit::new(config)?;
         j.set_stops(self.idle.starts());
         self.bus.count_code_writes();
@@ -401,6 +420,7 @@ impl Machine {
         self.bus.cur_ip = ip;
         let (ip, _) = self.cpu.step_insn(&mut self.bus)?;
         self.coverage.insert(ip);
+        self.bus.cost_next(self.cpu.last_cost.into());
         self.bus.retire_insn(&mut self.cpu);
         Ok(())
     }
