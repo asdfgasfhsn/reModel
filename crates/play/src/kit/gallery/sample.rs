@@ -678,7 +678,7 @@ fn samples_of_everything() -> Vec<Scene> {
     out.push(scene("side-slots", save_slots()).at(parts::slot_id("slot1")));
     out.push(scene("side-cheats", cheats()).on("time"));
     out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
-    out.push(scene("dock-rendering", dock(rendering_cells(), false, 2, false)).on("edges"));
+    out.push(scene("dock-rendering", dock(rendering_cells(), false, 4, false)).on("edges"));
     out.push(scene("dock-hidden", dock(Vec::new(), false, 1, true)).keys());
     let mut lists = dock_cells();
     lists.push(Row::list("res", "Render resolution", &["Screen", "a", "b", "c", "d", "e", "f"], 0));
