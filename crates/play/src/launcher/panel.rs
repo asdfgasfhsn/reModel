@@ -12,8 +12,8 @@ use romset::VariantKind;
 /// The kit's picture handles for the slots' thumbnails start here.
 const PICTURE: u64 = 100;
 
-/// What the Play together level says to a player with only a pad in hand
-/// (the name's row lets the focus by).
+/// The panel's foot says this while a pad's focus is on the name's row
+/// (which lets it by).
 const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
 
 const SAVES_LEAD: &str = "Start the game from a save. Saving is in the pause menu.";
@@ -26,7 +26,6 @@ fn continues<'a>(cont: Option<&'a Continue>, game: &romset::Game) -> Option<&'a 
 
 /// What the panel says that is not the game's: the input, the preview.
 struct Now<'a> {
-    pad: bool,
     cont: Option<&'a Continue>,
     picture: &'static str,
     progress: Option<f32>,
@@ -131,10 +130,7 @@ fn screen(level: Level, info: &Info, now: &Now, saves: &[SaveItem]) -> Screen {
             };
             (info.game.title, lead, entries(main_blocks(info, now, broken.is_some()), "Select"))
         }
-        Level::Together => {
-            let lead = if now.pad { NEEDS_KEYBOARD.to_string() } else { String::new() };
-            ("Play together", lead, entries(together_blocks(info, now.name), "Choose"))
-        }
+        Level::Together => ("Play together", String::new(), entries(together_blocks(info, now.name), "Choose")),
         Level::Saves => ("Saves", SAVES_LEAD.to_string(), vec![slot_entries(saves)]),
         Level::About => {
             let back = vec![vec![act("back", "Back", "")]];
@@ -239,14 +235,18 @@ impl Launcher {
             }
         }
         let now = Now {
-            pad: self.pad_used,
             cont: view.cont.as_ref(),
             picture: view.picture,
             progress: view.progress.filter(|_| view.no_preview.is_none()),
             no_preview: view.no_preview,
             name: &self.player_name,
         };
-        let screen = screen(page.level, info, &now, &page.saves);
+        let mut screen = screen(page.level, info, &now, &page.saves);
+        if self.pad_used && self.panel.focused_row(&screen) == Some("name") {
+            if let Screens::Side(panel) = &mut screen.layout {
+                panel.version = NEEDS_KEYBOARD.to_string();
+            }
+        }
         self.panel.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
         let input = Input { pad: &pad, from_keys, ..Input::default() };
         for event in self.panel.show(ctx, &screen, &input).events {
@@ -371,6 +371,12 @@ mod tests {
         r.frame(&[], Vec::new());
         r.press(1, Nav::Up);
         assert!(r.l.panel.painted(NEEDS_KEYBOARD) && r.l.panel.painted("Your name"));
+        // Only there: the rows stay where they were.
+        let at = r.l.panel.row_rect("name");
+        r.press(1, Nav::Up);
+        assert!(!r.l.panel.painted(NEEDS_KEYBOARD));
+        assert_eq!(r.l.panel.row_rect("name"), at);
+        r.press(1, Nav::Down);
         r.actions.clear();
         r.press(1, Nav::Accept);
         assert!(r.actions.is_empty() && !r.l.panel.holds_keys(), "{}", r.actions.len());
@@ -442,14 +448,8 @@ mod tests {
         let cont = continuing(game.id, Start::Resume);
         let mut screens = Vec::new();
         for no_preview in [None, Some("stcc.zip: not a zip archive")] {
-            let now = Now {
-                pad: true,
-                cont: cont.as_ref(),
-                picture: "Arcade original",
-                progress: Some(0.5),
-                no_preview,
-                name: "",
-            };
+            let now =
+                Now { cont: cont.as_ref(), picture: "Arcade original", progress: Some(0.5), no_preview, name: "" };
             for level in [Level::Main, Level::Version, Level::Together, Level::Saves, Level::About] {
                 screens.push(screen(level, &info, &now, &[]));
             }
