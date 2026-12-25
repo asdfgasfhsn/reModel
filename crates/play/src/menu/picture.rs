@@ -89,10 +89,17 @@ impl State {
                     let points = vec![tip, back + vec2(0.0, -6.0) * s, back + vec2(0.0, 6.0) * s];
                     p.add(egui::Shape::convex_polygon(points, theme::INK, Stroke::NONE));
                 }
+                // How far right the labels drawn reach.
+                let taken = std::cell::Cell::new(f32::NEG_INFINITY);
                 let tag = |p: &egui::Painter, pos: egui::Pos2, align: Align2, text: String, colour: Color32| {
                     let g = p.layout_no_wrap(text, FontId::new(16.0 * s, theme::semibold()), colour);
                     let size = g.size() + vec2(24.0 * s, 10.0 * s);
-                    let rect = align.anchor_size(pos, size);
+                    let mut rect = align.anchor_size(pos, size);
+                    // Under the first where a narrow picture has no room beside it.
+                    if rect.left() < taken.get() {
+                        rect = rect.translate(vec2(0.0, size.y + 6.0 * s));
+                    }
+                    taken.set(rect.right() + 8.0 * s);
                     p.rect_filled(rect, 6.0 * s, Color32::from_black_alpha(178));
                     p.galley(rect.min + vec2(12.0 * s, 5.0 * s), g, colour);
                 };
