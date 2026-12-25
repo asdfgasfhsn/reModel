@@ -97,7 +97,9 @@ fn entry(v: &serde_json::Value, of: usize, points: &mut usize) -> Option<(usize,
         return None;
     }
     let line = numbers
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| Some(pos2(p[0].as_f64()? as f32, p[1].as_f64()? as f32)))
         .collect::<Option<Vec<_>>>()?;
     Some((kind, line))
@@ -113,7 +115,7 @@ fn detail(v: &serde_json::Value, points: &mut usize) -> Option<Detail> {
         if at.len() % 3 != 0 {
             return None;
         }
-        out.faces.extend(at.chunks_exact(3).map(|t| (tone, [t[0], t[1], t[2]])));
+        out.faces.extend(at.as_chunks::<3>().0.iter().map(|t| (tone, [t[0], t[1], t[2]])));
     }
     for line in v.get("lines")?.as_array()? {
         let (weight, line) = entry(line, out.widths.len(), points)?;
@@ -153,8 +155,7 @@ impl Drawing {
     /// faces in `tones` and its lines in `ink`.
     pub fn paint(&self, painter: &egui::Painter, within: Rect, done: f32, tones: &[Color32; TONES], ink: Color32) {
         let side = within.width().min(within.height());
-        let detail =
-            if side * painter.ctx().pixels_per_point() < SMALL_BELOW { &self.small } else { &self.full };
+        let detail = if side * painter.ctx().pixels_per_point() < SMALL_BELOW { &self.small } else { &self.full };
         let k = side / self.side;
         let origin = within.center() - egui::vec2(side, side) / 2.0;
         let at = |p: &Pos2| origin + p.to_vec2() * k;
@@ -213,7 +214,9 @@ mod tests {
             assert_eq!(parse(bad), None, "{bad}");
         }
         // A point short, a tone and a weight there are none of.
-        for (from, to) in [("[0,0,0,10,0],", "[0,0,0,10],"), ("[1,0,0,10,0,10,10]", "[4,0,0,10,0,10,10]"), ("[2,10", "[3,10")] {
+        for (from, to) in
+            [("[0,0,0,10,0],", "[0,0,0,10],"), ("[1,0,0,10,0,10,10]", "[4,0,0,10,0,10,10]"), ("[2,10", "[3,10")]
+        {
             assert_eq!(parse(&FILE.replace(from, to)), None, "{to}");
         }
     }

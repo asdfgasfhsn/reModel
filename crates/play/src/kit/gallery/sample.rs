@@ -1,6 +1,6 @@
 //! Made-up sample screens. None of it is a real game, device or setting.
 
-use super::super::front::{Body, Cap, Channel, Item, LeftOff, Front, Hint as FrontHint, Wall};
+use super::super::front::{Body, Cap, Channel, Front, Hint as FrontHint, Item, LeftOff, Wall};
 use super::super::poster::Tile;
 use super::super::spec::*;
 use super::super::{parts, rows, steps, Press, Source};
@@ -781,7 +781,18 @@ fn front(tab: usize, who: String, body: Body) -> Front {
     ];
     hints[0].spare = true;
     let beside = Vec::new();
-    Front { logo: None, place: tab, who, filtered: false, banner: None, hints, covered: false, dim: false, body, beside }
+    Front {
+        logo: None,
+        place: tab,
+        who,
+        filtered: false,
+        banner: None,
+        hints,
+        covered: false,
+        dim: false,
+        body,
+        beside,
+    }
 }
 
 /// Every third game has no cover.

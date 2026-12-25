@@ -287,9 +287,14 @@ mod tests {
 
     #[test]
     fn each_pace_takes_its_time_and_ends_on_the_target() {
-        for (pace, ms) in
-            [(Pace::Quick, 90), (Pace::Flick, 120), (Pace::Move, 160), (Pace::Shift, 240), (Pace::Scene, 420), (Pace::Launch, 640)]
-        {
+        for (pace, ms) in [
+            (Pace::Quick, 90),
+            (Pace::Flick, 120),
+            (Pace::Move, 160),
+            (Pace::Shift, 240),
+            (Pace::Scene, 420),
+            (Pace::Launch, 640),
+        ] {
             let mut v = Value::at_rest(0.0);
             v.travel(100.0, pace, 1.0, false);
             let end = 1.0 + f64::from(ms) / 1000.0;

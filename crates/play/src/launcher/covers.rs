@@ -87,8 +87,8 @@ fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
         Job::Placeholder(w) => Done::Placeholder(art::placeholder().and_then(art::decode).map(|i| shrink(i, w))),
         Job::Drawing(g) => Done::Drawing(g.id, crate::drawing::find(g, cabinets)),
         Job::Picture(path) => {
-            let image = crate::saves::read_thumb(&path)
-                .map(|(size, rgba)| ColorImage::from_rgba_unmultiplied(size, &rgba));
+            let image =
+                crate::saves::read_thumb(&path).map(|(size, rgba)| ColorImage::from_rgba_unmultiplied(size, &rgba));
             Done::Picture(path, image)
         }
     }

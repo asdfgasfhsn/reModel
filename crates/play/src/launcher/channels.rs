@@ -7,12 +7,13 @@ use super::covers::Want;
 use super::*;
 use crate::kit::front::Together;
 use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
+use crate::kit::marquee;
 use romset::VariantKind;
 
 /// A channel's picture, preview and cover alike: the original 4:3, the bezel
 /// beside it, whatever the game's own picture settings, so nothing moves when
 /// the preview starts.
-const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
+pub(super) const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
 
 /// A channel's bar and title fade this long after the last press or
 /// movement, over [`FADE`].
@@ -51,7 +52,9 @@ fn cabinet_words(cabinet: romset::Cabinet) -> Option<&'static str> {
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
-        if self.style == Style::Channels && self.mode == ViewMode::Channels {
+        if self.style == Style::Channels && self.page.is_some() {
+            crate::kit::game::hero(l.screen, crate::theme::scale_for(l.screen.height()))
+        } else if self.style == Style::Channels && self.mode == ViewMode::Channels {
             let s = crate::theme::scale_for(l.screen.height());
             front::picture_rect(crate::kit::marquee::pane(l.screen, s), CHANNEL_SHAPE)
         } else {
@@ -170,7 +173,7 @@ impl Launcher {
             // (Together has nothing of its own to press yet: B goes home.)
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
             _ if self.together => {}
-            // A plays and X opens the game's panel, in both views.
+            // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
             // (A filter holds in both views, so B leaves it in both.)
@@ -282,7 +285,7 @@ impl Launcher {
         }
     }
 
-    fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
+    pub(super) fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
         // Only this game's preview: the last one is still fading out.
@@ -385,13 +388,13 @@ impl Launcher {
         let place = self.place();
         let blocked = place.is_some_and(|p| p.why_not.is_some());
         let a = match place {
-            _ if blocked => "More",
+            _ if blocked => "Game page",
             Some(_) => "Continue",
             None => "Play",
         };
         out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
         if !blocked {
-            out.push(entry(either(Cap::X, "S"), "More", Nav::Saves));
+            out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
         }
         // (Not "Continue" twice.)
         let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
@@ -406,7 +409,8 @@ impl Launcher {
 
     /// What the frame shows.
     pub(super) fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
-        let logo = self.logo(ctx).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
+        let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
+        let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         let (shown, of) = self.counts();
         let place = self.section().index();
         let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
@@ -655,16 +659,19 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_previews_at_4_3_with_or_without_its_game_s_panel() {
+    fn a_game_is_previewed_at_4_3_on_its_channel_and_on_its_page() {
         let mut r = rig(&SET, &["stcc"]);
         for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0), egui::vec2(3440.0, 1440.0)] {
             let l = layout(Rect::from_min_size(egui::Pos2::ZERO, size));
             let hero = r.l.hero(&l);
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
-            // The panel lies over the picture: it keeps its place and size.
+            // The page has it no larger, at the top left.
             r.l.open_page(page::Level::Main, false);
-            assert_eq!(r.l.hero(&l), hero);
+            let on_page = r.l.hero(&l);
+            assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
+            assert!(on_page.area() < hero.area() + 1.0 && l.screen.contains_rect(on_page), "{size:?}");
+            assert!(on_page.left() < hero.left(), "{size:?}");
             assert!(r.l.wants_preview());
             r.l.page = None;
         }
@@ -752,6 +759,21 @@ mod tests {
             ms.sort_by(f64::total_cmp);
             println!("{what}: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms", ms[120], ms[237], ms[239]);
         }
+        // A game's page, its shelf turning.
+        r.press(1, Nav::Saves);
+        let mut ms = Vec::new();
+        for i in 0..240 {
+            let press =
+                if i % 8 == 0 { vec![if i % 64 < 32 { Nav::NextGroup } else { Nav::PrevGroup }] } else { Vec::new() };
+            let start = Instant::now();
+            r.frame(&press, Vec::new());
+            let shapes = std::mem::take(&mut r.shapes);
+            let n = r.ctx.tessellate(shapes, 1.0).len();
+            ms.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert!(n > 0);
+        }
+        ms.sort_by(f64::total_cmp);
+        println!("game page: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms", ms[120], ms[237], ms[239]);
     }
 
     #[test]
@@ -867,7 +889,7 @@ mod tests {
                 r.l.set_mode(view);
                 r.frame(&[], Vec::new());
                 r.frame(&[], Vec::new());
-                for what in ["Play", "More", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
+                for what in ["Play", "Game page", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
                     assert!(r.l.front.painted(what), "{size:?} {view:?} {what}");
                 }
             }
@@ -1012,7 +1034,9 @@ mod tests {
             go_to(&mut r, "vf2");
             let words = bar(&mut r);
             assert!(
-                !has(&words, "Play") && !has(&words, "Continue") && words.iter().filter(|w| *w == "More").count() == 1
+                !has(&words, "Play")
+                    && !has(&words, "Continue")
+                    && words.iter().filter(|w| *w == "Game page").count() == 1
             );
             r.press(1, Nav::Accept);
             assert!(r.l.page.is_some() && r.played().is_empty(), "{view:?}");

@@ -200,7 +200,8 @@ fn place(d: i32, screen: Rect, s: f32, a_side: usize) -> Slot {
         });
         x += dir * size.x;
     }
-    let mut slot = slot.unwrap_or(Slot { centre: screen.center(), size: screen.size(), turn: 0.0, bright: 0.2, alpha: 0.0 });
+    let mut slot =
+        slot.unwrap_or(Slot { centre: screen.center(), size: screen.size(), turn: 0.0, bright: 0.2, alpha: 0.0 });
     if n > a_side {
         slot.alpha = 0.0;
         slot.centre.x += dir * 40.0 * s;
@@ -680,12 +681,29 @@ fn title_block(
             }
             let room = 300.0 * s;
             let head = look(17.0, Face::Semi, pen::TEXT);
-            let (a, _) = pen.text(&left_off.head, head, At::Right, right_x, block.top() + 34.0 * s, Some(room), Role::Value, within);
+            let (a, _) = pen.text(
+                &left_off.head,
+                head,
+                At::Right,
+                right_x,
+                block.top() + 34.0 * s,
+                Some(room),
+                Role::Value,
+                within,
+            );
             taken = taken.max(edge - a);
             if !left_off.line.is_empty() {
                 let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-                let (a, _) =
-                    pen.text(&left_off.line, dim, At::Right, right_x, block.top() + 56.0 * s, Some(room), Role::Other, within);
+                let (a, _) = pen.text(
+                    &left_off.line,
+                    dim,
+                    At::Right,
+                    right_x,
+                    block.top() + 56.0 * s,
+                    Some(room),
+                    Role::Other,
+                    within,
+                );
                 taken = taken.max(edge - a);
             }
         }

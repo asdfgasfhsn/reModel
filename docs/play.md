@@ -1960,7 +1960,7 @@ first time, before anything has been played, the launcher opens here.
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
-| More: the game's panel | X | X | S | the hint bar |
+| The game's page | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
 | Places | LB, RB | LB, RB | Q, E | the plates, the next place's edge |
 | Filter | | LT, RT | [ ] | the sub-tabs |
@@ -1970,13 +1970,13 @@ first time, before anything has been played, the launcher opens here.
 A goes on from where the **chosen version** was: the newest of where you
 left off, the quick save and the slots, and the hint bar says **Continue**.
 With none of them it says **Play** and starts from power-on. Another
-version's saves are not taken. Starting over is in the panel, **Play from
-the start**, and still keeps the old place as "Before that". A place this
-version cannot load is never started over unasked: A opens the panel with
-the reason (the hint says **More**), on **Saves**. Y continues the last game
+version's saves are not taken. Starting over is on the game's page, **Play
+from the start**, and still keeps the old place as "Before that". A place this
+version cannot load is never started over unasked: A opens the game's page
+with the reason (the hint says **Game page**), on that save. Y continues the last game
 played, from anywhere; its hint is left out when A would do the same.
 
-The game's panel is described below ("The game's panel in Channels"); from it, B
+The page is described below ("The game's page in Channels"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
 network is named at the right of the top bar: click it, or press J, to join.
 
@@ -2012,23 +2012,33 @@ clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
-**The game's panel in Channels.** X (S), **More** in the hint bar, opens it on a
-channel or the Wall, at the right, the pause menu's layout: the board, year and kind, the
-title, and rows in three blocks. The picture behind stays where it was: on a
-channel the preview runs on, without the bar and title; on the Wall the games
-stay, dimmed, and no preview is started. The rows are **Continue** (only when
-there is a save of the chosen version to go back to; greyed, "Can't load",
-when this version cannot load it) and **Play from the start** (just
-**Play** without it), so A after X always starts something; **Version** (a list
-over the panel), **Players** and **Play together** as below; **Saves** (the used
-states only; "None yet" when there are none), **Game settings** and **About this
-version**. B goes back a level, then closes the panel. The hint bar says A
-Select and B Back to games (A Choose and B Back in a level), and Y continues
-only this game. Your name, under Play together, is typed on a keyboard: a pad
-goes past it, and the panel says so. A file that cannot be read is named under
-the title and Play is greyed out. While the preview is being got ready, the
-line at the panel's foot says how far it is. What follows describes the levels;
-the full page it draws them on is Classic's.
+**The game's page in Channels.** X (S), **Game page** in the hint bar, opens
+it from a channel or the Wall. The picture grows from the channel (or the
+tile) into the top left without starting the preview over. Beside it: the
+board, year, kind and cabinet, the title, where you stand with it, then
+buttons: **Continue** with the save's age (only when there is a save of the
+chosen version to go back to; greyed when this version cannot load it) and
+**Play from the start** (just **Play** without it), so A after X always starts
+something; **Players** and **Play together** as below (Play together opens a
+list over the page), and **Game settings**. Under them the **Version**, stepped
+left and right, where the title has more than one.
+
+Below is a shelf with four tabs, turned with LB and RB (Q and E):
+
+- **Saves**: a card for each used state, with its picture, when and what made
+  it; A starts from it. With none, it says how to make one.
+- **Controls**: what a gamepad's buttons, sticks and triggers do as the game
+  comes, and **Change controls**.
+- **About**: board, year, kind, cabinet, players and versions, how far the
+  title is (from [status.md](status.md)) and what sets this version apart.
+- **Extras**: the picture style in use and, where the game has its own, the
+  bezel.
+
+The hint bar says A with what is focused and B **Back to games**, and Y
+continues only this game. Your name, under Play together, is typed on a
+keyboard: a pad goes past it, and the list says so. A file that cannot be read
+is named under the buttons and Play is greyed out. What follows describes
+Classic's page, whose levels hold the same things.
 
 **The game page.** A, Enter or a click on the selected poster opens a full
 page for the game; double-clicking a poster plays at once. Y (C) continues the

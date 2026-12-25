@@ -124,12 +124,7 @@ impl OutlinePen for Pen<'_> {
 
 /// A line shaped: each glyph, where it starts, and the line's width, all in
 /// ems (tracking in).
-fn shape(
-    font: &skrifa::FontRef,
-    data: &harfrust::ShaperData,
-    text: &str,
-    s: &Setting,
-) -> (Vec<(u32, f32, f32)>, f32) {
+fn shape(font: &skrifa::FontRef, data: &harfrust::ShaperData, text: &str, s: &Setting) -> (Vec<(u32, f32, f32)>, f32) {
     let variations = [(*b"wdth", s.wdth), (*b"wght", s.wght)]
         .map(|(tag, value)| harfrust::Variation { tag: harfrust::Tag::new(&tag), value });
     let instance = harfrust::ShaperInstance::from_variations(font, variations);
@@ -198,7 +193,7 @@ pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
     ctx.fill_path(&path);
     let mut mask = vello_cpu::Pixmap::new(ctx.width(), ctx.height());
     ctx.render(&mut mask, &mut vello_cpu::Resources::new());
-    for (p, m) in out.pixels.iter_mut().zip(mask.data_as_u8_slice().chunks_exact(4)) {
+    for (p, m) in out.pixels.iter_mut().zip(mask.data_as_u8_slice().as_chunks::<4>().0) {
         if m[3] > 0 {
             *p = blend(*p, INK, f32::from(m[3]) / 255.0);
         }
