@@ -278,5 +278,21 @@ Checked:
   The prototype's 3% is gone. 2A frames differ in content, so they don't
   compare.
 
-Open: slowdown in each 2A game, link play, tours and moves timed to frames,
+- **Missed frames** (scripted `coin-start` runs, one stage or fight each).
+  `vf2`'s own counter, this build, frames 1000 to 12000: 14 rises, in
+  attract 23, `vf2o` 15, `vf2a` 11, `vf2b` 13 (0.2% at most). For sets not
+  priced before, the full model (`high rom=5/4 tgp=16`), frames 1000 to 3500,
+  vblanks with no idle time, at the `low` profile and at this setting:
+
+  | Set | low | this setting | Where |
+  |---|---|---|---|
+  | `doaa` | 0 | 29 | single frames; the four looked at are in the fight |
+  | `zeroguna` | 91 | 212 | black loading screens where looked at |
+  | `dyndeka2` | 39 | 85 | mostly runs on black loading screens |
+  | `pltkidsa` | 14 | 36 | 26 on a black screen, 6 as stage 1 wipes in |
+  | `manxttc` | 1 | 5 | not looked at |
+
+  Loading takes about twice as long in vblanks. No game needed an exception.
+
+Open: slowdown later in the games and in two-player play, link play, tours and moves timed to frames,
 the browser build's speed, and playing by hand.
