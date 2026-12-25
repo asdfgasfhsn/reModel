@@ -486,7 +486,7 @@ impl Rig {
         let mut got = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
             let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, *repeat)).collect();
-            let input = Input { pad: &pad, back_held: *held, triggers: *triggers };
+            let input = Input { pad: &pad, back_held: *held, triggers: *triggers, from_keys: false };
             got = kit.show(ui.ctx(), screen, &input).events;
         });
         out.textures_delta.clear();

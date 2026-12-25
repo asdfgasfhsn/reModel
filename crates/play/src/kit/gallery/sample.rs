@@ -782,7 +782,7 @@ fn front(tab: usize, who: String, body: Body) -> Front {
         hint(Cap::B, "Quit"),
     ];
     hints[0].spare = true;
-    Front { logo: None, tab, who, filtered: false, banner: None, hints, covered: false, body }
+    Front { logo: None, tab, who, filtered: false, banner: None, hints, covered: false, dim: false, body }
 }
 
 /// Every third game has no cover.

@@ -37,6 +37,7 @@
 mod channels;
 mod covers;
 mod page;
+mod panel;
 mod players;
 mod wall;
 pub use channels::broken_file;
@@ -375,6 +376,8 @@ pub struct Launcher {
     logo: Option<egui::TextureHandle>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
+    /// What draws the game's panel over them ([`panel`]).
+    panel: crate::kit::Kit,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
     /// When something was last pressed or the pointer moved (a channel's
@@ -439,6 +442,7 @@ impl Default for Launcher {
             covers: covers::Covers::default(),
             logo: None,
             front: Default::default(),
+            panel: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
             player_name: String::new(),
@@ -739,15 +743,17 @@ impl Launcher {
     }
 
     /// The selected game's preview is wanted: the carousel, a channel and
-    /// the game page show it, the grid and the Wall don't.
+    /// Classic's game page show it; the grid and the Wall don't, nor does
+    /// the panel over them.
     pub fn wants_preview(&self) -> bool {
-        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels) || self.page.is_some()
+        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels)
+            || (self.page.is_some() && self.style == Style::Classic)
     }
 
-    /// The view whose backdrop is under the screen: the game page's is the
-    /// grid's, faint.
+    /// The view whose backdrop is under the screen: Classic's game page has
+    /// the grid's, faint.
     pub fn backdrop_view(&self) -> ViewMode {
-        if self.page.is_some() {
+        if self.page.is_some() && self.style == Style::Classic {
             ViewMode::Grid
         } else {
             self.mode
@@ -910,7 +916,13 @@ impl Launcher {
         self.poll_lan(ctx);
         if self.page.is_some() {
             let page_navs = if blocked { Vec::new() } else { all.clone() };
-            self.page_frame(ctx, &l, view, page_navs, &mut clicks);
+            match self.style {
+                Style::Classic => self.page_frame(ctx, &l, view, page_navs, &mut clicks),
+                Style::Channels => {
+                    let from_keys = navs.is_empty() && !keys.is_empty();
+                    self.panel_frame(ctx, view, page_navs, from_keys, blocked, &mut clicks);
+                }
+            }
             if std::mem::take(&mut self.name_edited) {
                 actions.push(Action::SetPlayerName(self.player_name.clone()));
             }

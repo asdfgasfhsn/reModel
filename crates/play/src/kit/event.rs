@@ -100,6 +100,9 @@ pub struct Input<'a> {
     /// [`Nav::view_as_back`], or View could not undo. Each says whether it
     /// is a held direction repeating, which stops at the ends.
     pub pad: &'a [(Nav, bool)],
+    /// `pad`'s presses are the keyboard's, read by the caller: the caps
+    /// shown stay the keys'.
+    pub from_keys: bool,
     /// How long B has been held, seconds (0: not held).
     pub back_held: f32,
     /// LT and RT are down.

@@ -1975,6 +1975,23 @@ clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
+**The game page in Channels.** X (S) on a channel or the Wall opens the game's
+panel at the right, the pause menu's layout: the board, year and kind, the
+title, and rows in three blocks. The picture behind stays where it was: on a
+channel the preview runs on, without the bar and title; on the Wall the games
+stay, dimmed, and no preview is started. The rows are **Continue** (only when
+there is a save of this game to go back to) and **Play from the start** (just
+**Play** without it), so A after X always starts something; **Version** (a list
+over the panel), **Players** and **Play together** as below; **Saves** (the used
+states only; "None yet" when there are none), **Game settings** and **About this
+version**. B goes back a level, then closes the panel. The hint bar says A
+Select and B Back to games (A Choose and B Back in a level), and Y continues
+only this game. Your name, under Play together, is typed on a keyboard: a pad
+goes past it, and the panel says so. A file that cannot be read is named under
+the title and Play is greyed out. While the preview is being got ready, the
+line at the panel's foot says how far it is. What follows describes the levels;
+the full page it draws them on is Classic's.
+
 **The game page.** A, Enter or a click on the selected poster opens a full
 page for the game; double-clicking a poster plays at once. Y (C) continues the
 last game from the home screen, and on a game's page only if that game is the

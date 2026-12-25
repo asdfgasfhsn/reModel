@@ -189,9 +189,7 @@ fn what_x_is_said_to_do_is_what_it_does() {
                 };
                 let pad: Vec<(Nav, bool)> = pad.into_iter().map(|n| (n, false)).collect();
                 let mut out = ctx.run_ui(raw, |ui| {
-                    got.extend(
-                        kit.show(ui.ctx(), &screen, &Input { pad: &pad, back_held: 0.0, triggers: [false; 2] }).events,
-                    );
+                    got.extend(kit.show(ui.ctx(), &screen, &Input { pad: &pad, ..Input::default() }).events);
                 });
                 out.textures_delta.clear();
             }

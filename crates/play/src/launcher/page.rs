@@ -49,7 +49,9 @@ pub struct GamePage {
     pub level: Level,
     pub(super) focus: Focus,
     /// A row to move the focus to once it has been drawn (a try or two).
-    pending: Option<(Id, u8)>,
+    pub(super) pending: Option<(Id, u8)>,
+    /// The same row by its key, for the Channels panel.
+    pub(super) seek: Option<String>,
     /// Opened by a click: a press before this is the second of a double
     /// click, and plays.
     pub(super) dbl_until: Option<Instant>,
@@ -67,6 +69,7 @@ impl GamePage {
             level,
             focus: Focus::default(),
             pending: None,
+            seek: None,
             dbl_until: None,
             saves: Vec::new(),
             saves_for: None,
@@ -82,6 +85,7 @@ impl GamePage {
     /// Focus the row `key` of `level` once it is drawn.
     pub fn want(&mut self, level: Level, key: &str) {
         self.pending = Some((row_id(level, key), 8));
+        self.seek = Some(key.to_string());
     }
 }
 
@@ -309,21 +313,21 @@ fn about_of(g: &romset::Game, has_versions: bool) -> Vec<String> {
 }
 
 /// What the page draws from, gathered before it draws.
-struct Info {
-    card: &'static romset::Game,
-    game: &'static romset::Game,
-    versions: Vec<&'static romset::Game>,
-    links: bool,
-    link_ok: bool,
-    machines: Option<usize>,
-    on_screen: usize,
-    hosted: Option<(String, usize, usize)>,
-    about: Vec<String>,
-    version_label: String,
+pub(super) struct Info {
+    pub(super) card: &'static romset::Game,
+    pub(super) game: &'static romset::Game,
+    pub(super) versions: Vec<&'static romset::Game>,
+    pub(super) links: bool,
+    pub(super) link_ok: bool,
+    pub(super) machines: Option<usize>,
+    pub(super) on_screen: usize,
+    pub(super) hosted: Option<(String, usize, usize)>,
+    pub(super) about: Vec<String>,
+    pub(super) version_label: String,
     /// How many of the game's save files there are.
-    used: usize,
+    pub(super) used: usize,
     /// How many players one cabinet of the game seats (`seats::cabinet_players`).
-    cabinet: usize,
+    pub(super) cabinet: usize,
 }
 
 impl Launcher {
@@ -336,6 +340,8 @@ impl Launcher {
             Level::Together if !crate::link::title_links(card.id) => Level::Main,
             other => other,
         };
+        // The panel starts fresh: on its first row (Continue, else Play).
+        self.panel = Default::default();
         let mut page = GamePage::new(level);
         if by_click {
             page.dbl_until = Some(Instant::now() + DOUBLE_CLICK);
@@ -375,6 +381,7 @@ impl Launcher {
         page.level = level;
         page.focus = Focus::default();
         page.pending = None;
+        page.seek = None;
         if let (Level::Version, Some(id)) = (level, chosen) {
             page.want(Level::Version, id);
         }
@@ -448,33 +455,7 @@ impl Launcher {
                 _ => {}
             }
         }
-        if page.used_for != Some(game.id) {
-            page.used = std::iter::once(saves::resume_file(game.id))
-                .chain((0..menu::SLOTS).map(|n| saves::slot_file(game.id, n)))
-                .filter(|p| saves::read_info(p).is_some())
-                .count();
-            page.used_for = Some(game.id);
-        }
-        if page.level == Level::Saves && page.saves_for != Some(game.id) {
-            page.saves = Self::read_saves(ctx, game);
-            page.saves_for = Some(game.id);
-        }
-        let versions = self.versions_of(card);
-        let play = crate::link::play_for(game.id);
-        let info = Info {
-            card,
-            game,
-            links: crate::link::title_links(card.id),
-            link_ok: play.is_some(),
-            machines: crate::link::title_machines(card.id),
-            on_screen: play.map_or(2, crate::link::max_players),
-            hosted: self.lan_hosts.iter().find(|f| f.game == game.id).map(|f| (f.name.clone(), f.players, f.max)),
-            about: about_of(game, versions.len() > 1),
-            used: page.used,
-            cabinet: crate::seats::cabinet_players(&game.controls),
-            version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
-            versions,
-        };
+        let info = self.page_info(ctx, &mut page, card, game);
         let u = l.u;
         let w = l.top.width();
         let side_w = (w * 0.4).clamp(430.0 * u, 640.0 * u).min(w * 0.6);
@@ -502,6 +483,44 @@ impl Launcher {
         self.page = Some(page);
         if back {
             clicks.push(Click::PageBack);
+        }
+    }
+
+    /// What the page draws from: the version's facts, and its saves (read
+    /// when the version changes, their pictures when the Saves level is).
+    pub(super) fn page_info(
+        &mut self,
+        ctx: &egui::Context,
+        page: &mut GamePage,
+        card: &'static romset::Game,
+        game: &'static romset::Game,
+    ) -> Info {
+        if page.used_for != Some(game.id) {
+            page.used = std::iter::once(saves::resume_file(game.id))
+                .chain((0..menu::SLOTS).map(|n| saves::slot_file(game.id, n)))
+                .filter(|p| saves::read_info(p).is_some())
+                .count();
+            page.used_for = Some(game.id);
+        }
+        if page.level == Level::Saves && page.saves_for != Some(game.id) {
+            page.saves = Self::read_saves(ctx, game);
+            page.saves_for = Some(game.id);
+        }
+        let versions = self.versions_of(card);
+        let play = crate::link::play_for(game.id);
+        Info {
+            card,
+            game,
+            links: crate::link::title_links(card.id),
+            link_ok: play.is_some(),
+            machines: crate::link::title_machines(card.id),
+            on_screen: play.map_or(2, crate::link::max_players),
+            hosted: self.lan_hosts.iter().find(|f| f.game == game.id).map(|f| (f.name.clone(), f.players, f.max)),
+            about: about_of(game, versions.len() > 1),
+            used: page.used,
+            cabinet: crate::seats::cabinet_players(&game.controls),
+            version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
+            versions,
         }
     }
 

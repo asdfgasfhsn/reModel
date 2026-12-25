@@ -1285,7 +1285,8 @@ impl Pages {
             }
         }
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-        let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers });
+        let shown =
+            self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers, ..Input::default() });
         self.focused = self.kit.focused_row(&screen).map(String::from);
         if let Some(u) = self.tune.as_mut().and_then(|t| t.undo.as_mut()) {
             u.open &= self.focused.as_deref() == Some(u.id.as_str());

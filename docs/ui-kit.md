@@ -318,6 +318,10 @@ listed, and a page gets a picture through `Page::figure`.
 
 ## Alignment
 
+The side panel is also the Channels launcher's game page
+(`launcher/panel.rs`): its Back hint says "Back to games" (`BackTo::Games`), and
+its line under the heading may run to several paragraphs (About this version).
+
 Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
 on the start page. Group headings are small capitals.

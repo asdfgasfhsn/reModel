@@ -35,7 +35,7 @@ pub fn broken_file(why: &str) -> Option<String> {
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
-        if self.style == Style::Channels && self.mode == ViewMode::Channels && self.page.is_none() {
+        if self.style == Style::Channels && self.mode == ViewMode::Channels {
             front::picture_rect(l.screen, CHANNEL_SHAPE)
         } else {
             l.hero()
@@ -287,7 +287,7 @@ impl Launcher {
     }
 
     /// What the frame shows.
-    fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
+    pub(super) fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
         let logo = self.logo(ctx).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         let (shown, of) = self.counts();
         let body = match self.mode {
@@ -314,6 +314,7 @@ impl Launcher {
             hints: self.hints(view),
             filtered: shown != of,
             covered: view.menu_open,
+            dim: false,
             body,
         }
     }
@@ -515,15 +516,17 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_previews_at_4_3_and_the_page_as_before() {
+    fn a_channel_previews_at_4_3_with_or_without_its_game_s_panel() {
         let mut r = rig(&SET, &["stcc"]);
         for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0), egui::vec2(3440.0, 1440.0)] {
             let l = layout(Rect::from_min_size(egui::Pos2::ZERO, size));
             let hero = r.l.hero(&l);
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
+            // The panel lies over the picture: it keeps its place and size.
             r.l.open_page(page::Level::Main, false);
-            assert_eq!(r.l.hero(&l), l.hero());
+            assert_eq!(r.l.hero(&l), hero);
+            assert!(r.l.wants_preview());
             r.l.page = None;
         }
     }

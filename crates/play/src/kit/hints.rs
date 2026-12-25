@@ -220,7 +220,11 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     match layout {
         Layout::Dock(_) => h.push(back("Back")),
-        Layout::Side(s) => h.push(back(if s.back == BackTo::Resume { "Resume" } else { "Back" })),
+        Layout::Side(s) => h.push(back(match s.back {
+            BackTo::Back => "Back",
+            BackTo::Resume => "Resume",
+            BackTo::Games => "Back to games",
+        })),
         Layout::Steps(s) => h.push(back(match s.back {
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",

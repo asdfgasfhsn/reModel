@@ -42,7 +42,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         pen.text(&side.heading, l, At::Left, edge, panel.top() + 70.0 * s, Some(room), Role::Other, panel);
         if !side.lead.is_empty() {
             let at = pos2(edge, panel.top() + 80.0 * s);
-            let end = detail::paragraph(&mut pen, &side.lead, dim, at, room, 4, panel, Role::Other);
+            let end = detail::paragraph(&mut pen, &side.lead, dim, at, room, 14, panel, Role::Other);
             top = (end - panel.top()) / s + 8.0;
         }
         pen.text(&side.version, dim, At::Left, edge, foot - 14.0 * s, Some(room), Role::Other, panel);

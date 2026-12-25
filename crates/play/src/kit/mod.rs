@@ -724,7 +724,7 @@ pub(crate) fn cut_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
 fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Press, bool)>, bool) {
     let mut presses: Vec<(Press, bool)> = std::mem::take(&mut cx.st.queued).into_iter().map(|p| (p, false)).collect();
     if !input.pad.is_empty() {
-        cx.st.source = Source::Pad;
+        cx.st.source = if input.from_keys { Source::Keys } else { Source::Pad };
         presses.extend(input.pad.iter().map(|&(n, repeat)| (Press::from_nav(n), repeat)));
     }
     let (mut heard, mut keys) = (false, false);

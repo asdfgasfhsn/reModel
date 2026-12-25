@@ -29,7 +29,7 @@ pub enum Layout {
 pub struct SidePanel {
     pub game: String,
     pub heading: String,
-    /// A short text under the heading (empty: none), up to 4 lines.
+    /// A short text under the heading (empty: none); blank lines part it.
     pub lead: String,
     /// Up to 3 blocks of rows, a rule between them.
     pub blocks: Vec<Vec<Entry>>,
@@ -45,6 +45,8 @@ pub enum BackTo {
     Back,
     /// Back to the game.
     Resume,
+    /// Back to the games.
+    Games,
 }
 
 /// A tab's label, with the count of things waiting for the player.

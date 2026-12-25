@@ -1359,11 +1359,7 @@ fn the_pictures_label_what_the_game_binds() {
                         ..Default::default()
                     };
                     let mut out = ctx.run_ui(input, |ui| {
-                        kit.show(
-                            ui.ctx(),
-                            &screen,
-                            &crate::kit::Input { pad: &[], back_held: 0.0, triggers: [false; 2] },
-                        );
+                        kit.show(ui.ctx(), &screen, &crate::kit::Input::default());
                     });
                     out.textures_delta.clear();
                     // (At 4:3 there is no detail panel, and no picture.)

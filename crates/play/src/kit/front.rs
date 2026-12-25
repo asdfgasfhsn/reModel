@@ -28,6 +28,7 @@ const SHADE_H: f32 = 230.0;
 const SOLID_H: f32 = 120.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
+const DIM_ALPHA: u8 = 150;
 const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 236);
 const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 245);
 
@@ -57,6 +58,8 @@ pub struct Front {
     pub hints: Vec<Hint>,
     /// The hint bar is left to what lies over this (the menu's).
     pub covered: bool,
+    /// Dimmed, for what lies over it: the Wall behind a game's panel.
+    pub dim: bool,
     pub body: Body,
 }
 
@@ -203,6 +206,9 @@ impl Kit {
                 ui.set_opacity(shown);
                 top_bar(&mut cx, ui, front, full, pad, &mut out);
             });
+            if front.dim {
+                ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(DIM_ALPHA));
+            }
             if !front.covered {
                 foot(&mut cx, ui, front, full);
             }
@@ -622,6 +628,7 @@ mod tests {
                 banner: None,
                 hints: Vec::new(),
                 covered: false,
+                dim: false,
                 body: Body::Channel(channel),
             };
             let s = crate::theme::scale(&ctx);
