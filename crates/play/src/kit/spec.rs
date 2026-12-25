@@ -10,7 +10,55 @@ pub struct Screen {
     pub over: Option<Over>,
 }
 
-/// The five layouts.
+/// A button of the game's page.
+#[derive(Clone, Debug)]
+pub struct GameAction {
+    pub id: String,
+    pub label: String,
+    /// Said after the label, dim: when the save it goes to was made.
+    pub note: String,
+    /// It can't be done now (the page's `reason` says why).
+    pub off: bool,
+}
+
+/// What the game's page's shelf holds under its chosen tab.
+#[derive(Clone, Debug, Default)]
+pub struct Shelf {
+    pub lead: String,
+    /// Save cards, side by side, or rows.
+    pub entries: Vec<Entry>,
+    /// (What it is, what it says).
+    pub facts: Vec<(String, String)>,
+    pub lines: Vec<String>,
+}
+
+/// L6: a game's page.
+#[derive(Clone, Debug)]
+pub struct GameView {
+    /// Board, year, kind, cabinet.
+    pub kicker: String,
+    pub title: String,
+    /// Where the player stands with it.
+    pub state: String,
+    pub actions: Vec<GameAction>,
+    /// Why an action is off.
+    pub reason: String,
+    /// The version's stepper, where there is more than one.
+    pub version: Option<Row>,
+    /// A line about the version.
+    pub note: String,
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
+    pub shelf: Shelf,
+    /// The preview, or what stands for it.
+    pub hero: super::front::Channel,
+    /// Where the picture grows from.
+    pub from: Option<egui::Rect>,
+    /// Another layer lies over the page: no hint bar of its own.
+    pub covered: bool,
+}
+
+/// The layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
     /// The screens before there are games ([`StartPage`]).
@@ -20,6 +68,7 @@ pub enum Layout {
     Under,
     Side(SidePanel),
     Page(Page),
+    Game(Box<GameView>),
     Dock(Dock),
     Steps(Steps),
 }

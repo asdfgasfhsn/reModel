@@ -28,6 +28,7 @@ mod field;
 pub mod front;
 #[cfg(test)]
 pub mod gallery;
+pub mod game;
 mod grid;
 pub(crate) mod hints;
 pub mod limits;
@@ -171,6 +172,7 @@ fn row_of(entry: &Entry) -> Option<&Row> {
 fn rows_of(layout: &Layout) -> Vec<&Row> {
     match layout {
         Layout::Under => Vec::new(),
+        Layout::Game(g) => g.version.iter().chain(g.shelf.entries.iter().filter_map(row_of)).collect(),
         Layout::Start(p) => p.rows.iter().filter_map(row_of).collect(),
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
@@ -195,6 +197,7 @@ fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
         Layout::Page(p) => Box::new(p.groups.iter().flat_map(|g| &g.entries)),
         Layout::Side(p) => Box::new(p.blocks.iter().flatten()),
         Layout::Start(p) => Box::new(p.rows.iter()),
+        Layout::Game(g) => Box::new(g.shelf.entries.iter()),
         _ => Box::new(std::iter::empty()),
     }
 }
@@ -209,6 +212,11 @@ fn target_id(layout: &Layout, target: &str) -> Option<Id> {
     }
     if rows_of(layout).iter().any(|r| r.id == target) {
         return Some(rows::row_id(target, false));
+    }
+    if let Layout::Game(g) = layout {
+        if g.actions.iter().any(|a| a.id == target) {
+            return Some(game::action_id(target));
+        }
     }
     entries_of(layout).find_map(|e| match e {
         Entry::Slot(s) if s.id == target => Some(parts::slot_id(target)),
@@ -238,6 +246,11 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
             _ => {}
         }
     }
+    if let Layout::Game(g) = layout {
+        if let Some(a) = g.actions.iter().find(|a| game::action_id(&a.id) == on) {
+            return Focused::Button(&a.label);
+        }
+    }
     if let Layout::Steps(s) = layout {
         if let Some(i) = (0..s.buttons.len()).find(|&i| steps::button_id(i) == on) {
             return Focused::Button(&s.buttons[i]);
@@ -255,6 +268,8 @@ fn key(layout: &Layout) -> String {
         Layout::Under => "under".into(),
         Layout::Start(p) => format!("start {}", p.heading),
         Layout::Page(p) => format!("page {} {} {:?}", p.section, p.sub_tab, p.sub_page),
+        // (One screen whatever its shelf shows.)
+        Layout::Game(g) => format!("game {}", g.title),
         Layout::Side(p) => format!("side {}", p.heading),
         // Hidden, it starts on Show and is not remembered.
         Layout::Dock(d) if d.hidden => "hidden".into(),
@@ -364,6 +379,11 @@ impl Kit {
     /// across the page still is from its place), or none does.
     pub fn set_below_header(&mut self, at: Option<f32>) {
         self.below_header = at;
+    }
+
+    /// Where the Wall last drew the chosen game's tile.
+    pub fn chosen_tile(&self) -> Option<egui::Rect> {
+        self.st.chosen_tile
     }
 
     /// Where the row of places under the header is, as a place's number.
@@ -573,7 +593,7 @@ impl Kit {
             // Under the dock and beside the panel the game shows through and
             // keeps the pointer.
             match layout {
-                Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => {
+                Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Game(_) | Layout::Steps(_) => {
                     ui.allocate_rect(full, Sense::hover());
                 }
                 Layout::Side(_) => {
@@ -664,6 +684,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
         Layout::Page(p) => page::show(cx, ui, p, row, under, full),
+        Layout::Game(g) => game::show(cx, ui, g, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
     }
@@ -674,9 +695,12 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) | Layout::Dock(_) => {
-                Some((full, grid::frame(full, cx.s)))
-            }
+            Layout::Under
+            | Layout::Start(_)
+            | Layout::Page(_)
+            | Layout::Game(_)
+            | Layout::Steps(_)
+            | Layout::Dock(_) => Some((full, grid::frame(full, cx.s))),
             Layout::Side(_) => {
                 let r = side::panel_rect(full, cx.s);
                 let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
@@ -696,7 +720,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
         Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
-        Layout::Dock(_) | Layout::Side(_) => grid::TOAST_PAD,
+        Layout::Dock(_) | Layout::Side(_) | Layout::Game(_) => grid::TOAST_PAD,
     };
     let page = matches!(layout, Layout::Page(_));
     // (The page's and the dock's stand on the frame's edge.)
@@ -993,6 +1017,20 @@ fn sweep(cx: &mut Cx, ctx: &Context, input: &Input) {
 
 /// A press that is not a move, on the page itself.
 fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
+    if let Layout::Game(game) = layout {
+        let d = match p {
+            Press::SectionPrev | Press::SubPrev => -1,
+            Press::SectionNext | Press::SubNext => 1,
+            _ => 0,
+        };
+        if d != 0 {
+            let to = rows::step(game.tab, d, game.tabs.len(), true);
+            if to != game.tab {
+                cx.out.push(Event::SubTab(to));
+            }
+            return;
+        }
+    }
     if let Layout::Page(page) = layout {
         let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
         if let Some(i) = page.actions.iter().position(|a| same(a.0)) {

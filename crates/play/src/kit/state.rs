@@ -92,6 +92,12 @@ pub struct State {
     pub trigger: Option<Trigger>,
     /// The slider the mouse is dragging.
     pub drag: Option<String>,
+    /// The game's page: how far its picture has grown, and where the column
+    /// beside it ended last.
+    pub game_grow: super::motion::Value,
+    pub game_column_end: f32,
+    /// Where the Wall last drew the chosen game's tile.
+    pub chosen_tile: Option<egui::Rect>,
     /// The launcher's header and the places under it.
     pub marquee: super::marquee::State,
     /// A row, device or slot the caller asked to focus.

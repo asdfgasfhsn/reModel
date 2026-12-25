@@ -394,7 +394,7 @@ pub fn picture_rect(full: Rect, aspect: f32) -> Rect {
 }
 
 /// The picture, and the bezel and fill beside it.
-fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
+pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
     let s = cx.s;
     let p = ui.painter().clone();
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -627,6 +627,9 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
+        if !cx.inert {
+            cx.st.chosen_tile = Some(r);
+        }
         tile_click(&click(ui, "focused-tile", r), cursor, true, out);
     }
     // Where the rows scroll: how far down, in the frame's margin.

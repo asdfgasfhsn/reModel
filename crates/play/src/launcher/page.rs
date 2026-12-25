@@ -50,7 +50,7 @@ pub struct GamePage {
     pub(super) focus: Focus,
     /// A row to move the focus to once it has been drawn (a try or two).
     pub(super) pending: Option<(Id, u8)>,
-    /// The same row by its key, for the Channels panel.
+    /// The same row by its key, for the Channels game page.
     pub(super) seek: Option<String>,
     /// Opened by a click: a press before this is the second of a double
     /// click, and plays.
@@ -58,6 +58,10 @@ pub struct GamePage {
     /// The slots, read for `saves_for` when the Saves level was entered.
     pub(super) saves: Vec<SaveItem>,
     pub(super) saves_for: Option<&'static str>,
+    /// The game page's shelf tab, and where its picture grows from.
+    pub(super) tab: usize,
+    pub(super) from: Option<Rect>,
+    pub(super) placed: bool,
     /// How many of the game's save files there are, for `used_for`.
     used: usize,
     used_for: Option<&'static str>,
@@ -73,6 +77,9 @@ impl GamePage {
             dbl_until: None,
             saves: Vec::new(),
             saves_for: None,
+            tab: 0,
+            from: None,
+            placed: false,
             used: 0,
             used_for: None,
         }
@@ -523,7 +530,8 @@ impl Launcher {
                 .count();
             page.used_for = Some(game.id);
         }
-        if page.level == Level::Saves && page.saves_for != Some(game.id) {
+        let wanted = page.level == Level::Saves || self.style == Style::Channels;
+        if wanted && page.saves_for != Some(game.id) {
             page.saves = Self::read_saves(ctx, game);
             page.saves_for = Some(game.id);
         }

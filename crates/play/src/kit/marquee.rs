@@ -7,11 +7,12 @@ use super::grid;
 use super::log::{Log, Role};
 use super::motion::{self, Pace, Value};
 use super::pen::{self, look, At, Face, Pen};
-use crate::theme;
 use egui::{pos2, vec2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureId, Ui};
 
 /// The header's height, design points.
 pub const HEADER_H: f32 = 64.0;
+/// The logo's height on the header, design points.
+pub const LOGO_H: f32 = 34.0;
 /// The places, in order along the header.
 pub const PLACES: [&str; 4] = ["Channels", "Wall", "Together", "Settings"];
 /// Between two places side by side.
@@ -27,12 +28,6 @@ const PLATE_GAP: f32 = 10.0;
 const LEAN: f32 = 0.249;
 /// A plate coming on flickers like a tube.
 const FLICKER: f64 = 0.26;
-
-const TOP: Color32 = Color32::from_rgb(7, 11, 20);
-const LOW: Color32 = Color32::from_rgb(4, 6, 11);
-const RAIL: Color32 = Color32::from_rgba_unmultiplied_const(255, 42, 61, 140);
-/// What a chosen plate is filled with.
-pub const LIT: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
 
 /// What the header keeps between frames.
 #[derive(Default)]
@@ -148,30 +143,36 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let flicker = state.flicker(&ctx);
     let mut pen = Pen::new(ui, s, log);
     let mut fill = egui::Mesh::default();
-    fill.colored_vertex(band.left_top(), TOP);
-    fill.colored_vertex(band.right_top(), TOP);
-    fill.colored_vertex(band.left_bottom(), LOW);
-    fill.colored_vertex(band.right_bottom(), LOW);
+    fill.colored_vertex(band.left_top(), pen::HEAD_TOP);
+    fill.colored_vertex(band.right_top(), pen::HEAD_TOP);
+    fill.colored_vertex(band.left_bottom(), pen::BG);
+    fill.colored_vertex(band.right_bottom(), pen::BG);
     fill.add_triangle(0, 1, 2);
     fill.add_triangle(1, 3, 2);
     pen.p.add(Shape::mesh(fill));
     let mid = band.top() + (PLATE_TOP + PLATE_H / 2.0) * s;
     let mut x = left;
     if let Some((texture, aspect)) = h.logo {
-        let r = Rect::from_min_size(pos2(x, mid - 17.0 * s), vec2(34.0 * aspect * s, 34.0 * s));
+        // Pixel for pixel: the texture was made at this size.
+        let ppp = ctx.pixels_per_point();
+        let snap = |v: f32| (v * ppp).round() / ppp;
+        let tall = snap(LOGO_H * s);
+        let r = Rect::from_min_size(pos2(snap(x), snap(mid - tall / 2.0)), vec2(tall * aspect, tall));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         pen.p.image(texture, r, uv, Color32::WHITE);
         x = r.right() + 24.0 * s;
     }
     let hit =
         |ui: &Ui, id: &str, i: usize, r: Rect| ui.interact(r, Id::unique(("marquee", id, i)), Sense::CLICK).clicked();
-    // LB and RB at the two ends: a click goes one along.
+    // LB and RB at the two ends: a click goes one along. In Settings they are
+    // its tabs', which show them: here their room is kept, empty.
+    let ours = h.place + 1 < PLACES.len();
     let cap = |pen: &mut Pen, x: f32, c: &Cap| {
-        let w = pen.cap(c, x, mid, band);
+        let w = if ours { pen.cap(c, x, mid, band) } else { pen.cap_width(c) };
         (Rect::from_min_max(pos2(x, band.top()), pos2(x + w, band.bottom())), x + w)
     };
     let (r, end) = cap(&mut pen, x, &h.caps[0]);
-    if hit(ui, "cap", 0, r) && h.place > 0 {
+    if ours && hit(ui, "cap", 0, r) && h.place > 0 {
         clicked = Some(Clicked::Place(h.place - 1));
     }
     x = end + 16.0 * s;
@@ -189,7 +190,7 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
                 pen.p.add(Shape::closed_line(plate(r), Stroke::new(width * s, glow)));
             }
             let edge = Stroke::new(1.5 * s, pen::CYAN.gamma_multiply(flicker));
-            pen.p.add(Shape::convex_polygon(plate(r), LIT.gamma_multiply(flicker), edge));
+            pen.p.add(Shape::convex_polygon(plate(r), pen::PLATE_LIT.gamma_multiply(flicker), edge));
         } else {
             let edge = Stroke::new(1.5 * s, pen::white(41));
             pen.p.add(Shape::convex_polygon(plate(r), pen::white(8), edge));
@@ -202,12 +203,12 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
         x = r.right() + PLATE_GAP * s;
     }
     let (r, end) = cap(&mut pen, x + 2.0 * s, &h.caps[1]);
-    if hit(ui, "cap", 1, r) && h.place + 1 < PLACES.len() {
+    if ours && hit(ui, "cap", 1, r) {
         clicked = Some(Clicked::Place(h.place + 1));
     }
     // The rail, and the lit length of it under the chosen plate.
     let y = band.bottom() - 1.0 * s;
-    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, RAIL));
+    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, pen::red(140)));
     let (to_x, to_w) = (chosen.left() - 4.0 * s, chosen.width() + 8.0 * s);
     if state.sized != (full.width(), full.height()) {
         state.sized = (full.width(), full.height());
@@ -218,10 +219,9 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     state.rail_w.travel(to_w, Pace::Shift, now, reduced);
     let lit = Rect::from_min_size(pos2(state.rail_x.drive(&ctx), y - 2.0 * s), vec2(state.rail_w.drive(&ctx), 4.0 * s));
     for (grow, alpha) in [(5.0, 30), (2.0, 70)] {
-        let glow = Color32::from_rgba_unmultiplied(255, 42, 61, alpha);
-        pen.p.rect_filled(lit.expand(grow * s), (2.0 + grow) * s, glow);
+        pen.p.rect_filled(lit.expand(grow * s), (2.0 + grow) * s, pen::red(alpha));
     }
-    pen.p.rect_filled(lit, 2.0 * s, theme::RED);
+    pen.p.rect_filled(lit, 2.0 * s, pen::red(255));
     // At the right, what is shown or who is hosting.
     let base = pen.centre_baseline(mid, grid::TEXT);
     let room = right - end - 24.0 * s;
@@ -243,12 +243,13 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
 mod tests {
     use super::*;
     use crate::kit::pen::contrast::over_white;
+    use crate::theme;
 
     #[test]
     fn plate_names_read_on_their_plates() {
         // (The header is opaque: white behind it changes nothing.)
-        for under in [TOP, LOW] {
-            assert!(over_white(pen::TEXT, &[under, LIT]) >= 4.5);
+        for under in [pen::HEAD_TOP, pen::BG] {
+            assert!(over_white(pen::TEXT, &[under, pen::PLATE_LIT]) >= 4.5);
             assert!(over_white(pen::TEXT_DIM, &[under, pen::white(8)]) >= 4.5);
         }
     }

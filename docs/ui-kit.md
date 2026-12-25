@@ -20,6 +20,7 @@ but no window and no ROM.
 |---|---|---|
 | Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 13 rows in 3 blocks | help text, tuning |
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
+| Game page (`Layout::Game`) | a game in Channels: picture, actions, version, a shelf of up to 4 tabs; 5 buttons | settings |
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
@@ -323,9 +324,13 @@ up instead of scrolling: the gaps at the rules first, then between rows, then
 the version line goes. The Players screen draws its own seat cards inside the
 kit's bar, button and hint bar (`kit/bare.rs`).
 
-The side panel is also a game's panel in the Channels launcher
-(`launcher/panel.rs`): its Back hint says "Back to games" (`BackTo::Games`), and
-its line under the heading may run to several paragraphs (About this version).
+The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) has no header:
+the picture is at the left, 372 points high (300 in a narrow window), the name,
+buttons and version beside it, the shelf across the foot. Its picture grows from
+where the player came from (`GameView::from`) as a `Scene`, the rest fading in;
+reduced motion shows it in place. LB and RB, and LT and RT, turn the shelf's
+tabs, clamped. The version is a stepper however many releases there are (the
+one stepper outside 3 to 6 choices). Playing together is the side panel over it.
 
 Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30

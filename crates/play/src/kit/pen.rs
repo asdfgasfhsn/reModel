@@ -9,6 +9,26 @@ use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape
 use std::sync::Arc;
 
 pub use crate::theme::{BG, CYAN, INK, TEXT, TEXT_2, TEXT_DIM, YELLOW};
+/// The top of the Marquee header's shade (its foot is [`BG`]).
+pub const HEAD_TOP: Color32 = Color32::from_rgb(7, 11, 20);
+/// What a lit plate is filled with.
+pub const PLATE_LIT: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
+
+/// A picture dimmed to `level`, shown at `strength` (0 to 1).
+pub fn shaded(level: u8, strength: f32) -> Color32 {
+    Color32::from_gray(level).gamma_multiply(strength)
+}
+
+/// Black over a picture, at `a`.
+pub fn veil(a: u8) -> Color32 {
+    Color32::from_black_alpha(a)
+}
+
+/// The logo's red, at `a`: the rail and its glow.
+pub fn red(a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 42, 61, a)
+}
+
 /// An unavailable row's reason, a disconnected device.
 pub const OFF: Color32 = Color32::from_rgb(110, 118, 135);
 pub const PANEL: Color32 = theme::PANEL_FILL;

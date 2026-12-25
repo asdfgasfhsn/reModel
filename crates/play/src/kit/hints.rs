@@ -197,6 +197,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
             Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),
+            Layout::Game(_) => h.push(one(Press::Accept, label, Rank::Normal)),
             _ => {
                 h.push(one(Press::Accept, label, Rank::Normal));
                 h.push(change("Button"));
@@ -229,6 +230,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
         })),
+        Layout::Game(_) => h.push(back("Back to games")),
         Layout::Page(p) => {
             for (press, what) in &p.actions {
                 h.push(one(*press, what, Rank::Normal));

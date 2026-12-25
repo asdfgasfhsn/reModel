@@ -36,8 +36,8 @@
 
 mod channels;
 mod covers;
+mod gamepage;
 mod page;
-mod panel;
 mod players;
 mod sections;
 pub use sections::Section;
@@ -391,10 +391,14 @@ pub struct Launcher {
     /// Channels' art ([`covers`]), in place of `art`.
     covers: covers::Covers,
     logo: Option<egui::TextureHandle>,
+    /// The logo made to the header's size, for the height in pixels.
+    small_logo: Option<(usize, egui::TextureHandle)>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
     /// What draws the game's panel over them ([`panel`]).
     panel: crate::kit::Kit,
+    /// The page under the layer `panel` shows over it.
+    backing: crate::kit::Kit,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
     /// When something was last pressed or the pointer moved (a channel's
@@ -461,8 +465,10 @@ impl Default for Launcher {
             art: None,
             covers: covers::Covers::default(),
             logo: None,
+            small_logo: None,
             front: Default::default(),
             panel: Default::default(),
+            backing: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
             player_name: String::new(),
@@ -815,8 +821,7 @@ impl Launcher {
     /// Classic's game page show it; the grid and the Wall don't, nor does
     /// the panel over them.
     pub fn wants_preview(&self) -> bool {
-        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels) && !self.together
-            || (self.page.is_some() && self.style == Style::Classic)
+        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels) && !self.together || self.page.is_some()
     }
 
     /// The view whose backdrop is under the screen: Classic's game page has
@@ -930,6 +935,20 @@ impl Launcher {
         }
     }
 
+    /// The logo sampled down to `tall` pixels, to be drawn pixel for pixel:
+    /// the big one shrunk on screen comes out jagged.
+    fn logo_at(&mut self, ctx: &egui::Context, tall: usize) -> Option<egui::TextureHandle> {
+        if self.small_logo.as_ref().is_none_or(|(h, _)| *h != tall) {
+            let image = png::decode(crate::splash::LOGO).ok()?;
+            let to = [(image.width * tall + image.height / 2) / image.height.max(1), tall];
+            let rgba = crate::bezel_frame::resample(&image.rgba, [image.width, image.height], to);
+            let small = egui::ColorImage::from_rgba_unmultiplied(to, &rgba);
+            self.small_logo =
+                Some((tall, ctx.load_texture("launcher logo small", small, egui::TextureOptions::LINEAR)));
+        }
+        self.small_logo.as_ref().map(|(_, t)| t.clone())
+    }
+
     /// The logo, loaded the first time: the top bar's, and the start page's.
     pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if self.logo.is_none() {
@@ -989,7 +1008,7 @@ impl Launcher {
                 Style::Classic => self.page_frame(ctx, &l, view, page_navs, &mut clicks),
                 Style::Channels => {
                     let from_keys = navs.is_empty() && !keys.is_empty();
-                    self.panel_frame(ctx, view, page_navs, from_keys, blocked, &mut clicks);
+                    self.game_frame(ctx, view, page_navs, from_keys, blocked, &mut clicks);
                 }
             }
             if std::mem::take(&mut self.name_edited) {
@@ -1186,7 +1205,8 @@ impl Launcher {
             }
             Click::SetVersion(g) => {
                 self.choose_version(g, actions);
-                if self.page.is_some() {
+                // (The game's page steps through them where it stands.)
+                if self.page.is_some() && self.style == Style::Classic {
                     self.page_leave(page::Level::Version);
                     if let Some(page) = &mut self.page {
                         page.want(page::Level::Main, "play");
