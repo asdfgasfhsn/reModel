@@ -1,6 +1,7 @@
 # Model 2A timing in normal play: a design proposal
 
-**Status: a proposal (2026-12-25). Nothing here is built or decided.** Why:
+**Status (2026-12-25): a prototype of `srallyc` and `vf2` is built and
+measured (section 9); the rest is a proposal, not decided.** Why:
 Sega Rally's second rival is passed too early (issue #36,
 `docs/games/srallyc.md`) because reModel runs the i960 at 3 clocks an
 instruction and gives it the TGP's results at once. The cost model in
@@ -121,21 +122,11 @@ fails when it drifts. Compare clocks a busy instruction, not load a frame.
 
 ## 4. Speed
 
-**Estimate, not measured: 5 to 15% more i960 time on the JIT.** A block's
-constant costs nothing new; the tag checks are the cost, roughly one or two
-loads and compares a block. The amount of emulated work a frame doesn't
-change: a slower board idles less, and idle time was skipped already. Where a
-game misses frames there is less work a second, not more.
-
-The seven 2A games' median frame on the JIT is 0.05 to 1.04 ms, the worst 5.5
-(`docs/performance.md`, laptop with 20 threads), against 16.7 allowed, so even
-a tenfold slower machine keeps `vf2` near 11 ms. The browser build has no JIT:
-its shared interpreter module pays the check on more instructions; **that has
-to be measured first**, on a phone too. If the 2A games lose more than 10%
-there, stop and think again.
-
-A JIT prototype of `srallyc` and `vf2` should replace this estimate before the
-rest is built.
+*Measured* on the prototype, section 9: a frame costs about the same with
+the timing on as off, on the JIT, the interpreter and in WebAssembly. A
+block's constant costs nothing new and the tag checks a compare a line; and a
+slower board runs fewer instructions a second where it is busy, while idle
+time was skipped already.
 
 ## 5. Scope
 
@@ -153,13 +144,18 @@ rest is built.
 | | Effect |
 |---|---|
 | Play | Sega Rally's second rival is met later (about 17.5 s, not 8.3; cabinets 20 to 23.5). The first stays too early (5.5 s, cabinets 8.2 to 9.3): **a known gap**. Other games may slow down in heavy scenes. Every 2A game needs playing by hand |
-| Save states | The tags and the TGP's clock are new state. A machine state of an older format is **refused** today (`Machine::load_state`), for every board: decided below, so that nobody loses a save |
+| Save states | The tags and the TGP's clock are new state, so 2A needs a new format. Old 2A saves are either refused with a clear message or read (below); the owner doesn't require reading them |
 | Recordings and replays | Made before, a 2A recording diverges and says so. It needs a timing revision in the header, so that replay says "older timing" instead of blaming the game. Other boards' are unaffected |
 | Link play | Joining already needs the same reModel version on both sides, so timings can't mix. Linked 2A games (`srallyc`, `manxtt`, `motoraid`) need their link tests and a real session |
 | Hashes | Every 2A entry in `tools/expected-hashes.txt`, `tools/expected-variant-hashes.txt` and `docs/games/` changes; no other may |
 | Practice, tours, moves | Input scripts for 2A games are timed to frames: each has to be checked, some redone |
 
-### Reading old saves
+### Reading old saves (optional)
+
+About 20 lines in the loader and 60 to 80 of tests, then a version branch to
+keep with every later format. Refusing them instead: about 10 lines, for a
+message that says why. Either way 2A alone writes the new format (first point
+below). Lean: refuse, unless someone asks. How reading them would work:
 
 `REMODEL-STATE-2` is today's layout. The new state is one part, for 2A only:
 the 32 cache tags, the clock at which the TGP is done, and the fraction of a
@@ -209,3 +205,49 @@ TGP word carried over.
 3. JIT, recompiler, idle skip, with their tests.
 4. On for 2A: hashes, scripts, documents.
 5. Playing by hand, a release candidate. Not in 0.24.0.
+
+## 9. The prototype, measured (2026-12-25)
+
+`REMODEL_COSTS=1 remodel --game srallyc|vf2 [--jit] ...`: the interpreter and
+the JIT, no recompiled code, saves or run-ahead. `crates/i960/src/cost.rs` is
+the one cost function. 7 clocks a load. Off by default.
+
+**The engines agree.** The state hash is the same interpreted and on the JIT,
+with and without idle skip (`srallyc` 1,388 frames, `vf2` 2,143), and
+interpreted against JIT over 9,504 frames of `vf2`; logged values of a steered
+`srallyc` race (3,700 frames) and 5,000 frames of `vf2` are identical too.
+Off, both games keep their expected hashes. No unit test covers it yet.
+
+**It matches the full model** (`high`, `tgp=16`):
+
+| | full model | prototype | flat 3 |
+|---|---|---|---|
+| `srallyc`, latest timer read near GO | 118,958 | 118,905 | |
+| First / second rival passed | 5.5 / 16.4 s | 5.5 / 16.4 s | 5.5 / 8.3 s |
+| `vf2` CPU_FAIL, of 3,500 frames | 43 | 4 | |
+
+(Another steered line gave 17.4 s for the second rival in the full model.)
+
+**Speed**, one laptop (20 threads), one run at a time in alternating order,
+about 4,140 frames of `coin-start`, median of the runs (range):
+
+| ms a frame | | off | on |
+|---|---|---|---|
+| JIT, 8 rounds | `srallyc` | 0.478 (0.473-0.502) | 0.498 (0.491-0.503) |
+| | `vf2` | 0.984 (0.971-1.024) | 0.899 (0.895-0.912) |
+| JIT, 99th percentile / worst frame | `srallyc` | 1.15 / 3.8 | 1.27 / 3.0 |
+| | `vf2` | 2.04 / 3.8 | 1.73 / 3.7 |
+| Interpreter, 4 rounds | `srallyc` | 0.957 (0.944-0.973) | 1.110 (1.087-1.123) |
+| | `vf2` | 2.160 (2.118-2.198) | 1.959 (1.940-2.005) |
+
+The build before the prototype takes 0.477 and 0.955: carrying the code, off,
+costs `vf2` 3%. The timing changes how a game plays out, so on and off don't
+run the same scenes; host time an instruction really run (idle skip taken
+out) on the JIT is 13% up in `vf2` and 13% down in `srallyc`, on the
+interpreter 11% up and 2% down.
+
+**WebAssembly** (the shared interpreter module, Node 26, frames 2000 to 4100,
+3 runs, with the geometrizer): `srallyc` median 2.25 to 2.38 ms off, 2.54 to
+2.67 on (+12%); `vf2` 2.99 to 3.03 off, 3.06 to 3.15 on (+2%). Worst frame
+7.5 off, 6.7 on; none over the 17.4 a frame has. No phone or browser was
+tested.
