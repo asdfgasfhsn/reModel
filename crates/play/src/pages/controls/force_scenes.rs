@@ -57,6 +57,19 @@ impl Desk {
         self.device.level()
     }
 
+    /// The wheel's level once a push that should have ended is gone, waiting
+    /// as [`Desk::pushes`] does. (The screen goes on asking meanwhile, so a
+    /// push nothing ended is still there after it.)
+    pub fn rests(&mut self) -> i16 {
+        for _ in 0..25 {
+            if self.device.level() == 0 {
+                break;
+            }
+            self.force_run(10);
+        }
+        self.device.level()
+    }
+
     /// Press and let go a button of the wheel, as the player's loop does.
     pub fn wheel_button(&mut self, n: u16) {
         let now = self.rig.now;

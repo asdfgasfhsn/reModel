@@ -257,7 +257,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.wheel_button(7);
     assert_eq!(stage(&d), Stage::Strength);
     d.force_run(400);
-    assert_eq!(d.device.level(), 0, "let go once chosen");
+    assert_eq!(d.rests(), 0, "let go once chosen");
     assert_eq!(saved(&d).stop, Stop::Button(B(7)));
     assert!(!saved(&d).on && !saved(&d).tested);
     // Another button tries it; the stop button stops the try.
@@ -266,7 +266,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     assert!(d.pushes() > 0);
     d.wheel_button(7);
     d.force_run(200);
-    assert_eq!((d.device.level(), d.force.run().unwrap().push), (0, Push::None));
+    assert_eq!((d.rests(), d.force.run().unwrap().push), (0, Push::None));
     // (The last button is the screen's.)
     d.act(Event::Button(1));
     let s = saved(&d);
@@ -359,7 +359,7 @@ fn a_push_stops_without_the_focus_or_the_screen() {
         }
         d.force.focus(false);
         d.force_run(100);
-        assert_eq!(d.device.level(), 0, "{at}: out of focus");
+        assert_eq!(d.rests(), 0, "{at}: out of focus");
     }
     // A screen that stops asking: the steady push ends by itself.
     let mut d = reach("stop");
@@ -372,7 +372,7 @@ fn a_push_stops_without_the_focus_or_the_screen() {
 fn the_steady_push_ends_after_half_a_minute() {
     let mut d = reach("stop");
     d.force_run(31_000);
-    assert_eq!((d.device.level(), d.force.run().unwrap().push), (0, Push::Rested));
+    assert_eq!((d.rests(), d.force.run().unwrap().push), (0, Push::Rested));
     d.act(Event::Button(1));
     d.force_run(3100);
     d.force_run(400);
@@ -388,7 +388,7 @@ fn a_stop_input_the_game_uses_is_asked_about() {
     let Some(Over::Question(q)) = screen.over else { panic!("no question") };
     assert!(q.sentence.starts_with("Button 4 is "), "{}", q.sentence);
     d.force_run(100);
-    assert_eq!((d.device.level(), saved(&d).stop), (0, Stop::F10), "not taken silently");
+    assert_eq!((d.rests(), saved(&d).stop), (0, Stop::F10), "not taken silently");
     d.act(Event::Button(0));
     d.force_run(3100);
     d.force_run(400);
