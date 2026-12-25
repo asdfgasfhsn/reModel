@@ -89,8 +89,8 @@ below).
 **Bench**: `make bench-variants` runs `tools/expected-variant-hashes.txt`
 (blank-EEPROM coin-start, 600M instructions, as `bench-all`); the three
 earlier clones keep their lines in `tools/expected-hashes.txt`, and their
-hashes did not change when they became variants (`manxttc`
-`040880dbf53000d2`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
+hashes did not change when they became variants (`manxttc`, then
+`dc9dd6b1f7a180f4`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
 (`de800c1e32ddb8aa`, measured before and after). A variant's hash does not
 depend on its idle loops (skipping is exact), so the survey's state hashes
 (measured with the parent's loops and a chip swap) are the committed ones
