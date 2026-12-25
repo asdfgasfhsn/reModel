@@ -9,6 +9,7 @@ mod desert;
 mod doa;
 mod dynabb97;
 mod dynamcop;
+pub mod first_picture;
 mod fvipers;
 pub mod ground;
 mod gunblade;

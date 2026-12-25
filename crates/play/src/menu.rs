@@ -61,6 +61,8 @@ pub enum Action {
     Launcher(crate::library::Style),
     /// System settings: whether the horizon moves.
     Horizon(crate::horizon::Setting),
+    /// System settings: whether a start covers the board's own screens.
+    Startup(crate::starting::Setting),
     /// System settings chose how much the menus move.
     Motion(crate::kit::motion::Choice),
     /// System settings: open the folder chooser.
@@ -1290,6 +1292,7 @@ mod tests {
                 Action::Games => "games",
                 Action::Launcher(..) => "launcher",
                 Action::Horizon(..) => "horizon",
+                Action::Startup(..) => "startup",
                 Action::Motion(..) => "motion",
                 Action::ChooseFolder(..) => "choose-folder",
                 Action::Reset => "reset",

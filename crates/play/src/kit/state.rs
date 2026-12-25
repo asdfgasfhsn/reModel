@@ -43,6 +43,8 @@ pub struct Open {
 
 #[derive(Default)]
 pub struct State {
+    /// The Wall's focused tile, as it was last drawn.
+    pub tile: Option<egui::Rect>,
     /// Draws the page's device figure where the panel keeps room, at a scale.
     pub figure: Option<super::DrawFigure>,
     pub focus: Focus,

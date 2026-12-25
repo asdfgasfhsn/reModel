@@ -9,6 +9,7 @@ use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::library::Style;
 use crate::menu::{Action, Folder, Page};
+use crate::starting;
 use std::path::Path;
 
 /// What a folder's row shows when none is chosen.
@@ -97,7 +98,17 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(Choice::ALL.get(*i).map(|c| Action::Motion(*c)));
             }
         });
-        out.group("Games", vec![row, floor, motion]);
+        let choices = starting::Setting::ALL.map(starting::Setting::label);
+        let at = starting::Setting::ALL.iter().position(|s| *s == v.startup).unwrap_or(0);
+        let startup = Row::switch("startup", "Start-up screens", choices, at)
+            .every_game()
+            .help("Covered: the game's picture stays until the board has started. Shown: the board's own screens.");
+        let startup = out.row(cx, startup, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
+            }
+        });
+        out.group("Games", vec![row, floor, motion, startup]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

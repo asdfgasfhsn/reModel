@@ -19,6 +19,10 @@ pub fn white(a: u8) -> Color32 {
 }
 
 /// A hairline.
+pub fn black(a: u8) -> Color32 {
+    Color32::from_black_alpha(a)
+}
+
 pub fn line() -> Color32 {
     white(26)
 }

@@ -19,6 +19,7 @@
 
 mod bar;
 pub mod bare;
+pub mod cover;
 mod detail;
 mod dock;
 mod event;

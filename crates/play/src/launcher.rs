@@ -1195,6 +1195,20 @@ impl Launcher {
     }
 
     /// Whether anything is still moving (else redraws needn't animate).
+    /// Where the chosen game's picture is, or its tile: what a start grows
+    /// from and a return shrinks to.
+    pub fn picture_at(&self, l: &Layout) -> Rect {
+        let tile = (self.mode == ViewMode::Wall).then(|| self.front.tile()).flatten();
+        tile.unwrap_or_else(|| self.hero(l))
+    }
+
+    /// The chosen game's cover, where it has one decoded.
+    pub fn cover_art(&self) -> Option<egui::TextureHandle> {
+        let card = self.cur?;
+        let small = || self.covers.tile(card.id).flatten().or_else(|| self.covers.placeholder());
+        self.posters.get(self.selected()?.id).or_else(small).cloned()
+    }
+
     pub fn animating(&self) -> bool {
         // (The posters only grow and slide in the carousel.)
         let growing = self.mode == ViewMode::Carousel

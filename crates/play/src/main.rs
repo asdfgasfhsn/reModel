@@ -86,6 +86,7 @@ mod seats;
 mod settings;
 mod sound;
 mod splash;
+mod starting;
 mod steer;
 mod sticklog;
 mod stress;
@@ -1765,9 +1766,9 @@ impl Session {
 
     /// Keep the place for Continue, unless it's the launcher's preview, a
     /// scripted run or network play.
-    fn save_resume(&mut self) {
+    fn save_resume(&mut self) -> bool {
         if self.preview || self.script.is_some() || self.net.is_some() {
-            return;
+            return false;
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
@@ -1776,9 +1777,10 @@ impl Session {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|_| saves::replace_resume(&path, &data, keep, frames));
-        if let Err(e) = written {
+        if let Err(e) = &written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
         }
+        written.is_ok()
     }
 
     fn save_eeprom(&self) {
@@ -2479,6 +2481,13 @@ struct Play {
     launcher_calm: bool,
     /// The horizon under Channels and the Wall.
     horizon: horizon::Horizon,
+    /// A start from the launcher under way, a return to it, and where the
+    /// launcher last showed its chosen game.
+    starting: Option<starting::Starting>,
+    returning: Option<starting::Returning>,
+    shown_at: Option<starting::Shown>,
+    /// The game just left kept its place.
+    place_kept: bool,
     /// When each game was last played, and for how long.
     playtime: playtime::Records,
 }
@@ -2905,6 +2914,7 @@ impl Play {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
             horizon: self.settings.horizon,
+            startup: self.settings.startup,
             motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
@@ -2924,7 +2934,15 @@ impl Play {
     /// Open the launcher, leaving the game (if any) where it was.
     fn open_launcher(&mut self) {
         let set = self.session.as_ref().map(|s| s.game.id);
+        let left = self.left_picture();
         self.leave_game();
+        if std::mem::take(&mut self.place_kept) {
+            self.menu.notify("Your place is kept");
+        }
+        self.returning = left.map(|(from, picture)| {
+            let back = starting::Back::new(self.started.elapsed().as_secs_f64(), self.reduced_motion());
+            starting::Returning { back, from, picture }
+        });
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
         self.launcher.read_places(saves::dir);
@@ -2942,6 +2960,24 @@ impl Play {
         }
     }
 
+    fn reduced_motion(&self) -> bool {
+        self.settings.motion.reduced(kit::motion::system_reduced)
+    }
+
+    /// Where the player's own game is on screen, in points, and its picture
+    /// as it is now.
+    fn left_picture(&mut self) -> Option<(egui::Rect, starting::Picture)> {
+        if self.launcher.open || self.session.as_ref().is_none_or(|s| s.preview) {
+            return None;
+        }
+        let rect = self.gpu.as_ref().map(|g| game_rect(g.origin, g.view, g.overlay.ctx.pixels_per_point()))?;
+        let (w, h, rgba) = self.game_frame((960, 720))?;
+        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        let keep = self.gpu.as_ref()?.overlay.ctx.load_texture("left game", image, egui::TextureOptions::LINEAR);
+        let art = kit::cover::Art { texture: keep.id(), uv: whole_uv(), aspect: w as f32 / h as f32 };
+        Some((rect, starting::Picture { art, keep: Some(keep) }))
+    }
+
     /// Stop the game: keep its EEPROM and a resume state (for Continue),
     /// unless it's the launcher's preview or a scripted run.
     fn leave_game(&mut self) {
@@ -2955,6 +2991,8 @@ impl Play {
         self.ff = None;
         self.menu.pages.wheel.leave();
         self.playtime.stop();
+        self.place_kept = false;
+        self.starting = None;
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -2999,7 +3037,7 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            s.save_resume();
+            self.place_kept = s.save_resume();
         }
     }
 
@@ -6923,6 +6961,7 @@ impl Play {
             || crosshair.is_some()
             || bezel_at.is_some()
             || fade.is_some()
+            || self.starting.is_some()
             || linked
             || netted
             || overlay_facts.is_some()
@@ -7017,6 +7056,25 @@ impl Play {
             let held = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
                 .map(|b| gamepad.is_some_and(|p| p.is_pressed(b)));
             self.menu.pages.triggers = std::array::from_fn(|i| held[i] || self.scripted_triggers[i]);
+            // The start's cover: gone at once for the menu or the test mode.
+            if self.menu.visible() || self.operator.is_some() {
+                self.starting = None;
+            }
+            let reduced = self.settings.motion.reduced(kit::motion::system_reduced);
+            let secs = self.started.elapsed().as_secs_f64();
+            let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
+            let picture_at = game_rect(g.origin, g.view, g.window.scale_factor() as f32);
+            let cover = self.starting.as_mut().and_then(|w| {
+                let look = w.cover.at(secs, frames, reduced)?;
+                // (With nothing to grow from, it is simply there.)
+                let from = if w.from == egui::Rect::ZERO { picture_at } else { w.from };
+                let at = kit::cover::between(from, picture_at, look.grow);
+                let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
+                Some((look, art, w.words.clone()))
+            });
+            if cover.is_none() {
+                self.starting = None;
+            }
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
@@ -7071,6 +7129,10 @@ impl Play {
                     overlay: Some(&mut overlay_pref),
                     vrr: Some(&mut vrr_pref),
                 };
+                if let Some((look, art, words)) = &cover {
+                    kit::cover::paint(ctx, look.veil, *art, Some((words, look.words)));
+                    ctx.request_repaint();
+                }
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(f) = fade {
                     let painter =
@@ -7228,7 +7290,8 @@ impl Play {
                 menu::Action::ChooseFolder(..)
                 | menu::Action::Launcher(..)
                 | menu::Action::Horizon(..)
-                | menu::Action::Motion(..) => {}
+                | menu::Action::Motion(..)
+                | menu::Action::Startup(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7590,11 +7653,24 @@ impl Play {
         self.set_menu(false);
         self.session = None;
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
+        let shown = self.shown_at.take();
+        self.returning = None;
         self.start_game_n(set, from, players);
-        if self.session.is_some() {
-            self.preview.failed.remove(set);
-            self.game_fade = Some(Instant::now());
-        }
+        let Some(s) = &self.session else { return };
+        self.preview.failed.remove(set);
+        // (A state loaded has no start-up to cover; Continue with nothing
+        // saved starts from power-on, and has.)
+        let first = romset::games::first_picture::first_picture(s.game.id, s.game.parent);
+        let wait = first.filter(|_| s.machine.frames == 0 && self.settings.startup == starting::Setting::Covered);
+        let words = format!("Starting {}", s.game.title);
+        let shown = shown.filter(|w| w.set == set);
+        let now = self.started.elapsed().as_secs_f64();
+        self.starting = Some(starting::Starting {
+            cover: starting::Cover::new(now, wait, self.reduced_motion()),
+            words,
+            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
+            picture: shown.and_then(|w| w.picture),
+        });
     }
 
     /// Draw the launcher into `target` (`size` pixels at `ppp` pixels per
@@ -7802,6 +7878,15 @@ impl Play {
             pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
+        let reduced = self.reduced_motion();
+        let back = self.returning.as_ref().and_then(|r| {
+            let (shrunk, art, dark) = r.back.at(secs, reduced)?;
+            let at = kit::cover::between(r.from, self.launcher.picture_at(&l), shrunk);
+            Some((r.picture.art, at, art, dark))
+        });
+        if back.is_none() {
+            self.returning = None;
+        }
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
@@ -7819,6 +7904,7 @@ impl Play {
         let mut choose = None;
         let mut style = None;
         let mut floor = None;
+        let mut startup = None;
         let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
@@ -7858,6 +7944,7 @@ impl Play {
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
                     menu::Action::Horizon(s) => floor = Some(s),
+                    menu::Action::Startup(s) => startup = Some(s),
                     menu::Action::Motion(c) => motion = Some(c),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
@@ -7867,6 +7954,10 @@ impl Play {
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
+            }
+            if let Some((art, at, strength, dark)) = back {
+                kit::cover::paint(ctx, dark, Some((art, at, strength)), None);
+                ctx.request_repaint();
             }
             splash.ui(ctx);
             if animating {
@@ -7896,6 +7987,10 @@ impl Play {
             self.settings.launcher = style;
             self.settings.save();
             self.launcher.set_style(style);
+        }
+        if let Some(startup) = startup {
+            self.settings.startup = startup;
+            self.settings.save();
         }
         if let Some(floor) = floor {
             self.settings.horizon = floor;
@@ -7934,6 +8029,26 @@ impl Play {
                 }
             }
             self.seats.save();
+        }
+        if self.launcher.open {
+            // What a start would grow from: the preview where it is up, else the cover.
+            let live = preview_view.filter(|p| Some(p.set) == selected.map(|g| g.id) && p.alpha > 0.5);
+            let picture = match live {
+                Some(p) => {
+                    let [x, y, w, h] = p.picture;
+                    let uv = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+                    let aspect = pw as f32 * w / (ph as f32 * h).max(1.0);
+                    Some(starting::Picture { art: kit::cover::Art { texture: p.texture, uv, aspect }, keep: None })
+                }
+                None => self.launcher.cover_art().map(|keep| {
+                    let [w, h] = keep.size();
+                    let art =
+                        kit::cover::Art { texture: keep.id(), uv: whole_uv(), aspect: w as f32 / h.max(1) as f32 };
+                    starting::Picture { art, keep: Some(keep) }
+                }),
+            };
+            let rect = self.launcher.picture_at(&l);
+            self.shown_at = selected.map(|g| starting::Shown { set: g.id, rect, picture });
         }
         actions
     }
@@ -8105,6 +8220,7 @@ impl Play {
             && !repaint.is_zero()
             && !self.splash.active()
             && self.game_fade.is_none()
+            && self.returning.is_none()
             && self.preview.leaving.is_none();
         if !self.launcher.open || !(self.launcher_rested || calm) {
             self.launcher_calm = false;
@@ -8575,6 +8691,17 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
 /// the window's scaling), building the UI with `ui`; returns what it
 /// returned. `clear` clears to black first (no game under it).
+/// The whole of a texture.
+fn whole_uv() -> egui::Rect {
+    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))
+}
+
+/// Where the game's picture lies in the window, in points.
+fn game_rect(origin: (u32, u32), view: model2::video::View, ppp: f32) -> egui::Rect {
+    let at = egui::pos2(origin.0 as f32, origin.1 as f32) / ppp;
+    egui::Rect::from_min_size(at, egui::vec2(view.width as f32, view.height as f32) / ppp)
+}
+
 fn draw_overlay<T: Default>(
     g: &mut Gpu,
     target: &wgpu::TextureView,
@@ -9593,6 +9720,10 @@ impl Play {
             launcher_rested: false,
             horizon: Default::default(),
             playtime: playtime::Records::load(&settings::data_dir()),
+            starting: None,
+            returning: None,
+            shown_at: None,
+            place_kept: false,
             launcher_calm: false,
         }
     }

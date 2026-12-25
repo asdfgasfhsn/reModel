@@ -167,6 +167,11 @@ fn press_of(nav: Nav) -> Press {
 }
 
 impl Kit {
+    /// The Wall's focused tile, as it was last drawn.
+    pub fn tile(&self) -> Option<Rect> {
+        self.st.tile
+    }
+
     /// Draw a view of the launcher over the whole window, its caps the
     /// pad's (`pad`) or the keys'.
     pub fn front(&mut self, ctx: &Context, front: &Front, pad: bool) -> Vec<Event> {
@@ -566,6 +571,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
+        cx.st.tile = Some(r);
         tile_click(&click(ui, "focused-tile", r), cursor, true, out);
     }
     // Where the rows scroll: how far down, in the frame's margin.

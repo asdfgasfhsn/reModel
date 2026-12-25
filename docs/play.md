@@ -1918,6 +1918,26 @@ or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
 is still. Classic keeps its own
 backdrop.
 
+### Starting a game, and coming back
+
+A on a game grows its picture (the running preview, else its cover) to the
+screen. A start from power-on then holds it under "Starting NAME" while the
+board starts up (black and blue screens, its checks, its settings text) and
+fades to the game at its first picture: a warning notice, a logo or a safety
+screen already counts. This takes from half a second (`stcc`) to 13 seconds
+(`desert`, `rchase2`). It is only drawing: the game runs from its first frame,
+every press reaches it, and its sound is as it is (the boards are silent until
+the picture comes, but for a click in a few). Opening the menu or the operator
+test mode takes the cover away, and it never stays longer than 20 seconds.
+Settings > System > Games > **Start-up screens**: Covered (the default) or
+Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
+have no start-up to cover. The frame each game's first picture comes at is in
+`crates/romset/src/games/first_picture.rs`; a network game is not covered.
+
+Leaving a game shrinks its last picture back to where the launcher shows it,
+and "Your place is kept" says that Continue will come back to it, only when
+the state was written. With Menu motion reduced, both only fade.
+
 ### Channels
 
 **A channel** is one game across the window: its attract preview at 4:3 with

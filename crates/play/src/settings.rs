@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 17] = [
+pub const GLOBAL_KEYS: [&str; 18] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1071,6 +1071,7 @@ pub const GLOBAL_KEYS: [&str; 17] = [
     "launcher",
     "horizon",
     "motion",
+    "startup",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1118,6 +1119,9 @@ pub struct Settings {
     pub horizon: crate::horizon::Setting,
     /// Whether the menus move (`motion = system|full|reduced`): System settings.
     pub motion: crate::kit::motion::Choice,
+    /// Whether a start covers the board's own screens (`startup =
+    /// covered|shown`): System settings.
+    pub startup: crate::starting::Setting,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1169,6 +1173,7 @@ impl Default for Settings {
             launcher: Default::default(),
             horizon: Default::default(),
             motion: Default::default(),
+            startup: Default::default(),
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1573,6 +1578,7 @@ impl Settings {
                 "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
                 "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
+                "startup" => s.startup = crate::starting::Setting::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1635,6 +1641,9 @@ impl Settings {
         }
         if self.motion != Default::default() {
             text += &format!("motion = {}\n", self.motion.name());
+        }
+        if self.startup != Default::default() {
+            text += &format!("startup = {}\n", self.startup.name());
         }
         if self.vrr {
             text += "vrr = true\n";
