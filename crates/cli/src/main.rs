@@ -132,6 +132,13 @@ options:
   --no-idle-skip       run the game's idle loops instruction by instruction
                        instead of skipping through them (same results;
                        docs/idle-skip.md)
+  --i960-timing low|mid|high
+                       measure with a model of the i960's own time (clocks,
+                       cache, bus, TGP waits) instead of 3 cycles an
+                       instruction; interpreter only, slow
+                       (docs/hw/i960-timing.md)
+  --i960-timing-probe HEX, --i960-timing-log FILE
+                       with it: log each frame, and each pass of an address
   --single-thread      run the geometrizer inline instead of on a second
                        thread (as a browser build must); same results
   --audio WAV          `run`: play the sound and music boards live, fed as
@@ -1285,6 +1292,32 @@ fn parse_opts() -> Result<Opts, ExitCode> {
     if CAPTURE_SEQ.get().is_some() && GEO_MODE.get() != Some(&model2::geo::GeoMode::Native) {
         eprintln!("error: --capture-seq needs --geo native (motion data comes from the native geometrizer)");
         return Err(ExitCode::FAILURE);
+    }
+    let (Ok(timing), Ok(timing_probe), Ok(timing_log)) =
+        (opt("--i960-timing"), opt("--i960-timing-probe"), opt("--i960-timing-log"))
+    else {
+        eprint!("{USAGE}");
+        return Err(ExitCode::FAILURE);
+    };
+    if let Some(v) = timing {
+        use model2::timing::Level;
+        let level = match v.as_str() {
+            "low" => Level::Low,
+            "mid" => Level::Mid,
+            "high" => Level::High,
+            _ => {
+                eprintln!("error: --i960-timing wants low, mid or high");
+                return Err(ExitCode::FAILURE);
+            }
+        };
+        let probe = match timing_probe.map(|a| u32::from_str_radix(a.trim_start_matches("0x"), 16)) {
+            Some(Err(_)) => {
+                eprintln!("error: --i960-timing-probe wants a hex address");
+                return Err(ExitCode::FAILURE);
+            }
+            a => a.map(Result::unwrap),
+        };
+        model2::timing::set_default(model2::timing::Config { level, probe, log: timing_log.map(Into::into) });
     }
     let Ok(soundtrack) = opt("--soundtrack") else {
         eprint!("{USAGE}");

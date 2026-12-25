@@ -107,6 +107,11 @@ impl IdleSkip {
         self.loops.iter().map(|l| l.0).collect()
     }
 
+    /// Whether `ip` lies in one of the loops.
+    pub fn contains(&self, ip: u32) -> bool {
+        self.loops.iter().any(|&(s, e)| ip >= s && ip < e)
+    }
+
     pub fn set_loops(&mut self, loops: &[romset::IdleLoop]) {
         self.loops = loops.iter().map(|l| (l.start, l.end)).collect();
         self.set(self.on);

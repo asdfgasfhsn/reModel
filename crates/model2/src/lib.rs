@@ -47,6 +47,7 @@ pub mod video;
 pub mod recomp;
 pub mod runahead;
 pub mod texwatch;
+pub mod timing;
 
 pub use bus::Model2Bus;
 use i960::cpu::{Cpu, Stop};
@@ -105,6 +106,8 @@ pub struct Machine {
     loads: u64,
     /// The game's idle loops and their skipping (`idle`).
     idle: idle::IdleSkip,
+    /// The opt-in cost model (`timing`); None in normal running.
+    timing: Option<Box<timing::Timing>>,
 }
 
 impl Machine {
@@ -140,7 +143,9 @@ impl Machine {
             frame_profile: Profile::default(),
             loads: 0,
             idle: idle::IdleSkip::new(roms.game),
+            timing: timing::from_default(),
         }
+        .timed()
     }
 
     /// The game's own sky panorama, from its ROM or work RAM, for wide views
@@ -154,6 +159,23 @@ impl Machine {
         self.sky().inspect(|s| s.hold(self.bus.sky_ram(), self.bus.frames))
     }
 
+    /// The cost model runs on the interpreter alone, every instruction
+    /// stepped and the copro run with each.
+    fn timed(mut self) -> Self {
+        if self.timing.is_some() {
+            self.disable_native();
+            self.disable_native_sharc();
+            self.idle.set(false);
+            self.bus.run_copro_every_retire();
+        }
+        self
+    }
+
+    /// Whether `ip` is in one of the game's idle loops.
+    fn idle_loop_at(&self, ip: u32) -> bool {
+        self.idle.contains(ip)
+    }
+
     pub fn step(&mut self) -> Result<(), Stop> {
         let r = self.step_behind();
         self.bus.sync_copro();
@@ -163,6 +185,11 @@ impl Machine {
     /// [`Machine::step`], leaving the copro behind (`Model2Bus::sync_copro`)
     /// where it may run so: for loops that bring it up to date at their end.
     fn step_behind(&mut self) -> Result<(), Stop> {
+        if let Some(mut t) = self.timing.take() {
+            let r = t.step(self);
+            self.timing = Some(t);
+            return r;
+        }
         // Interrupt entry happens inside `step`, so attribute bus accesses
         // to the instruction actually executed (approximate on IRQ entry).
         self.bus.cur_ip = self.cpu.ip;
@@ -296,7 +323,7 @@ impl Machine {
     /// skips through the game's idle loops (`idle`).
     pub fn run_slice(&mut self, max: u64) -> Result<u64, Stop> {
         let (start, frames) = (self.cpu.icount, self.frames);
-        let native = self.is_native();
+        let native = self.is_native() && self.timing.is_none();
         while self.cpu.icount - start < max && self.frames == frames {
             let left = max - (self.cpu.icount - start);
             if !self.idle_skip(left)? {

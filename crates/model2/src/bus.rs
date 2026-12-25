@@ -229,6 +229,9 @@ pub struct Model2Bus {
     /// Lines newly asserted since the machine last looked.
     pub raised_lines: [bool; 4],
     pub timers: [Timer; 4],
+    /// The next retire's (clocks, TGP words) from the cost model
+    /// (`timing`), in place of the constants.
+    pub(crate) timed: Option<(u64, u64)>,
 
     // Geometry coprocessor (MB86235) interface.
     copro_ctrl: u32,
@@ -581,6 +584,7 @@ impl Model2Bus {
             irq_enable: 0,
             raised_lines: [false; 4],
             timers: [timer(), timer(), timer(), timer()],
+            timed: None,
             copro_ctrl: 0,
             copro_uploading: false,
             copro_program: Vec::new(),
@@ -728,12 +732,24 @@ impl Model2Bus {
         // words per i960 instruction at our cycles-per-instruction estimate;
         // the SHARC five steps. On 2B and 2C that is owed, run in one go
         // when it is next needed (`sync_copro`).
-        if self.copro_lazy {
-            self.copro_owed += 1;
-        } else {
-            self.run_copro(1);
+        match self.timed.take() {
+            None => {
+                if self.copro_lazy {
+                    self.copro_owed += 1;
+                } else {
+                    self.run_copro(1);
+                }
+                self.now += crate::CYCLES_PER_INSN;
+            }
+            Some((cycles, words)) => {
+                if self.copro_lazy {
+                    self.copro_owed += 1;
+                } else {
+                    self.run_tgp(words);
+                }
+                self.now += cycles;
+            }
         }
-        self.now += crate::CYCLES_PER_INSN;
         self.tick_timers();
         // The UART's TxRDY pin holds request bit 10 while it's enabled: set
         // again whenever the game clears it with the transmitter ready.
@@ -940,6 +956,16 @@ impl Model2Bus {
                 }
                 _ => self.probe.impure = true,
             },
+        }
+    }
+
+    /// Cycles since timer `n` was started, or -1 once it has expired.
+    pub(crate) fn timer_elapsed(&self, n: usize) -> i64 {
+        let t = &self.timers[n];
+        if t.running {
+            (self.now - t.started_at) as i64
+        } else {
+            -1
         }
     }
 

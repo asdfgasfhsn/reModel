@@ -493,6 +493,16 @@ impl Cpu {
         }
     }
 
+    /// Global or local register `n` (0 to 31: r0-r15, then g0-g15).
+    pub fn reg(&self, n: u8) -> u32 {
+        self.r[usize::from(n & 31)]
+    }
+
+    /// The address a memory operand names now.
+    pub fn effective_address(&self, m: &MemRef) -> u32 {
+        self.ea(m)
+    }
+
     pub fn decode_at(&self, bus: &impl Bus) -> Insn {
         decode(self.ip, |a| bus.fetch(a))
     }
