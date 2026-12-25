@@ -40,6 +40,7 @@ mod page;
 mod panel;
 mod players;
 mod sections;
+mod together;
 pub use sections::Section;
 mod wall;
 pub use channels::broken_file;
@@ -291,6 +292,8 @@ pub(crate) enum Click {
     Game(&'static romset::Game, bool),
     /// The banner's game hosted on the network: its page at Play together.
     LanJoin,
+    /// A row of Together: its list and place in it.
+    TogetherRow((usize, usize)),
     /// On the page: back a level, or to the games.
     PageBack,
     /// Go down to a level of the page.
@@ -360,6 +363,8 @@ pub struct Launcher {
     wheel: f32,
     /// Play together is the place shown.
     together: bool,
+    /// The focus in Together's lists ([`together`]).
+    together_at: (usize, usize),
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
@@ -448,6 +453,7 @@ impl Default for Launcher {
             last_frame: None,
             wheel: 0.0,
             together: false,
+            together_at: (0, 0),
             settings_open: false,
             places: HashMap::new(),
             pad_used: true,
@@ -560,6 +566,7 @@ struct Heard {
     game: Option<&'static str>,
     filter: Filter,
     page: bool,
+    row: (usize, usize),
 }
 
 /// The sound for a frame that went from `was` to `is` with `navs` pressed.
@@ -571,7 +578,7 @@ fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue
         Some(Cue::Section)
     } else if was.page != is.page {
         Some(if is.page { Cue::Select } else { Cue::Back })
-    } else if was.game != is.game || was.filter != is.filter {
+    } else if (was.game, was.filter, was.row) != (is.game, is.filter, is.row) {
         Some(Cue::Move)
     } else if pressed(&[Nav::Back]) {
         Some(Cue::Back)
@@ -579,7 +586,7 @@ fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue
         Some(Cue::Select)
     } else if pressed(&[Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::PrevGroup, Nav::NextGroup]) {
         // (In a page the focus moves and nothing here shows it.)
-        Some(if is.page || is.place == Section::Together { Cue::Move } else { Cue::End })
+        Some(if is.page { Cue::Move } else { Cue::End })
     } else {
         None
     }
@@ -737,6 +744,21 @@ impl Launcher {
     }
 
     /// In Channels a filter that leaves the selected game out gives way.
+    /// Go to the game `lan_hosts[i]` hosts, its panel on Join.
+    fn join_found(&mut self, i: usize, actions: &mut Vec<Action>) {
+        let Some(f) = self.lan_hosts.get(i).cloned() else { return };
+        let Some(card) = self.cards.iter().copied().find(|c| library::is_version_of(&f.game, c)) else { return };
+        self.select(card);
+        self.filter_gives_way();
+        if let Some(v) = self.all.iter().copied().find(|g| g.id == f.game) {
+            self.choose_version(v, actions);
+        }
+        self.open_page(page::Level::Together, false);
+        if let Some(page) = &mut self.page {
+            page.want(page::Level::Together, "join hosted");
+        }
+    }
+
     fn filter_gives_way(&mut self) {
         if self.style == Style::Channels && self.index().is_none() {
             self.set_filter(Filter::All);
@@ -1194,21 +1216,8 @@ impl Launcher {
                     self.pending_focus = Some((self.selected_id(), 6));
                 }
             }
-            Click::LanJoin => {
-                let Some(f) = self.lan_hosts.first().cloned() else { return };
-                let Some(card) = self.cards.iter().copied().find(|c| library::is_version_of(&f.game, c)) else {
-                    return;
-                };
-                self.select(card);
-                self.filter_gives_way();
-                if let Some(v) = self.all.iter().copied().find(|g| g.id == f.game) {
-                    self.choose_version(v, actions);
-                }
-                self.open_page(page::Level::Together, false);
-                if let Some(page) = &mut self.page {
-                    page.want(page::Level::Together, "join hosted");
-                }
-            }
+            Click::LanJoin => self.join_found(0, actions),
+            Click::TogetherRow(at) => self.together_choose(at, view, actions),
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
@@ -1272,6 +1281,7 @@ impl Launcher {
             game: self.selected().map(|g| g.id),
             filter: self.filter,
             page: self.page.is_some(),
+            row: self.together_at,
         }
     }
 
@@ -3290,7 +3300,7 @@ mod cue_tests {
 
     #[test]
     fn a_press_sounds_by_what_it_did() {
-        let at = |place, game| Heard { place, game: Some(game), filter: Filter::All, page: false };
+        let at = |place, game| Heard { place, game: Some(game), filter: Filter::All, page: false, row: (0, 0) };
         let here = at(Section::Channels, "vf2");
         let cue = |is, navs: &[Nav]| cue_of(here, is, navs, &[]);
         assert_eq!(cue(here, &[]), None, "nothing pressed, nothing heard");

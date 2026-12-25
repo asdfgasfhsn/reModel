@@ -1952,6 +1952,14 @@ Leaving a game shrinks its last picture back to where the launcher shows it,
 and "Your place is kept" stands at the header's right (a toast in Classic) to
 say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
 
+### Together
+
+Three lists: games hosted on your network (choosing one goes to its panel, on
+Join), your games that link over a network (the game's Play together panel, on
+Host), and your games for two on this screen (one cabinet: the Players screen;
+a linked game: the panel, on 2 players). Arrows move, A chooses; only what the
+panels already do.
+
 ### Menu sounds
 
 The launcher and the menus answer presses with six short sounds (moving,
