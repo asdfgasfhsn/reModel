@@ -72,6 +72,17 @@ pub fn poster(game: &romset::Game) -> Option<&'static [u8]> {
         .map(|p| p.1)
 }
 
+/// `game`'s built-in poster without the placeholder: its own, else its
+/// parent set's.
+pub fn own_poster(game: &romset::Game) -> Option<&'static [u8]> {
+    std::iter::once(game.id).chain(game.parent).find_map(|s| POSTERS.iter().find(|p| p.0 == s)).map(|p| p.1)
+}
+
+/// The poster shown where a game has none.
+pub fn placeholder() -> Option<&'static [u8]> {
+    POSTERS.iter().find(|p| p.0 == "placeholder").map(|p| p.1)
+}
+
 /// Art decoded on a thread of their own, arriving as it's done, for the
 /// launcher to upload as textures.
 pub struct Loader {

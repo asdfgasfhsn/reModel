@@ -34,6 +34,8 @@
 //! Everything is laid out in design points at 1280x720 and scaled to the
 //! window (`layout`), so it reads the same at 1080p, ultrawide and 4K.
 
+mod channels;
+mod covers;
 mod page;
 mod players;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
@@ -360,6 +362,8 @@ pub struct Launcher {
     /// background while the preview isn't there.
     blurs: HashMap<String, egui::TextureHandle>,
     art: Option<crate::art::Loader>,
+    /// Channels' art ([`covers`]), in place of `art`.
+    covers: covers::Covers,
     logo: Option<egui::TextureHandle>,
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
@@ -417,6 +421,7 @@ impl Default for Launcher {
             posters: HashMap::new(),
             blurs: HashMap::new(),
             art: None,
+            covers: covers::Covers::default(),
             logo: None,
             player_name: String::new(),
         }
@@ -519,8 +524,10 @@ impl Launcher {
         self.grow.clear();
         self.slide = 0.0;
         self.pending_focus = Some((self.selected_id(), 6));
-        if !games.is_empty() {
-            self.art = Some(crate::art::Loader::start(games.to_vec()));
+        match self.style {
+            _ if games.is_empty() => {}
+            Style::Classic => self.art = Some(crate::art::Loader::start(games.to_vec())),
+            Style::Channels => self.covers.reset(),
         }
     }
 
@@ -534,6 +541,8 @@ impl Launcher {
         self.mode = self.mode.under(style);
         self.posters.clear();
         self.blurs.clear();
+        self.art = None;
+        self.covers.clear();
         if !self.all.is_empty() {
             let (all, recent) = (self.all.clone(), self.recent.clone());
             self.set_games(&all, &recent);
@@ -772,6 +781,9 @@ impl Launcher {
 
     /// Upload decoded art.
     fn art(&mut self, ctx: &egui::Context) {
+        if self.style == Style::Channels {
+            return self.channel_art(ctx);
+        }
         let Some(loader) = &self.art else { return };
         for (set, image) in loader.take() {
             let blur = ctx.load_texture(format!("blur {set}"), blur_image(&image), egui::TextureOptions::LINEAR);
@@ -1828,7 +1840,7 @@ impl Launcher {
 
     /// The poster of `set` once it is loaded (the Players screen shows it).
     pub fn poster(&self, set: &str) -> Option<egui::TextureId> {
-        self.posters.get(set).map(|t| t.id())
+        self.posters.get(set).or_else(|| self.covers.tile(set).flatten()).map(|t| t.id())
     }
 
     /// Show the network link play panel (the player made its lobby or its join).
