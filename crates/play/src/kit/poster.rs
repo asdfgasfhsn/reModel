@@ -49,12 +49,15 @@ pub struct Fit {
     pub scroll: bool,
 }
 
-/// The gap that spreads `cols` tiles of `w` over `aw`, within its limits.
+/// The gap between `cols` tiles of `w`: what spreads them over `aw`, where
+/// that is within its limit; else [`GAP`].
 fn spread(cols: usize, w: f32, aw: f32) -> f32 {
-    if cols < 2 {
-        return GAP;
+    let fills = (aw - cols as f32 * w) / cols.saturating_sub(1).max(1) as f32;
+    if cols < 2 || fills > (w * SPREAD).max(GAP) {
+        GAP
+    } else {
+        fills.max(GAP)
     }
-    ((aw - cols as f32 * w) / (cols - 1) as f32).clamp(GAP, (w * SPREAD).max(GAP))
 }
 
 /// Tiles for all `n` in an area `aw` by `ah` design points, its left edge
@@ -74,14 +77,14 @@ pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
         let cols = (((aw + GAP) / (MIN_W + GAP)) as usize).max(1);
         return Fit { w: MIN_W, gap: spread(cols, MIN_W, aw), cols, rows: n.div_ceil(cols), scroll: true };
     }
-    // How far a layout is from whole: the last row's empty part, the width
-    // left over, and the size given up.
+    // How far a layout is from whole: the last row's empty part, a row that
+    // stops short of the edge, and the size given up.
     let short = |cols: usize| {
         let (w, rows) = (width(cols), n.div_ceil(cols));
         let last = n - (rows - 1) * cols;
         let used = cols as f32 * w + (cols - 1) as f32 * spread(cols, w, aw);
-        // (A row that stops short of the edge shows more than either.)
-        (1.0 - last as f32 / cols as f32) + 4.0 * (1.0 - used / aw).max(0.0) + 0.5 * (1.0 - w / most)
+        let open = if aw - used > 1.0 { 0.25 } else { 0.0 };
+        (1.0 - last as f32 / cols as f32) + open + 0.5 * (1.0 - w / most)
     };
     let cols = (1..=n.min(64))
         .filter(|&c| width(c) >= NEARLY * most && width(c) >= MIN_W)
@@ -177,6 +180,12 @@ mod tests {
             let used = f.cols as f32 * (f.w + f.gap) - f.gap;
             assert!((area.0 - used).abs() < 1.0, "{n} in {area:?} leaves {} {f:?}", area.0 - used);
         }
+    }
+
+    #[test]
+    fn nine_games_are_five_and_four_where_no_row_of_them_fills_the_width() {
+        let f = fit(9, AREA.0, AREA.1);
+        assert_eq!((f.cols, f.rows, f.gap), (5, 2, GAP), "{f:?}");
     }
 
     #[test]
