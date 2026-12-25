@@ -6982,8 +6982,7 @@ impl Play {
                 .map(|b| gamepad.is_some_and(|p| p.is_pressed(b)));
             self.menu.pages.triggers = std::array::from_fn(|i| held[i] || self.scripted_triggers[i]);
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
-            let (players, held, keys_text, launcher) =
-                (&mut self.players, &mut self.seats, self.players_keys.as_str(), &self.launcher);
+            let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
@@ -7025,9 +7024,8 @@ impl Play {
                 }
                 // The Players screen over the menu takes the input first.
                 let pad = if let Some(screen) = players.as_mut() {
-                    let poster = launcher.poster(romset::variants::title_of(screen.game.id));
                     let navs = launcher::Nav::view_as_back(&presses(&pad));
-                    players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { poster, keys: keys_text });
+                    players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text });
                     Vec::new()
                 } else {
                     pad.clone()
@@ -7752,9 +7750,8 @@ impl Play {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
             let pad = if let Some(screen) = players.as_mut() {
-                let poster = launcher.poster(romset::variants::title_of(screen.game.id));
                 let navs = launcher::Nav::view_as_back(&presses(&pad));
-                players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { poster, keys: keys_text });
+                players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text });
                 Vec::new()
             } else {
                 pad.clone()

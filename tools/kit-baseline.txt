@@ -162,44 +162,21 @@ crates/play/src/launcher/page.rs	ui.label(egui::RichText::new(text).size(18.0 * 
 crates/play/src/launcher/page.rs	ui.label(egui::RichText::new(text.to_uppercase()).font(FontId::new(15.0 * u, theme::semibold())).color(DIM));
 crates/play/src/launcher/page.rs	vgradient(p, s, Color32::from_black_alpha(150), Color32::from_black_alpha(215));
 crates/play/src/launcher/players.rs	FontId::new(15.0 * u, theme::bold()),
-crates/play/src/launcher/players.rs	FontId::new(16.0 * u, theme::semibold()),
-crates/play/src/launcher/players.rs	FontId::new(66.0 * u, theme::display()),
 crates/play/src/launcher/players.rs	Stroke::new(1.6 * u, Color32::from_white_alpha(46)),
-crates/play/src/launcher/players.rs	Stroke::new(2.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 128)),
-crates/play/src/launcher/players.rs	if r.hovered() { Color32::from_rgb(60, 130, 255) } else { theme::BLUE },
 crates/play/src/launcher/players.rs	let font = FontId::new(16.0 * u, FontFamily::Proportional);
-crates/play/src/launcher/players.rs	let font = FontId::new(16.0 * u, FontFamily::Proportional);
-crates/play/src/launcher/players.rs	let font = FontId::new(19.0 * u, FontFamily::Proportional);
-crates/play/src/launcher/players.rs	let font = FontId::new(20.0 * u, FontFamily::Proportional);
 crates/play/src/launcher/players.rs	let font = FontId::new(20.0 * u, theme::bold());
-crates/play/src/launcher/players.rs	let font = FontId::new(21.0 * u, theme::bold());
-crates/play/src/launcher/players.rs	let g = p.layout_no_wrap(label.to_string(), font.clone(), theme::TEXT_2);
-crates/play/src/launcher/players.rs	let g = p.layout_no_wrap(mode.to_uppercase(), FontId::new(14.0 * u, theme::bold()), theme::CYAN);
 crates/play/src/launcher/players.rs	let p = ui.painter().clone();
 crates/play/src/launcher/players.rs	let small = FontId::new(14.0 * u, FontFamily::Proportional);
 crates/play/src/launcher/players.rs	let tag_font = FontId::new(12.0 * u, theme::bold());
-crates/play/src/launcher/players.rs	p.add(egui::epaint::RectShape::filled(r, 8.0 * u, Color32::WHITE).with_texture(tex, full_uv()));
 crates/play/src/launcher/players.rs	p.circle_filled(lamp, 12.0 * u, theme::GREEN.gamma_multiply(0.25));
 crates/play/src/launcher/players.rs	p.circle_filled(lamp, 6.5 * u, if lit { theme::GREEN } else { Color32::from_white_alpha(40) });
 crates/play/src/launcher/players.rs	p.extend(egui::Shape::dashed_line(
-crates/play/src/launcher/players.rs	p.galley(pill.min + vec2(10.0 * u, 6.0 * u), g, theme::CYAN);
-crates/play/src/launcher/players.rs	p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
-crates/play/src/launcher/players.rs	p.rect_filled(foot, 14.0 * u, Color32::from_white_alpha(20));
-crates/play/src/launcher/players.rs	p.rect_filled(l.bar, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
-crates/play/src/launcher/players.rs	p.rect_filled(l.screen, 0.0, theme::BG);
-crates/play/src/launcher/players.rs	p.rect_filled(pill, 6.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 38));
-crates/play/src/launcher/players.rs	p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
 crates/play/src/launcher/players.rs	p.rect_filled(rect, radius, Color32::from_white_alpha(8));
 crates/play/src/launcher/players.rs	p.rect_filled(rect, radius, Color32::from_white_alpha(if r.hovered() { 30 } else { 22 }));
 crates/play/src/launcher/players.rs	p.rect_filled(strip, 12.0 * u, Color32::from_white_alpha(14));
 crates/play/src/launcher/players.rs	p.rect_stroke(rect, radius, Stroke::new(2.5 * u, theme::CYAN), StrokeKind::Inside);
-crates/play/src/launcher/players.rs	p.text(pos2(foot.left() + 22.0 * u, foot.center().y), Align2::LEFT_CENTER, line, font, theme::TEXT_2);
-crates/play/src/launcher/players.rs	p.text(pos2(pill.right() + 16.0 * u, pill.center().y), Align2::LEFT_CENTER, text, font, theme::TEXT_2);
-crates/play/src/launcher/players.rs	p.text(pos2(x, top + 28.0 * u), Align2::LEFT_TOP, "PLAYERS", FontId::new(42.0 * u, theme::display()), FG);
 crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; seats::MAX] = [theme::CYAN, theme::RED, theme::YELLOW, theme::GREEN];
-crates/play/src/launcher/players.rs	theme::CYAN_LIGHT,
 crates/play/src/launcher/players.rs	theme::INK,
-crates/play/src/launcher/players.rs	ui.allocate_rect(l.screen, Sense::click_and_drag());
 crates/play/src/menu.rs	Color32::from_rgb(109, 122, 148),
 crates/play/src/menu.rs	FontId::new(13.0 * s, theme::semibold()),
 crates/play/src/menu.rs	FontId::new(14.0 * s, FontFamily::Proportional),

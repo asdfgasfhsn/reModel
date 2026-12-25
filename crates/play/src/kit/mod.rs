@@ -18,6 +18,7 @@
 #![allow(dead_code)]
 
 mod bar;
+pub mod bare;
 mod detail;
 mod dock;
 mod event;
@@ -45,6 +46,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
+pub use bar::Cap;
 pub use event::{Event, Input, Press, Value};
 pub use spec::{Layout, Over, Screen, Toast};
 pub use state::{Source, HOLD_BACK};

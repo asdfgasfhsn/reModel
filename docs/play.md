@@ -2590,13 +2590,15 @@ seat.
 - **Network play**: each host's seats are its own (a network game is one
   machine here: the seats are not read, as before).
 
-The **Players screen** has a card per seat: the number in the seat's colour (P1
+The **Players screen** has the settings screen's bar ("Players", the game at
+the right), a line saying what the seats are ("One cabinet · 2 players. ...")
+and a card per seat: the number in the seat's colour (P1
 cyan, P2 red, P3 yellow, P4 green), the side of the cabinet ("Left side",
 "Right side") or the machine ("Car 3 · bottom left"), and the device holding
 it: the keyboard (with the game's keys), or the pad with its name and how it is
 connected ("Wired", "Wireless · 80%"), and a lamp that lights while that device
 is used (press a button to find which pad is whose). An empty seat is dashed
-and says "Press a button on a controller". Under them a line says
+and says "Press a button on a controller" ("Press to join" on a narrow card). Under them a line says
 "Ready." (or "1 of 2 seats held. A seat with no controller plays nothing.";
 "3 of 4 seats held. Empty seats' cars stay on the grid."), and the button
 starts the game: **Play**, or **Start, N players** for Play together (always as

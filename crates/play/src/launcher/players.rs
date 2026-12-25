@@ -12,6 +12,8 @@
 //! the player's `seats::Seats`, kept between runs), only what it is showing.
 
 use super::*;
+use crate::kit::bare::Frame;
+use crate::kit::{Cap, Kit, Press};
 use crate::seats::{self, Seats, Who};
 use std::time::Duration;
 
@@ -33,8 +35,6 @@ pub enum Outcome {
 
 /// What the screen needs from the player each frame.
 pub struct PlayersView<'a> {
-    /// The game's poster, if the launcher has it.
-    pub poster: Option<egui::TextureId>,
     /// The keyboard's keys in a few words ("Arrows, X V Z").
     pub keys: &'a str,
 }
@@ -44,6 +44,8 @@ pub const SEAT_COLORS: [Color32; seats::MAX] = [theme::CYAN, theme::RED, theme::
 
 pub struct PlayersScreen {
     pub game: &'static romset::Game,
+    /// What draws the frame round the seats.
+    kit: Kit,
     /// How many seats: a cabinet's players, or the machines on the screen.
     pub n: usize,
     /// Machines (link play) rather than the sides of one cabinet.
@@ -70,7 +72,17 @@ enum Cmd {
 
 impl PlayersScreen {
     pub fn new(game: &'static romset::Game, n: usize, link: bool, goes: Goes, pad_used: bool) -> PlayersScreen {
-        PlayersScreen { game, n: n.clamp(1, seats::MAX), link, goes, sel: 0, on_button: false, pad_used, note: None }
+        PlayersScreen {
+            game,
+            kit: Kit::default(),
+            n: n.clamp(1, seats::MAX),
+            link,
+            goes,
+            sel: 0,
+            on_button: false,
+            pad_used,
+            note: None,
+        }
     }
 
     /// Say something under the seats for a moment.
@@ -228,89 +240,52 @@ impl PlayersScreen {
             self.note = None;
         }
 
-        let l = layout(ctx.content_rect());
-        let u = l.u;
+        let screen = ctx.content_rect();
+        let u = theme::scale(ctx);
         let mut clicks: Vec<Cmd> = Vec::new();
         let taken = seats.taken(self.n);
         let (status, label) = self.status(taken);
+        let status = self.note.as_ref().map_or(status, |n| n.0.clone());
         let any_lit = (0..self.n).any(|i| seats.lit(i));
+        let (mode, text) = self.context();
+        let lead = format!("{mode} · {text}");
+        let hints = self.hints(seats, &label);
         egui::Area::new(Id::unique("players screen"))
-            .fixed_pos(l.screen.min)
+            .fixed_pos(screen.min)
             .order(egui::Order::Tooltip)
             .interactable(true)
             .show(ctx, |ui| {
-                ui.set_min_size(l.screen.size());
-                let p = ui.painter().clone();
-                // The page: dark, over whatever is behind.
-                p.rect_filled(l.screen, 0.0, theme::BG);
-                ui.allocate_rect(l.screen, Sense::click_and_drag());
-                self.paint_header(&p, &l, view);
-                let (mode, text) = self.context();
-                let y = l.screen.top() + 150.0 * u;
-                let g = p.layout_no_wrap(mode.to_uppercase(), FontId::new(14.0 * u, theme::bold()), theme::CYAN);
-                let pill = Rect::from_min_size(pos2(l.top.left(), y), g.size() + vec2(20.0 * u, 12.0 * u));
-                p.rect_filled(pill, 6.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 38));
-                p.galley(pill.min + vec2(10.0 * u, 6.0 * u), g, theme::CYAN);
-                let font = FontId::new(20.0 * u, FontFamily::Proportional);
-                let text = fit_text(&p, &text, &font, l.top.width() - pill.width() - 20.0 * u);
-                p.text(pos2(pill.right() + 16.0 * u, pill.center().y), Align2::LEFT_CENTER, text, font, theme::TEXT_2);
-
-                // The seat cards.
-                let foot_h = 72.0 * u;
-                let cards_top = y + 56.0 * u;
-                let cards_bottom = (l.bar.top() - foot_h - 40.0 * u).max(cards_top + 160.0 * u);
-                let gap = 20.0 * u;
-                let w = (l.top.width() - gap * (self.n as f32 - 1.0)) / self.n as f32;
-                let h = (cards_bottom - cards_top).min(280.0 * u);
-                for i in 0..self.n {
-                    let rect = Rect::from_min_size(pos2(l.top.left() + i as f32 * (w + gap), cards_top), vec2(w, h));
-                    self.paint_seat(ui, &p, rect, i, seats, view, u, &mut clicks);
-                }
-
-                // The footer.
-                let foot = Rect::from_min_size(
-                    pos2(l.top.left(), l.bar.top() - foot_h - 16.0 * u),
-                    vec2(l.top.width(), foot_h),
-                );
-                p.rect_filled(foot, 14.0 * u, Color32::from_white_alpha(20));
-                let button = Rect::from_center_size(
-                    pos2(foot.right() - 20.0 * u - 130.0 * u, foot.center().y),
-                    vec2(260.0 * u, 48.0 * u),
-                );
-                let font = FontId::new(19.0 * u, FontFamily::Proportional);
-                let line = match &self.note {
-                    Some((n, _)) => n.clone(),
-                    None => status,
+                ui.set_min_size(screen.size());
+                let frame = Frame {
+                    heading: "Players",
+                    who: self.game.title,
+                    lead: &lead,
+                    status: &status,
+                    button: &label,
+                    focused: self.on_button,
+                    hints,
                 };
-                let line = fit_text(&p, &line, &font, button.left() - foot.left() - 52.0 * u);
-                p.text(pos2(foot.left() + 22.0 * u, foot.center().y), Align2::LEFT_CENTER, line, font, theme::TEXT_2);
-                let r = ui.interact(button, Id::unique("players start"), Sense::click());
-                p.rect_filled(
-                    button,
-                    12.0 * u,
-                    if r.hovered() { Color32::from_rgb(60, 130, 255) } else { theme::BLUE },
-                );
-                p.rect_stroke(
-                    button,
-                    12.0 * u,
-                    Stroke::new(2.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 128)),
-                    StrokeKind::Inside,
-                );
-                if self.on_button {
-                    theme::focus_ring(&p, button, u, 12.0);
-                }
-                let font = FontId::new(21.0 * u, theme::bold());
-                p.text(
-                    button.center(),
-                    Align2::CENTER_CENTER,
-                    fit_text(&p, &label, &font, button.width() - 20.0 * u),
-                    font,
-                    FG,
-                );
-                if r.clicked() {
+                let framed = self.kit.frame(ctx, ui, frame);
+                if framed.button {
                     clicks.push(Cmd::Go);
                 }
-                self.paint_bar(ui, &p, &l, seats, &label, &mut clicks);
+                clicks.extend(framed.presses.iter().filter_map(|press| match press {
+                    Press::Accept => Some(Cmd::Go),
+                    Press::Back => Some(Cmd::Back),
+                    Press::SaveFor | Press::Remove => Some(Cmd::Leave),
+                    _ => None,
+                }));
+
+                // The seat cards.
+                let p = ui.painter().clone();
+                let body = framed.body;
+                let gap = 20.0 * u;
+                let w = (body.width() - gap * (self.n as f32 - 1.0)) / self.n as f32;
+                let h = body.height().min(280.0 * u);
+                for i in 0..self.n {
+                    let rect = Rect::from_min_size(pos2(body.left() + i as f32 * (w + gap), body.top()), vec2(w, h));
+                    self.paint_seat(ui, &p, rect, i, seats, view, u, &mut clicks);
+                }
             });
         if any_lit {
             ctx.request_repaint_after(seats::LAMP);
@@ -326,23 +301,33 @@ impl PlayersScreen {
         None
     }
 
-    fn paint_header(&self, p: &Painter, l: &Layout, view: &PlayersView) {
-        let u = l.u;
-        let top = l.screen.top() + 36.0 * u;
-        let mut x = l.top.left();
-        if let Some(tex) = view.poster {
-            let r = Rect::from_min_size(pos2(x, top), vec2(64.0 * u, 90.0 * u));
-            p.add(egui::epaint::RectShape::filled(r, 8.0 * u, Color32::WHITE).with_texture(tex, full_uv()));
-            x = r.right() + 18.0 * u;
+    /// The hint bar's entries for the input used last.
+    fn hints<I: Copy + PartialEq>(&self, seats: &Seats<I>, go: &str) -> Vec<(Vec<Cap>, String, Option<Press>)> {
+        let go = match &self.goes {
+            Goes::Link(..) => "Start",
+            _ => go,
+        };
+        let hint = |caps: Vec<Cap>, what: &str, press| (caps, what.to_string(), press);
+        let leave = Some(Press::SaveFor);
+        if self.pad_used {
+            vec![
+                hint(vec![Cap::Key("LB"), Cap::Key("RB")], "Move my seat", None),
+                hint(vec![Cap::X], "Leave seat", leave),
+                hint(vec![Cap::A], go, Some(Press::Accept)),
+                hint(vec![Cap::B], "Back", Some(Press::Back)),
+            ]
+        } else {
+            let mut h = vec![
+                hint(vec![Cap::Key("Q"), Cap::Key("E")], "Move my seat", None),
+                hint(vec![Cap::Key("Del")], "Leave seat", leave),
+            ];
+            if seats.keyboard_seat().is_none() {
+                h.push(hint(vec![Cap::Key("J")], "Keyboard joins", None));
+            }
+            h.push(hint(vec![Cap::Key("Enter")], go, Some(Press::Accept)));
+            h.push(hint(vec![Cap::Key("Esc")], "Back", Some(Press::Back)));
+            h
         }
-        p.text(
-            pos2(x, top + 4.0 * u),
-            Align2::LEFT_TOP,
-            self.game.title.to_uppercase(),
-            FontId::new(16.0 * u, theme::semibold()),
-            theme::CYAN_LIGHT,
-        );
-        p.text(pos2(x, top + 28.0 * u), Align2::LEFT_TOP, "PLAYERS", FontId::new(42.0 * u, theme::display()), FG);
     }
 
     /// One seat's card.
@@ -392,7 +377,7 @@ impl PlayersScreen {
             pos2(rect.left() + pad, rect.top() + 14.0 * u),
             Align2::LEFT_TOP,
             format!("P{}", i + 1),
-            FontId::new(66.0 * u, theme::display()),
+            theme::seat_numeral(66.0 * u),
             ink,
         );
         let tag_font = FontId::new(12.0 * u, theme::bold());
@@ -452,65 +437,12 @@ impl PlayersScreen {
                 } else {
                     "Press a button on a controller"
                 };
-                let text = fit_text(p, text, &font, strip.width() - 20.0 * u);
+                // (A narrow card says the short of it, whole.)
+                let room = strip.width() - 20.0 * u;
+                let wide = p.layout_no_wrap(text.to_string(), font.clone(), DIM).size().x;
+                let text = fit_text(p, if wide > room { "Press to join" } else { text }, &font, room);
                 p.text(strip.center(), Align2::CENTER_CENTER, text, font, DIM);
             }
-        }
-    }
-
-    fn paint_bar<I: Copy + PartialEq>(
-        &self,
-        ui: &mut Ui,
-        p: &Painter,
-        l: &Layout,
-        seats: &Seats<I>,
-        go: &str,
-        clicks: &mut Vec<Cmd>,
-    ) {
-        let u = l.u;
-        p.rect_filled(l.bar, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
-        p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
-        let go = match &self.goes {
-            Goes::Link(..) => "Start",
-            _ => go,
-        };
-        let mut hints: Vec<(Chip, &str, Option<Cmd>)> = if self.pad_used {
-            vec![
-                (Chip::Key("LB RB"), "Move my seat", None),
-                (Chip::X, "Leave seat", Some(Cmd::Leave)),
-                (Chip::A, go, Some(Cmd::Go)),
-                (Chip::B, "Back", Some(Cmd::Back)),
-            ]
-        } else {
-            let mut h =
-                vec![(Chip::Key("Q E"), "Move my seat", None), (Chip::Key("Del"), "Leave seat", Some(Cmd::Leave))];
-            if seats.keyboard_seat().is_none() {
-                h.push((Chip::Key("J"), "Keyboard joins", None));
-            }
-            h.push((Chip::Key("Enter"), go, Some(Cmd::Go)));
-            h.push((Chip::Key("Esc"), "Back", Some(Cmd::Back)));
-            h
-        };
-        let font = FontId::new(16.0 * u, FontFamily::Proportional);
-        let d = theme::CHIP_LARGE;
-        let mut x = l.top.left();
-        let y = l.bar.center().y;
-        for (i, (chip, label, click)) in hints.drain(..).enumerate() {
-            let cw = theme::chip_width_at(p, chip, u, d);
-            let g = p.layout_no_wrap(label.to_string(), font.clone(), theme::TEXT_2);
-            let r = Rect::from_min_size(pos2(x, y - 19.0 * u), vec2(cw + 8.0 * u + g.size().x + 18.0 * u, 38.0 * u));
-            if let Some(c) = click {
-                let resp = ui.interact(r, Id::unique(("players hint", i)), Sense::click());
-                if resp.hovered() {
-                    p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
-                }
-                if resp.clicked() {
-                    clicks.push(c);
-                }
-            }
-            theme::paint_chip_at(p, chip, pos2(r.left() + 6.0 * u, y), u, d);
-            p.galley(pos2(r.left() + 6.0 * u + cw + 8.0 * u, y - g.size().y / 2.0), g, FG);
-            x = r.right() + 8.0 * u;
         }
     }
 }
@@ -559,7 +491,7 @@ mod tests {
         theme::sync(ctx, size.y);
         let mut out = None;
         let mut full = ctx.run_ui(input, |ui| {
-            let view = PlayersView { poster: None, keys: "Arrows, X V Z" };
+            let view = PlayersView { keys: "Arrows, X V Z" };
             out = s.ui(ui.ctx(), navs, seats, &view);
         });
         full.textures_delta.clear();

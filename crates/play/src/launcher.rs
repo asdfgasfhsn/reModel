@@ -1901,11 +1901,6 @@ impl Launcher {
         }
     }
 
-    /// The poster of `set` once it is loaded (the Players screen shows it).
-    pub fn poster(&self, set: &str) -> Option<egui::TextureId> {
-        self.posters.get(set).or_else(|| self.covers.tile(set).flatten()).map(|t| t.id())
-    }
-
     /// Show the network link play panel (the player made its lobby or its join).
     pub fn show_net(&mut self, page: crate::netpage::NetPage) {
         self.net_page = Some(page);
