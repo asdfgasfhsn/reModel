@@ -2261,6 +2261,9 @@ struct Play {
     view_tap: pages::ViewTap,
     /// The pad's presses for the menu and the launcher, each with whether it
     /// is a held direction repeating.
+    /// LT and RT down in the scripted presses (`--nav`), which no gamepad's
+    /// state shows.
+    scripted_triggers: [bool; 2],
     navs: Vec<(launcher::Nav, bool)>,
     /// Between the pad and the game: the menu's buttons, and buttons kept
     /// from the game.
@@ -4042,10 +4045,6 @@ impl Play {
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let (bezel, menu, joy) = (&mut self.bezel, &mut self.menu, &mut self.joy);
-            // LT and RT down: the tuning dock tells a tap from a hold.
-            let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
-            menu.pages.triggers = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
-                .map(|b| pad.is_some_and(|p| p.is_pressed(b)));
             let cheats = s.cheat_rows();
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
@@ -4947,6 +4946,14 @@ impl Play {
             self.last_input = now;
         }
         for (ev, scripted, src) in events {
+            if let (true, pad::Event::Pressed(b) | pad::Event::Released(b)) = (scripted, ev) {
+                let down = matches!(ev, pad::Event::Pressed(_));
+                match b {
+                    gilrs::Button::LeftTrigger2 => self.scripted_triggers[0] = down,
+                    gilrs::Button::RightTrigger2 => self.scripted_triggers[1] = down,
+                    _ => {}
+                }
+            }
             // The pad's own gate (a seat's, or an unseated pad's) stands in for the player's
             // for this event.
             let swap = |app: &mut Self| match src {
@@ -6945,6 +6952,11 @@ impl Play {
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
             let pad = std::mem::take(&mut self.navs);
+            // LT and RT down: the tuning dock tells a tap from a hold.
+            let gamepad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
+            let held = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
+                .map(|b| gamepad.is_some_and(|p| p.is_pressed(b)));
+            self.menu.pages.triggers = std::array::from_fn(|i| held[i] || self.scripted_triggers[i]);
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text, launcher) =
                 (&mut self.players, &mut self.seats, self.players_keys.as_str(), &self.launcher);
@@ -9356,6 +9368,7 @@ impl Play {
             pad_nav: pad::PadNav::default(),
             view_tap: Default::default(),
             navs: Vec::new(),
+            scripted_triggers: [false; 2],
             gate: pad::Gate::default(),
             operator: None,
             operator_armed: None,

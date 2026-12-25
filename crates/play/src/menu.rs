@@ -1536,6 +1536,27 @@ mod tests {
         assert_eq!((r.menu.wipe_rect(), r.on()), (None, "compare"));
     }
 
+    /// A trigger held moves Compare's divider its own way, whether Compare
+    /// was up or not.
+    #[test]
+    fn a_held_trigger_moves_the_divider() {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("picture");
+        r.menu.pages.triggers = [false, true];
+        r.run(&[&[Nav::NextFilter]]).run(&[&[][..]; 30]);
+        let right = r.menu.wipe_rect().expect("Compare is on").2;
+        r.menu.pages.triggers = [true, false];
+        r.run(&[&[Nav::PrevFilter]]).run(&[&[][..]; 40]);
+        let left = r.menu.wipe_rect().expect("and stays on").2;
+        assert!(left < right, "{left} {right}");
+        r.menu.pages.triggers = [false; 2];
+        r.run(&[&[], &[]]);
+        let rest = r.menu.wipe_rect().expect("still on").2;
+        assert!(rest <= left, "{rest} {left}");
+        r.run(&[&[][..]; 20]);
+        assert_eq!(r.menu.wipe_rect().map(|w| w.2), Some(rest), "let go, it rests");
+    }
+
     #[test]
     fn save_for_opens_over_the_dock() {
         let mut r = Rig::new("daytona");
