@@ -88,7 +88,8 @@ between 6 and 8; 7 was not run. So the cheap form is:
 - **I/O wait states** in the I/O access itself, already a helper call.
 - **The TGP's clock**: when it will be done. A FIFO read runs it, as now, and
   moves time to when the result is ready.
-- **Interrupts**: 85 clocks to take one (99 in another's handler), 78 for its
+- **Interrupts**: 85 clocks to take one (99 in the "interrupted" state,
+  which `vf2` and `vcop2` never leave), 78 for its
   `ret` (`docs/hw/i960-timing.md`). First left out by oversight; it matters
   (section 10, `motoraid`).
 
@@ -254,7 +255,8 @@ numbers are `costs_of` in `crates/model2/src/bus.rs`. Model 2A: a cache miss
 23 clocks in ROM and 11 in RAM, 7 a load, 4 an I/O register read, 400/256 a
 TGP word, and the documented interrupt clocks. The others: `Costs::FLAT`, 3 an instruction. `Host::retire` is given
 the clocks, so recompiled code from before does not compile and has to be made
-again (`make recomp`). No setting and no switch back.
+again (`make recomp`); code made with other costs is not taken
+(`Costs::key`, a hash of every kind of instruction's clocks). No setting and no switch back.
 
 - **States**: 2A writes and reads `REMODEL-STATE-3` (the cache's tags after the
   CPU, the TGP's clock after the TGP). An older one is refused before anything

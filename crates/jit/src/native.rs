@@ -1547,8 +1547,8 @@ impl<H: JitHost> Plain<'_, H> {
 }
 
 impl<H: JitHost> i960::cpu::Bus for Plain<'_, H> {
-    fn interrupt_taken(&mut self, nested: bool) {
-        self.h.interrupt_taken(nested);
+    fn interrupt_taken(&mut self, interrupted: bool) {
+        self.h.interrupt_taken(interrupted);
     }
     fn interrupt_returned(&mut self) {
         self.h.interrupt_returned();

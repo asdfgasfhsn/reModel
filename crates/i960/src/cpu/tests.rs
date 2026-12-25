@@ -441,7 +441,7 @@ fn interrupt_enters_and_returns() {
     assert_eq!((cpu.r[G0 as usize], cpu.r[G1 as usize], cpu.r[G2 as usize]), (1, 2, 9));
 }
 
-/// The board is told of every interrupt taken, whether in another's handler,
+/// The board is told of every interrupt taken, whether already interrupted,
 /// and every return from one, but not of plain calls and returns.
 #[test]
 fn the_board_hears_of_interrupts_and_their_returns() {

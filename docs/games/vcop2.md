@@ -115,8 +115,9 @@ new from the board model.
   TxRDY interrupt held back 9 clocks from the end of the enable write
   (`UART_IRQ_LATENCY`, `crates/model2/src/bus.rs`) the stream has every
   message and no stray zeros, `make sound` of a BEGINNER run plays the
-  stage 1 music (1,964 key-ons in the run, 1,355 before; `A0 10 04` alone
-  renders music, 66 key-ons in 20 s).
+  stage 1 music (1,964 key-ons in the run, 1,355 before, both on the flat
+  timing of the time and not counted again since; `A0 10 04` alone renders
+  music, 66 key-ons in 20 s).
   *Unconfirmed:* the 9 clocks (the game needs the next store to get in; the
   hardware's latency is not measured) and by ear.
 - *Confirmed (by running it):* the idle loop is the wait for the next

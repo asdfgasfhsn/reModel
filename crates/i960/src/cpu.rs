@@ -29,9 +29,9 @@ pub trait Bus {
     fn write8(&mut self, addr: u32, v: u8);
     fn write16(&mut self, addr: u32, v: u16);
     fn write32(&mut self, addr: u32, v: u32);
-    /// An interrupt was taken (`nested`: in another's handler). The board
-    /// charges it with the next instruction.
-    fn interrupt_taken(&mut self, _nested: bool) {}
+    /// An interrupt was taken (`interrupted`: in that state already). The
+    /// board charges it with the next instruction.
+    fn interrupt_taken(&mut self, _interrupted: bool) {}
     /// The `ret` running returns from an interrupt, which takes longer.
     fn interrupt_returned(&mut self) {}
     /// Side-effect-free instruction fetch. `None` for unmapped/non-code.

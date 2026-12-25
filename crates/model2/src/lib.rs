@@ -166,6 +166,7 @@ impl Machine {
         if self.timing.is_some() {
             self.cpu.set_costs(i960::cost::Costs::FLAT);
             self.bus.waits = None;
+            self.bus.timed_interrupts = Some(0);
             self.disable_native();
             self.disable_native_sharc();
             self.idle.set(false);

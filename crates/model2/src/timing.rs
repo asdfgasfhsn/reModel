@@ -375,15 +375,12 @@ impl Timing {
 
     /// Run one instruction and charge it.
     pub(crate) fn step(&mut self, m: &mut Machine) -> Result<(), Stop> {
-        let (entry, nested) = (m.cpu.ip, m.cpu.pc & 0x2000 != 0);
         m.bus.frame_bit_lag = self.vary.bit;
         m.cpu.take_interrupts(&mut m.bus);
         let ip = m.cpu.ip;
         let t0 = m.bus.now;
         let mut t = t0;
-        if ip != entry {
-            t += u64::from(i960::cost::interrupt_entry(nested));
-        }
+        t += m.bus.take_timed_interrupts();
         let word = m.bus.peek(ip, 4).unwrap_or(0);
         let insn = match self.decoded.get(&ip) {
             Some((w, i)) if *w == word => i.clone(),
@@ -401,9 +398,6 @@ impl Timing {
         t += self.fetch(t, ip, insn.size);
 
         let n = insn.mnemonic;
-        if n == "ret" && m.cpu.reg(0) & 7 == 7 {
-            t += u64::from(i960::cost::INTERRUPT_RETURN);
-        }
         let load = n.starts_with("ld") && n != "lda";
         let store = n.starts_with("st");
         let words = match n {
@@ -435,6 +429,8 @@ impl Timing {
         let tgp_before = m.bus.tgp.steps;
 
         let (_, flow) = m.cpu.step_insn(&mut m.bus)?;
+        // A return from an interrupt, and one a `ret` or `modpc` let in.
+        t += m.bus.take_timed_interrupts();
         let taken = m.cpu.ip != ip.wrapping_add(insn.size);
         m.coverage.insert(ip);
         if matches!(flow, i960::Flow::IndirectJump | i960::Flow::IndirectCall | i960::Flow::IndirectLink) {

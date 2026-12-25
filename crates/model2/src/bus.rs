@@ -235,6 +235,9 @@ pub struct Model2Bus {
     /// What the bus adds to instructions' clocks, on a board whose timing
     /// is known (docs/hw/i960-timing-design.md).
     pub(crate) waits: Option<Waits>,
+    /// The full timing model's clocks for interrupts since it last looked
+    /// (`timing.rs`; `None` without it).
+    pub(crate) timed_interrupts: Option<u32>,
     /// Clocks the frame bit flips after the vblank interrupt (`timing`).
     pub(crate) frame_bit_lag: i64,
 
@@ -594,6 +597,7 @@ impl Model2Bus {
             timers: [timer(), timer(), timer(), timer()],
             timed: None,
             waits: Waits::of(board),
+            timed_interrupts: None,
             frame_bit_lag: 0,
             copro_ctrl: 0,
             copro_uploading: false,
@@ -844,6 +848,18 @@ impl Model2Bus {
         if read {
             w.owed += (w.busy.saturating_sub(at) >> 8) as u32;
         }
+    }
+
+    fn owe_interrupt(&mut self, clocks: u32) {
+        if let Some(w) = &mut self.waits {
+            w.owed += clocks;
+        } else if let Some(t) = &mut self.timed_interrupts {
+            *t += clocks;
+        }
+    }
+
+    pub(crate) fn take_timed_interrupts(&mut self) -> u64 {
+        self.timed_interrupts.as_mut().map_or(0, |t| u64::from(std::mem::take(t)))
     }
 
     /// How many clocks from now pass with nothing happening but the copro
@@ -2178,16 +2194,12 @@ impl i960::cpu::Host for Model2Bus {
 }
 
 impl Bus for Model2Bus {
-    fn interrupt_taken(&mut self, nested: bool) {
-        if let Some(w) = &mut self.waits {
-            w.owed += i960::cost::interrupt_entry(nested);
-        }
+    fn interrupt_taken(&mut self, interrupted: bool) {
+        self.owe_interrupt(i960::cost::interrupt_entry(interrupted));
     }
 
     fn interrupt_returned(&mut self) {
-        if let Some(w) = &mut self.waits {
-            w.owed += i960::cost::INTERRUPT_RETURN;
-        }
+        self.owe_interrupt(i960::cost::INTERRUPT_RETURN);
     }
 
     #[inline]

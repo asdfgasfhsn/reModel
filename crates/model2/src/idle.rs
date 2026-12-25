@@ -552,6 +552,40 @@ mod tests {
         m.load_state(&timed).unwrap();
     }
 
+    /// Both timings charge an interrupt that `modpc` lets in as it runs.
+    #[test]
+    fn an_interrupt_modpc_lets_in_is_charged() {
+        const CODE: [u32; 5] = [
+            0x8c88_3000,
+            0x001f_0000, // lda 0x1f0000, g1
+            0x5c90_0e00, // mov 0, g2
+            0x6594_4291, // modpc g1, g1, g2 (the priority to 0)
+            0x5c90_0e00,
+        ];
+        let clocks = |full: bool, pending: bool| {
+            let mut m = machine("vf2", &CODE, &[], false);
+            if full {
+                let level = crate::timing::Level::Low;
+                let config = crate::timing::Config { level, probe: None, log: None };
+                m.timing = Some(Box::new(crate::timing::Timing::new(&config)));
+                m = m.timed();
+            }
+            if pending {
+                m.cpu.post_interrupt(0x52);
+            }
+            m.run_slice(2).unwrap();
+            let before = m.bus.now;
+            m.run_slice(1).unwrap();
+            assert_eq!(m.cpu.ip == AT + 16, !pending);
+            m.bus.now - before
+        };
+        for full in [false, true] {
+            let extra = clocks(full, true) - clocks(full, false);
+            // The machine starts in the interrupted state, as from reset.
+            assert!((99..110).contains(&extra), "{extra} clocks, full model: {full}");
+        }
+    }
+
     /// Off, or with no loops, nothing is probed.
     #[test]
     fn off_switch() {

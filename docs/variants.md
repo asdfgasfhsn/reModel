@@ -90,7 +90,7 @@ below).
 (blank-EEPROM coin-start, 600M instructions, as `bench-all`); the three
 earlier clones keep their lines in `tools/expected-hashes.txt`, and their
 hashes did not change when they became variants (`manxttc`, then
-`dc9dd6b1f7a180f4`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
+`d6558827f751bbb0`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
 (`de800c1e32ddb8aa`, measured before and after). A variant's hash does not
 depend on its idle loops (skipping is exact), so the survey's state hashes
 (measured with the parent's loops and a chip swap) are the committed ones
@@ -122,7 +122,7 @@ wherever nothing else changed.
 | `daytonase` Special Edition | revision | program pair and `.6/.7` | `e6e62eba70d36995` | as `daytonas`; loops 0x13A8, 0x1BD38 |
 | `zerogunj` Japan | region | program pair | `171d4f54c4caa140` | plays: mission 1, continue; its loop is in RAM-run code, found by the run's hot spots (0x5490A0) |
 | `dyndeka2` Dynamite Deka 2 | region | program `.12/.13` | `a3b912a344e41ee1` | plays; protection answers 0x10 lower (`protection_rom`); loop 0x71184 (82.8%) |
-| `doaa` Model 2A | other board | program pair, plus the six 2A `opr-*` chips | `c46ef9ee058d01b7` | plays: Kasumi against Zack; protection answer at 0x2830 (`protection_rom`; 400M-instruction run `3cdae73e2525aa8b`, as the survey); loop 0x2800 (79%) |
+| `doaa` Model 2A | other board | program pair, plus the six 2A `opr-*` chips | `c46ef9ee058d01b7` | plays: Kasumi against Zack; protection answer at 0x2830 (`protection_rom`; 400M-instruction run `d15b51be6f435705`; `3cdae73e2525aa8b`, as the survey, before Model 2A's own timing); loop 0x2800 (79%) |
 | `zeroguna` Model 2A | other board | program pair `epr-20437.12/20438.13`, plus the six 2A `opr-*` chips | `535ecb95c3758691` | plays: Thai temple stage, helicopter, enemies, game over; loop 0x548F80 (79.3% skipped; the hash is the same with `--no-idle-skip`); no link play |
 | `zerogunaj` Japan, Model 2A | other board | program pair `epr-20288.12/20289.13`, plus the six `opr-*` chips | `fecf368c56c366cb` | as `zeroguna`; loop 0x548FD0 (80.7%) |
 | `pltkidsa` Model 2A | other board | program pair `epr-21281.pr0/21282.pr1`, plus the six `opr-*` chips | `75e91cbd1f6f8eaf` | plays: stage 1 on the desk, game over; the parent's loop 0x55CF3C is where it was (82.4%; the same hash with `--no-idle-skip`); some brown banding in the pictures (*unconfirmed*: whether the 2A board draws it so); no link play |

@@ -3,7 +3,7 @@
 //! the interpreter, the JIT and recompiled code share. The clocks are the
 //! 80960KB manual's (docs/hw/i960-timing.md), the slow end of each range.
 
-use crate::{Insn, MemRef, Operand};
+use crate::{decode, Insn, MemRef, Operand};
 
 /// The instruction cache: 32 lines of 16 bytes, direct-mapped.
 pub const LINES: usize = 32;
@@ -26,14 +26,21 @@ impl Costs {
     pub const FLAT: Costs = Costs { flat: 3, rom_miss: 0, ram_miss: 0, load: 0 };
 
     /// What recompiled code made with these costs is told apart by, beside
-    /// its program's hash (0 for [`Costs::FLAT`]).
+    /// its program's hash (0 for [`Costs::FLAT`]): a hash of what every kind
+    /// of instruction costs, so a changed table changes it by itself.
     pub fn key(&self) -> u64 {
         if *self == Costs::FLAT {
             return 0;
         }
-        [self.flat, self.rom_miss, self.ram_miss, self.load]
-            .iter()
-            .fold(0xcbf2_9ce4_8422_2325, |h, &v| (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3))
+        self.key_with(|i| self.insn(i))
+    }
+
+    fn key_with(&self, clocks: impl Fn(&Insn) -> u32) -> u64 {
+        let own = [self.flat, self.rom_miss, self.ram_miss, self.load];
+        let kinds = kinds().map(|i| clocks(&i));
+        own.into_iter()
+            .chain(kinds)
+            .fold(0xcbf2_9ce4_8422_2325, |h, v| (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3))
     }
 
     /// Clocks to fill cache line `line` (address / 16).
@@ -144,12 +151,28 @@ impl Costs {
     }
 }
 
+/// One of every kind of instruction that can cost its own: every opcode, with
+/// registers and with literals, and with every way to give an address.
+fn kinds() -> impl Iterator<Item = Insn> {
+    (0..0x100u32).flat_map(|op| {
+        let forms: Vec<u32> = match op {
+            // The rest of the opcode, and the first two operands' literal bits.
+            0x58..=0x7f => (0..64).map(|k| (k & 15) << 7 | (k >> 4) << 11).collect(),
+            // The addressing mode, and an offset of 0 and another.
+            0x80..=0xcf => (0..32).map(|k| (k & 15) << 10 | (k >> 4) << 3).collect(),
+            _ => vec![0, 1 << 13],
+        };
+        forms.into_iter().map(move |f| decode(0x1000, |a| Some(if a == 0x1000 { op << 24 | f } else { 0x10 })))
+    })
+}
+
 /// Clocks from an interrupt to its handler's first instruction: Intel,
 /// *32-Bit Embedded Controller Handbook* (1989), 80960KB Hardware Reference,
 /// 3.9.9, table 5 (base interrupt latency 85, broken down in table 6), and
-/// table 7 for one taken in another's handler (14 more).
-pub fn interrupt_entry(nested: bool) -> u32 {
-    if nested {
+/// table 7: 14 more if the process is in the "interrupted" state already. The
+/// chip resets into that state, and vf2 and vcop2 never leave it.
+pub fn interrupt_entry(interrupted: bool) -> u32 {
+    if interrupted {
         85 + 14
     } else {
         85
@@ -228,6 +251,38 @@ mod tests {
             let i = insn(0x1000, words);
             assert_eq!((i.mnemonic, BOARD.insn(&i)), (name, clocks));
             assert_eq!(Costs::FLAT.insn(&i), 3);
+        }
+    }
+
+    /// Any one instruction's cost changed alone gives another key, so code
+    /// recompiled with the old one isn't taken.
+    #[test]
+    fn the_key_covers_every_instruction() {
+        let names: std::collections::BTreeSet<_> = kinds().map(|i| i.mnemonic).collect();
+        for n in ["b", "call", "callx", "calls", "ret", "bbc", "lda", "ldq", "stob", "mulo", "ediv", "logeprl", "tanrl"]
+        {
+            assert!(names.contains(n), "{n}");
+        }
+        assert_eq!(Costs::FLAT.key(), 0);
+        let key = BOARD.key();
+        for n in names {
+            let other = BOARD.key_with(|i| BOARD.insn(i) + u32::from(i.mnemonic == n));
+            assert_ne!(other, key, "{n}");
+        }
+        // And what an address, a literal and each number of the board adds.
+        let has = |i: &Insn, f: fn(&Operand) -> bool| u32::from(i.operands.iter().any(f));
+        for f in [
+            (|o| matches!(o, Operand::Lit(_))) as fn(&Operand) -> bool,
+            |o| matches!(o, Operand::Mem(MemRef::Base { disp: 0, .. })),
+            |o| matches!(o, Operand::Mem(MemRef::Base { disp: 1.., .. })),
+            |o| matches!(o, Operand::Mem(MemRef::IpRel { .. })),
+            |o| matches!(o, Operand::Mem(MemRef::Index { .. })),
+            |o| matches!(o, Operand::Mem(MemRef::BaseIndex { .. })),
+        ] {
+            assert_ne!(BOARD.key_with(|i| BOARD.insn(i) + has(i, f)), key);
+        }
+        for c in [Costs { rom_miss: 24, ..BOARD }, Costs { ram_miss: 12, ..BOARD }, Costs { load: 8, ..BOARD }] {
+            assert_ne!(c.key(), key);
         }
     }
 

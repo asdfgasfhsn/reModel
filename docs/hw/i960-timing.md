@@ -27,7 +27,7 @@ marking has been read. The 1988 manuals describe 16 and 20 MHz parts.
 | `divo`, `divi`, `remo`, `remi`, `modi` | 37 | PRM C-13 |
 | Branches | `b` 0-2; branch-if 0-3; `bx` 0-6; `bal` 2-8; compare-and-branch 3-5 | PRM C-14 |
 | `call` / `ret` | 9 / 7; +24 (no wait states) when a register set spills or reloads (four quad-words) | PRM C-14 |
-| Interrupt, to its handler's first instruction | 85; +14 taken in another's handler, +24 when a register set spills | HB 2-41 to 2-43, tables 5 to 7 |
+| Interrupt, to its handler's first instruction | 85; +14 if the processor is in the "interrupted" state already, +24 when a register set spills | HB 2-41 to 2-43, tables 5 to 7 |
 | `ret` from an interrupt | 78 | HB 2-42, table 5 |
 | Load | 4, or 5 with wait states, if the next instruction needs it; else overlapped (the register scoreboard) | PRM C-15, C-16 |
 | Store | 2 to 3, posted; three bus requests may wait | PRM C-17, C-3 |
@@ -42,7 +42,10 @@ marking has been read. The 1988 manuals describe 16 and 20 MHz parts.
 HB is Intel's *32-Bit Embedded Controller Handbook* (1989), whose 80960KB
 Hardware Reference has the interrupt figures (section 3.9.9) that the 1988
 HDR lacks. They include the microcode's own memory accesses with
-wait states the handbook doesn't give; the board's may differ (*unconfirmed*). The runs
+wait states the handbook doesn't give; the board's may differ (*unconfirmed*). The "interrupted"
+state is a bit of the process controls that the chip is reset with, not only
+set in a handler: `vf2` and `vcop2` never clear it, so each of their
+interrupts takes 99. The runs
 below were made before, with 30, 50 or 80 clocks an interrupt and a plain
 `ret`: 76 to 126 clocks an interrupt less.
 
