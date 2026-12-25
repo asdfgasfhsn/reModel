@@ -4,7 +4,8 @@ reModel charges every instruction `CYCLES_PER_INSN` = 3 clocks
 (`crates/model2/src/lib.rs`). This page holds what Intel's manuals say, what
 is not known about the boards, and the opt-in cost model that brackets it
 (`remodel --i960-timing low|mid|high`, `crates/model2/src/timing.rs`; off by
-default, interpreter only). Sources, both Intel, March 1988: **PRM** =
+default, interpreter only). How a cheap form could be used in play:
+[i960-timing-design.md](i960-timing-design.md), a proposal. Sources, both Intel, March 1988: **PRM** =
 80960KB Programmer's Reference Manual; **HDR** = 80960KB Hardware
 Designer's Reference Manual.
 
