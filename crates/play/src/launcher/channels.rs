@@ -33,6 +33,9 @@ pub fn broken_file(why: &str) -> Option<String> {
     Some(format!("{name} is damaged or is not a {kind} file"))
 }
 
+/// How long a note stays in the header.
+const NOTE: std::time::Duration = std::time::Duration::from_secs(4);
+
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
@@ -375,13 +378,22 @@ impl Launcher {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });
+        // What has just been said stands in the header's right for a while.
+        let note = self.note.filter(|(_, at)| at.elapsed() < NOTE);
+        if let Some((_, at)) = note {
+            ctx.request_repaint_after(NOTE.saturating_sub(at.elapsed()));
+        }
+        let (who, banner) = match note {
+            Some((text, _)) => (text.to_string(), None),
+            None => (who, banner),
+        };
         Front {
             logo,
             place,
             who,
             banner,
             hints: self.hints(view),
-            filtered: shown != of,
+            filtered: shown != of || note.is_some(),
             covered: view.menu_open,
             dim: false,
             body,

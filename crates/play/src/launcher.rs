@@ -206,8 +206,7 @@ impl Layout {
             ViewMode::Carousel => (0.64, 1.0),
             ViewMode::Grid => (0.92, 0.3),
             // The horizon: the floor the screen stands on (`horizon`).
-            ViewMode::Channels => (0.72, 0.85),
-            ViewMode::Wall => (0.72, 0.7),
+            ViewMode::Channels | ViewMode::Wall => (0.72, 1.0),
         }
     }
 }
@@ -396,6 +395,8 @@ pub struct Launcher {
     logo: Option<egui::TextureHandle>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
+    /// What the header has to say, and since when.
+    note: Option<(&'static str, Instant)>,
     /// What draws the game's panel over them ([`panel`]).
     panel: crate::kit::Kit,
     /// The Wall's columns and first row, as last packed.
@@ -465,6 +466,7 @@ impl Default for Launcher {
             covers: covers::Covers::default(),
             logo: None,
             front: Default::default(),
+            note: None,
             panel: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
@@ -1220,6 +1222,11 @@ impl Launcher {
     }
 
     /// Whether anything is still moving (else redraws needn't animate).
+    /// Say `text` in the header for a few seconds.
+    pub fn say(&mut self, text: &'static str) {
+        self.note = Some((text, Instant::now()));
+    }
+
     /// Where the chosen game's picture is, or its tile: what a start grows
     /// from and a return shrinks to.
     pub fn picture_at(&self, l: &Layout) -> Rect {

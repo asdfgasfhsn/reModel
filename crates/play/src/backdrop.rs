@@ -16,21 +16,22 @@ pub struct Params {
     pub offset: f32,
     pub tint: [f32; 3],
     pub flash: f32,
+    /// 1 under Channels and the Wall: stronger lines, on the window's ground
+    /// colour. 0: Classic, on black.
+    pub marquee: f32,
 }
 
 /// The grid's own colour, and Classic's always.
 pub const CYAN: [f32; 3] = [0.184, 0.902, 0.937];
 /// The size of `Params` in the shader.
-const PARAMS: usize = 48;
+const PARAMS: usize = 64;
 
 impl Params {
     fn bytes(&self) -> Vec<u8> {
         let [r, g, b] = self.tint;
         let [w, h] = self.size;
-        [w, h, self.horizon, self.scale, self.phase, self.drift, self.level, self.offset, r, g, b, self.flash]
-            .iter()
-            .flat_map(|f| f.to_le_bytes())
-            .collect()
+        let start = [w, h, self.horizon, self.scale, self.phase, self.drift, self.level, self.offset];
+        start.iter().chain(&[r, g, b, self.flash, self.marquee, 0.0, 0.0, 0.0]).flat_map(|f| f.to_le_bytes()).collect()
     }
 }
 
@@ -190,17 +191,24 @@ mod tests {
             for kind in romset::Kind::ALL {
                 for offset in [0.0, 0.5] {
                     let tint = crate::horizon::tint_of(Some(kind));
-                    let p = Params { size: [w, h], horizon, scale: 1.0, level, offset, tint, ..Params::default() };
+                    let marquee = 1.0;
+                    let p =
+                        Params { size: [w, h], horizon, scale: 1.0, level, offset, tint, marquee, ..Params::default() };
                     let pixels = render(&device, &queue, &p);
                     // The line's band, above the hint bar (design points at
                     // 720 lines; the text scales with the smaller side).
                     let s = (w / 1280.0f32).min(h / 720.0).max(0.85);
                     let (top, bottom) = (h - 90.0 * s, h - 46.0 * s);
                     let rows = top as usize..bottom as usize;
+                    // Under the words lies the line's shade (`kit/front.rs`).
+                    let shade = crate::kit::LINE_SHADE;
+                    let (ground, a) = ([shade.r(), shade.g(), shade.b()], f32::from(shade.a()) / 255.0);
+                    // (The colour is premultiplied by its strength.)
+                    let under = |i: usize, c: u8| (f32::from(ground[i]) + f32::from(c) * (1.0 - a)) as u8;
                     let brightest = rows
                         .flat_map(|y| {
                             let row = &pixels[y * w as usize * 4..(y + 1) * w as usize * 4];
-                            row.chunks(4).map(|p| luminance([p[0], p[1], p[2]]))
+                            row.chunks(4).map(|p| luminance([under(0, p[0]), under(1, p[1]), under(2, p[2])]))
                         })
                         .fold(0.0, f32::max);
                     let contrast = (text + 0.05) / (brightest + 0.05);

@@ -1935,9 +1935,13 @@ screen. A start from power-on then holds it under "Starting NAME" while the
 board starts up (black and blue screens, its checks, its settings text) and
 fades to the game at its first picture: a warning notice, a logo or a safety
 screen already counts. This takes from half a second (`stcc`) to 13 seconds
-(`desert`, `rchase2`). It is only drawing: the game runs from its first frame,
-every press reaches it, and its sound is as it is (the boards are silent until
-the picture comes, but for a click in a few). Opening the menu or the operator
+(`desert`, `rchase2`). The horizon runs towards you behind the picture (still
+with Menu motion reduced or Horizon Still, black with Horizon Off), and after 4
+seconds a thin line says how much of the wait is over. It is only drawing: the
+game runs from its first frame, and its sound is as it is (the boards are
+silent until the picture comes, but for a click in a few). A, Start, a click, a
+touch or Enter lifts the cover at once, and that press does not reach the game;
+every other press does. Opening the menu or the operator
 test mode takes the cover away, and it never stays longer than 20 seconds.
 Settings > System > Games > **Start-up screens**: Covered (the default) or
 Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
@@ -1945,8 +1949,8 @@ have no start-up to cover. The frame each game's first picture comes at is in
 `crates/romset/src/games/first_picture.rs`; a network game is not covered.
 
 Leaving a game shrinks its last picture back to where the launcher shows it,
-and "Your place is kept" says that Continue will come back to it, only when
-the state was written. With Menu motion reduced, both only fade.
+and "Your place is kept" stands at the header's right (a toast in Classic) to
+say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
 
 ### Channels
 

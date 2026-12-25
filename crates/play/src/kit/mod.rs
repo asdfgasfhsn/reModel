@@ -28,6 +28,8 @@ mod example;
 mod field;
 pub mod front;
 #[cfg(test)]
+pub use front::LINE_SHADE;
+#[cfg(test)]
 pub mod gallery;
 mod grid;
 pub(crate) mod hints;

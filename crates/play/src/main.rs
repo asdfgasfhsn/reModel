@@ -2018,6 +2018,8 @@ struct Gpu {
     preview: Option<PreviewTarget>,
     /// The settings screen's preview of the running game, while it is up.
     live: Option<PreviewTarget>,
+    /// The horizon behind a start, while one is held.
+    ground: Option<PreviewTarget>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -2486,6 +2488,8 @@ struct Play {
     starting: Option<starting::Starting>,
     returning: Option<starting::Returning>,
     shown_at: Option<starting::Shown>,
+    /// Buttons kept from the game for lifting a start, until they are let go.
+    skip_kept: Vec<gilrs::Button>,
     /// The game just left kept its place.
     place_kept: bool,
     /// When each game was last played, and for how long.
@@ -2937,7 +2941,13 @@ impl Play {
         let left = self.left_picture();
         self.leave_game();
         if std::mem::take(&mut self.place_kept) {
-            self.menu.notify("Your place is kept");
+            if self.launcher.style() == library::Style::Channels {
+                // In the header, where it covers nothing.
+                println!("notice        {PLACE_KEPT}");
+                self.launcher.say(PLACE_KEPT);
+            } else {
+                self.menu.notify(PLACE_KEPT);
+            }
         }
         self.returning = left.map(|(from, picture)| {
             let back = starting::Back::new(self.started.elapsed().as_secs_f64(), self.reduced_motion());
@@ -5180,6 +5190,20 @@ impl Play {
             self.gate.keep(b);
             return self.splash.skip();
         }
+        // A or Start lifts a held start, and the game never sees that press.
+        if let Event::Released(b) = ev {
+            if let Some(i) = self.skip_kept.iter().position(|k| *k == b) {
+                self.skip_kept.swap_remove(i);
+                self.pad_gates().for_each(|g| g.release(b, now));
+            }
+        }
+        if let Event::Pressed(b @ (gilrs::Button::South | gilrs::Button::Start)) = ev {
+            if self.skip_start() {
+                self.pad_gates().for_each(|g| g.keep(b));
+                self.skip_kept.push(b);
+                return;
+            }
+        }
         if self.launcher.open {
             self.menu_nav(ev, now);
             return;
@@ -5210,6 +5234,26 @@ impl Play {
         if self.menu.open {
             self.menu_nav(ev, now);
         }
+    }
+
+    /// Every gate a pad's button can reach the game through.
+    fn pad_gates(&mut self) -> impl Iterator<Item = &mut pad::Gate> {
+        let seats = self.session.as_mut().and_then(|s| s.link.as_mut()).into_iter().flat_map(|l| &mut l.seats);
+        std::iter::once(&mut self.gate)
+            .chain(self.hub.gates_mut())
+            .chain(seats.map(|s| &mut s.gate))
+            .chain(&mut self.cabinet.gates)
+    }
+
+    /// Lift a start that is being held. True if one was.
+    fn skip_start(&mut self) -> bool {
+        if self.menu.open || self.launcher.open {
+            return false;
+        }
+        let (now, reduced) = (self.started.elapsed().as_secs_f64(), self.reduced_motion());
+        let Some(w) = self.starting.as_mut().filter(|w| w.cover.held()) else { return false };
+        w.cover.skip(now, reduced);
+        true
     }
 
     /// A pad's event as the menu's and the launcher's move. On the settings
@@ -7063,17 +7107,55 @@ impl Play {
             let reduced = self.settings.motion.reduced(kit::motion::system_reduced);
             let secs = self.started.elapsed().as_secs_f64();
             let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
-            let picture_at = game_rect(g.origin, g.view, g.window.scale_factor() as f32);
+            let ppp = g.window.scale_factor() as f32;
+            let window = egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(g.config.width as f32, g.config.height as f32) / ppp,
+            );
+            let picture_at = game_rect(g.origin, g.view, ppp);
             let cover = self.starting.as_mut().and_then(|w| {
                 let look = w.cover.at(secs, frames, reduced)?;
+                let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
+                // A held start stands clear of its words; a loaded state goes
+                // straight to where the game is.
+                let to = if w.cover.holds_back() { kit::cover::rest(window, aspect) } else { picture_at };
                 // (With nothing to grow from, it is simply there.)
-                let from = if w.from == egui::Rect::ZERO { picture_at } else { w.from };
-                let at = kit::cover::between(from, picture_at, look.grow);
+                let from = if w.from == egui::Rect::ZERO { to } else { w.from };
+                let at = kit::cover::between(from, to, look.grow);
                 let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
-                Some((look, art, w.words.clone()))
+                Some((look, art, w.words.clone(), w.kind, w.cover.age(secs)))
             });
             if cover.is_none() {
                 self.starting = None;
+            }
+            // The horizon behind a held start, rushing towards the player.
+            let held = self.starting.as_ref().is_some_and(|w| w.cover.holds_back());
+            let ground = cover.as_ref().filter(|_| held && self.settings.horizon != horizon::Setting::Off);
+            let ground = ground.map(|(look, _, _, kind, age)| {
+                let moves = !reduced && self.settings.horizon == horizon::Setting::Moving;
+                let (phase, flash) = if moves {
+                    let rush = age * 2.2 + 3.0 * f64::from(look.grow);
+                    (rush.fract() as f32, 0.45 * (look.grow * std::f32::consts::PI).sin())
+                } else {
+                    (0.0, 0.0)
+                };
+                let params = backdrop::Params {
+                    size: [g.config.width as f32, g.config.height as f32],
+                    horizon: 0.72,
+                    scale: ppp * launcher::layout(window).u,
+                    phase,
+                    level: 1.0,
+                    tint: horizon::tint_of(Some(*kind)),
+                    flash,
+                    marquee: 1.0,
+                    ..Default::default()
+                };
+                start_ground(g, &params)
+            });
+            if ground.is_none() {
+                if let Some(t) = g.ground.take() {
+                    g.drawer.core().egui.free_texture(&t.id);
+                }
             }
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
@@ -7129,8 +7211,9 @@ impl Play {
                     overlay: Some(&mut overlay_pref),
                     vrr: Some(&mut vrr_pref),
                 };
-                if let Some((look, art, words)) = &cover {
-                    kit::cover::paint(ctx, look.veil, *art, Some((words, look.words)));
+                if let Some((look, art, words, ..)) = &cover {
+                    let words = kit::cover::Words { text: words, strength: look.words, line: look.line };
+                    kit::cover::paint(ctx, ground, look.veil, *art, Some(words));
                     ctx.request_repaint();
                 }
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
@@ -7669,6 +7752,7 @@ impl Play {
         self.starting = Some(starting::Starting {
             cover: starting::Cover::new(now, wait, self.reduced_motion()),
             words,
+            kind: s.game.kind,
             from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
             picture: shown.and_then(|w| w.picture),
         });
@@ -7703,6 +7787,7 @@ impl Play {
             idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
+        let marquee = f32::from(u8::from(follows.is_some()));
         let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
         let floor = match follows {
             Some(to) => {
@@ -7723,6 +7808,7 @@ impl Play {
             offset: floor.offset,
             tint: floor.tint,
             flash: 0.0,
+            marquee,
         };
         core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
@@ -7967,7 +8053,7 @@ impl Play {
                 }
             }
             if let Some((art, at, strength, dark)) = back {
-                kit::cover::paint(ctx, dark, Some((art, at, strength)), None);
+                kit::cover::paint(ctx, None, dark, Some((art, at, strength)), None);
                 ctx.request_repaint();
             }
             splash.ui(ctx);
@@ -8702,6 +8788,38 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
 /// the window's scaling), building the UI with `ui`; returns what it
 /// returned. `clear` clears to black first (no game under it).
+/// The backdrop drawn into a window-sized picture, for egui to lay over the
+/// game (kept in `g.ground` while it is wanted).
+fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
+    let [w, h] = [g.config.width, g.config.height];
+    let format = g.config.format;
+    let core = g.drawer.core();
+    if g.ground.as_ref().is_none_or(|t| t.size != [w, h]) {
+        let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("start horizon"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let device = core.renderer.device();
+        if let Some(old) = g.ground.take() {
+            core.egui.free_texture(&old.id);
+        }
+        let id = core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear);
+        g.ground = Some(PreviewTarget { _texture: texture, view, id, size: [w, h] });
+    }
+    let t = g.ground.as_ref().unwrap();
+    core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
+    t.id
+}
+
+const PLACE_KEPT: &str = "Your place is kept";
+
 /// The whole of a texture.
 fn whole_uv() -> egui::Rect {
     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))
@@ -9348,6 +9466,7 @@ impl ApplicationHandler<Wake> for Play {
             overlay,
             preview: None,
             live: None,
+            ground: None,
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,
@@ -9400,6 +9519,19 @@ impl ApplicationHandler<Wake> for Play {
             if press {
                 return self.splash.skip();
             }
+        }
+        // A click, a touch or Enter lifts a held start, and goes no further.
+        let lifts = match &event {
+            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+            WindowEvent::Touch(t) => t.phase == winit::event::TouchPhase::Started,
+            WindowEvent::KeyboardInput { event, .. } => {
+                let enter = matches!(event.physical_key, PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter));
+                enter && event.state == ElementState::Pressed && !event.repeat
+            }
+            _ => false,
+        };
+        if lifts && self.skip_start() {
+            return;
         }
         // Input, or the window changing, wakes photo mode or the menu from idle.
         if self.idle_wake.is_some()
@@ -9735,6 +9867,7 @@ impl Play {
             returning: None,
             shown_at: None,
             place_kept: false,
+            skip_kept: Vec::new(),
             launcher_calm: false,
         }
     }
@@ -10486,6 +10619,43 @@ mod menu_close_tests {
         r.play.menu.open_pages();
         r.frame(None);
         r.frame(None);
+    }
+
+    #[test]
+    fn a_or_start_lifts_a_held_start_and_the_game_never_sees_it() {
+        use pad::Event::{Pressed, Released};
+        let now = Instant::now();
+        let held = || starting::Starting {
+            cover: starting::Cover::new(0.0, Some(600), false),
+            words: String::new(),
+            from: egui::Rect::ZERO,
+            picture: None,
+            kind: romset::Kind::Racing,
+        };
+        let mut r = Rig::new();
+        r.play.launcher.open = false;
+        // (The logo at start-up takes the first press, as it should.)
+        r.play.splash = splash::Splash::new(false);
+        for button in [Button::South, Button::Start] {
+            r.play.starting = Some(held());
+            r.play.pad_event(Pressed(button), false, now);
+            assert!(r.play.gate.keeps(button), "{button:?}: kept from the game");
+            assert!(!r.play.starting.as_ref().unwrap().cover.held(), "and the start is lifted");
+            assert!(!r.play.menu.open);
+            r.play.pad_event(Released(button), false, now);
+            assert!(!r.play.gate.keeps(button), "the next press is the game's");
+        }
+        // Another button goes to the game, and the start stays.
+        r.play.starting = Some(held());
+        r.play.pad_event(Pressed(Button::East), false, now);
+        assert!(!r.play.gate.keeps(Button::East));
+        assert!(r.play.starting.as_ref().unwrap().cover.held());
+        // A loaded state is not held: A is the game's.
+        let mut loaded = held();
+        loaded.cover = starting::Cover::new(0.0, None, false);
+        r.play.starting = Some(loaded);
+        r.play.pad_event(Pressed(Button::South), false, now);
+        assert!(!r.play.gate.keeps(Button::South));
     }
 
     /// View with Start is the menu's chord: View, which undoes on the

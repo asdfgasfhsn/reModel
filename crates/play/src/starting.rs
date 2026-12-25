@@ -8,6 +8,8 @@ use egui::{Rect, TextureHandle};
 
 /// The longest a game stays covered, however little it has shown.
 pub const LIMIT: f64 = 20.0;
+/// From here a held start shows that it is going on.
+const SLOW: f64 = 4.0;
 
 /// Whether a start from power-on covers the board's own screens
 /// (`startup = covered|shown`).
@@ -65,6 +67,8 @@ pub struct Look {
     pub art: f32,
     /// "Starting NAME".
     pub words: f32,
+    /// How much of the wait is over, once it is a long one.
+    pub line: Option<f32>,
 }
 
 impl Cover {
@@ -74,6 +78,27 @@ impl Cover {
         let mut veil = Value::at_rest(0.0);
         veil.fade(1.0, Pace::Shift, now, reduced);
         Cover { began: now, wait, grow, veil, lift: Value::at_rest(1.0), words: Value::at_rest(0.0), lifting: false }
+    }
+
+    /// It is a start from power-on, with a board to cover.
+    pub fn holds_back(&self) -> bool {
+        self.wait.is_some()
+    }
+
+    /// It holds the game back for the board's start-up: a press may lift it.
+    pub fn held(&self) -> bool {
+        self.wait.is_some() && !self.lifting
+    }
+
+    /// Lift it now.
+    pub fn skip(&mut self, now: f64, reduced: bool) {
+        self.lifting = true;
+        self.lift.fade(0.0, Pace::Move, now, reduced);
+    }
+
+    /// How long it has been up.
+    pub fn age(&self, now: f64) -> f64 {
+        now - self.began
     }
 
     /// The cover at `now`, the game `frames` in; None once it is gone.
@@ -90,13 +115,13 @@ impl Cover {
         if self.lifting && !self.lift.moving(now) {
             return None;
         }
-        let words = self.words.get(now);
+        let line = self.wait.filter(|_| now - self.began >= SLOW && !self.lifting);
         Some(Look {
             grow: self.grow.get(now),
             veil: self.veil.get(now) * lift,
-            // (Dimmed behind the words.)
-            art: (1.0 - 0.65 * words) * lift,
-            words: words * lift,
+            art: lift,
+            words: self.words.get(now) * lift,
+            line: line.map(|at| (frames as f32 / at.max(1) as f32).min(1.0)),
         })
     }
 }
@@ -140,11 +165,25 @@ mod tests {
         let _ = c.at(10.7, 40, false).unwrap();
         let l = c.at(11.5, 90, false).unwrap();
         assert_eq!((l.grow, l.veil, l.words), (1.0, 1.0, 1.0));
-        assert!(l.art < 0.5);
+        assert_eq!((l.art, l.line), (1.0, None));
         // The frame arrives: a fade, then nothing.
         assert!(c.at(15.0, 300, false).is_some());
         assert!(c.at(15.2, 312, false).unwrap().veil < 1.0);
         assert_eq!(c.at(15.5, 330, false), None);
+    }
+
+    #[test]
+    fn a_long_start_says_how_far_it_is_and_can_be_lifted() {
+        let mut c = Cover::new(0.0, Some(700), false);
+        assert!(c.held());
+        let _ = c.at(1.0, 60, false);
+        assert_eq!(c.at(3.9, 220, false).unwrap().line, None);
+        assert_eq!(c.at(4.5, 350, false).unwrap().line, Some(0.5));
+        c.skip(5.0, false);
+        assert!(!c.held());
+        assert_eq!(c.at(5.2, 390, false), None);
+        // A start with nothing to wait for takes no press.
+        assert!(!Cover::new(0.0, None, false).held());
     }
 
     #[test]
@@ -195,6 +234,8 @@ pub struct Starting {
     /// Where it grows from, and what grows.
     pub from: Rect,
     pub picture: Option<Picture>,
+    /// The game's kind: the horizon's colour.
+    pub kind: romset::Kind,
 }
 
 /// A return in progress: the game's last picture, from where the game was.

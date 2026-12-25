@@ -391,6 +391,9 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
     p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
 }
 
+/// Behind the Wall's name line.
+pub const LINE_SHADE: Color32 = Color32::from_rgba_premultiplied(3, 5, 9, 204);
+
 /// Where the picture is in the window: as large as fits, centred.
 pub fn picture_rect(full: Rect, aspect: f32) -> Rect {
     let w = full.width().min(full.height() * aspect);
@@ -649,13 +652,20 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         pen.text("No games here.", l, At::Left, left, base, None, Role::Other, line);
         return;
     }
+    // A soft shade behind the words only: the floor is at its brightest beside
+    // them.
+    let shade = pen.p.add(Shape::Noop);
+    let mut said = left;
     let name = look(18.0, Face::Bold, pen::TEXT);
     let (_, end) = pen.text(&w.line.0, name, At::Left, left, base, Some(right - left), Role::Other, line);
     let rest = right - end - 14.0 * s;
     if rest > 60.0 * s {
         let facts = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line);
+        said = pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line).1;
     }
+    let behind = line.with_min_x(left - 16.0 * s).with_max_x(said.max(end) + 24.0 * s).expand2(vec2(0.0, 4.0 * s));
+    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, LINE_SHADE).with_blur_width(8.0 * s);
+    pen.p.set(shade, soft);
 }
 
 #[cfg(test)]
