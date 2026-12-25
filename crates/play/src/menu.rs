@@ -1482,6 +1482,27 @@ mod tests {
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "crease"));
     }
 
+    /// View takes the last value changed in the dock back; "Save for…" takes
+    /// in everything changed in the visit.
+    #[test]
+    fn the_dock_takes_back_a_change_and_saves_the_visits() {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
+        let was = (r.s.brightness, r.s.gamma);
+        r.run(&[&[Nav::Right], &[], &[Nav::Down], &[], &[Nav::Right], &[], &[]]);
+        assert!(r.s.brightness != was.0 && r.s.gamma != was.1);
+        assert!(r.shows("Undo Gamma"), "{:?}", r.texts);
+        r.key(egui::Key::S).run(&[&[], &[]]);
+        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
+        r.run(&[&[], &[]]);
+        assert!(r.shows("All 2 settings changed this visit"), "{:?}", r.texts);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        r.run(&[&[Nav::View], &[], &[]]);
+        assert_eq!(r.s.gamma, was.1, "{:?}", r.texts);
+        assert_ne!(r.s.brightness, was.0, "one step only");
+        assert!(!r.shows("Undo Gamma"), "{:?}", r.texts);
+    }
+
     #[test]
     fn a_dock_cell_changes_its_setting_and_hides_with_t() {
         let mut r = Rig::new("daytona");
