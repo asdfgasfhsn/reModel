@@ -32,6 +32,7 @@ mod grid;
 pub(crate) mod hints;
 pub mod limits;
 mod log;
+pub mod marquee;
 pub mod motion;
 mod over;
 mod page;
@@ -68,6 +69,8 @@ use std::borrow::Cow;
 pub struct Kit {
     st: State,
     log: log::Log,
+    /// See [`Kit::set_below_header`].
+    below_header: Option<f32>,
 }
 
 /// Draws a figure in a rectangle at a scale.
@@ -103,6 +106,10 @@ struct Cx<'a> {
     typed: Option<bool>,
     dock: Option<Rect>,
     foot_rect: Option<Rect>,
+    /// Drawn only to be seen: it reads no pointer.
+    inert: bool,
+    /// Under the launcher's Marquee header: a page has no heading of its own.
+    under_header: bool,
 }
 
 impl Cx<'_> {
@@ -353,6 +360,17 @@ impl Kit {
         }
     }
 
+    /// The launcher's Marquee header stands over settings pages (by how far
+    /// across the page still is from its place), or none does.
+    pub fn set_below_header(&mut self, at: Option<f32>) {
+        self.below_header = at;
+    }
+
+    /// Where the row of places under the header is, as a place's number.
+    pub fn marquee_at(&self, ctx: &Context) -> f32 {
+        self.st.marquee.at(ctx.input(|i| i.time))
+    }
+
     /// The focused save slot's id.
     pub fn focused_slot<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
         let on = self.st.focus.focused()?;
@@ -432,8 +450,15 @@ impl Kit {
 
     /// Draw `screen` over the whole window and say what the player did.
     pub fn show(&mut self, ctx: &Context, screen: &Screen, input: &Input) -> Frame {
-        let full = ctx.content_rect();
+        let mut full = ctx.content_rect();
         let s = theme::scale(ctx);
+        // Under the header a settings page starts below it, and slides in
+        // from the side it stands on.
+        let under_header = self.below_header.is_some() && matches!(screen.layout, Layout::Page(_));
+        if let Some(dx) = self.below_header.filter(|_| under_header) {
+            full.min.y += marquee::HEADER_H * s;
+            full = full.translate(egui::vec2(dx, 0.0));
+        }
         let time = ctx.input(|i| i.time);
         self.log = log::Log::default();
         self.st.picture_box = false;
@@ -532,6 +557,8 @@ impl Kit {
             foot_rect: None,
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
+            inert: false,
+            under_header,
         };
         let over = shown.as_deref();
         presses(&mut cx, ctx, layout, over, input, fresh);
@@ -983,6 +1010,19 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
     match (p, layout) {
         (Press::Back, Layout::Steps(s)) if s.back == StepBack::PreviousStep => cx.out.push(Event::PreviousStep),
         (Press::Back, _) => cx.out.push(Event::Back),
+        // Under the header LB and RB walk the tabs without coming round: past
+        // the first is the place before.
+        (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if cx.under_header && !page.sections.is_empty() => {
+            match (page.section, d) {
+                (0, -1) => cx.out.push(Event::Before),
+                (at, _) => {
+                    let to = rows::step(at, d, page.sections.len(), true);
+                    if to != at {
+                        cx.out.push(Event::Section(to));
+                    }
+                }
+            }
+        }
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
             cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))
         }

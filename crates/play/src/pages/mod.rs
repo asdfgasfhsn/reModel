@@ -681,6 +681,16 @@ impl Pages {
         self.quitting = Some(Quitting::Launcher);
     }
 
+    pub fn quitting(&self) -> bool {
+        self.quitting.is_some()
+    }
+
+    /// The launcher's header stands over the page: see
+    /// [`crate::kit::Kit::set_below_header`].
+    pub fn set_below_header(&mut self, at: Option<f32>) {
+        self.kit.set_below_header(at);
+    }
+
     /// The screen is put away (and [`Pages::show`] not run again until it is
     /// opened).
     pub fn hide(&mut self) {
@@ -1637,6 +1647,10 @@ impl Pages {
                     if i == 0 {
                         target.actions.push(Action::Factory);
                     }
+                    continue;
+                }
+                Event::Before => {
+                    target.actions.push(Action::PreviousPlace);
                     continue;
                 }
                 Event::Section(i) => {

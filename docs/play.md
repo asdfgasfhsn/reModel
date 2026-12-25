@@ -1905,9 +1905,19 @@ The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
 aren't there), one card a title. It comes in two styles, chosen in Settings >
 System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
-**Channels**, the default, and **Classic**. Each has two views, switched with
-LB and RB (Q and E) or a click on the tabs, and the one in use is kept
-(`view = wall`) for next time.
+**Channels**, the default, and **Classic**.
+
+Channels has four places, named on plates along the top: **Channels**,
+**Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
+does a click on a plate or on the edge of the next place, which shows at the
+side. In Settings LB and RB change its tabs, and LB on the first tab goes
+back to Together; B and Start return to where you came from. Classic has two
+views, switched with LB and RB or a click on the tabs. Which of Channels and
+Wall (or which of Classic's views) you were in is kept (`view = wall`) for
+next time.
+
+**Together** says who is hosting on your network. To host or join, open a
+game and choose Play together.
 
 ### Channels
 
@@ -1916,7 +1926,7 @@ the game's bezel beside it (the plain frame art; lit frames are drawn only in
 a game), or a blurred fill where there is none. Until the preview runs, its
 cover stands there; a game without a cover has its title on a plain panel. At
 the foot are the title, board, year, kind and when you last played it, and at
-the right its version. The bar and the title fade after 5 seconds without a
+the right its version. The title fades after 5 seconds without a
 press or a movement of the mouse; the hint bar stays. The preview starts half
 a second after you stop on a game, so stepping quickly through them starts
 none. A first preview takes some seconds to make, and says how far it has got.
@@ -1934,7 +1944,7 @@ first time, before anything has been played, the launcher opens here.
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
 | More: the game's panel | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
-| Views | LB, RB | LB, RB | Q, E | the tabs |
+| Places | LB, RB | LB, RB | Q, E | the plates, the next place's edge |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |

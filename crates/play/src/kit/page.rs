@@ -88,8 +88,9 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);
-        // (A page with no sections keeps its heading at 4:3 too.)
-        if !cx.narrow || page.sections.is_empty() {
+        // (A page with no sections keeps its heading at 4:3 too; under the
+        // Marquee header the plate is the heading.)
+        if (!cx.narrow && !cx.under_header) || page.sections.is_empty() {
             let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
             let base = pen.centre_baseline(r.center().y, grid::HEADING_SIZE);
             x = pen.text(&page.heading, l, At::Left, x, base, None, Role::Other, r).1 + 22.0 * s;

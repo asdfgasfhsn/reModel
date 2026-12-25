@@ -1,6 +1,6 @@
-//! The launcher's two views, Channels and the Wall: the kit's section tabs,
-//! sub-tabs, hint bar and Poster tile over a game's picture or a wall of
-//! covers, in the page frame. The launcher says what is there ([`Front`]);
+//! The launcher's places, side by side under the Marquee header: a game's
+//! channel, the Wall of covers, playing together (and Settings, which is the
+//! menu's page), with the hint bar. The launcher says what is there ([`Front`]);
 //! this draws it and reports the mouse ([`Event`]). The pad and the keyboard
 //! are the launcher's own: the focus is its selected game, so no widget here
 //! takes it.
@@ -9,6 +9,7 @@ use super::bar::{self, Rank};
 pub use super::bar::{Cap, HINTS};
 use super::grid;
 use super::log::Role;
+use super::marquee;
 use super::pen::{self, look, At, Face, Pen};
 use super::poster::{self, Tile};
 use super::spec::Tab;
@@ -16,11 +17,11 @@ use super::{Cx, Kit, Press, Source};
 use crate::launcher::Nav;
 use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId, Ui};
 
-/// The top bar, the filters' band and the Wall's name line, design points.
-const BAR_H: f32 = grid::BAR_H;
-const FILTER_TOP: f32 = 68.0;
+/// The filters' band and the Wall's name line, design points, the Wall's
+/// from the top of its place.
+const FILTER_TOP: f32 = 8.0;
 const FILTER_H: f32 = 43.0;
-const WALL_TOP: f32 = 135.0;
+const WALL_TOP: f32 = 75.0;
 const LINE_H: f32 = 44.0;
 /// The shade under the title block: a fade, then this much solid fill,
 /// which holds all of its text.
@@ -29,7 +30,6 @@ const SOLID_H: f32 = 120.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
 const DIM_ALPHA: u8 = 150;
-const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 236);
 const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 245);
 
 /// An entry of the hint bar: its caps, what it does, the press a click on it
@@ -47,8 +47,8 @@ pub struct Hint {
 pub struct Front {
     /// The logo and its width over its height.
     pub logo: Option<(TextureId, f32)>,
-    /// Channels (0) or the Wall (1).
-    pub tab: usize,
+    /// The chosen place, in [`marquee::PLACES`].
+    pub place: usize,
     /// At the bar's right: "3 of 96".
     pub who: String,
     /// A filter is on, and `who` stands out.
@@ -60,13 +60,25 @@ pub struct Front {
     pub covered: bool,
     /// Dimmed, for what lies over it: the Wall behind a game's panel.
     pub dim: bool,
+    /// The chosen place.
     pub body: Body,
+    /// The others, by their place: drawn faint at the sides, taking no input.
+    pub beside: Vec<(usize, Body)>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Body {
     Channel(Channel),
     Wall(Wall),
+    Together(Together),
+    /// Settings: the menu's page lies here; beside it, only its edge.
+    Settings,
+}
+
+/// Playing together: what there is to say.
+#[derive(Clone, Debug)]
+pub struct Together {
+    pub lines: Vec<String>,
 }
 
 /// The live preview: its texture and the picture's part of it.
@@ -123,8 +135,8 @@ pub enum Event {
     /// A click that stands for a press: a hint, an end cap, an arrow at the
     /// picture's side, the version's arrows, the wheel.
     Press(Nav),
-    /// A tab: Channels or the Wall.
-    View(usize),
+    /// A plate, a cap, or the edge of the place beside.
+    Place(usize),
     Filter(usize),
     /// A tile clicked, and the chosen one clicked.
     Tile(usize),
@@ -189,26 +201,63 @@ impl Kit {
             typed: None,
             dock: None,
             foot_rect: None,
+            inert: false,
+            under_header: false,
         };
         let mut out = Vec::new();
+        let at = cx.st.marquee.go(ctx, front.place);
+        let (pane, step) = (marquee::pane(full, s), marquee::step(full, s));
         let area = egui::Area::new(Id::unique("launcher-front")).fixed_pos(full.min).constrain(false).fade_in(false);
         area.order(egui::Order::Background).show(ctx, |ui| {
             ui.allocate_rect(full, Sense::hover());
-            match &front.body {
-                Body::Channel(c) => channel(&mut cx, ui, c, full, &mut out),
-                Body::Wall(w) => wall(&mut cx, ui, w, full, &mut out),
+            ui.painter().rect_filled(full, 0.0, pen::BG);
+            let (left, right) = grid::frame(full, s);
+            // The chosen one last, over the others' edges.
+            let others = front.beside.iter().map(|(i, b)| (*i, b));
+            for (i, body) in others.chain([(front.place, &front.body)]) {
+                let dx = (i as f32 - at) * step;
+                let r = pane.translate(vec2(dx, 0.0));
+                if r.right() <= full.left() || r.left() >= full.right() {
+                    continue;
+                }
+                let current = i == front.place;
+                ui.scope(|ui| {
+                    ui.set_clip_rect(r.intersect(full));
+                    ui.set_opacity(marquee::strength(i, at));
+                    let edges = (left + dx, right + dx);
+                    if current {
+                        place(&mut cx, ui, body, r, edges, &mut out);
+                    } else {
+                        // Seen, not used: its events and its text are dropped.
+                        let log = std::mem::take(cx.log);
+                        cx.inert = true;
+                        place(&mut cx, ui, body, r, edges, &mut Vec::new());
+                        cx.inert = false;
+                        *cx.log = log;
+                    }
+                });
             }
-            let shown = match &front.body {
-                Body::Channel(c) => c.shown,
-                Body::Wall(_) => 1.0,
-            };
-            ui.scope(|ui| {
-                ui.set_opacity(shown);
-                top_bar(&mut cx, ui, front, full, pad, &mut out);
-            });
+            // A click on the edge of the one beside goes there.
+            if !front.covered {
+                let beside = [
+                    (front.place.checked_sub(1), Rect::from_min_max(pos2(full.left(), pane.top()), pane.left_bottom())),
+                    (
+                        Some(front.place + 1).filter(|p| *p < marquee::PLACES.len()),
+                        Rect::from_min_max(pane.right_top(), pos2(full.right(), pane.bottom())),
+                    ),
+                ];
+                for (to, r) in beside {
+                    if let Some(to) = to {
+                        if click(ui, ("beside", to), r).clicked() {
+                            out.push(Event::Place(to));
+                        }
+                    }
+                }
+            }
             if front.dim {
-                ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(DIM_ALPHA));
+                ui.painter().rect_filled(pane, 0.0, Color32::from_black_alpha(DIM_ALPHA));
             }
+            header(&mut cx, ui, front, full, pad, &mut out);
             if !front.covered {
                 foot(&mut cx, ui, front, full);
             }
@@ -248,38 +297,48 @@ fn click(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, r: Rect) -> egui::
     ui.interact(r, Id::unique(("front", id)), Sense::CLICK)
 }
 
-fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: &mut Vec<Event>) {
-    let s = cx.s;
-    let (left, right) = grid::frame(full, s);
-    let band = Rect::from_min_size(full.min, vec2(full.width(), BAR_H * s));
-    let over_picture = matches!(front.body, Body::Channel(_));
-    let fill = if over_picture { BAR_FILL } else { pen::BG };
-    ui.painter().rect_filled(band, 0.0, fill);
-    ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
-    let mut x = left;
-    if let Some((texture, aspect)) = front.logo {
-        let r = Rect::from_min_size(pos2(x, band.center().y - 15.0 * s), vec2(30.0 * aspect * s, 30.0 * s));
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ui.painter().image(texture, r, uv, Color32::WHITE);
-        x = r.right() + 22.0 * s;
-    }
-    let tabs = [Tab::new("Channels"), Tab::new("Wall")];
-    let caps = if pad { [Cap::Key("LB"), Cap::Key("RB")] } else { [Cap::Key("Q"), Cap::Key("E")] };
-    let (end, chosen) = bar::tabs_with(cx, ui, "front-views", &tabs, front.tab, x, band, false, caps);
-    out.extend(chosen.map(Event::View));
-    let mut pen = Pen::new(ui, s, cx.log);
-    let base = pen.centre_baseline(band.center().y, grid::TEXT);
-    let room = right - end - 24.0 * s;
-    if let Some(banner) = &front.banner {
-        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
-        let (from, _) = pen.text(banner, l, At::Right, right, base, Some(room), Role::Other, band);
-        if click(ui, "banner", Rect::from_min_max(pos2(from, band.top()), pos2(right, band.bottom()))).clicked() {
-            out.push(Event::Banner);
+fn header(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: &mut Vec<Event>) {
+    let header = marquee::Header {
+        logo: front.logo,
+        place: front.place,
+        who: &front.who,
+        filtered: front.filtered,
+        banner: front.banner.as_deref(),
+        caps: if pad { [Cap::Key("LB"), Cap::Key("RB")] } else { [Cap::Key("Q"), Cap::Key("E")] },
+    };
+    out.extend(marquee::header(&mut cx.st.marquee, cx.log, ui, cx.s, full, &header).map(|c| match c {
+        marquee::Clicked::Place(i) => Event::Place(i),
+        marquee::Clicked::Banner => Event::Banner,
+    }));
+}
+
+/// The place's own content in `pane`, its text on `edges` (the page frame's,
+/// moved with it).
+fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), out: &mut Vec<Event>) {
+    match body {
+        Body::Channel(c) => channel(cx, ui, c, pane, edges, out),
+        Body::Wall(w) => wall(cx, ui, w, pane, edges, out),
+        Body::Together(t) => together(cx, ui, t, pane, edges),
+        Body::Settings => {
+            let s = cx.s;
+            let pen = Pen::new(ui, s, cx.log);
+            pen.p.rect_filled(pane.shrink(1.0), 0.0, pen::PANEL);
+            pen.p.rect_stroke(pane.shrink(1.0), 0.0, egui::Stroke::new(1.0, pen::EDGE), egui::StrokeKind::Inside);
         }
-    } else {
-        let colour = if front.filtered { pen::TEXT_2 } else { pen::TEXT_DIM };
-        let l = look(grid::TEXT, Face::Regular, colour);
-        pen.text(&front.who, l, At::Right, right, base, Some(room), Role::Value, band);
+    }
+}
+
+fn together(cx: &mut Cx, ui: &mut Ui, t: &Together, pane: Rect, (left, right): (f32, f32)) {
+    let s = cx.s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let mut base = pane.top() + 52.0 * s;
+    let title = look(30.0, Face::Bold, pen::TEXT);
+    pen.text("Play together", title, At::Left, left, base, Some(right - left), Role::Other, pane);
+    base += 40.0 * s;
+    for line in &t.lines {
+        let l = look(18.0, Face::Regular, pen::TEXT_2);
+        pen.text(line, l, At::Left, left, base, Some(right - left), Role::Other, pane);
+        base += 32.0 * s;
     }
 }
 
@@ -357,7 +416,7 @@ fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
                 let h = pic.height();
                 let w = h * aspect;
                 let art = [full.center().x - w / 2.0, pic.top(), w, h];
-                crate::bezel::paint_on(&p, texture, art, (pic.left(), pic.right()), full.width(), 1.0);
+                crate::bezel::paint_on(&p, texture, art, (pic.left(), pic.right()), full.right(), 1.0);
             }
             Some(None) => {
                 let r = Rect::from_center_size(full.center(), vec2(pic.height() * 16.0 / 9.0, pic.height()));
@@ -396,17 +455,16 @@ fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
     }
 }
 
-fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Event>) {
+fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
     let s = cx.s;
     picture(cx, ui, c, full);
-    let (left, right) = grid::frame(full, s);
-    let foot = full.bottom() - grid::HINT_H * s;
-    let body = Rect::from_min_max(pos2(full.left(), full.top() + BAR_H * s), pos2(full.right(), foot));
+    let foot = full.bottom();
+    let body = full;
     // Twice on the picture plays; the wheel steps through the channels.
-    if click(ui, "picture", body).double_clicked() {
+    if !cx.inert && click(ui, "picture", body).double_clicked() {
         out.push(Event::Press(Nav::Accept));
     }
-    if ui.rect_contains_pointer(body) {
+    if !cx.inert && ui.rect_contains_pointer(body) {
         let turned = notches(cx, ui, |d| d.x + d.y);
         let nav = if turned > 0 { Nav::Left } else { Nav::Right };
         out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
@@ -416,6 +474,9 @@ fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Even
         let w = 80.0 * s;
         let x = if dir < 0.0 { full.left() } else { full.right() - w };
         let r = Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom() - SHADE_H * s / 2.0));
+        if cx.inert {
+            break;
+        }
         let resp = click(ui, ("side", dir < 0.0), r);
         if resp.hovered() {
             ui.painter().circle_filled(r.center(), 26.0 * s, Color32::from_black_alpha(150));
@@ -501,10 +562,8 @@ fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32),
     }
 }
 
-fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
+fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
     let s = cx.s;
-    ui.painter().rect_filled(full, 0.0, pen::BG);
-    let (left, right) = grid::frame(full, s);
     let band = Rect::from_min_max(
         pos2(full.left(), full.top() + FILTER_TOP * s),
         pos2(full.right(), full.top() + (FILTER_TOP + FILTER_H) * s),
@@ -518,7 +577,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
     out.extend(chosen.map(Event::Filter));
     ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
 
-    let bottom = full.bottom() - (grid::HINT_H + LINE_H + 6.0) * s;
+    let bottom = full.bottom() - (LINE_H + 6.0) * s;
     let area = Rect::from_min_max(pos2(left, full.top() + WALL_TOP * s), pos2(right, bottom));
     let n = w.tiles.len();
     let f = poster::fit(n, area.width() / s, area.height() / s);
@@ -535,7 +594,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
         let at = vec2((i % f.cols) as f32 * (tw + between), ((i / f.cols) as f32 - first as f32) * (th + gap));
         Rect::from_min_size(origin + at, vec2(tw, th))
     };
-    if f.scroll && ui.rect_contains_pointer(area) {
+    if !cx.inert && f.scroll && ui.rect_contains_pointer(area) {
         let turned = notches(cx, ui, |d| d.y);
         let nav = if turned > 0 { Nav::Up } else { Nav::Down };
         out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
@@ -601,7 +660,7 @@ mod tests {
 
     #[test]
     fn text_over_a_white_picture_reads() {
-        for fill in [BAR_FILL, SHADE_FILL, pen::PANEL] {
+        for fill in [SHADE_FILL, pen::PANEL] {
             for text in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
                 assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
             }
@@ -628,7 +687,7 @@ mod tests {
             };
             let front = Front {
                 logo: None,
-                tab: 0,
+                place: 0,
                 who: "3 of 96".into(),
                 filtered: false,
                 banner: None,
@@ -636,6 +695,7 @@ mod tests {
                 covered: false,
                 dim: false,
                 body: Body::Channel(channel),
+                beside: Vec::new(),
             };
             let s = crate::theme::scale(&ctx);
             let input =
@@ -647,12 +707,13 @@ mod tests {
                 out.textures_delta.clear();
             }
             let solid = size.y - (grid::HINT_H + SOLID_H) * s;
+            let head = marquee::HEADER_H * s;
             let texts = &kit.log.texts;
             for t in texts {
                 // (The picture's own title, in its middle, is on no video.)
-                let middle = t.ink.center().y > BAR_H * s && t.ink.center().y < size.y / 2.0 + 120.0 * s;
+                let middle = t.ink.center().y > head && t.ink.center().y < size.y / 2.0 + 120.0 * s;
                 assert!(
-                    middle || t.ink.bottom() <= BAR_H * s || t.ink.top() >= solid,
+                    middle || t.ink.bottom() <= head || t.ink.top() >= solid,
                     "{size:?} {} {:?}",
                     t.text,
                     t.ink

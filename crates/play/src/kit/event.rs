@@ -134,6 +134,8 @@ pub enum Event {
     Back,
     /// Back on a step that leads to the one before it.
     PreviousStep,
+    /// LB at the first tab of a page under the Marquee header.
+    Before,
     /// A section or a sub-tab chosen.
     Section(usize),
     SubTab(usize),
