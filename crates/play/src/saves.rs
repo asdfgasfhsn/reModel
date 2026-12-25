@@ -139,18 +139,22 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// own thread: encoding it isn't the game's business. Written beside its
 /// name first so a reader never sees half a file.
 pub fn write_thumb(path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
-    let spawned = std::thread::Builder::new().name("thumbnail".into()).spawn(move || {
-        let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let png = png::encode_rgb(w as usize, h as usize, &rgb);
-        let part = path.with_extension("png.part");
-        let done = std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, &path));
-        if let Err(e) = done {
-            eprintln!("{}: can't keep the thumbnail: {e}", path.display());
-            let _ = std::fs::remove_file(&part);
-        }
-    });
+    let spawned =
+        std::thread::Builder::new().name("thumbnail".into()).spawn(move || write_thumb_now(&path, w, h, &rgba));
     if let Err(e) = spawned {
         eprintln!("can't start the thumbnail thread: {e}");
+    }
+}
+
+/// [`write_thumb`] on this thread: for the one written as the player quits.
+pub fn write_thumb_now(path: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let png = png::encode_rgb(w as usize, h as usize, &rgb);
+    let part = path.with_extension("png.part");
+    let done = std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, path));
+    if let Err(e) = done {
+        eprintln!("{}: can't keep the thumbnail: {e}", path.display());
+        let _ = std::fs::remove_file(&part);
     }
 }
 
@@ -246,6 +250,11 @@ pub fn age(since: Duration) -> String {
         3600..86400 => format!("{} h ago", s / 3600),
         _ => format!("{} days ago", s / 86400),
     }
+}
+
+/// The day and time alone, where the age is said beside it.
+pub fn day_and_time(t: SystemTime) -> String {
+    describe(local(t), local(SystemTime::now()))
 }
 
 /// The slot's "when" line: the date and the age.

@@ -1755,9 +1755,10 @@ impl Session {
 
     /// Keep the place for Continue, unless it's the launcher's preview, a
     /// scripted run or network play.
-    fn save_resume(&mut self) {
+    /// Returns where it was written; its picture is the caller's to add.
+    fn save_resume(&mut self) -> Option<PathBuf> {
         if self.preview || self.script.is_some() || self.net.is_some() {
-            return;
+            return None;
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
@@ -1768,7 +1769,11 @@ impl Session {
             .and_then(|_| saves::replace_resume(&path, &data, keep, frames));
         if let Err(e) = written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
+            return None;
         }
+        // (An older state's picture is not this one's.)
+        let _ = std::fs::remove_file(saves::thumb_path(&path));
+        Some(path)
     }
 
     fn save_eeprom(&self) {
@@ -2941,6 +2946,10 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
+        // The picture of the place about to be kept, while the game can
+        // still be drawn.
+        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
+        let picture = if keeps && !self.kept { self.thumbnail() } else { None };
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -2985,7 +2994,9 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            s.save_resume();
+            if let (Some(path), Some((w, h, rgba))) = (s.save_resume(), picture) {
+                saves::write_thumb_now(&saves::thumb_path(&path), w, h, &rgba);
+            }
         }
     }
 

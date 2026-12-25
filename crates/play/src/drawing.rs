@@ -57,9 +57,23 @@ pub fn kind_name(cabinet: romset::Cabinet) -> Option<&'static str> {
     })
 }
 
+include!(concat!(env!("OUT_DIR"), "/cabinets.rs"));
+
+/// The drawing for `game`: the player's in `dir`, else reModel's.
+pub fn find(game: &romset::Game, dir: &Path) -> Option<Drawing> {
+    theirs(game, dir).or_else(|| ours(game))
+}
+
+/// reModel's drawing of `game`'s cabinet: its own, else its parent set's.
+fn ours(game: &romset::Game) -> Option<Drawing> {
+    let mut sets = std::iter::once(game.id).chain(game.parent);
+    let text = sets.find_map(|s| CABINETS.iter().find(|c| c.0 == s))?;
+    parse(text.1)
+}
+
 /// The player's drawing for `game` in `dir`: its own, else its title's, else
 /// its kind's.
-pub fn find(game: &romset::Game, dir: &Path) -> Option<Drawing> {
+fn theirs(game: &romset::Game, dir: &Path) -> Option<Drawing> {
     let title = romset::variants::title_of(game.id);
     [Some(game.id), game.parent, Some(title), kind_name(game.cabinet)].into_iter().flatten().find_map(|stem| {
         let path = dir.join(format!("{stem}.cab.json"));
@@ -176,6 +190,15 @@ impl Drawing {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_built_in_drawing_reads_and_is_a_games() {
+        assert!(CABINETS.len() >= 27);
+        for (set, text) in CABINETS {
+            assert!(parse(text).is_some(), "{set}");
+            assert!(romset::games::find(set).is_ok(), "{set}: no such game");
+        }
+    }
+
     const FILE: &str = r#"{"box": 240,
         "full": {"widths": [1.5, 0.85, 0.55], "faces": [[1,0,0,10,0,10,10]], "lines": [[0,0,0,10,0],[2,10,0,10,10]]},
         "small": {"widths": [2.3, 1.5, 0], "faces": [], "lines": [[0,0,0,10,0]]}}"#;
@@ -212,7 +235,8 @@ mod tests {
         let game = |id| romset::games::find(id).unwrap();
         assert_eq!(find(game("daytona"), &dir).unwrap().side, 480.0);
         assert_eq!(find(game("srallyc"), &dir).unwrap().side, 240.0);
-        assert_eq!(find(game("vf2"), &dir), None, "a game without one has none");
+        assert_eq!(find(game("vf2"), &dir), ours(game("vf2")), "no file of the player's: reModel's own");
+        assert_eq!(find(game("doa"), &dir), None, "a game without one has none");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

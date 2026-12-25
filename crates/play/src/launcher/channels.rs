@@ -253,7 +253,7 @@ impl Launcher {
     /// The row: the chosen game and those beside it, none twice.
     fn row(&self) -> Vec<(i32, Item)> {
         let n = self.grid.len() as i32;
-        let (before, after) = (((n - 1) / 2).min(3), (n / 2).min(3));
+        let (before, after) = (((n - 1) / 2).min(4), (n / 2).min(4));
         (-before..=after).filter_map(|by| Some((by, self.item(self.neighbour(by)?)))).collect()
     }
 
@@ -263,7 +263,7 @@ impl Launcher {
         let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
         let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
         let from = |at: SystemTime, head: String| {
-            let mut line = crate::saves::when(at);
+            let mut line = crate::saves::day_and_time(at);
             if !version.is_empty() {
                 line = format!("{line} · {version}");
             }

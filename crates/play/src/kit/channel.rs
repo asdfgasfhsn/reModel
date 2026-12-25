@@ -26,8 +26,10 @@ const SCREEN_H: f32 = 372.0;
 /// The pane's width over its height from which two posters stand at a side
 /// (16:9 has two, 16:10 and 4:3 one).
 const TWO_A_SIDE: f32 = 1.9;
+const THREE_A_SIDE: f32 = 2.4;
 /// A standing poster: height, brightness, turn (degrees), gap before it.
-const PLACES: [(f32, f32, f32, f32); 2] = [(260.0, 0.66, 30.0, 30.0), (200.0, 0.42, 38.0, 6.0)];
+const PLACES: [(f32, f32, f32, f32); 3] =
+    [(260.0, 0.66, 30.0, 30.0), (200.0, 0.42, 38.0, 6.0), (155.0, 0.26, 44.0, 6.0)];
 /// The eye's distance from the posters, design points.
 const EYE: f32 = 1100.0;
 /// Presses closer together than this shorten every move.
@@ -184,7 +186,7 @@ fn place(d: i32, screen: Rect, s: f32, a_side: usize) -> Slot {
     let mut slot = None;
     let n = d.unsigned_abs() as usize;
     for i in 0..n.min(a_side + 1) {
-        let (ph, bright, deg, gap) = PLACES[i.min(1)];
+        let (ph, bright, deg, gap) = PLACES[i.min(PLACES.len() - 1)];
         let size = vec2(ph * 2.0 / 3.0, ph) * s;
         x += dir * gap * s;
         let bottom = screen.bottom() - (6.0 + 8.0 * i as f32) * s;
@@ -228,7 +230,9 @@ pub fn slot_at(o: f32, screen: Rect, s: f32, a_side: usize) -> Slot {
 
 /// How many posters stand at each side of a pane this shape.
 fn a_side(pane: Rect) -> usize {
-    if pane.width() / pane.height() >= TWO_A_SIDE {
+    if pane.width() / pane.height() >= THREE_A_SIDE {
+        3
+    } else if pane.width() / pane.height() >= TWO_A_SIDE {
         2
     } else {
         1
@@ -488,11 +492,13 @@ pub(super) fn draw(
         let aspect = slot.size.x / slot.size.y;
         // Its reflection, the foot of it on the floor.
         if closeness < 1.0 {
-            if let Some(poster) = item.titled {
+            // (Without its title where that is to be had, and gone soon:
+            // lettering upside down draws the eye.)
+            if let Some(poster) = item.poster.or(item.titled) {
                 let strength = 0.22 * slot.alpha * (1.0 - closeness);
-                let below = 0.16;
+                let below = 0.11;
                 let mut mesh = face(&slot, eye, poster, (0.0, 1.0), (1.0, 1.0 + below), Rect::EVERYTHING, |_, v| {
-                    tone(slot.bright, strength * (1.0 - v))
+                    tone(slot.bright, strength * (1.0 - v).powi(3))
                 });
                 // (Mirrored: the reflection's uv runs up from the foot.)
                 for (i, vertex) in mesh.vertices.iter_mut().enumerate() {
@@ -650,7 +656,7 @@ fn title_block(
         // The cabinet, drawn in as its game arrives.
         let mut x = block.left();
         if let Some(drawing) = &c.drawing {
-            let side = if narrow { 84.0 } else { 104.0 } * s;
+            let side = if narrow { 112.0 } else { 140.0 } * s;
             let at = Rect::from_min_size(pos2(x, block.center().y - side / 2.0), vec2(side, side));
             let done = if motion::reduced(&ctx) || inert { 1.0 } else { (since / DRAW_IN).min(1.0) as f32 };
             if done < 1.0 {
@@ -752,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_screen_and_its_posters_fit_every_shape() {
-        for (w, h, sides) in [(1280.0, 720.0, 2), (1024.0, 768.0, 1), (3440.0, 1440.0, 2), (1920.0, 1200.0, 1)] {
+        for (w, h, sides) in [(1280.0, 720.0, 2), (1024.0, 768.0, 1), (3440.0, 1440.0, 3), (1920.0, 1200.0, 1)] {
             let (pane, s) = pane(w, h);
             let screen = screen_rect(pane, 4.0 / 3.0);
             assert!((screen.width() / screen.height() - 4.0 / 3.0).abs() < 0.001);

@@ -1941,11 +1941,13 @@ with its arrows. The hint bar stays. The preview starts half a second
 after you stop on a game, so stepping quickly through them starts none.
 
 Posters can be replaced by your own (`covers/` in the data folder, see
-[covers](bezels-reference.md#covers)). A cabinet drawing is read from
-`cabinets/<set>.cab.json`, or `cabinets/<kind>.cab.json` (`wheel`, `gun`,
-`stick`, `twin`, `bars`, `board`), in the data folder; reModel ships none
-yet, and a game without one simply has its title at the edge. The format is
-in `crates/play/src/drawing.rs`.
+[covers](bezels-reference.md#covers)). A title is lettered onto reModel's own
+posters; a cover of yours is shown as it is. reModel has cabinet drawings for
+27 games (none for Dead or Alive, Dynamite Baseball 97, Pilot Kids and Zero
+Gunner, whose cabinets have no confirmed source); a game without one has its
+title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
+(`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
+replaces reModel's. The format is in `crates/play/src/drawing.rs`.
 
 **The Wall** is every game at once, as large as fits, in A to Z order; tiles
 get no narrower than 48 points before the rows scroll. Above are the filters
