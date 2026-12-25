@@ -37,6 +37,8 @@ pub const GREEN: Color32 = Color32::from_rgb(47, 211, 107);
 /// Dark text on a bright fill (a chip's letter, the selected segment).
 pub const INK: Color32 = BG;
 /// A focused row's fill: cyan at 12%.
+/// What a label over the game's picture is set on (Compare's).
+pub const TAG_FILL: Color32 = Color32::from_black_alpha(178);
 const FOCUS_FILL: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
 
 /// Radii in points at scale 1.

@@ -187,7 +187,7 @@ pub enum Control {
     /// One of 2 to 6 named starting points.
     Presets { cards: Vec<Card>, at: usize },
     /// The dock's time strip: the frame shown (`at`, 0 to 1 along what is
-    /// kept, `oldest` to live), over `span` cells' width. Left and right are
+    /// kept, `oldest` to live), over `span` cells' width. Down and up are
     /// a step (`Index` 0 back, 2 on); the mouse sets `Number`.
     Strip { oldest: String, at: f32, value: String, span: usize },
 }

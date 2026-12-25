@@ -49,6 +49,7 @@ pub use state::{Source, HOLD_BACK};
 #[cfg(test)]
 pub use steps::button_id;
 
+use crate::launcher::Nav;
 use crate::theme;
 use egui::{Context, Id, Rect, Response, Sense, TextureId, Ui};
 use hints::{Focused, Waiting};
@@ -889,26 +890,31 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
 }
 
-/// A press on the dock: up and down walk the cells and stop at the ends, left
-/// and right and A are the focused cell's.
+/// A press on the dock, whose cells read as a row: left and right walk them
+/// and stop at the ends, up and down change the focused one (up: more, or the
+/// next choice), and A is its own.
 fn dock_press(cx: &mut Cx, dock: &spec::Dock, p: Press, repeat: bool) {
     match p {
-        Press::Up | Press::Down if !dock.hidden => {
+        Press::Left | Press::Right if !dock.hidden => {
             let ids: Vec<Id> = dock.cells.iter().map(|c| rows::row_id(&c.id, false)).collect();
             let at = cx.st.focus.focused().and_then(|on| ids.iter().position(|i| *i == on));
             let to = match (at, p) {
                 (None, _) => 0,
-                (Some(i), Press::Up) => i.saturating_sub(1),
+                (Some(i), Press::Left) => i.saturating_sub(1),
                 (Some(i), _) => (i + 1).min(ids.len().saturating_sub(1)),
             };
             if let Some(id) = ids.get(to) {
                 cx.st.focus.focus_to(*id);
             }
         }
-        Press::Left | Press::Right | Press::Accept if !dock.hidden => {
-            if let Some(n) = p.focus_nav() {
-                cx.st.focus.apply(n, repeat);
-            }
+        Press::Up | Press::Down | Press::Accept if !dock.hidden => {
+            // (A cell takes its steps as a stepper row does: on and back.)
+            let nav = match p {
+                Press::Up => Nav::Right,
+                Press::Down => Nav::Left,
+                _ => Nav::Accept,
+            };
+            cx.st.focus.apply(nav, repeat);
         }
         Press::Accept if !repeat => cx.out.push(match dock.accept {
             Some(_) => Event::DockAccept,

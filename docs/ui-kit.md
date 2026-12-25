@@ -264,11 +264,18 @@ own rows).
   applies to, or what View takes back), the cells, a line of help about the
   focused one, and the hint bar. Its text starts and ends on the page frame's
   edges, and its height is the same on every tab.
-- Only cells take the focus. Up and down walk them and stop at the ends; left
-  and right change the focused one and stop at its ends; A opens a long list,
-  steps a short value round, or does `Dock::accept` (photo mode: the shutter).
-- Six cells a line; at 4:3 two lines of three that run down each column, so
-  Down is the cell below. A cell has one width, alone on its tab or not.
+- Only cells take the focus, and they read as a row: left and right walk them
+  and stop at the ends; up and down change the focused one (up: more, or the
+  next choice) and stop at its ends; A opens a long list, steps a short value
+  round, or does `Dock::accept` (photo mode: the shutter). (A page or a side
+  panel stacks its rows, so there up and down move and left and right change.)
+- Six cells a line; at 4:3 two lines of three, filled and walked line by line.
+  A cell has one width, alone on its tab or not.
+- The panel is the least solid at which its text reads over a white picture:
+  4.5:1, and 3:1 for symbols and the reason a cell is off. The focused cell's
+  dim text is a step lighter for it, and an off cell's reason is `TEXT_DIM`,
+  not `OFF`. A test in `kit/dock.rs` holds this, for the hint bar and
+  Compare's labels too.
 - The hint bar has six entries at most. Hidden (Y), the dock is its hint bar:
   "Show the settings" and `Dock::back`.
 - `Dock::sweeps` makes the triggers Compare's: a tap is `Compare(None)` (on or

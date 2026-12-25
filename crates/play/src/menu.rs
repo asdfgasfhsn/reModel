@@ -1372,7 +1372,7 @@ mod tests {
         r.run(&[&[]]).take("picture");
         assert_eq!(r.on(), "preset", "{:?}", r.texts);
         let was = r.s.preset;
-        r.run(&[&[Nav::Right], &[], &[]]);
+        r.run(&[&[Nav::Up], &[], &[]]);
         assert_ne!(r.s.preset, was);
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!(r.on(), "picture");
@@ -1423,13 +1423,13 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.s.preset = Preset::Custom;
         (r.s.aa, r.s.bloom, r.s.depth) = (8, 50, true);
-        r.run(&[&[]]).take("picture").run(&[&[Nav::Left], &[], &[]]);
+        r.run(&[&[]]).take("picture").run(&[&[Nav::Down], &[], &[]]);
         assert_ne!(r.s.preset, Preset::Custom);
         r.menu.open = false;
         r.run(&[&[]]);
         r.menu.open = true;
         r.run(&[&[]]).take("picture");
-        r.run(&[&[Nav::Right], &[], &[]]);
+        r.run(&[&[Nav::Up], &[], &[]]);
         assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.depth), (Preset::Custom, 8, 50, true));
     }
 
@@ -1462,7 +1462,7 @@ mod tests {
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.page, r.on()), (Page::Pause, "picture"));
         // The cell left is the cell come back to.
-        r.run(&[&[Nav::Accept], &[], &[]]).run(&[&[Nav::Down], &[], &[]]);
+        r.run(&[&[Nav::Accept], &[], &[]]).run(&[&[Nav::Right], &[], &[]]);
         assert_eq!(r.on(), "shader");
         r.run(&[&[Nav::Back], &[], &[]]).run(&[&[Nav::Accept], &[], &[]]);
         assert_eq!(r.on(), "shader");
@@ -1494,7 +1494,7 @@ mod tests {
         assert!(r.shows("Shading is Flat") && r.shows("Go to Shading"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[], &[]]);
         assert_eq!(r.on(), "shading", "{:?}", r.texts);
-        r.run(&[&[Nav::Right], &[], &[]]);
+        r.run(&[&[Nav::Up], &[], &[]]);
         assert_ne!(r.s.shading, gpu::Shading::Flat);
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "crease"));
@@ -1507,7 +1507,7 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
         let was = (r.s.brightness, r.s.gamma);
-        r.run(&[&[Nav::Right], &[], &[Nav::Down], &[], &[Nav::Right], &[], &[]]);
+        r.run(&[&[Nav::Up], &[], &[Nav::Right], &[], &[Nav::Up], &[], &[]]);
         assert!(r.s.brightness != was.0 && r.s.gamma != was.1);
         assert!(r.shows("Undo Gamma"), "{:?}", r.texts);
         r.key(egui::Key::S).run(&[&[], &[]]);
@@ -1525,7 +1525,7 @@ mod tests {
     fn a_dock_cell_changes_its_setting_and_hides_with_t() {
         use gilrs::Button;
         let mut r = Rig::new("daytona");
-        // Down the panel to Picture, A, RB to Light, right on Brightness.
+        // Down the panel to Picture, A, RB to Light, up on Brightness.
         r.run(&[&[]]);
         for _ in 0..12 {
             if r.on() == "picture" {
@@ -1533,9 +1533,9 @@ mod tests {
             }
             r.button(Button::DPadDown);
         }
-        r.button(Button::South).button(Button::RightTrigger).button(Button::DPadRight);
+        r.button(Button::South).button(Button::RightTrigger).button(Button::DPadUp);
         assert_eq!(r.s.brightness, 1);
-        r.key(egui::Key::ArrowLeft);
+        r.key(egui::Key::ArrowDown);
         assert_eq!(r.s.brightness, 0);
         assert!(r.shows("Turn Black level down"), "the test strip: {:?}", r.texts);
         // T and Y hide the dock, and show it again.

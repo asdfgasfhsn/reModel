@@ -1,8 +1,9 @@
 //! L3, the live dock: along the bottom, over the game or the photo. A line of
 //! tabs, the tab's cells, a line of help about the focused one, and the hint
 //! bar under it. Its text starts and ends on the page's frame edges, and its
-//! height is the same on every tab. Only cells take the focus: up and down
-//! walk them, left and right change the one focused.
+//! height is the same on every tab. Only cells take the focus, and they read
+//! as a row (line by line where there are two): left and right walk them, up
+//! and down change the one focused.
 
 use super::bar::{self, cap};
 use super::grid;
@@ -15,7 +16,12 @@ use super::state::{Hit, Open};
 use super::{detail, Cx, Event, Press, Value};
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui};
 
-const FILL: Color32 = Color32::from_rgba_unmultiplied_const(6, 9, 16, 209);
+/// The panel over the picture: the least solid at which its text still reads
+/// over white (4.5:1, and 3:1 for symbols and a reason a cell is off).
+const FILL: Color32 = Color32::from_rgba_unmultiplied_const(6, 9, 16, 226);
+/// A cell's white on the panel, resting and under the pointer.
+const CELL: u8 = 14;
+const CELL_HOVER: u8 = 26;
 /// The panel stands this far outside the frame's edges (its padding).
 const OUT: f32 = 9.0;
 /// Under the panel: the hint bar and a little air.
@@ -26,7 +32,8 @@ const CELL_GAP: f32 = 8.0;
 const COLUMN_GAP: f32 = 20.0;
 const HELP_H: f32 = 26.0;
 const HELP_H_NARROW: f32 = 44.0;
-/// The top right corner of a cell that its arrows' clicks take.
+/// The part of a cell's right that its arrows' clicks take: up's above their
+/// middle, down's below.
 const ARROWS_W: f32 = 36.0;
 const ARROWS_H: f32 = 30.0;
 
@@ -70,9 +77,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect, on: Opti
             vec2(span as f32 * w + (span - 1) as f32 * gap, deep as f32 * h + (deep - 1) as f32 * CELL_GAP * s),
         )
     };
-    // The time strip takes a line's columns (all but its button's where
-    // there is one line); otherwise the two-line dock fills down each
-    // column, so Down is the cell below.
+    // The cells fill each line in turn, the order left and right walk. The
+    // time strip takes a line's columns (all but its button's where there is
+    // one line).
     let strip = dock.cells.iter().any(|c| matches!(c.control, Control::Strip { .. }));
     for (i, row) in dock.cells.iter().enumerate() {
         let (col, line, span) = match () {
@@ -80,19 +87,20 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect, on: Opti
             _ if strip && cx.narrow => (i - 1, 1, 1),
             _ if strip && i == 0 => (0, 0, cols - 1),
             _ if strip => (cols - 2 + i, 0, 1),
-            _ => (i / lines, i % lines, 1),
+            _ => (i % cols, i / cols, 1),
         };
         cell(cx, ui, dock, row, rect_of(col, line, span, 1));
     }
     if let Some(caption) = &dock.pattern {
-        let r = if cx.narrow { rect_of(2, 0, 1, 2) } else { rect_of(3, 0, 3, 1) };
+        // (Narrow, it has the second line, which its tab's cells leave free.)
+        let r = if cx.narrow { rect_of(0, 1, cols, 1) } else { rect_of(3, 0, 3, 1) };
         let mut pen = Pen::new(ui, s, cx.log);
-        pen.fill(r, grid::RADIUS, pen::white(14));
+        pen.fill(r, grid::RADIUS, pen::white(CELL));
         let strip = Rect::from_min_max(r.min + vec2(12.0, 7.0) * s, pos2(r.right() - 12.0 * s, r.top() + 25.0 * s));
         detail::grey_strip(&pen, strip);
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
         let job = pen.job(caption, l);
-        let g = pen.wrapped(job, strip.width(), if cx.narrow { 4 } else { 1 });
+        let g = pen.wrapped(job, strip.width(), 1);
         pen.put(g, pos2(strip.left(), r.top() + 31.0 * s), Role::Help, l.size, r);
     }
     if let Some(row) = on {
@@ -198,6 +206,16 @@ fn value_of(row: &Row) -> String {
     }
 }
 
+/// The dim text of a cell (its name, what stands under a button, the ends of
+/// time): a step lighter in the focused one, whose fill is lighter.
+fn dim(focused: bool) -> Color32 {
+    if focused {
+        pen::TEXT_2
+    } else {
+        pen::TEXT_DIM
+    }
+}
+
 /// A dock cell: name (with the changed square), value, a level for a slider,
 /// and the arrows while focused or under the pointer. A Link is a button; a
 /// Strip is time.
@@ -209,10 +227,10 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     let off = row.unavailable.is_some();
     let button = matches!(row.control, Control::Link { .. });
     let was = cx.st.focus.focused() == Some(resp.id);
-    // (Every cell takes left and right: none of them walks.)
+    // (Every cell takes steps, so that none of them walks the focus.)
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 26 } else { 14 }));
+    pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { CELL_HOVER } else { CELL }));
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
@@ -229,7 +247,7 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
         let value = value_of(row);
         let up = if value.is_empty() { 35.0 } else { 24.0 };
         pen.text(&row.name, name, At::Centre, r.center().x, r.top() + up * s, room, Role::Name, r);
-        let under = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let under = look(grid::TEXT, Face::Regular, dim(hit.focused));
         pen.text(&value, under, At::Centre, r.center().x, value_base, room, Role::Other, r);
         if hit.accepted || hit.clicked.is_some() {
             cx.out.push(Event::Activate(row.id.clone()));
@@ -241,11 +259,11 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
         return;
     }
     let value = value_of(row);
-    let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let quiet = look(grid::TEXT, Face::Regular, dim(hit.focused));
     let name_base = r.top() + 22.0 * s;
     let square = if row.changed.is_some() { (8.0 + grid::SQUARE) * s } else { 0.0 };
     let room = Some(r.right() - x - 8.0 * s - square);
-    let (_, end) = pen.text(&row.name, dim, At::Left, x, name_base, room, Role::Name, r);
+    let (_, end) = pen.text(&row.name, quiet, At::Left, x, name_base, room, Role::Name, r);
     if row.changed.is_some() {
         pen.square(end + square, r.top() + 16.0 * s);
     }
@@ -253,7 +271,8 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     // is too long for that.
     let low = end + square + 4.0 * s > r.right() - ARROWS_W * s;
     let arrows_y = r.top() + if low { 39.0 } else { 15.0 } * s;
-    let ink = if off { pen::OFF } else { pen::TEXT };
+    // (Not `pen::OFF`, which the panel over white would leave unreadable.)
+    let ink = if off { pen::TEXT_DIM } else { pen::TEXT };
     let face = if off { Face::Regular } else { Face::Semi };
     let room = Some(r.right() - x - if low { ARROWS_W } else { 8.0 } * s);
     pen.text(&value, look(grid::TEXT + 1.0, face, ink), At::Left, x, value_base, room, Role::Value, r);
@@ -284,16 +303,16 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
         pen.fill(filled, 1.5, Color32::from_rgb(223, 229, 240));
     }
     if hit.focused || resp.hovered() {
-        pen.arrow(r.right() - 30.0 * s, arrows_y, -1.0, pen::CYAN);
-        pen.arrow(r.right() - 16.0 * s, arrows_y, 1.0, pen::CYAN);
+        pen.arrow_upright(r.right() - 16.0 * s, arrows_y - 5.0 * s, true, pen::CYAN);
+        pen.arrow_upright(r.right() - 16.0 * s, arrows_y + 5.0 * s, false, pen::CYAN);
     }
     let mut d = hit.steps;
     // The mouse: an arrow acts when pressed, then repeats while held.
     let zone = |p: egui::Pos2| {
-        let inside = (p.y < r.top() + ARROWS_H * s) != low && p.x >= r.right() - ARROWS_W * s;
+        let inside = p.x >= r.right() - ARROWS_W * s && (p.y - arrows_y).abs() <= ARROWS_H / 2.0 * s;
         match inside {
-            true if p.x < r.right() - 18.0 * s => -1,
-            true => 1,
+            true if p.y < arrows_y => 1,
+            true => -1,
             false => 0,
         }
     };
@@ -371,7 +390,7 @@ fn time(
 ) {
     let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
-    let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let l = look(grid::TEXT, Face::Regular, dim(hit.focused));
     let (x0, x1) = (r.left() + 14.0 * s, r.right() - 14.0 * s);
     let base = r.top() + 20.0 * s;
     pen.text(oldest, l, At::Left, x0, base, None, Role::Other, r);
@@ -394,6 +413,78 @@ fn time(
         if let Some(p) = resp.interact_pointer_pos() {
             let f = ((p.x - bar.left()) / bar.width().max(1.0)).clamp(0.0, 1.0);
             cx.out.push(Event::Set(row.id.clone(), Value::Number(f)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How light a colour is, as WCAG measures it.
+    fn luminance([r, g, b]: [f32; 3]) -> f32 {
+        let lin = |c: f32| {
+            let c = c / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    /// `c` over `under`, as egui blends (premultiplied, display values).
+    fn over(c: Color32, under: [f32; 3]) -> [f32; 3] {
+        let through = 1.0 - f32::from(c.a()) / 255.0;
+        let top = [c.r(), c.g(), c.b()];
+        std::array::from_fn(|i| f32::from(top[i]) + under[i] * through)
+    }
+
+    /// The contrast of `ink` on `layers` over a white picture, the worst
+    /// there is for light text on a see-through panel.
+    fn over_white(ink: Color32, layers: &[Color32]) -> f32 {
+        let ground = layers.iter().fold([255.0; 3], |under, c| over(*c, under));
+        let (a, b) = (luminance(over(ink, ground)), luminance(ground));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Over white, the dock's text reads at 4.5:1 or better, and its symbols
+    /// and the reason a cell is off at 3:1: on the panel, on a cell, under
+    /// the pointer and focused; and so do the hint bar and Compare's labels.
+    #[test]
+    fn the_dock_reads_over_a_white_picture() {
+        let text = |name: &str, ink, layers: &[Color32], least: f32| {
+            let got = over_white(ink, layers);
+            assert!(got >= least, "{name}: {got:.2}, wanted {least}");
+        };
+        let (cell, hover) = (pen::white(CELL), pen::white(CELL_HOVER));
+        // The panel itself: tabs, the scope or Undo, the help line.
+        for ink in [pen::TEXT, pen::TEXT_2, dim(false)] {
+            text("panel", ink, &[FILL], 4.5);
+        }
+        text("focus ring", pen::CYAN, &[FILL], 3.0);
+        // A cell not focused: name, value, the pattern's caption.
+        for ground in [cell, hover] {
+            for ink in [pen::TEXT, dim(false)] {
+                text("cell", ink, &[FILL, ground], 4.5);
+            }
+        }
+        // The focused one: and its arrows, ring and level.
+        for ground in [cell, hover] {
+            let under = [FILL, ground, pen::focus_fill()];
+            for ink in [pen::TEXT, dim(true)] {
+                text("focused cell", ink, &under, 4.5);
+            }
+            for ink in [pen::CYAN, pen::TEXT_DIM] {
+                text("focused cell's arrows, or why it is off", ink, &under, 3.0);
+            }
+        }
+        for ink in [pen::TEXT, pen::TEXT_2] {
+            text("hint bar", ink, &[pen::PANEL], 4.5);
+        }
+        for ink in [pen::TEXT, crate::theme::CYAN_LIGHT] {
+            text("Compare's labels", ink, &[crate::theme::TAG_FILL], 4.5);
         }
     }
 }

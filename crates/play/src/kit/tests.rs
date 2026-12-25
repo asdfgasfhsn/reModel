@@ -1348,47 +1348,110 @@ fn dock_rig() -> Rig {
     Rig::new(dock_screen(dock_of(dock_four())))
 }
 
-/// N1: up and down walk the cells, left and right change the one focused.
+/// N1: left and right walk the cells, up and down change the one focused.
 #[test]
-fn in_the_dock_up_and_down_walk_and_left_and_right_change() {
+fn in_the_dock_left_and_right_walk_and_up_and_down_change() {
     let mut r = dock_rig();
     assert_eq!(r.on(), "a");
-    for (nav, to) in [(Nav::Down, "b"), (Nav::Down, "c"), (Nav::Up, "b")] {
+    for (nav, to) in [(Nav::Right, "b"), (Nav::Right, "c"), (Nav::Left, "b")] {
         assert_eq!((r.pad(nav), r.on()), (vec![], to.to_string()), "{nav:?}");
     }
-    assert_eq!(r.press(egui::Key::ArrowDown), vec![]);
+    assert_eq!(r.press(egui::Key::ArrowRight), vec![]);
     assert_eq!(r.on(), "c");
-    assert_eq!(r.pad(Nav::Right), set("c", 1));
+    assert_eq!(r.pad(Nav::Up), set("c", 1));
     assert_eq!(r.on(), "c", "a change does not move");
-    assert_eq!(r.press(egui::Key::ArrowUp), vec![]);
-    assert_eq!(r.press(egui::Key::ArrowLeft), vec![Event::Set("b".into(), Value::Number(5.0))]);
+    assert_eq!(r.press(egui::Key::ArrowLeft), vec![]);
+    assert_eq!(r.press(egui::Key::ArrowDown), vec![Event::Set("b".into(), Value::Number(5.0))]);
+}
+
+/// Up is more, or the next choice; down less, or the one before: pad and keys.
+#[test]
+fn up_in_the_dock_is_more() {
+    let level = Slider { min: 0.0, max: 10.0, step: 1.0, value: 5.0, ..Slider::default() };
+    let cells = vec![
+        Row::stepper("a", "Stepper", &["one", "two", "three"], 1),
+        Row::new("b", "Slider", Control::Slider(level)),
+        Row::switch("c", "Switch", ["Off", "On"], 0),
+    ];
+    let mut r = Rig::new(dock_screen(dock_of(cells)));
+    let number = |n| vec![Event::Set("b".into(), Value::Number(n))];
+    assert_eq!(r.pad(Nav::Up), set("a", 2));
+    assert_eq!(r.pad(Nav::Down), set("a", 0));
+    assert_eq!(r.press(egui::Key::ArrowUp), set("a", 2));
+    assert_eq!(r.press(egui::Key::ArrowDown), set("a", 0));
+    r.pad(Nav::Right);
+    assert_eq!(r.pad(Nav::Up), number(6.0));
+    assert_eq!(r.pad(Nav::Down), number(4.0));
+    r.pad(Nav::Right);
+    assert_eq!(r.pad(Nav::Up), set("c", 1));
+    assert_eq!(r.pad(Nav::Down), vec![], "off stays off");
+    // The hint says it as it is, and a click on it does the same.
+    let change = r.find("Change");
+    assert_eq!(r.click(change), set("c", 1));
+    let setting = r.find("Setting");
+    r.pad(Nav::Left);
+    r.click(setting);
+    assert_eq!(r.on(), "c", "a click on Setting walks on");
+    assert!(r.find("Setting").x < r.find("Change").x, "walking is said first");
+}
+
+/// The order left and right walk is the order the eye reads: along a line,
+/// then the next, wide or narrow; and they stop at the ends.
+#[test]
+fn the_docks_walk_reads_line_by_line() {
+    let ids = ["a", "b", "c", "d", "e"];
+    let cells: Vec<Row> = ids.iter().map(|i| Row::switch(i, i, ["Off", "On"], 0)).collect();
+    for (size, lines) in [(vec2(1280.0, 720.0), 1), (vec2(1024.0, 768.0), 2)] {
+        let mut r = Rig::new(dock_screen(dock_of(cells.clone())));
+        r.resize(size);
+        let mut seen = vec![r.on()];
+        for _ in 1..ids.len() {
+            r.pad(Nav::Right);
+            seen.push(r.on());
+        }
+        assert_eq!(seen, ids, "{size:?}");
+        r.pad(Nav::Right);
+        assert_eq!(r.on(), "e", "{size:?}: the right end stops");
+        let at: Vec<Rect> = ids.iter().map(|i| r.kit.row_rect(i).expect("a cell")).collect();
+        for pair in at.windows(2) {
+            let along = close(pair[0].top(), pair[1].top()) && pair[1].left() > pair[0].right();
+            let next = pair[1].top() > pair[0].bottom() && pair[1].left() < pair[0].left();
+            assert!(along || next, "{size:?}: {pair:?}");
+        }
+        let tops = at.windows(2).filter(|p| !close(p[0].top(), p[1].top())).count() + 1;
+        assert_eq!(tops, lines, "{size:?}");
+        for _ in 0..9 {
+            r.pad(Nav::Left);
+        }
+        assert_eq!(r.on(), "a", "{size:?}: the left end stops");
+    }
 }
 
 /// N2, N3: the ends stop, and nothing but a cell takes the focus.
 #[test]
 fn the_dock_walk_stops_at_the_ends_on_cells_only() {
     let mut r = dock_rig();
-    r.pad(Nav::Up);
-    assert_eq!(r.on(), "a", "Up on the first goes nowhere");
+    r.pad(Nav::Left);
+    assert_eq!(r.on(), "a", "Left on the first goes nowhere");
     for _ in 0..9 {
-        r.pad(Nav::Down);
+        r.pad(Nav::Right);
     }
-    assert_eq!(r.on(), "d", "no bar under the cells to fall into");
-    r.press(egui::Key::ArrowDown);
+    assert_eq!(r.on(), "d", "nothing past the last cell");
+    r.press(egui::Key::ArrowRight);
     assert_eq!(r.on(), "d");
     assert!(!r.kit.painted("Hide this") && r.kit.painted("Look"), "the tabs are labels");
 }
 
-/// N5: left and right stop at the ends; A steps a short value round.
+/// N5: up and down stop at the ends; A steps a short value round.
 #[test]
 fn dock_values_stop_at_their_ends() {
     let mut r = dock_rig();
-    assert_eq!(r.pad(Nav::Right), vec![], "the last choice");
+    assert_eq!(r.pad(Nav::Up), vec![], "the last choice");
     assert_eq!(r.pad(Nav::Accept), set("a", 0), "A goes round");
-    r.pad(Nav::Down);
-    assert_eq!(r.pad(Nav::Right), vec![], "the slider's top");
-    r.pad(Nav::Down);
-    assert_eq!(r.pad(Nav::Left), vec![], "off stays off");
+    r.pad(Nav::Right);
+    assert_eq!(r.pad(Nav::Up), vec![], "the slider's top");
+    r.pad(Nav::Right);
+    assert_eq!(r.pad(Nav::Down), vec![], "off stays off");
     assert_eq!(r.pad(Nav::Accept), set("c", 1));
 }
 
@@ -1397,7 +1460,7 @@ fn dock_values_stop_at_their_ends() {
 fn a_opens_a_long_list_in_the_dock() {
     let mut r = dock_rig();
     for _ in 0..3 {
-        r.pad(Nav::Down);
+        r.pad(Nav::Right);
     }
     assert_eq!(r.pad(Nav::Accept), vec![]);
     r.idle();
@@ -1416,7 +1479,7 @@ fn a_opens_a_long_list_in_the_dock() {
 #[test]
 fn x_in_the_dock_is_about_the_focused_cell() {
     let mut r = dock_rig();
-    r.pad(Nav::Down);
+    r.pad(Nav::Right);
     let save = vec![Event::SaveFor("b".into())];
     assert_eq!(r.pad(Nav::Saves), save);
     assert_eq!(r.press(egui::Key::S), save);
@@ -1430,7 +1493,7 @@ fn x_in_the_dock_is_about_the_focused_cell() {
 #[test]
 fn a_trigger_tap_toggles_and_a_hold_sweeps() {
     let mut r = dock_rig();
-    r.pad(Nav::Down);
+    r.pad(Nav::Right);
     for (nav, key) in [(Nav::PrevFilter, egui::Key::PageUp), (Nav::NextFilter, egui::Key::PageDown)] {
         assert_eq!(r.pad(nav), vec![Event::Compare(None)], "a press already let go is a tap");
         let got = r.press(key);
@@ -1499,12 +1562,13 @@ fn the_mouse_in_the_dock() {
     assert_eq!(r.click(mid), vec![], "the first click focuses");
     assert_eq!(r.on(), "c");
     assert_eq!(r.click(mid), set("c", 1), "the second flips a switch");
-    let arrow = |r: &Rig, id: &str, right: f32| {
+    // The arrows stand one over the other: up, more; down, less.
+    let arrow = |r: &Rig, id: &str, down: f32| {
         let rect = r.kit.row_rect(id).expect("a cell");
         let s = rect.height() / grid::CELL_H;
-        pos2(rect.right() - right * s, rect.top() + 14.0 * s)
+        pos2(rect.right() - 16.0 * s, rect.top() + down * s)
     };
-    let (less, more) = (arrow(&r, "a", 29.0), arrow(&r, "a", 13.0));
+    let (more, less) = (arrow(&r, "a", 10.0), arrow(&r, "a", 20.0));
     assert_eq!(r.click(less), set("a", 1));
     assert_eq!(r.on(), "a");
     assert_eq!(r.click(more), vec![], "it stops at the end");
@@ -1539,7 +1603,7 @@ fn the_docks_hint_bar_keeps_six_entries_at_most() {
                     rig.resize(vec2(size.0 as f32, size.1 as f32));
                     rig.kit.set_source(source);
                     for _ in 0..i {
-                        rig.pad(Nav::Down);
+                        rig.pad(Nav::Right);
                     }
                     rig.kit.set_source(source);
                     rig.idle();
@@ -1557,7 +1621,7 @@ fn a_cell_that_cant_change_takes_the_focus_and_does_nothing() {
     let off = Row::stepper("o", "Off cell", &["a", "b"], 0).saved_per_game().unavailable("Frame is off");
     let mut r = Rig::new(dock_screen(dock_of(vec![off.changed("This game")])));
     assert_eq!(r.on(), "o");
-    for nav in [Nav::Left, Nav::Right, Nav::Accept, Nav::Saves] {
+    for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::Accept, Nav::Saves] {
         assert_eq!(r.pad(nav), vec![], "{nav:?}");
     }
     assert!(!r.kit.painted("Save for…"));
@@ -1604,18 +1668,6 @@ fn the_dock_keeps_one_height_and_the_frames_edges() {
     }
 }
 
-/// In two lines the cells run down each column.
-#[test]
-fn at_four_three_down_is_the_cell_below() {
-    let mut r = dock_rig();
-    r.resize(vec2(1024.0, 768.0));
-    let at = |r: &Rig, id: &str| r.kit.row_rect(id).expect("a cell");
-    assert!(close(at(&r, "a").left(), at(&r, "b").left()) && at(&r, "b").top() > at(&r, "a").bottom());
-    assert!(at(&r, "c").left() > at(&r, "a").right());
-    r.pad(Nav::Down);
-    assert_eq!(r.on(), "b");
-}
-
 #[test]
 fn dock_cells_show_lists_and_presets() {
     let cards = vec![Card::new("Plain", ""), Card::new("Vivid", "")];
@@ -1626,7 +1678,7 @@ fn dock_cells_show_lists_and_presets() {
     let mut r = Rig::new(dock_screen(dock_of(cells)));
     r.find("bb");
     r.find("Vivid");
-    assert_eq!(r.pad(Nav::Right), set("l", 2));
+    assert_eq!(r.pad(Nav::Up), set("l", 2));
 }
 
 // ---- across columns and layouts ----

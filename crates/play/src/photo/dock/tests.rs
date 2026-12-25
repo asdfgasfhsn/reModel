@@ -185,28 +185,46 @@ fn the_pad_walks_a_tab_and_changes_values() {
     let mut r = Rig::new();
     assert_eq!(r.cell(), Some(0), "on the first cell");
     let zoom = r.m.camera.zoom;
-    r.press(Nav::Right);
-    assert!(r.m.camera.zoom > zoom, "right on Field of view zooms");
-    r.press(Nav::Left).press(Nav::Left);
+    r.press(Nav::Up);
+    assert!(r.m.camera.zoom > zoom, "up on Field of view zooms");
+    r.press(Nav::Down).press(Nav::Down);
     assert!(r.m.camera.zoom < zoom);
-    // Down is the next cell: Roll.
+    // Right is the next cell: Roll.
     let roll = r.m.camera.roll;
-    r.press(Nav::Down).press(Nav::Right);
+    r.press(Nav::Right).press(Nav::Up);
     assert!(r.m.camera.roll > roll);
     // Reset is a button: A presses it.
     r.m.camera.zoom = 3.0;
-    r.presses(2, Nav::Down);
+    r.presses(2, Nav::Right);
     assert_eq!(r.cell(), Some(r.m.dock.cells.len() - 1));
     r.press(Nav::Accept);
     assert_eq!(r.m.camera.zoom, 1.0, "Reset camera");
     assert!(r.actions.is_empty());
-    // Down on the last cell stays there.
-    r.press(Nav::Down);
+    // Right on the last cell stays there.
+    r.press(Nav::Right);
     assert_eq!(r.cell(), Some(r.m.dock.cells.len() - 1));
     // A on a value takes the photo, as it always did.
-    r.press(Nav::Up);
+    r.press(Nav::Left);
     r.press(Nav::Accept);
     assert!(matches!(r.actions.as_slice(), [Action::Take]), "{:?}", r.actions);
+}
+
+/// The keyboard reads the dock as the pad does: comma and full stop walk,
+/// PageUp is more and PageDown less.
+#[test]
+fn the_keyboard_walks_and_changes_as_the_pad_does() {
+    let mut r = Rig::new();
+    let (zoom, roll) = (r.m.camera.zoom, r.m.camera.roll);
+    r.key(KeyCode::PageUp);
+    assert!(r.m.camera.zoom > zoom);
+    r.key(KeyCode::PageDown).key(KeyCode::PageDown);
+    assert!(r.m.camera.zoom < zoom);
+    r.key(KeyCode::Period);
+    assert_eq!(r.cell(), Some(1));
+    r.key(KeyCode::PageUp);
+    assert!(r.m.camera.roll > roll);
+    r.key(KeyCode::Comma);
+    assert_eq!(r.cell(), Some(0));
 }
 
 #[test]
@@ -243,7 +261,7 @@ fn hidden_the_way_out_is_named_for_where_it_goes() {
 fn a_cells_help_says_what_it_does() {
     let mut r = Rig::new();
     assert!(r.texts().iter().any(|t| t.0.contains("narrower view")), "{:?}", r.texts());
-    r.button(Button::DPadDown);
+    r.button(Button::DPadRight);
     assert!(r.texts().iter().any(|t| t.0.contains("Tilts the camera")), "{:?}", r.texts());
 }
 
@@ -281,13 +299,17 @@ fn the_mouse_reaches_everything() {
     assert_eq!(r.m.tab, Tab::Look);
     r.frame(vec![]);
     assert!(r.shows("Exposure"));
-    // An arrow: Exposure's right one, at the cell's top right.
+    // An arrow: Exposure's up one, at the cell's top right.
     r.frame(vec![]);
     let cell = r.m.dock.kit.row_rect("Exposure").expect("the cell");
     let before = r.m.look.exposure;
     r.click(pos2(cell.right() - 13.0, cell.top() + 14.0));
     r.frame(vec![]);
     assert!(r.m.look.exposure > before, "{} > {before}", r.m.look.exposure);
+    // And the down one under it.
+    r.click(pos2(cell.right() - 16.0, cell.top() + 21.0));
+    r.frame(vec![]);
+    assert_eq!(r.m.look.exposure, before);
     // The shutter and Leave.
     let at = r.at("Back");
     r.actions.clear();
@@ -315,8 +337,8 @@ fn the_time_strip_scrubs() {
     r.m.tab = Tab::Time;
     r.frame(vec![]).frame(vec![]);
     assert!(r.shows("Live") && r.texts().iter().any(|t| t.0.starts_with("−10.")), "{:?}", r.texts());
-    // From the pad: left steps back a frame.
-    r.press(Nav::Left);
+    // From the pad: down steps back a frame.
+    r.press(Nav::Down);
     assert_eq!(r.m.wanted, Some(599));
     r.m.wanted = None;
     // From the mouse: halfway along is halfway back (the strip runs from
@@ -329,7 +351,7 @@ fn the_time_strip_scrubs() {
 }
 
 /// The Time tab's button beside the strip saves the moment shown, from
-/// the mouse and from the pad (down from the strip, then A).
+/// the mouse and from the pad (right from the strip, then A).
 #[test]
 fn the_time_tab_saves_the_moment_shown() {
     let mut r = Rig::new();
@@ -343,7 +365,7 @@ fn the_time_tab_saves_the_moment_shown() {
     let strip = r.at("Live");
     r.click(strip + vec2(-100.0, 30.0));
     r.actions.clear();
-    r.press(Nav::Down).press(Nav::Accept);
+    r.press(Nav::Right).press(Nav::Accept);
     assert_eq!(r.actions, [Action::Save]);
 }
 

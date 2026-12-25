@@ -49,7 +49,7 @@ photo mode and the game goes on.
 | Dock on or off (only the picture is left, and the hint bar with "Show the settings") | T or H | Y |
 | Reset the camera | Backspace | Select |
 | Tabs (they stop at the ends) | `[` `]`, or click | LB, RB |
-| The dock's cells | PageUp, PageDown to walk them, `,` `.` to change one; or click its arrows (held, they repeat) | d-pad up and down walk the cells (they stop at the ends), left and right change the one focused (held, they repeat) |
+| The dock's cells | `,` `.` to walk them, PageUp, PageDown to change one (PageUp: more, or the next choice); or click its arrows (held, they repeat) | d-pad left and right walk the cells (they stop at the ends), up and down change the one focused (held, they repeat) |
 | Take a photo | Enter, Space, the hint bar's **Take photo** | A (on a value; on a button A presses it) |
 | Leave | Esc, F8, the hint bar's **Back** | B, Start, Guide |
 
@@ -71,10 +71,10 @@ tab).
   through a wall or a car shows what is beyond rather than a screen-filling
   polygon; "the game's" keeps the original near plane), **Reset camera**.
 - **Time**: the time scrub, a strip over the last seconds (`--photo-history`,
-  10 by default; click or drag along it, or left and right for a frame): the
+  10 by default; click or drag along it, or down and up for a frame): the
   frame shown is run again from the history, so it is exactly what the game
   showed then. "Live" is the frame photo mode opened on. **Save this
-  moment** (F5, or down from the strip and A on a pad) quick saves the frame
+  moment** (F5, or right from the strip and A on a pad) quick saves the frame
   shown: scrubbed back, that is the game as it was then (the studio's
   machine, the same state the game had, checked byte for byte against a
   save made at that frame), for catching a moment only seen once it has

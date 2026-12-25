@@ -244,6 +244,19 @@ impl<'a> Pen<'a> {
         ));
     }
 
+    /// A dock cell's arrow: 12 by 7, centred on `x`, its middle at `y`,
+    /// pointing up or down.
+    pub fn arrow_upright(&mut self, x: f32, y: f32, up: bool, colour: Color32) {
+        let (w, h) = (self.px(6.0), self.px(3.5));
+        self.painted(Rect::from_center_size(pos2(x, y), vec2(2.0 * w, 2.0 * h)));
+        let (tip, back) = if up { (y - h, y + h) } else { (y + h, y - h) };
+        self.p.add(Shape::convex_polygon(
+            vec![pos2(x, tip), pos2(x - w, back), pos2(x + w, back)],
+            colour,
+            Stroke::NONE,
+        ));
+    }
+
     /// A link's chevron, its right end at `x`; returns its left edge.
     pub fn chevron(&mut self, x: f32, y: f32, colour: Color32) -> f32 {
         self.painted(Rect::from_min_max(pos2(x - self.px(8.0), y - self.px(6.0)), pos2(x, y + self.px(6.0))));
