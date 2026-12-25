@@ -516,8 +516,8 @@ impl Timing {
         self.tgp_acc += cycles as f64 * self.tgp_rate();
         let words = self.tgp_acc as u64;
         self.tgp_acc -= words as f64;
-        m.bus.timed = Some((cycles, words));
-        if m.bus.retire_insn(&mut m.cpu) {
+        m.bus.timed = Some(words);
+        if m.bus.retire_insn(&mut m.cpu, cycles as u32) {
             if !m.idle_loop_at(m.cpu.ip) {
                 self.overruns += 1;
                 self.report(m, "overrun");

@@ -59,7 +59,7 @@ use std::collections::BTreeSet;
 
 /// Average cycles per instruction, for timing timers and vblank against
 /// instruction count. The i960KB averages a little under this on game code.
-pub const CYCLES_PER_INSN: u64 = 3;
+pub const CYCLES_PER_INSN: u64 = i960::cost::Costs::FLAT.flat as u64;
 pub(crate) const TGP_WORDS_PER_INSN: u64 = 2;
 
 /// A recompiled i960 block: runs from its start address until it
@@ -115,6 +115,7 @@ impl Machine {
         let mut bus = Model2Bus::new(roms);
         bus.sky_spec = roms.game.sky;
         let mut cpu = Cpu::new();
+        cpu.set_costs(bus::costs_of(roms.game.board));
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
         let native = recomp::i960_blocks(program_hash).map(|blocks| {
@@ -146,23 +147,6 @@ impl Machine {
             timing: timing::from_default(),
         }
         .timed()
-        .costed()
-    }
-
-    /// PROTOTYPE (docs/hw/i960-timing-design.md): `REMODEL_COSTS=1` runs
-    /// `srallyc` and `vf2` with each instruction's own clocks, on the
-    /// interpreter or the JIT (no recompiled code, no saves or run-ahead).
-    fn costed(mut self) -> Self {
-        let on = std::env::var("REMODEL_COSTS").is_ok_and(|v| v == "1");
-        if on && matches!(self.game_id, "srallyc" | "vf2") {
-            // rom=5/4, ram=2/1, io=4/4: a line's fill, and a load's share.
-            let costs = i960::cost::Costs { rom_miss: 23, ram_miss: 11, load: 7 };
-            self.cpu.meter = Some(i960::cost::Meter::new(costs));
-            // 25 MHz against 16 million TGP words a second.
-            self.bus.costed = Some(bus::Waits { io: 4, tgp_word: (25 << 8) / 16, busy: 0, words: 0, owed: 0 });
-            self.native = None;
-        }
-        self
     }
 
     /// The game's own sky panorama, from its ROM or work RAM, for wide views
@@ -180,6 +164,8 @@ impl Machine {
     /// stepped and the copro run with each.
     fn timed(mut self) -> Self {
         if self.timing.is_some() {
+            self.cpu.set_costs(i960::cost::Costs::FLAT);
+            self.bus.waits = None;
             self.disable_native();
             self.disable_native_sharc();
             self.idle.set(false);
@@ -217,8 +203,8 @@ impl Machine {
             self.indirect.insert((ip, self.cpu.ip));
         }
 
-        self.bus.cost_next(self.cpu.last_cost.into());
-        if self.bus.retire_insn(&mut self.cpu) {
+        let clocks = self.cpu.last_cost;
+        if self.bus.retire_insn(&mut self.cpu, clocks) {
             self.frames = self.bus.frames;
             self.frame_profile.clear();
         }
@@ -267,7 +253,7 @@ impl Machine {
         config: jit::Config,
         list: Option<std::sync::Arc<jit::HotList>>,
     ) -> Result<(), String> {
-        let config = jit::Config { costs: self.cpu.meter.as_ref().map(|m| m.costs), ..config };
+        let config = jit::Config { costs: self.cpu.costs(), ..config };
         let mut j = jit::Jit::new(config)?;
         j.set_stops(self.idle.starts());
         self.bus.count_code_writes();
@@ -420,8 +406,8 @@ impl Machine {
         self.bus.cur_ip = ip;
         let (ip, _) = self.cpu.step_insn(&mut self.bus)?;
         self.coverage.insert(ip);
-        self.bus.cost_next(self.cpu.last_cost.into());
-        self.bus.retire_insn(&mut self.cpu);
+        let clocks = self.cpu.last_cost;
+        self.bus.retire_insn(&mut self.cpu, clocks);
         Ok(())
     }
 
@@ -451,33 +437,64 @@ impl Machine {
         self.bus.geo.sync();
         buf.clear();
         let mut w = state::Writer { buf };
-        w.buf.extend_from_slice(format!("REMODEL-STATE-{STATE_FORMAT}\n").as_bytes());
+        w.buf.extend_from_slice(format!("REMODEL-STATE-{}\n", self.state_format()).as_bytes());
         self.program_hash.save(&mut w);
-        self.cpu.save(&mut w);
+        self.save_cpu(&mut w);
         self.bus.save(&mut w);
         w.buf
     }
 
+    /// The layout this machine's states have (`REMODEL-STATE-<n>`).
+    fn state_format(&self) -> u32 {
+        if self.bus.waits.is_some() {
+            STATE_FORMAT_2A
+        } else {
+            STATE_FORMAT
+        }
+    }
+
+    /// The CPU's state and, where they count, the lines its instruction
+    /// cache holds.
+    fn save_cpu(&self, w: &mut state::Writer) {
+        use state::State as _;
+        self.cpu.save(w);
+        if self.cpu.costs().flat == 0 {
+            self.cpu.tags.save(w);
+        }
+    }
+
+    fn load_cpu(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
+        use state::State as _;
+        self.cpu.load(r)?;
+        if self.cpu.costs().flat == 0 {
+            self.cpu.tags.load(r)?;
+        }
+        Ok(())
+    }
+
     /// Restore a state from [`Machine::save_state`]. On error the machine
-    /// may be partly loaded: build a new one.
+    /// may be partly loaded: build a new one, unless [`Machine::loads`] has
+    /// not moved (the state was refused, and nothing loaded).
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
         use state::State as _;
-        self.loads += 1;
+        let format = self.state_format();
         let mut r = state::Reader::new(data);
         match split_header(data, STATE_PREFIX) {
             None => return Err("not a reModel save state".into()),
-            Some((n, _)) if n > STATE_FORMAT => return Err(too_new("machine state", None, n, STATE_FORMAT)),
-            Some((n, _)) if n < STATE_FORMAT => {
-                return Err(format!("machine state format {n} is older than this build's {STATE_FORMAT}"))
+            Some((n, _)) if n > format => return Err(too_new("machine state", None, n, format)),
+            Some((n, _)) if n < format && format == STATE_FORMAT_2A => return Err(OLDER_TIMING.into()),
+            Some((n, _)) if n < format => {
+                return Err(format!("machine state format {n} is older than this build's {format}"))
             }
-            Some(_) => r.bytes(STATE_PREFIX.len() + STATE_FORMAT.to_string().len() + 1).map_err(|e| e.to_string())?,
+            Some(_) => r.bytes(STATE_PREFIX.len() + format.to_string().len() + 1).map_err(|e| e.to_string())?,
         };
         let mut hash = 0u64;
         hash.load(&mut r).map_err(|e| e.to_string())?;
         if hash != self.program_hash {
             return Err("save state is for a different ROM set".into());
         }
-        self.cpu.load(&mut r).map_err(|e| e.to_string())?;
+        self.loads += 1;
+        self.load_cpu(&mut r).map_err(|e| e.to_string())?;
         self.bus.load(&mut r).map_err(|e| e.to_string())?;
         if !r.done() {
             return Err("save state has trailing data".into());
@@ -495,12 +512,11 @@ impl Machine {
     /// ([`runahead::RunAhead`]). Diagnostics (coverage, profiles) stay
     /// this machine's own. Both must be built from the same ROM set.
     pub fn copy_from(&mut self, src: &mut Machine, marks: &mut bus::CopyMarks) {
-        use state::State as _;
         assert_eq!(self.program_hash, src.program_hash, "copy between machines of different games");
         let mut w = state::Writer { buf: std::mem::take(&mut marks.cpu) };
         w.buf.clear();
-        src.cpu.save(&mut w);
-        self.cpu.load(&mut state::Reader::new(&w.buf)).expect("a CPU's own state loads");
+        src.save_cpu(&mut w);
+        self.load_cpu(&mut state::Reader::new(&w.buf)).expect("a CPU's own state loads");
         marks.cpu = w.buf;
         self.bus.copy_from(&mut src.bus, marks);
         self.frames = src.frames;
@@ -573,6 +589,13 @@ const CHEATS_LINE_MAX: usize = 400;
 /// The inner machine state's layout (`REMODEL-STATE-<n>`), bumped when any
 /// saved field is added, removed or reordered.
 pub const STATE_FORMAT: u32 = 2;
+/// Model 2A's, whose timing (docs/hw/i960-timing-design.md) is part of the
+/// state: 3. The other boards still write and read 2.
+pub const STATE_FORMAT_2A: u32 = 3;
+
+/// The refusal of a Model 2A state from before its timing changed.
+pub const OLDER_TIMING: &str = "this save was made by an older reModel, before this game's timing was corrected, \
+     and can't be loaded; start the game again and make a new save";
 
 static APP_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 

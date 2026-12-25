@@ -1,16 +1,19 @@
-//! PROTOTYPE (docs/hw/i960-timing-design.md): fixed clocks an instruction,
-//! and the instruction cache's misses. The one definition the interpreter
-//! and the JIT share. The clocks are the 80960KB manual's (docs/hw/
-//! i960-timing.md), the slow end of each range.
+//! What an instruction costs in i960 clocks (docs/hw/i960-timing-design.md):
+//! a fixed number, and the instruction cache's misses. The one definition
+//! the interpreter, the JIT and recompiled code share. The clocks are the
+//! 80960KB manual's (docs/hw/i960-timing.md), the slow end of each range.
 
 use crate::{Insn, MemRef, Operand};
 
 /// The instruction cache: 32 lines of 16 bytes, direct-mapped.
 pub const LINES: usize = 32;
 
-/// What a board's memory adds.
+/// How a board's i960 is charged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Costs {
+    /// Not 0: every instruction takes this many clocks and nothing else
+    /// counts (a board whose timing hasn't been worked out).
+    pub flat: u32,
     /// Clocks of a line's fill, from the program ROM and from RAM.
     pub rom_miss: u32,
     pub ram_miss: u32,
@@ -19,6 +22,9 @@ pub struct Costs {
 }
 
 impl Costs {
+    /// Three clocks an instruction.
+    pub const FLAT: Costs = Costs { flat: 3, rom_miss: 0, ram_miss: 0, load: 0 };
+
     /// Clocks to fill cache line `line` (address / 16).
     #[inline]
     pub fn miss(&self, line: u32) -> u32 {
@@ -32,6 +38,9 @@ impl Costs {
     /// Clocks of `i` but for cache misses and the I/O's waits: at least 1,
     /// and the same for every instruction with the same first word.
     pub fn insn(&self, i: &Insn) -> u32 {
+        if self.flat != 0 {
+            return self.flat;
+        }
         let n = i.mnemonic;
         let address = i.operands.iter().find_map(|o| match o {
             Operand::Mem(m) => Some(match *m {
@@ -124,10 +133,14 @@ impl Costs {
     }
 }
 
+/// The cache lines instruction `i` is in.
+pub fn lines(i: &Insn) -> std::ops::RangeInclusive<u32> {
+    (i.addr >> 4)..=((i.addr + i.size - 1) >> 4)
+}
+
 /// What the interpreter keeps: the costs of the first words seen lately.
-#[derive(Clone)]
-pub struct Meter {
-    pub costs: Costs,
+pub(crate) struct Meter {
+    costs: Costs,
     seen: Box<[(u32, u32); 4096]>,
 }
 
@@ -144,13 +157,69 @@ impl Meter {
             *slot = (i.word, self.costs.insn(i));
         }
         let mut t = slot.1;
-        for line in (i.addr >> 4)..=((i.addr + i.size - 1) >> 4) {
-            let tag = &mut tags[line as usize % LINES];
-            if *tag != line {
-                *tag = line;
-                t += self.costs.miss(line);
-            }
+        for line in lines(i) {
+            t += touch(tags, line, self.costs.miss(line));
         }
         t
+    }
+}
+
+/// Fetch from cache line `line`: `miss` clocks if `tags` has another in its
+/// place, which it replaces.
+#[inline(always)]
+pub fn touch(tags: &mut [u32; LINES], line: u32, miss: u32) -> u32 {
+    let tag = &mut tags[line as usize % LINES];
+    if *tag == line {
+        0
+    } else {
+        *tag = line;
+        miss
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode;
+
+    const BOARD: Costs = Costs { flat: 0, rom_miss: 23, ram_miss: 11, load: 7 };
+
+    fn insn(at: u32, words: [u32; 2]) -> Insn {
+        decode(at, |a| words.get((a - at) as usize / 4).copied())
+    }
+
+    #[test]
+    fn instructions_take_their_own_clocks() {
+        for (words, name, clocks) in [
+            ([0x5c80_0e01, 0], "mov", 1),
+            ([0x0a00_0000, 0], "ret", 7),
+            ([0x0900_0010, 0], "call", 9),
+            // An absolute load of a word, and of four.
+            ([0x90a0_3000, 0x51_0914], "ld", 8),
+            ([0xb0a0_3000, 0x51_0910], "ldq", 11),
+        ] {
+            let i = insn(0x1000, words);
+            assert_eq!((i.mnemonic, BOARD.insn(&i)), (name, clocks));
+            assert_eq!(Costs::FLAT.insn(&i), 3);
+        }
+    }
+
+    #[test]
+    fn a_line_is_fetched_once_until_another_takes_its_place() {
+        let mut m = Meter::new(BOARD);
+        let mut tags = [u32::MAX; LINES];
+        let mut at = |a| m.charge(&insn(a, [0x5c80_0e01, 0]), &mut tags);
+        assert_eq!([at(0x1000), at(0x1004), at(0x100c), at(0x1010)], [24, 1, 1, 24]);
+        // 512 bytes on is the same slot; RAM's lines come faster.
+        assert_eq!([at(0x1200), at(0x1000), at(0x50_1000), at(0x50_1000)], [24, 24, 12, 1]);
+    }
+
+    #[test]
+    fn an_instruction_over_two_lines_fetches_both() {
+        let mut m = Meter::new(BOARD);
+        let mut tags = [u32::MAX; LINES];
+        let i = insn(0x100c, [0x90a0_3000, 0x51_0914]);
+        assert_eq!(i.size, 8);
+        assert_eq!([m.charge(&i, &mut tags), m.charge(&i, &mut tags)], [8 + 46, 8]);
     }
 }

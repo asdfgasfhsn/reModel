@@ -17,6 +17,7 @@
 //! - Faults stop execution with `Stop::Fault` instead of entering the fault
 //!   table; the handlers in this ROM only print a message and halt.
 
+use crate::cost::{Costs, Meter, LINES};
 use crate::{decode, Flow, Insn, InsnRef, MemRef, Operand};
 use std::rc::Rc;
 
@@ -44,8 +45,10 @@ pub trait Host: Bus {
     fn at(&mut self, _ip: u32) {}
     /// Called after each instruction retires (everything that happens
     /// between instructions: timers, other processors, interrupt lines).
-    /// False makes recompiled code return to its caller.
-    fn retire(&mut self, cpu: &mut Cpu) -> bool;
+    /// The instruction took `clocks` ([`crate::cost`]), besides what the
+    /// machine itself held it up. False makes recompiled code return to its
+    /// caller.
+    fn retire(&mut self, cpu: &mut Cpu, clocks: u32) -> bool;
 }
 
 /// Decoded-instruction cache covers the low 2 MB (Model 2 program ROM).
@@ -133,12 +136,15 @@ pub struct Cpu {
     /// entry keeps the words it was decoded from and is used only while
     /// memory still holds them.
     ram_cache: Vec<Option<Box<[RamSlot]>>>,
-    /// PROTOTYPE (docs/hw/i960-timing-design.md): the cost model, when on;
-    /// the chip's instruction cache tags (line numbers), and the clocks of
-    /// the instruction last interpreted. Not saved.
-    pub meter: Option<crate::cost::Meter>,
-    pub tags: [u32; crate::cost::LINES],
+    /// How instructions are charged ([`Cpu::set_costs`]), what charging them
+    /// keeps, and the clocks of the instruction last interpreted.
+    costs: Costs,
+    meter: Option<Meter>,
     pub last_cost: u32,
+    /// The lines the chip's instruction cache holds, by slot (unused with
+    /// flat costs). Not in [`State`](state::State), which every board's save
+    /// files share: the machine saves them where they count.
+    pub tags: [u32; LINES],
 }
 
 /// A decoded instruction from writable memory, with its second word.
@@ -174,10 +180,28 @@ impl Cpu {
             unhandled_iac: Vec::new(),
             icache: Vec::new(),
             ram_cache: Vec::new(),
+            costs: Costs::FLAT,
             meter: None,
-            tags: [u32::MAX; crate::cost::LINES],
-            last_cost: 0,
+            last_cost: Costs::FLAT.flat,
+            tags: [u32::MAX; LINES],
         }
+    }
+
+    /// Charge instructions as `costs` says (from power-on: three clocks each).
+    pub fn set_costs(&mut self, costs: Costs) {
+        self.costs = costs;
+        self.meter = (costs.flat == 0).then(|| Meter::new(costs));
+        self.last_cost = costs.flat;
+    }
+
+    pub fn costs(&self) -> Costs {
+        self.costs
+    }
+
+    /// For recompiled code: [`crate::cost::touch`].
+    #[inline(always)]
+    pub fn touch(&mut self, line: u32, miss: u32) -> u32 {
+        crate::cost::touch(&mut self.tags, line, miss)
     }
 
     /// Hardware reset: SAT at 0, PRCB pointer at 4, first IP at 12.

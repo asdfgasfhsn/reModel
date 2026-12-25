@@ -2201,7 +2201,7 @@ fn cmd_recomp(_o: &Opts, roms: &RomSet) -> ExitCode {
         entries.extend(trace.indirect.iter().map(|&(_, t)| t).filter(|&t| img.contains(t)));
         entries.extend(seeds);
         let hash = model2::program_hash(roms);
-        let code = i960::codegen::program_module(&insns, &entries, hash);
+        let code = i960::codegen::program_module(&insns, &entries, hash, model2::bus::costs_of(roms.game.board));
         let path = match recomp_crates::write_program(&out, &format!("i960_{hash:016x}"), &code) {
             Ok(p) => p,
             Err(e) => {

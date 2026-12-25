@@ -39,10 +39,13 @@ struct Mapped {
     dirty: [u8; 32],
     gens: Vec<u32>,
     fast: Vec<FastPage>,
-    /// Retires so far, and every one at an event (each `EVERY`th), with
-    /// the CPU's instruction count then.
+    /// Clocks so far, and those of each retire that passed an event (one
+    /// every `EVERY` clocks), with the CPU's instruction count then.
     now: u64,
     events: Vec<(u64, u64)>,
+    /// Clocks an I/O read holds the CPU up, and what it owes for them.
+    io_wait: u32,
+    owed: u32,
     io_reads: u32,
     io: Vec<(u64, u32, u32, u32)>,
     /// A deliberate error, to see that the tests catch it.
@@ -51,7 +54,7 @@ struct Mapped {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Bug {
-    /// A quiet stretch one retire too long.
+    /// A quiet stretch one clock too long.
     QuietOverrun,
     /// The inline write counts only once in the code RAM's counters.
     GenAdd,
@@ -61,7 +64,7 @@ enum Bug {
     NoGen,
 }
 
-const EVERY: u64 = 37;
+const EVERY: u64 = 113;
 
 impl Mapped {
     fn new(code: &[(u32, u32)], bug: Option<Bug>) -> Box<Self> {
@@ -73,6 +76,8 @@ impl Mapped {
             fast: vec![FastPage::NONE; FAST_PAGES],
             now: 0,
             events: Vec::new(),
+            io_wait: 0,
+            owed: 0,
             io_reads: 0,
             io: Vec::new(),
             bug,
@@ -111,6 +116,7 @@ impl Mapped {
     fn read(&mut self, a: u32, n: u32) -> u32 {
         if a & !(FAST_PAGE - 1) == IO {
             self.io_reads += 1;
+            self.owed += self.io_wait;
             self.io.push((self.now, a, n, u32::MAX));
             return self.io_reads.wrapping_mul(0x9e37_79b9);
         }
@@ -170,9 +176,10 @@ impl Bus for Mapped {
 }
 
 impl Host for Mapped {
-    fn retire(&mut self, cpu: &mut Cpu) -> bool {
-        self.now += 1;
-        if self.now.is_multiple_of(EVERY) {
+    fn retire(&mut self, cpu: &mut Cpu, clocks: u32) -> bool {
+        let before = self.now / EVERY;
+        self.now += u64::from(clocks + std::mem::take(&mut self.owed));
+        if self.now / EVERY != before {
             self.events.push((self.now, cpu.icount));
         }
         true
@@ -190,12 +197,15 @@ impl JitHost for Mapped {
         self.fast.as_ptr()
     }
     fn quiet(&mut self) -> u64 {
-        // The retires before the next event's.
+        // The clocks before the next event's.
         let q = EVERY - 1 - self.now % EVERY;
         q + (self.bug == Some(Bug::QuietOverrun)) as u64
     }
-    fn retire_quiet(&mut self, _cpu: &mut Cpu, _units: u64, n: u64) {
-        self.now += n;
+    fn retire_quiet(&mut self, _cpu: &mut Cpu, clocks: u64, _n: u64) {
+        self.now += clocks;
+    }
+    fn take_waits(&mut self) -> u32 {
+        std::mem::take(&mut self.owed)
     }
 }
 
@@ -323,7 +333,17 @@ fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<
     // Blocks run on from one to the next (compared after each chain), or
     // one by one.
     let chain = r.below(2) == 1;
-    let mut jit = Jit::<Mapped>::new(Config { hot, background, ..Config::default() }).unwrap();
+    // Flat costs, or each instruction's own with cache misses and I/O waits.
+    let costs = match r.below(3) {
+        0 => Costs::FLAT,
+        _ => Costs { flat: 0, rom_miss: 1 + r.below(30), ram_miss: 1 + r.below(30), load: r.below(9) },
+    };
+    a.set_costs(costs);
+    b.set_costs(costs);
+    if costs.flat == 0 {
+        (ha.io_wait, hb.io_wait) = (4, 4);
+    }
+    let mut jit = Jit::<Mapped>::new(Config { hot, background, costs, ..Config::default() }).unwrap();
     while b.icount < steps {
         match jit.run(&mut b, &mut hb, chain) {
             Some(Err(_)) => break,
@@ -332,20 +352,25 @@ fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<
                 if b.step_insn(&mut *hb).is_err() {
                     break;
                 }
-                hb.retire(&mut b);
+                let clocks = b.last_cost;
+                hb.retire(&mut b, clocks);
             }
         }
         while a.icount < b.icount {
             if a.step(&mut *ha).is_err() {
                 return Err(format!("the interpreter faulted at {:#x}, the JIT didn't", a.ip));
             }
-            ha.retire(&mut a);
+            let clocks = a.last_cost;
+            ha.retire(&mut a, clocks);
         }
         if a.arch_state() != b.arch_state() {
             return Err(format!("registers differ after {} instructions", b.icount));
         }
         if ha.now != hb.now {
-            return Err(format!("retires differ after {} instructions: {} {}", b.icount, ha.now, hb.now));
+            return Err(format!("clocks differ after {} instructions: {} {}", b.icount, ha.now, hb.now));
+        }
+        if a.tags != b.tags {
+            return Err(format!("cached lines differ after {} instructions", b.icount));
         }
     }
     if ha.mem != hb.mem {

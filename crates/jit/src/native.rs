@@ -9,6 +9,7 @@ use cranelift_codegen::ir::{
 use cranelift_frontend::FunctionBuilder;
 use cranelift_jit::JITModule;
 use cranelift_module::Module;
+use i960::cost::{self, Costs};
 use i960::cpu::{Cpu, Host, Stop};
 use i960::lower::{lower, Alu, Op, Src, Width};
 use i960::{decode, Flow, Insn, MemRef};
@@ -51,32 +52,24 @@ pub trait JitHost: Host {
     fn fast_pages(&mut self) -> *const FastPage {
         no_fast_pages()
     }
-    /// How many retires from now are quiet: each would only pass time
-    /// (no event, no interrupt line, no other processor running) and
-    /// return true, so the next that many may be made at once, later, by
-    /// [`JitHost::retire_quiet`], as long as nothing reaches the machine in
+    /// For how many clocks from now it is quiet: retires that take no more
+    /// together would each only pass time (no event, no interrupt line, no
+    /// other processor running) and return true, so they may be made at
+    /// once, later, by [`JitHost::retire_quiet`], as long as nothing reaches the machine in
     /// between (docs/jit.md, "A cheaper step"). 0 (the default): none.
     fn quiet(&mut self) -> u64 {
         0
     }
     /// Make `n` retires that [`JitHost::quiet`] said are quiet, exactly as
-    /// `n` calls of [`Host::retire`] would. With costs on
-    /// ([`Config::costs`]) [`JitHost::quiet`] counts clocks, not retires:
-    /// then `units` clocks, for `n` instructions.
-    fn retire_quiet(&mut self, cpu: &mut Cpu, units: u64, n: u64) {
-        let _ = units;
-        for _ in 0..n {
-            self.retire(cpu);
-        }
+    /// `n` calls of [`Host::retire`] would, of `clocks` together. Never
+    /// called where [`JitHost::quiet`] is 0.
+    fn retire_quiet(&mut self, cpu: &mut Cpu, clocks: u64, n: u64) {
+        let _ = (cpu, clocks, n);
+        unreachable!("a host that is never quiet");
     }
-    /// [`Host::retire`] of an instruction that takes `cost` clocks (costs
-    /// on; else 1, and nothing but a retire).
-    fn retire_cost(&mut self, cpu: &mut Cpu, cost: u64) -> bool {
-        let _ = cost;
-        self.retire(cpu)
-    }
-    /// Clocks the machine held up the instruction just run (costs on).
-    fn take_waits(&mut self) -> u64 {
+    /// Clocks the machine held up the instruction just run, which the
+    /// caller adds to its own ([`Host::retire`] would add them otherwise).
+    fn take_waits(&mut self) -> u32 {
         0
     }
 }
@@ -159,9 +152,8 @@ pub struct Config {
     /// (docs/jit.md, "Translation off the game's thread"). Off: at once,
     /// on the thread that needs it (tests, measurements).
     pub background: bool,
-    /// PROTOTYPE: charge each instruction its clocks
-    /// (docs/hw/i960-timing-design.md).
-    pub costs: Option<i960::cost::Costs>,
+    /// How instructions are charged (the machine sets its CPU's).
+    pub costs: Costs,
 }
 
 impl Default for Config {
@@ -173,7 +165,7 @@ impl Default for Config {
             copro: true,
             copro_check: false,
             background: true,
-            costs: None,
+            costs: Costs::FLAT,
         }
     }
 }
@@ -223,9 +215,9 @@ type BlockFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx) -> u32;
 struct Ctx {
     gens: *const u32,
     fast: *const FastPage,
-    /// Quiet retires left ([`JitHost::quiet`]): while nonzero, an
-    /// instruction's step is counting it, inline. `granted - quiet` are
-    /// owed to the machine, made ([`settle`]) before anything reaches it.
+    /// Quiet clocks left ([`JitHost::quiet`]): while an instruction's fit,
+    /// its step is counting it, inline. `granted - quiet` are owed to the
+    /// machine, passed ([`settle`]) before anything reaches it.
     quiet: u64,
     granted: u64,
     /// The instruction count when they were granted.
@@ -885,7 +877,7 @@ struct Emit<'a, 'b, H> {
     /// For a block from writable memory: its counters' indices and where
     /// it keeps their values as last checked.
     ram: Option<([usize; 2], *const [u32; 2])>,
-    costs: Option<i960::cost::Costs>,
+    costs: Costs,
     host_type: PhantomData<fn(&mut H)>,
 }
 
@@ -894,7 +886,7 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
         b: &'a mut FunctionBuilder<'b>,
         ptr: Type,
         ram: Option<([usize; 2], *const [u32; 2])>,
-        costs: Option<i960::cost::Costs>,
+        costs: Costs,
     ) -> Self {
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
@@ -1182,12 +1174,8 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
             if op.is_some_and(|o| !always_calls(&o)) {
                 let quick = self.b.create_block();
                 let q = self.b.ins().load(types::I64, trusted(), self.ctx, offset_of!(Ctx, quiet) as i32);
-                if self.costs.is_some() {
-                    let enough = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, q, cost);
-                    self.b.ins().brif(enough, quick, &[], full, &[]);
-                } else {
-                    self.b.ins().brif(q, quick, &[], full, &[]);
-                }
+                let enough = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, q, cost);
+                self.b.ins().brif(enough, quick, &[], full, &[]);
                 self.b.switch_to_block(quick);
                 let q = self.b.ins().isub(q, cost);
                 self.b.ins().store(trusted(), q, self.ctx, offset_of!(Ctx, quiet) as i32);
@@ -1249,17 +1237,17 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
         self.b.ins().return_(&[one]);
     }
 
-    /// The clocks instruction `i` takes (1 with costs off), the one before
-    /// it in the block ending at line `before`: the cache's tags are looked
-    /// at only for lines the block comes to.
+    /// The clocks instruction `i` takes, the one before it in the block
+    /// ending in line `before`: the cache's tags are looked at only for
+    /// lines the block comes to.
     fn cost(&mut self, i: &Insn, before: Option<u32>) -> Value {
-        let Some(costs) = self.costs else { return self.b.ins().iconst(types::I64, 1) };
+        let costs = self.costs;
         let mut total = self.b.ins().iconst(types::I64, i64::from(costs.insn(i)));
-        for line in (i.addr >> 4)..=((i.addr + i.size - 1) >> 4) {
-            if before == Some(line) {
-                continue;
-            }
-            let at = (offset_of!(Cpu, tags) + 4 * (line as usize % i960::cost::LINES)) as i32;
+        if costs.flat != 0 {
+            return total;
+        }
+        for line in cost::lines(i).filter(|&l| before != Some(l)) {
+            let at = (offset_of!(Cpu, tags) + 4 * (line as usize % cost::LINES)) as i32;
             let tag = self.b.ins().load(I32, trusted(), self.cpu, at);
             let want = self.konst(line);
             let hit = self.b.ins().icmp(IntCC::Equal, tag, want);
@@ -1700,16 +1688,16 @@ const STEP_LEAVE: u32 = 4;
 /// retires after it are quiet, for the block to count inline.
 unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, next: u32, flags: u32, cost: u64) -> u32 {
     let (c, h, ctx) = unsafe { enter::<H>(c, h, ctx) };
-    let cost = cost + h.take_waits();
+    let cost = cost + u64::from(h.take_waits());
     c.icount += 1;
     if flags & STEP_MOVED != 0 && c.ip != next {
-        h.retire_cost(c, cost);
+        h.retire(c, cost as u32);
         return 1;
     }
     if flags & STEP_LEAVE == 0 && retire_if_quiet(c, h, ctx, cost) {
         return 0;
     }
-    if !h.retire_cost(c, cost) || c.interrupt_due() || flags & STEP_LEAVE != 0 {
+    if !h.retire(c, cost as u32) || c.interrupt_due() || flags & STEP_LEAVE != 0 {
         c.ip = next;
         return 1;
     }
@@ -1753,10 +1741,10 @@ unsafe extern "C" fn step_last<H: JitHost>(
     cost: u64,
 ) -> u32 {
     let (c, h, ctx) = unsafe { enter::<H>(c, h, ctx) };
-    let cost = cost + h.take_waits();
+    let cost = cost + u64::from(h.take_waits());
     c.icount += 1;
     if !retire_if_quiet(c, h, ctx, cost) {
-        h.retire_cost(c, cost);
+        h.retire(c, cost as u32);
     }
     if flags & STEP_ENDS == 0 && (flags & STEP_MOVED == 0 || c.ip == next) {
         c.ip = next;

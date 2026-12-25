@@ -14,7 +14,7 @@
 //!   copro's output status count only while the copro is idle
 //!   (`Model2Bus::probe_read`);
 //! - no event happened during the pass, and none happens during the passes
-//!   credited: they end before the next one (`Model2Bus::quiet_retires`);
+//!   credited: they end before the next one (`Model2Bus::quiet_clocks`);
 //! - the CPU came back to the loop's start in the state it left it in, but
 //!   for counters: registers the loop only ever adds a constant to (checked
 //!   from its code, [`counters`]), which get that constant once per pass;
@@ -237,10 +237,8 @@ impl Machine {
         // Not worth a probe unless two more passes could follow it (taking
         // the loop's words for a pass's length).
         let words = ((end - start) / 4).max(1) as u64;
-        // (With costs on `quiet` is in clocks, some eight an instruction.)
-        let costed = self.bus.costed.is_some();
-        let quiet = self.bus.quiet_units();
-        if self.cpu.interrupt_due() || quiet < 3 * words * if costed { 8 } else { 1 } || left < 3 * words {
+        let quiet = self.bus.quiet_clocks();
+        if self.cpu.interrupt_due() || quiet < 9 * words || left < 3 * words {
             return Ok(false);
         }
         self.idle.stats.probes += 1;
@@ -257,9 +255,9 @@ impl Machine {
         let p = self.cpu.icount - i0;
         // What a pass takes of `quiet`. The next takes the same only if it
         // starts with the same lines in the instruction cache.
-        let u = if costed { self.bus.now - now } else { p };
+        let clocks = self.bus.now - now;
         let fixed = p > 0
-            && u <= quiet
+            && clocks <= quiet
             && self.cpu.tags == tags
             && self.cpu.ip == start
             && self.frames == f0
@@ -279,14 +277,14 @@ impl Machine {
             return Ok(true);
         };
         self.idle.fails = 0;
-        let k = ((quiet - u) / u).min((left - p) / p);
+        let k = ((quiet - clocks) / clocks).min((left - p) / p);
         if k > 0 {
             let n = k * p;
             self.cpu.icount += n;
             for (r, d) in deltas {
                 self.cpu.r[r] = self.cpu.r[r].wrapping_add(d.wrapping_mul(k as u32));
             }
-            self.bus.idle_advance(n, k, &probe.io_reads, costed.then_some(k * u));
+            self.bus.idle_advance(n, k, &probe.io_reads, k * clocks);
             for &ip in &self.idle.ips {
                 self.frame_profile.add(ip, k);
             }
@@ -461,7 +459,8 @@ mod tests {
         let mut a = machine("vf2", &VBLANK, &[VBLANK_LOOP], true);
         let mut b = machine("vf2", &VBLANK, &[VBLANK_LOOP], false);
         same_runs(&mut a, &mut b, &[u64::MAX, u64::MAX, 777, u64::MAX]);
-        assert!(a.cpu.r[16] > 100_000, "g0 counted {} passes", a.cpu.r[16]);
+        // (Three frames of 434,600 clocks, some 20 to a pass.)
+        assert!(a.cpu.r[16] > 50_000, "g0 counted {} passes", a.cpu.r[16]);
         assert!(a.idle_stats().skips > 0);
     }
 
@@ -472,6 +471,29 @@ mod tests {
         same_runs(&mut a, &mut b, &[1000, u64::MAX, u64::MAX]);
         assert_eq!(a.idle_stats().skipped, 0);
         assert!(a.idle_stats().refused > 0);
+    }
+
+    /// Model 2A's states carry the timing: one from before it did is refused
+    /// and nothing is loaded; the other boards' layout is as it was.
+    #[test]
+    fn a_2a_state_from_before_its_timing_is_refused() {
+        let mut m = machine("vf2", &BYTE, &[], false);
+        m.run_slice(1000).unwrap();
+        let state = m.save_state();
+        assert!(state.starts_with(b"REMODEL-STATE-3\n"));
+        let old = [b"REMODEL-STATE-2\n", &state[16..]].concat();
+        let loads = m.loads();
+        m.run_slice(1000).unwrap();
+        let now = m.save_state();
+        assert_eq!(m.load_state(&old), Err(crate::OLDER_TIMING.to_string()));
+        assert_eq!(m.loads(), loads);
+        assert!(m.save_state() == now, "a refused state changed the machine");
+        m.load_state(&state).unwrap();
+        assert!(m.save_state() == state);
+        let mut other = machine("topskatr", &BYTE, &[], false);
+        assert!(other.save_state().starts_with(b"REMODEL-STATE-2\n"));
+        let newer = [b"REMODEL-STATE-3\n", &other.save_state()[16..]].concat();
+        assert!(other.load_state(&newer).unwrap_err().contains("newer reModel"));
     }
 
     /// Off, or with no loops, nothing is probed.

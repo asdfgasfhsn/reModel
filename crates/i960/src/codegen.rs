@@ -18,6 +18,7 @@
 //! The output is derived from game code: write it under `out/`, never commit
 //! it.
 
+use crate::cost::Costs;
 use crate::lower::{lower, Alu, Op, Src, Width};
 use crate::{Flow, Insn, MemRef, Operand};
 use std::collections::{BTreeMap, BTreeSet};
@@ -241,11 +242,26 @@ fn rust(op: &Op, addr: u32) -> String {
 /// units allow.
 const BLOCKS_PER_MODULE: usize = 512;
 
+/// What instruction `i` takes, as an expression: its own clocks, and for
+/// each cache line a block comes to with it (`line`: the last it was in) what
+/// a miss adds.
+fn clocks(i: &Insn, costs: &Costs, line: &mut Option<u32>) -> String {
+    let mut s = costs.insn(i).to_string();
+    if costs.flat == 0 {
+        for l in crate::cost::lines(i).filter(|&l| *line != Some(l)) {
+            let _ = write!(s, " + c.touch({l:#x}, {})", costs.miss(l));
+        }
+        *line = Some(*crate::cost::lines(i).end());
+    }
+    s
+}
+
 /// A Rust module for the code in `insns` (ROM image `hash`), with
 /// `pub const HASH` and `pub fn blocks<H: Host>()` listing each block's
 /// start address and function. `extra` are entry points to start blocks at
-/// besides the ones found from control flow.
-pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: u64) -> String {
+/// besides the ones found from control flow, `costs` how the board's
+/// instructions are charged.
+pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: u64, costs: Costs) -> String {
     let leaders = leaders(insns, extra);
     let mut s = String::new();
     let _ = writeln!(s, "// i960 program {hash:#018x}, recompiled by `remodel recomp`. Derived from game");
@@ -266,6 +282,7 @@ pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: 
                 "#[inline(never)]\nfn b{start:08x}<H: Host>(c: &mut Cpu, h: &mut H) -> Result<(), Stop> {{"
             );
             let mut pc = start;
+            let mut line = None;
             loop {
                 let i = &insns[&pc];
                 let next = i.next();
@@ -286,21 +303,24 @@ pub fn program_module(insns: &BTreeMap<u32, Insn>, extra: &BTreeSet<u32>, hash: 
                     }
                 }
                 s.push_str("    c.icount += 1;\n");
+                let clocks = clocks(i, &costs, &mut line);
                 let ends = !matches!(i.flow, Flow::Next | Flow::CondFault);
                 if fallback && !ends {
                     // Some "sequential" instructions can still move the IP: an
                     // IAC reinit, or an interrupt taken by `modpc`.
-                    let _ = writeln!(s, "    if c.ip != {next:#x} {{ h.retire(c); return Ok(()); }}");
+                    let _ = writeln!(s, "    if c.ip != {next:#x} {{ h.retire(c, {clocks}); return Ok(()); }}");
                 }
                 if ends {
-                    s.push_str("    h.retire(c);\n    Ok(())\n}\n\n");
+                    let _ = writeln!(s, "    h.retire(c, {clocks});\n    Ok(())\n}}\n");
                     break;
                 }
                 if !insns.contains_key(&next) || leaders.contains(&next) {
-                    let _ = writeln!(s, "    h.retire(c);\n    c.ip = {next:#x};\n    Ok(())\n}}\n");
+                    let _ = writeln!(s, "    h.retire(c, {clocks});\n    c.ip = {next:#x};\n    Ok(())\n}}\n");
                     break;
                 }
-                let _ = writeln!(s, "    if !h.retire(c) || c.interrupt_due() {{ c.ip = {next:#x}; return Ok(()); }}");
+                let _ = writeln!(s, "    let t = {clocks};");
+                let _ =
+                    writeln!(s, "    if !h.retire(c, t) || c.interrupt_due() {{ c.ip = {next:#x}; return Ok(()); }}");
                 pc = next;
             }
         }
@@ -345,7 +365,13 @@ mod tests {
         let p = prog(&[0x5c80_0e01, 0x1200_0008, 0x0a00_0000]);
         assert_eq!(translate(&p[&0]).unwrap(), "c.r[16] = 0x1;");
         assert!(translate(&p[&4]).unwrap().contains("c.cond(2)"));
-        let m = program_module(&p, &BTreeSet::new(), 1);
+        let m = program_module(&p, &BTreeSet::new(), 1, Costs::FLAT);
+        assert!(m.contains("h.retire(c, 3)") && !m.contains("touch"), "{m}");
+        // With costs of its own: `mov 1` a clock, and the line looked at once.
+        let costs = Costs { flat: 0, rom_miss: 23, ram_miss: 11, load: 7 };
+        let t = program_module(&prog(&[0x5c80_0e01, 0x5c80_0e02, 0x0a00_0000]), &BTreeSet::new(), 1, costs);
+        assert!(t.contains("let t = 1 + c.touch(0x0, 23);") && t.contains("h.retire(c, 7)"), "{t}");
+        assert_eq!(t.matches("touch").count(), 1, "{t}");
         assert!(m.contains("fn b00000000<H: Host>") && m.contains("(0x8, b00000008::<H>)"), "{m}");
     }
 }

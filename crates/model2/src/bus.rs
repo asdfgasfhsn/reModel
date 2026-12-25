@@ -206,7 +206,7 @@ pub struct Model2Bus {
     pub frames: u64,
     next_vblank: u64,
     /// Cached first cycle at which `retire_insn` may do more than pass
-    /// time (see [`Model2Bus::quiet_retires`]); valid unless `events_dirty`.
+    /// time (see [`Model2Bus::quiet_clocks`]); valid unless `events_dirty`.
     event_at: u64,
     /// Set whenever an input of `event_at` changes.
     events_dirty: bool,
@@ -229,12 +229,12 @@ pub struct Model2Bus {
     /// Lines newly asserted since the machine last looked.
     pub raised_lines: [bool; 4],
     pub timers: [Timer; 4],
-    /// The next retire's (clocks, TGP words) from the cost model
-    /// (`timing`), in place of the constants.
-    pub(crate) timed: Option<(u64, u64)>,
-    /// PROTOTYPE (docs/hw/i960-timing-design.md): instructions take their
-    /// own clocks (`i960::cost`), and what the bus adds.
-    pub(crate) costed: Option<Waits>,
+    /// The TGP words the next retire runs, from the measuring model
+    /// (`timing`), in place of the constant.
+    pub(crate) timed: Option<u64>,
+    /// What the bus adds to instructions' clocks, on a board whose timing
+    /// is known (docs/hw/i960-timing-design.md).
+    pub(crate) waits: Option<Waits>,
     /// Clocks the frame bit flips after the vblank interrupt (`timing`).
     pub(crate) frame_bit_lag: i64,
 
@@ -590,7 +590,7 @@ impl Model2Bus {
             raised_lines: [false; 4],
             timers: [timer(), timer(), timer(), timer()],
             timed: None,
-            costed: None,
+            waits: Waits::of(board),
             frame_bit_lag: 0,
             copro_ctrl: 0,
             copro_uploading: false,
@@ -734,7 +734,7 @@ impl Model2Bus {
     /// time and timers advance, vblank and interrupt lines are raised.
     /// True if this instruction ended a frame.
     #[inline]
-    pub fn retire_insn(&mut self, cpu: &mut i960::cpu::Cpu) -> bool {
+    pub fn retire_insn(&mut self, cpu: &mut i960::cpu::Cpu, clocks: u32) -> bool {
         // The TGP runs at 20 MHz against the i960's 25 MHz: about two of its
         // words per i960 instruction at our cycles-per-instruction estimate;
         // the SHARC five steps. On 2B and 2C that is owed, run in one go
@@ -746,17 +746,16 @@ impl Model2Bus {
                 } else {
                     self.run_copro(1);
                 }
-                self.now += crate::CYCLES_PER_INSN;
             }
-            Some((cycles, words)) => {
+            Some(words) => {
                 if self.copro_lazy {
                     self.copro_owed += 1;
                 } else {
                     self.run_tgp(words);
                 }
-                self.now += cycles;
             }
         }
+        self.now += u64::from(clocks + self.take_waits());
         self.tick_timers();
         // The UART's TxRDY pin holds request bit 10 while it's enabled: set
         // again whenever the game clears it with the transmitter ready.
@@ -817,57 +816,42 @@ impl Model2Bus {
         }
     }
 
-    /// [`Model2Bus::quiet_retires`], or with costs on how many clocks may
-    /// pass before anything happens.
-    pub(crate) fn quiet_units(&mut self) -> u64 {
-        if self.costed.is_none() {
-            return self.quiet_retires();
-        }
-        if self.events_dirty {
-            self.event_at = self.compute_event_at();
-            self.events_dirty = false;
-        }
-        self.event_at.saturating_sub(self.now).saturating_sub(1)
-    }
-
-    /// Have the next retire take `cost` clocks and the bus's waits.
-    pub(crate) fn cost_next(&mut self, cost: u64) {
-        if let Some(w) = &mut self.costed {
-            self.timed = Some((cost + std::mem::take(&mut w.owed), 0));
-        }
+    /// Clocks the bus has held up the instruction running, to be charged
+    /// once.
+    #[inline]
+    fn take_waits(&mut self) -> u32 {
+        self.waits.as_mut().map_or(0, |w| std::mem::take(&mut w.owed))
     }
 
     /// An access to the 2A TGP was made: what the chip has run since keeps
     /// it busy, and a read of a result waits for it.
     fn tgp_waits(&mut self, read: bool) {
-        let (Some(w), Some(t)) = (&mut self.costed, &self.tgp2a) else { return };
+        let (Some(w), Some(t)) = (&mut self.waits, &self.tgp2a) else { return };
         let words = t.words_run();
         let new = words.saturating_sub(std::mem::replace(&mut w.words, words));
-        let at = (self.now + w.owed) << 8;
+        let at = (self.now + u64::from(w.owed)) << 8;
         if new != 0 {
             w.busy = w.busy.max(at) + new * w.tgp_word;
         }
         if read {
-            w.owed += w.busy.saturating_sub(at) >> 8;
+            w.owed += (w.busy.saturating_sub(at) >> 8) as u32;
         }
     }
 
-    /// How many i960 instructions from now retire with nothing happening
-    /// but time passing and the copro running: no vblank, no timer
-    /// expiring, no sound UART interrupt (all `retire_insn` does besides).
-    /// The retire after them is the first that may.
-    pub(crate) fn quiet_retires(&mut self) -> u64 {
+    /// How many clocks from now pass with nothing happening but the copro
+    /// running: no vblank, no timer expiring, no sound UART interrupt (all
+    /// `retire_insn` does besides).
+    pub(crate) fn quiet_clocks(&mut self) -> u64 {
         if self.events_dirty {
             self.event_at = self.compute_event_at();
             self.events_dirty = false;
         }
         debug_assert_eq!(self.event_at, self.compute_event_at(), "stale event horizon");
-        // Retire r (from 1) leaves `now` at now + CYCLES_PER_INSN * r.
-        self.event_at.saturating_sub(self.now).div_ceil(crate::CYCLES_PER_INSN).max(1) - 1
+        self.event_at.saturating_sub(self.now).saturating_sub(1)
     }
 
     /// The earliest cycle at which a vblank, a timer expiry or the sound
-    /// UART's interrupt is due: what [`Model2Bus::quiet_retires`] caches.
+    /// UART's interrupt is due: what [`Model2Bus::quiet_clocks`] caches.
     fn compute_event_at(&self) -> u64 {
         let mut at = self.next_vblank;
         for t in self.timers.iter().filter(|t| t.running) {
@@ -937,20 +921,20 @@ impl Model2Bus {
         tgp && self.sharc.as_ref().is_none_or(|c| c.idle())
     }
 
-    /// Retire `n` quiet instructions (within [`Model2Bus::quiet_retires`])
+    /// Retire `n` quiet instructions (within [`Model2Bus::quiet_clocks`])
     /// at once, `k` passes of an idle loop that read the registers
     /// `io_reads` each: the copro runs as far as `n` single retires take
     /// it, batched, and time moves on. The 2C TGP's batch is exact: `n`
     /// runs of a few words stop where one long one does (it stalls only
     /// on an empty input FIFO, which nothing fills meanwhile, and stays
     /// stalled), and so is the SHARC's (`sharc::Copro::run_calls`).
-    pub(crate) fn idle_advance(&mut self, n: u64, k: u64, io_reads: &[u32], clocks: Option<u64>) {
+    pub(crate) fn idle_advance(&mut self, n: u64, k: u64, io_reads: &[u32], clocks: u64) {
         if self.copro_lazy {
             self.copro_owed += n;
         } else {
             self.run_copro(n);
         }
-        self.now += clocks.unwrap_or(crate::CYCLES_PER_INSN * n);
+        self.now += clocks;
         for &a in io_reads.iter().filter(|_| self.diagnostics) {
             self.io_log.entry(a & !3).or_default().reads += k;
         }
@@ -977,7 +961,7 @@ impl Model2Bus {
 
     /// A read during a probe. Plain memory other than buffer RAM is
     /// written only by the i960, and a few registers change only at events
-    /// (`quiet_retires`) or by the i960's own writes; anything else may
+    /// (`quiet_clocks`) or by the i960's own writes; anything else may
     /// change at any time (timer counts, inputs, FIFO data) or has side
     /// effects.
     #[cold]
@@ -1245,7 +1229,7 @@ impl Model2Bus {
     }
 
     fn io_read32(&mut self, addr: u32) -> Option<u32> {
-        if let Some(w) = &mut self.costed {
+        if let Some(w) = &mut self.waits {
             w.owed += w.io;
         }
         let board_hit = match self.board {
@@ -2137,32 +2121,29 @@ impl jit::JitHost for Model2Bus {
     }
     /// Quiet: the copro does nothing when run (no program, stopped, or
     /// waiting on its input), no interrupt line was raised for the next
-    /// retire to pass on, no event is due (`quiet_retires`), and the
+    /// retire to pass on, no event is due (`quiet_clocks`), and the
     /// budget lasts.
     #[inline]
     fn quiet(&mut self) -> u64 {
         if (!self.copro_lazy && !self.copro_idle()) || self.raised_lines.iter().any(|&l| l) {
             return 0;
         }
-        self.quiet_units().min(self.budget.saturating_sub(1))
+        // (An instruction takes a clock or more, so no more of them than
+        // clocks: the budget lasts.)
+        self.quiet_clocks().min(self.budget.saturating_sub(1))
     }
     /// What that many `retire`s do then: time passes, the budget goes
     /// down, and a copro that runs behind is owed their work.
     #[inline]
-    fn retire_cost(&mut self, cpu: &mut i960::cpu::Cpu, cost: u64) -> bool {
-        self.cost_next(cost);
-        i960::cpu::Host::retire(self, cpu)
+    fn take_waits(&mut self) -> u32 {
+        Model2Bus::take_waits(self)
     }
     #[inline]
-    fn take_waits(&mut self) -> u64 {
-        self.costed.as_mut().map_or(0, |w| std::mem::take(&mut w.owed))
-    }
-    #[inline]
-    fn retire_quiet(&mut self, _cpu: &mut i960::cpu::Cpu, units: u64, n: u64) {
+    fn retire_quiet(&mut self, _cpu: &mut i960::cpu::Cpu, clocks: u64, n: u64) {
         if self.copro_lazy {
             self.copro_owed += n;
         }
-        self.now += if self.costed.is_some() { units } else { crate::CYCLES_PER_INSN * n };
+        self.now += clocks;
         self.budget -= n;
     }
 }
@@ -2177,8 +2158,8 @@ impl i960::cpu::Host for Model2Bus {
     // Inline into the recompiled program crates, as it was when they were
     // compiled into this one.
     #[inline]
-    fn retire(&mut self, cpu: &mut i960::cpu::Cpu) -> bool {
-        let vblank = self.retire_insn(cpu);
+    fn retire(&mut self, cpu: &mut i960::cpu::Cpu, clocks: u32) -> bool {
+        let vblank = self.retire_insn(cpu, clocks);
         self.budget -= 1;
         !vblank && self.budget > 0
     }
@@ -2325,17 +2306,35 @@ fn verify_copies() -> bool {
     cfg!(debug_assertions) || *ON.get_or_init(|| std::env::var_os("REMODEL_VERIFY_COPY").is_some())
 }
 
-/// PROTOTYPE: what the bus adds to the i960's clocks.
+/// What the bus adds to the i960's clocks (docs/hw/i960-timing-design.md).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Waits {
     /// Clocks of an I/O register read; a TGP word's, in 1/256.
-    pub io: u64,
+    pub io: u32,
     pub tgp_word: u64,
     /// When the TGP is done, in 1/256 clocks, and the words counted so far.
     pub busy: u64,
     pub words: u64,
     /// Clocks the instruction running has waited.
-    pub owed: u64,
+    pub owed: u32,
+}
+
+/// How `board`'s i960 is charged (docs/hw/i960-timing-design.md): worked out
+/// for Model 2A, wait states of 5 and then 4 clocks for the ROM, 2 and then 1
+/// for RAM; three clocks an instruction on the others.
+pub fn costs_of(board: Board) -> i960::cost::Costs {
+    match board {
+        // A line is four words: address, five more clocks, recovery.
+        Board::Model2A => i960::cost::Costs { flat: 0, rom_miss: 23, ram_miss: 11, load: 7 },
+        _ => i960::cost::Costs::FLAT,
+    }
+}
+
+impl Waits {
+    fn of(board: Board) -> Option<Waits> {
+        // 25 MHz against 16 million TGP words a second.
+        (board == Board::Model2A).then_some(Waits { io: 4, tgp_word: (25 << 8) / 16, busy: 0, words: 0, owed: 0 })
+    }
 }
 
 /// What the last [`Model2Bus::copy_from`] into a bus did, so the next can
@@ -2503,6 +2502,16 @@ macro_rules! bus_state {
         // and on the original Model 2 its I/O registers.
         present!($m, $bus, $io; protection);
         present!($m, $bus, $io; tgp2a);
+        // Model 2A's timing: when its TGP is done.
+        pick!($m,
+            { if let Some(t) = &$bus.waits { t.busy.save($io); } },
+            {
+                let run = $bus.tgp2a.as_ref().map_or(0, |t| t.words_run());
+                if let Some(t) = &mut $bus.waits {
+                    t.busy.load($io)?;
+                    (t.words, t.owed) = (run, 0);
+                }
+            });
         pick!($m,
             { if let Some(r) = &$bus.m2_io { (**r).save($io); } },
             { if let Some(regs) = &mut $bus.m2_io { (**regs).load($io)?; } });
@@ -2865,7 +2874,7 @@ pub(crate) mod tests {
         assert_eq!(bit(&mut b), 0);
     }
 
-    /// The cached event horizon `quiet_retires` uses always equals the one
+    /// The cached event horizon `quiet_clocks` uses always equals the one
     /// computed from the timers, vblank, interrupt registers and UART, through
     /// writes to each and retires that expire and raise them.
     #[test]
@@ -2887,12 +2896,12 @@ pub(crate) mod tests {
                 3 => b.write32(0x01c8_0000, (rnd() % 0x4_0000) as u32 & 0x00ff_00ff | 0x0001_0000),
                 _ => {}
             }
-            b.retire_insn(&mut cpu);
+            b.retire_insn(&mut cpu, 3);
             assert_eq!(
-                b.quiet_retires(),
+                b.quiet_clocks(),
                 {
                     let at = b.compute_event_at();
-                    at.saturating_sub(b.now).div_ceil(crate::CYCLES_PER_INSN).max(1) - 1
+                    at.saturating_sub(b.now).saturating_sub(1)
                 },
                 "step {step}"
             );
@@ -2934,8 +2943,8 @@ pub(crate) mod tests {
         let (mut behind, mut counted, mut last) = (0, 0, 0);
         for step in 0..20_000u32 {
             for _ in 0..rnd() % 40 {
-                a.retire_insn(&mut cpu);
-                b.retire_insn(&mut cpu);
+                a.retire_insn(&mut cpu, 3);
+                b.retire_insn(&mut cpu, 3);
             }
             behind = behind.max(a.copro_owed);
             let v = rnd() as u32;
@@ -3024,16 +3033,16 @@ pub(crate) mod tests {
         b.write16(0x01c8_0002, 0x4e); // mode
         b.write16(0x01c8_0002, 0x37); // command: transmitter on
         b.write32(0x00e8_0004, 0x401);
-        b.retire_insn(&mut cpu);
+        b.retire_insn(&mut cpu, 3);
         assert_eq!(b.read32(0x00e8_0000) & IRQ_UART, 0, "not in the very next instruction");
         for _ in 0..4 {
-            b.retire_insn(&mut cpu);
+            b.retire_insn(&mut cpu, 3);
         }
         assert_ne!(b.read32(0x00e8_0000) & IRQ_UART, 0, "a few instructions later");
         // Writing the enable again holds it off again.
         b.write32(0x00e8_0000, !IRQ_UART);
         b.write32(0x00e8_0004, 0x401);
-        b.retire_insn(&mut cpu);
+        b.retire_insn(&mut cpu, 3);
         assert_eq!(b.read32(0x00e8_0000) & IRQ_UART, 0);
     }
 
