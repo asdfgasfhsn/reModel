@@ -1914,7 +1914,8 @@ It slides a step with each game, takes the colour of the game's kind (racing
 cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
 7 seconds after the last press, eases to a stop, after which it asks for no
 redraws. Settings > System > Games > **Horizon**: Moving (the default), Still
-or Off (`horizon = still` in `play-settings.txt`). Classic keeps its own
+or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
+is still. Classic keeps its own
 backdrop.
 
 ### Channels
@@ -4023,7 +4024,12 @@ link game the sections that lose some say so. B or Esc goes back one level.
   parent's); with a photos folder, photo mode saves to `<folder>/<set>/`
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
   `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
-  setting. Changing a folder doesn't move what is in it. Then **Report a
+  setting. Changing a folder doesn't move what is in it. Then, under Games,
+  the **Launcher** and **Menu motion**: *As the system* (the default: reduced
+  where the desktop's animations are off, asked once a run: GNOME's switch on
+  Linux, Reduce motion on macOS, the client-area animation setting on
+  Windows), *Full* or *Reduced* (nothing slides or grows, changes fade
+  quickly), saved as `motion = system|full|reduced`. Then **Report a
   problem**, the version, and the rows for testing where there is no Game
   section.
 

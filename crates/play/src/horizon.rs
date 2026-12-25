@@ -4,6 +4,7 @@
 //! left alone, after which it asks for no redraws.
 
 use crate::backdrop::CYAN;
+use crate::kit::motion::{Pace, Value};
 use romset::Kind;
 
 /// Whether the horizon moves (`horizon` in play-settings.txt).
@@ -67,9 +68,12 @@ pub struct Target {
     pub at: Option<(usize, usize)>,
     /// Seconds since the last press or movement.
     pub idle: f32,
+    /// Menus don't move: nothing slides or scrolls, the colour fades.
+    pub reduced: bool,
 }
 
-/// The horizon as it is now.
+/// The horizon as it is now: what `backdrop` draws, and what it is on the way
+/// to, on the kit's motion (`kit::motion`; times are seconds from any start).
 #[derive(Clone, Copy, Debug)]
 pub struct Horizon {
     pub phase: f32,
@@ -77,12 +81,13 @@ pub struct Horizon {
     pub offset: f32,
     pub tint: [f32; 3],
     pub level: f32,
-    speed: f32,
-    offset_to: f32,
+    slide: Value,
+    colour: [Value; 3],
+    bright: Value,
+    speed: Value,
     at: Option<(usize, usize)>,
-    /// Something is under way that the slow scroll is not.
-    easing: bool,
-    drawn: bool,
+    /// When it was last stepped.
+    last: Option<f64>,
 }
 
 impl Default for Horizon {
@@ -93,71 +98,72 @@ impl Default for Horizon {
             offset: 0.0,
             tint: CYAN,
             level: 0.0,
-            speed: 0.0,
-            offset_to: 0.0,
+            slide: Value::default(),
+            colour: CYAN.map(Value::at_rest),
+            bright: Value::default(),
+            speed: Value::default(),
             at: None,
-            easing: false,
-            drawn: false,
+            last: None,
         }
-    }
-}
-
-/// `from` part of the way to `to`, `dt` seconds on, with time constant
-/// `tau`; there once within `near`.
-fn approach(from: f32, to: f32, dt: f32, tau: f32, near: f32) -> f32 {
-    let v = from + (to - from) * (1.0 - (-dt / tau).exp());
-    if (to - v).abs() < near {
-        to
-    } else {
-        v
     }
 }
 
 impl Horizon {
-    /// Classic's backdrop: cyan, still in its place, scrolling for good.
+    /// Classic's backdrop: cyan, in its place, scrolling for good.
     pub fn classic(phase: f32, drift: f32, level: f32) -> Horizon {
         Horizon { phase, drift, level, ..Default::default() }
     }
 
-    /// `dt` seconds on, towards `to`.
-    pub fn step(&mut self, dt: f32, to: &Target) {
-        // (A long gap is a launcher that was not redrawn, not a long slide.)
-        let dt = dt.clamp(0.0, 0.1);
-        if let (Some((was, n)), Some((now, m))) = (self.at, to.at) {
+    /// Where it is at `now`, on the way to `to`.
+    pub fn step(&mut self, now: f64, to: &Target) {
+        // (A long gap is a launcher that was not redrawn, not a long scroll.)
+        let dt = self.last.map_or(0.0, |was| (now - was).clamp(0.0, 0.1)) as f32;
+        let level = if to.setting == Setting::Off { 0.0 } else { to.level };
+        let tint = tint_of(to.kind);
+        let moves = to.setting == Setting::Moving && !to.reduced;
+        let scroll = if moves && to.idle < REST_AFTER { SCROLL } else { 0.0 };
+        let mut slide = self.slide.target();
+        if let (Some((was, n)), Some((at, m))) = (self.at, to.at) {
             // One game's slide whichever way round the list is shorter.
-            if n == m && was != now && n > 1 {
-                let on = (now + n - was) % n <= n / 2;
-                self.offset_to += if on { SLIDE } else { -SLIDE };
+            if n == m && was != at && n > 1 {
+                slide += if (at + n - was) % n <= n / 2 { SLIDE } else { -SLIDE };
             }
         }
         self.at = to.at;
-        let level = if to.setting == Setting::Off { 0.0 } else { to.level };
-        let tint = tint_of(to.kind);
-        let scroll = if to.setting == Setting::Moving && to.idle < REST_AFTER { SCROLL } else { 0.0 };
-        if !self.drawn || to.setting != Setting::Moving {
-            // The first picture, and a still floor, are simply there.
-            (self.offset, self.tint, self.level, self.speed) = (self.offset_to, tint, level, scroll);
-            self.drawn = true;
+        if self.last.replace(now).is_none() {
+            // The first picture is simply there.
+            self.bright.jump(level);
+            self.speed.jump(scroll);
+            self.colour = tint.map(Value::at_rest);
         }
-        self.offset = approach(self.offset, self.offset_to, dt, 0.09, 0.002);
-        for (v, t) in self.tint.iter_mut().zip(tint) {
-            *v = approach(*v, t, dt, 0.18, 0.004);
+        if moves {
+            self.slide.travel(slide, Pace::Shift, now, false);
+            self.bright.fade(level, Pace::Shift, now, false);
+            self.speed.travel(scroll, Pace::Launch, now, false);
+        } else {
+            self.slide.jump(slide);
+            self.bright.fade(level, Pace::Shift, now, true);
+            self.speed.jump(0.0);
         }
-        self.level = approach(self.level, level, dt, 0.09, 0.004);
-        self.speed = approach(self.speed, scroll, dt, 0.35, 0.004);
-        self.phase = (self.phase + self.speed * dt).fract();
-        self.drift = (self.drift + self.speed * dt * 0.022) % 1000.0;
-        self.easing = self.offset != self.offset_to || self.tint != tint || self.level != level;
+        for (v, t) in self.colour.iter_mut().zip(tint) {
+            v.fade(t, Pace::Launch, now, to.reduced);
+        }
+        self.offset = self.slide.get(now);
+        self.level = self.bright.get(now);
+        self.tint = std::array::from_fn(|i| self.colour[i].get(now));
+        let speed = self.speed.get(now);
+        self.phase = (self.phase + speed * dt).fract();
+        self.drift = (self.drift + speed * dt * 0.022) % 1000.0;
     }
 
     /// It is sliding or changing colour: it wants every refresh.
-    pub fn easing(&self) -> bool {
-        self.easing
+    pub fn easing(&self, now: f64) -> bool {
+        self.slide.moving(now) || self.bright.moving(now) || self.colour.iter().any(|c| c.moving(now))
     }
 
     /// Nothing about it will change until the launcher does.
-    pub fn at_rest(&self) -> bool {
-        !self.easing && self.speed == 0.0
+    pub fn at_rest(&self, now: f64) -> bool {
+        !self.easing(now) && !self.speed.moving(now) && self.speed.target() == 0.0
     }
 }
 
@@ -165,9 +171,11 @@ impl Horizon {
 mod tests {
     use super::*;
 
-    fn run(h: &mut Horizon, seconds: f32, to: &Target) {
+    /// `seconds` of 60 Hz from `now`.
+    fn run(h: &mut Horizon, now: &mut f64, seconds: f64, to: &Target) {
         for _ in 0..(seconds * 60.0) as usize {
-            h.step(1.0 / 60.0, to);
+            *now += 1.0 / 60.0;
+            h.step(*now, to);
         }
     }
 
@@ -177,42 +185,45 @@ mod tests {
 
     #[test]
     fn it_slides_a_game_either_way_round_and_takes_the_kinds_colour() {
-        let mut h = Horizon::default();
-        h.step(0.016, &at(0, 0.0));
+        let (mut h, mut now) = (Horizon::default(), 0.0);
+        h.step(now, &at(0, 0.0));
         assert_eq!((h.offset, h.level, h.tint), (0.0, 0.85, CYAN));
         let on = Target { kind: Some(Kind::Fighting), ..at(1, 0.0) };
-        h.step(0.016, &on);
-        assert!(h.easing() && h.offset > 0.0 && h.offset < SLIDE);
-        run(&mut h, 2.0, &on);
-        assert_eq!((h.offset, h.tint, h.easing()), (SLIDE, tint_of(Some(Kind::Fighting)), false));
+        run(&mut h, &mut now, 0.1, &on);
+        assert!(h.easing(now) && h.offset > 0.0 && h.offset < SLIDE);
+        run(&mut h, &mut now, 1.0, &on);
+        assert_eq!((h.offset, h.tint, h.easing(now)), (SLIDE, tint_of(Some(Kind::Fighting)), false));
         // From the first to the last is one game back.
-        run(&mut h, 2.0, &at(0, 0.0));
-        run(&mut h, 2.0, &at(9, 0.0));
+        run(&mut h, &mut now, 1.0, &at(0, 0.0));
+        run(&mut h, &mut now, 1.0, &at(9, 0.0));
         assert!((h.offset + SLIDE).abs() < 1e-4, "{}", h.offset);
     }
 
     #[test]
     fn left_alone_it_stops_and_stays() {
-        let mut h = Horizon::default();
-        run(&mut h, 3.0, &at(0, 1.0));
-        assert!(!h.at_rest(), "moving");
-        run(&mut h, 4.0, &at(0, REST_AFTER + 1.0));
-        assert!(h.at_rest());
+        let (mut h, mut now) = (Horizon::default(), 0.0);
+        run(&mut h, &mut now, 3.0, &at(0, 1.0));
+        assert!(!h.at_rest(now), "moving");
+        run(&mut h, &mut now, 2.0, &at(0, REST_AFTER + 1.0));
+        assert!(h.at_rest(now));
         let was = (h.phase, h.drift, h.offset);
-        run(&mut h, 2.0, &at(0, REST_AFTER + 3.0));
+        run(&mut h, &mut now, 2.0, &at(0, REST_AFTER + 3.0));
         assert_eq!((h.phase, h.drift, h.offset), was);
     }
 
     #[test]
-    fn still_and_off_do_not_move() {
-        for setting in [Setting::Still, Setting::Off] {
-            let mut h = Horizon::default();
-            let to = |game| Target { setting, ..at(game, 0.0) };
-            h.step(0.016, &to(0));
-            h.step(0.016, &to(1));
-            assert!(h.at_rest(), "{setting:?}");
-            assert_eq!(h.phase, 0.0);
-            assert_eq!(h.level > 0.0, setting == Setting::Still);
+    fn still_off_and_reduced_motion_do_not_move() {
+        let still = |setting, reduced| (setting, reduced);
+        for (setting, reduced) in
+            [still(Setting::Still, false), still(Setting::Off, false), still(Setting::Moving, true)]
+        {
+            let (mut h, mut now) = (Horizon::default(), 0.0);
+            let to = |game| Target { setting, reduced, ..at(game, 0.0) };
+            h.step(now, &to(0));
+            run(&mut h, &mut now, 0.5, &to(1));
+            assert!(h.at_rest(now), "{setting:?}");
+            assert_eq!((h.phase, h.offset), (0.0, SLIDE), "{setting:?}");
+            assert_eq!(h.level > 0.0, setting != Setting::Off);
         }
         for s in Setting::ALL {
             assert_eq!(Setting::parse(s.name()), Some(s));

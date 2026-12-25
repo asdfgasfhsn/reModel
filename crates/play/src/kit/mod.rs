@@ -32,6 +32,7 @@ mod grid;
 pub(crate) mod hints;
 pub mod limits;
 mod log;
+pub mod motion;
 mod over;
 mod page;
 mod parts;

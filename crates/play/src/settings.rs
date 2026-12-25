@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 16] = [
+pub const GLOBAL_KEYS: [&str; 17] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1070,6 +1070,7 @@ pub const GLOBAL_KEYS: [&str; 16] = [
     "view",
     "launcher",
     "horizon",
+    "motion",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1115,6 +1116,8 @@ pub struct Settings {
     /// Whether the launcher's horizon moves (`horizon = moving|still|off`):
     /// System settings.
     pub horizon: crate::horizon::Setting,
+    /// Whether the menus move (`motion = system|full|reduced`): System settings.
+    pub motion: crate::kit::motion::Choice,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1165,6 +1168,7 @@ impl Default for Settings {
             launcher_view: Default::default(),
             launcher: Default::default(),
             horizon: Default::default(),
+            motion: Default::default(),
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1568,6 +1572,7 @@ impl Settings {
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
+                "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1627,6 +1632,9 @@ impl Settings {
         }
         if self.horizon != Default::default() {
             text += &format!("horizon = {}\n", self.horizon.name());
+        }
+        if self.motion != Default::default() {
+            text += &format!("motion = {}\n", self.motion.name());
         }
         if self.vrr {
             text += "vrr = true\n";

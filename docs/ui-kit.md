@@ -331,6 +331,28 @@ Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
 on the start page. Group headings are small capitals.
 
+## Motion
+
+One system, `kit/motion.rs`. A part never times anything itself.
+
+| Pace | ms | Easing | Used for |
+|---|---|---|---|
+| `Quick` | 90 | linear | focus ring, key caps, colours; every fade under reduced motion |
+| `Move` | 160 | out | tile growth, the end of a row's give, a version change, toasts, the pause panel |
+| `Shift` | 240 | in and out | a section's slide, the rail, a wall re-flowing, a step between games, a page's fade |
+| `Scene` | 420 | out | a picture growing into the game page, coming back from a game, start-up steps |
+| `Launch` | 640 | in and out | the picture pushing to full screen on Play |
+
+- A `motion::Value` is kept in the part's state. Each frame give it its
+  target (`travel` for anything that moves or grows, `fade` for opacity and
+  colour) and draw `drive(ctx)`. A new target goes on from where the value
+  is; the same target again changes nothing.
+- Input is never blocked by motion. Act on a press at once and let the
+  picture follow.
+- Under reduced motion (`motion::reduced(ctx)`) `travel` is there at once and
+  `fade` takes `Quick`. A part that moves something by other means must ask.
+- At the end of a row, `motion::Bump` gives 10 points and springs back.
+
 Layout positions come from `kit/grid.rs`: row names, group headings and card
 titles share one left edge, marks have their own column, every value ends on
 one right edge, and a row's text sits on one baseline. Change a number there,

@@ -2476,9 +2476,8 @@ struct Play {
     /// The launcher is calm: only its backdrop moves, redrawn every
     /// `LAUNCHER_CALM` (`Play::launcher_idle`).
     launcher_calm: bool,
-    /// The horizon under Channels and the Wall, and when it was last moved.
+    /// The horizon under Channels and the Wall.
     horizon: horizon::Horizon,
-    horizon_drawn: Option<Instant>,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2903,6 +2902,7 @@ impl Play {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
             horizon: self.settings.horizon,
+            motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
@@ -7220,7 +7220,10 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) | menu::Action::Horizon(..) => {}
+                menu::Action::ChooseFolder(..)
+                | menu::Action::Launcher(..)
+                | menu::Action::Horizon(..)
+                | menu::Action::Motion(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7602,12 +7605,12 @@ impl Play {
             kind,
             at: Some((at, of)),
             idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
+            reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
-        let dt = self.horizon_drawn.replace(now).map_or(0.0, |t| (now - t).as_secs_f32());
         let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
         let floor = match follows {
             Some(to) => {
-                self.horizon.step(dt, &to);
+                self.horizon.step(secs, &to);
                 self.horizon
             }
             None => classic,
@@ -7797,6 +7800,7 @@ impl Play {
         let mut choose = None;
         let mut style = None;
         let mut floor = None;
+        let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -7835,6 +7839,7 @@ impl Play {
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
                     menu::Action::Horizon(s) => floor = Some(s),
+                    menu::Action::Motion(c) => motion = Some(c),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7861,6 +7866,13 @@ impl Play {
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
         self.set_vrr(vrr_pref);
+        if let Some(c) = motion {
+            self.settings.motion = c;
+            self.settings.save();
+            if let Some(g) = &self.gpu {
+                kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
+            }
+        }
         if let Some(style) = style {
             self.settings.launcher = style;
             self.settings.save();
@@ -8068,7 +8080,7 @@ impl Play {
             && !self.launcher_rested
             && !busy
             && !self.launcher.animating()
-            && !(self.launcher.horizon().is_some() && self.horizon.easing())
+            && !(self.launcher.horizon().is_some() && self.horizon.easing(self.started.elapsed().as_secs_f64()))
             && self.players.is_none()
             && self.keys.is_empty()
             && !repaint.is_zero()
@@ -8088,7 +8100,8 @@ impl Play {
         let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
         self.launcher_calm = calm && idle;
         // (A horizon at rest asks for nothing.)
-        let still = self.launcher.horizon().is_some() && self.horizon.at_rest();
+        let secs = self.started.elapsed().as_secs_f64();
+        let still = self.launcher.horizon().is_some() && self.horizon.at_rest(secs);
         let next = idle_gap(self.launcher_rested, still, repaint);
         self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
         self.idle_redraw_at = idle.then(|| now + next);
@@ -9103,6 +9116,7 @@ impl ApplicationHandler<Wake> for Play {
         log::step("graphics renderer");
         let ctx = egui::Context::default();
         theme::install(&ctx);
+        kit::motion::set_reduced(&ctx, self.settings.motion.reduced(kit::motion::system_reduced));
         let state = egui_winit::State::new(
             ctx.clone(),
             egui::ViewportId::ROOT,
@@ -9558,7 +9572,6 @@ impl Play {
             last_input: Instant::now(),
             launcher_rested: false,
             horizon: Default::default(),
-            horizon_drawn: None,
             launcher_calm: false,
         }
     }
