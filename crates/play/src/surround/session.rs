@@ -162,9 +162,14 @@ impl Surround {
     /// under the Screen shape row: set only where what is drawn differs from the row's value.
     pub fn shape_facts(&self, scene: &Scene, w: u32, h: u32) -> crate::menu::ShapeFacts {
         use crate::menu::{ShapeFacts, ShapeNote};
-        let Some((f, plan)) = self.frame_plan(scene, w, h) else { return ShapeFacts::default() };
+        // (With no frame drawn: a window wider than 16:9 has room beside it.)
+        let wide = w as f32 > h as f32 * 16.5 / 9.0;
+        let Some((f, plan)) = self.frame_plan(scene, w, h) else {
+            return ShapeFacts { sides: wide, ..ShapeFacts::default() };
+        };
         let spans = ::bezel::follow::can_follow(&f.art);
-        let mut facts = ShapeFacts { no_spans: !spans, note: None };
+        let sides = f.side_space(plan, w, h) >= w as f32 * 0.01;
+        let mut facts = ShapeFacts { no_spans: !spans, sides, note: None };
         let values = scene.values;
         if values.aspect == crate::settings::Aspect::Four3 {
             return facts;

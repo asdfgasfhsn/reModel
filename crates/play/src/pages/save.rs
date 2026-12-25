@@ -53,6 +53,8 @@ pub(super) struct SaveList {
     /// The keys of every row of the page that is marked, and how many rows.
     pub changed: (Vec<&'static str>, usize),
     pub all: bool,
+    /// From the live dock: "all" is what was changed in this visit, by name.
+    pub visit: Vec<String>,
     /// Where the row is marked, if it is: what "Remove" takes away.
     pub marked: Option<String>,
     /// [`Pages::commit`] looks them up.
@@ -201,7 +203,10 @@ impl SaveList {
         let (mut items, mut lines) = (Vec::new(), Vec::new());
         let n = self.changed.1;
         if n > 1 {
-            let name = format!("All {n} changed rows here");
+            let name = match self.visit.is_empty() {
+                true => format!("All {n} changed rows here"),
+                false => format!("All {n} settings changed this visit"),
+            };
             items.push(ListItem::Row(OverRow::switch(ALL, &name, ["Off", "On"], self.all as usize)));
             lines.push(Line::Switch);
         }
@@ -223,7 +228,12 @@ impl SaveList {
                 other => format!("Remove {}' setting", other.to_lowercase()),
             };
             // (With the switch on, this line is still about one row.)
-            let name = if self.all { format!("{name} for {}", self.name) } else { name };
+            // (The dock's switch takes all it names with it.)
+            let name = match (self.all, self.visit.is_empty()) {
+                (false, _) => name,
+                (true, true) => format!("{name} for {}", self.name),
+                (true, false) => format!("Remove this game's own {n} settings"),
+            };
             items.push(ListItem::choice(&name, "", false));
             lines.push(Line::Remove);
         }
@@ -231,12 +241,21 @@ impl SaveList {
         if places.iter().any(|p| (if self.all { p.own_all } else { p.own }) > 0) {
             note = "A game that keeps its own setting is not changed.".into();
         }
-        let lead = if self.keys.contains(&"look_tuning") {
+        let named = self.visit.join(", ");
+        let lead = if self.all && !named.is_empty() {
+            if named.chars().count() > 52 {
+                format!("{n} settings")
+            } else {
+                named
+            }
+        } else if self.keys.contains(&"look_tuning") {
             format!("{}: the whole comic look is saved", self.name)
         } else {
             self.name.clone()
         };
-        Some((List { title: "Save for…".into(), lead, query: None, items, note, start: None }, lines))
+        // (The dock's opens on the first place, under its switch.)
+        let start = (self.all && !self.visit.is_empty()).then_some(1);
+        Some((List { title: "Save for…".into(), lead, query: None, items, note, start }, lines))
     }
 
     /// What choosing line `line` asks for, with the settings as they are.

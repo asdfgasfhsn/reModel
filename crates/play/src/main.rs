@@ -4042,6 +4042,10 @@ impl Play {
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let (bezel, menu, joy) = (&mut self.bezel, &mut self.menu, &mut self.joy);
+            // LT and RT down: the tuning dock tells a tap from a hold.
+            let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
+            menu.pages.triggers = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
+                .map(|b| pad.is_some_and(|p| p.is_pressed(b)));
             let cheats = s.cheat_rows();
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
@@ -8041,8 +8045,9 @@ impl Play {
         // over it, between the cells too.)
         let ppp = f64::from(ctx.pixels_per_point());
         let at = self.mouse.map(|(x, y)| egui::pos2((x / ppp) as f32, (y / ppp) as f32));
-        let dock = self.photo.as_ref().and_then(|m| m.dock.rect);
-        let over_panel = ctx.egui_wants_pointer_input() || dock.zip(at).is_some_and(|(d, p)| d.contains(p));
+        let dock = self.photo.as_ref().map(|m| [m.dock.rect, m.dock.foot]);
+        let on_dock = dock.zip(at).is_some_and(|(d, p)| d.iter().flatten().any(|r| r.contains(p)));
+        let over_panel = ctx.egui_wants_pointer_input() || on_dock;
         let mine = match event {
             WindowEvent::CursorMoved { .. } => true,
             // A button let go ends its drag wherever the pointer is.
@@ -10956,9 +10961,10 @@ mod menu_close_tests {
             r.play.photo.as_mut().unwrap().ui = !hidden;
             draw(&mut r, screen, Vec::new());
             draw(&mut r, screen, Vec::new());
-            let dock = r.play.photo.as_ref().unwrap().dock.rect.expect("the dock, or its Show and Back");
+            let d = &r.play.photo.as_ref().unwrap().dock;
+            let dock = d.rect.or(d.foot).expect("the dock, or its hint bar");
             // Its top left corner: the dock, and no button of it.
-            let at = dock.min + egui::vec2(4.0, 4.0);
+            let at = dock.min + egui::vec2(2.0, 4.0);
             let was = camera(&r);
             go(&mut r, at);
             button(&mut r, at, true);
@@ -10979,6 +10985,9 @@ mod menu_close_tests {
         assert!(dragging(&r));
         go(&mut r, above + egui::vec2(60.0, 0.0));
         assert_ne!(camera(&r), was, "a drag orbits");
+        r.play.photo.as_mut().unwrap().ui = true;
+        draw(&mut r, screen, Vec::new());
+        draw(&mut r, screen, Vec::new());
         let dock = r.play.photo.as_ref().unwrap().dock.rect.unwrap();
         go(&mut r, dock.center());
         button(&mut r, dock.center(), false);

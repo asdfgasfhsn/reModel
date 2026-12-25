@@ -447,7 +447,7 @@ impl Start {
             Some(c) if !scanning => c.screen(self.kit.source() == Source::Pad),
             _ => self.start_page(facts),
         };
-        let events = self.kit.show(ctx, &screen, &Input { pad, back_held: 0.0 }).events;
+        let events = self.kit.show(ctx, &screen, &Input { pad, ..Input::default() }).events;
         let mut out = Vec::new();
         if self.scan.is_some() {
             // (Stop is offered once the page shows: an earlier B is not one.)

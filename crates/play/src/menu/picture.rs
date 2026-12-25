@@ -34,18 +34,9 @@ pub(crate) struct State {
 impl State {
     /// One frame of Compare: the divider over the game's picture, and where
     /// the "before" picture goes. `under_chip`: the dock's chip is up.
-    pub(crate) fn show_wipe(
-        &mut self,
-        ctx: &egui::Context,
-        style: Preset,
-        filter: gpu::Filter,
-        view: &View,
-        under_chip: bool,
-    ) {
-        if !std::mem::replace(&mut self.compare, true) {
-            self.wipe = 0.5;
-        }
-        self.wipe_overlay(ctx, style, filter, view, under_chip);
+    pub(crate) fn show_wipe(&mut self, ctx: &egui::Context, style: Preset, filter: gpu::Filter, view: &View) {
+        self.start_wipe();
+        self.wipe_overlay(ctx, style, filter, view);
         self.set_wipe_rect(ctx, view);
     }
 
@@ -53,7 +44,7 @@ impl State {
     /// divider and its handle, the labels at the picture's top corners, and
     /// the pointer's drag. Sets `wipe_rect`: the part of the picture left of
     /// the divider, in pixels.
-    fn wipe_overlay(&mut self, ctx: &egui::Context, style: Preset, filter: gpu::Filter, view: &View, under_chip: bool) {
+    fn wipe_overlay(&mut self, ctx: &egui::Context, style: Preset, filter: gpu::Filter, view: &View) {
         let Some(pic) = view.picture else { return };
         let (ppp, s) = (ctx.pixels_per_point(), theme::scale(ctx));
         let at = |v: f32| v / ppp;
@@ -105,8 +96,7 @@ impl State {
                     p.rect_filled(rect, 6.0 * s, Color32::from_black_alpha(178));
                     p.galley(rect.min + vec2(12.0 * s, 5.0 * s), g, colour);
                 };
-                // (Under the dock's chip.)
-                let top = vis.top() + if under_chip { 64.0 } else { 14.0 } * s;
+                let top = vis.top() + 14.0 * s;
                 tag(
                     p,
                     pos2(vis.left() + 16.0 * s, top),
@@ -142,9 +132,17 @@ impl State {
         self.wipe_rect = Some((x0, y0, w, pic[3] as u32));
     }
 
-    /// Move Compare's divider `steps` presses of left or right.
-    pub(crate) fn move_divider(&mut self, steps: i32) {
-        self.wipe = (self.wipe + WIPE_STEP * steps as f32).clamp(0.0, 1.0);
+    /// Compare starts with the divider in the middle.
+    fn start_wipe(&mut self) {
+        if !std::mem::replace(&mut self.compare, true) {
+            self.wipe = 0.5;
+        }
+    }
+
+    /// A held trigger moves the divider `by` of the picture's width.
+    pub(crate) fn sweep(&mut self, by: f32) {
+        self.start_wipe();
+        self.wipe = (self.wipe + by).clamp(0.0, 1.0);
     }
 
     /// Choose style `p` for `s`: its rows, or for Custom the last ones the
@@ -175,9 +173,6 @@ impl State {
         }
     }
 }
-
-/// What a press of left or right moves the divider, of the picture's width.
-const WIPE_STEP: f32 = 0.04;
 
 impl Menu {
     /// Where the "before" picture goes in the window while Compare is up

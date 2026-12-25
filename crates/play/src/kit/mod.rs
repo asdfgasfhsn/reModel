@@ -74,6 +74,8 @@ pub struct Frame {
     pub figure: Option<Rect>,
     /// The dock's strip as drawn (none while hidden).
     pub dock: Option<Rect>,
+    /// The dock's hint bar, hidden or not.
+    pub foot: Option<Rect>,
 }
 
 /// One frame's drawing.
@@ -93,6 +95,7 @@ struct Cx<'a> {
     /// Typing ended this frame: keep what was typed, or drop it.
     typed: Option<bool>,
     dock: Option<Rect>,
+    foot_rect: Option<Rect>,
 }
 
 impl Cx<'_> {
@@ -182,14 +185,11 @@ fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
     }
 }
 
-/// [`Kit::focus`]'s name for a dock bar action or a step's button.
-const ACTION: &str = "dock-action:";
+/// [`Kit::focus`]'s name for a step's button.
+const ACTION: &str = "step-button:";
 
 /// The focus's id for the row, save slot or device card `target`.
 fn target_id(layout: &Layout, target: &str) -> Option<Id> {
-    if let (Layout::Dock(_), Some(i)) = (layout, target.strip_prefix(ACTION)) {
-        return i.parse().ok().map(dock::action_id);
-    }
     if let (Layout::Steps(_), Some(i)) = (layout, target.strip_prefix(ACTION)) {
         return i.parse().ok().map(steps::button_id);
     }
@@ -359,16 +359,6 @@ impl Kit {
         self.st.edit = Some(id.to_string());
     }
 
-    /// The focus is on the dock bar's action `i`.
-    pub fn on_action(&self, i: usize) -> bool {
-        self.st.focus.focused() == Some(dock::action_id(i))
-    }
-
-    /// Put the focus on the dock bar's action `i` when it is next shown.
-    pub fn focus_action(&mut self, i: usize) {
-        self.st.seek = Some(format!("{ACTION}{i}"));
-    }
-
     /// Put the focus on a step's button `i` when it is next shown.
     pub fn focus_button(&mut self, i: usize) {
         self.st.seek = Some(format!("{ACTION}{i}"));
@@ -449,6 +439,7 @@ impl Kit {
             self.st.open = None;
             self.st.listening = None;
             self.st.drag = None;
+            self.st.trigger = None;
             self.st.search = None;
             self.st.queued.clear();
             self.st.swallow.clear();
@@ -522,6 +513,7 @@ impl Kit {
             covered: shown.is_some(),
             figure: None,
             dock: None,
+            foot_rect: None,
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
         };
@@ -548,7 +540,7 @@ impl Kit {
             }
             draw(&mut cx, ui, layout, over, full);
         });
-        let Cx { mut out, figure, dock, typed, .. } = cx;
+        let Cx { mut out, figure, dock, foot_rect: foot, typed, .. } = cx;
         // A drag ends with the button, whether or not its slider is still there.
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.st.drag = None;
@@ -581,7 +573,7 @@ impl Kit {
         if waiting || !self.st.toasts.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        Frame { events: out, figure, dock }
+        Frame { events: out, figure, dock, foot }
     }
 }
 
@@ -613,7 +605,9 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     // (Before the hint bar, which names what a toast offers.)
     cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
     let undo = cx.st.toasts.iter().any(|t| t.0.button.as_deref() == Some(hints::UNDO));
-    if undo && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
+    // (The dock's tab line names what View takes back.)
+    let dock = matches!(layout, Layout::Dock(_));
+    if undo && !dock && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
         bar = bar.with_undo(cx.st.source);
     }
     let row = match focused {
@@ -627,7 +621,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
         Layout::Page(p) => page::show(cx, ui, p, row, under, full),
-        Layout::Dock(d) => dock::show(cx, ui, d, full),
+        Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
     }
     if let Some(over) = over {
@@ -637,7 +631,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => {
+            Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) | Layout::Dock(_) => {
                 Some((full, grid::frame(full, cx.s)))
             }
             Layout::Side(_) => {
@@ -645,7 +639,6 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
                 let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
                 Some((r, (left, r.right() - 8.0 * cx.s)))
             }
-            Layout::Dock(_) => None,
         };
         if let Some((r, edges)) = r {
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
@@ -660,11 +653,15 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
         Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
-        Layout::Dock(_) => 64.0,
-        Layout::Side(_) => grid::TOAST_PAD,
+        Layout::Dock(_) | Layout::Side(_) => grid::TOAST_PAD,
     };
     let page = matches!(layout, Layout::Page(_));
-    let left = if page { (grid::frame(full, cx.s).0 - full.left()) / cx.s } else { grid::TOAST_PAD };
+    // (The page's and the dock's stand on the frame's edge.)
+    let left = if page || matches!(layout, Layout::Dock(_)) {
+        (grid::frame(full, cx.s).0 - full.left()) / cx.s
+    } else {
+        grid::TOAST_PAD
+    };
     let mut at = full.min + egui::vec2(left, top) * cx.s;
     let room = match layout {
         Layout::Side(_) => full.width() - (grid::SIDE_W + 2.0 * grid::TOAST_PAD) * cx.s,
@@ -841,6 +838,10 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
 
     let typed_keys = cx.st.source == Source::Keys;
+    let dock = match layout {
+        Layout::Dock(d) if over.is_none() => Some(d),
+        _ => None,
+    };
     if !presses.is_empty() {
         cx.st.seek = None;
     }
@@ -860,6 +861,8 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
                     }
                 }
             }
+        } else if let Some(d) = dock {
+            dock_press(cx, d, p, repeat);
         } else {
             match p.focus_nav() {
                 Some(n) => {
@@ -869,17 +872,69 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
             }
         }
     }
+    if dock.is_some_and(|d| d.sweeps) {
+        sweep(cx, ctx, input);
+    } else {
+        cx.st.trigger = None;
+    }
+}
+
+/// A press on the dock: up and down walk the cells and stop at the ends, left
+/// and right and A are the focused cell's.
+fn dock_press(cx: &mut Cx, dock: &spec::Dock, p: Press, repeat: bool) {
+    match p {
+        Press::Up | Press::Down if !dock.hidden => {
+            let ids: Vec<Id> = dock.cells.iter().map(|c| rows::row_id(&c.id, false)).collect();
+            let at = cx.st.focus.focused().and_then(|on| ids.iter().position(|i| *i == on));
+            let to = match (at, p) {
+                (None, _) => 0,
+                (Some(i), Press::Up) => i.saturating_sub(1),
+                (Some(i), _) => (i + 1).min(ids.len().saturating_sub(1)),
+            };
+            if let Some(id) = ids.get(to) {
+                cx.st.focus.focus_to(*id);
+            }
+        }
+        Press::Left | Press::Right | Press::Accept if !dock.hidden => {
+            if let Some(n) = p.focus_nav() {
+                cx.st.focus.apply(n, repeat);
+            }
+        }
+        Press::Accept if !repeat => cx.out.push(match dock.accept {
+            Some(_) => Event::DockAccept,
+            None => Event::DockHidden(false),
+        }),
+        Press::SubPrev | Press::SubNext if dock.sweeps && !repeat => {
+            let dir = if p == Press::SubPrev { -1 } else { 1 };
+            cx.st.trigger = Some(state::Trigger { dir, since: cx.time, swept: false });
+        }
+        Press::Up | Press::Down | Press::Left | Press::Right | Press::Accept => {}
+        _ => page_press(cx, &Layout::Dock(dock.clone()), p),
+    }
+}
+
+/// A trigger let go quickly was a tap; held, it moves the divider.
+fn sweep(cx: &mut Cx, ctx: &Context, input: &Input) {
+    let Some(mut t) = cx.st.trigger else { return };
+    let (side, key) = if t.dir < 0 { (0, egui::Key::PageUp) } else { (1, egui::Key::PageDown) };
+    if !(input.triggers[side] || ctx.input(|i| i.keys_down.contains(&key))) {
+        if !t.swept {
+            cx.out.push(Event::Compare(None));
+        }
+        cx.st.trigger = None;
+        return;
+    }
+    if cx.time - t.since >= state::TAP {
+        t.swept = true;
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        cx.out.push(Event::Compare(Some(f32::from(t.dir) * state::SWEEP * dt)));
+        cx.st.trigger = Some(t);
+    }
+    ctx.request_repaint();
 }
 
 /// A press that is not a move, on the page itself.
 fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
-    // A dock action's own press is that action, whatever has focus.
-    if let Layout::Dock(dock) = layout {
-        if let Some(i) = dock.actions.iter().position(|a| a.1 == Some(p)).filter(|_| !dock.hidden) {
-            cx.out.push(Event::DockAction(i));
-            return;
-        }
-    }
     if let Layout::Page(page) = layout {
         let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
         if let Some(i) = page.actions.iter().position(|a| same(a.0)) {
@@ -903,9 +958,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
         (Press::SubPrev | Press::SubNext, Layout::Page(page)) if page.sub_tabs.len() > 1 => {
             cx.out.push(Event::SubTab(turn(page.sub_tab, d, page.sub_tabs.len())))
         }
-        // In the dock LB and RB change tab, and Y hides.
-        (Press::SectionPrev | Press::SectionNext, Layout::Dock(dock)) if dock.tabs.len() > 1 => {
-            cx.out.push(Event::SubTab(turn(dock.tab, d, dock.tabs.len())))
+        // In the dock LB and RB change tab (stopping at the ends), and Y
+        // hides.
+        (Press::SectionPrev | Press::SectionNext, Layout::Dock(dock)) if !dock.hidden => {
+            let to = rows::step(dock.tab, d, dock.tabs.len(), true);
+            if to != dock.tab {
+                cx.out.push(Event::SubTab(to))
+            }
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
         // X or S: "Save for…", whose last line removes. On a row that can't
@@ -913,7 +972,9 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
         (Press::SaveFor, _) => {
             if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
                 cx.out.push(Event::SaveFor(r.id.clone()));
-            } else if let Some(r) = row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad) {
+            } else if let Some(r) =
+                row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad && !matches!(layout, Layout::Dock(_)))
+            {
                 cx.out.push(Event::Remove(r.id.clone()));
             }
         }

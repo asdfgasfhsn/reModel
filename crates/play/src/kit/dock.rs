@@ -1,349 +1,305 @@
-//! L3, the live dock: cells along the bottom, the dock bar, and the chip top
-//! left naming what is tuned.
+//! L3, the live dock: along the bottom, over the game or the photo. A line of
+//! tabs, the tab's cells, a line of help about the focused one, and the hint
+//! bar under it. Its text starts and ends on the page's frame edges, and its
+//! height is the same on every tab. Only cells take the focus: up and down
+//! walk them, left and right change the one focused.
 
-use super::bar::{cap, CAP_H};
+use super::bar::{self, cap};
 use super::grid;
-use super::log::Role;
+use super::hints::{dock_cap, Bar};
+use super::log::{self, Role};
 use super::pen::{self, look, At, Face, Pen};
 use super::rows::{self, row_id};
 use super::spec::{Control, Dock, Row};
-use super::state::Hit;
-use super::{detail, Cx, Event, Press, Source, Value};
+use super::state::{Hit, Open};
+use super::{detail, Cx, Event, Press, Value};
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui};
 
-/// The egui id of a button on the dock bar. By what it does, not what it
-/// says: the hidden dock's Back is not the bar's.
-fn button_id(does: &Does, hidden: bool) -> Id {
-    let which = match does {
-        Does::Hide => ("hide", 0),
-        Does::Show => ("show", 0),
-        Does::Tab(i) => ("tab", *i),
-        Does::Action(i) => ("action", *i),
-        Does::Back => ("back", 0),
-    };
-    Id::unique(("kit-dock", which, hidden))
-}
-
-/// The focus's id for the bar's action `i`.
-pub fn action_id(i: usize) -> Id {
-    button_id(&Does::Action(i), false)
-}
-
 const FILL: Color32 = Color32::from_rgba_unmultiplied_const(6, 9, 16, 209);
+/// The panel stands this far outside the frame's edges (its padding).
+const OUT: f32 = 9.0;
+/// Under the panel: the hint bar and a little air.
+const UNDER: f32 = grid::HINT_H + 8.0;
+const TABS_H: f32 = 38.0;
+const CELL_GAP: f32 = 8.0;
+/// Between the columns of the two-line dock.
+const COLUMN_GAP: f32 = 20.0;
+const HELP_H: f32 = 26.0;
+const HELP_H_NARROW: f32 = 44.0;
+/// The top right corner of a cell that its arrows' clicks take.
+const ARROWS_W: f32 = 36.0;
+const ARROWS_H: f32 = 30.0;
 
-/// What a dock bar button does.
-enum Does {
-    Hide,
-    Show,
-    Tab(usize),
-    Action(usize),
-    Back,
+/// The panel's height, design points: the same on every tab.
+pub(super) fn height(narrow: bool) -> f32 {
+    let (lines, help) = if narrow { (2.0, HELP_H_NARROW) } else { (1.0, HELP_H) };
+    8.0 + TABS_H + 8.0 + lines * grid::CELL_H + (lines - 1.0) * CELL_GAP + 4.0 + help + 6.0
 }
 
-struct Button {
-    label: String,
-    cap: Option<Press>,
-    on: bool,
-    does: Does,
-}
-
-impl Button {
-    fn new(label: &str, cap: Option<Press>, does: Does) -> Button {
-        Button { label: label.into(), cap, on: false, does }
-    }
-}
-
-/// How wide a button is, and draw it at `left`.
-fn button(cx: &mut Cx, ui: &mut Ui, b: &Button, left: egui::Pos2, measure: bool) -> (f32, bool) {
+/// The dock, `on` the focused cell, `under` what the hint bar says.
+pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect, on: Option<&Row>, under: Bar) {
     let s = cx.s;
-    let source = cx.st.source;
-    let l = look(17.0, Face::Semi, if b.on { pen::INK } else { pen::TEXT });
-    let pad = if cx.narrow { 8.0 } else { 14.0 } * s;
-    let pen = Pen::new(ui, s, cx.log);
-    let c = b.cap.map(|p| cap(p, source));
-    let cw = c.as_ref().map_or(0.0, |c| pen.cap_width(c) + 6.0 * s);
-    let w = pen.width(&b.label, l) + cw + 2.0 * pad;
-    if measure {
-        return (w, false);
+    let (left, right) = grid::frame(screen, s);
+    let foot = Rect::from_min_max(pos2(screen.left(), screen.bottom() - grid::HINT_H * s), screen.max);
+    cx.foot_rect = Some(foot);
+    if !under.hints.is_empty() {
+        bar::hint_bar(cx, ui, foot, (left, right), under.hints, &under.note);
     }
-    let r = Rect::from_min_size(left, vec2(w, grid::DOCK_BUTTON_H * s));
-    let resp = ui.interact(r, button_id(&b.does, cx.st.page == "hidden"), Sense::CLICK);
-    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
-    let mut pen = Pen::new(ui, s, cx.log);
-    if b.on {
-        pen.fill(r, grid::RADIUS, pen::CYAN);
-    } else if resp.hovered() {
-        pen.fill(r, grid::RADIUS, pen::white(26));
-    }
-    if hit.focused {
-        pen.focus(r, grid::RADIUS, !b.on);
-    }
-    let mut x = r.left() + pad;
-    if let Some(c) = &c {
-        x += pen.cap(c, x, r.center().y, r.expand(CAP_H)) + 6.0 * s;
-    }
-    let base = pen.centre_baseline(r.center().y, 17.0);
-    pen.text(&b.label, l, At::Left, x, base, None, Role::Value, r);
-    (w, hit.accepted || hit.clicked.is_some())
-}
-
-fn act(cx: &mut Cx, d: &Does) {
-    cx.out.push(match d {
-        Does::Hide => Event::DockHidden(true),
-        Does::Show => Event::DockHidden(false),
-        Does::Tab(i) => Event::SubTab(*i),
-        Does::Action(i) => Event::DockAction(*i),
-        Does::Back => Event::Back,
-    });
-}
-
-/// A run of buttons ending or starting at `x`.
-fn run(cx: &mut Cx, ui: &mut Ui, buttons: &[Button], mut x: f32, y: f32, from_right: bool) {
-    let gap = if cx.narrow { 2.0 } else { 6.0 } * cx.s;
-    if from_right {
-        let total: f32 = buttons.iter().map(|b| button(cx, ui, b, pos2(0.0, 0.0), true).0 + gap).sum::<f32>() - gap;
-        x -= total;
-    }
-    for b in buttons {
-        let (w, pressed) = button(cx, ui, b, pos2(x, y), false);
-        x += w + gap;
-        if pressed {
-            act(cx, &b.does);
-        }
-    }
-}
-
-pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
-    let s = cx.s;
     if dock.hidden {
-        let buttons =
-            [Button::new("Show", Some(Press::Extra), Does::Show), Button::new("Back", Some(Press::Back), Does::Back)];
-        let h = (grid::DOCK_BUTTON_H + 8.0) * s;
-        let width: f32 =
-            buttons.iter().map(|b| button(cx, ui, b, pos2(0.0, 0.0), true).0).sum::<f32>() + 14.0 * s + 16.0 * s;
-        let r = Rect::from_min_size(
-            pos2(screen.right() - 14.0 * s - width, screen.bottom() - 10.0 * s - h),
-            vec2(width, h),
-        );
-        cx.dock = Some(r);
-        let mut pen = Pen::new(ui, s, cx.log);
-        pen.fill(r, 16.0, FILL);
-        pen.outline(r, 16.0, 1.0, pen::white(31));
-        run(cx, ui, &buttons, r.left() + 8.0 * s, r.top() + 4.0 * s, false);
         return;
     }
-    chip(cx, ui, dock, screen);
-    let width = (screen.width() - 24.0 * s).min(grid::DOCK_W * s);
-    let cols = if cx.narrow && !dock.one_row { 3 } else { 6 };
-    let gap = 8.0 * s;
-    let inner_w = width - 28.0 * s;
-    let cell_w = (inner_w - gap * (cols - 1) as f32) / cols as f32;
-    // Where each cell goes, in columns; the pattern takes three.
-    let mut col = 0;
-    let mut line = 0;
-    let mut place = |span: usize| {
-        if col + span > cols {
-            col = 0;
-            line += 1;
-        }
-        let at = (col, line, span);
-        col += span;
-        at
-    };
-    let span = |r: &Row| match r.control {
-        Control::Strip { span, .. } => span.min(cols),
-        // A cell alone has the room for a long name (the picture styles).
-        _ if dock.cells.len() == 1 => 2,
-        _ => 1,
-    };
-    let places: Vec<_> = dock.cells.iter().map(|c| place(span(c))).collect();
-    let pattern = dock.pattern.as_ref().map(|p| (place(3), p));
-    let lines: usize = pattern.map(|p| p.0 .1).into_iter().chain(places.iter().map(|p| p.1)).max().map_or(0, |l| l + 1);
-    let cells_h = lines as f32 * grid::CELL_H * s + lines.saturating_sub(1) as f32 * gap;
-    let height = 8.0 * s + cells_h + 6.0 * s + 48.0 * s + 8.0 * s;
-    let panel = Rect::from_min_size(
-        pos2(screen.center().x - width / 2.0, screen.bottom() - 10.0 * s - height),
-        vec2(width, height),
-    );
+    let bottom = screen.bottom() - UNDER * s;
+    let panel = Rect::from_min_max(pos2(left - OUT * s, bottom - height(cx.narrow) * s), pos2(right + OUT * s, bottom));
     cx.dock = Some(panel);
-    if let Some(hint) = &dock.hint {
-        let mut pen = Pen::new(ui, s, cx.log);
-        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
-        let w = pen.width(hint, l) + 28.0 * s;
-        let r = Rect::from_min_size(pos2(panel.center().x - w / 2.0, panel.top() - 40.0 * s), vec2(w, 32.0 * s));
-        pen.fill(r, grid::RADIUS, FILL);
-        pen.outline(r, grid::RADIUS, 1.0, pen::white(31));
-        let base = pen.centre_baseline(r.center().y, grid::TEXT);
-        pen.text(hint, l, At::Left, r.left() + 14.0 * s, base, None, Role::Other, r);
-    }
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(panel, 16.0, FILL);
         pen.outline(panel, 16.0, 1.0, pen::white(31));
     }
-    let origin = panel.min + vec2(14.0 * s, 8.0 * s);
-    let rect_of = |(col, line, span): (usize, usize, usize)| {
+    let top = panel.top() + 8.0 * s;
+    tab_line(cx, ui, dock, Rect::from_min_max(pos2(left, top), pos2(right, top + TABS_H * s)));
+
+    let cells_top = top + (TABS_H + 8.0) * s;
+    let (cols, lines) = if cx.narrow { (3, 2) } else { (6, 1) };
+    let gap = if cx.narrow { COLUMN_GAP } else { CELL_GAP } * s;
+    let w = (right - left - gap * (cols - 1) as f32) / cols as f32;
+    let h = grid::CELL_H * s;
+    let rect_of = |col: usize, line: usize, span: usize, deep: usize| {
         Rect::from_min_size(
-            origin + vec2(col as f32 * (cell_w + gap), line as f32 * (grid::CELL_H * s + gap)),
-            vec2(span as f32 * cell_w + (span - 1) as f32 * gap, grid::CELL_H * s),
+            pos2(left + col as f32 * (w + gap), cells_top + line as f32 * (h + CELL_GAP * s)),
+            vec2(span as f32 * w + (span - 1) as f32 * gap, deep as f32 * h + (deep - 1) as f32 * CELL_GAP * s),
         )
     };
-    for (row, at) in dock.cells.iter().zip(&places) {
-        cell(cx, ui, row, rect_of(*at));
+    // The time strip takes a line's columns (all but its button's where
+    // there is one line); otherwise the two-line dock fills down each
+    // column, so Down is the cell below.
+    let strip = dock.cells.iter().any(|c| matches!(c.control, Control::Strip { .. }));
+    for (i, row) in dock.cells.iter().enumerate() {
+        let (col, line, span) = match () {
+            _ if strip && cx.narrow && i == 0 => (0, 0, cols),
+            _ if strip && cx.narrow => (i - 1, 1, 1),
+            _ if strip && i == 0 => (0, 0, cols - 1),
+            _ if strip => (cols - 2 + i, 0, 1),
+            _ => (i / lines, i % lines, 1),
+        };
+        cell(cx, ui, dock, row, rect_of(col, line, span, 1));
     }
-    if let Some((at, caption)) = pattern {
-        let r = rect_of(at);
+    if let Some(caption) = &dock.pattern {
+        let r = if cx.narrow { rect_of(2, 0, 1, 2) } else { rect_of(3, 0, 3, 1) };
         let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(r, grid::RADIUS, pen::white(14));
-        let strip = Rect::from_min_max(r.min + vec2(12.0 * s, 8.0 * s), pos2(r.right() - 12.0 * s, r.top() + 28.0 * s));
+        let strip = Rect::from_min_max(r.min + vec2(12.0, 7.0) * s, pos2(r.right() - 12.0 * s, r.top() + 25.0 * s));
         detail::grey_strip(&pen, strip);
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        pen.text(caption, l, At::Left, strip.left(), r.top() + 45.0 * s, Some(strip.width()), Role::Other, r);
+        let job = pen.job(caption, l);
+        let g = pen.wrapped(job, strip.width(), if cx.narrow { 4 } else { 1 });
+        pen.put(g, pos2(strip.left(), r.top() + 31.0 * s), Role::Help, l.size, r);
     }
-    // The dock bar: Hide, the tabs, then the actions and Back at the right.
-    let y = origin.y + cells_h + 10.0 * s;
-    let mut left = vec![Button::new("Hide", Some(Press::Extra), Does::Hide)];
-    left.extend(dock.tabs.iter().enumerate().map(|(i, t)| Button {
-        label: t.clone(),
-        cap: None,
-        on: i == dock.tab,
-        does: Does::Tab(i),
-    }));
-    let mut right: Vec<Button> = dock
-        .actions
-        .iter()
-        .take(3)
-        .enumerate()
-        .map(|(i, (label, press))| Button::new(label, *press, Does::Action(i)))
-        .collect();
-    right.push(Button::new("Back", (cx.st.source == Source::Pad).then_some(Press::Back), Does::Back));
-    if cx.narrow {
-        // No room for every cap beside the tabs.
-        for b in right.iter_mut() {
-            b.cap = None;
+    if let Some(row) = on {
+        let help_h = if cx.narrow { HELP_H_NARROW } else { HELP_H };
+        let help_top = cells_top + (lines as f32 * grid::CELL_H + (lines - 1) as f32 * CELL_GAP + 4.0) * s;
+        let within = Rect::from_min_size(pos2(left, help_top), vec2(right - left, help_h * s));
+        help(cx, ui, row, within);
+    }
+}
+
+/// "Name." and what it does, or why it can't be changed now.
+fn help(cx: &mut Cx, ui: &mut Ui, row: &Row, within: Rect) {
+    let lines = if cx.narrow { 2 } else { 1 };
+    let mut pen = Pen::new(ui, cx.s, cx.log);
+    let name = look(grid::TEXT, Face::Semi, pen::TEXT);
+    let rest = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+    let says = match &row.unavailable {
+        Some(why) if !why.ends_with('.') => format!("{why}."),
+        Some(why) => why.clone(),
+        None => row.help.clone(),
+    };
+    let mut job = pen.job(&format!("{}. ", row.name), name);
+    job.append(&says, 0.0, pen.format(rest));
+    let g = pen.wrapped(job, within.width(), lines);
+    pen.put(g, within.min, Role::Help, grid::TEXT, within);
+}
+
+/// LB, the tabs, RB; and at the right what a change applies to, or what View
+/// takes back.
+fn tab_line(cx: &mut Cx, ui: &mut Ui, dock: &Dock, band: Rect) {
+    let s = cx.s;
+    let source = cx.st.source;
+    let live = cx.takes(false);
+    let mut queued = Vec::new();
+    let mut pen = Pen::new(ui, s, cx.log);
+    pen.p.hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::white(31)));
+    let y = band.center().y;
+    let base = pen.centre_baseline(y, grid::TEXT);
+    let mut tab_cap = |pen: &mut Pen, x: f32, press: Press| {
+        let w = pen.cap(&dock_cap(dock, press, source), x, y, band);
+        let r = Rect::from_min_max(pos2(x, band.top()), pos2(x + w, band.bottom()));
+        if ui.interact(r, Id::unique(("kit-dockcap", press == Press::SectionNext)), Sense::CLICK).clicked() {
+            queued.push(press);
+        }
+        x + w
+    };
+    let mut x = tab_cap(&mut pen, band.left(), Press::SectionPrev) + 8.0 * s;
+    for (i, tab) in dock.tabs.iter().enumerate() {
+        let lit = i == dock.tab;
+        let l = look(grid::TEXT, Face::Semi, if lit { pen::TEXT } else { pen::TEXT_DIM });
+        let pad = 12.0 * s;
+        let r = Rect::from_min_size(pos2(x, band.top()), vec2(pen.width(tab, l) + 2.0 * pad, band.height()));
+        pen.text(tab, l, At::Left, x + pad, base, None, Role::Value, band);
+        if lit {
+            pen.fill(Rect::from_min_max(pos2(r.left(), band.bottom() - 2.0 * s), r.right_bottom()), 0.0, pen::TEXT);
+        }
+        if ui.interact(r, Id::unique(("kit-docktab", i)), Sense::CLICK).clicked() && live {
+            cx.out.push(Event::SubTab(i));
+        }
+        x = r.right() + 2.0 * s;
+    }
+    tab_cap(&mut pen, x + 6.0 * s, Press::SectionNext);
+    let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let right = band.right() - 4.0 * s;
+    match &dock.undo {
+        Some(name) => {
+            let text = format!("Undo {name}");
+            let at = right - pen.width(&text, dim);
+            pen.text(&text, dim, At::Left, at, base, None, Role::Other, band);
+            let c = cap(Press::Undo, source);
+            let start = at - 6.0 * s - pen.cap_width(&c);
+            pen.cap(&c, start, y, band);
+            let r = Rect::from_min_max(pos2(start, band.top()), pos2(right, band.bottom()));
+            if ui.interact(r, Id::unique("kit-dockundo"), Sense::CLICK).clicked() {
+                queued.push(Press::Undo);
+            }
+        }
+        None => {
+            let text = if cx.narrow { &dock.scope_narrow } else { &dock.scope };
+            pen.text(text, dim, At::Right, right, base, None, Role::Other, band);
         }
     }
-    run(cx, ui, &left, origin.x, y, false);
-    run(cx, ui, &right, panel.right() - 14.0 * s, y, true);
+    if live {
+        cx.st.queued.extend(queued);
+    }
 }
 
-/// The dock chip: section, tab and game, top left.
-fn chip(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
-    let s = cx.s;
-    let mut pen = Pen::new(ui, s, cx.log);
-    let title = look(18.0, Face::Display, pen::CYAN);
-    let game = look(grid::TEXT, Face::Regular, pen::TEXT_2);
-    let text = dock.section.to_uppercase();
-    let w = pen.width(&text, title) + pen.width(&dock.game, game) + 40.0 * s;
-    let r = Rect::from_min_size(screen.min + vec2(14.0 * s, 12.0 * s), vec2(w, 40.0 * s));
-    pen.fill(r, grid::RADIUS, FILL);
-    pen.outline(r, grid::RADIUS, 1.0, pen::white(31));
-    let base = r.center().y + 6.0 * s;
-    let end = pen.text(&text, title, At::Left, r.left() + 14.0 * s, base, None, Role::Other, r).1;
-    pen.text(&dock.game, game, At::Left, end + 12.0 * s, base, None, Role::Other, r);
+/// A cell's value as text.
+fn value_of(row: &Row) -> String {
+    match (&row.unavailable, &row.control) {
+        (Some(why), _) => why.clone(),
+        (None, Control::Stepper { choices, at } | Control::List { choices, at }) => {
+            choices.get(*at).cloned().unwrap_or_default()
+        }
+        (None, Control::Switch { names, at }) => names[(*at).min(1)].clone(),
+        (None, Control::Presets { cards, at }) => cards.get(*at).map_or_else(String::new, |c| c.title.clone()),
+        (None, Control::Slider(sl)) => match &sl.named_stop {
+            Some(n) if sl.value <= sl.min => n.clone(),
+            _ => rows::number(sl.value, sl),
+        },
+        (None, Control::Link { value, .. }) => value.clone(),
+        _ => String::new(),
+    }
 }
 
-/// A dock cell: name (with the changed square), value, two arrows. A Link is
-/// a button; a Strip is time.
-fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
+/// A dock cell: name (with the changed square), value, a level for a slider,
+/// and the arrows while focused or under the pointer. A Link is a button; a
+/// Strip is time.
+fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     let s = cx.s;
     let strip = matches!(row.control, Control::Strip { .. });
     let sense = if strip { Sense::click_and_drag() } else { Sense::CLICK };
     let resp = ui.interact(r, row_id(&row.id, false), sense);
     let off = row.unavailable.is_some();
     let button = matches!(row.control, Control::Link { .. });
-    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, !button, false) } else { Hit::default() };
+    let was = cx.st.focus.focused() == Some(resp.id);
+    // (Every cell takes left and right: none of them walks.)
+    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
     pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 26 } else { 14 }));
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
-    if let Control::Link { value, .. } = &row.control {
-        let name = look(17.0, Face::Semi, pen::TEXT);
-        let under = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    // A does one thing on the whole dock where it says so (the shutter).
+    if hit.accepted && !button && dock.accept.is_some() {
+        cx.out.push(Event::DockAccept);
+    }
+    let accepted = hit.accepted && dock.accept.is_none();
+    let x = r.left() + 12.0 * s;
+    let value_base = r.top() + 45.0 * s;
+    if button {
+        let name = look(grid::TEXT, Face::Semi, pen::TEXT);
         let room = Some(r.width() - 16.0 * s);
-        let up = if value.is_empty() { 34.0 } else { 24.0 };
+        let value = value_of(row);
+        let up = if value.is_empty() { 35.0 } else { 24.0 };
         pen.text(&row.name, name, At::Centre, r.center().x, r.top() + up * s, room, Role::Name, r);
-        pen.text(value, under, At::Centre, r.center().x, r.top() + 47.0 * s, room, Role::Other, r);
+        let under = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        pen.text(&value, under, At::Centre, r.center().x, value_base, room, Role::Other, r);
         if hit.accepted || hit.clicked.is_some() {
             cx.out.push(Event::Activate(row.id.clone()));
         }
         return;
     }
     if let Control::Strip { oldest, at, value, .. } = &row.control {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        let (x0, x1) = (r.left() + 14.0 * s, r.right() - 14.0 * s);
-        let base = r.top() + 20.0 * s;
-        pen.text(oldest, l, At::Left, x0, base, None, Role::Other, r);
-        let now = look(17.0, Face::Semi, pen::TEXT);
-        pen.text(value, now, At::Centre, (x0 + x1) / 2.0, base, None, Role::Value, r);
-        pen.text("Live", l, At::Right, x1, base, None, Role::Other, r);
-        let bar = Rect::from_min_max(pos2(x0, r.top() + 29.0 * s), pos2(x1, r.bottom() - 6.0 * s));
-        let n = 20;
-        let seg = (bar.width() - 3.0 * s * (n - 1) as f32) / n as f32;
-        let lit = ((at * n as f32) as usize).min(n - 1);
-        for i in 0..n {
-            let x = bar.left() + i as f32 * (seg + 3.0 * s);
-            let ink = if i == lit { pen::CYAN } else { pen::white(36 + (i % 4) as u8 * 10) };
-            pen.fill(Rect::from_min_size(pos2(x, bar.top()), vec2(seg, bar.height())), 3.0, ink);
-        }
-        for _ in 0..hit.steps.abs() {
-            cx.out.push(Event::Set(row.id.clone(), Value::Index(if hit.steps < 0 { 0 } else { 2 })));
-        }
-        if resp.is_pointer_button_down_on() || resp.clicked() {
-            if let Some(p) = resp.interact_pointer_pos() {
-                let f = ((p.x - bar.left()) / bar.width().max(1.0)).clamp(0.0, 1.0);
-                cx.out.push(Event::Set(row.id.clone(), Value::Number(f)));
-            }
-        }
+        time(cx, ui, row, r, &resp, hit, (oldest, *at, value));
         return;
     }
-    let value = match (&row.unavailable, &row.control) {
-        (Some(why), _) => why.clone(),
-        (None, Control::Stepper { choices, at }) => choices.get(*at).cloned().unwrap_or_default(),
-        (None, Control::Switch { names, at }) => names[(*at).min(1)].clone(),
-        (None, Control::List { choices, at }) => choices.get(*at).cloned().unwrap_or_default(),
-        (None, Control::Presets { cards, at }) => cards.get(*at).map_or_else(String::new, |c| c.title.clone()),
-        (None, Control::Slider(sl)) => match &sl.named_stop {
-            Some(n) if sl.value <= sl.min => n.clone(),
-            _ => rows::number(sl.value, sl),
-        },
-        _ => String::new(),
-    };
-    let x = r.left() + 12.0 * s;
-    let name = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-    let arrows = if off { 0.0 } else { 50.0 * s };
-    let room = r.right() - x - 8.0 * s;
-    let (_, end) = pen.text(&row.name, name, At::Left, x, r.top() + 22.0 * s, Some(room), Role::Name, r);
+    let value = value_of(row);
+    let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let name_base = r.top() + 22.0 * s;
+    let square = if row.changed.is_some() { (8.0 + grid::SQUARE) * s } else { 0.0 };
+    let room = Some(r.right() - x - 8.0 * s - square);
+    let (_, end) = pen.text(&row.name, dim, At::Left, x, name_base, room, Role::Name, r);
     if row.changed.is_some() {
-        pen.square(end + 8.0 * s + grid::SQUARE * s, r.top() + 16.0 * s);
+        pen.square(end + square, r.top() + 16.0 * s);
     }
+    // The arrows stand beside the name; beside the value where the name
+    // is too long for that.
+    let low = end + square + 4.0 * s > r.right() - ARROWS_W * s;
+    let arrows_y = r.top() + if low { 39.0 } else { 15.0 } * s;
     let ink = if off { pen::OFF } else { pen::TEXT };
     let face = if off { Face::Regular } else { Face::Semi };
-    pen.text(&value, look(17.0, face, ink), At::Left, x, r.top() + 45.0 * s, Some(room - arrows), Role::Value, r);
+    let room = Some(r.right() - x - if low { ARROWS_W } else { 8.0 } * s);
+    pen.text(&value, look(grid::TEXT + 1.0, face, ink), At::Left, x, value_base, room, Role::Value, r);
+    let cell = log::Row {
+        id: row.id.clone(),
+        kind: "cell",
+        rect: r,
+        name_left: x,
+        name_right: end,
+        name_baseline: name_base,
+        value_start: x,
+        value_end: r.right() - 8.0 * s,
+        value_baseline: Some(value_base),
+        mark_start: None,
+        mark_end: None,
+    };
+    if cfg!(test) {
+        pen.log.rows.push(cell);
+    }
     if off {
         return;
     }
-    let y = r.bottom() - 16.0 * s;
-    let right = r.right() - 10.0 * s - 10.0 * s;
-    let left = right - 28.0 * s;
-    pen.arrow(left, y, -1.0, pen::CYAN);
-    pen.arrow(right, y, 1.0, pen::CYAN);
-    let mut d = hit.steps + hit.accepted as i32;
-    // The mouse: an arrow (its side of the cell, top to bottom) acts when
-    // pressed, then repeats while held. Anywhere else a switch flips; the
-    // rest of another value's line steps on, its name's line only focuses.
-    let switch = matches!(row.control, Control::Switch { .. });
-    let zone = |p: egui::Pos2| match p {
-        p if p.x >= left - 12.0 * s && p.x < left + 19.0 * s => -1,
-        p if p.x >= left + 19.0 * s => 1,
-        p if switch || p.y >= r.center().y => 1,
-        _ => 0,
+    if let Control::Slider(sl) = &row.control {
+        let part = ((sl.value - sl.min) / (sl.max - sl.min).max(f32::EPSILON)).clamp(0.0, 1.0);
+        let level = Rect::from_min_max(pos2(x, r.bottom() - 7.0 * s), pos2(r.right() - 12.0 * s, r.bottom() - 4.0 * s));
+        pen.fill(level, 1.5, Color32::from_rgb(36, 39, 44));
+        let filled = Rect::from_min_size(level.min, vec2(level.width() * part, level.height()));
+        pen.fill(filled, 1.5, Color32::from_rgb(223, 229, 240));
+    }
+    if hit.focused || resp.hovered() {
+        pen.arrow(r.right() - 30.0 * s, arrows_y, -1.0, pen::CYAN);
+        pen.arrow(r.right() - 16.0 * s, arrows_y, 1.0, pen::CYAN);
+    }
+    let mut d = hit.steps;
+    // The mouse: an arrow acts when pressed, then repeats while held.
+    let zone = |p: egui::Pos2| {
+        let inside = (p.y < r.top() + ARROWS_H * s) != low && p.x >= r.right() - ARROWS_W * s;
+        match inside {
+            true if p.x < r.right() - 18.0 * s => -1,
+            true => 1,
+            false => 0,
+        }
     };
     let was_held = cx.st.hold.as_ref().is_some_and(|h| h.0 == row.id);
     let down = resp.is_pointer_button_down_on().then(|| resp.interact_pointer_pos()).flatten();
-    let on_arrow = down.filter(|p| p.x >= left - 12.0 * s);
-    if let Some(dir) = on_arrow.map(zone).filter(|d| *d != 0 && cx.takes(false)) {
+    if let Some(dir) = down.map(zone).filter(|d| *d != 0 && cx.takes(false)) {
         let t = ui.input(|i| i.pointer.press_start_time().map_or(0.0, |at| i.time - at));
         let k = if t < 0.4 { -1 } else { ((t - 0.4) / 0.07) as i64 };
         match cx.st.hold.clone() {
@@ -362,29 +318,80 @@ fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
     } else if was_held {
         cx.st.hold = None;
     }
-    if let Some(p) = hit.clicked.filter(|_| !was_held) {
+    let clicked = hit.clicked.filter(|_| !was_held);
+    if let Some(p) = clicked {
         d += zone(p);
     }
-    if d == 0 {
+    // Elsewhere a click only focuses; on the focused cell it does what A
+    // does to a list or a switch.
+    let again = was && clicked.is_some_and(|p| zone(p) == 0);
+    let list = matches!(row.control, Control::List { .. });
+    let switch = matches!(row.control, Control::Switch { .. });
+    if list && (accepted || again) {
+        cx.open(Open { row: row.id.clone(), options: false });
         return;
     }
+    // A steps a short value round; a switch flips.
+    let round = accepted || switch && again;
     let id = row.id.clone();
     let mut index = |at: usize, n: usize| {
-        let to = rows::step(at, d, n, hit.held);
+        let to = if round && n > 0 { (at + 1) % n } else { rows::step(at, d, n, true) };
         if to != at {
             cx.out.push(Event::Set(id.clone(), Value::Index(to)));
         }
     };
+    if d == 0 && !round {
+        return;
+    }
     match &row.control {
         Control::Stepper { choices, at } | Control::List { choices, at } => index(*at, choices.len()),
         Control::Switch { at, .. } => index(*at, 2),
         Control::Presets { cards, at } => index(*at, cards.len()),
         Control::Slider(sl) => {
-            let to = rows::quantize(sl.value + d as f32 * sl.step, sl);
+            let to = rows::quantize(sl.value + if round { 1.0 } else { d as f32 } * sl.step, sl);
             if to != sl.value {
                 cx.out.push(Event::Set(id, Value::Number(to)));
             }
         }
         _ => {}
+    }
+}
+
+/// The time strip: the oldest frame kept, the one shown, and live.
+fn time(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    row: &Row,
+    r: Rect,
+    resp: &egui::Response,
+    hit: Hit,
+    (oldest, at, value): (&str, f32, &str),
+) {
+    let s = cx.s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let (x0, x1) = (r.left() + 14.0 * s, r.right() - 14.0 * s);
+    let base = r.top() + 20.0 * s;
+    pen.text(oldest, l, At::Left, x0, base, None, Role::Other, r);
+    let now = look(17.0, Face::Semi, pen::TEXT);
+    pen.text(value, now, At::Centre, (x0 + x1) / 2.0, base, None, Role::Value, r);
+    pen.text("Live", l, At::Right, x1, base, None, Role::Other, r);
+    let bar = Rect::from_min_max(pos2(x0, r.top() + 29.0 * s), pos2(x1, r.bottom() - 6.0 * s));
+    let n = 20;
+    let seg = (bar.width() - 3.0 * s * (n - 1) as f32) / n as f32;
+    let lit = ((at * n as f32) as usize).min(n - 1);
+    for i in 0..n {
+        let x = bar.left() + i as f32 * (seg + 3.0 * s);
+        let ink = if i == lit { pen::CYAN } else { pen::white(36 + (i % 4) as u8 * 10) };
+        pen.fill(Rect::from_min_size(pos2(x, bar.top()), vec2(seg, bar.height())), 3.0, ink);
+    }
+    for _ in 0..hit.steps.abs() {
+        cx.out.push(Event::Set(row.id.clone(), Value::Index(if hit.steps < 0 { 0 } else { 2 })));
+    }
+    if resp.is_pointer_button_down_on() || resp.clicked() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let f = ((p.x - bar.left()) / bar.width().max(1.0)).clamp(0.0, 1.0);
+            cx.out.push(Event::Set(row.id.clone(), Value::Number(f)));
+        }
     }
 }

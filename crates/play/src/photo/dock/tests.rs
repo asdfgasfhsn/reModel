@@ -118,16 +118,10 @@ impl Rig {
         let on = self.m.dock.focused.as_ref()?;
         self.m.dock.cells.iter().position(|c| c == on)
     }
-
-    /// The pad's focus on the bar's far end (`nav` Left or Right).
-    fn go_end(&mut self, nav: Nav) -> &mut Rig {
-        let last = self.m.dock.cells.len() - 1;
-        self.presses(last, Nav::Down).press(Nav::Down).presses(20, nav)
-    }
 }
 
 #[test]
-fn lb_and_rb_go_round_the_tabs() {
+fn lb_and_rb_change_tab_and_stop_at_the_ends() {
     let mut r = Rig::new();
     assert_eq!(r.m.tab, Tab::Camera);
     r.m.step_tab(1);
@@ -137,9 +131,10 @@ fn lb_and_rb_go_round_the_tabs() {
     }
     assert_eq!(r.m.tab, Tab::Frame);
     r.m.step_tab(1);
-    assert_eq!(r.m.tab, Tab::Camera, "round the ring");
+    assert_eq!(r.m.tab, Tab::Frame, "no ring");
+    r.m.tab = Tab::Camera;
     r.m.step_tab(-1);
-    assert_eq!(r.m.tab, Tab::Frame);
+    assert_eq!(r.m.tab, Tab::Camera);
     // Each tab shows its own settings, and only those.
     r.m.tab = Tab::Look;
     r.frame(vec![]).frame(vec![]);
@@ -190,10 +185,8 @@ fn the_pad_walks_a_tab_and_changes_values() {
     r.press(Nav::Accept);
     assert_eq!(r.m.camera.zoom, 1.0, "Reset camera");
     assert!(r.actions.is_empty());
-    // Down again is the bar; up comes back to the cell it left.
+    // Down on the last cell stays there.
     r.press(Nav::Down);
-    assert_eq!(r.cell(), None, "on the bar");
-    r.press(Nav::Up);
     assert_eq!(r.cell(), Some(r.m.dock.cells.len() - 1));
     // A on a value takes the photo, as it always did.
     r.press(Nav::Up);
@@ -202,49 +195,42 @@ fn the_pad_walks_a_tab_and_changes_values() {
 }
 
 #[test]
-fn the_bar_is_reached_from_the_pad() {
-    // Right along the bar ends on Back, which leaves; before it the shutter.
+fn the_hint_bar_says_what_photo_mode_has() {
     let mut r = Rig::new();
-    r.go_end(Nav::Right).press(Nav::Accept);
-    assert!(matches!(r.actions.as_slice(), [Action::Leave]), "{:?}", r.actions);
-    let mut r = Rig::new();
-    r.go_end(Nav::Right).press(Nav::Left).press(Nav::Accept);
-    assert!(matches!(r.actions.as_slice(), [Action::Take]), "the shutter: {:?}", r.actions);
-    // The left end is Hide UI.
-    let mut r = Rig::new();
-    r.go_end(Nav::Left).press(Nav::Accept);
-    assert!(!r.m.ui, "Hide UI");
-    assert!(r.actions.is_empty());
-    // Between them: the tab buttons, and the grid.
-    let mut r = Rig::new();
-    r.go_end(Nav::Left).presses(3, Nav::Right).press(Nav::Accept);
-    assert_eq!(r.m.tab, Tab::Focus, "Hide, Camera, Time, then Focus");
-    let mut r = Rig::new();
-    r.go_end(Nav::Right).presses(2, Nav::Left).press(Nav::Accept);
-    assert!(r.m.dock.grid, "the thirds grid");
+    for what in ["Setting", "Change", "Take photo", "Zoom", "Hide", "Back"] {
+        assert!(r.shows(what), "{what}: {:?}", r.texts());
+    }
+    assert!(!r.shows("Compare") && !r.shows("Save for…"));
+    // The keyboard's own keys, where the arrows move the camera.
+    r.m.pad_used = false;
+    r.frame(vec![]).frame(vec![]);
+    for cap in ["[", "]", "PgUp", "PgDn", ",", ".", "Z", "X", "H", "Enter", "Esc"] {
+        assert!(r.shows(cap), "{cap}: {:?}", r.texts());
+    }
 }
 
 #[test]
 fn hiding_the_dock_leaves_the_picture() {
     let mut r = Rig::new();
-    assert!(r.shows("Camera") && r.shows("Hide") && r.shows("PHOTO"));
+    assert!(r.shows("Camera") && r.shows("Hide"));
     r.m.ui = false;
     r.frame(vec![]).frame(vec![]);
-    assert!(!r.shows("Camera") && !r.shows("Field of view") && !r.shows("PHOTO"));
+    assert!(!r.shows("Camera") && !r.shows("Field of view"));
     assert_eq!(r.m.dock.height, 0.0, "no dock");
-    assert!(r.shows("Show"), "a small way back");
+    assert!(r.shows("Show the settings"), "a way back");
     // The way back works with the mouse, and the pad's presses are not kept.
     r.m.press(Nav::Right);
     r.frame(vec![]);
-    let at = r.at("Show");
+    let at = r.at("Show the settings");
     r.click(at + vec2(20.0, 10.0));
+    r.frame(vec![]);
     assert!(r.m.ui);
     r.frame(vec![]);
     assert!(r.shows("Camera"));
     assert_eq!(r.m.camera.zoom, 1.0, "the press made while hidden did nothing");
     // The Hide button hides.
     let at = r.at("Hide");
-    r.click(at + vec2(20.0, 10.0));
+    r.click(at + vec2(20.0, 10.0)).frame(vec![]);
     assert!(!r.m.ui);
 }
 
@@ -257,35 +243,32 @@ fn the_mouse_reaches_everything() {
     assert_eq!(r.m.tab, Tab::Look);
     r.frame(vec![]);
     assert!(r.shows("Exposure"));
-    // An arrow: Exposure's right arrow, a cell's right edge.
+    // An arrow: Exposure's right one, at the cell's top right.
     r.frame(vec![]);
-    let s = 1.0;
-    let (left, width) = (50.0 + 14.0, WIDTH - 28.0);
-    let cell = (width - 8.0 * 5.0) / 6.0;
-    let arrow = pos2(left + cell - 15.0 * s, r.m.dock.top + (8.0 + 42.0) * s);
+    let cell = r.m.dock.kit.row_rect("Exposure").expect("the cell");
     let before = r.m.look.exposure;
-    r.click(arrow);
+    r.click(pos2(cell.right() - 13.0, cell.top() + 14.0));
+    r.frame(vec![]);
     assert!(r.m.look.exposure > before, "{} > {before}", r.m.look.exposure);
     // The shutter and Leave.
     let at = r.at("Back");
     r.actions.clear();
-    r.click(at + vec2(10.0, 8.0));
-    assert!(matches!(r.actions.as_slice(), [Action::Leave]));
+    r.click(at + vec2(10.0, 8.0)).frame(vec![]);
+    assert!(matches!(r.actions.as_slice(), [Action::Leave]), "{:?}", r.actions);
     r.actions.clear();
     let at = r.at("Take photo");
-    r.click(at + vec2(10.0, 8.0));
+    r.click(at + vec2(10.0, 8.0)).frame(vec![]);
     assert!(matches!(r.actions.as_slice(), [Action::Take]), "{:?}", r.actions);
-    // The thirds grid.
-    let at = r.at("Grid");
-    r.click(at + vec2(10.0, 8.0));
-    assert!(r.m.dock.grid);
-    // A switch toggles from a click on its value's line.
+    // A switch flips on the second click: the thirds grid, and the HUD.
     r.m.tab = Tab::Frame;
     r.frame(vec![]).frame(vec![]);
-    let hud = r.at("HUD");
-    assert!(!r.m.opts.hud);
-    r.click(hud + vec2(40.0, 20.0));
-    assert!(r.m.opts.hud);
+    for name in ["Grid", "HUD"] {
+        let at = r.at(name) + vec2(20.0, 30.0);
+        r.click(at);
+        r.click(at);
+        r.frame(vec![]);
+    }
+    assert!(r.m.dock.grid && r.m.opts.hud);
 }
 
 #[test]
@@ -302,7 +285,7 @@ fn the_time_strip_scrubs() {
     // its oldest label's left to the end of "Live").
     let x0 = r.texts().iter().find(|t| t.0.starts_with('−')).unwrap().1.x;
     let x1 = r.at("Live").x + 30.0;
-    r.click(pos2((x0 + x1) / 2.0, r.m.dock.top + 50.0));
+    r.click(pos2((x0 + x1) / 2.0, r.m.dock.top + 54.0 + 40.0));
     let at = r.m.wanted.unwrap();
     assert!((280..=320).contains(&at), "{at}");
 }
@@ -326,26 +309,20 @@ fn the_time_tab_saves_the_moment_shown() {
     assert_eq!(r.actions, [Action::Save]);
 }
 
+/// One height on every tab, clear of the picture's middle.
 #[test]
-fn the_dock_stays_in_the_bottom_strip() {
-    const { assert!(FOOTPRINT <= 140.0) };
+fn the_dock_keeps_one_height_on_every_tab() {
     for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (960.0, 720.0), (2560.0, 1440.0)] {
-        let s = theme::scale_for(h);
         let mut r = Rig::sized(w, h);
+        let mut height = None;
         for &tab in &TABS {
             r.m.dof = true;
             r.m.tab = tab;
             r.frame(vec![]).frame(vec![]);
-            let (top, height) = (r.m.dock.top, r.m.dock.height);
-            assert!(h - top <= 140.0 * s + 0.5, "{tab:?} at {h}: the dock starts {} from the bottom", h - top);
-            assert!(top + height <= h, "{tab:?} inside the window");
-            assert!(height <= 130.0 * s + 0.5, "{tab:?} at {h}: {height} tall");
-            // Everything the dock says is inside it (the readout chip aside).
-            for (text, pos, _) in r.texts() {
-                if pos.y > h / 2.0 {
-                    assert!(pos.y >= top - 1.0 && pos.x >= (w - WIDTH * s) / 2.0 - 1.0, "{tab:?}: {text} at {pos:?}");
-                }
-            }
+            let (top, tall) = (r.m.dock.top, r.m.dock.height);
+            assert!(top > h * 0.55 && top + tall <= h, "{tab:?} at {h}: {top} {tall}");
+            assert!(height.replace(tall).is_none_or(|was: f32| (was - tall).abs() < 0.5), "{tab:?} at {h}");
+            assert!(r.m.dock.kit.cut_short().is_empty(), "{tab:?} at {w}: {:?}", r.m.dock.kit.cut_short());
         }
     }
 }

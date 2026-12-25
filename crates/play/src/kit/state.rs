@@ -20,6 +20,19 @@ pub const WAIT: f64 = 10.0;
 pub const STEP_GUARD: f64 = 0.5;
 /// How long B is held to cancel listening where it may be the answer.
 pub const HOLD_BACK: f32 = 1.0;
+/// A trigger down this long is held, not tapped.
+pub const TAP: f64 = 0.25;
+/// How fast a held trigger moves Compare's divider, pictures a second.
+pub const SWEEP: f32 = 0.8;
+
+/// A dock trigger that is down.
+#[derive(Clone, Copy, Debug)]
+pub struct Trigger {
+    /// -1: LT, 1: RT.
+    pub dir: i8,
+    pub since: f64,
+    pub swept: bool,
+}
 
 /// An overlay the kit opened itself: a List's choices or a Binding's options.
 #[derive(Clone, Debug)]
@@ -76,6 +89,7 @@ pub struct State {
     pub swallow: HashSet<egui::Key>,
     /// A mouse press held on a dock cell's arrow, and its repeats so far.
     pub hold: Option<(String, i64)>,
+    pub trigger: Option<Trigger>,
     /// The slider the mouse is dragging.
     pub drag: Option<String>,
     /// A row, device or slot the caller asked to focus.

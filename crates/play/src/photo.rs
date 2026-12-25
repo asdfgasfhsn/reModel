@@ -207,11 +207,11 @@ impl Mode {
         dock::TABS.iter().copied().filter(|t| t.rows().iter().any(|r| self.shows(*r))).collect()
     }
 
-    /// The next (`d` 1) or previous (-1) tab, round the ring.
+    /// The next (`d` 1) or previous (-1) tab, stopping at the ends.
     pub fn step_tab(&mut self, d: i32) {
         let tabs = self.tabs();
         let at = tabs.iter().position(|t| *t == self.tab).unwrap_or(0) as i32;
-        self.tab = tabs[(at + d).rem_euclid(tabs.len() as i32) as usize];
+        self.tab = tabs[(at + d).clamp(0, tabs.len() as i32 - 1) as usize];
         self.pad_used = true;
     }
 
@@ -1471,6 +1471,11 @@ impl crate::Play {
         }
         let action = match code {
             KeyCode::Escape | KEY => Some(Action::Leave),
+            // (On a button of the dock it presses that.)
+            KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter if m.ui => {
+                m.press(Nav::Accept);
+                None
+            }
             KeyCode::Enter | KeyCode::Space | KeyCode::NumpadEnter => Some(Action::Take),
             KeyCode::F5 => Some(Action::Save),
             // (T is what the dock's cap says, as in the other dock.)

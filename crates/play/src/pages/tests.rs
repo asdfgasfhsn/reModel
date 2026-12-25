@@ -189,7 +189,9 @@ fn what_x_is_said_to_do_is_what_it_does() {
                 };
                 let pad: Vec<(Nav, bool)> = pad.into_iter().map(|n| (n, false)).collect();
                 let mut out = ctx.run_ui(raw, |ui| {
-                    got.extend(kit.show(ui.ctx(), &screen, &Input { pad: &pad, back_held: 0.0 }).events);
+                    got.extend(
+                        kit.show(ui.ctx(), &screen, &Input { pad: &pad, back_held: 0.0, triggers: [false; 2] }).events,
+                    );
                 });
                 out.textures_delta.clear();
             }
@@ -378,6 +380,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         keys: vec!["brightness"],
         changed: (vec!["brightness", "hud_edges"], 2),
         all: false,
+        visit: Vec::new(),
         marked: Some("This game".into()),
         places: Some(places),
         worded,
@@ -392,6 +395,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         fine: None,
         controls: None,
         place: place.into(),
+        dock: false,
     };
     let rows = vec![
         found("smooth", "In-between frames", "Speed and input lag"),
@@ -427,13 +431,17 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     pages.quitting = None;
     // The live dock over the game.
     (pages.panel, pages.slot) = (None, None);
-    for (name, tab, from, compare) in [
-        ("real-dock-light", 1, "brightness", false),
-        ("real-dock-rendering", 2, "render", false),
-        ("real-dock-frame", 4, "edge_glow", false),
-        ("real-dock-compare", 0, "preset", true),
+    for (name, tab, compare) in [
+        ("real-dock-look", 0, false),
+        ("real-dock-light", 1, false),
+        ("real-dock-shape", 2, false),
+        ("real-dock-frame", 3, false),
+        ("real-dock-rendering", 4, false),
+        ("real-dock-compare", 0, true),
     ] {
-        pages.tune = Some(super::tune::Tune::new(tab, from, compare));
+        let mut tune = super::tune::Tune::new(tab, "picture", false);
+        tune.compare = compare;
+        pages.tune = Some(tune);
         let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
         out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
     }

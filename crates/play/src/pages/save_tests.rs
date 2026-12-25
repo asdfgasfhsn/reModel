@@ -145,6 +145,8 @@ impl Player {
 
     /// Every row of every section, as the search has them.
     fn rows(&mut self) -> Vec<Found> {
+        // (The pages' own rows: the dock's are searched in their own tests.)
+        self.pages.pages_only = true;
         self.idle();
         self.idle();
         self.send(Event::Find);
@@ -408,20 +410,41 @@ fn search_finds_rows_by_name_old_name_and_help_and_only_those_shown() {
     // Controls' rows, a tuning page's too; and Fine tuning's.
     let rows = p.rows();
     let pedal = find(&rows, "pedal_dead").name.clone();
-    for (words, id, section) in
-        [(pedal.as_str(), "pedal_dead", Section::Controls), ("edge smoothing", "aa", Section::Picture)]
-    {
-        p.send(Event::Find);
-        p.send(Event::Query(words.into()));
-        p.send(Event::Choose(0));
-        p.idle();
-        p.idle();
-        assert_eq!((p.pages.section, p.pages.focused.as_deref()), (section, Some(id)), "{words}");
-    }
+    p.send(Event::Find);
+    p.send(Event::Query(pedal.clone()));
+    p.send(Event::Choose(0));
+    p.idle();
+    p.idle();
+    assert_eq!((p.pages.section, p.pages.focused.as_deref()), (Section::Controls, Some("pedal_dead")));
     // A link game has no in-between frames row, and the search none either.
     let ids = |p: &mut Player| p.rows().into_iter().map(|r| r.id).collect::<Vec<_>>();
     assert!(ids(&mut p).contains(&"smooth".to_string()));
     assert!(!ids(&mut Player::new(&dir, From::Link(2))).contains(&"smooth".to_string()));
+    // Over a game a setting the dock has is found there, by its old name too,
+    // and opens the dock on its cell; B returns to the row left.
+    p.pages.pages_only = false;
+    for (words, id) in [("lighting", "shading"), ("glow", "bloom"), ("edge smoothing", "smoothing"), ("gamma", "gamma")]
+    {
+        let mut p = Player::new(&dir, From::Game);
+        p.idle();
+        p.idle();
+        let was = (p.pages.section, p.pages.focused.clone());
+        p.send(Event::Find);
+        p.send(Event::Query(words.into()));
+        // ("Lighting" is also the frame's own setting, so it comes too.)
+        let matches = p.pages.find.as_ref().unwrap().matches();
+        let at = matches.iter().position(|f| f.id == id).unwrap_or_else(|| panic!("{words}: {matches:?}"));
+        let found = matches[at].clone();
+        assert!(found.dock && found.place.starts_with("Over the game · "), "{words}: {found:?}");
+        p.send(Event::Choose(at));
+        p.idle();
+        p.idle();
+        assert!(p.pages.tune.is_some(), "{words}");
+        assert_eq!(p.pages.focused.as_deref(), Some(id), "{words}");
+        p.send(Event::Back);
+        p.idle();
+        assert_eq!((p.pages.section, p.pages.focused.clone()), was, "{words}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -55,7 +55,8 @@ fn close(a: f32, b: f32) -> bool {
 fn rows_in_a_column_share_name_mark_value_edges_and_one_baseline() {
     let mut kinds = std::collections::BTreeSet::new();
     every(|at, _, log, _, s| {
-        for r in &log.rows {
+        // (A dock cell stacks its name over its value: its own tests.)
+        for r in log.rows.iter().filter(|r| r.kind != "cell") {
             kinds.insert(r.kind);
             // Each grid's own numbers, the same for every kind and state.
             let pad = r.name_left - r.rect.left();
@@ -86,7 +87,7 @@ fn rows_in_a_column_share_name_mark_value_edges_and_one_baseline() {
             if !matches!(t.role, Role::Value | Role::Mark | Role::Reason) {
                 continue;
             }
-            if let Some(r) = log.rows.iter().find(|r| r.rect == t.within && r.kind != "slot") {
+            if let Some(r) = log.rows.iter().find(|r| r.rect == t.within && r.kind != "slot" && r.kind != "cell") {
                 assert!(close(t.baseline, r.name_baseline), "{at}: {:?} off the baseline of {}", t.text, r.id);
             }
         }
@@ -224,7 +225,7 @@ fn a_row_name_is_never_truncated() {
         }
         for r in &log.rows {
             let next = r.mark_start.unwrap_or(r.value_start).min(r.value_start);
-            if r.kind != "slot" && r.value_start < r.value_end {
+            if r.kind != "slot" && r.kind != "cell" && r.value_start < r.value_end {
                 assert!(r.name_right + 4.0 * s <= next, "{at}: the name of {} runs into its value", r.id);
             }
         }
@@ -322,6 +323,10 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
     every(|at, scene, log, _, _| {
         // (A scan's page has nothing to focus: B stops it.)
         if matches!(&scene.screen.layout, Layout::Start(p) if p.rows.is_empty()) {
+            return;
+        }
+        // (A hidden dock is its hint bar: nothing to focus.)
+        if matches!(&scene.screen.layout, Layout::Dock(d) if d.hidden) {
             return;
         }
         // (A game's notice over the running game: the game has the input.)
@@ -440,13 +445,22 @@ struct Rig {
     time: f64,
     held: f32,
     repeat: bool,
+    triggers: [bool; 2],
 }
 
 impl Rig {
     fn new(screen: Screen) -> Rig {
         let size = vec2(1280.0, 720.0);
-        let mut rig =
-            Rig { ctx: gallery::context(size), kit: Kit::default(), screen, size, time: 1.0, held: 0.0, repeat: false };
+        let mut rig = Rig {
+            ctx: gallery::context(size),
+            kit: Kit::default(),
+            screen,
+            size,
+            time: 1.0,
+            held: 0.0,
+            repeat: false,
+            triggers: [false; 2],
+        };
         rig.idle().idle();
         rig
     }
@@ -467,15 +481,22 @@ impl Rig {
             events,
             ..Default::default()
         };
-        let Rig { ctx, kit, screen, held, repeat, .. } = self;
+        let Rig { ctx, kit, screen, held, repeat, triggers, .. } = self;
         let mut got = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
             let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, *repeat)).collect();
-            let input = Input { pad: &pad, back_held: *held };
+            let input = Input { pad: &pad, back_held: *held, triggers: *triggers };
             got = kit.show(ui.ctx(), screen, &input).events;
         });
         out.textures_delta.clear();
         got
+    }
+
+    fn resize(&mut self, size: Vec2) {
+        self.size = size;
+        self.ctx = gallery::context(size);
+        self.kit = Kit::default();
+        self.idle().idle();
     }
 
     fn idle(&mut self) -> &mut Rig {
@@ -801,22 +822,6 @@ fn a_step_that_moved_on_ignores_next_for_half_a_second() {
     assert_eq!(r.pad(Nav::Accept), vec![Event::Button(0)]);
     r.pad(Nav::Right);
     assert_eq!(r.pad(Nav::Accept), vec![Event::Button(1)]);
-}
-
-#[test]
-fn in_the_dock_a_is_right_and_y_hides() {
-    let dock = Dock {
-        tabs: vec!["Light".into(), "Shape".into()],
-        cells: vec![Row::stepper("c", "Cell", &["a", "b", "c"], 2).saved_per_game()],
-        ..Dock::default()
-    };
-    let mut r = Rig::new(Screen { layout: Layout::Dock(dock), over: None });
-    assert_eq!(r.pad(Nav::Accept), set("c", 0));
-    assert_eq!(r.pad(Nav::Left), set("c", 1));
-    assert_eq!(r.pad(Nav::NextGroup), vec![Event::SubTab(1)]);
-    assert_eq!(r.pad(Nav::Saves), vec![Event::SaveFor("c".into())]);
-    assert_eq!(r.pad(Nav::Continue), vec![Event::DockHidden(true)]);
-    assert_eq!(r.pad(Nav::Back), vec![Event::Back]);
 }
 
 #[test]
@@ -1314,46 +1319,304 @@ fn the_wheel_adds_up_to_lines() {
 
 // ---- the dock ----
 
-fn dock(cells: Vec<Row>, hidden: bool) -> Screen {
-    let actions = vec![("Compare".into(), None), ("Save for…".into(), Some(super::Press::SaveFor))];
-    let tabs = vec!["Light".into(), "Shape".into()];
-    let dock = Dock { tabs, cells, actions, hidden, ..Dock::default() };
+fn dock_of(cells: Vec<Row>) -> Dock {
+    Dock {
+        tabs: vec!["Look".into(), "Light".into()],
+        cells,
+        triggers: Some("Compare".into()),
+        sweeps: true,
+        back: "Back".into(),
+        scope: "Game · kept for this game".into(),
+        ..Dock::default()
+    }
+}
+
+fn dock_screen(dock: Dock) -> Screen {
     Screen { layout: Layout::Dock(dock), over: None }
 }
 
+/// A stepper, a slider at its top, a switch and a long list.
+fn dock_four() -> Vec<Row> {
+    let long = ["aa", "bb", "cc", "dd", "ee", "ff", "gg"];
+    let top = Slider { min: 0.0, max: 10.0, step: 5.0, value: 10.0, ..Slider::default() };
+    vec![
+        Row::stepper("a", "Stepper", &["one", "two", "three"], 2).saved_per_game(),
+        Row::new("b", "Slider", Control::Slider(top)).saved_per_game(),
+        Row::switch("c", "Switch", ["Off", "On"], 0).saved_per_game(),
+        Row::list("d", "List", &long, 1).saved_per_game(),
+    ]
+}
+
+fn dock_rig() -> Rig {
+    Rig::new(dock_screen(dock_of(dock_four())))
+}
+
+/// N1: up and down walk the cells, left and right change the one focused.
 #[test]
-fn a_dock_action_is_one_event_however_it_is_pressed() {
-    let cells = vec![Row::stepper("c", "Cell", &["a", "b", "c"], 0).saved_per_game()];
-    let mut r = Rig::new(dock(cells, false));
-    let act = vec![Event::DockAction(1)];
-    assert_eq!(r.pad(Nav::Saves), act, "X on a cell");
-    assert_eq!(r.press(egui::Key::S), act);
-    let button = r.find("Save for…");
-    assert_eq!(r.click(button), act, "a click");
-    assert_eq!(r.pad(Nav::Saves), act, "X from the bar");
-    assert_eq!(r.pad(Nav::Accept), act, "A on the button");
+fn in_the_dock_up_and_down_walk_and_left_and_right_change() {
+    let mut r = dock_rig();
+    assert_eq!(r.on(), "a");
+    for (nav, to) in [(Nav::Down, "b"), (Nav::Down, "c"), (Nav::Up, "b")] {
+        assert_eq!((r.pad(nav), r.on()), (vec![], to.to_string()), "{nav:?}");
+    }
+    assert_eq!(r.press(egui::Key::ArrowDown), vec![]);
+    assert_eq!(r.on(), "c");
+    assert_eq!(r.pad(Nav::Right), set("c", 1));
+    assert_eq!(r.on(), "c", "a change does not move");
+    assert_eq!(r.press(egui::Key::ArrowUp), vec![]);
+    assert_eq!(r.press(egui::Key::ArrowLeft), vec![Event::Set("b".into(), Value::Number(5.0))]);
+}
+
+/// N2, N3: the ends stop, and nothing but a cell takes the focus.
+#[test]
+fn the_dock_walk_stops_at_the_ends_on_cells_only() {
+    let mut r = dock_rig();
+    r.pad(Nav::Up);
+    assert_eq!(r.on(), "a", "Up on the first goes nowhere");
+    for _ in 0..9 {
+        r.pad(Nav::Down);
+    }
+    assert_eq!(r.on(), "d", "no bar under the cells to fall into");
+    r.press(egui::Key::ArrowDown);
+    assert_eq!(r.on(), "d");
+    assert!(!r.kit.painted("Hide this") && r.kit.painted("Look"), "the tabs are labels");
+}
+
+/// N5: left and right stop at the ends; A steps a short value round.
+#[test]
+fn dock_values_stop_at_their_ends() {
+    let mut r = dock_rig();
+    assert_eq!(r.pad(Nav::Right), vec![], "the last choice");
+    assert_eq!(r.pad(Nav::Accept), set("a", 0), "A goes round");
+    r.pad(Nav::Down);
+    assert_eq!(r.pad(Nav::Right), vec![], "the slider's top");
+    r.pad(Nav::Down);
+    assert_eq!(r.pad(Nav::Left), vec![], "off stays off");
+    assert_eq!(r.pad(Nav::Accept), set("c", 1));
+}
+
+/// N6: A opens a long list, and B closes it.
+#[test]
+fn a_opens_a_long_list_in_the_dock() {
+    let mut r = dock_rig();
+    for _ in 0..3 {
+        r.pad(Nav::Down);
+    }
+    assert_eq!(r.pad(Nav::Accept), vec![]);
+    r.idle();
+    assert!(r.kit.holds_keys() && r.kit.painted("gg"), "the whole list is up");
+    assert!(r.kit.painted("Close"), "and the hint bar says how to leave it");
+    r.pad(Nav::Down);
+    assert_eq!(r.pad(Nav::Accept), set("d", 2));
+    r.pad(Nav::Accept);
+    r.idle();
+    assert_eq!(r.pad(Nav::Back), vec![]);
+    r.idle();
+    assert!(!r.kit.holds_keys(), "B closes the list, not the dock");
+}
+
+/// N7: "Save for…" is about the focused cell, from the pad and keys alike.
+#[test]
+fn x_in_the_dock_is_about_the_focused_cell() {
+    let mut r = dock_rig();
+    r.pad(Nav::Down);
+    let save = vec![Event::SaveFor("b".into())];
+    assert_eq!(r.pad(Nav::Saves), save);
+    assert_eq!(r.press(egui::Key::S), save);
+    let hint = r.find("Save for…");
+    assert_eq!(r.click(hint), save);
+    assert_eq!(r.on(), "b");
+}
+
+/// N8: a tap on a trigger is Compare on or off, a hold sweeps the divider,
+/// from any cell.
+#[test]
+fn a_trigger_tap_toggles_and_a_hold_sweeps() {
+    let mut r = dock_rig();
+    r.pad(Nav::Down);
+    for (nav, key) in [(Nav::PrevFilter, egui::Key::PageUp), (Nav::NextFilter, egui::Key::PageDown)] {
+        assert_eq!(r.pad(nav), vec![Event::Compare(None)], "a press already let go is a tap");
+        let got = r.press(key);
+        assert_eq!(got, vec![Event::Compare(None)]);
+    }
+    let hint = r.find("Compare");
+    assert_eq!(r.click(hint), vec![Event::Compare(None)], "a click on the hint");
+    r.triggers = [false, true];
+    let mut got = r.frame(&[Nav::NextFilter], Vec::new());
+    assert_eq!(got, vec![], "not yet held");
+    for _ in 0..5 {
+        got.extend(r.frame(&[], Vec::new()));
+    }
+    assert!(got.len() >= 2, "{got:?}");
+    assert!(got.iter().all(|e| matches!(e, Event::Compare(Some(by)) if *by > 0.0)), "{got:?}");
+    r.triggers = [false, false];
+    assert_eq!(r.frame(&[], Vec::new()), vec![], "a sweep's end is no tap");
+    assert_eq!(r.on(), "b", "the cell keeps the focus");
 }
 
 #[test]
-fn a_hidden_dock_starts_on_show_and_the_mouse_works_both() {
-    let cells = vec![Row::stepper("c", "Cell", &["a", "b", "c"], 0)];
-    let mut r = Rig::new(dock(cells.clone(), false));
-    r.pad(Nav::Down);
-    r.screen = dock(cells.clone(), true);
-    r.idle().idle();
+fn a_tap_is_reported_on_release() {
+    let mut r = dock_rig();
+    r.triggers = [true, false];
+    assert_eq!(r.frame(&[Nav::PrevFilter], Vec::new()), vec![]);
+    r.triggers = [false, false];
+    assert_eq!(r.frame(&[], Vec::new()), vec![Event::Compare(None)]);
+}
+
+/// N9: hidden, the hint bar says what Y, B and A do there, by name.
+#[test]
+fn a_hidden_dock_says_where_b_goes() {
+    let hidden = Dock { hidden: true, back: "Back to Settings".into(), note: "Game".into(), ..dock_of(dock_four()) };
+    let mut r = Rig::new(dock_screen(hidden));
+    r.pad(Nav::Up);
+    assert!(r.kit.painted("Show the settings") && r.kit.painted("Back to Settings"));
     assert_eq!(r.pad(Nav::Accept), vec![Event::DockHidden(false)]);
-    let back = r.find("Back");
-    assert_eq!(r.click(back), vec![Event::Back]);
-    r.screen = dock(cells, false);
-    r.idle().idle();
-    let hide = r.find("Hide");
-    assert_eq!(r.click(hide), vec![Event::DockHidden(true)]);
-    let name = r.find("Cell");
-    assert_eq!(r.click(name), vec![], "the name only focuses");
-    let value = r.find("a");
-    assert_eq!(r.click(value), set("c", 1));
-    let shape = r.find("Shape");
-    assert_eq!(r.click(shape), vec![Event::SubTab(1)]);
+    assert_eq!(r.press(egui::Key::Enter), vec![Event::DockHidden(false)]);
+    assert_eq!(r.pad(Nav::Continue), vec![Event::DockHidden(false)]);
+    assert_eq!(r.press(egui::Key::T), vec![Event::DockHidden(false)]);
+    assert_eq!(r.pad(Nav::Back), vec![Event::Back]);
+    let hint = r.find("Show the settings");
+    assert_eq!(r.click(hint), vec![Event::DockHidden(false)]);
+}
+
+/// LB and RB change tab and stop at the ends; Y hides; B leaves.
+#[test]
+fn the_docks_tabs_stop_at_the_ends() {
+    let mut r = dock_rig();
+    assert_eq!(r.pad(Nav::PrevGroup), vec![]);
+    assert_eq!(r.pad(Nav::NextGroup), vec![Event::SubTab(1)]);
+    assert_eq!(r.press(egui::Key::Tab), vec![Event::SubTab(1)]);
+    let light = r.find("Light");
+    assert_eq!(r.click(light), vec![Event::SubTab(1)]);
+    assert_eq!(r.pad(Nav::Continue), vec![Event::DockHidden(true)]);
+    assert_eq!(r.pad(Nav::Back), vec![Event::Back]);
+    assert_eq!(r.press(egui::Key::Escape), vec![Event::Back]);
+}
+
+/// N11: the mouse focuses with a click, changes with the arrows, and a second
+/// click on the focused list or switch opens or flips it.
+#[test]
+fn the_mouse_in_the_dock() {
+    let mut r = dock_rig();
+    let mid = r.find("Switch") + vec2(0.0, 24.0);
+    assert_eq!(r.click(mid), vec![], "the first click focuses");
+    assert_eq!(r.on(), "c");
+    assert_eq!(r.click(mid), set("c", 1), "the second flips a switch");
+    let arrow = |r: &Rig, id: &str, right: f32| {
+        let rect = r.kit.row_rect(id).expect("a cell");
+        let s = rect.height() / grid::CELL_H;
+        pos2(rect.right() - right * s, rect.top() + 14.0 * s)
+    };
+    let (less, more) = (arrow(&r, "a", 29.0), arrow(&r, "a", 13.0));
+    assert_eq!(r.click(less), set("a", 1));
+    assert_eq!(r.on(), "a");
+    assert_eq!(r.click(more), vec![], "it stops at the end");
+    let list = r.find("List") + vec2(0.0, 24.0);
+    assert_eq!(r.click(list), vec![]);
+    assert!(!r.kit.holds_keys());
+    r.click(list);
+    r.idle();
+    assert!(r.kit.holds_keys(), "the second click opens the list");
+}
+
+/// Six hints at most, Compare never dropped, at every shape.
+#[test]
+fn the_docks_hint_bar_keeps_six_entries_at_most() {
+    let cells = dock_four();
+    for size in SIZES {
+        for accept in [None, Some("Take photo".to_string())] {
+            for (i, row) in cells.iter().enumerate() {
+                for source in [Source::Pad, Source::Keys] {
+                    let d = Dock { accept: accept.clone(), ..dock_of(cells.clone()) };
+                    let layout = Layout::Dock(d);
+                    let bar = super::hints::bar(
+                        &layout,
+                        None,
+                        super::hints::Focused::Row(row),
+                        source,
+                        super::hints::Waiting::No,
+                    );
+                    assert!(bar.hints.len() <= super::bar::HINTS, "{i} {:?}", bar.hints);
+                    assert!(bar.hints.iter().any(|h| h.what == "Compare"));
+                    let mut rig = Rig::new(Screen { layout, over: None });
+                    rig.resize(vec2(size.0 as f32, size.1 as f32));
+                    rig.kit.set_source(source);
+                    for _ in 0..i {
+                        rig.pad(Nav::Down);
+                    }
+                    rig.kit.set_source(source);
+                    rig.idle();
+                    for h in &bar.hints {
+                        assert!(rig.kit.painted(&h.what), "{size:?} {source:?}: {} is not drawn", h.what);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cell_that_cant_change_takes_the_focus_and_does_nothing() {
+    let off = Row::stepper("o", "Off cell", &["a", "b"], 0).saved_per_game().unavailable("Frame is off");
+    let mut r = Rig::new(dock_screen(dock_of(vec![off.changed("This game")])));
+    assert_eq!(r.on(), "o");
+    for nav in [Nav::Left, Nav::Right, Nav::Accept, Nav::Saves] {
+        assert_eq!(r.pad(nav), vec![], "{nav:?}");
+    }
+    assert!(!r.kit.painted("Save for…"));
+    assert!(r.kit.painted_part("Frame is off."), "the help says why");
+}
+
+#[test]
+fn view_takes_back_from_the_tab_line() {
+    let mut r = Rig::new(dock_screen(Dock { undo: Some("Curve".into()), ..dock_of(dock_four()) }));
+    assert_eq!(r.pad(Nav::View), vec![Event::Undo]);
+    assert_eq!(r.key(egui::Key::Z, egui::Modifiers::COMMAND), vec![Event::Undo]);
+    let undo = r.find("Undo Curve");
+    assert_eq!(r.click(undo), vec![Event::Undo]);
+}
+
+/// The height, the cells' width and the text's edges are the same on every
+/// tab and with a lone cell, and are the page frame's.
+#[test]
+fn the_dock_keeps_one_height_and_the_frames_edges() {
+    for size in [vec2(1280.0, 720.0), vec2(1920.0, 1080.0), vec2(3440.0, 1440.0), vec2(1024.0, 768.0)] {
+        let mut seen: Option<(Rect, f32)> = None;
+        for cells in [dock_four(), dock_four()[..1].to_vec()] {
+            let mut r = Rig::new(dock_screen(dock_of(cells)));
+            r.resize(size);
+            let s = theme::scale(&r.ctx);
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let (left, right) = grid::frame(screen, s);
+            let cell = r.kit.row_rect("a").expect("a cell");
+            assert!(close(cell.left(), left), "{size:?}: cell at {}, frame {left}", cell.left());
+            let tabs = r.kit.log.texts.iter().find(|t| t.text == "LB" || t.text == "Shift+Tab").expect("a cap");
+            assert!(tabs.ink.left() > left && tabs.ink.left() < left + 16.0 * s, "{size:?}");
+            let help = r.kit.log.texts.iter().find(|t| t.text.starts_with("Stepper. ")).expect("help");
+            assert!((help.ink.left() - left).abs() < 3.0 * s, "{size:?}: help at {}", help.ink.left());
+            let scope = r.kit.log.texts.iter().find(|t| t.text.starts_with("Game · ")).map(|t| t.ink.right());
+            assert!(scope.is_none_or(|x| x <= right), "{size:?}");
+            let strip = r.kit.log.painted.iter().map(|p| p.top()).filter(|t| *t > size.y / 2.0);
+            let top = strip.fold(f32::MAX, f32::min);
+            if let Some((other, was)) = seen {
+                assert!(close(other.width(), cell.width()), "{size:?}: a lone cell is no wider");
+                assert!(close(was, top), "{size:?}: the same height");
+            }
+            seen = Some((cell, top));
+        }
+    }
+}
+
+/// In two lines the cells run down each column.
+#[test]
+fn at_four_three_down_is_the_cell_below() {
+    let mut r = dock_rig();
+    r.resize(vec2(1024.0, 768.0));
+    let at = |r: &Rig, id: &str| r.kit.row_rect(id).expect("a cell");
+    assert!(close(at(&r, "a").left(), at(&r, "b").left()) && at(&r, "b").top() > at(&r, "a").bottom());
+    assert!(at(&r, "c").left() > at(&r, "a").right());
+    r.pad(Nav::Down);
+    assert_eq!(r.on(), "b");
 }
 
 #[test]
@@ -1363,7 +1626,7 @@ fn dock_cells_show_lists_and_presets() {
         Row::list("l", "List", &["aa", "bb", "cc", "dd", "ee", "ff", "gg"], 1),
         Row::new("p", "Preset", Control::Presets { cards, at: 1 }),
     ];
-    let mut r = Rig::new(dock(cells, false));
+    let mut r = Rig::new(dock_screen(dock_of(cells)));
     r.find("bb");
     r.find("Vivid");
     assert_eq!(r.pad(Nav::Right), set("l", 2));
@@ -1405,7 +1668,7 @@ fn a_layout_has_one_text_edge_per_column() {
 fn rows_have_the_same_edges_in_every_layout() {
     every(|at, scene, log, _, s| {
         let side = matches!(scene.screen.layout, Layout::Side(_));
-        for r in log.rows.iter().filter(|r| r.kind != "slot") {
+        for r in log.rows.iter().filter(|r| r.kind != "slot" && r.kind != "cell") {
             let over = log.rows.iter().any(|_| scene.screen.over.is_some() || scene.open.is_some());
             if side && !over {
                 assert!(close(r.name_left - r.rect.left(), grid::SIDE_NAME_PAD * s), "{at}: {}", r.id);

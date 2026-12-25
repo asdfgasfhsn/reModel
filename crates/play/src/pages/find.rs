@@ -5,8 +5,12 @@ use super::Section;
 use crate::kit::spec::{List, ListItem};
 
 /// The names rows had, for those who know them.
-const OLD_NAMES: [(&str, &str); 6] = [
+const OLD_NAMES: [(&str, &str); 10] = [
     ("temporal", "temporal smoothing"),
+    ("shading", "lighting"),
+    ("bloom", "glow"),
+    ("screen_glow", "screen glow"),
+    ("smoothing", "shimmer reduction, temporal smoothing"),
     ("smooth", "smooth motion"),
     ("hud_edges", "wide screens"),
     ("steer_smooth", "smoothing"),
@@ -30,6 +34,8 @@ pub(super) struct Found {
     pub controls: Option<(usize, Option<usize>)>,
     /// "Picture · Fine tuning".
     pub place: String,
+    /// The live dock's cell, which choosing it opens.
+    pub dock: bool,
 }
 
 pub(super) struct Find {

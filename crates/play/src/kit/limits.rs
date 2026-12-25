@@ -17,7 +17,6 @@ pub const SIDE_EXTRA: &str = "wheel-force";
 /// The dock.
 pub const DOCK_CELLS: usize = 6;
 pub const DOCK_TABS: usize = 6;
-pub const DOCK_ACTIONS: usize = 3;
 /// Step by step.
 pub const STEPS: usize = 5;
 pub const STEP_BUTTONS: usize = 3;
@@ -147,7 +146,6 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 rows.extend(d.cells.iter());
                 many(&mut out, &at, "cells", d.cells.len(), DOCK_CELLS);
                 many(&mut out, &at, "tabs", d.tabs.len(), DOCK_TABS);
-                many(&mut out, &at, "actions", d.actions.len(), DOCK_ACTIONS);
                 at
             }
             Layout::Steps(s) => {

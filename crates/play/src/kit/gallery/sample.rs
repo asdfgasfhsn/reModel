@@ -418,32 +418,43 @@ fn cheats() -> Layout {
 }
 
 fn dock_cells() -> Vec<Row> {
-    vec![brightness("bright", "Brightness", 0.0), brightness("gamma", "Gamma", -10.0), black_level()]
+    let mut cells = vec![brightness("bright", "Brightness", 0.0), brightness("gamma", "Gamma", -10.0), black_level()];
+    for c in &mut cells {
+        c.help = "A made-up line about what this setting does.".into();
+    }
+    cells
 }
 
 fn dock(cells: Vec<Row>, pattern: bool, tab: usize, hidden: bool) -> Layout {
-    let tabs = ["Style", "Light", "Rendering", "Shape", "Frame"];
+    let tabs = ["Look", "Light", "Shape", "Frame", "Rendering"];
     Layout::Dock(Dock {
-        section: format!("Picture · {}", tabs[tab]),
-        game: GAME.into(),
+        scope: format!("{GAME} · kept for this game"),
+        scope_narrow: "Kept for this game".into(),
         tabs: tabs.iter().map(|s| s.to_string()).collect(),
         tab,
         cells,
-        pattern: pattern.then(|| "Turn down until the two darkest steps just merge.".into()),
-        actions: vec![("Compare".into(), None), ("Save for…".into(), Some(Press::SaveFor))],
+        pattern: pattern.then(|| "Turn Black level down until the two darkest steps just merge.".into()),
+        triggers: Some("Compare".into()),
+        sweeps: true,
+        back: if hidden { "Back to the menu" } else { "Back" }.into(),
+        note: GAME.into(),
         hidden,
         ..Dock::default()
     })
 }
 
 fn rendering_cells() -> Vec<Row> {
-    let s = |id: &str, name: &str, choices: &[&str], at| Row::stepper(id, name, choices, at).dock();
+    let s = |id: &str, name: &str, choices: &[&str], at| {
+        let mut row = Row::stepper(id, name, choices, at).saved_per_game();
+        row.help = "A made-up line about what this setting does.".into();
+        row
+    };
     vec![
         s("res", "Render resolution", &["Screen", "75%"], 0),
-        s("shimmer", "Shimmer reduction", &["Off", "On"], 1),
+        s("shimmer", "Depth buffer", &["Off", "On"], 1),
         s("edges", "Edge smoothing", &["Off", "4x", "8x"], 1).changed("This game"),
-        s("lighting", "Lighting", &["Flat", "Smooth"], 1),
-        s("glow", "Glow", &["Off", "Light"], 0).unavailable("Needs Sharp"),
+        s("lighting", "Shading", &["Flat", "Smooth"], 1),
+        s("glow", "Bloom", &["Off", "Light"], 0).unavailable("Needs Sharp"),
         s("mask", "Mask", &["None", "Slot", "Grille"], 0),
     ]
 }
@@ -672,7 +683,6 @@ fn samples_of_everything() -> Vec<Scene> {
     out.push(scene("side-cheats", cheats()).on("time"));
     out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
     out.push(scene("dock-rendering", dock(rendering_cells(), false, 2, false)).on("edges"));
-    out.push(scene("dock-bar", dock(dock_cells(), true, 1, false)).at(super::super::dock::action_id(0)));
     out.push(scene("dock-hidden", dock(Vec::new(), false, 1, true)).keys());
     let mut lists = dock_cells();
     lists.push(Row::list("res", "Render resolution", &["Screen", "a", "b", "c", "d", "e", "f"], 0));

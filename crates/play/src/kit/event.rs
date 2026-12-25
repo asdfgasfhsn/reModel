@@ -102,6 +102,8 @@ pub struct Input<'a> {
     pub pad: &'a [(Nav, bool)],
     /// How long B has been held, seconds (0: not held).
     pub back_held: f32,
+    /// LT and RT are down.
+    pub triggers: [bool; 2],
 }
 
 /// What a row was set to.
@@ -154,7 +156,11 @@ pub enum Event {
     /// A toast's button, by the toast's id.
     ToastButton(String),
     DockHidden(bool),
-    DockAction(usize),
+    /// A on a dock that gives it one job.
+    DockAccept,
+    /// LT or RT on a dock that sweeps: a tap (None), or a hold, by how far
+    /// along the picture to move this frame (left is negative).
+    Compare(Option<f32>),
     /// A page's own action ([`super::spec::Page::actions`]), by its index.
     PageAction(usize),
 }

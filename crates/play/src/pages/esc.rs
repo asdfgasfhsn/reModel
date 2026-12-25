@@ -1,7 +1,7 @@
 //! The Esc menu on the kit's side panel, and its two short pages: Save slots
 //! and Cheats.
 
-use super::{picture, sound, Cx, Did, Keys, Out, Target, Wired};
+use super::{sound, tune, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
 use crate::menu::{Action, View, SLOTS};
@@ -175,7 +175,17 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     if facts.stopped {
         middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
     }
-    middle.extend(borrowed(cx, out, picture::build, &["preset"]));
+    let picture = Row::link(tune::PANEL, "Picture", cx.s.preset.label());
+    out.wired.push(Wired {
+        id: tune::PANEL.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| {
+            if matches!(did, Did::Activate) {
+                t.tune = Some((0, "preset".into(), tune::PANEL.into()));
+            }
+        }),
+    });
+    middle.push(Entry::Row(picture));
     // (A game with a music board has the effects' level here.)
     middle.extend(borrowed(cx, out, sound::build, &["sfx_db"]));
     let mut settings = Row::link("settings", "Settings", "");

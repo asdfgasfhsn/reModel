@@ -429,25 +429,38 @@ pub struct Meter {
     pub watched: bool,
 }
 
-/// L3: the live dock.
+/// L3: the live dock. Its hint bar is written from these and from the focused
+/// cell.
 #[derive(Clone, Debug, Default)]
 pub struct Dock {
-    /// The chip, top left: "Picture · Light", and the game.
-    pub section: String,
-    pub game: String,
+    /// The right of the tab line: what a change applies to, and the shorter
+    /// words for 4:3.
+    pub scope: String,
+    pub scope_narrow: String,
+    /// In its place: the last change View takes back, by name.
+    pub undo: Option<String>,
     pub tabs: Vec<String>,
     pub tab: usize,
-    /// Up to 6 cells: rows with a Stepper, Switch or Slider; a Link is a
-    /// button, its value the key that does it too.
+    /// Up to 6 cells: rows with a Stepper, Switch, Slider or List; a Link is
+    /// a button; a Strip is time.
     pub cells: Vec<Row>,
-    /// Keep the cells in one row at 4:3 too (photo mode's).
-    pub one_row: bool,
-    /// What the keys do just now, over the dock (Compare's divider).
-    pub hint: Option<String>,
-    /// A test pattern in the place of three cells, with its caption.
+    /// A test pattern beside the cells, with its caption.
     pub pattern: Option<String>,
-    /// Up to 3 actions, each with the press that also does it.
-    pub actions: Vec<(String, Option<super::Press>)>,
+    /// What A does wherever the focus is ([`super::Event::DockAccept`]), but
+    /// on a button.
+    pub accept: Option<String>,
+    /// What the hint bar calls LT and RT.
+    pub triggers: Option<String>,
+    /// LT and RT are the kit's to tell a tap from a hold
+    /// ([`super::Event::Compare`]).
+    pub sweeps: bool,
+    /// Keys that are not the kit's own for these presses (photo mode's),
+    /// for the caps.
+    pub keys: &'static [(super::Press, &'static str)],
+    /// What B does, by name.
+    pub back: String,
+    /// Hidden: the note at the hint bar's right.
+    pub note: String,
     pub hidden: bool,
 }
 

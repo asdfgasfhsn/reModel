@@ -13,7 +13,7 @@ use crate::settings::{filter_key, filter_row_keys, FilterTuning, Preset, PICTURE
 pub(super) const FINE: &str = "fine";
 
 /// The height the render resolutions are listed for with no game on screen.
-const HEIGHT: u32 = 1080;
+pub(super) const HEIGHT: u32 = 1080;
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
     if cx.live {
@@ -143,7 +143,7 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
     });
     rows.push(out.slider(
         cx,
-        ("screen_glow", "Screen glow"),
+        ("screen_glow", "CRT glow"),
         keys(3),
         percent(now.glow, Some("Off")),
         "Light spread in the glass.",
@@ -187,14 +187,29 @@ fn top(cx: &Cx, out: &mut Out) {
         Did::Activate => t.filters = true,
         Did::Set(_) => {}
     });
-    // Over a game, beside the picture as the arcade had it.
+    // Over a game, the dock is the first thing here.
+    if cx.view.playing.is_some() && cx.view.picture.is_some() {
+        let value = match s.shader {
+            gpu::Filter::Off => s.preset.label().to_string(),
+            f => format!("{}, {}", s.preset.label(), f.label()),
+        };
+        let row = Row::link(super::tune::OVER, "Tune over the game", &value)
+            .help("Picture style, screen filter, light, shape, frame and rendering, set on the game's own picture.");
+        let over = out.row(cx, row, &[], |t, did| {
+            if matches!(did, Did::Activate) {
+                t.tune = Some((0, "preset".into(), super::tune::OVER.into()));
+            }
+        });
+        out.group("", vec![over]);
+    }
+    // Beside the picture as the arcade had it.
     let mut style = vec![cards, filter];
     if cx.view.playing.is_some() && cx.view.link.is_none() && cx.view.picture.is_some() {
         let row = Row::link(super::tune::COMPARE, "Compare", "")
             .help("The picture as the arcade had it, beside yours, over the game.");
         style.push(out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
-                t.tune = Some((0, super::tune::COMPARE.to_string(), true));
+                t.tune = Some((0, "preset".into(), super::tune::COMPARE.into()));
             }
         }));
     }
@@ -292,7 +307,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
     let list = [(gpu::Shading::Flat, "Flat"), (gpu::Shading::Vertex, "Blended"), (gpu::Shading::Pixel, "Per pixel")];
     let list = list.iter().map(|(v, n)| (*v, n.to_string())).collect();
     let help = "Flat is the board's own. Blended smooths light across polygons; per pixel does each dot.";
-    let mut light = out.pick(cx, ("shading", "Lighting"), &["shading"], list, &s.shading, help, |t, v| t.s.shading = v);
+    let mut light = out.pick(cx, ("shading", "Shading"), &["shading"], list, &s.shading, help, |t, v| t.s.shading = v);
     let note = menu::lighting_note(s);
     if let (Entry::Row(row), false) = (&mut light, note.is_empty()) {
         row.scope_line = Some(note.into());
@@ -301,7 +316,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
     let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
     if view.temporal_supported {
         let list = strengths(&BLOOM, s.bloom);
-        rows.push(out.pick(cx, ("bloom", "Glow"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
+        rows.push(out.pick(cx, ("bloom", "Bloom"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
     }
     out.group("Rendering", rows);
 
@@ -319,7 +334,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
     });
     let (id, help) = (("crease", "Crease angle"), "Faces meeting more sharply than this keep a hard edge.");
     rows.push(if s.shading == gpu::Shading::Flat {
-        out.unavailable(cx, id, &["crease"], "Lighting is Flat", help)
+        out.unavailable(cx, id, &["crease"], "Shading is Flat", help)
     } else {
         let game = view.game.map_or(romset::Shading::DEFAULT.crease, |g| g.shading.crease);
         let mut list = vec![(gpu::CREASE_AUTO, format!("As the game ({game}°)"))];
@@ -329,7 +344,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
         }
         out.pick(cx, id, &["crease"], list, &s.crease, help, |t, v| t.s.crease = v)
     });
-    let why = if s.shading == gpu::Shading::Flat { "Lighting is Flat" } else { "Crease angle is 0°" };
+    let why = if s.shading == gpu::Shading::Flat { "Shading is Flat" } else { "Crease angle is 0°" };
     let (id, help) = (
         ("shading_fine", "Blend brightness levels"),
         "No banding on large smooth surfaces. Off keeps the game's 64 levels.",

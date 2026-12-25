@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
+use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -98,6 +98,9 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         out.note = "Stops by itself after 10 s".into();
         return out;
     }
+    if let (Layout::Dock(d), None) = (layout, over) {
+        return dock(d, focused, source);
+    }
     match over {
         Some(Over::Question(_)) => {
             h.push(hint(vec![Cap::Arrows], "Button", Some(Press::Right), Rank::Normal));
@@ -175,7 +178,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             } else if row.changed.is_some() && pad {
                 h.push(one(Press::SaveFor, "Remove", Rank::Normal));
             }
-            if row.dock && !matches!(layout, Layout::Dock(_)) {
+            if row.dock {
                 let press = if pad { Press::Extra } else { Press::Tune };
                 h.push(one(press, "Tune over the game", Rank::First));
             }
@@ -234,4 +237,61 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Layout::Start(_) | Layout::Under => {}
     }
     out
+}
+
+/// The dock's hint bar: six entries at most, Y's "Hide" only where the rest
+/// leave room for it.
+fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
+    let cap = |press: Press, source| dock_cap(d, press, source);
+    let one = |press: Press, what: &str, rank| hint(vec![cap(press, source)], what, Some(press), rank);
+    // (A pair of keys that stands for one cap of arrows.)
+    let arrows = |one: Cap, a: Press, b: Press| match (source, d.keys.iter().any(|k| k.0 == a)) {
+        (Source::Keys, true) => vec![cap(a, source), cap(b, source)],
+        _ => vec![one],
+    };
+    let back = one(Press::Back, &d.back, Rank::Last);
+    let mut out = Bar::default();
+    let h = &mut out.hints;
+    if d.hidden {
+        h.push(one(Press::Extra, "Show the settings", Rank::Normal));
+        if let Some(what) = &d.accept {
+            h.push(one(Press::Accept, what, Rank::Normal));
+        }
+        h.push(back);
+        out.note.clone_from(&d.note);
+        return out;
+    }
+    h.push(hint(arrows(Cap::UpDown, Press::Up, Press::Down), "Setting", Some(Press::Down), Rank::Normal));
+    h.push(hint(arrows(Cap::Arrows, Press::Left, Press::Right), "Change", Some(Press::Right), Rank::Normal));
+    let row = match focused {
+        Focused::Row(r) if r.unavailable.is_none() => Some(r),
+        _ => None,
+    };
+    let button = row.is_some_and(|r| matches!(r.control, Control::Link { .. }));
+    match &d.accept {
+        Some(what) if !button => h.push(one(Press::Accept, what, Rank::Normal)),
+        _ if button => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        _ if row.is_some_and(|r| matches!(r.control, Control::List { .. })) => {
+            h.push(one(Press::Accept, "List", Rank::Normal))
+        }
+        _ => {}
+    }
+    if row.is_some_and(|r| r.scope == Scope::PerGame) {
+        h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+    }
+    if let Some(what) = &d.triggers {
+        let caps = vec![cap(Press::SubPrev, source), cap(Press::SubNext, source)];
+        h.push(hint(caps, what, Some(Press::SubNext), Rank::Last));
+    }
+    if h.len() < 5 {
+        h.push(one(Press::Extra, "Hide", Rank::Normal));
+    }
+    h.push(back);
+    out
+}
+
+/// The cap for `press` on the dock: its own key where it has one.
+pub(super) fn dock_cap(d: &Dock, press: Press, source: Source) -> Cap {
+    let own = d.keys.iter().find(|k| k.0 == press).filter(|_| source == Source::Keys);
+    own.map_or_else(|| cap(press, source), |k| Cap::Key(k.1))
 }

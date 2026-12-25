@@ -371,7 +371,6 @@ crates/play/src/netpage.rs	ui.label(dim(status.clone()));
 crates/play/src/netpage.rs	ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(theme::YELLOW));
 crates/play/src/netpage.rs	ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(theme::YELLOW));
 crates/play/src/netpage.rs	ui.label(theme::heading(ui.ctx(), &format!("{lan}:{port}"), 30.0));
-crates/play/src/pages/tune.rs	//! the picture, a tab each for Style, Light, Rendering, Shape and Frame, and
 crates/play/src/photo/dock.rs	let line = Stroke::new(1.0, Color32::from_white_alpha(90));
 crates/play/src/photo/dock.rs	let p = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::unique("photo-thirds")));
 crates/play/src/photo/dock.rs	use egui::{vec2, Color32, Id, Order, Rect, Stroke};

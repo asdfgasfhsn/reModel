@@ -341,6 +341,8 @@ impl ShapeNote {
 pub struct ShapeFacts {
     /// The frame in use has no extend spans (it cannot follow a wider picture).
     pub no_spans: bool,
+    /// The window leaves room beside the frame, which "Side fill" fills.
+    pub sides: bool,
     /// Set where what is drawn differs from the Screen shape row.
     pub note: Option<ShapeNote>,
 }
@@ -1285,7 +1287,7 @@ mod tests {
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
         let rows = [
-            "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
+            "resume", "qsave", "qload", "slots", "photo", "cheats", "picture", "sfx_db", "settings", "reset", "report",
             "games", "quit",
         ];
         let mut r = Rig::with_cheats("topskatr");
@@ -1355,15 +1357,18 @@ mod tests {
         assert_eq!(r.names(), ["resume"]);
     }
 
-    /// Picture style and Volume are the settings' own rows, changed where
-    /// they stand.
+    /// Picture opens the dock on the style; Volume is the settings' own row,
+    /// changed where it stands.
     #[test]
-    fn the_panels_style_and_volume_change_the_settings() {
+    fn the_panels_picture_and_volume_change_the_settings() {
         let mut r = Rig::new("topskatr");
-        r.run(&[&[]]).go("preset");
+        r.run(&[&[]]).take("picture");
+        assert_eq!(r.on(), "preset", "{:?}", r.texts);
         let was = r.s.preset;
-        r.run(&[&[Nav::Right], &[]]);
+        r.run(&[&[Nav::Right], &[], &[]]);
         assert_ne!(r.s.preset, was);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!(r.on(), "picture");
         r.go("sfx_db");
         let was = r.s.sfx_db;
         r.run(&[&[Nav::Right], &[]]);
@@ -1404,21 +1409,20 @@ mod tests {
         }
     }
 
-    /// A press on the panel's Picture style does not lose a Custom picture:
-    /// stepping back brings it, also after the menu was closed or the
-    /// settings opened.
+    /// Stepping the dock's style does not lose a Custom picture: stepping
+    /// back brings it, also after the menu was closed.
     #[test]
     fn a_custom_picture_survives_the_menu_closing() {
         let mut r = Rig::new("topskatr");
         r.s.preset = Preset::Custom;
         (r.s.aa, r.s.bloom, r.s.depth) = (8, 50, true);
-        r.run(&[&[]]).go("preset").run(&[&[Nav::Right], &[]]);
+        r.run(&[&[]]).take("picture").run(&[&[Nav::Left], &[], &[]]);
         assert_ne!(r.s.preset, Preset::Custom);
         r.menu.open = false;
         r.run(&[&[]]);
         r.menu.open = true;
-        r.run(&[&[]]).take("settings").run(&[&[Nav::Back], &[], &[]]).go("preset");
-        r.run(&[&[Nav::Left], &[]]);
+        r.run(&[&[]]).take("picture");
+        r.run(&[&[Nav::Right], &[], &[]]);
         assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.depth), (Preset::Custom, 8, 50, true));
     }
 
@@ -1431,101 +1435,82 @@ mod tests {
         r
     }
 
-    /// T (the pad's Y) on a row the live dock has opens it on that row's tab
-    /// and cell, over the game; Back returns to the row.
+    /// The Picture page's first row and the Esc panel's Picture are the ways
+    /// in; B returns to them. Y on a settings row is no way in.
     #[test]
-    fn t_on_a_picture_row_opens_the_dock_on_it() {
+    fn the_dock_is_opened_from_one_row_and_returns_to_it() {
         use crate::pages::Section;
-        for (section, id, chip) in [
-            (Section::Picture, "preset", "PICTURE · STYLE"),
-            (Section::Picture, "brightness", "PICTURE · LIGHT"),
-            (Section::Screen, "wide", "SCREEN · SHAPE"),
-            (Section::Screen, "edge_glow", "SCREEN · FRAME"),
-        ] {
-            let mut r = at_row(section, id);
-            r.key(egui::Key::T).run(&[&[], &[]]);
-            assert!(r.shows(chip) && r.shows("Hide") && r.shows("Save for…"), "{id}: {:?}", r.texts);
-            assert_eq!(r.on(), id, "on its cell");
-            r.run(&[&[Nav::Back], &[], &[]]);
-            assert!(!r.shows(chip) && r.shows("Fullscreen") == (section == Section::Screen), "{id}: {:?}", r.texts);
-            assert_eq!((r.menu.page, r.on()), (Page::Pages, id));
-            assert!(r.actions.is_empty(), "{id}: {:?}", r.names());
-        }
-    }
-
-    /// The panel's Picture style has it too, and returns to the panel.
-    #[test]
-    fn the_dock_from_the_panel_returns_to_it() {
+        let mut r = at_row(Section::Picture, "brightness");
+        r.key(egui::Key::T).run(&[&[Nav::Continue], &[], &[]]);
+        assert!(!r.shows("Rendering"), "{:?}", r.texts);
+        let mut r = at_row(Section::Picture, "tune-over");
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert!(r.shows("Rendering") && r.shows("Save for…"), "{:?}", r.texts);
+        assert_eq!(r.on(), "preset");
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.page, r.on()), (Page::Pages, "tune-over"));
         let mut r = Rig::new("daytona");
-        r.run(&[&[]]).go("preset");
-        r.key(egui::Key::T).run(&[&[], &[]]);
-        assert!(r.shows("PICTURE · STYLE"), "{:?}", r.texts);
-        let was = r.s.preset;
-        r.run(&[&[Nav::Right], &[], &[]]);
-        assert_ne!(r.s.preset, was, "the cell changes the style");
-        r.key(egui::Key::Escape).run(&[&[], &[]]);
-        assert!(r.shows("Resume"), "{:?}", r.texts);
-        assert_eq!((r.menu.page, r.on()), (Page::Pause, "preset"));
+        r.run(&[&[]]).take("picture");
+        assert_eq!(r.on(), "preset");
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.page, r.on()), (Page::Pause, "picture"));
+        // The cell left is the cell come back to.
+        r.run(&[&[Nav::Accept], &[], &[]]).run(&[&[Nav::Down], &[], &[]]);
+        assert_eq!(r.on(), "shader");
+        r.run(&[&[Nav::Back], &[], &[]]).run(&[&[Nav::Accept], &[], &[]]);
+        assert_eq!(r.on(), "shader");
         // The menu closed with the dock up: it opens on the panel again.
-        r.key(egui::Key::T).run(&[&[], &[]]);
         r.menu.open = false;
         r.run(&[&[]]);
         r.menu.open = true;
         r.run(&[&[], &[]]);
-        assert!(r.shows("Resume") && !r.shows("PICTURE · STYLE"), "{:?}", r.texts);
+        assert!(r.shows("Resume") && !r.shows("Rendering"), "{:?}", r.texts);
     }
 
     #[test]
-    fn a_dock_cell_changes_its_setting_and_hides_with_t_on_the_bar() {
-        use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "brightness");
-        r.key(egui::Key::T).run(&[&[], &[]]);
+    fn a_dock_cell_changes_its_setting_and_hides_with_t() {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
         r.run(&[&[Nav::Right], &[], &[]]);
         assert_eq!(r.s.brightness, 1);
-        assert!(r.shows("Turn down until"), "the test strip: {:?}", r.texts);
-        // LB and RB change tab.
-        r.key(egui::Key::Tab).run(&[&[], &[]]);
-        assert!(r.shows("PICTURE · RENDERING"), "{:?}", r.texts);
+        assert!(r.shows("Turn Black level down"), "the test strip: {:?}", r.texts);
         // Y hides the dock, and shows it again.
         r.key(egui::Key::T).run(&[&[], &[]]);
-        assert!(r.shows("Show") && !r.shows("Rendering ·") && !r.shows("Shape"), "{:?}", r.texts);
+        assert!(r.shows("Show the settings") && !r.shows("Shape"), "{:?}", r.texts);
         r.key(egui::Key::T).run(&[&[], &[]]);
         assert!(r.shows("Shape"), "{:?}", r.texts);
     }
 
-    /// Compare: the Picture page's button opens the dock with it on; on its
-    /// button left and right move the divider, Up goes back to the cells.
+    /// Compare: the Picture page's row opens the dock with it on; a trigger
+    /// turns it off and on, from any cell, and it ends with the dock.
     #[test]
-    fn compare_from_the_picture_page_moves_the_divider() {
+    fn compare_from_the_picture_page_turns_off_with_a_trigger() {
         use crate::pages::Section;
         let mut r = at_row(Section::Picture, "compare");
         assert_eq!(r.menu.wipe_rect(), None);
         r.run(&[&[Nav::Accept], &[], &[], &[]]);
-        assert!(r.shows("Compare: on") && r.shows("move the divider"), "{:?}", r.texts);
-        let half = r.menu.wipe_rect().expect("the before picture").2;
-        r.run(&[&[Nav::Left], &[], &[]]);
-        assert!(r.menu.wipe_rect().unwrap().2 < half);
-        r.key(egui::Key::ArrowRight).key(egui::Key::ArrowRight).run(&[&[]]);
-        assert!(r.menu.wipe_rect().unwrap().2 > half);
-        r.run(&[&[Nav::Up], &[], &[]]);
-        assert_eq!(r.on(), "preset", "back to the cells");
-        assert!(!r.shows("move the divider"), "{:?}", r.texts);
+        assert!(r.shows("Compare: on") && r.menu.wipe_rect().is_some(), "{:?}", r.texts);
+        r.run(&[&[Nav::Down], &[Nav::NextGroup], &[], &[]]);
+        assert!(r.menu.wipe_rect().is_some(), "it stays across cells and tabs");
+        r.run(&[&[Nav::NextFilter], &[], &[]]);
+        assert_eq!(r.menu.wipe_rect(), None);
+        r.run(&[&[Nav::PrevFilter], &[], &[]]);
+        assert!(r.menu.wipe_rect().is_some());
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.wipe_rect(), r.on()), (None, "compare"));
     }
 
     #[test]
     fn save_for_opens_over_the_dock() {
-        use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "gamma");
-        r.key(egui::Key::T).run(&[&[], &[]]);
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
         r.key(egui::Key::S).run(&[&[], &[]]);
         // (As the player does between frames: the places are looked up.)
         r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
         r.run(&[&[], &[]]);
         assert!(r.shows("Every game"), "{:?}", r.texts);
         r.run(&[&[Nav::Back], &[], &[]]);
-        assert!(r.shows("PICTURE · LIGHT"), "the dock stays: {:?}", r.texts);
+        assert!(r.shows("Shape"), "the dock stays: {:?}", r.texts);
     }
 
     /// The dock by mouse, in a network game (which runs on under it, and is
@@ -1834,7 +1819,7 @@ mod tests {
         r.size = egui::vec2(1280.0, 720.0);
         r.run(&[&[], &[]]);
         for id in [
-            "resume", "qsave", "qload", "slots", "photo", "cheats", "preset", "sfx_db", "settings", "reset", "report",
+            "resume", "qsave", "qload", "slots", "photo", "cheats", "picture", "sfx_db", "settings", "reset", "report",
             "games", "quit",
         ] {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
