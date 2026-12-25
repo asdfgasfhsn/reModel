@@ -18,6 +18,21 @@ pub fn white(a: u8) -> Color32 {
     Color32::from_white_alpha(a)
 }
 
+/// Channels: behind a picture that isn't there yet, the shade under its
+/// title block (dark enough for the dimmest text over white), and the
+/// cabinet drawing's faces (top, towards the player, side, glass) and lines.
+pub const SCREEN_BEHIND: Color32 = Color32::BLACK;
+pub const POOL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 212);
+pub const CABINET_TONES: [Color32; 4] = [
+    Color32::from_rgb(0x2b, 0x34, 0x47),
+    Color32::from_rgb(0x1b, 0x22, 0x31),
+    Color32::from_rgb(0x11, 0x16, 0x20),
+    Color32::from_rgb(0x07, 0x09, 0x0e),
+];
+pub const CABINET_LINE: Color32 = Color32::from_rgb(0xdf, 0xe5, 0xf0);
+/// A save's own picture, drawn as it is.
+pub const PICTURE: Color32 = Color32::WHITE;
+
 /// A hairline.
 pub fn line() -> Color32 {
     white(26)

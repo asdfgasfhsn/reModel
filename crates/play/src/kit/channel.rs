@@ -23,8 +23,9 @@ use egui::{pos2, vec2, Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Text
 /// The screen under the header, design points.
 const SCREEN_TOP: f32 = 28.0;
 const SCREEN_H: f32 = 372.0;
-/// The window's width over its height from which two posters stand at a side.
-const TWO_A_SIDE: f32 = 1.6;
+/// The pane's width over its height from which two posters stand at a side
+/// (16:9 has two, 16:10 and 4:3 one).
+const TWO_A_SIDE: f32 = 1.9;
 /// A standing poster: height, brightness, turn (degrees), gap before it.
 const PLACES: [(f32, f32, f32, f32); 2] = [(260.0, 0.66, 30.0, 30.0), (200.0, 0.42, 38.0, 6.0)];
 /// The eye's distance from the posters, design points.
@@ -42,8 +43,10 @@ pub struct Item {
     /// The set its pictures are of (the chosen version's).
     pub set: &'static str,
     pub title: String,
-    /// Its poster (2:3) and a small blurred copy of it.
+    /// Its poster (2:3) without and with the title lettered on (the same
+    /// for a player's own cover), and a small blurred copy.
     pub poster: Option<TextureId>,
+    pub titled: Option<TextureId>,
     pub blur: Option<TextureId>,
     /// The poster is the stand-in every game without one gets: the title is
     /// written on it.
@@ -92,7 +95,8 @@ pub struct Channel {
     /// "1 of 3" and the version's name.
     pub version: Option<(String, String)>,
     pub drawing: Option<Arc<Drawing>>,
-    /// The title block's opacity.
+    /// The header's and title's opacity, which the title block here leaves
+    /// alone: nothing of it lies over the picture.
     pub shown: f32,
 }
 
@@ -446,16 +450,19 @@ pub(super) fn draw(
         let r = pane.with_max_y(screen.bottom());
         let uv = crop(2.0 / 3.0, r.width() / r.height());
         let mut mesh = Mesh::with_texture(blur);
-        for (pos, u, v, a) in [
-            (r.left_top(), uv.left(), uv.top(), 0.22),
-            (r.right_top(), uv.right(), uv.top(), 0.22),
-            (r.left_bottom(), uv.left(), uv.bottom(), 0.0),
-            (r.right_bottom(), uv.right(), uv.bottom(), 0.0),
-        ] {
-            mesh.vertices.push(egui::epaint::Vertex { pos, uv: pos2(u, v), color: tone(1.0, a * near) });
+        // (Fading out at its sides too: the pane's edges are not seen.)
+        let across = [(0.0, 0.0), (0.22, 1.0), (0.78, 1.0), (1.0, 0.0)];
+        for (y, v, strong) in [(r.top(), uv.top(), 0.22), (r.bottom(), uv.bottom(), 0.0)] {
+            for (at, part) in across {
+                let pos = pos2(r.left() + r.width() * at, y);
+                let uv = pos2(uv.left() + uv.width() * at, v);
+                mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tone(1.0, strong * part * near) });
+            }
         }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 3, 2);
+        for i in 0..3 {
+            mesh.add_triangle(i, i + 1, i + 4);
+            mesh.add_triangle(i + 1, i + 5, i + 4);
+        }
         p.add(Shape::mesh(mesh));
     }
     // Where the screen is now: its light goes with it.
@@ -481,7 +488,7 @@ pub(super) fn draw(
         let aspect = slot.size.x / slot.size.y;
         // Its reflection, the foot of it on the floor.
         if closeness < 1.0 {
-            if let Some(poster) = item.poster {
+            if let Some(poster) = item.titled {
                 let strength = 0.22 * slot.alpha * (1.0 - closeness);
                 let below = 0.16;
                 let mut mesh = face(&slot, eye, poster, (0.0, 1.0), (1.0, 1.0 + below), Rect::EVERYTHING, |_, v| {
@@ -496,7 +503,7 @@ pub(super) fn draw(
         }
         // Behind it all, black, with a soft fall of shadow.
         let outline = slot.corners(eye);
-        p.add(Shape::convex_polygon(outline.clone(), Color32::from_black_alpha((slot.alpha * 255.0) as u8), Stroke::NONE));
+        p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
             let shade = tone(0.45, slot.alpha * closeness);
@@ -509,6 +516,12 @@ pub(super) fn draw(
             let span = (0.5 - part / 2.0, 0.5 + part / 2.0);
             let shade = tone(slot.bright, slot.alpha);
             p.add(Shape::mesh(face(&slot, eye, poster, span, (0.0, 1.0), whole, |_, _| shade)));
+            // Its title, gone where it stands in the screen: the block under
+            // the screen says it.
+            if let Some(titled) = item.titled.filter(|_| closeness < 1.0) {
+                let shade = tone(slot.bright, slot.alpha * (1.0 - closeness));
+                p.add(Shape::mesh(face(&slot, eye, titled, span, (0.0, 1.0), whole, |_, _| shade)));
+            }
         }
         if item.stand_in || item.poster.is_none() {
             let mut pen = Pen::new(ui, s, log);
@@ -551,7 +564,7 @@ pub(super) fn draw(
                 let uv = Rect::from_min_max(pos2(u, INSET), pos2(u, 1.0 - INSET));
                 let mesh = face(&slot, eye, texture, span, (0.0, 1.0), uv, |a, _| {
                     let from_near = if right_of { a } else { 1.0 - a };
-                    add(light * 0.8 * strength * (1.0 - from_near).powi(2))
+                    add(light * strength * (1.0 - from_near).powi(2))
                 });
                 p.add(Shape::mesh(mesh));
             }
@@ -584,10 +597,7 @@ pub(super) fn draw(
     navs
 }
 
-/// The pool of shade the title block stands on: dark enough that its dimmest
-/// text reads over the brightest floor (tested), fading out round it.
-const POOL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 212);
-
+/// The pool of shade the title block stands on, fading out round it.
 fn pool(solid: Rect, fade: egui::Vec2) -> Mesh {
     let outer = solid.expand2(fade);
     let xs = [outer.left(), solid.left(), solid.right(), outer.right()];
@@ -596,7 +606,7 @@ fn pool(solid: Rect, fade: egui::Vec2) -> Mesh {
     for (j, y) in ys.into_iter().enumerate() {
         for (i, x) in xs.into_iter().enumerate() {
             let inside = (1..3).contains(&i) && (1..3).contains(&j);
-            mesh.colored_vertex(pos2(x, y), if inside { POOL } else { Color32::TRANSPARENT });
+            mesh.colored_vertex(pos2(x, y), if inside { pen::POOL } else { Color32::TRANSPARENT });
         }
     }
     for j in 0..3u32 {
@@ -632,9 +642,8 @@ fn title_block(
     let ctx = ui.ctx().clone();
     let slide = vec2(lag.clamp(-1.0, 1.0) * 70.0 * s, 0.0);
     ui.scope(|ui| {
-        ui.set_opacity(c.shown);
         ui.painter().add(Shape::mesh(pool(block.shrink2(vec2(0.0, 6.0 * s)), vec2(64.0, 20.0) * s)));
-        ui.set_opacity(c.shown * (1.0 - lag.abs()).clamp(0.0, 1.0));
+        ui.set_opacity((1.0 - lag.abs()).clamp(0.0, 1.0));
         let within = block.expand2(vec2(80.0 * s, 24.0 * s));
         let block = block.translate(slide);
 
@@ -647,7 +656,7 @@ fn title_block(
             if done < 1.0 {
                 ctx.request_repaint();
             }
-            drawing.paint(ui.painter(), at, done, pen::white(235));
+            drawing.paint(ui.painter(), at, done, &pen::CABINET_TONES, pen::CABINET_LINE);
             x = at.right() + 18.0 * s;
         }
         let mut pen = Pen::new(ui, s, log);
@@ -659,7 +668,7 @@ fn title_block(
         if let Some(left_off) = &c.left_off {
             if let Some(picture) = left_off.picture {
                 let r = Rect::from_min_size(pos2(edge - 76.0 * s, block.top() + 10.0 * s), vec2(76.0, 57.0) * s);
-                pen.p.image(picture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                pen.p.image(picture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), pen::PICTURE);
                 pen.p.rect_stroke(r, 3.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
                 right_x = r.left() - 12.0 * s;
             }
@@ -731,7 +740,7 @@ mod tests {
     fn the_title_block_s_text_reads_over_any_floor() {
         // (Light adds at most up to white; the pool lies over it.)
         for ink in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
-            assert!(over_white(ink, &[POOL]) >= 4.5, "{ink:?}");
+            assert!(over_white(ink, &[pen::POOL]) >= 4.5, "{ink:?}");
         }
     }
 

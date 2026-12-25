@@ -1,30 +1,38 @@
-//! A cabinet's line drawing (docs/play.md, "Channels"), read from a file and
-//! painted as lines that draw themselves in. The player puts
-//! `<set>.lines.json` or `<kind>.lines.json` in the data folder's
-//! `cabinets/`.
+//! A cabinet's drawing (docs/play.md, "Channels"), read from a file: solid
+//! faces and the lines over them, which draw themselves in. The player puts
+//! `<set>.cab.json` or `<kind>.cab.json` in the data folder's `cabinets/`.
 //!
-//! The file is plain visible lines, hidden ones already left out:
 //! `{"box": 240, "full": DETAIL, "small": DETAIL}`, a DETAIL being
-//! `{"width": 1.05, "lines": [[x0, y0, x1, y1, …], …]}`: open polylines in
-//! the order they are drawn, in a square `box` units a side. `small` leaves
-//! the fine parts out, for drawing at about 100 pixels.
+//! `{"widths": [w0, w1, w2], "faces": [[tone, x, y, x, y, x, y, …], …],
+//! "lines": [[weight, x0, y0, x1, y1, …], …]}`, in a square `box` units a
+//! side: flat opaque triangles back to front, those of one tone (0 to 3) in
+//! a run, six numbers each, then open
+//! polylines on top of all of them in the order they are drawn, each of a
+//! weight with its own width (0: not drawn). Hidden lines are already out.
+//! `small` leaves the fine parts out, for drawing at about 100 pixels.
 
 use std::path::Path;
 
-use egui::{pos2, Color32, Pos2, Rect, Shape, Stroke};
+use egui::{pos2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 
 /// What no drawing needs more of.
 const MOST_BYTES: u64 = 512 << 10;
-const MOST_POINTS: usize = 40_000;
-/// Below this side, in screen pixels, the `small` lines are drawn.
+const MOST_POINTS: usize = 60_000;
+/// Below this side, in screen pixels, the `small` detail is drawn.
 const SMALL_BELOW: f32 = 220.0;
+/// How many tones a face may have.
+const TONES: usize = 4;
+/// The part of the drawing-in the faces fade in over, at its end.
+const FACES_FROM: f32 = 2.0 / 3.0;
 
 #[derive(Debug, Default, PartialEq)]
 struct Detail {
-    /// Line width in box units.
-    width: f32,
-    lines: Vec<Vec<Pos2>>,
-    /// Their length together.
+    widths: [f32; 3],
+    /// Three points each, with a tone.
+    faces: Vec<(usize, [Pos2; 3])>,
+    /// Each with its weight.
+    lines: Vec<(usize, Vec<Pos2>)>,
+    /// The lines' length together.
     length: f32,
 }
 
@@ -54,7 +62,7 @@ pub fn kind_name(cabinet: romset::Cabinet) -> Option<&'static str> {
 pub fn find(game: &romset::Game, dir: &Path) -> Option<Drawing> {
     let title = romset::variants::title_of(game.id);
     [Some(game.id), game.parent, Some(title), kind_name(game.cabinet)].into_iter().flatten().find_map(|stem| {
-        let path = dir.join(format!("{stem}.lines.json"));
+        let path = dir.join(format!("{stem}.cab.json"));
         let size = std::fs::metadata(&path).ok()?.len();
         let text = (size <= MOST_BYTES).then(|| std::fs::read_to_string(&path).ok()).flatten();
         let drawing = text.as_deref().and_then(parse);
@@ -65,21 +73,38 @@ pub fn find(game: &romset::Game, dir: &Path) -> Option<Drawing> {
     })
 }
 
+/// A list of numbers: what it is of, then points.
+fn entry(v: &serde_json::Value, of: usize, points: &mut usize) -> Option<(usize, Vec<Pos2>)> {
+    let numbers = v.as_array()?;
+    let kind = numbers.first()?.as_u64().filter(|&k| (k as usize) < of)? as usize;
+    let numbers = &numbers[1..];
+    *points += numbers.len() / 2;
+    if *points > MOST_POINTS || numbers.len() % 2 != 0 {
+        return None;
+    }
+    let line = numbers
+        .chunks_exact(2)
+        .map(|p| Some(pos2(p[0].as_f64()? as f32, p[1].as_f64()? as f32)))
+        .collect::<Option<Vec<_>>>()?;
+    Some((kind, line))
+}
+
 fn detail(v: &serde_json::Value, points: &mut usize) -> Option<Detail> {
-    let width = v.get("width")?.as_f64()? as f32;
-    let mut out = Detail { width: width.clamp(0.1, 20.0), ..Detail::default() };
-    for line in v.get("lines")?.as_array()? {
-        let numbers = line.as_array()?;
-        *points += numbers.len() / 2;
-        if *points > MOST_POINTS || numbers.len() % 2 != 0 {
+    let mut out = Detail::default();
+    for (width, w) in out.widths.iter_mut().zip(v.get("widths")?.as_array()?) {
+        *width = (w.as_f64()? as f32).clamp(0.0, 20.0);
+    }
+    for face in v.get("faces")?.as_array()? {
+        let (tone, at) = entry(face, TONES, points)?;
+        if at.len() % 3 != 0 {
             return None;
         }
-        let line = numbers
-            .chunks_exact(2)
-            .map(|p| Some(pos2(p[0].as_f64()? as f32, p[1].as_f64()? as f32)))
-            .collect::<Option<Vec<_>>>()?;
+        out.faces.extend(at.chunks_exact(3).map(|t| (tone, [t[0], t[1], t[2]])));
+    }
+    for line in v.get("lines")?.as_array()? {
+        let (weight, line) = entry(line, out.widths.len(), points)?;
         out.length += line.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-        out.lines.push(line);
+        out.lines.push((weight, line));
     }
     (out.length > 0.0 && out.length.is_finite()).then_some(out)
 }
@@ -110,24 +135,38 @@ fn along(line: &[Pos2], length: f32) -> (Vec<Pos2>, f32) {
 }
 
 impl Drawing {
-    /// Paint it inside `within`, `done` (0..1) of its length drawn.
-    pub fn paint(&self, painter: &egui::Painter, within: Rect, done: f32, ink: Color32) {
+    /// Paint it inside `within`, `done` (0..1) of its drawing-in done, its
+    /// faces in `tones` and its lines in `ink`.
+    pub fn paint(&self, painter: &egui::Painter, within: Rect, done: f32, tones: &[Color32; TONES], ink: Color32) {
         let side = within.width().min(within.height());
         let detail =
             if side * painter.ctx().pixels_per_point() < SMALL_BELOW { &self.small } else { &self.full };
         let k = side / self.side;
         let origin = within.center() - egui::vec2(side, side) / 2.0;
-        // (Never thinner than shows.)
-        let stroke = Stroke::new((detail.width * k).max(1.0), ink);
-        let mut left = detail.length * done.clamp(0.0, 1.0);
-        for line in &detail.lines {
+        let at = |p: &Pos2| origin + p.to_vec2() * k;
+        let done = done.clamp(0.0, 1.0);
+        let fade = ((done - FACES_FROM) / (1.0 - FACES_FROM)).clamp(0.0, 1.0);
+        if fade > 0.0 {
+            let mut mesh = Mesh::default();
+            for (tone, corners) in &detail.faces {
+                let first = mesh.vertices.len() as u32;
+                corners.iter().for_each(|p| mesh.colored_vertex(at(p), tones[*tone].gamma_multiply(fade)));
+                mesh.add_triangle(first, first + 1, first + 2);
+            }
+            painter.add(Shape::mesh(mesh));
+        }
+        let mut left = if done < 1.0 { detail.length * done } else { f32::MAX };
+        for (weight, line) in &detail.lines {
             if left <= 0.0 {
                 break;
             }
             let (part, rest) = along(line, left);
-            left = if done >= 1.0 { f32::MAX } else { rest };
-            if part.len() > 1 {
-                painter.add(Shape::line(part.iter().map(|p| origin + p.to_vec2() * k).collect(), stroke));
+            left = rest;
+            let width = detail.widths[*weight] * k;
+            if part.len() > 1 && width > 0.0 {
+                // (Thinner than a pixel is drawn fainter, not thinner.)
+                let stroke = Stroke::new(width.max(1.0), ink.gamma_multiply(width.clamp(0.45, 1.0)));
+                painter.add(Shape::line(part.iter().map(&at).collect(), stroke));
             }
         }
     }
@@ -137,17 +176,23 @@ impl Drawing {
 mod tests {
     use super::*;
 
-    const FILE: &str = r#"{"box": 240, "full": {"width": 1.05, "length": 20, "lines": [[0,0,10,0],[10,0,10,10]]},
-        "small": {"width": 2.3, "length": 10, "lines": [[0,0,10,0]]}}"#;
+    const FILE: &str = r#"{"box": 240,
+        "full": {"widths": [1.5, 0.85, 0.55], "faces": [[1,0,0,10,0,10,10]], "lines": [[0,0,0,10,0],[2,10,0,10,10]]},
+        "small": {"widths": [2.3, 1.5, 0], "faces": [], "lines": [[0,0,0,10,0]]}}"#;
 
     #[test]
-    fn lines_are_read_and_anything_else_refused() {
+    fn faces_and_lines_are_read_and_anything_else_refused() {
         let d = parse(FILE).unwrap();
         assert_eq!((d.side, d.full.length, d.small.lines.len()), (240.0, 20.0, 1));
-        for bad in ["", "{}", "[]", r#"{"box":0,"full":{"width":1,"lines":[]},"small":{"width":1,"lines":[]}}"#] {
+        assert_eq!(d.full.faces, [(1, [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0)])]);
+        assert_eq!(d.full.lines[1].0, 2);
+        for bad in ["", "{}", "[]", r#"{"box":0,"full":{},"small":{}}"#] {
             assert_eq!(parse(bad), None, "{bad}");
         }
-        assert_eq!(parse(&FILE.replace("[0,0,10,0],", "[0,0,10],")), None);
+        // A point short, a tone and a weight there are none of.
+        for (from, to) in [("[0,0,0,10,0],", "[0,0,0,10],"), ("[1,0,0,10,0,10,10]", "[4,0,0,10,0,10,10]"), ("[2,10", "[3,10")] {
+            assert_eq!(parse(&FILE.replace(from, to)), None, "{to}");
+        }
     }
 
     #[test]
@@ -162,8 +207,8 @@ mod tests {
     fn a_game_s_own_drawing_wins_over_its_kind_s() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/test-cabinets");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("wheel.lines.json"), FILE).unwrap();
-        std::fs::write(dir.join("daytona.lines.json"), FILE.replace("240", "480")).unwrap();
+        std::fs::write(dir.join("wheel.cab.json"), FILE).unwrap();
+        std::fs::write(dir.join("daytona.cab.json"), FILE.replace("240", "480")).unwrap();
         let game = |id| romset::games::find(id).unwrap();
         assert_eq!(find(game("daytona"), &dir).unwrap().side, 480.0);
         assert_eq!(find(game("srallyc"), &dir).unwrap().side, 240.0);

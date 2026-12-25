@@ -349,6 +349,39 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
     p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
 }
 
+/// The chosen game's picture in `full`: the preview, or until there is one
+/// its cover over a blurred copy.
+pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
+    let p = ui.painter().clone();
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let chosen = c.row.iter().find(|r| r.0 == 0).map(|r| &r.1);
+    p.rect_filled(full, 0.0, pen::SCREEN_BEHIND);
+    if let Some(item) = chosen.filter(|_| c.live.is_none_or(|l| l.alpha < 1.0)) {
+        if let Some(blur) = item.blur {
+            p.image(blur, full, uv, Color32::from_gray(90));
+        }
+        match item.poster.filter(|_| !item.stand_in) {
+            Some(poster) => {
+                let h = full.height().min(full.width() * 1.5);
+                let r = Rect::from_center_size(full.center(), vec2(h / 1.5, h));
+                p.image(poster, r, uv, Color32::from_gray(200));
+            }
+            None => {
+                let s = cx.s;
+                let mut pen = Pen::new(ui, s, cx.log);
+                let mut job = pen.job(&item.title, look(32.0, Face::Title, pen::TEXT));
+                job.halign = egui::Align::Center;
+                let g = pen.wrapped(job, full.width() * 0.7, 3);
+                let at = pos2(full.center().x, full.center().y - g.size().y / 2.0);
+                pen.put_centred(g, at, Role::Other, 32.0, full);
+            }
+        }
+    }
+    if let Some(live) = c.live {
+        p.image(live.texture, full, live.uv, Color32::from_white_alpha((live.alpha * 255.0) as u8));
+    }
+}
+
 fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, edges: (f32, f32), out: &mut Vec<Event>) {
     let navs = super::channel::draw(cx.log, ui, cx.s, c, full, edges, cx.inert);
     out.extend(navs.into_iter().map(Event::Press));

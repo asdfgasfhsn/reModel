@@ -230,16 +230,24 @@ impl Launcher {
     /// What stands `by` places from the chosen game.
     fn item(&self, card: &'static romset::Game) -> Item {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
-        // (A version may have a cover where its title has none.)
-        let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
+        let cover = self.poster_of(card, game);
         let stand_in = cover.is_none() && self.covers.bare(game.id);
+        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten());
         Item {
+            titled: titled.or(cover).map(|t| t.id()),
             set: game.id,
             title: card.title.to_string(),
             poster: cover.or_else(|| self.covers.placeholder().filter(|_| stand_in)).map(|t| t.id()),
             blur: self.blurs.get(game.id).or_else(|| self.blurs.get(card.id)).map(|t| t.id()),
             stand_in,
         }
+    }
+
+    /// The poster of `card` at the version `game`, its title not on it (the
+    /// stand-in in the screen); with `titled::bake` the one place posters are
+    /// looked up (a version may have a cover where its title has none).
+    fn poster_of(&self, card: &romset::Game, game: &romset::Game) -> Option<&egui::TextureHandle> {
+        self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten())
     }
 
     /// The row: the chosen game and those beside it, none twice.

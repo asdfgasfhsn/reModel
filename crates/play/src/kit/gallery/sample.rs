@@ -810,6 +810,7 @@ fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Fro
         set: "sample",
         title: title.into(),
         poster: art.then_some(picture),
+        titled: art.then_some(picture),
         blur: art.then_some(picture),
         stand_in: !art,
     };

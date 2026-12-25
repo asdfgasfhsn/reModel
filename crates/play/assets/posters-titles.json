@@ -1,0 +1,17 @@
+{
+ "note": "How each game's title is lettered onto its poster (crates/play/src/titled.rs): the cut of Saira and the bar's colour by kind of game, and per set the line breaks and colour. A set not listed breaks its title into two balanced lines and takes its kind's colour.",
+ "kinds": {
+  "racing":   {"wdth": 118, "wght": 800, "tracking": -0.01, "accent": "#ff2a2a"},
+  "fighting": {"wdth": 70,  "wght": 900, "tracking": 0.0,   "accent": "#ff7a1c"},
+  "shooting": {"wdth": 80,  "wght": 600, "tracking": 0.04,  "accent": "#e0482e"},
+  "sports":   {"wdth": 90,  "wght": 800, "tracking": 0.0,   "accent": "#f2c21a"}
+ },
+ "games": {
+  "daytona": {"lines": ["Daytona USA"], "accent": "#ff2a2a"},
+  "srallyc": {"lines": ["Sega Rally", "Championship"], "accent": "#d9a05c"},
+  "vf2": {"lines": ["Virtua", "Fighter 2"], "accent": "#ff7a1c"},
+  "fvipers": {"lines": ["Fighting", "Vipers"], "accent": "#f2c21a"},
+  "hotd": {"lines": ["The House", "of the Dead"], "accent": "#e0482e"},
+  "schamp": {"lines": ["Sonic", "Championship"], "accent": "#ffd21a"}
+ }
+}

@@ -15,7 +15,7 @@ struct Params {
 @group(0) @binding(2) var picture: texture_2d<f32>;
 @group(0) @binding(3) var before: texture_2d<f32>;
 
-const CELLS: vec2f = vec2f(32.0, 24.0);
+const CELLS: vec2f = vec2f(16.0, 12.0);
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -30,7 +30,10 @@ fn fs(@builtin(position) fp: vec4f) -> @location(0) vec4f {
     var sum = vec3f(0.0);
     for (var j = 0; j < 6; j++) {
         for (var i = 0; i < 6; i++) {
-            let at = (vec2f(cell) + (vec2f(f32(i), f32(j)) + 0.5) / 6.0) / CELLS;
+            // (Taken from twice the cell, so the cells run into each other: a
+            // hard-edged bar at the picture's foot lights softly.)
+            let spread = ((vec2f(f32(i), f32(j)) + 0.5) / 6.0 - 0.5) * 2.0;
+            let at = clamp((vec2f(cell) + 0.5 + spread) / CELLS, vec2f(0.0), vec2f(1.0));
             sum += textureSampleLevel(picture, smp, pr.pic.xy + at * pr.pic.zw, 0.0).rgb;
         }
     }

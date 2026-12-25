@@ -6,6 +6,7 @@
 
 use crate::art;
 use crate::drawing::Drawing;
+use crate::titled;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use romset::Game;
 use std::collections::{HashMap, HashSet};
@@ -38,15 +39,18 @@ enum Job {
 /// A decoded picture. None: the game has none of its own.
 enum Done {
     Tile(&'static str, Option<ColorImage>),
-    Full(&'static str, Option<ColorImage>),
+    /// The cover, and it with the title on (none: the player's own).
+    Full(&'static str, Option<(ColorImage, Option<ColorImage>)>),
     Drawing(&'static str, Option<Drawing>),
     Picture(PathBuf, Option<ColorImage>),
     Placeholder(Option<ColorImage>),
 }
 
-/// The player's cover in `dir`, else reModel's; None for neither.
-fn own_cover(game: &Game, dir: &Path) -> Option<ColorImage> {
-    art::cover(game, dir).or_else(|| art::own_poster(game).and_then(art::decode))
+/// The player's cover in `dir` (and no title for it), else reModel's poster
+/// (and its title is to be lettered on); None for neither.
+fn own_cover(game: &Game, dir: &Path) -> Option<(ColorImage, bool)> {
+    let theirs = art::cover(game, dir).map(|i| (i, false));
+    theirs.or_else(|| art::own_poster(game).and_then(art::decode).map(|i| (i, true)))
 }
 
 /// `image` (2:3) at `w` pixels wide, if it is wider.
@@ -62,8 +66,24 @@ fn shrink(image: ColorImage, w: usize) -> ColorImage {
 
 fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
     match job {
-        Job::Tile(g, w) => Done::Tile(g.id, own_cover(g, dir).map(|i| shrink(i, w))),
-        Job::Full(g) => Done::Full(g.id, own_cover(g, dir)),
+        Job::Tile(g, w) => Done::Tile(
+            g.id,
+            own_cover(g, dir).map(|(i, ours)| {
+                let i = shrink(i, w);
+                if ours {
+                    titled::bake(&i, g)
+                } else {
+                    i
+                }
+            }),
+        ),
+        Job::Full(g) => Done::Full(
+            g.id,
+            own_cover(g, dir).map(|(i, ours)| {
+                let titled = ours.then(|| titled::bake(&i, g));
+                (i, titled)
+            }),
+        ),
         Job::Placeholder(w) => Done::Placeholder(art::placeholder().and_then(art::decode).map(|i| shrink(i, w))),
         Job::Drawing(g) => Done::Drawing(g.id, crate::drawing::find(g, cabinets)),
         Job::Picture(path) => {
@@ -116,6 +136,8 @@ pub struct Covers {
     /// Sets known to have no art of their own.
     bare: HashSet<&'static str>,
     placeholder: Option<TextureHandle>,
+    /// The full covers with their titles on, by set.
+    titled: HashMap<&'static str, TextureHandle>,
     /// The drawings read so far; None: the game has none.
     drawings: HashMap<&'static str, Option<Arc<Drawing>>>,
     /// The last save's picture, by its file.
@@ -163,6 +185,12 @@ impl Covers {
         self.bare.insert(set);
     }
 
+    /// `set`'s full cover with its title on, once it is read (none for a
+    /// cover of the player's own).
+    pub fn titled(&self, set: &str) -> Option<&TextureHandle> {
+        self.titled.get(set)
+    }
+
     /// `set`'s cabinet drawing, once it is read.
     pub fn drawing(&self, set: &str) -> Option<Arc<Drawing>> {
         self.drawings.get(set).cloned().flatten()
@@ -191,6 +219,7 @@ impl Covers {
             (tx, rx)
         });
         posters.retain(|set, _| want.full.iter().any(|g| g.id == set.as_str()));
+        self.titled.retain(|set, _| want.full.iter().any(|g| g.id == *set));
         if self.stale_full.1 != self.games {
             self.stale_full = (posters.keys().cloned().collect(), self.games);
         }
@@ -214,14 +243,19 @@ impl Covers {
                 }
                 // (One flicked past while it was decoding is not uploaded.)
                 Done::Full(set, image) if want.full.iter().any(|g| g.id == set) => match image {
-                    Some(i) => {
+                    Some((i, titled)) => {
                         self.stale_full.0.remove(set);
+                        match titled {
+                            Some(t) => self.titled.insert(set, load(format!("titled {set}"), t)),
+                            None => self.titled.remove(set),
+                        };
                         blurs.insert(set.to_string(), blur(set, &i));
                         posters.insert(set.to_string(), load(format!("poster {set}"), i));
                     }
                     None => {
                         self.stale_full.0.remove(set);
                         posters.remove(set);
+                        self.titled.remove(set);
                         self.bare.insert(set);
                     }
                 },
@@ -333,7 +367,7 @@ mod tests {
         // What a library this size holds: the copies, three covers, one save picture.
         let used = bytes(&ctx);
         let each = TILE_W * TILE_W * 3 / 2 * 4;
-        let most = (cards.len() + 1) * each + 3 * 600 * 900 * 4 + 640 * 480 * 4 + (4 << 20);
+        let most = (cards.len() + 1) * each + 6 * 600 * 900 * 4 + 640 * 480 * 4 + (4 << 20);
         println!("covers: {} cards, {:.1} MB of textures", cards.len(), used as f64 / 1e6);
         assert!(used < most, "{used} of at most {most}");
     }

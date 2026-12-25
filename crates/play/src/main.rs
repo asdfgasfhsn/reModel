@@ -35,6 +35,7 @@ mod art;
 mod backdrop;
 mod drawing;
 mod glow;
+mod titled;
 mod bezel;
 mod bezel_frame;
 mod bezel_light;

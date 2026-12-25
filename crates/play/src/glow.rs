@@ -1,5 +1,5 @@
 //! The small copy of the Channels preview that its light is drawn from
-//! (`kit::channel`): 32 x 24 cells, eased and change-capped as the
+//! (`kit::channel`): 16 x 12 cells, eased and change-capped as the
 //! surround's copy is (`surround::ease_params`, the flash limit), in two
 //! textures written in turn. egui samples the one just written.
 
@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use crate::surround;
 
-const CELLS: [u32; 2] = [32, 24];
+const CELLS: [u32; 2] = [16, 12];
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub struct Glow {

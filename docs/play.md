@@ -1921,15 +1921,31 @@ game and choose Play together.
 
 ### Channels
 
-**A channel** is one game across the window: its attract preview at 4:3 with
-the game's bezel beside it (the plain frame art; lit frames are drawn only in
-a game), or a blurred fill where there is none. Until the preview runs, its
-cover stands there; a game without a cover has its title on a plain panel. At
-the foot are the title, board, year, kind and when you last played it, and at
-the right its version. The title fades after 5 seconds without a
-press or a movement of the mouse; the hint bar stays. The preview starts half
-a second after you stop on a game, so stepping quickly through them starts
-none. A first preview takes some seconds to make, and says how far it has got.
+**A channel** is one game. Its picture is in a screen under the plates, at
+4:3, with a thin plain edge; no bezel is drawn here. The picture's own edges
+light the space round it, the floor under it and the near sides of the
+posters beside it (the picture itself is never tinted or covered, and the
+light is eased and rate-limited as the surround's is, so it can't strobe).
+The games before and after stand at its sides as posters, turned toward you:
+two a side on a 16:9 or wider window, one on a narrower one. Until the
+preview runs, the game's poster stands in the screen, and a thin line along
+the screen's lower edge fills while a first preview is being made; the
+picture then opens from a bright line. Left and right hand over: the screen
+turns away into its poster while the next swings round to the front (420 ms,
+shorter when you press quickly). Under reduced motion nothing travels.
+
+Under the screen are the title, the board, year, kind and controls, and, for
+a game that has one, a drawing of its cabinet. At the right is where you left
+off ("You left off 2 hours ago", with that save's picture) and the version,
+with its arrows. The hint bar stays. The preview starts half a second
+after you stop on a game, so stepping quickly through them starts none.
+
+Posters can be replaced by your own (`covers/` in the data folder, see
+[covers](bezels-reference.md#covers)). A cabinet drawing is read from
+`cabinets/<set>.cab.json`, or `cabinets/<kind>.cab.json` (`wheel`, `gun`,
+`stick`, `twin`, `bars`, `board`), in the data folder; reModel ships none
+yet, and a game without one simply has its title at the edge. The format is
+in `crates/play/src/drawing.rs`.
 
 **The Wall** is every game at once, as large as fits, in A to Z order; tiles
 get no narrower than 48 points before the rows scroll. Above are the filters
@@ -1940,7 +1956,7 @@ first time, before anything has been played, the launcher opens here.
 
 | | Channel | Wall | Keys | Mouse |
 |---|---|---|---|---|
-| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
+| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
 | More: the game's panel | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
@@ -5017,6 +5033,7 @@ driver, under the user's cache folder).
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
+- `cabinets/`: cabinet drawings for Channels, `<set or kind>.cab.json` (above, "Channels").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
 - `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Settings, Game), which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,

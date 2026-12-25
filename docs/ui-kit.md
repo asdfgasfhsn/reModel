@@ -352,6 +352,16 @@ Settings is the menu's own page, started below the header
 top row, LB and RB walk them and stop at the last, and LB on the first goes
 back to the place before. B and Start close it, to where you came from.
 
+## Channels
+
+The inside of the Channels place is `kit/channel.rs`: the screen (372 points
+of the 608 between header and hint bar, 4:3), the posters (260 and 200 points
+high, turned 30 and 38 degrees), the light and the title block. Light is
+added with egui's premultiplied blending (a colour with no alpha adds) from a
+small eased copy of the picture (`glow.rs`), and lies beside the picture,
+never over it. Text stands on the shade `pen::POOL`, which keeps the dimmest
+text at 4.5:1 over white (tested). Every colour is named in `kit/pen.rs`.
+
 ## Motion
 
 One system, `kit/motion.rs`. A part never times anything itself.

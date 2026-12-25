@@ -33,6 +33,10 @@ egui-wgpu = "0.37.0"
 egui-winit = { version = "0.37.0", default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
 serde_json = "1"
+# Poster titles (titled.rs): egui's own text crates, at its versions.
+skrifa = "0.44.0"
+harfrust = "0.12.0"
+vello_cpu = { version = "0.2.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 
 [target.'cfg(windows)'.dependencies]
 # The session log on Windows (stdout and stderr copied into play.log) and

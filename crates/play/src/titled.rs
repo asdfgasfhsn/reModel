@@ -1,0 +1,257 @@
+//! A poster with its game's title lettered on it: real text in Saira, set
+//! into the picture once as it is loaded (off the drawing thread), so that
+//! it turns and shrinks with the poster. A dark band at the foot, a short bar
+//! in the game's colour, the title in lines over it. How each game is set is
+//! `assets/posters-titles.json`. A player's own cover is left as it is.
+
+use std::sync::OnceLock;
+
+use egui::{Color32, ColorImage};
+use romset::{Game, Kind};
+use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::{instance::Size, MetadataProvider};
+use vello_cpu::{color, kurbo};
+
+const FONT: &[u8] = include_bytes!("../assets/fonts/saira-variable/Saira-Variable.ttf");
+const TABLE: &str = include_str!("../assets/posters-titles.json");
+
+/// The band at the foot, of the poster's height, and its darkness at the
+/// bottom.
+const BAND: f32 = 0.27;
+const SHADE: f32 = 0.9;
+/// The title, of the poster's width: the widest line, the whole block's
+/// height at most, and the margin at the side and the foot.
+const WIDEST: f32 = 0.86;
+const TALLEST: f32 = 0.27;
+const MARGIN: f32 = 0.06;
+/// A line's height over the letters' size.
+const LINE: f32 = 0.94;
+/// The bar over the title, of the poster's width: long, high, above the text.
+const BAR: (f32, f32, f32) = (0.14, 0.014, 0.026);
+const INK: [u8; 3] = [0xf4, 0xf6, 0xfa];
+
+#[derive(Debug, PartialEq)]
+struct Setting {
+    lines: Vec<String>,
+    wdth: f32,
+    wght: f32,
+    /// Between letters, of the size.
+    tracking: f32,
+    accent: [u8; 3],
+}
+
+/// `title` in two lines as alike as its words allow, if it is long.
+fn broken(title: &str) -> Vec<String> {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    if title.chars().count() <= 11 || words.len() < 2 {
+        return vec![title.to_string()];
+    }
+    let split = |at: usize| [words[..at].join(" "), words[at..].join(" ")];
+    let longest = |at: usize| split(at).iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let at = (1..words.len()).min_by_key(|&at| longest(at)).unwrap_or(1);
+    split(at).to_vec()
+}
+
+fn colour(hex: &str) -> Option<[u8; 3]> {
+    let n = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+    let [_, r, g, b] = n.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Racing => "racing",
+        Kind::Fighting => "fighting",
+        Kind::Shooting => "shooting",
+        Kind::Sports => "sports",
+    }
+}
+
+fn setting(game: &Game) -> Setting {
+    static READ: OnceLock<serde_json::Value> = OnceLock::new();
+    let table = READ.get_or_init(|| serde_json::from_str(TABLE).unwrap_or_default());
+    // A version of a title is that title.
+    let title = romset::games::find(romset::variants::title_of(game.id)).map_or(game.title, |g| g.title);
+    let of = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))]
+        .into_iter()
+        .flatten()
+        .find_map(|set| table["games"].get(set));
+    let kind = &table["kinds"][kind_name(game.kind)];
+    let number = |name: &str, or: f64| kind[name].as_f64().unwrap_or(or) as f32;
+    let lines = of
+        .and_then(|g| g["lines"].as_array())
+        .map(|l| l.iter().filter_map(|l| l.as_str().map(String::from)).collect::<Vec<_>>())
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| broken(title));
+    let accent = of.and_then(|g| g["accent"].as_str()).or(kind["accent"].as_str()).and_then(colour);
+    Setting {
+        lines,
+        wdth: number("wdth", 87.0),
+        wght: number("wght", 700.0),
+        tracking: number("tracking", 0.0),
+        accent: accent.unwrap_or(INK),
+    }
+}
+
+struct Pen<'a> {
+    path: &'a mut kurbo::BezPath,
+    at: (f64, f64),
+}
+
+impl Pen<'_> {
+    fn p(&self, x: f32, y: f32) -> (f64, f64) {
+        (self.at.0 + f64::from(x), self.at.1 - f64::from(y))
+    }
+}
+
+impl OutlinePen for Pen<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.path.move_to(self.p(x, y));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.path.line_to(self.p(x, y));
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.path.quad_to(self.p(cx, cy), self.p(x, y));
+    }
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        self.path.curve_to(self.p(ax, ay), self.p(bx, by), self.p(x, y));
+    }
+    fn close(&mut self) {
+        self.path.close_path();
+    }
+}
+
+/// A line shaped: each glyph, where it starts, and the line's width, all in
+/// ems (tracking in).
+fn shape(
+    font: &skrifa::FontRef,
+    data: &harfrust::ShaperData,
+    text: &str,
+    s: &Setting,
+) -> (Vec<(u32, f32, f32)>, f32) {
+    let variations = [(*b"wdth", s.wdth), (*b"wght", s.wght)]
+        .map(|(tag, value)| harfrust::Variation { tag: harfrust::Tag::new(&tag), value });
+    let instance = harfrust::ShaperInstance::from_variations(font, variations);
+    let shaper = data.shaper(font).instance(Some(&instance)).build();
+    let mut buffer = harfrust::UnicodeBuffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    let shaped = shaper.shape(buffer, harfrust::ShapeOptions::new());
+    let em = shaper.units_per_em() as f32;
+    let (mut x, mut glyphs) = (0.0f32, Vec::new());
+    for (info, at) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        glyphs.push((info.glyph_id, x + at.x_offset as f32 / em, at.y_offset as f32 / em));
+        x += at.x_advance as f32 / em + s.tracking;
+    }
+    (glyphs, (x - s.tracking).max(0.01))
+}
+
+/// `over` at `a` over what is at `under`.
+fn blend(under: Color32, over: [u8; 3], a: f32) -> Color32 {
+    let a = a.clamp(0.0, 1.0);
+    let mix = |u: u8, o: u8| (f32::from(u) * (1.0 - a) + f32::from(o) * a).round() as u8;
+    Color32::from_rgb(mix(under.r(), over[0]), mix(under.g(), over[1]), mix(under.b(), over[2]))
+}
+
+/// `poster` with `game`'s title on it.
+pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
+    let mut out = poster.clone();
+    let [w, h] = out.size;
+    let Ok(font) = skrifa::FontRef::new(FONT) else { return out };
+    if w < 16 || h < 16 {
+        return out;
+    }
+    let s = setting(game);
+    let data = harfrust::ShaperData::new(&font);
+    // The band: clear at its top, most of its darkness a third of the way down.
+    let top = (h as f32 * (1.0 - BAND)) as usize;
+    for y in top..h {
+        let t = (y - top) as f32 / (h - top) as f32;
+        let a = if t < 0.3 { 0.78 * t / 0.3 } else { 0.78 + (SHADE - 0.78) * (t - 0.3) / 0.7 };
+        out.pixels[y * w..(y + 1) * w].iter_mut().for_each(|p| *p = blend(*p, [0; 3], a));
+    }
+    let shaped: Vec<_> = s.lines.iter().map(|l| shape(&font, &data, l, &s)).collect();
+    let widest = shaped.iter().map(|l| l.1).fold(0.01, f32::max);
+    let width = w as f32;
+    let lines = shaped.len() as f32;
+    let size = (WIDEST * width / widest).min(TALLEST * width / (lines * LINE));
+    let location = font.axes().location([("wdth", s.wdth), ("wght", s.wght)]);
+    let metrics = font.metrics(Size::new(size), &location);
+    let line = size * LINE;
+    let bottom = h as f32 - MARGIN * width;
+    // (A line's letters stand in the middle of its height.)
+    let below = (line - (metrics.ascent - metrics.descent)) / 2.0 - metrics.descent;
+    let outlines = font.outline_glyphs();
+    let mut path = kurbo::BezPath::new();
+    for (i, (glyphs, _)) in shaped.iter().enumerate() {
+        let baseline = bottom - below - line * (lines - 1.0 - i as f32);
+        for &(id, x, y) in glyphs {
+            let Some(outline) = outlines.get(skrifa::GlyphId::new(id)) else { continue };
+            let at = (f64::from(MARGIN * width + x * size), f64::from(baseline - y * size));
+            let settings = DrawSettings::unhinted(Size::new(size), &location);
+            let _ = outline.draw(settings, &mut Pen { path: &mut path, at });
+        }
+    }
+    let mut ctx = vello_cpu::RenderContext::new(w.min(u16::MAX as usize) as u16, h.min(u16::MAX as usize) as u16);
+    ctx.set_paint(color::OpaqueColor::<color::Srgb>::WHITE);
+    ctx.fill_path(&path);
+    let mut mask = vello_cpu::Pixmap::new(ctx.width(), ctx.height());
+    ctx.render(&mut mask, &mut vello_cpu::Resources::new());
+    for (p, m) in out.pixels.iter_mut().zip(mask.data_as_u8_slice().chunks_exact(4)) {
+        if m[3] > 0 {
+            *p = blend(*p, INK, f32::from(m[3]) / 255.0);
+        }
+    }
+    // The bar.
+    let bar_bottom = bottom - line * lines - BAR.2 * width;
+    let (x0, x1) = ((MARGIN * width) as usize, ((MARGIN + BAR.0) * width) as usize);
+    let (y0, y1) = ((bar_bottom - BAR.1 * width).max(0.0) as usize, (bar_bottom.max(0.0) as usize).min(h));
+    for y in y0..y1.max(y0 + 1).min(h) {
+        out.pixels[y * w + x0..y * w + x1.min(w)].iter_mut().for_each(|p| *p = blend(*p, s.accent, 1.0));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(id: &str) -> &'static Game {
+        romset::games::find(id).unwrap()
+    }
+
+    #[test]
+    fn long_titles_break_into_two_alike_lines() {
+        assert_eq!(broken("Virtual On"), ["Virtual On"]);
+        assert_eq!(broken("Sega Touring Car Championship"), ["Sega Touring", "Car Championship"]);
+        assert_eq!(broken("Supercalifragilistic"), ["Supercalifragilistic"]);
+    }
+
+    #[test]
+    fn every_game_has_a_setting_and_the_listed_ones_their_own() {
+        assert_eq!(setting(game("hotd")).lines, ["The House", "of the Dead"]);
+        assert_eq!(setting(game("srallyc")).accent, [0xd9, 0xa0, 0x5c]);
+        for g in romset::games::ALL {
+            let s = setting(g);
+            assert!(!s.lines.is_empty() && s.lines.len() <= 2 && s.wght >= 600.0, "{}: {s:?}", g.id);
+        }
+    }
+
+    #[test]
+    fn the_title_is_lettered_in_the_band_and_nowhere_else_is_touched() {
+        let red = Color32::from_rgb(200, 30, 30);
+        for (w, h) in [(200, 300), (1024, 1536)] {
+            let plain = ColorImage::filled([w, h], red);
+            for g in romset::games::ALL {
+                let out = bake(&plain, g);
+                let above = (h as f32 * (1.0 - BAND)) as usize * w;
+                assert_eq!(out.pixels[..above], plain.pixels[..above], "{}: above the band", g.id);
+                let inked = |p: &&Color32| p.g() > 150 && p.b() > 150;
+                assert!(out.pixels[above..].iter().filter(inked).count() > w * h / 400, "{}: lettered", g.id);
+                // Nothing against the right edge.
+                assert!((above / w..h).all(|y| !inked(&&out.pixels[y * w + w - 1])), "{}: cut off", g.id);
+            }
+        }
+    }
+}
