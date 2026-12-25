@@ -51,15 +51,54 @@ unmapped writes: `0x1A14000`, the link board, and `0x1C00200`, I/O).
 
 (For comparison, HDR's example DRAM design has 2 wait states and 1, p. 4-17.)
 No photo of a board with readable speed grades has been used. The model
-also leaves out: the TGP's input FIFO filling up, DRAM refresh, the
+also leaves out: the TGP's input FIFO filling up (unless asked for, below), DRAM refresh, the
 geometrizer and video hardware taking the bus. Each would slow the i960.
 
 ## The model's clocks on `srallyc` (by running it, 2026-12-25)
 
-Race, player alone ahead of the pack: clocks an instruction 2.4 (low), 3.4
-(mid), 4.7 (high); at GO 2.7, 3.8, 5.5. So the flat 3 is about the middle.
-Waits for TGP results are up to 35,000 clocks a frame (mid). Race frames
-without a logic pass, of 2,400 after GO: 0, 0, 4.
+**The game's own code takes 4.5 to 10 clocks an instruction, so the flat 3 is
+too fast in every profile.** An earlier figure here, 2.4 / 3.4 / 4.7, averaged
+in the loop that waits for the vblank, which is most of a frame's
+instructions and cheap. Steered run, vblanks 2800 to 3700, about 28,900
+instructions a frame outside that loop:
+
+| Profile | Outside the wait loop | of it waiting for the TGP | All instructions | Timer 2 read at, most in 3.5 s from GO | 2nd car |
+|---|---|---|---|---|---|
+| low | 4.5 | 0.9 | 2.2 | 61,800 | creeps |
+| mid | 6.3 | 1.35 | 3.2 | 89,700 | creeps |
+| high | 10.2 | 2.9 | 5.7 | 158,100 | leaves at full speed |
+
+**What moves `srallyc`'s second car** (issue #36). It leaves at full speed
+once the read comes later than about 107,500 clocks after the timer starts
+(level 7), if only for a moment. One thing varied at a time:
+
+| Run | Read at, most | 2nd car passed |
+|---|---|---|
+| flat 3 | | 8.3 s |
+| mid, TGP 25 / 16 million words a second, or never waited for | 82,800 / 89,700 / 81,200 | 8.3 s |
+| mid, TGP 12 / 10 / 8 / 6 million | 108,500 / 120,900 / 142,200 / 178,000 | 16.2 to 16.5 s |
+| low, TGP 16 / 8 million | 80,400 / 133,900 | 8.3 / 16.4 s |
+| high, TGP 16 million, or never waited for | 119,000 / 116,500 | 16.4 s |
+
+So either the TGP at about 12 million words a second or less, or memory as
+slow as the high profile, is enough. *Unconfirmed* which the board has, if
+either. Cabinets pass that car at 20 to 23.5 s. **The first car is passed at
+5.5 s in every one of these runs**, against 8.2 to 9.1 s: not explained.
+
+- An 8-word TGP input FIFO that makes a store wait changes nothing above
+  (mid at 8 and 16 million, high).
+- The conversions' clocks do not matter: about 18 run a frame. PRM C-18
+  prints `cvtri` 25-33 and `cvtzri` 41-45, with `cvtilr` twice at 41-46, the
+  first presumably `cvtir`; the model has `cvtri` and `cvtir` the other way
+  round. Swapped, the results are the same.
+- A second model, written separately from the same manual, gives 4.7 / 6.1 /
+  10.5 outside the wait loop; this one with that one's wait states and TGP
+  rates 4.9 / 6.25 / 10.5.
+- Frames that overran after GO: none in low and mid, 11 in high. The board's
+  race clock shows no regular misses (`docs/games/srallyc.md`).
+
+`REMODEL_TIMING` varies a profile, e.g. `tgp=12,fifo=8` (`Vary` in
+`timing.rs`).
 
 **One independent check.** The "DESERT START!" picture stays up while the
 course loads. Two cabinet videos show it for about 31 board frames

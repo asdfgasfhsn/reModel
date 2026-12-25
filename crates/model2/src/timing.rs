@@ -43,6 +43,41 @@ pub(crate) fn from_default() -> Option<Box<Timing>> {
     CONFIG.get().map(|c| Box::new(Timing::new(c)))
 }
 
+/// What `REMODEL_TIMING` changes in a profile, to vary one thing at a time:
+/// `ram=A/B`, `rom=A/B`, `io=A/B` (wait states), `tgp=M` (million words a
+/// second; 0: its results never make the i960 wait), `fifo=N` (words the TGP's
+/// input holds before a store waits; 0: no limit), `cvt=swap`.
+#[derive(Clone, Default, Debug)]
+struct Vary {
+    waits: [Option<(u64, u64)>; 3],
+    tgp: Option<f64>,
+    fifo: usize,
+    swap: bool,
+}
+
+impl Vary {
+    fn from_env() -> Self {
+        let mut v = Self::default();
+        for kv in std::env::var("REMODEL_TIMING").unwrap_or_default().split(',').filter(|s| !s.is_empty()) {
+            let (k, x) = kv.split_once('=').expect("REMODEL_TIMING: key=value");
+            let pair = || {
+                let (a, b) = x.split_once('/').expect("REMODEL_TIMING: A/B");
+                Some((a.parse().unwrap(), b.parse().unwrap()))
+            };
+            match k {
+                "ram" => v.waits[0] = pair(),
+                "rom" => v.waits[1] = pair(),
+                "io" => v.waits[2] = pair(),
+                "tgp" => v.tgp = Some(x.parse().unwrap()),
+                "fifo" => v.fifo = x.parse().unwrap(),
+                "cvt" => v.swap = x == "swap",
+                _ => panic!("REMODEL_TIMING: {k}?"),
+            }
+        }
+        v
+    }
+}
+
 /// Wait states of a bus access: before the first word, before each later one.
 #[derive(Clone, Copy)]
 struct Waits(u64, u64);
@@ -73,6 +108,14 @@ pub struct Timing {
     insns: u64,
     idle: u64,
     fifo: u64,
+    vary: Vary,
+    /// When the TGP takes each word still in its input FIFO.
+    input: std::collections::VecDeque<u64>,
+    /// This frame's: waits on a full input FIFO, instructions outside the
+    /// idle loop, conversions (to integer rounded, truncated, to real).
+    full: u64,
+    busy: u64,
+    cvt: [u64; 3],
     /// Vblanks that came with the game outside its wait loop.
     pub overruns: u64,
 }
@@ -99,6 +142,11 @@ impl Timing {
             insns: 0,
             idle: 0,
             fifo: 0,
+            vary: Vary::from_env(),
+            input: Default::default(),
+            full: 0,
+            busy: 0,
+            cvt: [0; 3],
             overruns: 0,
         }
     }
@@ -115,6 +163,15 @@ impl Timing {
     fn waits(&self, addr: u32) -> Waits {
         let ram = matches!(addr, 0x0020_0000..=0x002f_ffff | 0x0050_0000..=0x005f_ffff);
         let rom = addr < 0x0020_0000 || matches!(addr, 0x0200_0000..=0x07ff_ffff);
+        if let Some((a, b)) = self.vary.waits[if ram {
+            0
+        } else if rom {
+            1
+        } else {
+            2
+        }] {
+            return Waits(a, b);
+        }
         let (a, b) = if ram {
             [(0, 0), (1, 0), (2, 1)][self.level as usize]
         } else if rom {
@@ -127,7 +184,11 @@ impl Timing {
 
     /// TGP instruction words an i960 clock. *Unknown*: 25, 16 and 8 MHz.
     fn tgp_rate(&self) -> f64 {
-        [1.0, 0.64, 0.32][self.level as usize]
+        match self.vary.tgp {
+            Some(0.0) => 1e9,
+            Some(m) => m / 25.0,
+            None => [1.0, 0.64, 0.32][self.level as usize],
+        }
     }
 
     /// Clocks of a bus transaction: address, the words with their waits,
@@ -221,7 +282,11 @@ impl Timing {
         };
         // Complex floating point varies "by 30-40%" (table C-13).
         let complex = |typical: u64| self.pick(typical * 2 / 3, typical, typical * 4 / 3);
-        let n = insn.mnemonic;
+        let n = match insn.mnemonic {
+            "cvtir" if self.vary.swap => "cvtri",
+            "cvtri" if self.vary.swap => "cvtir",
+            n => n,
+        };
         match n {
             "b" => self.pick(0, 1, 2),
             "be" | "bne" | "bl" | "ble" | "bg" | "bge" | "bo" | "bno" => {
@@ -391,7 +456,23 @@ impl Timing {
             }
             (_, true, Some(ea)) => {
                 t += self.pick(2, 2, 3) + mem.map_or(0, |x| self.address_cost(&x));
-                t = self.request(t, ea, words.into(), 0).0;
+                let tgp = matches!(ea, 0x0088_0000..=0x0088_7fff) && m.bus.tgp2a.is_some() && self.vary.fifo > 0;
+                if tgp {
+                    while self.input.front().is_some_and(|&f| f <= t) {
+                        self.input.pop_front();
+                    }
+                    if self.input.len() >= self.vary.fifo {
+                        let free = self.input[self.input.len() - self.vary.fifo];
+                        self.full += free - t;
+                        t = free;
+                    }
+                }
+                let (go, end) = self.request(t, ea, words.into(), 0);
+                t = go;
+                if tgp {
+                    // The chip takes the word once done with those before it.
+                    self.input.push_back(self.tgp_busy.max(end));
+                }
             }
             _ => {
                 t += self.execute(&insn, m, taken, cc_just_set) + mem.map_or(0, |x| self.address_cost(&x));
@@ -419,6 +500,14 @@ impl Timing {
         self.insns += 1;
         if m.idle_loop_at(ip) {
             self.idle += cycles;
+        } else {
+            self.busy += 1;
+        }
+        match n {
+            "cvtri" | "cvtril" => self.cvt[0] += 1,
+            "cvtzri" | "cvtzril" => self.cvt[1] += 1,
+            "cvtir" | "cvtilr" => self.cvt[2] += 1,
+            _ => {}
         }
         self.tgp_acc += cycles as f64 * self.tgp_rate();
         let words = self.tgp_acc as u64;
@@ -434,6 +523,7 @@ impl Timing {
             m.frame_profile.clear();
             (self.frame, self.frame_start) = (m.frames, m.bus.now);
             (self.insns, self.idle, self.fifo) = (0, 0, 0);
+            (self.full, self.busy, self.cvt) = (0, 0, [0; 3]);
         }
         Ok(())
     }
@@ -443,12 +533,13 @@ impl Timing {
         let (start, frame, insns, idle, fifo, ip) =
             (self.frame_start, self.frame, self.insns, self.idle, self.fifo, m.cpu.ip);
         let timer = m.bus.timer_elapsed(2);
+        let (full, busy, [ri, zri, ir]) = (self.full, self.busy, self.cvt);
         let count = m.bus.peek(0x20_2000, 4).unwrap_or(0) as i32;
         if let Some(f) = &mut self.log {
             let cycles = now - start;
             let _ = writeln!(
                 f,
-                "{what} frame {frame} cycles {cycles} of {FRAME_CYCLES} insns {insns} idle {idle} fifo {fifo} timer2 {timer} count {count} ip {ip:x}"
+                "{what} frame {frame} cycles {cycles} of {FRAME_CYCLES} insns {insns} idle {idle} fifo {fifo} timer2 {timer} count {count} ip {ip:x} busy {busy} full {full} cvtri {ri} cvtzri {zri} cvtir {ir}"
             );
         }
     }
