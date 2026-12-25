@@ -2088,6 +2088,26 @@ mod tests {
     }
 
     #[test]
+    fn y_on_a_game_s_page_continues_that_game_and_no_other() {
+        for style in [Style::Classic, Style::Channels] {
+            let mut r = Rig::new(&SET, &["stcc"]);
+            r.l.set_style(style);
+            r.cont = continuing("hotd", Start::Resume);
+            r.l.open_page(page::Level::Main, false);
+            r.press(1, Nav::Up);
+            assert!(r.l.page.is_some() && r.selected() != "hotd", "{style:?}");
+            r.actions.clear();
+            r.press(1, Nav::Continue);
+            assert!(r.played().is_empty(), "{style:?}: {:?}", r.played());
+            assert!(!r.shows("Continue"), "{style:?}");
+            let game = r.selected();
+            r.cont = continuing(game, Start::Resume);
+            r.press(1, Nav::Continue);
+            assert_eq!(r.played(), [(game.to_string(), Start::Resume)], "{style:?}");
+        }
+    }
+
+    #[test]
     fn the_symbols_the_launcher_draws_have_glyphs() {
         let ctx = egui::Context::default();
         theme::install(&ctx);

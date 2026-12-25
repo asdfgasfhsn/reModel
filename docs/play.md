@@ -1976,8 +1976,9 @@ together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
 **The game page.** A, Enter or a click on the selected poster opens a full
-page for the game; double-clicking a poster plays at once, and Y (C) continues
-the last game from either screen. At the left is the live attract mode of the
+page for the game; double-clicking a poster plays at once. Y (C) continues the
+last game from the home screen, and on a game's page only if that game is the
+one it would continue. At the left is the live attract mode of the
 chosen version in a frame (its poster, blurred behind, while the preview
 loads, with how far it has got or why there is none); at the right the game's
 genre, its name in the display face, and its facts (board, year, "Links 2 to
@@ -2013,7 +2014,8 @@ genre, its name in the display face, and its facts (board, year, "Links 2 to
 A, Enter or a click chooses a row, B or Esc goes back one level (to the main
 menu with the row that opened the level focused), and from the main menu to the
 games. The hint bar says A Select (Choose in a level), B Back (Back to games on
-the main menu) and, on the main menu, Y Continue. The wheel scrolls a long
+the main menu) and, on the main menu of the game Continue goes back to, Y
+Continue. The wheel scrolls a long
 list. The network banner at the top of the home screen ("Sam is hosting Daytona
 USA · 1/4", **Join**, key J) opens the page of that game and version at **Play
 together** with the join to that host focused.

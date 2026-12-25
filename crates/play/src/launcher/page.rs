@@ -435,11 +435,13 @@ impl Launcher {
                 return;
             }
         }
+        // Y on a game's page continues that game, never another.
+        let cont = view.cont.is_some_and(|c| c.game.id == game.id);
         let mut back = false;
         for nav in page.focus.begin(&navs) {
             match nav {
                 Nav::Back => back = true,
-                Nav::Continue => clicks.push(Click::Continue),
+                Nav::Continue if cont => clicks.push(Click::Continue),
                 // (Start is Settings here as on the views; Classic has it
                 // as it was.)
                 Nav::Start | Nav::Settings if self.style == Style::Channels => clicks.push(Click::Settings),
@@ -489,7 +491,7 @@ impl Launcher {
             self.paint_page_background(&p, l, card);
             self.paint_hero(&p, l, hero, &info, view);
             self.paint_side(ui, &mut page, side, &info, view, u, clicks);
-            let hints = self.page_hints(level, view.cont.is_some());
+            let hints = self.page_hints(level, cont);
             Self::paint_bar(ui, &p, l, &mut page.focus, hints, None, clicks);
         });
         page.focus.end();
