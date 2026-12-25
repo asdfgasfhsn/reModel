@@ -38,6 +38,7 @@ mod channels;
 mod covers;
 mod page;
 mod players;
+mod wall;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::focus::Focus;
@@ -365,6 +366,10 @@ pub struct Launcher {
     /// Channels' art ([`covers`]), in place of `art`.
     covers: covers::Covers,
     logo: Option<egui::TextureHandle>,
+    /// What draws Channels and the Wall.
+    front: crate::kit::Kit,
+    /// The Wall's columns and first row, as last packed.
+    packed: (usize, usize),
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
 }
@@ -423,6 +428,8 @@ impl Default for Launcher {
             art: None,
             covers: covers::Covers::default(),
             logo: None,
+            front: Default::default(),
+            packed: (1, 0),
             player_name: String::new(),
         }
     }
@@ -513,12 +520,22 @@ impl Launcher {
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
         self.recent = recent.to_vec();
         self.chips = Filter::chips(&self.cards, recent);
+        if self.style == Style::Channels {
+            self.chips.extend(Filter::boards(&self.cards));
+        }
         if !self.chips.contains(&self.filter) {
             self.filter = Filter::All;
         }
         self.relist();
         let keep = self.cur.filter(|c| self.cards.iter().any(|g| g.id == c.id));
-        let first = self.carousel.first().copied();
+        let first = match self.style {
+            Style::Classic => self.carousel.first().copied(),
+            // Channels opens on the game last played.
+            Style::Channels => {
+                let last = recent.iter().find_map(|r| self.grid.iter().copied().find(|c| library::is_version_of(r, c)));
+                last.or_else(|| self.grid.first().copied())
+            }
+        };
         self.cur = keep.or(first);
         self.selected_at = Instant::now();
         self.grow.clear();
@@ -552,14 +569,16 @@ impl Launcher {
     /// The lists, from the games, the recent, the filter and the sort.
     fn relist(&mut self) {
         self.carousel = library::list(&self.cards, &self.recent, Filter::All, Sort::Recent);
-        self.grid = library::list(&self.cards, &self.recent, self.filter, self.sort);
+        // Channels' two views have one order, A to Z.
+        let sort = if self.style == Style::Channels { Sort::AtoZ } else { self.sort };
+        self.grid = library::list(&self.cards, &self.recent, self.filter, sort);
     }
 
     /// The games the current view lists.
     fn view_list(&self) -> &[&'static romset::Game] {
         match self.mode {
-            ViewMode::Carousel | ViewMode::Channels => &self.carousel,
-            ViewMode::Grid | ViewMode::Wall => &self.grid,
+            ViewMode::Carousel => &self.carousel,
+            ViewMode::Grid | ViewMode::Channels | ViewMode::Wall => &self.grid,
         }
     }
 
@@ -585,6 +604,10 @@ impl Launcher {
                 self.chosen.insert(g.id.to_string(), set.to_string());
             }
             self.select(g);
+            // (A filter that leaves it out gives way.)
+            if self.style == Style::Channels && self.index().is_none() {
+                self.set_filter(Filter::All);
+            }
             self.pending_focus = Some((self.selected_id(), 6));
         }
     }
@@ -675,7 +698,7 @@ impl Launcher {
         }
         self.filter = filter;
         self.relist();
-        if self.mode == ViewMode::Grid && self.index().is_none() {
+        if self.mode != ViewMode::Carousel && self.index().is_none() {
             if let Some(first) = self.grid.first().copied() {
                 self.select(first);
             }
@@ -867,6 +890,9 @@ impl Launcher {
             if std::mem::take(&mut self.name_edited) {
                 actions.push(Action::SetPlayerName(self.player_name.clone()));
             }
+        } else if self.mode == ViewMode::Wall {
+            let navs = if blocked { Vec::new() } else { all.clone() };
+            self.front_frame(ctx, view, navs, page_view, &mut clicks);
         } else {
             let page_navs = if blocked { Vec::new() } else { all.clone() };
             let page_navs = self.override_navs(page_navs);
@@ -1878,11 +1904,11 @@ mod tests {
     use super::*;
     use romset::Kind;
 
-    fn games(ids: &[&str]) -> Vec<&'static romset::Game> {
+    pub(super) fn games(ids: &[&str]) -> Vec<&'static romset::Game> {
         ids.iter().map(|id| romset::games::find(id).unwrap()).collect()
     }
 
-    const SET: [&str; 8] = ["topskatr", "hotd", "vf2", "stcc", "srallyc", "vcop", "doa", "sgt24h"];
+    pub(super) const SET: [&str; 8] = ["topskatr", "hotd", "vf2", "stcc", "srallyc", "vcop", "doa", "sgt24h"];
 
     fn view(cont: Option<Continue>, menu_open: bool) -> View<'static> {
         View {
@@ -1899,21 +1925,21 @@ mod tests {
     }
 
     /// A launcher drawn headless, a frame at a time, the way `ui` is called.
-    struct Rig {
-        ctx: egui::Context,
-        l: Launcher,
-        size: Vec2,
-        cont: Option<Continue>,
-        resume: Option<SystemTime>,
-        menu_open: bool,
-        actions: Vec<Action>,
-        shapes: Vec<egui::epaint::ClippedShape>,
+    pub(super) struct Rig {
+        pub(super) ctx: egui::Context,
+        pub(super) l: Launcher,
+        pub(super) size: Vec2,
+        pub(super) cont: Option<Continue>,
+        pub(super) resume: Option<SystemTime>,
+        pub(super) menu_open: bool,
+        pub(super) actions: Vec<Action>,
+        pub(super) shapes: Vec<egui::epaint::ClippedShape>,
         /// Seconds of the frames so far (a tenth each).
         time: f64,
     }
 
     impl Rig {
-        fn new(ids: &[&str], recent: &[&str]) -> Rig {
+        pub(super) fn new(ids: &[&str], recent: &[&str]) -> Rig {
             let ctx = egui::Context::default();
             theme::install(&ctx);
             // The tests of the carousel and the grid: the Classic launcher.
@@ -1939,7 +1965,7 @@ mod tests {
             rig
         }
 
-        fn frame(&mut self, navs: &[Nav], events: Vec<egui::Event>) {
+        pub(super) fn frame(&mut self, navs: &[Nav], events: Vec<egui::Event>) {
             let mut view = view(self.cont, self.menu_open);
             view.resume = self.resume;
             self.time += 0.1;
@@ -1961,7 +1987,7 @@ mod tests {
 
         /// `n` presses of `nav`, a frame each, then frames for the scrolling
         /// and sliding to settle.
-        fn press(&mut self, n: usize, nav: Nav) -> &mut Rig {
+        pub(super) fn press(&mut self, n: usize, nav: Nav) -> &mut Rig {
             for _ in 0..n {
                 self.frame(&[nav], Vec::new());
             }
@@ -1971,7 +1997,7 @@ mod tests {
             self
         }
 
-        fn key(&mut self, key: egui::Key) {
+        pub(super) fn key(&mut self, key: egui::Key) {
             let event = egui::Event::Key {
                 key,
                 physical_key: None,
@@ -1989,7 +2015,7 @@ mod tests {
         }
 
         /// The text drawn last frame, and its sizes in points.
-        fn texts(&self) -> Vec<(String, f32)> {
+        pub(super) fn texts(&self) -> Vec<(String, f32)> {
             self.shapes
                 .iter()
                 .filter_map(|c| match &c.shape {
@@ -2002,15 +2028,15 @@ mod tests {
                 .collect()
         }
 
-        fn shows(&self, needle: &str) -> bool {
+        pub(super) fn shows(&self, needle: &str) -> bool {
             self.texts().iter().any(|(t, _)| t.contains(needle))
         }
 
-        fn selected(&self) -> &'static str {
+        pub(super) fn selected(&self) -> &'static str {
             self.l.selected().unwrap().id
         }
 
-        fn played(&self) -> Vec<(String, Start)> {
+        pub(super) fn played(&self) -> Vec<(String, Start)> {
             self.actions
                 .iter()
                 .filter_map(|a| match a {
@@ -2026,7 +2052,7 @@ mod tests {
         }
     }
 
-    fn continuing(set: &str, from: Start) -> Option<Continue> {
+    pub(super) fn continuing(set: &str, from: Start) -> Option<Continue> {
         Some(Continue {
             game: romset::games::find(set).unwrap(),
             from,

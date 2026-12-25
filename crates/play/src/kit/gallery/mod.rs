@@ -35,6 +35,9 @@ pub struct Scene {
     pub toasts: Vec<Toast>,
     /// The page's device figure.
     pub figure: Option<crate::figure::Figure>,
+    /// A view of the launcher, made with the sample picture, in place of
+    /// `screen`.
+    pub front: Option<fn(egui::TextureId) -> super::front::Front>,
 }
 
 /// A context set up as the player's, for a window of `size`.
@@ -93,7 +96,10 @@ pub fn frame(
         }
         under(ui);
         // An overlay comes up over a page that already has its focus.
-        if i < 2 && scene.screen.over.is_some() {
+        if let Some(front) = scene.front {
+            let picture = kit.st.pictures.get(&PICTURE).map_or_else(Default::default, |p| p.0);
+            kit.front(ui.ctx(), &front(picture), scene.source == Source::Pad);
+        } else if i < 2 && scene.screen.over.is_some() {
             let page = Screen { layout: scene.screen.layout.clone(), over: None };
             kit.show(ui.ctx(), &page, &Default::default());
         } else {

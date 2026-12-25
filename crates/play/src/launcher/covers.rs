@@ -207,7 +207,8 @@ impl Covers {
         if key != self.asked {
             self.asked = key;
             let width = if want.cards.len() > FEW { TILE_W } else { TILE_W_FEW };
-            let full = |g: &&'static Game| (!posters.contains_key(g.id) && !self.bare.contains(g.id)).then_some(Job::Full(g));
+            let full =
+                |g: &&'static Game| (!posters.contains_key(g.id) && !self.bare.contains(g.id)).then_some(Job::Full(g));
             let mut jobs: Vec<Job> = want.full.iter().take(1).filter_map(full).collect();
             if self.placeholder.is_none() {
                 jobs.push(Job::Placeholder(width));

@@ -126,21 +126,39 @@ pub(super) fn tabs(
     id: &str,
     tabs: &[Tab],
     on: usize,
+    x: f32,
+    band: Rect,
+    sub: bool,
+) -> (f32, Option<usize>) {
+    let (prev, next) = if sub { (Press::SubPrev, Press::SubNext) } else { (Press::SectionPrev, Press::SectionNext) };
+    let caps = [cap(prev, cx.st.source), cap(next, cx.st.source)];
+    tabs_with(cx, ui, id, tabs, on, x, band, sub, caps)
+}
+
+/// [`tabs`] with the caps at their ends named by the caller (the launcher's
+/// keys are not the settings').
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tabs_with(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: &str,
+    tabs: &[Tab],
+    on: usize,
     mut x: f32,
     band: Rect,
     sub: bool,
+    caps: [Cap; 2],
 ) -> (f32, Option<usize>) {
     let s = cx.s;
     let pad = if cx.narrow { 8.0 } else { 12.0 } * s;
     let (prev, next) = if sub { (Press::SubPrev, Press::SubNext) } else { (Press::SectionPrev, Press::SectionNext) };
-    let source = cx.st.source;
     let live = cx.takes(false) && cx.st.listening.is_none();
     let mut chosen = None;
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
     let y = band.center().y;
     let mut end_cap = |pen: &mut Pen, x: f32, press: Press| {
-        let c = cap(press, source);
+        let c = caps[usize::from(press == next)].clone();
         let w = pen.cap(&c, x, y, band);
         let r = Rect::from_min_max(pos2(x, band.top()), pos2(x + w, band.bottom()));
         if ui.interact(r, Id::unique(("kit-tabcap", id, press == next)), Sense::CLICK).clicked() {

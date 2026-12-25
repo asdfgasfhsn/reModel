@@ -3,7 +3,7 @@
 //! button goes straight back to). Pure functions of the playable games, the
 //! recently played and the save files, so they're tested without a window.
 
-use romset::{variants, Game, Kind, VariantKind};
+use romset::{variants, BoardFamily, Game, Kind, VariantKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
@@ -178,6 +178,8 @@ pub enum Filter {
     /// The games played lately (`RECENT_SHOWN`).
     Recent,
     Kind(Kind),
+    /// A family of boards (the Wall's, where the games span two).
+    Board(BoardFamily),
 }
 
 impl Filter {
@@ -186,6 +188,7 @@ impl Filter {
             Filter::All => "All",
             Filter::Recent => "Recent",
             Filter::Kind(k) => k.label(),
+            Filter::Board(f) => f.name(),
         }
     }
 
@@ -200,11 +203,24 @@ impl Filter {
         chips
     }
 
+    /// A filter for each board family among `games`; none where they are
+    /// all of one.
+    pub fn boards(games: &[&Game]) -> Vec<Filter> {
+        let present = BoardFamily::ALL.into_iter().filter(|f| games.iter().any(|g| g.board.family() == *f));
+        let boards: Vec<Filter> = present.map(Filter::Board).collect();
+        if boards.len() < 2 {
+            Vec::new()
+        } else {
+            boards
+        }
+    }
+
     fn keeps(self, game: &Game, recent: &[String]) -> bool {
         match self {
             Filter::All => true,
             Filter::Recent => played_rank(recent, game).is_some_and(|i| i < RECENT_SHOWN),
             Filter::Kind(k) => game.kind == k,
+            Filter::Board(f) => game.board.family() == f,
         }
     }
 }
@@ -369,6 +385,16 @@ mod tests {
         assert_eq!(chips(&["hotd", "vcop"], &recent(&["vcop"])), ["All", "Recent", "Shooting"]);
         // A played game that isn't here doesn't make Recent.
         assert_eq!(chips(&["hotd"], &recent(&["topskatr"])), ["All", "Shooting"]);
+    }
+
+    #[test]
+    fn a_board_filter_needs_two_families() {
+        // Every game here is of one family, so it has no filter; a family's
+        // filter keeps its games.
+        let g = games(&SET);
+        assert_eq!(Filter::boards(&g).len(), if BoardFamily::ALL.len() < 2 { 0 } else { 2 });
+        let family = g[0].board.family();
+        assert_eq!(list(&g, &[], Filter::Board(family), Sort::AtoZ).len(), g.len());
     }
 
     #[test]

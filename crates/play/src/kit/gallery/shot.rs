@@ -212,6 +212,7 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
             open: None,
             toasts: Vec::new(),
             figure: None,
+            front: None,
         })
     };
     let scenes = &move || -> Vec<Scene> {

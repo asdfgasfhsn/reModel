@@ -156,6 +156,24 @@ impl<'a> Pen<'a> {
         self.p.galley(pos, g, colour);
     }
 
+    /// [`Pen::put`] a galley laid out centred, its middle at `top.x`.
+    pub fn put_centred(&mut self, g: Arc<Galley>, top: egui::Pos2, role: Role, size: f32, within: Rect) {
+        // (A centred galley's rows stand either side of its position.)
+        if cfg!(test) {
+            self.painted(g.rect.translate(top.to_vec2()));
+            self.log.texts.push(Text {
+                text: g.job.text.clone(),
+                role,
+                size,
+                ink: g.mesh_bounds.translate(top.to_vec2()),
+                within,
+                baseline: top.y + first_baseline(&g),
+                elided: g.elided,
+            });
+        }
+        self.p.galley(top, g, TEXT);
+    }
+
     /// Set `text` with `x` at its left, middle or right, on `baseline`; cut at
     /// `width` if given. Returns its left and right edges.
     #[allow(clippy::too_many_arguments)]

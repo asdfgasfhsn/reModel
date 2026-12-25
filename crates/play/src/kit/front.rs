@@ -1,0 +1,558 @@
+//! The launcher's two views, Channels and the Wall: the kit's section tabs,
+//! sub-tabs, hint bar and Poster tile over a game's picture or a wall of
+//! covers, in the page frame. The launcher says what is there ([`Front`]);
+//! this draws it and reports the mouse ([`Event`]). The pad and the keyboard
+//! are the launcher's own: the focus is its selected game, so no widget here
+//! takes it.
+
+use super::bar::{self, Rank};
+pub use super::bar::{Cap, HINTS};
+use super::grid;
+use super::log::Role;
+use super::pen::{self, look, At, Face, Pen};
+use super::poster::{self, Tile};
+use super::spec::Tab;
+use super::{Cx, Kit, Press, Source};
+use crate::launcher::Nav;
+use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId, Ui};
+
+/// The top bar, the filters' band and the Wall's name line, design points.
+const BAR_H: f32 = grid::BAR_H;
+const FILTER_TOP: f32 = 68.0;
+const FILTER_H: f32 = 43.0;
+const WALL_TOP: f32 = 135.0;
+const LINE_H: f32 = 44.0;
+/// The shade under the title block.
+const SHADE_H: f32 = 230.0;
+
+/// An entry of the hint bar: its caps, what it does, the press a click on it
+/// makes, and a shorter wording for when the bar is full.
+#[derive(Clone, Debug)]
+pub struct Hint {
+    pub cap: Cap,
+    pub what: String,
+    pub short: Option<String>,
+    pub press: Nav,
+}
+
+#[derive(Clone, Debug)]
+pub struct Front {
+    /// The logo and its width over its height.
+    pub logo: Option<(TextureId, f32)>,
+    /// Channels (0) or the Wall (1).
+    pub tab: usize,
+    /// At the bar's right: "3 of 96".
+    pub who: String,
+    /// A game hosted on the network, in place of `who`; a click joins.
+    pub banner: Option<String>,
+    pub hints: Vec<Hint>,
+    /// The hint bar is left to what lies over this (the menu's).
+    pub covered: bool,
+    pub body: Body,
+}
+
+#[derive(Clone, Debug)]
+pub enum Body {
+    Channel(Channel),
+    Wall(Wall),
+}
+
+/// The live preview: its texture and the picture's part of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Live {
+    pub texture: TextureId,
+    pub uv: Rect,
+    pub alpha: f32,
+}
+
+/// What stands for the game until its preview runs.
+#[derive(Clone, Copy, Debug)]
+pub enum Still {
+    /// Its cover, whole, over a blurred copy.
+    Cover(Option<TextureId>, Option<TextureId>),
+    /// It has none: its title on a plain panel.
+    Title,
+}
+
+#[derive(Clone, Debug)]
+pub struct Channel {
+    /// The picture's width over its height.
+    pub aspect: f32,
+    pub live: Option<Live>,
+    pub still: Still,
+    /// Bezels are on: the game's (and its width over its height), else a
+    /// plain one.
+    pub bezel: Option<Option<(TextureId, f32)>>,
+    pub title: String,
+    /// "Model 2 · 1994 · Racing".
+    pub facts: String,
+    /// "Not played yet", after the facts.
+    pub state: String,
+    /// "Version 1 of 3" and its name.
+    pub version: Option<(String, String)>,
+    /// "Getting the preview ready".
+    pub busy: Option<String>,
+    /// The bar's and the title's opacity (they fade when left alone).
+    pub shown: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Wall {
+    pub filters: Vec<String>,
+    pub filter: usize,
+    pub tiles: Vec<Tile>,
+    pub cursor: usize,
+    /// The focused game: its name and its facts.
+    pub line: (String, String),
+    /// The first row shown, when they scroll.
+    pub first_row: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A click that stands for a press: a hint, an end cap, an arrow at the
+    /// picture's side, the version's arrows, the wheel.
+    Press(Nav),
+    /// A tab: Channels or the Wall.
+    View(usize),
+    Filter(usize),
+    /// A tile clicked.
+    Tile(usize),
+    Banner,
+    /// How the Wall was packed.
+    Packed {
+        cols: usize,
+        first_row: usize,
+    },
+}
+
+/// A press the kit's own caps and hint bar queue, as the launcher's.
+fn nav_of(press: Press) -> Option<Nav> {
+    Some(match press {
+        Press::Left => Nav::Left,
+        Press::Right => Nav::Right,
+        Press::Up => Nav::Up,
+        Press::Down => Nav::Down,
+        Press::Accept => Nav::Accept,
+        Press::Back => Nav::Back,
+        Press::SectionPrev => Nav::PrevGroup,
+        Press::SectionNext => Nav::NextGroup,
+        Press::SubPrev => Nav::PrevFilter,
+        Press::SubNext => Nav::NextFilter,
+        Press::SaveFor => Nav::Saves,
+        Press::Extra => Nav::Continue,
+        Press::Options => Nav::Settings,
+        Press::Find => Nav::View,
+        Press::Tune | Press::Remove | Press::Undo => return None,
+    })
+}
+
+fn press_of(nav: Nav) -> Press {
+    match nav {
+        Nav::Start | Nav::Settings => Press::Options,
+        Nav::View => Press::Find,
+        other => Press::from_nav(other),
+    }
+}
+
+impl Kit {
+    /// Draw a view of the launcher over the whole window, its caps the
+    /// pad's (`pad`) or the keys'.
+    pub fn front(&mut self, ctx: &Context, front: &Front, pad: bool) -> Vec<Event> {
+        let full = ctx.content_rect();
+        let s = crate::theme::scale(ctx);
+        let time = ctx.input(|i| i.time);
+        self.log = super::log::Log::default();
+        self.st.source = if pad { Source::Pad } else { Source::Keys };
+        self.st.queued.clear();
+        let mut cx = Cx {
+            st: &mut self.st,
+            log: &mut self.log,
+            out: Vec::new(),
+            s,
+            narrow: full.width() / s < grid::NARROW,
+            time,
+            covered: false,
+            foot: full.bottom() - grid::HINT_H * s,
+            figure: None,
+            typed: None,
+            dock: None,
+            foot_rect: None,
+        };
+        let mut out = Vec::new();
+        let area = egui::Area::new(Id::unique("launcher-front")).fixed_pos(full.min).constrain(false).fade_in(false);
+        area.order(egui::Order::Background).show(ctx, |ui| {
+            ui.allocate_rect(full, Sense::hover());
+            match &front.body {
+                Body::Channel(c) => channel(&mut cx, ui, c, full, &mut out),
+                Body::Wall(w) => wall(&mut cx, ui, w, full, &mut out),
+            }
+            let shown = match &front.body {
+                Body::Channel(c) => c.shown,
+                Body::Wall(_) => 1.0,
+            };
+            ui.scope(|ui| {
+                ui.set_opacity(shown);
+                top_bar(&mut cx, ui, front, full, pad, &mut out);
+            });
+            if !front.covered {
+                foot(&mut cx, ui, front, full, pad);
+            }
+        });
+        out.extend(std::mem::take(&mut cx.st.queued).into_iter().filter_map(nav_of).map(Event::Press));
+        if !out.iter().all(|e| matches!(e, Event::Packed { .. })) {
+            ctx.request_repaint();
+        }
+        out
+    }
+}
+
+/// A click target.
+fn click(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, r: Rect) -> egui::Response {
+    ui.interact(r, Id::unique(("front", id)), Sense::CLICK)
+}
+
+fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: &mut Vec<Event>) {
+    let s = cx.s;
+    let (left, right) = grid::frame(full, s);
+    let band = Rect::from_min_size(full.min, vec2(full.width(), BAR_H * s));
+    let over_picture = matches!(front.body, Body::Channel(_));
+    let fill = if over_picture { Color32::from_rgba_unmultiplied(4, 6, 11, 214) } else { pen::BG };
+    ui.painter().rect_filled(band, 0.0, fill);
+    ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
+    let mut x = left;
+    if let Some((texture, aspect)) = front.logo {
+        let r = Rect::from_min_size(pos2(x, band.center().y - 15.0 * s), vec2(30.0 * aspect * s, 30.0 * s));
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(texture, r, uv, Color32::WHITE);
+        x = r.right() + 22.0 * s;
+    }
+    let tabs = [Tab::new("Channels"), Tab::new("Wall")];
+    let caps = if pad { [Cap::Key("LB"), Cap::Key("RB")] } else { [Cap::Key("Q"), Cap::Key("E")] };
+    let (end, chosen) = bar::tabs_with(cx, ui, "front-views", &tabs, front.tab, x, band, false, caps);
+    out.extend(chosen.map(Event::View));
+    let mut pen = Pen::new(ui, s, cx.log);
+    let base = pen.centre_baseline(band.center().y, grid::TEXT);
+    let room = right - end - 24.0 * s;
+    if let Some(banner) = &front.banner {
+        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+        let (from, _) = pen.text(banner, l, At::Right, right, base, Some(room), Role::Other, band);
+        if click(ui, "banner", Rect::from_min_max(pos2(from, band.top()), pos2(right, band.bottom()))).clicked() {
+            out.push(Event::Banner);
+        }
+    } else {
+        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        pen.text(&front.who, l, At::Right, right, base, Some(room), Role::Value, band);
+    }
+}
+
+fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool) {
+    let s = cx.s;
+    let (left, right) = grid::frame(full, s);
+    let pen = Pen::new(ui, s, cx.log);
+    let text = |t: &str| pen.width(t, look(grid::TEXT, Face::Regular, pen::TEXT_2));
+    // The kit's own measure of an entry, and its gap between two.
+    let wide: f32 = front.hints.iter().map(|h| pen.cap_width(&h.cap) + 7.0 * s + text(&h.what) + 20.0 * s).sum();
+    let full_bar = wide - 20.0 * s > right - left;
+    let hints = front
+        .hints
+        .iter()
+        .map(|h| bar::Hint {
+            caps: vec![h.cap.clone()],
+            what: h.short.clone().filter(|_| full_bar).unwrap_or_else(|| h.what.clone()),
+            press: Some(press_of(h.press)),
+            rank: if h.press == Nav::Back && pad { Rank::First } else { Rank::Normal },
+        })
+        .collect();
+    let r = Rect::from_min_max(pos2(full.left(), full.bottom() - grid::HINT_H * s), full.max);
+    bar::hint_bar(cx, ui, r, (left, right), hints, "");
+}
+
+/// A vertical shade from `top` to `bottom`.
+fn shade(p: &egui::Painter, r: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(r.left_top(), top);
+    mesh.colored_vertex(r.right_top(), top);
+    mesh.colored_vertex(r.left_bottom(), bottom);
+    mesh.colored_vertex(r.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    p.add(Shape::mesh(mesh));
+}
+
+/// A solid triangle: `dir` points it (a unit step), `size` its half width.
+fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colour: Color32) {
+    let side = vec2(dir.y, dir.x) * size;
+    let points = vec![at + dir * size, at - dir * size * 0.5 + side, at - dir * size * 0.5 - side];
+    p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
+}
+
+/// Where the picture is in the window: as large as fits, centred.
+pub fn picture_rect(full: Rect, aspect: f32) -> Rect {
+    let w = full.width().min(full.height() * aspect);
+    Rect::from_center_size(full.center(), vec2(w, w / aspect))
+}
+
+/// The picture, and the bezel and fill beside it.
+fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) -> Rect {
+    let s = cx.s;
+    let p = ui.painter().clone();
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.rect_filled(full, 0.0, Color32::BLACK);
+    let pic = picture_rect(full, c.aspect);
+    let blur = match c.still {
+        Still::Cover(_, blur) => blur,
+        Still::Title => None,
+    };
+    if pic.width() < full.width() - 2.0 {
+        // The blurred cover over the whole window, the bezel over that.
+        if let Some(blur) = blur {
+            let k = (full.width() / 2.0).max(full.height() / 3.0);
+            let crop = vec2(full.width() / (2.0 * k), full.height() / (3.0 * k));
+            p.image(blur, full, Rect::from_center_size(pos2(0.5, 0.5), crop), Color32::from_gray(110));
+        }
+        match c.bezel {
+            Some(Some((texture, aspect))) => {
+                let h = pic.height();
+                let w = h * aspect;
+                let art = [full.center().x - w / 2.0, pic.top(), w, h];
+                crate::bezel::paint_on(&p, texture, art, (pic.left(), pic.right()), full.width(), 1.0);
+            }
+            Some(None) => {
+                let r = Rect::from_center_size(full.center(), vec2(pic.height() * 16.0 / 9.0, pic.height()));
+                shade(&p, r.intersect(full), Color32::from_rgb(27, 32, 43), Color32::from_rgb(11, 14, 20));
+            }
+            None => {}
+        }
+    }
+    p.rect_filled(pic, 0.0, Color32::BLACK);
+    let faded = c.live.is_none_or(|l| l.alpha < 1.0);
+    if faded {
+        match c.still {
+            Still::Cover(cover, blur) => {
+                if let Some(blur) = blur {
+                    p.image(blur, pic, uv, Color32::from_gray(90));
+                }
+                if let Some(cover) = cover {
+                    let h = pic.height().min(pic.width() * 1.5);
+                    let r = Rect::from_center_size(pic.center(), vec2(h / 1.5, h));
+                    p.image(cover, r, uv, Color32::from_gray(200));
+                }
+            }
+            Still::Title => {
+                shade(&p, pic, Color32::from_rgb(24, 34, 52), Color32::from_rgb(9, 13, 22));
+                let mut pen = Pen::new(ui, s, cx.log);
+                let mut job = pen.job(&c.title, look(32.0, Face::Bold, pen::TEXT));
+                job.halign = egui::Align::Center;
+                let g = pen.wrapped(job, pic.width() * 0.7, 3);
+                let at = pos2(pic.center().x, pic.center().y - g.size().y / 2.0);
+                pen.put_centred(g, at, Role::Other, 32.0, pic);
+            }
+        }
+    }
+    if let Some(live) = c.live {
+        p.image(live.texture, pic, live.uv, Color32::from_white_alpha((live.alpha * 255.0) as u8));
+    }
+    pic
+}
+
+fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Event>) {
+    let s = cx.s;
+    let pic = picture(cx, ui, c, full);
+    let (left, right) = grid::frame(full, s);
+    let foot = full.bottom() - grid::HINT_H * s;
+    let body = Rect::from_min_max(pos2(full.left(), full.top() + BAR_H * s), pos2(full.right(), foot));
+    // Twice on the picture plays; the wheel steps through the channels.
+    if click(ui, "picture", body).double_clicked() {
+        out.push(Event::Press(Nav::Accept));
+    }
+    if ui.rect_contains_pointer(body) {
+        let turned = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(delta.y + delta.x),
+                _ => None,
+            })
+        });
+        match turned {
+            Some(d) if d > 0.0 => out.push(Event::Press(Nav::Left)),
+            Some(d) if d < 0.0 => out.push(Event::Press(Nav::Right)),
+            _ => {}
+        }
+    }
+    // An arrow at each side, shown under the pointer.
+    for (nav, dir) in [(Nav::Left, -1.0), (Nav::Right, 1.0)] {
+        let w = 80.0 * s;
+        let x = if dir < 0.0 { full.left() } else { full.right() - w };
+        let r = Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom() - SHADE_H * s / 2.0));
+        let resp = click(ui, ("side", dir < 0.0), r);
+        if resp.hovered() {
+            ui.painter().circle_filled(r.center(), 26.0 * s, Color32::from_black_alpha(150));
+            triangle(ui.painter(), r.center(), vec2(dir, 0.0), 11.0 * s, pen::TEXT);
+        }
+        if resp.clicked() {
+            out.push(Event::Press(nav));
+        }
+    }
+    if let Some(busy) = &c.busy {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+        let w = pen.width(busy, l).min(pic.width() - 48.0 * s);
+        let r = Rect::from_center_size(
+            pos2(pic.center().x, full.top() + full.height() * 0.44),
+            vec2(w + 32.0 * s, 40.0 * s),
+        );
+        pen.fill(r, 10.0, pen::PANEL);
+        let base = pen.centre_baseline(r.center().y, grid::TEXT);
+        pen.text(busy, l, At::Centre, r.center().x, base, Some(w + 1.0), Role::Other, r);
+    }
+    ui.scope(|ui| {
+        ui.set_opacity(c.shown);
+        let r = Rect::from_min_max(pos2(full.left(), foot - SHADE_H * s), pos2(full.right(), foot));
+        let dark = Color32::from_rgba_unmultiplied(4, 6, 11, 232);
+        let mid = r.top() + r.height() * 0.62;
+        shade(ui.painter(), r.with_max_y(mid), Color32::TRANSPARENT, dark);
+        ui.painter().rect_filled(r.with_min_y(mid), 0.0, dark);
+        title_block(cx, ui, c, (left, right), r, out);
+    });
+}
+
+/// The game at the foot: its title, its facts, and the version at the right.
+fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32), r: Rect, out: &mut Vec<Event>) {
+    let s = cx.s;
+    let base = r.bottom() - 24.0 * s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let mut room = right - left;
+    let mut arrows = None;
+    if let Some((of, name)) = &c.version {
+        let x = right - 26.0 * s;
+        let name_l = look(20.0, Face::Semi, pen::TEXT);
+        let of_l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let w = pen.width(name, name_l).max(pen.width(of, of_l)).min(room * 0.4);
+        pen.text(name, name_l, At::Right, x, base, Some(w + 1.0), Role::Value, r);
+        pen.text(of, of_l, At::Right, x, base - 30.0 * s, Some(w + 1.0), Role::Other, r);
+        room -= w + 26.0 * s + 32.0 * s;
+        arrows = Some(right - 8.0 * s);
+    }
+    let title = look(38.0, Face::Bold, pen::TEXT);
+    pen.text(&c.title, title, At::Left, left, base - 34.0 * s, Some(room), Role::Other, r);
+    let facts = look(18.0, Face::Regular, pen::TEXT_2);
+    let (_, end) = pen.text(&c.facts, facts, At::Left, left, base, Some(room), Role::Other, r);
+    let state = look(18.0, Face::Regular, pen::TEXT_DIM);
+    let rest = left + room - end;
+    if !c.state.is_empty() && rest > 40.0 * s {
+        pen.text(&format!(" · {}", c.state), state, At::Left, end, base, Some(rest), Role::Other, r);
+    }
+    if let Some(x) = arrows {
+        for (nav, dir, y) in [(Nav::Up, -1.0, base - 14.0 * s), (Nav::Down, 1.0, base + 1.0 * s)] {
+            triangle(&pen.p, pos2(x, y), vec2(0.0, dir), 7.0 * s, pen::CYAN);
+            let hit = Rect::from_center_size(pos2(x, y), vec2(28.0, 15.0) * s);
+            if c.shown > 0.0 && click(ui, ("version", dir < 0.0), hit).clicked() {
+                out.push(Event::Press(nav));
+            }
+        }
+    }
+}
+
+fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
+    let s = cx.s;
+    ui.painter().rect_filled(full, 0.0, pen::BG);
+    let (left, right) = grid::frame(full, s);
+    let band = Rect::from_min_max(
+        pos2(full.left(), full.top() + FILTER_TOP * s),
+        pos2(full.right(), full.top() + (FILTER_TOP + FILTER_H) * s),
+    );
+    let filters: Vec<Tab> = w.filters.iter().map(|f| Tab::new(f)).collect();
+    let caps = match cx.st.source {
+        Source::Pad => [Cap::Key("LT"), Cap::Key("RT")],
+        Source::Keys => [Cap::Key("["), Cap::Key("]")],
+    };
+    let (_, chosen) = bar::tabs_with(cx, ui, "front-filters", &filters, w.filter, left, band, true, caps);
+    out.extend(chosen.map(Event::Filter));
+    ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
+
+    let bottom = full.bottom() - (grid::HINT_H + LINE_H + 6.0) * s;
+    let area = Rect::from_min_max(pos2(left, full.top() + WALL_TOP * s), pos2(right, bottom));
+    let n = w.tiles.len();
+    let f = poster::fit(n, area.width() / s, area.height() / s);
+    let (tw, th, gap) = (f.w * s, f.w * 1.5 * s, poster::GAP * s);
+    let shown_rows = if f.scroll { (((area.height() + gap) / (th + gap)) as usize).max(1) } else { f.rows };
+    let cursor = w.cursor.min(n.saturating_sub(1));
+    let row = cursor / f.cols;
+    let first = w.first_row.clamp((row + 1).saturating_sub(shown_rows), row).min(f.rows.saturating_sub(shown_rows));
+    out.push(Event::Packed { cols: f.cols, first_row: first });
+    let block = vec2(f.cols as f32 * (tw + gap) - gap, shown_rows.min(f.rows) as f32 * (th + gap) - gap);
+    let origin = pos2(area.center().x - block.x / 2.0, area.top() + ((area.height() - block.y) / 2.0).max(0.0));
+    let rect_of = |i: usize| {
+        let at = vec2((i % f.cols) as f32 * (tw + gap), ((i / f.cols) as f32 - first as f32) * (th + gap));
+        Rect::from_min_size(origin + at, vec2(tw, th))
+    };
+    if f.scroll && ui.rect_contains_pointer(area) {
+        let turned = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                _ => None,
+            })
+        });
+        match turned {
+            Some(d) if d > 0.0 => out.push(Event::Press(Nav::Up)),
+            Some(d) if d < 0.0 => out.push(Event::Press(Nav::Down)),
+            _ => {}
+        }
+    }
+    let visible = first * f.cols..n.min((first + shown_rows) * f.cols);
+    let mut pen = Pen::new(ui, s, cx.log);
+    // The focused one is drawn last, over its neighbours, inside the area.
+    let big = (n > 0).then(|| {
+        let r = rect_of(cursor);
+        let size = r.size() * poster::focus_scale(f.w);
+        let inside = |c: f32, half: f32, lo: f32, hi: f32| c.clamp(lo + half, (hi - half).max(lo + half));
+        let c = pos2(
+            inside(r.center().x, size.x / 2.0, area.left(), area.right()),
+            inside(r.center().y, size.y / 2.0, area.top(), area.bottom()),
+        );
+        Rect::from_center_size(c, size)
+    });
+    // (Its click before the others', which it covers.)
+    for i in visible.clone().filter(|i| *i != cursor) {
+        poster::draw(&mut pen, rect_of(i), &w.tiles[i]);
+        let r = rect_of(i);
+        let resp = click(ui, ("tile", i), r);
+        if resp.hovered() {
+            pen.outline(r, 4.0, 2.0, pen::white(120));
+        }
+        if resp.clicked() {
+            out.push(Event::Tile(i));
+        }
+    }
+    if let Some(r) = big {
+        pen.p
+            .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
+        poster::draw(&mut pen, r, &w.tiles[cursor]);
+        pen.focus(r, 4.0, false);
+        if click(ui, "focused-tile", r).clicked() {
+            out.push(Event::Tile(cursor));
+        }
+    }
+    // Where the rows scroll: how far down, in the frame's margin.
+    if f.scroll && f.rows > shown_rows {
+        let track = Rect::from_min_size(pos2(right + 10.0 * s, origin.y), vec2(4.0 * s, block.y));
+        let part = |row: usize| track.top() + track.height() * row as f32 / f.rows as f32;
+        pen.fill(track, 2.0, pen::white(28));
+        pen.fill(track.with_min_y(part(first)).with_max_y(part(first + shown_rows)), 2.0, pen::white(150));
+    }
+    // The line that names it, on the frame's edge.
+    let line = Rect::from_min_max(pos2(left, bottom + 4.0 * s), pos2(right, bottom + (4.0 + LINE_H) * s));
+    let base = pen.centre_baseline(line.center().y, 18.0);
+    if n == 0 {
+        let l = look(18.0, Face::Regular, pen::TEXT_DIM);
+        pen.text("No games here.", l, At::Left, left, base, None, Role::Other, line);
+        return;
+    }
+    let name = look(18.0, Face::Bold, pen::TEXT);
+    let (_, end) = pen.text(&w.line.0, name, At::Left, left, base, Some(right - left), Role::Other, line);
+    let rest = right - end - 14.0 * s;
+    if rest > 60.0 * s {
+        let facts = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line);
+    }
+}

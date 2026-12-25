@@ -1,9 +1,12 @@
 //! Made-up sample screens. None of it is a real game, device or setting.
 
+use super::super::front::{Body, Cap, Front, Hint as FrontHint, Wall};
+use super::super::poster::Tile;
 use super::super::spec::*;
 use super::super::{parts, rows, steps, Press, Source};
 use super::{Scene, PICTURE};
-use egui::Id;
+use crate::launcher::Nav;
+use egui::{Id, TextureId};
 
 const GAME: &str = "Sample Racer";
 
@@ -18,6 +21,7 @@ fn scene(name: &str, layout: Layout) -> Scene {
         open: None,
         toasts: Vec::new(),
         figure: None,
+        front: None,
     }
 }
 
@@ -618,6 +622,7 @@ fn controls() -> Vec<Scene> {
 /// Every scene.
 pub fn scenes() -> Vec<Scene> {
     let mut out = controls();
+    out.extend(launcher());
     out.extend(samples_of_everything());
     out
 }
@@ -740,4 +745,56 @@ fn folders_page() -> Page {
         actions: vec![(Press::SaveFor, "Use this folder".into()), (Press::Extra, "Type a path".into())],
         ..Page::default()
     }
+}
+
+/// The launcher's views, on made-up games.
+fn launcher() -> Vec<Scene> {
+    let of = |name: &str, front: fn(TextureId) -> Front| {
+        let mut s = scene(name, Layout::Under);
+        s.front = Some(front);
+        s
+    };
+    vec![
+        of("launcher-wall-100", |t| wall(t, 100, 100, 0)),
+        of("launcher-wall-filtered", |t| wall(t, 27, 100, 2)),
+        of("launcher-wall-8", |t| wall(t, 8, 8, 0)),
+        of("launcher-wall-3", |t| wall(t, 3, 3, 0)),
+        of("launcher-wall-1", |t| wall(t, 1, 1, 0)),
+        of("launcher-wall-scrolling", |t| wall(t, 400, 400, 0)),
+    ]
+}
+
+fn front(tab: usize, who: String, body: Body) -> Front {
+    let hint = |cap, what: &str| FrontHint { cap, what: what.into(), short: None, press: Nav::Accept };
+    let mut hints = vec![
+        hint(Cap::Key("D-pad"), "Move"),
+        hint(Cap::A, "Watch"),
+        hint(Cap::X, "Game page"),
+        hint(Cap::Y, "Continue Sample Racer"),
+        hint(Cap::Key("Start"), "Settings"),
+        hint(Cap::B, "Quit"),
+    ];
+    hints[3].short = Some("Continue".into());
+    Front { logo: None, tab, who, banner: None, hints, covered: false, body }
+}
+
+/// Every third game has no cover.
+fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
+    let tile = |i: usize| match i % 3 {
+        2 => Tile { art: Some(picture), title: Some(format!("Sample Speedway Championship {i}")), note: "1996".into() },
+        _ => Tile { art: Some(picture), ..Tile::default() },
+    };
+    let who = match shown == of {
+        true => format!("{of} game{}", if of == 1 { "" } else { "s" }),
+        false => format!("{shown} of {of} games"),
+    };
+    let wall = Wall {
+        filters: ["All", "Recent", "Racing", "Fighting", "Shooting", "Sports"].map(String::from).into(),
+        filter,
+        tiles: (0..shown).map(tile).collect(),
+        cursor: 2.min(shown - 1),
+        line: ("Sample Speedway Championship".into(), "Model 2A · 1996 · Racing · 3 versions".into()),
+        first_row: 0,
+    };
+    front(1, who, Body::Wall(wall))
 }

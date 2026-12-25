@@ -1,5 +1,6 @@
-//! The component kit for settings screens and in-game menus: 4 layouts, 8
-//! rows and 21 parts, and no others (docs/ui-kit.md). A page is data
+//! The component kit for settings screens and in-game menus: 5 layouts, 8
+//! rows and 23 parts, and no others (docs/ui-kit.md). The launcher's two
+//! views ([`front`]) are drawn here too. A page is data
 //! ([`spec`]); the kit draws it, moves the focus, writes the hint bar and
 //! reports what the player did as [`Event`]s. It knows nothing about
 //! settings keys, games or devices.
@@ -23,6 +24,7 @@ mod event;
 #[cfg(test)]
 mod example;
 mod field;
+pub mod front;
 #[cfg(test)]
 pub mod gallery;
 mod grid;
@@ -33,6 +35,7 @@ mod over;
 mod page;
 mod parts;
 mod pen;
+pub mod poster;
 mod rows;
 mod side;
 pub mod spec;
