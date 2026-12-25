@@ -130,6 +130,9 @@ x 34500 7f.. wall 600.3                    # end: last frame, hash, wall seconds
 
 As built:
 
+- `timing N` in the header: the revision of the game's timing, for boards
+  where it has changed (Model 2A: 1). A recording whose revision isn't this
+  build's is refused with the reason, not replayed to a divergence.
 - `x FRAME HASH [steps N] [wall S]`; FRAME or HASH may be `-` (a recording cut
   by a state load has no hash; one made from a benchmark tour has `steps`, the
   count of i960 instructions the run stopped after, mid-frame, which is how

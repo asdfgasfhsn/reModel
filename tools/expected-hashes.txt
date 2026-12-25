@@ -1,10 +1,10 @@
 # set state-hash: what `make bench GAME=<set>` must print (tools/release.sh;
 # `make bench-all`, `make release-tag`). Update a line, in the commit that
 # changes it, when emulation changes on purpose.
-srallyc 75a22e67983d7d0f
+srallyc 08c5fa01ca19b47f
 lastbrnx eb0e033fccacd608
 topskatr 7f0275251269648e
-vf2 23a2a5094a998773
+vf2 ebc00a2de5b130b6
 daytona 360ca3e7456f390f
 hotd 7322c40818223fb1
 vcop ad26278e915108eb
@@ -14,13 +14,13 @@ schamp 0dd9ca5f3388771f
 fvipers ffda97d89774d706
 stcc 58bc63c54a701dc4
 bel c591a5bc2be8916a
-vcop2 56c591be0de4f07f
-skytargt 5efc31e331eca2eb
-manxtt be2887300cfdec41
-manxttc d6558827f751bbb0
-motoraid 25cec69cb92731d2
+vcop2 d2b4bdd6dfd1bfac
+skytargt 6531d2b999857dc2
+manxtt 0aed158efffb7b36
+manxttc dc9dd6b1f7a180f4
+motoraid 2e917b30a0b0a91f
 gunblade 86d2dd7f79f0cb7c
-dynamcop ab76584195ca6dd2
+dynamcop 8e054b7b80440000
 zerogun 6477ff313b68c2fb
 pltkids e5b01adecf6c52d6
 rchase2 3149b17afb985664

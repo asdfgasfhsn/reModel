@@ -1,10 +1,12 @@
-# Model 2A timing in normal play: a design proposal
+# Model 2A timing in normal play
 
-**Status (2026-12-25): a prototype of `srallyc` and `vf2` is built and
-measured (section 9); the rest is a proposal, not decided.** Why:
+**Status (2026-12-25): built for every Model 2A game, on by default, on a
+branch; not released.** Section 10 says what was built and checked, and what
+is still open. Sections 1 to 8 are the design it was built from, section 9 the
+prototype before it. Why:
 Sega Rally's second rival is passed too early (issue #36,
-`docs/games/srallyc.md`) because reModel runs the i960 at 3 clocks an
-instruction and gives it the TGP's results at once. The cost model in
+`docs/games/srallyc.md`) because reModel ran the i960 at 3 clocks an
+instruction and gave it the TGP's results at once. The cost model in
 [i960-timing.md](i960-timing.md) shows a slower board fixes that, but it is
 interpreter only and far too slow to play with. This page says how a cheap
 form could ship.
@@ -206,7 +208,7 @@ the one cost function. 7 clocks a load. Off by default.
 with and without idle skip (`srallyc` 1,388 frames, `vf2` 2,143), and
 interpreted against JIT over 9,504 frames of `vf2`; logged values of a steered
 `srallyc` race (3,700 frames) and 5,000 frames of `vf2` are identical too.
-Off, both games keep their expected hashes. No unit test covers it yet.
+Off, both games keep their expected hashes. No unit test covered it then.
 
 **It matches the full model** (`high`, `tgp=16`):
 
@@ -241,3 +243,40 @@ interpreter 11% up and 2% down.
 2.67 on (+12%); `vf2` 2.99 to 3.03 off, 3.06 to 3.15 on (+2%). Worst frame
 7.5 off, 6.7 on; none over the 17.4 a frame has. No phone or browser was
 tested.
+
+## 10. As built (2026-12-25)
+
+`crates/i960/src/cost.rs` (`Costs`) holds the one cost function; a board's
+numbers are `costs_of` in `crates/model2/src/bus.rs`. Model 2A: a cache miss
+23 clocks in ROM and 11 in RAM, 7 a load, 4 an I/O register read, 400/256 a
+TGP word. The others: `Costs::FLAT`, 3 an instruction. `Host::retire` is given
+the clocks, so recompiled code from before does not compile and has to be made
+again (`make recomp`). No setting and no switch back.
+
+- **States**: 2A writes and reads `REMODEL-STATE-3` (the cache's tags after the
+  CPU, the TGP's clock after the TGP). An older one is refused before anything
+  is loaded, and a running game plays on.
+- **Recordings**: a 2A recording has a `timing 1` header line; one without it
+  is refused with the reason.
+
+Checked:
+
+- **Engines**: the interpreter, the JIT, and the JIT without idle skip end on
+  the same hash after 250M instructions in all 18 2A sets. Recompiled code,
+  with and without idle skip, does too in `srallyc`, `vf2` and `zeroguna`
+  (the others were not recompiled).
+- **Random programs** (`native::fast_tests`): random costs, cache misses and
+  I/O waits on the JIT against the interpreter, clocks and tags compared after
+  every block.
+- **Other boards**: every hash in `tools/expected-hashes.txt` and
+  `tools/expected-variant-hashes.txt` that isn't 2A is unchanged; all 18 that
+  are changed.
+- **Saves and run-ahead**: a save and load at frames 611 and 1403 ends on the
+  straight run's hash in eight 2A games; run-ahead keeps it in seven.
+- **Speed**, JIT, 5 alternating rounds, median ms a frame before and after:
+  `topskatr` 0.169 / 0.169, `daytona` 0.420 / 0.420, `zerogun` 0.787 / 0.792.
+  The prototype's 3% is gone. 2A frames differ in content, so they don't
+  compare.
+
+Open: slowdown in each 2A game, link play, tours and moves timed to frames,
+the browser build's speed, and playing by hand.

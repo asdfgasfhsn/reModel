@@ -70,8 +70,9 @@ taken. So the machine credits `k` whole passes of `p` instructions, as
 many as fit both before the span ends and in what the caller allowed
 (`run_slice`'s `max`):
 
-- the instruction count goes up by `k * p`, and time by `k * p` times
-  the cycles per instruction;
+- the instruction count goes up by `k * p`, and time by `k` times the
+  clocks the probe's pass took (on Model 2A a pass must also leave the
+  instruction cache's tags as it found them);
 - each counter gets `k` times what one pass added (wrapping, as `addo`
   does);
 - the copro runs on as `k * p` retires would have run it, in a batch: the
