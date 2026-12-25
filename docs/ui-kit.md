@@ -331,6 +331,11 @@ Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
 on the start page. Group headings are small capitals.
 
+One other face, in two places only: a game's title in the Channels view (and
+where else it names the game large) and the header's plates are Saira Semi
+Condensed Bold (`Face::Title`), upright, in sentence case. Everything else
+stays Inter.
+
 ## The Marquee header
 
 `kit/marquee.rs`, 64 points high: the logo, then a plate for each of
