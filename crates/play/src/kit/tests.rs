@@ -1808,3 +1808,46 @@ fn the_side_panel_s_last_row_has_room_for_its_box() {
     let ring = item.expand(crate::focus::LIST_PAD * theme::scale_for(r.size.y) - 0.6);
     assert!(ring.bottom() <= clip.bottom() + 0.6 && ring.top() >= clip.top() - 0.6, "{item:?} in {clip:?}");
 }
+
+/// The pause menu at its fullest (a stopped wheel force shown): every row on
+/// screen at 720 high, and a focused first row's ring clear of the heading.
+#[test]
+fn a_full_side_panel_needs_no_scrolling() {
+    for (rows, version) in [([6, 3, 4], true), ([6, 4, 4], false)] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut n = 0;
+        let mut block = |len: usize| {
+            (0..len)
+                .map(|_| {
+                    n += 1;
+                    Entry::Row(Row::action(&format!("r{n}"), "Row", "", false))
+                })
+                .collect::<Vec<_>>()
+        };
+        let panel = SidePanel {
+            game: "Game".into(),
+            heading: "Paused".into(),
+            lead: String::new(),
+            blocks: rows.iter().map(|&len| block(len)).collect(),
+            version: "reModel 0.0.0".into(),
+            back: BackTo::Resume,
+        };
+        let screen = Screen { layout: Layout::Side(panel), over: None };
+        let mut kit = Kit::default();
+        let size = egui::vec2(1280.0, 720.0);
+        for _ in 0..3 {
+            crate::theme::sync(&ctx, size.y);
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                kit.show(ui.ctx(), &screen, &Input::default());
+            });
+            out.textures_delta.clear();
+        }
+        let (first, last) = (kit.row_rect("r1").unwrap(), kit.row_rect(&format!("r{n}")).unwrap());
+        assert!(first.top() >= 86.0, "{first:?}");
+        assert!(last.bottom() <= size.y - grid::HINT_H - if version { 30.0 } else { 0.0 }, "{rows:?}: {last:?}");
+        assert_eq!(kit.painted("reModel 0.0.0"), version, "{rows:?}");
+    }
+}

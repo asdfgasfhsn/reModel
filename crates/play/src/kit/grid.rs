@@ -10,6 +10,10 @@ pub const ROW_H: f32 = 48.0;
 pub const SIDE_ROW_H: f32 = 38.0;
 /// Between a side panel's rows: the focus ring's room.
 pub const SIDE_ROW_GAP: f32 = 4.0;
+/// Between the side panel's blocks, where the rule is.
+pub const SIDE_BLOCK_GAP: f32 = 11.0;
+/// Where its rows start: clear of the heading, a focused first row's ring too.
+pub const SIDE_ROWS_TOP: f32 = 87.0;
 pub const OVER_ROW_H: f32 = 44.0;
 /// An Info row in a step's column.
 pub const STEP_INFO_H: f32 = 42.0;
