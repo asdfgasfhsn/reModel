@@ -736,12 +736,14 @@ pub(crate) fn side_panel(
                 FontId::new(13.0 * s, theme::semibold()),
                 theme::CYAN_LIGHT,
             );
-            // (Room up to the Back button; set smaller where it is long.)
-            let room = reg.header.right() - x - 70.0 * s;
-            let font = |size: f32| FontId::new(size * s, theme::bold());
-            let wide = p.layout_no_wrap(spec.heading.to_string(), font(24.0), theme::TEXT).size().x;
-            let size = if wide > room { 18.0 } else { 24.0 };
-            p.text(pos2(x, reg.header.top() + 40.0 * s), Align2::LEFT_TOP, spec.heading, font(size), theme::TEXT);
+            // (Room up to the Back button.)
+            theme::panel_heading(
+                &p,
+                pos2(x, reg.header.top() + 40.0 * s),
+                spec.heading,
+                reg.header.right() - x - 70.0 * s,
+                s,
+            );
             if spec.back {
                 let r = Rect::from_center_size(
                     pos2(reg.header.right() - 26.0 * s - 16.0 * s, reg.header.top() + 30.0 * s),

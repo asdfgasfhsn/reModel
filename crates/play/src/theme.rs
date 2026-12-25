@@ -170,6 +170,14 @@ pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
     RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(TEXT)
 }
 
+/// An old side panel's heading at `at`, set smaller where it is wider than
+/// `room`.
+pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32) {
+    let font = |size: f32| FontId::new(size * s, bold());
+    let wide = p.layout_no_wrap(text.to_string(), font(24.0), TEXT).size().x;
+    p.text(at, Align2::LEFT_TOP, text, font(if wide > room { 18.0 } else { 24.0 }), TEXT);
+}
+
 /// The focus ring round `r`: a 4 point cyan outline standing outside it
 /// (drawn over any clip, so a row at a list's edge keeps its ring), and a
 /// faint cyan fill inside.

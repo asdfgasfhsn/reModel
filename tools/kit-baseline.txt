@@ -204,7 +204,6 @@ crates/play/src/menu.rs	Color32::from_rgb(109, 122, 148),
 crates/play/src/menu.rs	FontId::new(13.0 * s, theme::semibold()),
 crates/play/src/menu.rs	FontId::new(14.0 * s, FontFamily::Proportional),
 crates/play/src/menu.rs	FontId::new(22.0 * s, theme::bold()),
-crates/play/src/menu.rs	FontId::new(size * s, theme::display()),
 crates/play/src/menu.rs	[(saves::when_line(info), 14.0, theme::TEXT_2), (saves::meta(info), 14.0, theme::TEXT_DIM)]
 crates/play/src/menu.rs	egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
@@ -235,7 +234,6 @@ crates/play/src/menu.rs	p.text(pos2(x, y), Align2::LEFT_TOP, name, name_font, th
 crates/play/src/menu.rs	p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
 crates/play/src/menu.rs	p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, theme::PANEL_EDGE));
 crates/play/src/menu.rs	theme::CYAN_LIGHT,
-crates/play/src/menu.rs	theme::TEXT,
 crates/play/src/menu.rs	theme::TEXT,
 crates/play/src/menu.rs	ui.allocate_rect(reg.panel, Sense::click_and_drag());
 crates/play/src/menu.rs	use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Stroke};
