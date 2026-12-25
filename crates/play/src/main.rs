@@ -100,7 +100,7 @@ use gilrs::Gilrs;
 use model2::pacing::{FPS, MAX_CATCH_UP};
 use settings::{GameSettings, Settings, Source, KEYS};
 use sound::Sound;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1489,6 +1489,8 @@ struct Session {
     /// last written.
     jit_list: Option<(PathBuf, Arc<model2::jit::HotList>)>,
     jit_saved: Instant,
+    /// Started from power-on: leaving it keeps the resume state it replaces.
+    fresh: bool,
     /// Observing into the catalogue (the Catalogue setting): the worker
     /// finishes its session when this is dropped.
     catalogue: Option<model2::catalogue::Catalogue>,
@@ -1670,6 +1672,7 @@ impl Session {
             perf: None,
             jit_list: None,
             jit_saved: Instant::now(),
+            fresh: false,
             catalogue: None,
             link: None,
             free_play: false,
@@ -1755,7 +1758,11 @@ impl Session {
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| saves::replace(&path, &data));
+        let keep = std::mem::take(&mut self.fresh);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| saves::replace_resume(&path, &data, keep));
         if let Err(e) = written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
         }
@@ -2191,7 +2198,7 @@ struct PreviewState {
     drawn_size: Option<[u32; 2]>,
     leaving: Option<Instant>,
     /// Games that can't be previewed, and why.
-    failed: HashMap<String, String>,
+    failed: preview::Failed,
     /// The game whose preview is wanted (the selected card's).
     wanted: Option<String>,
 }
@@ -2647,9 +2654,12 @@ impl Play {
             self.settings.save();
         }
         self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
+        // What could not be previewed may have been repaired.
+        self.preview.failed.clear();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.read_places(saves::dir);
     }
 
     /// Take what the scan's thread has found, wherever the player is.
@@ -2898,8 +2908,10 @@ impl Play {
         self.leave_game();
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.read_places(saves::dir);
         if let Some(set) = set {
             self.launcher.select_set(set);
+            self.launcher.back_from_game();
         }
         self.launcher.open = true;
         self.launcher_seen = true;
@@ -3359,7 +3371,7 @@ impl Play {
             Ok(s)
         });
         match started {
-            Ok(s) => {
+            Ok(mut s) => {
                 self.reset_cost();
                 self.bezel = bezel::image(s.game).map(|image| Bezel {
                     size: image.size,
@@ -3376,6 +3388,8 @@ impl Play {
                     let core = g.drawer.core();
                     core.forget_frame();
                 }
+                // (A state that then fails to load starts it afresh.)
+                s.fresh = from == library::Start::New;
                 self.session = Some(s);
                 self.epoch = Instant::now();
                 self.refresh_frame();
@@ -3384,6 +3398,7 @@ impl Play {
                 match from {
                     library::Start::New => {}
                     library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
+                    library::Start::Before => self.load_file(&saves::before_file(&key), "Continued from before that"),
                     library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
                     library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded slot {n}")),
                 }
@@ -3487,7 +3502,7 @@ impl Play {
                 // Made by another version, say: make it again.
                 let _ = std::fs::remove_file(preview::cache_path(game.id, geo));
                 if r.made {
-                    self.preview.failed.insert(game.id.to_string(), e);
+                    self.preview.failed.insert(game.id, e, &self.settings.rom);
                 }
                 return;
             }
@@ -6428,7 +6443,7 @@ impl Play {
         self.session = None;
         match preview {
             Some(set) => {
-                self.preview.failed.insert(set, format!("the game stopped ({e:?})"));
+                self.preview.failed.insert(&set, format!("the game stopped ({e:?})"), &self.settings.rom);
             }
             None => {
                 self.menu.error(format!("The game stopped: {e:?}"));
@@ -7252,6 +7267,7 @@ impl Play {
             Err(e) => return self.menu.error(format!("Factory settings: {e}")),
         }
         if !was_playing {
+            self.launcher.read_places(saves::dir);
             self.menu.notify("Factory settings restored");
             return;
         }
@@ -7297,7 +7313,7 @@ impl Play {
             self.preview.leaving = None;
         }
         let settled = now - self.launcher.selected_at >= launcher::SETTLE;
-        if let Some(game) = selected.filter(|g| settled && !self.preview.failed.contains_key(g.id)) {
+        if let Some(game) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
             if self.session.is_none() && !self.previews.pending(game.id) {
                 self.previews.request(game, &self.settings.rom, self.values.geo_mode(), self.opts.interp);
             }
@@ -7317,7 +7333,7 @@ impl Play {
                 }
                 preview::Event::Failed(set, e) => {
                     eprintln!("preview       {set}: {e}");
-                    self.preview.failed.insert(set, e);
+                    self.preview.failed.insert(&set, e, &self.settings.rom);
                 }
             }
         }
@@ -7538,6 +7554,7 @@ impl Play {
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
         self.start_game_n(set, from, players);
         if self.session.is_some() {
+            self.preview.failed.remove(set);
             self.game_fade = Some(Instant::now());
         }
     }
@@ -7645,7 +7662,7 @@ impl Play {
         let resume = selected.and_then(|g| std::fs::metadata(resume_path(g.id)).and_then(|m| m.modified()).ok());
         let progress = selected.and_then(|g| self.previews.progress(g.id));
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
-        let failed = selected.and_then(|g| self.preview.failed.get(g.id)).map(|e| e.replace(&folder, ""));
+        let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| library::saved_in(&saves::dir(set)));
         let view = launcher::View {
             preview: preview_view,

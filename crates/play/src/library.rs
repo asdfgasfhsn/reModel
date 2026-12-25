@@ -271,6 +271,8 @@ pub enum Start {
     Resume,
     /// A save slot: 0 the quick save.
     Slot(u8),
+    /// The place a run from power-on replaced (`saves::before_file`).
+    Before,
 }
 
 impl Start {
@@ -279,10 +281,20 @@ impl Start {
         match self {
             Start::New => "from the start".into(),
             Start::Resume => "where you left off".into(),
+            Start::Before => "before that".into(),
             Start::Slot(0) => "quick save".into(),
             Start::Slot(n) => format!("slot {n}"),
         }
     }
+}
+
+/// Where a set can be picked up: its latest state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub from: Start,
+    pub at: SystemTime,
+    /// Why this build can't load it, if it can't.
+    pub why_not: Option<&'static str>,
 }
 
 /// The states saved in `dir` (a game's `saves` folder) and when each was

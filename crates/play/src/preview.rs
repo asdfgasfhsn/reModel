@@ -218,3 +218,73 @@ fn make_state(
     let live = sound.join().map_err(|_| "the sound boards stopped".to_string())?;
     Ok(model2::save_session_parts(&mut m, Some(live)))
 }
+/// The games whose preview failed: why, and their files as they were then,
+/// so that one that has been repaired is tried again.
+#[derive(Default)]
+pub struct Failed(std::collections::HashMap<String, (String, Files)>);
+
+/// The size and time of each file `set` may be loaded from: its own and its
+/// title's, as archives or a folder.
+type Files = Vec<Option<(u64, std::time::SystemTime)>>;
+
+fn files(rom: &std::path::Path, set: &str) -> Files {
+    [set, romset::variants::title_of(set)]
+        .iter()
+        .flat_map(|id| [format!("{id}.zip"), format!("{id}.7z"), id.to_string()])
+        .map(|name| std::fs::metadata(rom.join(name)).ok().and_then(|m| Some((m.len(), m.modified().ok()?))))
+        .collect()
+}
+
+impl Failed {
+    pub fn insert(&mut self, set: &str, why: String, rom: &std::path::Path) {
+        self.0.insert(set.to_string(), (why, files(rom, set)));
+    }
+
+    pub fn why(&self, set: &str) -> Option<&str> {
+        self.0.get(set).map(|f| f.0.as_str())
+    }
+
+    /// Whether `set` still can't be previewed: forgotten once its files in
+    /// `rom` are not what they were.
+    pub fn still(&mut self, set: &str, rom: &std::path::Path) -> bool {
+        if self.0.get(set).is_some_and(|f| f.1 != files(rom, set)) {
+            self.0.remove(set);
+        }
+        self.0.contains_key(set)
+    }
+
+    pub fn remove(&mut self, set: &str) {
+        self.0.remove(set);
+    }
+
+    /// (A rescan: everything gets another try.)
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+#[cfg(test)]
+mod failed_tests {
+    use super::*;
+
+    #[test]
+    fn a_repaired_file_gets_another_try() {
+        let rom = std::env::temp_dir().join(format!("remodel-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&rom);
+        std::fs::create_dir_all(&rom).unwrap();
+        std::fs::write(rom.join("stcc.zip"), b"junk").unwrap();
+        let mut failed = Failed::default();
+        failed.insert("stcc", "not a zip archive".into(), &rom);
+        assert!(failed.still("stcc", &rom));
+        std::fs::write(rom.join("stcc.zip"), b"another file").unwrap();
+        assert!(!failed.still("stcc", &rom) && failed.why("stcc").is_none());
+        // A variant's title's file counts too.
+        failed.insert("stcca", "chips missing".into(), &rom);
+        std::fs::remove_file(rom.join("stcc.zip")).unwrap();
+        assert!(!failed.still("stcca", &rom));
+        failed.insert("stcc", "why".into(), &rom);
+        failed.clear();
+        assert!(!failed.still("stcc", &rom));
+        std::fs::remove_dir_all(&rom).unwrap();
+    }
+}

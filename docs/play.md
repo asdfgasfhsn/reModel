@@ -1931,13 +1931,22 @@ first time, before anything has been played, the launcher opens here.
 | | Channel | Wall | Keys | Mouse |
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
-| Play | A | A | Enter | double-click the picture; click the chosen tile |
+| Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
 | More: the game's panel | X | X | S | the hint bar |
-| Continue | Y | Y | C | the hint bar |
+| Continue the last game played | Y | Y | C | the hint bar |
 | Views | LB, RB | LB, RB | Q, E | the tabs |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
+
+A goes on from where the **chosen version** was: the newest of where you
+left off, the quick save and the slots, and the hint bar says **Continue**.
+With none of them it says **Play** and starts from power-on. Another
+version's saves are not taken. Starting over is in the panel, **Play from
+the start**, and still keeps the old place as "Before that". A place this
+version cannot load is never started over unasked: A opens the panel with
+the reason (the hint says **More**), on **Saves**. Y continues the last game
+played, from anywhere; its hint is left out when A would do the same.
 
 The game's panel is described below ("The game's panel in Channels"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
@@ -1980,7 +1989,8 @@ channel or the Wall, at the right, the pause menu's layout: the board, year and 
 title, and rows in three blocks. The picture behind stays where it was: on a
 channel the preview runs on, without the bar and title; on the Wall the games
 stay, dimmed, and no preview is started. The rows are **Continue** (only when
-there is a save of this game to go back to) and **Play from the start** (just
+there is a save of the chosen version to go back to; greyed, "Can't load",
+when this version cannot load it) and **Play from the start** (just
 **Play** without it), so A after X always starts something; **Version** (a list
 over the panel), **Players** and **Play together** as below; **Saves** (the used
 states only; "None yet" when there are none), **Game settings** and **About this
@@ -2018,9 +2028,9 @@ genre, its name in the display face, and its facts (board, year, "Links 2 to
   player name. Greyed out, "Not for this version", when the chosen version has
   link play off (its program has no link play, or its settings record has not
   been checked against the title's).
-- **Saves**: the game's states (where you left off, the quick save, slots 1 to
-  4, each with its thumbnail when it has one); choosing one starts the game
-  from it. The main menu's row says how many there are.
+- **Saves**: the game's states (where you left off, "Before that" if there
+  is one, the quick save, slots 1 to 4, each with its thumbnail when it has
+  one); choosing one starts the game from it. The main menu's row says how many there are.
 - **Game settings**: opens the settings screen ("The settings screen", below)
   for this game; B or Esc there return to the game page.
 - **About this version** (only if there is something to say): what kind of
@@ -2300,7 +2310,10 @@ F5/F9 save format, sound boards included), unless it was a scripted
 (and Saves lists it first, "Where you left off"); the quick resume pill
 (Y) picks the last game played up at its latest state: this one, the quick
 save or a slot, whichever was written last. Play always starts from
-power-on. The state is replaced the next time the game is left.
+power-on. The state is replaced the next time the game is left. When the
+run that is left was started from power-on, the state it replaces is kept
+as `before.save`, one deep, and Saves offers it as "Before that", so a
+short new run doesn't lose the place a long one had got to.
 
 `--shot FILE --seconds N` draws the launcher too when it's what shows (and
 the menu, when it's open over a game), and `--nav` scripts gamepad input
@@ -3362,7 +3375,7 @@ too" shows; select it again within four seconds. The player then:
 1. deletes the set's `eeprom.bin` and the file for settings kept outside the
    EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin`, the
    backup SRAM with the high scores, for every game), and the
-   game's resume state (`saves/resume.save`). For link play it also deletes the
+   game's resume states (`saves/resume.save` and `before.save`). For link play it also deletes the
    linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
 2. with the game running, **drops the session without saving it** and starts
    the game from power-on, as Reset game does, so the new session reads no file

@@ -44,7 +44,7 @@ pub use channels::broken_file;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::focus::Focus;
-use crate::library::{self, Continue, Filter, Sort, Start, Style, ViewMode};
+use crate::library::{self, Continue, Filter, Place, Sort, Start, Style, ViewMode};
 use crate::menu;
 use crate::saves::{self, SlotInfo};
 use crate::theme::{self, Chip};
@@ -302,6 +302,13 @@ pub(crate) enum Click {
     NetJoin,
     /// Join the host the banner names.
     NetJoinHosted,
+    /// [`Click::Play`] and [`Click::OpenPage`] for the card that was
+    /// selected when the button was pressed: a direction in the same frame
+    /// moves on before the click is done.
+    PlayCard(&'static romset::Game),
+    OpenCard(&'static romset::Game),
+    /// The panel's Continue row.
+    Resume,
     /// Start from a save slot.
     Load(Start),
     /// Open the menu on a page of the game's settings.
@@ -344,6 +351,8 @@ pub struct Launcher {
     grow: HashMap<&'static str, f32>,
     last_frame: Option<Instant>,
     wheel: f32,
+    /// Where each set can be picked up ([`Launcher::read_places`]).
+    places: HashMap<&'static str, Place>,
     /// The last input came from a gamepad (or none yet: the couch's
     /// buttons are the default).
     pub pad_used: bool,
@@ -424,6 +433,7 @@ impl Default for Launcher {
             grow: HashMap::new(),
             last_frame: None,
             wheel: 0.0,
+            places: HashMap::new(),
             pad_used: true,
             keys_used: false,
             focus: Focus::default(),
@@ -544,6 +554,10 @@ impl Launcher {
         }
         self.relist();
         let keep = self.cur.filter(|c| self.cards.iter().any(|g| g.id == c.id));
+        // A game that has gone takes its panel with it.
+        if keep.is_none() {
+            self.page = None;
+        }
         let first = match self.style {
             Style::Classic => self.carousel.first().copied(),
             // Channels opens on the game last played.
@@ -628,11 +642,54 @@ impl Launcher {
                 self.chosen.insert(g.id.to_string(), set.to_string());
             }
             self.select(g);
-            // (A filter that leaves it out gives way.)
-            if self.style == Style::Channels && self.index().is_none() {
-                self.set_filter(Filter::All);
-            }
+            self.filter_gives_way();
             self.pending_focus = Some((self.selected_id(), 6));
+        }
+    }
+
+    /// Read where each game can be picked up, `dir` being a set's saves
+    /// folder: after the games are set and whenever a save may have changed,
+    /// so that flicking through them reads nothing.
+    pub fn read_places(&mut self, dir: impl Fn(&str) -> std::path::PathBuf) {
+        self.places = self.all.iter().filter_map(|g| Some((g.id, crate::saves::place(&dir(g.id))?))).collect();
+    }
+
+    /// The selected game's chosen version's place.
+    fn place(&self) -> Option<Place> {
+        self.places.get(self.version()?.id).copied()
+    }
+
+    /// A on a channel or a tile: go on from where this version was, or start
+    /// it. A place this build can't load is never started over unasked: the
+    /// panel says why.
+    fn play_card(&mut self, card: &'static romset::Game, actions: &mut Vec<Action>) {
+        let set = library::chosen_version(card, &self.versions_of(card), &self.chosen).id;
+        let from = match self.places.get(set) {
+            Some(p) if p.why_not.is_some() => {
+                self.select(card);
+                return self.open_page(page::Level::Main, false);
+            }
+            Some(p) => p.from,
+            None => Start::New,
+        };
+        actions.push(Action::Play { set: set.to_string(), from });
+    }
+
+    /// Back from a game: a channel shows its title and bar again, and an
+    /// open game's panel starts over (A must not be on "Play from the start"
+    /// with a save just made).
+    pub fn back_from_game(&mut self) {
+        self.touched = Instant::now();
+        if let Some(page) = &mut self.page {
+            page.back_from_game();
+            self.panel = Default::default();
+        }
+    }
+
+    /// In Channels a filter that leaves the selected game out gives way.
+    fn filter_gives_way(&mut self) {
+        if self.style == Style::Channels && self.index().is_none() {
+            self.set_filter(Filter::All);
         }
     }
 
@@ -655,8 +712,9 @@ impl Launcher {
 
     /// Choose version `to` of the selected card.
     fn choose_version(&mut self, to: &'static romset::Game, actions: &mut Vec<Action>) {
-        let Some(card) = self.cur else { return };
-        if self.version().map(|g| g.id) == Some(to.id) {
+        // (The version's own card: the selection may have moved on already.)
+        let Some(card) = self.cards.iter().copied().find(|c| library::is_version_of(to.id, c)) else { return };
+        if library::chosen_version(card, &self.versions_of(card), &self.chosen).id == to.id {
             return;
         }
         self.chosen.insert(card.id.to_string(), to.id.to_string());
@@ -1043,7 +1101,13 @@ impl Launcher {
             Click::Sort => self.set_sort(self.sort.other()),
             Click::Continue => {
                 if let Some(c) = view.cont {
-                    actions.push(Action::Play { set: c.game.id.to_string(), from: c.from });
+                    let blocked = self.places.get(c.game.id).is_some_and(|p| p.why_not.is_some());
+                    if self.style == Style::Channels && blocked {
+                        self.select_set(c.game.id);
+                        self.open_page(page::Level::Main, false);
+                    } else {
+                        actions.push(Action::Play { set: c.game.id.to_string(), from: c.from });
+                    }
                 }
             }
             Click::Settings => actions.push(Action::Settings),
@@ -1073,6 +1137,7 @@ impl Launcher {
                     return;
                 };
                 self.select(card);
+                self.filter_gives_way();
                 if let Some(v) = self.all.iter().copied().find(|g| g.id == f.game) {
                     self.choose_version(v, actions);
                 }
@@ -1084,6 +1149,16 @@ impl Launcher {
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
+            Click::PlayCard(card) => self.play_card(card, actions),
+            Click::Resume => {
+                if let Some(card) = self.cur {
+                    self.play_card(card, actions);
+                }
+            }
+            Click::OpenCard(card) => {
+                self.select(card);
+                self.open_page(page::Level::Main, false);
+            }
             Click::SetVersion(g) => {
                 self.choose_version(g, actions);
                 if self.page.is_some() {
@@ -2084,6 +2159,11 @@ mod tests {
         fn on_a_tile(&self) -> bool {
             self.l.focus.focused().is_some_and(|id| self.l.grid.iter().any(|g| tile_id(g) == id))
         }
+    }
+
+    /// A state saved just now that this build loads (or `why_not`).
+    pub(super) fn saved_place(from: Start, why_not: Option<&'static str>) -> Place {
+        Place { from, at: SystemTime::now(), why_not }
     }
 
     pub(super) fn continuing(set: &str, from: Start) -> Option<Continue> {

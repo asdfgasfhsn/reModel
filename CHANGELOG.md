@@ -15,8 +15,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **A new launcher, Channels.** A channel is one game's attract preview across the window with its bezel beside it: left and right step through the games, up and down through a game's versions, A plays and X (**More**) opens the game's panel over its picture: Continue, the version, playing together, saves and settings. LB and RB (Q and E) switch to the **Wall**, every game at once, which is where a new library opens. Continue (Y) names the game it goes back to. The carousel and grid are still there, unchanged, as **Classic**: Settings > System > Games > Launcher. On the Players screen **Leave seat** is now X, not Y.
+- **A new launcher, Channels.** A channel is one game's attract preview across the window with its bezel beside it: left and right step through the games, up and down through a game's versions, A goes on from where you were in the chosen version (the hint says Continue; Play when there is nothing saved) and X (**More**) opens the game's panel over its picture: Play from the start, the version, playing together, saves and settings. LB and RB (Q and E) switch to the **Wall**, every game at once, which is where a new library opens. Continue (Y) names the game it goes back to. The carousel and grid are still there, unchanged, as **Classic**: Settings > System > Games > Launcher. On the Players screen **Leave seat** is now X, not Y.
 - **Headings in one plain face** on every menu and settings screen: bold, in sentence case, in place of slanted capitals. The Players screen has the same heading, edges and hint bar as the other screens.
+- **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
 - **Y with a game's own menu open** (its panel, or its page in Classic) continues only that game. It used to start whichever game was played last.
 
 ## 0.25.0-rc1 (2026-12-26): picture settings over the game

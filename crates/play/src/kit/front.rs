@@ -407,17 +407,9 @@ fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Even
         out.push(Event::Press(Nav::Accept));
     }
     if ui.rect_contains_pointer(body) {
-        let turned = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, .. } => Some(delta.y + delta.x),
-                _ => None,
-            })
-        });
-        match turned {
-            Some(d) if d > 0.0 => out.push(Event::Press(Nav::Left)),
-            Some(d) if d < 0.0 => out.push(Event::Press(Nav::Right)),
-            _ => {}
-        }
+        let turned = notches(cx, ui, |d| d.x + d.y);
+        let nav = if turned > 0 { Nav::Left } else { Nav::Right };
+        out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
     }
     // An arrow at each side, shown under the pointer.
     for (nav, dir) in [(Nav::Left, -1.0), (Nav::Right, 1.0)] {
@@ -441,6 +433,28 @@ fn channel(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect, out: &mut Vec<Even
         ui.painter().rect_filled(r.with_min_y(mid), 0.0, SHADE_FILL);
         title_block(cx, ui, c, (left, right), r, out);
     });
+}
+
+/// A notch of the wheel, in the points a trackpad's turns are in.
+const NOTCH: f32 = 40.0;
+
+/// How many whole notches the wheel has turned (`along` takes the way that
+/// counts); what is left over is kept for the next frame.
+fn notches(cx: &mut Cx, ui: &Ui, along: fn(egui::Vec2) -> f32) -> i32 {
+    let turned: f32 = ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => Some(along(*delta)),
+                egui::Event::MouseWheel { delta, .. } => Some(along(*delta) * NOTCH),
+                _ => None,
+            })
+            .sum()
+    });
+    cx.st.wheel += turned;
+    let whole = (cx.st.wheel / NOTCH).trunc();
+    cx.st.wheel -= whole * NOTCH;
+    whole as i32
 }
 
 /// The game at the foot: its title, its facts, and the version at the right.
@@ -522,17 +536,9 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
         Rect::from_min_size(origin + at, vec2(tw, th))
     };
     if f.scroll && ui.rect_contains_pointer(area) {
-        let turned = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                _ => None,
-            })
-        });
-        match turned {
-            Some(d) if d > 0.0 => out.push(Event::Press(Nav::Up)),
-            Some(d) if d < 0.0 => out.push(Event::Press(Nav::Down)),
-            _ => {}
-        }
+        let turned = notches(cx, ui, |d| d.y);
+        let nav = if turned > 0 { Nav::Up } else { Nav::Down };
+        out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
     }
     let visible = first * f.cols..n.min((first + shown_rows) * f.cols);
     let mut pen = Pen::new(ui, s, cx.log);

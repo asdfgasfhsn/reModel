@@ -352,7 +352,8 @@ pub fn shown(path: &Path, max: usize) -> String {
     match chars.len() > max {
         true => {
             let tail = &chars[chars.len() + 1 - max..];
-            let at = tail.iter().position(|&c| std::path::is_separator(c)).unwrap_or(0);
+            // (A separator at the very end leaves nothing to show.)
+            let at = tail[..tail.len() - 1].iter().position(|&c| std::path::is_separator(c)).unwrap_or(0);
             format!("…{}", tail[at..].iter().collect::<String>())
         }
         false => text,
@@ -511,6 +512,8 @@ mod tests {
     fn long_paths_are_cut_from_the_front() {
         assert_eq!(shown(Path::new("/abc/defgh"), 7), "…/defgh");
         assert_eq!(shown(Path::new("/abc"), 7), "/abc");
+        // A separator at the end is no place to cut.
+        assert_eq!(shown(Path::new("/abcdef/ghijklmnop/"), 8), "…klmnop/");
         // Not through the middle of a folder's name.
         assert_eq!(shown(Path::new("/abcdef/ghi/jk"), 10), "…/ghi/jk");
         if let Some(home) = dirs::home_dir() {

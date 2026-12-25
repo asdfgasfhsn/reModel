@@ -127,7 +127,7 @@ impl Launcher {
                     if let Some(&game) = self.grid.get(i) {
                         self.select(game);
                         if matches!(event, Event::Play(_)) {
-                            clicks.push(Click::Play);
+                            clicks.push(Click::PlayCard(game));
                         }
                     }
                 }
@@ -144,8 +144,8 @@ impl Launcher {
             Nav::PrevGroup | Nav::NextGroup => self.set_mode(self.mode.other()),
             Nav::Continue => clicks.push(Click::Continue),
             // A plays and X opens the game's panel, in both views.
-            Nav::Accept => clicks.push(Click::Play),
-            Nav::Saves => clicks.push(Click::OpenPage),
+            Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
+            Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
             // (A filter holds in both views, so B leaves it in both.)
             Nav::Back if self.filter != Filter::All => self.set_filter(Filter::All),
             Nav::Back => clicks.push(Click::Quit),
@@ -203,10 +203,11 @@ impl Launcher {
             let [x, y, w, h] = p.picture;
             Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }
         });
-        let still = if self.covers.bare(card.id) {
+        // (A version may have a cover where its title has none.)
+        let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
+        let still = if cover.is_none() && self.covers.bare(game.id) {
             Still::Title
         } else {
-            let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
             Still::Cover(cover.map(|t| t.id()), self.blurs.get(game.id).map(|t| t.id()))
         };
         let bezel = view
@@ -218,6 +219,7 @@ impl Launcher {
             self.touched = Instant::now();
         }
         let shown = self.shown(ctx, view);
+        let place = self.place();
         let state = match (view.no_preview, view.resume) {
             (Some(why), _) => match broken_file(why) {
                 Some(broken) => format!("Can't start: {broken}"),
@@ -227,6 +229,9 @@ impl Launcher {
                 format!("Getting the preview ready, {:.0}%", busy.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0)
             }
             _ if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
+            _ if place.is_some() => place
+                .map(|p| p.why_not.map_or_else(|| format!("You left off {}", age(p.at)), str::to_string))
+                .unwrap_or_default(),
             (None, Some(t)) => format!("You left off {}", age(t)),
             (None, None) if library::played_rank(&self.recent, card).is_some() => "Played before".into(),
             (None, None) => "Not played yet".into(),
@@ -270,9 +275,22 @@ impl Launcher {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
             }
         }
-        out.push(entry(either(Cap::A, "Enter"), "Play", Nav::Accept));
-        out.push(entry(either(Cap::X, "S"), "More", Nav::Saves));
-        if let Some(c) = view.cont {
+        // What A does with this version: go on, start it, or (a place that
+        // can't be loaded) open the panel, which X then needn't say again.
+        let place = self.place();
+        let blocked = place.is_some_and(|p| p.why_not.is_some());
+        let a = match place {
+            _ if blocked => "More",
+            Some(_) => "Continue",
+            None => "Play",
+        };
+        out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
+        if !blocked {
+            out.push(entry(either(Cap::X, "S"), "More", Nav::Saves));
+        }
+        // (Not "Continue" twice.)
+        let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
+        if let Some(c) = view.cont.filter(|c| !twice(c)) {
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
         }
         let settings = match self.waiting {
@@ -682,5 +700,151 @@ mod tests {
             bezel: true,
             picture: "",
         }
+    }
+
+    fn turn(r: &mut Rig, turns: usize, points: f32) {
+        let at = egui::pos2(r.size.x / 2.0, r.size.y / 2.0);
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        for _ in 0..turns {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, points),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
+            };
+            r.frame(&[], vec![wheel]);
+        }
+        r.frame(&[], Vec::new());
+    }
+
+    /// A trackpad's many small turns are a notch between them, not one each.
+    #[test]
+    fn a_trackpad_steps_once_for_each_notch() {
+        let mut r = rig(&SET, &["stcc"]);
+        let was = r.l.index().unwrap();
+        turn(&mut r, 5, -8.0);
+        assert_eq!(r.l.index().unwrap(), (was + 1) % SET.len());
+        turn(&mut r, 3, 8.0);
+        assert_eq!(r.l.index().unwrap(), (was + 1) % SET.len(), "not yet a notch back");
+        let ids = all_games();
+        let mut r = wall(&ids, &[]);
+        // (Narrow, so that there are rows to scroll.)
+        r.size = egui::vec2(240.0, 720.0);
+        r.press(1, Nav::Up);
+        let was = r.l.index().unwrap();
+        turn(&mut r, 5, -8.0);
+        assert_eq!(r.l.index().unwrap(), was + r.l.packed.0);
+    }
+
+    #[test]
+    fn back_from_a_game_the_title_and_bar_are_there() {
+        let mut r = rig(&SET, &["stcc"]);
+        let ctx = r.ctx.clone();
+        r.l.touched = std::time::Instant::now() - std::time::Duration::from_secs(60);
+        r.l.back_from_game();
+        let view = tests_view(&r);
+        assert_eq!(r.l.channel_data(&ctx, &view).shown, 1.0);
+    }
+
+    /// A version with a cover of its own where its title has none shows it.
+    #[test]
+    fn a_cover_only_the_chosen_version_has_is_shown() {
+        let mut r = rig(&["daytona", "daytonase"], &["daytonase"]);
+        let ctx = r.ctx.clone();
+        // (Any picture will do for a cover.)
+        let tex = r.l.logo(&ctx).expect("the logo").clone();
+        r.l.select_set("daytonase");
+        r.l.covers.say_bare("daytona");
+        r.l.posters.insert("daytonase".into(), tex);
+        let view = tests_view(&r);
+        assert!(matches!(r.l.channel_data(&ctx, &view).still, Still::Cover(Some(_), _)));
+    }
+
+    /// The hint bar's words.
+    fn bar(r: &mut Rig) -> Vec<String> {
+        r.frame(&[], Vec::new());
+        let view = tests_view(r);
+        r.l.hints(&view).into_iter().map(|h| h.what).collect()
+    }
+
+    fn has(bar: &[String], word: &str) -> bool {
+        bar.iter().any(|w| w == word)
+    }
+
+    #[test]
+    fn a_continues_where_the_hint_says_continue() {
+        // Where the frame the tests use keeps its saves: two games with a
+        // place, a third with only another version's.
+        let dir = std::env::temp_dir().join(format!("remodel-places-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = |set: &str, file: &str, head: &str| {
+            std::fs::create_dir_all(dir.join(set)).unwrap();
+            std::fs::write(dir.join(set).join(file), head).unwrap();
+        };
+        save("stcc", "quick.save", "REMODEL-SAVE-4\n");
+        save("daytonase", "resume.save", "REMODEL-SAVE-4\n");
+        save("vf2", "resume.save", "REMODEL-SAVE-99\nmade-by 9.9.9\n");
+        let ids = ["daytona", "daytonase", "hotd", "stcc", "vf2"];
+        for view in [ViewMode::Channels, ViewMode::Wall] {
+            let mut r = rig(&ids, &[]);
+            r.l.set_mode(view);
+            r.l.read_places(|set| dir.join(set));
+            let go_to = |r: &mut Rig, set: &str| {
+                r.l.select_set(set);
+                r.frame(&[], Vec::new());
+                r.actions.clear();
+            };
+            // A place: Continue, and A goes there, by pad or Enter.
+            go_to(&mut r, "stcc");
+            assert!(has(&bar(&mut r), "Continue") && !has(&bar(&mut r), "Play"), "{view:?}");
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [("stcc".to_string(), Start::Slot(0))], "{view:?}");
+            // Y would say it a second time; for another game it stays.
+            r.cont = continuing("stcc", Start::Slot(0));
+            assert!(!has(&bar(&mut r), "Continue Sega Touring Car Championship"), "{:?}", bar(&mut r));
+            go_to(&mut r, "hotd");
+            assert!(has(&bar(&mut r), "Play") && bar(&mut r).iter().any(|w| w.starts_with("Continue ")));
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [("hotd".to_string(), Start::New)], "{view:?}");
+            r.cont = None;
+            // Another version's place is not this one's.
+            go_to(&mut r, "daytona");
+            assert!(has(&bar(&mut r), "Play"), "{:?}", bar(&mut r));
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [("daytona".to_string(), Start::New)], "{view:?}");
+            go_to(&mut r, "daytonase");
+            assert!(has(&bar(&mut r), "Continue"));
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [("daytonase".to_string(), Start::Resume)], "{view:?}");
+
+            // One that can't be loaded: A says why, and a second A neither
+            // starts over it.
+            go_to(&mut r, "vf2");
+            let words = bar(&mut r);
+            assert!(
+                !has(&words, "Play") && !has(&words, "Continue") && words.iter().filter(|w| *w == "More").count() == 1
+            );
+            r.press(1, Nav::Accept);
+            assert!(r.l.page.is_some() && r.played().is_empty(), "{view:?}");
+            assert!(r.l.panel.painted("Can't load: needs a newer reModel."), "{:?}", r.texts());
+            r.press(1, Nav::Accept);
+            assert!(r.played().is_empty(), "{view:?}");
+            // Starting over is there to be chosen.
+            r.l.page = None;
+            r.l.open_page(super::super::page::Level::Main, false);
+            r.frame(&[], Vec::new());
+            r.l.panel.focus("play");
+            r.frame(&[], Vec::new());
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [("vf2".to_string(), Start::New)], "{view:?}");
+            r.actions.clear();
+            r.l.page = None;
+            // Y does not load it either.
+            r.cont = continuing("vf2", Start::Resume);
+            r.press(1, Nav::Continue);
+            assert!(r.played().is_empty() && r.l.page.is_some(), "{view:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

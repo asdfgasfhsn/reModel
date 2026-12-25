@@ -352,6 +352,15 @@ impl Kit {
         }
     }
 
+    /// The focused save slot's id.
+    pub fn focused_slot<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
+        let on = self.st.focus.focused()?;
+        entries_of(&screen.layout).find_map(|e| match e {
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => Some(s.id.as_str()),
+            _ => None,
+        })
+    }
+
     /// Focus the row, save slot or device card `target` when the screen
     /// that has it is next shown (opening on a marked device, a search's
     /// result), scrolled into view. It holds across a change of page.

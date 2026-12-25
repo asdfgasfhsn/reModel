@@ -82,6 +82,14 @@ impl GamePage {
         self.pending.is_some()
     }
 
+    /// A game was played from here: its saves are not what was read, and the
+    /// page starts over on its first row.
+    pub(super) fn back_from_game(&mut self) {
+        (self.used_for, self.saves_for) = (None, None);
+        (self.level, self.focus, self.pending, self.seek) = (Level::Main, Focus::default(), None, None);
+        self.dbl_until = None;
+    }
+
     /// Focus the row `key` of `level` once it is drawn.
     pub fn want(&mut self, level: Level, key: &str) {
         self.pending = Some((row_id(level, key), 8));
@@ -343,6 +351,11 @@ impl Launcher {
         // The panel starts fresh: on its first row (Continue, else Play).
         self.panel = Default::default();
         let mut page = GamePage::new(level);
+        // A place that can't be loaded: the next A must not be the one that
+        // starts over.
+        if level == Level::Main && self.style == Style::Channels && self.place().is_some_and(|p| p.why_not.is_some()) {
+            page.seek = Some("saves".to_string());
+        }
         if by_click {
             page.dbl_until = Some(Instant::now() + DOUBLE_CLICK);
         }
@@ -390,7 +403,14 @@ impl Launcher {
     /// The selected game's save files and slots: read when the Saves level is entered.
     fn read_saves(ctx: &egui::Context, game: &'static romset::Game) -> Vec<SaveItem> {
         let mut items = Vec::new();
-        let entries = std::iter::once((Start::Resume, "Where you left off".to_string(), saves::resume_file(game.id)))
+        let left = [
+            (Start::Resume, "Where you left off".to_string(), saves::resume_file(game.id)),
+            (Start::Before, "Before that".to_string(), saves::before_file(game.id)),
+        ];
+        let entries = left
+            .into_iter()
+            // (A slot says it is empty; these are only there when they are.)
+            .filter(|(from, _, path)| *from == Start::Resume || path.exists())
             .chain((0..menu::SLOTS).map(|n| {
                 (
                     Start::Slot(n),
@@ -496,7 +516,8 @@ impl Launcher {
         game: &'static romset::Game,
     ) -> Info {
         if page.used_for != Some(game.id) {
-            page.used = std::iter::once(saves::resume_file(game.id))
+            page.used = [saves::resume_file(game.id), saves::before_file(game.id)]
+                .into_iter()
                 .chain((0..menu::SLOTS).map(|n| saves::slot_file(game.id, n)))
                 .filter(|p| saves::read_info(p).is_some())
                 .count();

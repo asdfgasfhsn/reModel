@@ -57,9 +57,9 @@ pub enum Action {
     Load(u8),
     /// Leave the game for the launcher.
     Games,
-    /// System settings: open the folder chooser.
     /// System settings chose the launcher.
     Launcher(crate::library::Style),
+    /// System settings: open the folder chooser.
     ChooseFolder(Folder),
     /// Start the game again from power-on.
     Reset,

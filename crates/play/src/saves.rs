@@ -19,6 +19,25 @@ pub fn resume_file(set: &str) -> PathBuf {
     dir(set).join("resume.save")
 }
 
+/// Where the state a fresh run's end replaced is kept, one deep.
+pub fn before_file(set: &str) -> PathBuf {
+    dir(set).join("before.save")
+}
+
+/// Write `data` to the resume state `resume`. With `keep`, the state that
+/// was there is kept beside it as `before.save`: a short run started from
+/// power-on doesn't lose the place a long one had got to.
+pub fn replace_resume(resume: &Path, data: &[u8], keep: bool) -> std::io::Result<()> {
+    if keep && resume.exists() {
+        let before = resume.with_file_name("before.save");
+        std::fs::rename(resume, &before)?;
+        // (Its picture goes with it, if it has one; an older one's doesn't stay.)
+        let _ = std::fs::remove_file(thumb_path(&before));
+        let _ = std::fs::rename(thumb_path(resume), thumb_path(&before));
+    }
+    replace(resume, data)
+}
+
 /// The state of save slot `slot` (0 is the quick save).
 pub fn slot_file(set: &str, slot: u8) -> PathBuf {
     dir(set).join(if slot == 0 { "quick.save".to_string() } else { format!("slot{slot}.save") })
@@ -221,6 +240,27 @@ pub fn when_line(info: &SlotInfo) -> String {
 }
 
 /// The slot's meta line: who saved it, and whether this build loads it.
+/// Why the save can't be loaded, if it can't, in a line of its own.
+pub fn cannot_load(info: &SlotInfo) -> Option<&'static str> {
+    (!info.loads).then_some(match info.made_by {
+        Some(_) => "Can't load: needs a newer reModel.",
+        None => "Can't load: not a save it can read.",
+    })
+}
+
+/// The latest state saved in `dir`, the one Continue goes back to.
+pub fn place(dir: &Path) -> Option<crate::library::Place> {
+    use crate::library::Start;
+    let (from, at) = crate::library::latest(&crate::library::saved_in(dir))?;
+    let file = match from {
+        Start::Slot(0) => "quick.save".to_string(),
+        Start::Slot(n) => format!("slot{n}.save"),
+        _ => "resume.save".to_string(),
+    };
+    let why_not = read_info(&dir.join(file)).as_ref().and_then(cannot_load);
+    Some(crate::library::Place { from, at, why_not })
+}
+
 pub fn meta(info: &SlotInfo) -> String {
     let by = info
         .made_by
@@ -232,6 +272,26 @@ pub fn meta(info: &SlotInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fresh_run_s_end_keeps_the_state_it_replaces_once() {
+        let dir = std::env::temp_dir().join(format!("remodel-before-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (resume, before) = (dir.join("resume.save"), dir.join("before.save"));
+        let read = |p: &Path| std::fs::read(p).ok();
+        // Nothing there yet: nothing to keep.
+        replace_resume(&resume, b"long run", true).unwrap();
+        assert_eq!((read(&resume), read(&before)), (Some(b"long run".to_vec()), None));
+        std::fs::write(thumb_path(&resume), b"picture").unwrap();
+        replace_resume(&resume, b"short run", true).unwrap();
+        assert_eq!((read(&resume), read(&before)), (Some(b"short run".to_vec()), Some(b"long run".to_vec())));
+        assert_eq!(read(&thumb_path(&before)), Some(b"picture".to_vec()));
+        // A run that went on from a save leaves the backup alone.
+        replace_resume(&resume, b"went on", false).unwrap();
+        assert_eq!((read(&resume), read(&before)), (Some(b"went on".to_vec()), Some(b"long run".to_vec())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn civil_dates_round_trip() {

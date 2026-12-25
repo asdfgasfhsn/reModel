@@ -997,6 +997,36 @@ fn the_pause_menu_turns_a_stopped_force_on_again() {
     assert!(!pages.wheel.stopped() && !row(&pages));
 }
 
+/// The pause menu at its fullest, a stopped force's row in it, as the player
+/// builds it: nothing to scroll for at 720 high, or at 4:3.
+#[test]
+fn the_fullest_pause_menu_needs_no_scrolling() {
+    let game = romset::games::playable("indy500").unwrap();
+    let mut pages = Pages::default();
+    pages.show_panel(true, false);
+    pages.wheel.stop_key();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let screen = build(&mut pages, &scene, (Section::Picture, None)).0;
+    for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0)] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut kit = crate::kit::Kit::default();
+        for _ in 0..3 {
+            crate::theme::sync(&ctx, size.y);
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                kit.show(ui.ctx(), &screen, &crate::kit::Input::default());
+            });
+            out.textures_delta.clear();
+        }
+        let s = crate::theme::scale_for(size.y);
+        let row = |id: &str| kit.row_rect(id).unwrap_or_else(|| panic!("{size:?}: no row {id}"));
+        row("wheel-force");
+        assert!(row("quit").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("quit"));
+    }
+}
+
 /// The player on the Stop key row, waiting, over a game being sent force whose
 /// stop input is the wheel's button 6.
 fn waiting_row() -> Player {

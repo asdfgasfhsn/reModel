@@ -101,6 +101,9 @@ pub struct Covers {
     tiles: HashMap<&'static str, Option<TextureHandle>>,
     /// Cards whose copy is to be read again (a cover may have changed).
     stale: HashSet<&'static str>,
+    /// Full covers to be read again, shown as they are until then, and the
+    /// change of the games they were listed for.
+    stale_full: (HashSet<String>, usize),
     /// Sets known to have no art of their own.
     bare: HashSet<&'static str>,
     placeholder: Option<TextureHandle>,
@@ -143,6 +146,11 @@ impl Covers {
         self.bare.contains(set)
     }
 
+    #[cfg(test)]
+    pub fn say_bare(&mut self, set: &'static str) {
+        self.bare.insert(set);
+    }
+
     /// The bezel art of `game`, once it is decoded.
     pub fn bezel(&self, game: &Game) -> Option<&TextureHandle> {
         let set = crate::bezel::art_set(game)?;
@@ -166,6 +174,9 @@ impl Covers {
             (tx, rx)
         });
         posters.retain(|set, _| want.full.iter().any(|g| g.id == set.as_str()));
+        if self.stale_full.1 != self.games {
+            self.stale_full = (posters.keys().cloned().collect(), self.games);
+        }
         let load = |name: String, image: ColorImage| ctx.load_texture(name, image, TextureOptions::LINEAR);
         let blur = |set: &str, image: &ColorImage| load(format!("blur {set}"), super::blur_image(image));
         let mut taken = 0;
@@ -187,10 +198,13 @@ impl Covers {
                 // (One flicked past while it was decoding is not uploaded.)
                 Done::Full(set, image) if want.full.iter().any(|g| g.id == set) => match image {
                     Some(i) => {
+                        self.stale_full.0.remove(set);
                         blurs.insert(set.to_string(), blur(set, &i));
                         posters.insert(set.to_string(), load(format!("poster {set}"), i));
                     }
                     None => {
+                        self.stale_full.0.remove(set);
+                        posters.remove(set);
                         self.bare.insert(set);
                     }
                 },
@@ -207,8 +221,10 @@ impl Covers {
         if key != self.asked {
             self.asked = key;
             let width = if want.cards.len() > FEW { TILE_W } else { TILE_W_FEW };
-            let full =
-                |g: &&'static Game| (!posters.contains_key(g.id) && !self.bare.contains(g.id)).then_some(Job::Full(g));
+            let full = |g: &&'static Game| {
+                let missing = !posters.contains_key(g.id) && !self.bare.contains(g.id);
+                (missing || self.stale_full.0.contains(g.id)).then_some(Job::Full(g))
+            };
             let mut jobs: Vec<Job> = want.full.iter().take(1).filter_map(full).collect();
             if self.placeholder.is_none() {
                 jobs.push(Job::Placeholder(width));
@@ -231,7 +247,10 @@ impl Covers {
     /// Whether something wanted is not here yet.
     pub fn waiting(&self, want: Want, posters: &HashMap<String, TextureHandle>) -> bool {
         want.cards.iter().any(|g| !self.tiles.contains_key(g.id) || self.stale.contains(g.id))
-            || want.full.iter().any(|g| !posters.contains_key(g.id) && !self.bare.contains(g.id))
+            || want
+                .full
+                .iter()
+                .any(|g| !posters.contains_key(g.id) && !self.bare.contains(g.id) || self.stale_full.0.contains(g.id))
     }
 }
 
@@ -304,5 +323,30 @@ mod tests {
         let mut posters = HashMap::new();
         settle(&ctx, &mut c, &cards[..1], &cards, &mut posters);
         assert_eq!(c.tile("daytona").flatten().unwrap().size(), [TILE_W_FEW, TILE_W_FEW * 3 / 2]);
+    }
+
+    /// A rescan reads the covers on screen again, the old ones shown until
+    /// the new are here.
+    #[test]
+    fn a_changed_cover_shows_after_a_rescan() {
+        let dir = std::env::temp_dir().join(format!("remodel-covers-changed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |w: usize| {
+            let png = png::encode_rgb(w, w * 3 / 2, &vec![128; w * (w * 3 / 2) * 3]);
+            std::fs::write(dir.join("daytona.png"), png).unwrap();
+        };
+        write(200);
+        let ctx = egui::Context::default();
+        let mut c = Covers { dir: Some(dir.clone()), ..Covers::default() };
+        let cards = games(&["daytona", "hotd"]);
+        let mut posters = HashMap::new();
+        settle(&ctx, &mut c, &cards, &cards, &mut posters);
+        assert_eq!(posters["daytona"].size(), [200, 300]);
+        write(400);
+        c.reset();
+        settle(&ctx, &mut c, &cards, &cards, &mut posters);
+        assert_eq!(posters["daytona"].size(), [400, 600]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

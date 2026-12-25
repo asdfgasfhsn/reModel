@@ -26,7 +26,8 @@ fn continues<'a>(cont: Option<&'a Continue>, game: &romset::Game) -> Option<&'a 
 
 /// What the panel says that is not the game's: the input, the preview.
 struct Now<'a> {
-    cont: Option<&'a Continue>,
+    /// Where this version can be picked up.
+    place: Option<Place>,
     picture: &'static str,
     progress: Option<f32>,
     no_preview: Option<&'a str>,
@@ -52,11 +53,12 @@ fn entries(blocks: Vec<Vec<Row>>, accept: &str) -> Vec<Vec<Entry>> {
 
 fn main_blocks(info: &Info, now: &Now, cant_start: bool) -> Vec<Vec<Row>> {
     let mut top = Vec::new();
-    let cont = continues(now.cont, info.game).filter(|_| !cant_start);
-    if let Some(c) = cont {
-        top.push(act("continue", "Continue", &c.saved.map(age).unwrap_or_default()));
+    let place = now.place.filter(|_| !cant_start);
+    if let Some(p) = place {
+        let row = act("continue", "Continue", &age(p.at));
+        top.push(if p.why_not.is_some() { row.unavailable("Can't load") } else { row });
     }
-    let play = act("play", if cont.is_some() { "Play from the start" } else { "Play" }, "");
+    let play = act("play", if place.is_some() { "Play from the start" } else { "Play" }, "");
     top.push(if cant_start { play.unavailable("Can't start") } else { play });
     if info.versions.len() > 1 {
         top.push(link("version", "Version", &info.version_label));
@@ -189,7 +191,7 @@ impl Launcher {
                 page.dbl_until = None;
             } else if ctx.input(|i| i.pointer.primary_pressed()) {
                 self.last_click = None;
-                clicks.push(Click::Play);
+                clicks.push(Click::PlayCard(card));
                 self.page = Some(page);
                 return;
             }
@@ -235,17 +237,21 @@ impl Launcher {
             }
         }
         let now = Now {
-            cont: view.cont.as_ref(),
+            place: self.places.get(info.game.id).copied(),
             picture: view.picture,
             progress: view.progress.filter(|_| view.no_preview.is_none()),
             no_preview: view.no_preview,
             name: &self.player_name,
         };
         let mut screen = screen(page.level, info, &now, &page.saves);
-        if self.pad_used && self.panel.focused_row(&screen) == Some("name") {
-            if let Screens::Side(panel) = &mut screen.layout {
-                panel.version = NEEDS_KEYBOARD.to_string();
-            }
+        // The foot says what the focused item can't: why A does nothing.
+        let foot = match self.panel.focused_slot(&screen).and_then(|id| slot(&page.saves, id)) {
+            Some(item) => item.info.as_ref().and_then(saves::cannot_load),
+            None if page.level == Level::Main => now.place.and_then(|p| p.why_not),
+            None => (self.pad_used && self.panel.focused_row(&screen) == Some("name")).then_some(NEEDS_KEYBOARD),
+        };
+        if let (Some(text), Screens::Side(panel)) = (foot, &mut screen.layout) {
+            panel.version = text.to_string();
         }
         self.panel.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
         let input = Input { pad: &pad, from_keys, ..Input::default() };
@@ -254,9 +260,7 @@ impl Launcher {
                 Event::Back | Event::Close => clicks.push(Click::PageBack),
                 Event::Choose(i) => clicks.extend(info.versions.get(i).map(|&v| Click::SetVersion(v))),
                 Event::Slot(id) => {
-                    let item = id.strip_prefix("save").and_then(|n| n.parse().ok()).and_then(|n: usize| {
-                        page.saves.get(n).filter(|item| item.info.as_ref().is_some_and(|i| i.loads))
-                    });
+                    let item = slot(&page.saves, &id).filter(|item| item.info.as_ref().is_some_and(|i| i.loads));
                     clicks.extend(item.map(|item| Click::Load(item.from)));
                 }
                 Event::Set(id, Value::Text(name)) if id == "name" => {
@@ -274,10 +278,15 @@ impl Launcher {
     }
 }
 
+/// The save behind the card `id`.
+fn slot<'a>(saves: &'a [SaveItem], id: &str) -> Option<&'a SaveItem> {
+    saves.get(id.strip_prefix("save")?.parse::<usize>().ok()?)
+}
+
 /// What a row's A does.
 fn activated(id: &str) -> Option<Click> {
     Some(match id {
-        "continue" => Click::Continue,
+        "continue" => Click::Resume,
         "play" => Click::Play,
         "version" => Click::Enter(Level::Version),
         "players" => Click::Players,
@@ -295,7 +304,7 @@ fn activated(id: &str) -> Option<Click> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{continuing, games, Rig, SET};
+    use super::super::tests::{continuing, games, saved_place, Rig, SET};
     use super::*;
     use crate::kit::limits;
 
@@ -323,7 +332,7 @@ mod tests {
             assert_eq!(r.played(), [("stcc".to_string(), Start::New)], "{view:?}");
             let mut r = rig("stcc");
             r.l.set_mode(view);
-            r.cont = continuing("stcc", Start::Resume);
+            r.l.places.insert("stcc", saved_place(Start::Resume, None));
             r.press(1, Nav::Saves);
             assert!(r.l.panel.painted("Continue") && r.l.panel.painted("Play from the start"), "{view:?}");
             r.press(1, Nav::Accept);
@@ -445,15 +454,143 @@ mod tests {
         (info.cabinet, info.used, info.on_screen) = (2, 5, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         info.about = vec!["One.".into(), "Two.".into()];
-        let cont = continuing(game.id, Start::Resume);
+        let place = Some(saved_place(Start::Resume, None));
         let mut screens = Vec::new();
         for no_preview in [None, Some("stcc.zip: not a zip archive")] {
-            let now =
-                Now { cont: cont.as_ref(), picture: "Arcade original", progress: Some(0.5), no_preview, name: "" };
+            let now = Now { place, picture: "Arcade original", progress: Some(0.5), no_preview, name: "" };
             for level in [Level::Main, Level::Version, Level::Together, Level::Saves, Level::About] {
                 screens.push(screen(level, &info, &now, &[]));
             }
         }
         assert_eq!(limits::problems(&screens, &[]), Vec::<String>::new());
+    }
+
+    /// A frame with several presses at once.
+    fn at_once(r: &mut Rig, navs: &[Nav]) {
+        r.frame(navs, Vec::new());
+        r.frame(&[], Vec::new());
+    }
+
+    #[test]
+    fn a_direction_in_the_same_frame_does_not_change_whose_button_it_was() {
+        let mut r = rig("stcc");
+        at_once(&mut r, &[Nav::Accept, Nav::Right]);
+        assert_eq!(r.played(), [("stcc".to_string(), Start::New)]);
+        let mut r = rig("stcc");
+        at_once(&mut r, &[Nav::Saves, Nav::Right]);
+        assert_eq!((r.selected(), level(&r)), ("stcc", Some(Level::Main)));
+        // Down is a version of the card it was pressed on.
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&["daytona", "daytonase", "hotd"]), &["daytona".to_string()]);
+        r.frame(&[], Vec::new());
+        r.actions.clear();
+        at_once(&mut r, &[Nav::Down, Nav::Right]);
+        let chosen: Vec<_> = r
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Action::Version { title, set } => Some((title.as_str(), set.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(chosen, [("daytona", "daytonase")]);
+    }
+
+    /// A game played from the panel leaves a save: the panel says so, and A
+    /// is on Continue, not on starting over.
+    #[test]
+    fn back_from_a_game_the_panel_is_read_again() {
+        // (A set no other test keeps saves for.)
+        let _ = std::fs::remove_dir_all(saves::dir("skytargt"));
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&["skytargt", "hotd"]), &["skytargt".to_string()]);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves).press(1, Nav::Down);
+        assert!(r.l.panel.painted("None yet"));
+        std::fs::create_dir_all(saves::dir("skytargt")).unwrap();
+        std::fs::write(saves::resume_file("skytargt"), b"state").unwrap();
+        r.l.places.insert("skytargt", saved_place(Start::Resume, None));
+        r.l.back_from_game();
+        r.press(1, Nav::Up).press(1, Nav::Down).press(1, Nav::Up);
+        assert!(r.l.panel.painted("1 saved") && !r.l.panel.painted("None yet"), "{:?}", r.texts());
+        r.l.back_from_game();
+        r.press(1, Nav::Accept).press(1, Nav::Accept);
+        assert_eq!(r.played().first(), Some(&("skytargt".to_string(), Start::Resume)));
+
+        // A file that is no save says why A does nothing on it, and the
+        // state a fresh run replaced is offered.
+        std::fs::write(saves::before_file("skytargt"), b"state").unwrap();
+        r.l.back_from_game();
+        r.actions.clear();
+        r.l.open_page(Level::Saves, false);
+        r.press(1, Nav::Down).press(1, Nav::Up);
+        assert!(r.l.panel.painted("Before that") && r.l.panel.painted("Can't load: not a save it can read."));
+        r.press(1, Nav::Accept);
+        assert!(r.played().is_empty());
+        std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
+    }
+
+    #[test]
+    fn a_save_says_why_it_cannot_be_loaded() {
+        let mut save = SlotInfo {
+            time: SystemTime::now(),
+            made_by: Some("9.9.9".into()),
+            loads: false,
+            thumb: None,
+            cheats: Vec::new(),
+        };
+        assert_eq!(saves::cannot_load(&save), Some("Can't load: needs a newer reModel."));
+        save.loads = true;
+        assert_eq!(saves::cannot_load(&save), None);
+    }
+
+    #[test]
+    fn a_game_gone_in_a_rescan_takes_its_panel_with_it() {
+        let mut r = rig("stcc");
+        r.press(1, Nav::Saves);
+        r.l.set_games(&games(&["daytona", "hotd"]), &[]);
+        r.press(1, Nav::Up);
+        assert_eq!(level(&r), None);
+    }
+
+    #[test]
+    fn joining_from_the_banner_shows_the_game_a_filter_hid() {
+        let mut r = rig("stcc");
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        r.l.lan_hosts = vec![linknet::Found {
+            addr: "192.168.1.20:47890".parse().unwrap(),
+            game: "vf2".into(),
+            name: "Sam".into(),
+            players: 1,
+            max: 2,
+            version: env!("CARGO_PKG_VERSION").into(),
+            rom_hash: None,
+            delay: 2,
+            lobby: linknet::Lobby::Open,
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        }];
+        r.l.apply(Click::LanJoin, &tests_view(), &mut r.actions);
+        assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::All));
+        assert!(r.l.index().is_some());
+    }
+
+    fn tests_view() -> View<'static> {
+        View {
+            preview: None,
+            progress: None,
+            no_preview: None,
+            resume: None,
+            cont: None,
+            menu_open: false,
+            capturing: false,
+            menu_owns_keys: false,
+            resting: false,
+            bezel: false,
+            picture: "",
+        }
     }
 }
