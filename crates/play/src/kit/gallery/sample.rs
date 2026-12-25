@@ -765,16 +765,16 @@ fn launcher() -> Vec<Scene> {
 }
 
 fn front(tab: usize, who: String, body: Body) -> Front {
-    let hint = |cap, what: &str| FrontHint { cap, what: what.into(), short: None, press: Nav::Accept };
+    let hint = |cap, what: &str| FrontHint { cap, what: what.into(), spare: false, press: Nav::Accept };
     let mut hints = vec![
         hint(Cap::Key("D-pad"), "Move"),
-        hint(Cap::A, "Watch"),
+        hint(Cap::A, "Play"),
         hint(Cap::X, "Game page"),
         hint(Cap::Y, "Continue Sample Racer"),
         hint(Cap::Key("Start"), "Settings"),
         hint(Cap::B, "Quit"),
     ];
-    hints[3].short = Some("Continue".into());
+    hints[0].spare = true;
     Front { logo: None, tab, who, banner: None, hints, covered: false, body }
 }
 

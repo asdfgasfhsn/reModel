@@ -32,12 +32,13 @@ const BAR_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 214);
 const SHADE_FILL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 232);
 
 /// An entry of the hint bar: its caps, what it does, the press a click on it
-/// makes, and a shorter wording for when the bar is full.
+/// makes, and whether it goes first when the bar is full (what only says how
+/// to move; never a button's).
 #[derive(Clone, Debug)]
 pub struct Hint {
     pub cap: Cap,
     pub what: String,
-    pub short: Option<String>,
+    pub spare: bool,
     pub press: Nav,
 }
 
@@ -122,8 +123,9 @@ pub enum Event {
     /// A tab: Channels or the Wall.
     View(usize),
     Filter(usize),
-    /// A tile clicked.
+    /// A tile clicked, and clicked twice.
     Tile(usize),
+    Play(usize),
     Banner,
     /// How the Wall was packed.
     Packed {
@@ -213,6 +215,30 @@ impl Kit {
     }
 }
 
+#[cfg(test)]
+impl Kit {
+    /// The Wall's tiles as the last frame painted them, the focused one last.
+    pub fn tiles(&self) -> Vec<Rect> {
+        let tile = |t: &&Rect| (t.height() / t.width() - 1.5).abs() < 0.01;
+        self.log.painted.iter().filter(tile).copied().collect()
+    }
+}
+
+/// The page frame's edges, for the launcher's tests.
+#[cfg(test)]
+pub fn frame(screen: Rect, s: f32) -> (f32, f32) {
+    grid::frame(screen, s)
+}
+
+/// A click chooses a tile's game; a second one right after plays it.
+fn tile_click(resp: &egui::Response, i: usize, out: &mut Vec<Event>) {
+    if resp.double_clicked() {
+        out.push(Event::Play(i));
+    } else if resp.clicked() {
+        out.push(Event::Tile(i));
+    }
+}
+
 /// A click target.
 fn click(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, r: Rect) -> egui::Response {
     ui.interact(r, Id::unique(("front", id)), Sense::CLICK)
@@ -265,9 +291,9 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
         .iter()
         .map(|h| bar::Hint {
             caps: vec![h.cap.clone()],
-            what: h.short.clone().filter(|_| full_bar).unwrap_or_else(|| h.what.clone()),
+            what: h.what.clone(),
             press: Some(press_of(h.press)),
-            rank: Rank::Normal,
+            rank: if h.spare && full_bar { Rank::First } else { Rank::Normal },
         })
         .collect();
     let r = Rect::from_min_max(pos2(full.left(), full.bottom() - grid::HINT_H * s), full.max);
@@ -479,16 +505,17 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
     let area = Rect::from_min_max(pos2(left, full.top() + WALL_TOP * s), pos2(right, bottom));
     let n = w.tiles.len();
     let f = poster::fit(n, area.width() / s, area.height() / s);
-    let (tw, th, gap) = (f.w * s, f.w * 1.5 * s, poster::GAP * s);
+    let (tw, th, gap, between) = (f.w * s, f.w * 1.5 * s, poster::GAP * s, f.gap * s);
     let shown_rows = if f.scroll { (((area.height() + gap) / (th + gap)) as usize).max(1) } else { f.rows };
     let cursor = w.cursor.min(n.saturating_sub(1));
     let row = cursor / f.cols;
     let first = w.first_row.clamp((row + 1).saturating_sub(shown_rows), row).min(f.rows.saturating_sub(shown_rows));
     out.push(Event::Packed { cols: f.cols, first_row: first });
-    let block = vec2(f.cols as f32 * (tw + gap) - gap, shown_rows.min(f.rows) as f32 * (th + gap) - gap);
-    let origin = pos2(area.center().x - block.x / 2.0, area.top() + ((area.height() - block.y) / 2.0).max(0.0));
+    let block = shown_rows.min(f.rows) as f32 * (th + gap) - gap;
+    // The first column on the frame's left edge, whatever the count.
+    let origin = pos2(area.left(), area.top() + ((area.height() - block) / 2.0).max(0.0));
     let rect_of = |i: usize| {
-        let at = vec2((i % f.cols) as f32 * (tw + gap), ((i / f.cols) as f32 - first as f32) * (th + gap));
+        let at = vec2((i % f.cols) as f32 * (tw + between), ((i / f.cols) as f32 - first as f32) * (th + gap));
         Rect::from_min_size(origin + at, vec2(tw, th))
     };
     if f.scroll && ui.rect_contains_pointer(area) {
@@ -525,22 +552,18 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
         if resp.hovered() {
             pen.outline(r, 4.0, 2.0, pen::white(120));
         }
-        if resp.clicked() {
-            out.push(Event::Tile(i));
-        }
+        tile_click(&resp, i, out);
     }
     if let Some(r) = big {
         pen.p
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
-        if click(ui, "focused-tile", r).clicked() {
-            out.push(Event::Tile(cursor));
-        }
+        tile_click(&click(ui, "focused-tile", r), cursor, out);
     }
     // Where the rows scroll: how far down, in the frame's margin.
     if f.scroll && f.rows > shown_rows {
-        let track = Rect::from_min_size(pos2(right + 10.0 * s, origin.y), vec2(4.0 * s, block.y));
+        let track = Rect::from_min_size(pos2(right + 10.0 * s, origin.y), vec2(4.0 * s, block));
         let part = |row: usize| track.top() + track.height() * row as f32 / f.rows as f32;
         pen.fill(track, 2.0, pen::white(28));
         pen.fill(track.with_min_y(part(first)).with_max_y(part(first + shown_rows)), 2.0, pen::white(150));

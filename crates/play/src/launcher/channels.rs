@@ -5,9 +5,24 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::{Body, Cap, Event, Front, Hint as Entry, HINTS};
+use crate::kit::front::{Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still, HINTS};
+use romset::VariantKind;
+
+/// A channel's bar and title fade this long after the last press or
+/// movement, over [`FADE`].
+const LEFT_ALONE: f32 = 5.0;
+const FADE: f32 = 0.3;
 
 impl Launcher {
+    /// Where the preview is drawn, for its size.
+    pub fn hero(&self, l: &Layout) -> Rect {
+        if self.style == Style::Channels && self.mode == ViewMode::Channels && self.page.is_none() {
+            l.screen
+        } else {
+            l.hero()
+        }
+    }
+
     /// The card `by` places from the selected one, round the list.
     fn neighbour(&self, by: i32) -> Option<&'static romset::Game> {
         let n = self.grid.len() as i32;
@@ -89,13 +104,12 @@ impl Launcher {
                         self.set_filter(f);
                     }
                 }
-                Event::Tile(i) => {
+                Event::Tile(i) | Event::Play(i) => {
                     if let Some(&game) = self.grid.get(i) {
-                        // A second click watches it.
-                        if self.cur.map(|c| c.id) == Some(game.id) {
-                            self.set_mode(ViewMode::Channels);
-                        }
                         self.select(game);
+                        if matches!(event, Event::Play(_)) {
+                            clicks.push(Click::Play);
+                        }
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
@@ -110,30 +124,130 @@ impl Launcher {
             Nav::Start | Nav::Settings => clicks.push(Click::Settings),
             Nav::PrevGroup | Nav::NextGroup => self.set_mode(self.mode.other()),
             Nav::Continue => clicks.push(Click::Continue),
+            // A plays and X opens the game's page, in both views.
+            Nav::Accept => clicks.push(Click::Play),
             Nav::Saves => clicks.push(Click::OpenPage),
             Nav::Back if wall && self.filter != Filter::All => self.set_filter(Filter::All),
             Nav::Back => clicks.push(Click::Quit),
-            Nav::Accept if wall => self.set_mode(ViewMode::Channels),
             Nav::PrevFilter if wall => self.cycle_filter(-1),
             Nav::NextFilter if wall => self.cycle_filter(1),
             Nav::Left | Nav::Right | Nav::Up | Nav::Down if wall => self.wall_move(nav),
+            Nav::Left => self.step(-1),
+            Nav::Right => self.step(1),
+            Nav::Up => self.step_version(-1, clicks),
+            Nav::Down => self.step_version(1, clicks),
             _ => {}
         }
     }
 
+    /// The selected title's version `by` places on, round the list.
+    fn step_version(&mut self, by: i32, clicks: &mut Vec<Click>) {
+        let Some(card) = self.cur else { return };
+        let versions = self.versions_of(card);
+        let n = versions.len() as i32;
+        let chosen = self.version().map(|g| g.id);
+        let at = versions.iter().position(|g| Some(g.id) == chosen).unwrap_or(0) as i32;
+        if n > 1 {
+            clicks.push(Click::SetVersion(versions[(at + by).rem_euclid(n) as usize]));
+        }
+    }
+
+    /// Note a press or a movement; how much of a channel's bar and title
+    /// shows.
+    fn shown(&mut self, ctx: &egui::Context, view: &View) -> f32 {
+        // (Time under the menu does not count.)
+        if view.menu_open || view.resting {
+            self.touched = Instant::now();
+            return 1.0;
+        }
+        let idle = self.touched.elapsed().as_secs_f32();
+        if idle < LEFT_ALONE {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f32(LEFT_ALONE - idle));
+        }
+        (1.0 - (idle - LEFT_ALONE) / FADE).clamp(0.0, 1.0)
+    }
+
+    /// The bar and title are part way gone.
+    pub(super) fn fading(&self) -> bool {
+        let idle = self.touched.elapsed().as_secs_f32();
+        self.style == Style::Channels
+            && self.mode == ViewMode::Channels
+            && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
+    }
+
+    fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
+        let shown = self.shown(ctx, view);
+        let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
+        let versions = self.versions_of(card);
+        let screen = ctx.content_rect();
+        // Only this game's preview: the last one is still fading out.
+        let live = view.preview.filter(|p| p.set == game.id).map(|p| {
+            let [x, y, w, h] = p.picture;
+            (Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }, w / h)
+        });
+        let aspect = live.map_or(4.0 / 3.0, |(_, a)| a * screen.width() / screen.height());
+        let live = live.map(|l| l.0);
+        let still = if self.covers.bare(card.id) {
+            Still::Title
+        } else {
+            let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
+            Still::Cover(cover.map(|t| t.id()), self.blurs.get(game.id).map(|t| t.id()))
+        };
+        let bezel = view
+            .bezel
+            .then(|| self.covers.bezel(game).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32)));
+        let state = match (view.no_preview, view.resume) {
+            (Some(why), _) => format!("No preview: {why}"),
+            _ if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
+            (None, Some(t)) => format!("You left off {}", age(t)),
+            (None, None) if library::played_rank(&self.recent, card).is_some() => "Played before".into(),
+            (None, None) => "Not played yet".into(),
+        };
+        let version = (versions.len() > 1).then(|| {
+            let at = versions.iter().position(|g| g.id == game.id).unwrap_or(0);
+            let mut name = library::version_label(game);
+            match romset::variants::get(game.id).map(|v| v.kind) {
+                Some(VariantKind::Hack) => name += " · Hack",
+                Some(VariantKind::Prototype) => name += " · Prototype",
+                _ => {}
+            }
+            (format!("Version {} of {}", at + 1, versions.len()), name)
+        });
+        let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
+        Channel {
+            aspect,
+            live,
+            still,
+            bezel,
+            title: card.title.to_string(),
+            facts: super::wall::facts(game),
+            state,
+            version,
+            busy: busy.map(|p| format!("Getting the preview ready {:.0}%", p.clamp(0.0, 1.0) * 100.0)),
+            shown,
+        }
+    }
+
     fn hints(&self, view: &View) -> Vec<Entry> {
+        let wall = self.mode == ViewMode::Wall;
         let pad = self.pad_used;
         let either = |p: Cap, k: &'static str| if pad { p } else { Cap::Key(k) };
-        let entry = |cap, what: &str, press| Entry { cap, what: what.to_string(), short: None, press };
-        let mut out = vec![
-            entry(either(Cap::Key("D-pad"), "Arrows"), "Move", Nav::Right),
-            entry(either(Cap::A, "Enter"), "Watch", Nav::Accept),
-        ];
+        let entry = |cap, what: &str, press| Entry { cap, what: what.to_string(), spare: false, press };
+        // What only says how to move goes first when the bar is full.
+        let moving = |cap, what| Entry { spare: true, ..entry(cap, what, Nav::Right) };
+        let mut out = Vec::new();
+        if wall {
+            out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
+        } else {
+            out.push(moving(Cap::Arrows, "Channel"));
+            if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
+                out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
+            }
+        }
+        out.push(entry(either(Cap::A, "Enter"), "Play", Nav::Accept));
         out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
         if let Some(c) = view.cont {
-            let mut e = entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue);
-            e.short = Some("Continue".to_string());
-            out.push(e);
+            out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
         }
         let settings = match self.waiting {
             Some(1) => "1 device to set up".to_string(),
@@ -142,7 +256,7 @@ impl Launcher {
         };
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
         if out.len() < HINTS {
-            let back = if self.filter != Filter::All { "All games" } else { "Quit" };
+            let back = if wall && self.filter != Filter::All { "All games" } else { "Quit" };
             out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
         }
         out
@@ -152,9 +266,16 @@ impl Launcher {
     fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
         let logo = self.logo(ctx).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         let (shown, of) = self.counts();
-        let who = match shown == of {
-            true => format!("{of} game{}", if of == 1 { "" } else { "s" }),
-            false => format!("{shown} of {of} games"),
+        let body = match self.mode {
+            ViewMode::Wall => Body::Wall(self.wall_data()),
+            _ => Body::Channel(self.channel_data(ctx, view)),
+        };
+        let at = self.index().map_or(1, |i| i + 1);
+        let who = match (&body, shown == of) {
+            (Body::Wall(_), true) => format!("{of} game{}", if of == 1 { "" } else { "s" }),
+            (Body::Wall(_), false) => format!("{shown} of {of} games"),
+            (Body::Channel(_), true) => format!("{at} of {shown}"),
+            (Body::Channel(_), false) => format!("{} · {at} of {shown}", self.filter.label()),
         };
         let pad = self.pad_used;
         let banner = self.lan_hosts.first().map(|f| {
@@ -163,12 +284,12 @@ impl Launcher {
         });
         Front {
             logo,
-            tab: 1,
+            tab: usize::from(self.mode == ViewMode::Wall),
             who,
             banner,
             hints: self.hints(view),
             covered: view.menu_open,
-            body: Body::Wall(self.wall_data()),
+            body,
         }
     }
 }
@@ -177,11 +298,15 @@ impl Launcher {
 mod tests {
     use super::super::tests::{continuing, games, Rig, SET};
     use super::*;
+    use crate::theme;
 
     /// The Channels launcher over `ids`, drawn headless.
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {
-        let mut r = Rig::new(ids, recent);
+        // As the player starts: the style, then what the scan finds.
+        let mut r = Rig::new(&[], &[]);
         r.l.set_style(Style::Channels);
+        let recent: Vec<String> = recent.iter().map(|s| s.to_string()).collect();
+        r.l.set_games(&games(ids), &recent);
         settle(&mut r);
         r
     }
@@ -194,7 +319,8 @@ mod tests {
 
     fn wall(ids: &[&str], recent: &[&str]) -> Rig {
         let mut r = rig(ids, recent);
-        r.press(1, Nav::NextGroup);
+        r.l.set_mode(ViewMode::Wall);
+        settle(&mut r);
         r
     }
 
@@ -205,6 +331,32 @@ mod tests {
     /// The selected game is one the view lists.
     fn focused(r: &Rig) -> bool {
         r.l.index().is_some()
+    }
+
+    #[test]
+    fn channels_is_the_first_view_on_the_last_game_played_and_a_to_z() {
+        let r = rig(&SET, &["stcc", "hotd"]);
+        assert_eq!((r.l.mode, r.selected()), (ViewMode::Channels, "stcc"));
+        let titles: Vec<&str> = r.l.grid.iter().map(|g| g.title).collect();
+        let mut sorted = titles.clone();
+        sorted.sort_unstable();
+        assert_eq!(titles, sorted);
+        assert!(r.l.wants_preview());
+    }
+
+    #[test]
+    fn x_opens_the_game_page_and_back_returns_to_the_same_view_and_game() {
+        for view in [ViewMode::Channels, ViewMode::Wall] {
+            let mut r = rig(&SET, &["stcc"]);
+            r.l.set_mode(view);
+            settle(&mut r);
+            r.press(1, Nav::Saves);
+            assert_eq!(r.l.page.as_ref().map(|p| p.level), Some(page::Level::Main), "{view:?}");
+            r.press(1, Nav::Back);
+            assert!(r.l.page.is_none());
+            assert_eq!((r.l.mode, r.selected()), (view, "stcc"));
+            assert!(!r.l.animating(), "nothing left waiting");
+        }
     }
 
     #[test]
@@ -225,6 +377,110 @@ mod tests {
         assert_eq!(r.l.index(), Some(n - 1), "a short last row ends the way down and right");
         r.press(1, Nav::Down);
         assert_eq!(r.l.index(), Some(n - 1));
+    }
+
+    #[test]
+    fn a_plays_and_x_opens_the_page_in_both_views() {
+        for view in [ViewMode::Channels, ViewMode::Wall] {
+            let mut r = rig(&SET, &["stcc"]);
+            r.l.set_mode(view);
+            settle(&mut r);
+            r.press(1, Nav::Right);
+            let game = r.selected();
+            r.press(1, Nav::Accept);
+            assert_eq!(r.played(), [(game.to_string(), Start::New)], "{view:?}");
+            r.press(1, Nav::Saves);
+            assert!(r.l.page.is_some(), "{view:?}");
+        }
+    }
+
+    fn click(r: &mut Rig, at: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at), button(true)]);
+        r.frame(&[], vec![button(false)]);
+    }
+
+    #[test]
+    fn a_click_chooses_a_tile_and_two_play_it() {
+        let mut r = wall(&SET, &["stcc"]);
+        let was = r.l.cur.unwrap().id;
+        // The last tile drawn is the focused one, over its neighbours.
+        let all = r.l.front.tiles();
+        let at = all[all.len() - 2].center();
+        click(&mut r, at);
+        assert_ne!(r.l.cur.unwrap().id, was);
+        assert!(r.played().is_empty());
+        // (A frame between, as there always is: the tile has grown.)
+        r.frame(&[], Vec::new());
+        r.time -= 0.15;
+        click(&mut r, at);
+        assert_eq!(r.played().len(), 1);
+    }
+
+    #[test]
+    fn the_first_column_stands_on_the_frames_left_edge() {
+        let ids = all_games();
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0), egui::vec2(3440.0, 1440.0)] {
+            for n in [1, 3, 8, 9, ids.len()] {
+                let mut r = wall(&ids[..n], &[]);
+                r.size = size;
+                r.press(1, Nav::Up);
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+                let (left, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
+                // (The focused tile is grown, and kept inside the frame.)
+                let all = r.l.front.tiles();
+                let resting = &all[..all.len() - 1];
+                let first = all.iter().map(|t| t.left()).fold(f32::MAX, f32::min);
+                assert!((first - left).abs() < 0.5, "{size:?} {n}: {first} for {left}");
+                assert!(all.iter().all(|t| t.right() <= right + 0.5), "{size:?} {n}");
+                if n == ids.len() {
+                    let end = resting.iter().map(|t| t.right()).fold(0.0, f32::max);
+                    assert!((end - right).abs() < 1.0, "{size:?} {n}: {end} for {right}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_library_opens_on_the_wall_and_a_played_one_on_its_channel() {
+        assert_eq!(rig(&SET, &[]).l.mode, ViewMode::Wall);
+        assert_eq!(rig(&SET, &["hotd"]).l.mode, ViewMode::Channels);
+        // A later scan does not move the view.
+        let mut r = rig(&SET, &[]);
+        r.l.set_mode(ViewMode::Channels);
+        r.l.set_games(&games(&SET), &[]);
+        assert_eq!(r.l.mode, ViewMode::Channels);
+    }
+
+    #[test]
+    fn a_channel_steps_games_and_versions_round() {
+        let mut r = rig(&["daytona", "daytonase", "hotd", "vf2"], &["daytona"]);
+        let (n, first) = (r.l.grid.len(), r.l.cur.unwrap().id);
+        r.press(n, Nav::Right);
+        assert_eq!(r.l.cur.unwrap().id, first);
+        r.press(1, Nav::Left).press(1, Nav::Right);
+        assert_eq!(r.l.cur.unwrap().id, first);
+        let version = r.selected();
+        r.press(1, Nav::Down);
+        assert_ne!(r.selected(), version);
+        r.press(1, Nav::Up);
+        assert_eq!(r.selected(), version);
+    }
+
+    #[test]
+    fn a_channel_left_alone_fades_its_bar_and_any_press_brings_it_back() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.touched = Instant::now() - std::time::Duration::from_secs(60);
+        r.frame(&[], Vec::new());
+        assert!(!r.l.animating());
+        assert_eq!(r.l.shown(&r.ctx, &tests_view(&r)), 0.0);
+        r.press(1, Nav::Right);
+        assert_eq!(r.l.shown(&r.ctx, &tests_view(&r)), 1.0);
     }
 
     #[test]
@@ -280,8 +536,9 @@ mod tests {
         assert_eq!(r.l.mode, ViewMode::Channels);
         r.key(egui::Key::E);
         assert_eq!(r.l.mode, ViewMode::Wall);
+        r.actions.clear();
         r.key(egui::Key::Enter);
-        assert_eq!(r.l.mode, ViewMode::Channels);
+        assert_eq!(r.played().len(), 1);
         // Behind the menu nothing moves.
         let game = r.selected();
         r.menu_open = true;
@@ -301,7 +558,7 @@ mod tests {
             r.size = size;
             r.frame(&[], Vec::new());
             r.frame(&[], Vec::new());
-            for what in ["Watch", "Game page", "Settings", "Quit"] {
+            for what in ["Play", "Game page", "Settings", "Quit"] {
                 assert!(r.l.front.painted(what), "{size:?} {what}");
             }
         }
@@ -317,6 +574,8 @@ mod tests {
             menu_open: false,
             capturing: false,
             menu_owns_keys: false,
+            resting: false,
+            bezel: true,
             picture: "",
         }
     }

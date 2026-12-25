@@ -224,6 +224,10 @@ pub struct View<'a> {
     pub capturing: bool,
     /// The menu up reads Esc and Start itself (the settings screen).
     pub menu_owns_keys: bool,
+    /// Left alone: the preview holds still and silent until a press.
+    pub resting: bool,
+    /// The picture's bezel setting is on.
+    pub bezel: bool,
     /// What the selected game's settings are now, for the game page's rows.
     /// The selected game's picture style.
     pub picture: &'static str,
@@ -232,6 +236,8 @@ pub struct View<'a> {
 /// The preview as a texture, and where the game's picture is in it.
 #[derive(Clone, Copy, Debug)]
 pub struct PreviewView {
+    /// The game it is of.
+    pub set: &'static str,
     pub texture: egui::TextureId,
     /// Opacity (fading in or out).
     pub alpha: f32,
@@ -370,6 +376,9 @@ pub struct Launcher {
     front: crate::kit::Kit,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
+    /// When something was last pressed or the pointer moved (a channel's
+    /// bar and title fade after a while without).
+    touched: Instant,
     /// The player's name for network link play, as edited on the Link play page.
     pub player_name: String,
 }
@@ -430,6 +439,7 @@ impl Default for Launcher {
             logo: None,
             front: Default::default(),
             packed: (1, 0),
+            touched: Instant::now(),
             player_name: String::new(),
         }
     }
@@ -515,6 +525,7 @@ impl Launcher {
     /// played (most recent first), keeping the selection if it's still
     /// there, else selecting the first.
     pub fn set_games(&mut self, games: &[&'static romset::Game], recent: &[String]) {
+        let fresh = self.cards.is_empty();
         self.all = games.to_vec();
         self.cards = library::cards(games);
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
@@ -541,6 +552,10 @@ impl Launcher {
         self.grow.clear();
         self.slide = 0.0;
         self.pending_focus = Some((self.selected_id(), 6));
+        // The first time, with nothing played, the Wall shows what was found.
+        if fresh && self.style == Style::Channels && recent.is_empty() && !games.is_empty() {
+            self.mode = ViewMode::Wall;
+        }
         match self.style {
             _ if games.is_empty() => {}
             Style::Classic => self.art = Some(crate::art::Loader::start(games.to_vec())),
@@ -718,10 +733,10 @@ impl Launcher {
         self.relist();
     }
 
-    /// The selected game's preview is wanted: the carousel and the game
-    /// page show it, the grid doesn't.
+    /// The selected game's preview is wanted: the carousel, a channel and
+    /// the game page show it, the grid and the Wall don't.
     pub fn wants_preview(&self) -> bool {
-        self.mode == ViewMode::Carousel || self.page.is_some()
+        matches!(self.mode, ViewMode::Carousel | ViewMode::Channels) || self.page.is_some()
     }
 
     /// The view whose backdrop is under the screen: the game page's is the
@@ -822,6 +837,10 @@ impl Launcher {
     /// keys the ring off.
     fn note_input(&mut self, ctx: &egui::Context, navs: &[Nav], keys: &[Nav]) {
         let other = crate::focus::pointer_or_other_key(ctx);
+        let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down());
+        if other || moved || !navs.is_empty() || !keys.is_empty() {
+            self.touched = Instant::now();
+        }
         if !navs.is_empty() {
             (self.pad_used, self.keys_used) = (true, false);
         } else if !keys.is_empty() {
@@ -890,7 +909,7 @@ impl Launcher {
             if std::mem::take(&mut self.name_edited) {
                 actions.push(Action::SetPlayerName(self.player_name.clone()));
             }
-        } else if self.mode == ViewMode::Wall {
+        } else if self.style == Style::Channels {
             let navs = if blocked { Vec::new() } else { all.clone() };
             self.front_frame(ctx, view, navs, page_view, &mut clicks);
         } else {
@@ -1083,6 +1102,7 @@ impl Launcher {
         growing
             || (self.mode == ViewMode::Carousel && self.slide != 0.0)
             || self.pending_focus.is_some()
+            || self.fading()
             || self.page.as_ref().is_some_and(|p| p.animating())
     }
 
@@ -1920,6 +1940,8 @@ mod tests {
             menu_open,
             capturing: false,
             menu_owns_keys: false,
+            resting: false,
+            bezel: true,
             picture: "",
         }
     }
@@ -1935,7 +1957,7 @@ mod tests {
         pub(super) actions: Vec<Action>,
         pub(super) shapes: Vec<egui::epaint::ClippedShape>,
         /// Seconds of the frames so far (a tenth each).
-        time: f64,
+        pub(super) time: f64,
     }
 
     impl Rig {

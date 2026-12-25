@@ -13,10 +13,16 @@ pub const MAX_W: f32 = 220.0;
 pub const MIN_W: f32 = 48.0;
 /// From this width a tile holds text of its own.
 const TEXT_FROM: f32 = 96.0;
-/// The focused tile is drawn at least this wide, and at most this many
-/// times its size.
-const FOCUS_W: f32 = 136.0;
-const FOCUS_MOST: f32 = 2.85;
+/// The focused tile is drawn this many times its size, more for the
+/// smallest (to [`FOCUS_W`], at most [`FOCUS_MOST`]): its neighbours on
+/// every side stay in sight.
+const FOCUS: f32 = 1.3;
+const FOCUS_W: f32 = 80.0;
+const FOCUS_MOST: f32 = 1.6;
+/// Tiles this near the largest size may be taken for a fuller layout, and
+/// the gap between columns may grow to this part of a tile to fill the width.
+const NEARLY: f32 = 0.85;
+const SPREAD: f32 = 0.35;
 const RADIUS: f32 = 4.0;
 
 /// One tile's content.
@@ -35,37 +41,60 @@ pub struct Tile {
 pub struct Fit {
     /// A tile's width, design points (its height is 1.5 of it).
     pub w: f32,
+    /// Between columns: [`GAP`], or more where that fills the width.
+    pub gap: f32,
     pub cols: usize,
     pub rows: usize,
     /// Not all rows fit.
     pub scroll: bool,
 }
 
-/// The largest tiles that show all `n` in an area `aw` by `ah` design
-/// points; never narrower than [`MIN_W`], below which the rows scroll.
+/// The gap that spreads `cols` tiles of `w` over `aw`, within its limits.
+fn spread(cols: usize, w: f32, aw: f32) -> f32 {
+    if cols < 2 {
+        return GAP;
+    }
+    ((aw - cols as f32 * w) / (cols - 1) as f32).clamp(GAP, (w * SPREAD).max(GAP))
+}
+
+/// Tiles for all `n` in an area `aw` by `ah` design points, its left edge
+/// the first column's: near the largest that show them all, of those the
+/// layout with the fullest last row and width. Never narrower than
+/// [`MIN_W`], below which the rows scroll.
 pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
     let n = n.max(1);
-    let mut best = Fit { w: 0.0, cols: 1, rows: n, scroll: false };
-    for cols in 1..=n.min(64) {
+    let width = |cols: usize| {
         let rows = n.div_ceil(cols);
         let wide = (aw - (cols - 1) as f32 * GAP) / cols as f32;
         let tall = (ah - (rows - 1) as f32 * GAP) / rows as f32 / 1.5;
-        let w = wide.min(tall).min(MAX_W);
-        // (Equal widths: the fewer rows.)
-        if w >= best.w - 0.01 {
-            best = Fit { w, cols, rows, scroll: false };
-        }
-    }
-    if best.w < MIN_W {
+        wide.min(tall).min(MAX_W)
+    };
+    let most = (1..=n.min(64)).map(width).fold(0.0, f32::max);
+    if most < MIN_W {
         let cols = (((aw + GAP) / (MIN_W + GAP)) as usize).max(1);
-        return Fit { w: MIN_W, cols, rows: n.div_ceil(cols), scroll: true };
+        return Fit { w: MIN_W, gap: spread(cols, MIN_W, aw), cols, rows: n.div_ceil(cols), scroll: true };
     }
-    best
+    // How far a layout is from whole: the last row's empty part, the width
+    // left over, and the size given up.
+    let short = |cols: usize| {
+        let (w, rows) = (width(cols), n.div_ceil(cols));
+        let last = n - (rows - 1) * cols;
+        let used = cols as f32 * w + (cols - 1) as f32 * spread(cols, w, aw);
+        // (A row that stops short of the edge shows more than either.)
+        (1.0 - last as f32 / cols as f32) + 4.0 * (1.0 - used / aw).max(0.0) + 0.5 * (1.0 - w / most)
+    };
+    let cols = (1..=n.min(64))
+        .filter(|&c| width(c) >= NEARLY * most && width(c) >= MIN_W)
+        // (Ties: the fewer rows.)
+        .min_by(|&a, &b| short(a).total_cmp(&short(b)).then(b.cmp(&a)))
+        .unwrap_or(1);
+    let w = width(cols);
+    Fit { w, gap: spread(cols, w, aw), cols, rows: n.div_ceil(cols), scroll: false }
 }
 
 /// How much larger the focused tile is drawn.
 pub fn focus_scale(w: f32) -> f32 {
-    (FOCUS_W / w).clamp(1.1, FOCUS_MOST)
+    (FOCUS_W / w).clamp(FOCUS, FOCUS_MOST)
 }
 
 /// Draw `tile` in `r`.
@@ -110,29 +139,53 @@ mod tests {
 
     fn inside(n: usize, f: Fit, (aw, ah): (f32, f32)) {
         assert!(f.cols * f.rows >= n && f.cols * (f.rows - 1) < n, "{n}: {f:?}");
-        assert!(f.cols as f32 * (f.w + GAP) - GAP <= aw + 0.01, "{n}: too wide {f:?}");
+        assert!(f.cols as f32 * (f.w + f.gap) - f.gap <= aw + 0.01, "{n}: too wide {f:?}");
         if !f.scroll {
             assert!(f.rows as f32 * (f.w * 1.5 + GAP) - GAP <= ah + 0.01, "{n}: too tall {f:?}");
         }
     }
 
+    fn last_row(n: usize, f: Fit) -> usize {
+        n - (f.rows - 1) * f.cols
+    }
+
     #[test]
     fn every_game_fits_until_tiles_would_be_under_48() {
-        let mut last = MAX_W;
         for n in 1..=300 {
             for area in [AREA, (896.0, 510.0), (1440.0, 473.0)] {
                 let f = fit(n, area.0, area.1);
                 inside(n, f, area);
                 assert!((MIN_W..=MAX_W).contains(&f.w), "{n}: {f:?}");
             }
-            let f = fit(n, AREA.0, AREA.1);
-            assert!(f.w <= last + 0.01, "more games never make tiles larger: {n}");
-            last = f.w;
         }
         assert!(!fit(100, AREA.0, AREA.1).scroll && fit(300, AREA.0, AREA.1).scroll);
-        assert_eq!(fit(1, AREA.0, AREA.1), Fit { w: MAX_W, cols: 1, rows: 1, scroll: false });
+        assert_eq!(fit(1, AREA.0, AREA.1), Fit { w: MAX_W, gap: GAP, cols: 1, rows: 1, scroll: false });
         assert_eq!(fit(4, AREA.0, AREA.1).rows, 1);
         // A filter's fewer games get larger tiles.
         assert!(fit(27, AREA.0, AREA.1).w > 1.3 * fit(96, AREA.0, AREA.1).w);
+    }
+
+    #[test]
+    fn no_tile_is_left_alone_and_a_full_row_reaches_both_edges() {
+        // Nine racing games at 21:9, and all 31 at 4:3.
+        for (n, area) in [(9, (1440.0, 473.0)), (9, AREA), (31, (896.0, 510.0)), (31, AREA), (31, (1440.0, 473.0))] {
+            let f = fit(n, area.0, area.1);
+            assert!(last_row(n, f) * 2 >= f.cols, "{n} in {area:?}: {f:?}");
+        }
+        for (n, area) in [(31, AREA), (31, (896.0, 510.0)), (100, AREA), (400, AREA)] {
+            let f = fit(n, area.0, area.1);
+            let used = f.cols as f32 * (f.w + f.gap) - f.gap;
+            assert!((area.0 - used).abs() < 1.0, "{n} in {area:?} leaves {} {f:?}", area.0 - used);
+        }
+    }
+
+    #[test]
+    fn the_focused_tile_leaves_its_neighbours_in_sight() {
+        for w in [48.0, 62.0, 84.0, 160.0, 220.0] {
+            // What it covers of the one beside it.
+            let over = (focus_scale(w) - 1.0) * w / 2.0 - GAP;
+            assert!(over < 0.2 * w, "{w}: covers {over}");
+            assert!(focus_scale(w) >= FOCUS);
+        }
     }
 }

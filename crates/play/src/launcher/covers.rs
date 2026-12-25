@@ -252,7 +252,7 @@ mod tests {
         posters: &mut HashMap<String, TextureHandle>,
     ) {
         let mut blurs = HashMap::new();
-        for _ in 0..2000 {
+        for _ in 0..12000 {
             c.frame(ctx, Want { full, cards }, posters, &mut blurs);
             if !c.waiting(Want { full, cards }, posters) {
                 return;

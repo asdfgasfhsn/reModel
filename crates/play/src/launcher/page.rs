@@ -440,6 +440,9 @@ impl Launcher {
             match nav {
                 Nav::Back => back = true,
                 Nav::Continue => clicks.push(Click::Continue),
+                // (Start is Settings here as on the views; Classic has it
+                // as it was.)
+                Nav::Start | Nav::Settings if self.style == Style::Channels => clicks.push(Click::Settings),
                 _ => {}
             }
         }

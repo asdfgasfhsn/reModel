@@ -7572,7 +7572,9 @@ impl Play {
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).
-        let hero = l.hero();
+        // A channel's preview fills the window; the carousel's and the
+        // page's is drawn smaller.
+        let hero = self.launcher.hero(&l);
         let pw = (hero.width() * ppp).round().max(16.0) as u32;
         let ph = (hero.height() * ppp).round().max(16.0) as u32;
         let mut preview_view = None;
@@ -7623,6 +7625,7 @@ impl Play {
             let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
             let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
             preview_view = Some(launcher::PreviewView {
+                set: self.session.as_ref().map_or("", |s| s.game.id),
                 texture: id,
                 alpha: (fade_in * fade_out).clamp(0.0, 1.0),
                 picture: [
@@ -7640,13 +7643,15 @@ impl Play {
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| library::saved_in(&saves::dir(set)));
         let view = launcher::View {
             preview: preview_view,
-            progress: progress.filter(|_| preview_view.is_none()),
+            progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
             no_preview: failed.as_deref(),
             resume,
             cont,
             menu_open: self.menu.open,
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
+            resting: self.launcher_rested,
+            bezel: self.values.bezel,
             picture: self.values.preset.label(),
         };
         // Settings is the menu's side panel over the launcher, for the
