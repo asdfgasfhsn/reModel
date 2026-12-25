@@ -1,4 +1,4 @@
-//! Channels' game page: the kit's side panel over the game's own channel
+//! A game's panel in Channels (X, "More"): the kit's side panel over the game's own channel
 //! picture, or over the Wall, dimmed. The levels, what each row does and the
 //! way back are [`page`]'s; only the drawing and the input differ.
 
@@ -223,7 +223,7 @@ impl Launcher {
         for nav in navs {
             match nav {
                 Nav::Start | Nav::Settings if !typing => clicks.push(Click::Settings),
-                // Y on a game's page continues that game, never another.
+                // Y on a game's panel continues that game, never another.
                 Nav::Continue if continues(view.cont.as_ref(), info.game).is_some() => clicks.push(Click::Continue),
                 Nav::Start | Nav::Settings | Nav::Continue => {}
                 other => pad.push((other, false)),

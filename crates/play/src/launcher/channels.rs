@@ -143,7 +143,7 @@ impl Launcher {
             Nav::Start | Nav::Settings => clicks.push(Click::Settings),
             Nav::PrevGroup | Nav::NextGroup => self.set_mode(self.mode.other()),
             Nav::Continue => clicks.push(Click::Continue),
-            // A plays and X opens the game's page, in both views.
+            // A plays and X opens the game's panel, in both views.
             Nav::Accept => clicks.push(Click::Play),
             Nav::Saves => clicks.push(Click::OpenPage),
             // (A filter holds in both views, so B leaves it in both.)
@@ -271,7 +271,7 @@ impl Launcher {
             }
         }
         out.push(entry(either(Cap::A, "Enter"), "Play", Nav::Accept));
-        out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
+        out.push(entry(either(Cap::X, "S"), "More", Nav::Saves));
         if let Some(c) = view.cont {
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
         }
@@ -661,7 +661,7 @@ mod tests {
                 r.l.set_mode(view);
                 r.frame(&[], Vec::new());
                 r.frame(&[], Vec::new());
-                for what in ["Play", "Game page", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
+                for what in ["Play", "More", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
                     assert!(r.l.front.painted(what), "{size:?} {view:?} {what}");
                 }
             }

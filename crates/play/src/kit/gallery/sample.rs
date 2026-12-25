@@ -776,7 +776,7 @@ fn front(tab: usize, who: String, body: Body) -> Front {
     let mut hints = vec![
         hint(Cap::Key("D-pad"), "Move"),
         hint(Cap::A, "Play"),
-        hint(Cap::X, "Game page"),
+        hint(Cap::X, "More"),
         hint(Cap::Y, "Continue Sample Racer"),
         hint(Cap::Key("Start"), "Settings"),
         hint(Cap::B, "Quit"),

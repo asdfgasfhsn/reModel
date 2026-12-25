@@ -323,7 +323,7 @@ up instead of scrolling: the gaps at the rules first, then between rows, then
 the version line goes. The Players screen draws its own seat cards inside the
 kit's bar, button and hint bar (`kit/bare.rs`).
 
-The side panel is also the Channels launcher's game page
+The side panel is also a game's panel in the Channels launcher
 (`launcher/panel.rs`): its Back hint says "Back to games" (`BackTo::Games`), and
 its line under the heading may run to several paragraphs (About this version).
 

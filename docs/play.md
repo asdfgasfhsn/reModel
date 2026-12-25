@@ -1932,15 +1932,15 @@ first time, before anything has been played, the launcher opens here.
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
 | Play | A | A | Enter | double-click the picture; click the chosen tile |
-| Game page | X | X | S | |
+| More: the game's panel | X | X | S | the hint bar |
 | Continue | Y | Y | C | the hint bar |
 | Views | LB, RB | LB, RB | Q, E | the tabs |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
 
-The game page is the one described below ("The game page"), for both styles;
-B returns to the view, filter and game you came from. A game hosted on your
+The game's panel is described below ("The game's panel in Channels"); from it, B
+returns to the view, filter and game you came from. A game hosted on your
 network is named at the right of the top bar: click it, or press J, to join.
 
 ### Classic
@@ -1975,8 +1975,8 @@ clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
-**The game page in Channels.** X (S) on a channel or the Wall opens the game's
-panel at the right, the pause menu's layout: the board, year and kind, the
+**The game's panel in Channels.** X (S), **More** in the hint bar, opens it on a
+channel or the Wall, at the right, the pause menu's layout: the board, year and kind, the
 title, and rows in three blocks. The picture behind stays where it was: on a
 channel the preview runs on, without the bar and title; on the Wall the games
 stay, dimmed, and no preview is started. The rows are **Continue** (only when
