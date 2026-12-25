@@ -90,7 +90,7 @@ below).
 (blank-EEPROM coin-start, 600M instructions, as `bench-all`); the three
 earlier clones keep their lines in `tools/expected-hashes.txt`, and their
 hashes did not change when they became variants (`manxttc`
-`dc9dd6b1f7a180f4`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
+`040880dbf53000d2`, `sfight` `2a0a5a5d0d957997`) nor did `overrevb`'s
 (`de800c1e32ddb8aa`, measured before and after). A variant's hash does not
 depend on its idle loops (skipping is exact), so the survey's state hashes
 (measured with the parent's loops and a chip swap) are the committed ones
@@ -102,17 +102,17 @@ wherever nothing else changed.
 | `topskatrj` Japan | region | program pair | `d5b806cefa994cbe` | boots, attracts, coin-start reaches the race; the inherited attract frame (1650) is in the attract mode, not on the warning (checked headless in the launcher) |
 | `topskatru` USA | region | program pair | `de6f5171b2730155` | as `topskatrj`, FBI warning |
 | `vcopa` Rev A | revision | program pair | `5c206708efb1d3c8` | plays, the same stage |
-| `srallycb` Rev B | revision | program pair | `f6cb51016fdc42d9` | plays; link as the parent |
-| `srallyp` "Pro Drivin'" | prototype (*unconfirmed*) | program pair | `5b7eb9e1ad861a83` | plays; tagged "Prototype" in the Version list |
+| `srallycb` Rev B | revision | program pair | `25c87f7c327b4969` | plays; link as the parent |
+| `srallyp` "Pro Drivin'" | prototype (*unconfirmed*) | program pair | `a967f078d0a252b0` | plays; tagged "Prototype" in the Version list |
 | `daytonat` Turbo | hack (*unconfirmed*) | program pair | `0c64f85a8b95e340` | plays; tagged "Hack" in the Version list; link as the parent |
 | `daytonata` Turbo Rev A | hack (*unconfirmed*) | program pair | `95da2bac42132d58` | as `daytonat` |
 | `lastbrnxj` Japan, Rev A | region | program pair | `af452e8e6839ef0a` | plays; own attract frame 1800 (the parent's 700 is the warning text) |
 | `lastbrnxu` USA, Rev A | region | program pair | `5db58c2199e50ec7` | plays; own attract frame 1500 (700 is the SEGA logo) |
 | `stcca` Rev A | revision | program pair | `969ed016b6b232c8` | plays: name entry, qualifying; idle loop 0x73424 (76.2% skipped); **link on** (its own settings record) |
 | `stccb` Rev B | revision | program pair | `a50918a0e5333ac8` | as `stcca`; loop 0x73574; **link on** (its own settings record) |
-| `vf2o` Original | revision | four program chips | `4862a7917a9686d2` | plays: fights; loop 0x10A74 (60.7%) |
-| `vf2a` Rev A | revision | four program chips | `fd169ba8c4cfdc05` | plays; loop 0x10A98 |
-| `vf2b` Rev B | revision | four program chips | `0d026bf692493bc9` | plays; loop 0x10B3C |
+| `vf2o` Original | revision | four program chips | `4033310eec62a80b` | plays: fights; loop 0x10A74 (60.7%) |
+| `vf2a` Rev A | revision | four program chips | `35c5597357ef49bf` | plays; loop 0x10A98 |
+| `vf2b` Rev B | revision | four program chips | `04bf059812410cdf` | plays; loop 0x10B3C |
 | `vstrikro` Original | revision | four program chips and the `.7/.8` pair | `940ba002561c05cb` | plays: ranking, a match; loop found by the hot spots of the run |
 | `vonj` Japan | region | program pair | `c3bf3413fbdd155b` | plays; loop 0x28E2C; **link on** (the parent's data) |
 | `indy500d` Deluxe, Rev A | revision | program pair, `.7/.8` pair, sound program | `db57fdba291b8487` | plays; Japan warning then races; loop 0x345D4; attract frame 2250; link play and free play: its own (below) |
@@ -122,10 +122,10 @@ wherever nothing else changed.
 | `daytonase` Special Edition | revision | program pair and `.6/.7` | `e6e62eba70d36995` | as `daytonas`; loops 0x13A8, 0x1BD38 |
 | `zerogunj` Japan | region | program pair | `171d4f54c4caa140` | plays: mission 1, continue; its loop is in RAM-run code, found by the run's hot spots (0x5490A0) |
 | `dyndeka2` Dynamite Deka 2 | region | program `.12/.13` | `a3b912a344e41ee1` | plays; protection answers 0x10 lower (`protection_rom`); loop 0x71184 (82.8%) |
-| `doaa` Model 2A | other board | program pair, plus the six 2A `opr-*` chips | `0776dc7fb9c7c228` | plays: Kasumi against Zack; protection answer at 0x2830 (`protection_rom`; 400M-instruction run `3cdae73e2525aa8b`, as the survey); loop 0x2800 (79%) |
-| `zeroguna` Model 2A | other board | program pair `epr-20437.12/20438.13`, plus the six 2A `opr-*` chips | `a5343096c33bdb7e` | plays: Thai temple stage, helicopter, enemies, game over; loop 0x548F80 (79.3% skipped; the hash is the same with `--no-idle-skip`); no link play |
-| `zerogunaj` Japan, Model 2A | other board | program pair `epr-20288.12/20289.13`, plus the six `opr-*` chips | `333b95ad4072aaca` | as `zeroguna`; loop 0x548FD0 (80.7%) |
-| `pltkidsa` Model 2A | other board | program pair `epr-21281.pr0/21282.pr1`, plus the six `opr-*` chips | `4832bfb4f921ce9c` | plays: stage 1 on the desk, game over; the parent's loop 0x55CF3C is where it was (82.4%; the same hash with `--no-idle-skip`); some brown banding in the pictures (*unconfirmed*: whether the 2A board draws it so); no link play |
+| `doaa` Model 2A | other board | program pair, plus the six 2A `opr-*` chips | `c46ef9ee058d01b7` | plays: Kasumi against Zack; protection answer at 0x2830 (`protection_rom`; 400M-instruction run `3cdae73e2525aa8b`, as the survey); loop 0x2800 (79%) |
+| `zeroguna` Model 2A | other board | program pair `epr-20437.12/20438.13`, plus the six 2A `opr-*` chips | `535ecb95c3758691` | plays: Thai temple stage, helicopter, enemies, game over; loop 0x548F80 (79.3% skipped; the hash is the same with `--no-idle-skip`); no link play |
+| `zerogunaj` Japan, Model 2A | other board | program pair `epr-20288.12/20289.13`, plus the six `opr-*` chips | `fecf368c56c366cb` | as `zeroguna`; loop 0x548FD0 (80.7%) |
+| `pltkidsa` Model 2A | other board | program pair `epr-21281.pr0/21282.pr1`, plus the six `opr-*` chips | `75e91cbd1f6f8eaf` | plays: stage 1 on the desk, game over; the parent's loop 0x55CF3C is where it was (82.4%; the same hash with `--no-idle-skip`); some brown banding in the pictures (*unconfirmed*: whether the 2A board draws it so); no link play |
 | `dynmcopb`, `dyndek2b`, `dynmcopc`, `daytonagtx`, `daytonam` | other board, hacks | see Class C below | not benched | **do not play yet** (`plays: false`) |
 
 The first nine hashes are the survey's own, measured again on the committed
@@ -371,9 +371,9 @@ investigation).
 
 | Variant | Kind | Chips that differ | Run | Per-game data that differs | Effort |
 |---|---|---|---|---|---|
-| `vf2o` Virtua Fighter 2 (original) | revision, official | four program chips `epr-17568.12`, `17569.13`, `17562.14`, `17563.15` (16% equal) | plays: attract, character select, fights; `4862a7917a9686d2`; idle skip 0% | idle loop 0x10F98 to 0x10A74; **tours and scenes are frame counts and the fights go differently (ring out at 2400 only in the parent)**; `hud_element_windows [1]` not checked | B |
-| `vf2a` Rev A | revision, official | `epr-17568a.ic12` ... `17563a.ic15` (socket names `ic12`..`ic15`) | plays as `vf2o`; `fd169ba8c4cfdc05` | idle loop to 0x10A98; the same | B |
-| `vf2b` Rev B | revision, official | `epr-17568b.12` ... `17563b.15` | plays; `0d026bf692493bc9`; idle skip 0% | idle loop to 0x10B3C (the run's last pc is elsewhere: unconfirmed); the same | B |
+| `vf2o` Virtua Fighter 2 (original) | revision, official | four program chips `epr-17568.12`, `17569.13`, `17562.14`, `17563.15` (16% equal) | plays: attract, character select, fights; `4033310eec62a80b`; idle skip 0% | idle loop 0x10F98 to 0x10A74; **tours and scenes are frame counts and the fights go differently (ring out at 2400 only in the parent)**; `hud_element_windows [1]` not checked | B |
+| `vf2a` Rev A | revision, official | `epr-17568a.ic12` ... `17563a.ic15` (socket names `ic12`..`ic15`) | plays as `vf2o`; `35c5597357ef49bf` | idle loop to 0x10A98; the same | B |
+| `vf2b` Rev B | revision, official | `epr-17568b.12` ... `17563b.15` | plays; `04bf059812410cdf`; idle skip 0% | idle loop to 0x10B3C (the run's last pc is elsewhere: unconfirmed); the same | B |
 
 ### Virtua Cop (`vcop`, Model 2): 1 clone
 
@@ -385,8 +385,8 @@ investigation).
 
 | Variant | Kind | Chips that differ | Run | Per-game data that differs | Effort |
 |---|---|---|---|---|---|
-| `srallycb` Rev B | revision, official | program pair `epr-17888b.12/17889b.13` (99.99% equal) | plays; `f6cb51016fdc42d9`; idle skip 85.6%, the same count as the parent | none: the idle loop is code copied to RAM, the same address works; **the default settings record is byte-identical to the parent's (checksum valid), so the `LinkPlay` entry fits** | A |
-| `srallyp` "Pro Drivin" | prototype | `ic12.bin`, `ic13.bin` (99.9%) | plays; different car liveries and course scenery (a prototype); `5b7eb9e1ad861a83`; idle skip 86.4% | none found; same record | A |
+| `srallycb` Rev B | revision, official | program pair `epr-17888b.12/17889b.13` (99.99% equal) | plays; `25c87f7c327b4969`; idle skip 85.6%, the same count as the parent | none: the idle loop is code copied to RAM, the same address works; **the default settings record is byte-identical to the parent's (checksum valid), so the `LinkPlay` entry fits** | A |
+| `srallyp` "Pro Drivin" | prototype | `ic12.bin`, `ic13.bin` (99.9%) | plays; different car liveries and course scenery (a prototype); `a967f078d0a252b0`; idle skip 86.4% | none found; same record | A |
 
 ### Daytona USA (`daytona`, Model 2): 7 clones
 

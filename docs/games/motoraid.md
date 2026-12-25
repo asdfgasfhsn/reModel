@@ -159,6 +159,10 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 - *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (40 words programmed). TEST MENU rows as `skytargt`'s: GAME ASSIGNMENTS is the 7th, COIN ASSIGNMENTS the 8th. GAME DIFFICULTY NORMAL to HARD, ENGINE VOLUME STANDARD to HALF and COIN/CREDIT SETTING #12 to #15 were set. A second start with only `eeprom.bin` showed all three, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
 - *Confirmed (by running it):* the backup SRAM's first 8 bytes change constantly (a counter or clock, *unconfirmed*), and after a coin and start a few dozen more in blocks 0 and 1 (bookkeeping, *unconfirmed*; a game over was not reached). The test menu's changes made no SRAM write of their own. The player does not keep `sram.bin`.
 
+## Sound commands
+
+- *Confirmed (by running it):* **the game can lose a sound message by itself.** Its queue's count is loaded at `0x91980` and stored at `0x919B8`, and the vblank handler queues too: a vblank in between has its message overwritten, and a blank `00 00 00` goes out later. In reModel the race start came within 14 clocks of that at one tried timing (no interrupt cost), and the race sounds were gone every time. With the interrupt clocks Intel documents, none of 135 timings around the one used loses a message (`docs/hw/i960-timing-design.md`, section 10). Whether a real board ever loses one is *unconfirmed*.
+
 ## Rumble
 
 - *Confirmed (from the code and by running it):* the player's bike has a record at `0x57B89C`; its byte `+0x2D0` (`0x57BB6C`) is the contact: bit 0 set in a frame that hits a wall, bits 1 to 4 the number of a bike it touches. The word after it (`+0x2D4`) counts down from 7 after a wall. Found by comparing the whole record with the sharp drops of the speed in two races (29 of 30 and 35 of 38 of them); pictures show the sparks and the other bike.

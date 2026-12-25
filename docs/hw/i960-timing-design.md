@@ -88,11 +88,14 @@ between 6 and 8; 7 was not run. So the cheap form is:
 - **I/O wait states** in the I/O access itself, already a helper call.
 - **The TGP's clock**: when it will be done. A FIFO read runs it, as now, and
   moves time to when the result is ready.
-- **Register-set spills** in the `call` and `ret` helpers. Barely measurable
-  (under 1%); keep only if free.
+- **Interrupts**: 85 clocks to take one (99 in another's handler), 78 for its
+  `ret` (`docs/hw/i960-timing.md`). First left out by oversight; it matters
+  (section 10, `motoraid`).
 
 Dropped: the scoreboard, the bus queue, posted stores, prefetch overlap, the
-last-result rule, multiply by operand size, a full input FIFO.
+last-result rule, multiply by operand size, a full input FIFO, register-set
+spills and reloads (24 clocks or more each; under 1% of the load), and where a
+load reads: 7 clocks from work RAM, ROM and video RAM alike.
 
 ## 3. Keeping the engines identical
 
@@ -249,7 +252,7 @@ tested.
 `crates/i960/src/cost.rs` (`Costs`) holds the one cost function; a board's
 numbers are `costs_of` in `crates/model2/src/bus.rs`. Model 2A: a cache miss
 23 clocks in ROM and 11 in RAM, 7 a load, 4 an I/O register read, 400/256 a
-TGP word. The others: `Costs::FLAT`, 3 an instruction. `Host::retire` is given
+TGP word, and the documented interrupt clocks. The others: `Costs::FLAT`, 3 an instruction. `Host::retire` is given
 the clocks, so recompiled code from before does not compile and has to be made
 again (`make recomp`). No setting and no switch back.
 
@@ -263,8 +266,8 @@ Checked:
 
 - **Engines**: the interpreter, the JIT, and the JIT without idle skip end on
   the same hash after 250M instructions in all 18 2A sets. Recompiled code,
-  with and without idle skip, does too in `srallyc`, `vf2` and `zeroguna`
-  (the others were not recompiled).
+  with and without idle skip, does too in `srallyc`, `motoraid`, `vf2` and
+  `zeroguna` after 150M (the others were not recompiled).
 - **Random programs** (`native::fast_tests`): random costs, cache misses and
   I/O waits on the JIT against the interpreter, clocks and tags compared after
   every block.
@@ -279,14 +282,16 @@ Checked:
   compare.
 
 - **Missed frames** (scripted `coin-start` runs, one stage or fight each).
-  `vf2`'s own counter, this build, frames 1000 to 12000: 14 rises, in
-  attract 23, `vf2o` 15, `vf2a` 11, `vf2b` 13 (0.2% at most). For sets not
+  `vf2`'s own counter, this build, frames 1000 to 12000: 15 rises,
+  `vf2o` 12, `vf2a` 11, `vf2b` 20 (0.2% at most); in attract 23, before
+  interrupts were charged. `doaa`'s counter at `0x54B158` misses 5 of 6,000
+  vblanks, all single, and none on the old timing. For sets not
   priced before, the full model (`high rom=5/4 tgp=16`), frames 1000 to 3500,
   vblanks with no idle time, at the `low` profile and at this setting:
 
   | Set | low | this setting | Where |
   |---|---|---|---|
-  | `doaa` | 0 | 29 | single frames; the four looked at are in the fight |
+  | `doaa` | 0 | 61 | single frames (29 before interrupts were charged), in the fight where looked at |
   | `zeroguna` | 91 | 212 | black loading screens where looked at |
   | `dyndeka2` | 39 | 85 | mostly runs on black loading screens |
   | `pltkidsa` | 14 | 36 | 26 on a black screen, 6 as stage 1 wipes in |
@@ -294,7 +299,7 @@ Checked:
 
   Loading takes about twice as long in vblanks. No game needed an exception.
 
-- **Longer runs**, the same way, frames 1000 to 7000, low / this setting:
+- **Longer runs**, the same way, before interrupts were charged, frames 1000 to 7000, low / this setting:
   `vcop2` 39 / 69, `motoraid` 32 / 78, `manxtt` 1 / 5, `dynamcop` 36 / 90
   vblanks with no idle time. Every stretch of 10 or more is at the low profile
   too, shorter. `skytargt` (30 Hz): 6 / 10 stretches of two or more.
@@ -306,5 +311,25 @@ Checked:
   stages as before by picture (`bench`, `coin-start`, and the two that poke
   RAM not looked at). None was redone. Only `topskatr` has moves.
 
-Open: slowdown in later stages, link play over a network, the browser build's
+- **Sound**. A lost message leaves the state hashes of the engines equal, so
+  `sound-tx.txt` was compared with the old timing's in all 18 sets, about
+  3,000 to 4,800 frames each: no blank messages and none cut short beyond the
+  old ones.
+  - `vcop2` first lost its stage 1 music again: a cache miss on the write that
+    enables the UART's interrupt used up the interrupt's delay. The delay now
+    counts from the end of that instruction.
+  - `motoraid` first lost its race sounds, by a race in the game's own queue
+    (`docs/games/motoraid.md`): the missing interrupt clocks put a vblank
+    inside it. With them, none of 135 settings loses a message (ROM miss 19 to
+    27, RAM miss 9 to 13, load 6 to 8), nor `vcop2` in 45 of them; without,
+    1 of 135 did: this one.
+  - `motoraid` sends the same messages as before, `vcop2` all but one the
+    same. The other games' differ, since the game plays out differently: `dynamcop`'s work
+    RAM, 102 frames on (the longer boot) with the same input, differs from the
+    old timing's in 13 words at frame 1290, before the start, and in about 860
+    at 1802, among them moving positions, just before the first different
+    message at 1808. `vf2o`'s (46 frames on) differs in about 200 at 1240 and
+    2,400 to 2,700 at 1760, before its first at 1769.
+
+Open: by ear, the games whose sounds differ; slowdown in later stages, link play over a network, the browser build's
 speed, and playing by hand.

@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **The Model 2A games run at a slower, truer speed.** The main processor used to be too fast in these games: Sega Rally Championship, Virtua Fighter 2, Virtua Cop 2, Manx TT, Motor Raid, Sky Target, Dynamite Cop / Dynamite Deka 2, and the Model 2A versions of Dead or Alive, Zero Gunner and Pilot Kids. In Sega Rally you now catch the second opponent at about 16 to 18 seconds instead of 8, closer to the arcade (#36). Busy scenes may slow down.
+- **The Model 2A games run at a slower, truer speed.** The main processor used to be too fast in these games: Sega Rally Championship, Virtua Fighter 2, Virtua Cop 2, Manx TT, Motor Raid, Sky Target, Dynamite Cop / Dynamite Deka 2, and the Model 2A versions of Dead or Alive, Zero Gunner and Pilot Kids. In Sega Rally you now catch the second opponent at about 16 to 18 seconds instead of 8, closer to the arcade (#36). Busy scenes may slow down, and the timing of sounds can differ slightly.
 - **Save states made in those games before this version no longer load**, and neither do recordings of them. reModel says so; start the game again and make a new save. Every other game's saves and recordings work as before.
 - Known: in Sega Rally you still catch the first opponent too early, at about 5 seconds instead of 8 to 9.
 
