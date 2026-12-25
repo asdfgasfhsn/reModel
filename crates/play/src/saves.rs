@@ -24,18 +24,43 @@ pub fn before_file(set: &str) -> PathBuf {
     dir(set).join("before.save")
 }
 
-/// Write `data` to the resume state `resume`. With `keep`, the state that
-/// was there is kept beside it as `before.save`: a short run started from
-/// power-on doesn't lose the place a long one had got to.
-pub fn replace_resume(resume: &Path, data: &[u8], keep: bool) -> std::io::Result<()> {
-    if keep && resume.exists() {
-        let before = resume.with_file_name("before.save");
+/// A place under this many frames of game (about five minutes) is a short
+/// one.
+const SHORT: u64 = 5 * 60 * 575 / 10;
+
+/// Beside a resume state: how many frames of game it had got to. The backup
+/// stays one state; this is its note, as the picture is.
+fn played_path(save: &Path) -> PathBuf {
+    save.with_extension("played")
+}
+
+/// Whether `save` is known to be a short place (one with no note is not).
+fn short(save: &Path) -> bool {
+    let frames = std::fs::read_to_string(played_path(save)).ok().and_then(|s| s.trim().parse::<u64>().ok());
+    frames.is_some_and(|f| f < SHORT)
+}
+
+/// Write `data` to the resume state `resume`, `frames` of game in. With
+/// `keep` (the run started from power-on), the state that was there is kept
+/// beside it as `before.save`, so a new run doesn't lose the place an earlier
+/// one had got to; but a short place never takes a longer one's.
+pub fn replace_resume(resume: &Path, data: &[u8], keep: bool, frames: u64) -> std::io::Result<()> {
+    let before = resume.with_file_name("before.save");
+    if keep && resume.exists() && !(short(resume) && before.exists() && !short(&before)) {
         std::fs::rename(resume, &before)?;
-        // (Its picture goes with it, if it has one; an older one's doesn't stay.)
-        let _ = std::fs::remove_file(thumb_path(&before));
-        let _ = std::fs::rename(thumb_path(resume), thumb_path(&before));
+        // (Its picture and note go with it; an older one's don't stay.)
+        for beside in [thumb_path, played_path] {
+            let _ = std::fs::remove_file(beside(&before));
+            let _ = std::fs::rename(beside(resume), beside(&before));
+        }
     }
-    replace(resume, data)
+    replace(resume, data)?;
+    // (Without the note it counts as a long one: kept rather than lost.)
+    let note = played_path(resume);
+    if std::fs::write(&note, frames.to_string()).is_err() {
+        let _ = std::fs::remove_file(&note);
+    }
+    Ok(())
 }
 
 /// The state of save slot `slot` (0 is the quick save).
@@ -262,6 +287,10 @@ pub fn place(dir: &Path) -> Option<crate::library::Place> {
 }
 
 pub fn meta(info: &SlotInfo) -> String {
+    // (A file that says nothing of itself is no save, not an old one.)
+    if !info.loads && info.made_by.is_none() {
+        return "Not a reModel save".into();
+    }
     let by = info
         .made_by
         .as_deref()
@@ -281,15 +310,29 @@ mod tests {
         let (resume, before) = (dir.join("resume.save"), dir.join("before.save"));
         let read = |p: &Path| std::fs::read(p).ok();
         // Nothing there yet: nothing to keep.
-        replace_resume(&resume, b"long run", true).unwrap();
+        replace_resume(&resume, b"long run", true, SHORT).unwrap();
         assert_eq!((read(&resume), read(&before)), (Some(b"long run".to_vec()), None));
         std::fs::write(thumb_path(&resume), b"picture").unwrap();
-        replace_resume(&resume, b"short run", true).unwrap();
+        replace_resume(&resume, b"short run", true, 100).unwrap();
         assert_eq!((read(&resume), read(&before)), (Some(b"short run".to_vec()), Some(b"long run".to_vec())));
         assert_eq!(read(&thumb_path(&before)), Some(b"picture".to_vec()));
+        // Another short run: the long one stays.
+        replace_resume(&resume, b"short again", true, 100).unwrap();
+        assert_eq!((read(&resume), read(&before)), (Some(b"short again".to_vec()), Some(b"long run".to_vec())));
         // A run that went on from a save leaves the backup alone.
-        replace_resume(&resume, b"went on", false).unwrap();
+        replace_resume(&resume, b"went on", false, SHORT).unwrap();
         assert_eq!((read(&resume), read(&before)), (Some(b"went on".to_vec()), Some(b"long run".to_vec())));
+        // A later long place takes the backup's when it is replaced.
+        replace_resume(&resume, b"new", true, 100).unwrap();
+        assert_eq!((read(&resume), read(&before)), (Some(b"new".to_vec()), Some(b"went on".to_vec())));
+        // A state with no note (an older reModel's) is not taken for short.
+        std::fs::remove_file(played_path(&before)).unwrap();
+        replace_resume(&resume, b"newer", true, 100).unwrap();
+        assert_eq!(read(&before), Some(b"went on".to_vec()));
+        // Between short places the latest is kept.
+        std::fs::write(played_path(&before), "100").unwrap();
+        replace_resume(&resume, b"newest", true, 100).unwrap();
+        assert_eq!(read(&before), Some(b"newer".to_vec()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -332,7 +375,7 @@ mod tests {
         assert!(when_line(&info).ends_with(" · Time never runs out, Free continues"));
         info.loads = false;
         info.made_by = None;
-        assert_eq!(meta(&info), "an older reModel · needs a newer reModel");
+        assert_eq!(meta(&info), "Not a reModel save");
     }
 
     #[test]

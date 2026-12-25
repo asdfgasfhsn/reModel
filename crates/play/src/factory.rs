@@ -17,7 +17,8 @@ pub fn files(data: &Path, set: &str) -> Vec<PathBuf> {
     let own = data.join(set);
     let mut out = vec![own.join("eeprom.bin")];
     out.extend([romset::kept::Kept::IoBoard, romset::kept::Kept::BackupRam].map(|k| own.join(k.file())));
-    out.extend(["resume.save", "before.save"].map(|f| own.join("saves").join(f)));
+    let states = ["resume.save", "resume.played", "before.save", "before.played"];
+    out.extend(states.map(|f| own.join("saves").join(f)));
     // Linked sets: `SET-link2`, `SET-link3`, ...: one EEPROM for each machine, and a resume state.
     let linked = format!("{set}-link");
     if let Ok(entries) = std::fs::read_dir(data) {
@@ -47,7 +48,7 @@ pub fn files(data: &Path, set: &str) -> Vec<PathBuf> {
                 eeproms.sort();
                 out.extend(eeproms);
             }
-            out.extend(["resume.save", "before.save"].map(|f| dir.join("saves").join(f)));
+            out.extend(states.map(|f| dir.join("saves").join(f)));
         }
     }
     out
@@ -103,6 +104,7 @@ mod tests {
             "daytona/sram.bin",
             "daytona/saves/resume.save",
             "daytona/saves/before.save",
+            "daytona/saves/before.played",
             "daytona-link2/eeprom-0.bin",
             "daytona-link2/eeprom-1.bin",
             "daytona-link2/saves/resume.save",

@@ -1050,6 +1050,12 @@ impl Pages {
         (Screen { layout: Layout::Page(page), over }, wired)
     }
 
+    /// Why the save of the focused slot's card can't be loaded, if it can't.
+    fn cannot_load(&self, screen: &Screen, view: &View) -> Option<&'static str> {
+        let n = esc::slot_of(self.kit.focused_slot(screen)?)?;
+        view.saves.get(n as usize)?.as_ref().and_then(crate::saves::cannot_load)
+    }
+
     /// One frame: draw the page, apply what the player did to `settings` and
     /// `prefs`, ask for the rest in `actions`, and say whether to leave.
     #[allow(clippy::too_many_arguments)]
@@ -1099,7 +1105,13 @@ impl Pages {
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
         }
-        let (built, wired) = self.build(settings, prefs, view);
+        let (mut built, wired) = self.build(settings, prefs, view);
+        // The foot says why the focused slot can't be loaded.
+        if let Some(why) = self.cannot_load(&built, view) {
+            if let Layout::Side(panel) = &mut built.layout {
+                panel.version = why.to_string();
+            }
+        }
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
         // (Held here, so that the pages can still be built meanwhile.)

@@ -1758,11 +1758,11 @@ impl Session {
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
-        let keep = std::mem::take(&mut self.fresh);
+        let (keep, frames) = (std::mem::take(&mut self.fresh), self.machine.frames);
         let written = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| saves::replace_resume(&path, &data, keep));
+            .and_then(|_| saves::replace_resume(&path, &data, keep, frames));
         if let Err(e) = written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
         }
@@ -11086,5 +11086,43 @@ mod menu_close_tests {
             r.open();
             assert!(!r.play.menu.holds_keys(), "{button:?}");
         }
+    }
+}
+
+/// The launcher's side of a scan and of coming back to it, on a player with
+/// no window.
+#[cfg(test)]
+mod launcher_call_tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_retries_previews_and_reads_the_places_and_so_does_coming_back() {
+        // (A set no other test keeps saves for, and nothing of the tree's is touched.)
+        let dir = saves::dir("manxtt");
+        let file = dir.join("quick.save");
+        if file.exists() {
+            return eprintln!("skipped: {} is there", file.display());
+        }
+        let joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        let mut play = Play::new(default_options(), Settings::for_test(), None, joy, false, None);
+        play.launcher.set_style(crate::library::Style::Channels);
+        let rom = play.settings.rom.clone();
+        play.preview.failed.insert("manxtt", "not a zip archive".into(), &rom);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "REMODEL-SAVE-3\n").unwrap();
+        let found = folders::Found {
+            root: rom,
+            sets: vec!["manxtt".into()],
+            files: 1,
+            readable: true,
+            empty: false,
+            denied: false,
+        };
+        play.apply_found(found);
+        assert!(play.preview.failed.why("manxtt").is_none(), "tried again after a scan");
+        assert_eq!(play.launcher.place().map(|p| p.from), Some(library::Start::Slot(0)));
+        std::fs::remove_file(&file).unwrap();
+        play.open_launcher();
+        assert_eq!(play.launcher.place(), None, "read again on the way back");
     }
 }

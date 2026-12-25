@@ -655,7 +655,7 @@ impl Launcher {
     }
 
     /// The selected game's chosen version's place.
-    fn place(&self) -> Option<Place> {
+    pub(crate) fn place(&self) -> Option<Place> {
         self.places.get(self.version()?.id).copied()
     }
 

@@ -2312,8 +2312,13 @@ F5/F9 save format, sound boards included), unless it was a scripted
 save or a slot, whichever was written last. Play always starts from
 power-on. The state is replaced the next time the game is left. When the
 run that is left was started from power-on, the state it replaces is kept
-as `before.save`, one deep, and Saves offers it as "Before that", so a
-short new run doesn't lose the place a long one had got to.
+as `before.save`, one deep, and Saves offers it as "Before that", so a new
+run doesn't lose the place an earlier one had got to. A short place (under
+about five minutes of game from power-on) never takes a longer one's
+there: after a long run and then two short ones, "Before that" is still the
+long one. How far a state had got is noted beside it (`resume.played`,
+`before.played`); a state with no note, from an older reModel, counts as a
+long one.
 
 `--shot FILE --seconds N` draws the launcher too when it's what shows (and
 the menu, when it's open over a game), and `--nav` scripts gamepad input
@@ -3375,7 +3380,8 @@ too" shows; select it again within four seconds. The player then:
 1. deletes the set's `eeprom.bin` and the file for settings kept outside the
    EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin`, the
    backup SRAM with the high scores, for every game), and the
-   game's resume states (`saves/resume.save` and `before.save`). For link play it also deletes the
+   game's resume states (`saves/resume.save` and `before.save`, with their
+   `.played` notes). For link play it also deletes the
    linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
 2. with the game running, **drops the session without saving it** and starts
    the game from power-on, as Reset game does, so the new session reads no file
@@ -3901,7 +3907,9 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   and four more: a thumbnail of the game as it was (or "Empty"), the name,
   when it was saved ("Yesterday 21:08 · 14 h ago", in the computer's time
   zone where the platform tells it) and which reModel saved it and whether
-  this version loads it. A or a click on a card lists **Load** and **Save
+  this version loads it (a file that is no save says "Not a reModel save";
+  with a card that can't be loaded focused, the panel's foot says why, here
+  and in Channels' Saves). A or a click on a card lists **Load** and **Save
   over this slot**, or only **Save here** for an empty one (saving over a slot
   does not ask). Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's

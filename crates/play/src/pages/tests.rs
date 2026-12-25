@@ -34,6 +34,10 @@ pub(super) struct Scene {
 }
 
 pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
+    with_saves(scene, &[], f)
+}
+
+fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: impl FnOnce(&View) -> R) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -52,7 +56,7 @@ pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     let view = View {
         playing: playing.then_some(game.title),
         game: (from != From::Launcher).then_some(game),
-        saves: &[],
+        saves,
         max_anisotropy: 16,
         temporal_supported: true,
         has_bezel: true,
@@ -1025,6 +1029,52 @@ fn the_fullest_pause_menu_needs_no_scrolling() {
         row("wheel-force");
         assert!(row("quit").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("quit"));
     }
+}
+
+/// The pause menu's slot list gives the panel's words for a save this build
+/// can't load.
+#[test]
+fn the_pause_menu_says_why_a_slot_cannot_be_loaded() {
+    let game = romset::games::playable("daytona").unwrap();
+    let slot = |loads, made_by: Option<&str>| {
+        Some(crate::saves::SlotInfo {
+            time: std::time::SystemTime::now(),
+            made_by: made_by.map(String::from),
+            loads,
+            thumb: None,
+            cheats: Vec::new(),
+        })
+    };
+    let saves = [slot(false, Some("9.9.9")), slot(true, Some("0.1.0")), slot(false, None)];
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let mut pages = Pages::default();
+    pages.show_panel(true, false);
+    pages.panel = Some(Panel::Slots);
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let said = |pages: &mut Pages, id: &str| {
+        pages.focus(id);
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let mut picture = Default::default();
+            let out = with_saves(&scene, &saves, |view| {
+                let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+                let prefs =
+                    &mut Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+                let mut settings = GameSettings::default();
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    pages.show(ui.ctx(), &mut settings, prefs, view, None, &mut Vec::new(), &mut picture);
+                })
+            });
+            let mut out = out;
+            out.textures_delta.clear();
+            texts = crate::kit::texts(&out.shapes);
+        }
+        texts.into_iter().find(|t| t.starts_with("Can't load"))
+    };
+    assert_eq!(said(&mut pages, "slot0").as_deref(), Some("Can't load: needs a newer reModel."));
+    assert_eq!(said(&mut pages, "slot1"), None);
+    assert_eq!(said(&mut pages, "slot2").as_deref(), Some("Can't load: not a save it can read."));
 }
 
 /// The player on the Stop key row, waiting, over a game being sent force whose
