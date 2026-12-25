@@ -145,6 +145,8 @@ pub struct Row {
     pub scope_line: Option<String>,
     /// One of the rows that can be tuned over the game (the Live dock).
     pub dock: bool,
+    /// What the hint bar says A does here, where "Open" says too little.
+    pub accept_hint: Option<String>,
 }
 
 /// What sits at a row's right.

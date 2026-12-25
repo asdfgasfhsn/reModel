@@ -326,14 +326,21 @@ fn rendering(cx: &Cx, out: &mut Out) {
         ("stipple", "See-through polygons"),
         "The checkerboard shadows and glass: an even blend, or the original pattern.",
     );
+    let on_dock = cx.view.playing.is_some() && cx.view.picture.is_some();
     rows.push(if temporal {
         let list = vec![(false, "Even blend".to_string()), (true, "Checkerboard".to_string())];
         out.pick(cx, id, &["stipple"], list, &s.stipple_keep, help, |t, v| t.s.stipple_keep = v)
+    } else if on_dock && view.temporal_supported && !s.geo_chip {
+        waiting(cx, out, id, "Needs Shimmer reduction", help, ("smoothing", "Edge smoothing"))
     } else {
         out.unavailable(cx, id, &["stipple"], "Needs Shimmer reduction", help)
     });
     let (id, help) = (("crease", "Crease angle"), "Faces meeting more sharply than this keep a hard edge.");
-    rows.push(if s.shading == gpu::Shading::Flat {
+    let flat = s.shading == gpu::Shading::Flat;
+    let shading = ("shading", "Shading");
+    rows.push(if flat && on_dock {
+        waiting(cx, out, id, "Shading is Flat", help, shading)
+    } else if flat {
         out.unavailable(cx, id, &["crease"], "Shading is Flat", help)
     } else {
         let game = view.game.map_or(romset::Shading::DEFAULT.crease, |g| g.shading.crease);
@@ -351,6 +358,8 @@ fn rendering(cx: &Cx, out: &mut Out) {
     );
     rows.push(if s.light_on() {
         out.switch(cx, id, &["shading_fine"], s.shading_fine, help, |t, v| t.s.shading_fine = v)
+    } else if flat && on_dock {
+        waiting(cx, out, id, why, help, shading)
     } else {
         out.unavailable(cx, id, &["shading_fine"], why, help)
     });
@@ -360,10 +369,25 @@ fn rendering(cx: &Cx, out: &mut Out) {
     );
     rows.push(if s.light_on() {
         out.switch(cx, id, &["shading_balance"], s.shading_balance, help, |t, v| t.s.shading_balance = v)
+    } else if flat && on_dock {
+        waiting(cx, out, id, why, help, shading)
     } else {
         out.unavailable(cx, id, &["shading_balance"], why, help)
     });
     out.group("Geometry", rows);
+}
+
+/// A row waiting on a setting the dock holds leads there; Back returns.
+fn waiting(cx: &Cx, out: &mut Out, id: (&str, &str), why: &str, help: &str, on: (&'static str, &'static str)) -> Entry {
+    let help = format!("{help} {} is set in Tune over the game, on Rendering.", on.1);
+    let mut row = Row::link(id.0, id.1, why).help(&help);
+    row.accept_hint = Some(format!("Go to {}", on.1));
+    let from = id.0.to_string();
+    out.row(cx, row, &[], move |t, did| {
+        if matches!(did, Did::Activate) {
+            t.tune = Some((super::tune::RENDERING, on.0.into(), from.clone()));
+        }
+    })
 }
 
 fn pack(cx: &Cx, out: &mut Out) {
@@ -480,7 +504,7 @@ fn look_value(cx: &Cx, out: &mut Out, name: &str) -> Entry {
         // One key holds every value: the mark is for the values that differ.
         let system = cx.view.inherit.map(|i| i.system.look_tuning.get(name));
         row.changed = row.changed.take().filter(|_| system != Some(cx.s.look_tuning.get(name)));
-        if row.changed.is_none() && row.scope_line.as_deref() == Some("This game has its own.") {
+        if row.changed.is_none() && row.scope_line.as_deref() == Some("Kept for this game.") {
             row.scope_line = Some("Not changed for this game.".into());
         }
     }

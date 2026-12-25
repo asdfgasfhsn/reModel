@@ -237,7 +237,7 @@ impl Out {
         }
         if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = match () {
-                _ if cx.own(keys) => "This game has its own.".to_string(),
+                _ if cx.own(keys) => "Kept for this game.".to_string(),
                 _ if cx.wider(keys).is_some() => {
                     format!("Set for {}.", row.changed.as_deref().unwrap_or_default().to_lowercase())
                 }

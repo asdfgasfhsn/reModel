@@ -1467,6 +1467,23 @@ mod tests {
         assert!(r.shows("Resume") && !r.shows("Rendering"), "{:?}", r.texts);
     }
 
+    /// A Fine tuning row waiting on a dock setting leads to its cell, and B
+    /// comes back to the row.
+    #[test]
+    fn a_waiting_fine_tuning_row_leads_to_the_cell_it_waits_on() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "fine");
+        r.s.shading = gpu::Shading::Flat;
+        r.run(&[&[Nav::Accept], &[], &[]]).go("crease");
+        assert!(r.shows("Shading is Flat") && r.shows("Go to Shading"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert_eq!(r.on(), "shading", "{:?}", r.texts);
+        r.run(&[&[Nav::Right], &[], &[]]);
+        assert_ne!(r.s.shading, gpu::Shading::Flat);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.page, r.on()), (Page::Pages, "crease"));
+    }
+
     #[test]
     fn a_dock_cell_changes_its_setting_and_hides_with_t() {
         let mut r = Rig::new("daytona");

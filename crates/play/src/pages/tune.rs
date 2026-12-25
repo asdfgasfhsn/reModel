@@ -23,6 +23,8 @@ const SMOOTHING_KEYS: Keys = &["aa", "temporal"];
 /// The Picture page's rows that open the dock: the first of the page over a
 /// game, the one with Compare on, and the Esc panel's.
 pub(super) const OVER: &str = "tune-over";
+/// The Rendering tab's place.
+pub(super) const RENDERING: usize = 4;
 pub(super) const COMPARE: &str = "compare";
 pub(super) const PANEL: &str = "picture";
 
