@@ -2,7 +2,7 @@
 # Run a command on a private headless sway, so a player can be timed with
 # real presentation and pacing and no window on the desktop.
 #
-#   tools/headless-sway [-r WxH@HZ] [-t SECONDS] [--] COMMAND [ARGS...]
+#   tools/headless-sway [-r WxH@HZ] [-t SECONDS] [-s] [--] COMMAND [ARGS...]
 #
 # Starts `sway` with the headless backend (no monitor, no input devices) and
 # one output of the given size and refresh rate (default 1920x1080@60), runs
@@ -20,6 +20,11 @@
 # The player sees a display with no refresh rate it can read, so it paces
 # on the clock at the arcade's 57.5 Hz (docs/play.md), whatever -r says.
 #
+# COMMAND sees none of this machine's gamepads, wheels or keyboards and none
+# of its sound devices, which may be in use (bwrap hides them; a pad's
+# presses reached hidden players before). -s leaves it the sound devices, for
+# timing with the sound's clock: it can then be heard.
+#
 # There is no mouse either: COMMAND may be tools/headless-pointer, which
 # makes a virtual one on this display and runs the player under it.
 set -euo pipefail
@@ -28,20 +33,35 @@ root=$PWD
 
 mode=1920x1080@60Hz
 limit=300
+sound=
 while [[ ${1:-} == -* ]]; do
     case $1 in
     -r) mode=$2; shift 2 ;;
     -t) limit=$2; shift 2 ;;
+    -s) sound=1; shift ;;
     --) shift; break ;;
     *) echo "headless-sway: unknown option $1" >&2; exit 2 ;;
     esac
 done
 if [[ $# -eq 0 ]] || ! [[ $limit =~ ^[0-9]+$ ]] || (( limit < 1 || limit > 3600 )); then
-    echo "usage: tools/headless-sway [-r WxH@HZ] [-t SECONDS(1..3600)] [--] COMMAND [ARGS...]" >&2
+    echo "usage: tools/headless-sway [-r WxH@HZ] [-t SECONDS(1..3600)] [-s] [--] COMMAND [ARGS...]" >&2
     exit 2
 fi
 [[ $mode == *Hz ]] || mode=${mode}Hz
 command -v sway > /dev/null || { echo "headless-sway: sway is not installed" >&2; exit 2; }
+command -v bwrap > /dev/null || { echo "headless-sway: bwrap (bubblewrap) is not installed: it hides this machine's gamepads and sound from COMMAND" >&2; exit 2; }
+
+# An empty folder over the devices', and /dev/null over the sound servers'
+# sockets.
+hide=(--dev-bind / /)
+if [[ -d /dev/input ]]; then hide+=(--tmpfs /dev/input); fi
+if [[ -z $sound ]]; then
+    if [[ -d /dev/snd ]]; then hide+=(--tmpfs /dev/snd); fi
+    run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    for socket in "$run"/pipewire-* "$run/pulse/native"; do
+        if [[ -S $socket ]]; then hide+=(--bind /dev/null "$socket"); fi
+    done
+fi
 
 mkdir -p out/scratch/headless-sway
 work=$(mktemp -d "$root/out/scratch/headless-sway/work-XXXXXX")
@@ -91,6 +111,6 @@ status=0
     # (REMODEL_NO_RUMBLE: the pad on this machine may be in somebody's hands.)
     export WAYLAND_DISPLAY=$display XDG_DATA_HOME=$work/data REMODEL_NO_RUMBLE=1
     unset SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
-    exec timeout -k 5 "$limit" "$@"
+    exec timeout -k 5 "$limit" bwrap "${hide[@]}" -- "$@"
 ) || status=$?
 exit "$status"

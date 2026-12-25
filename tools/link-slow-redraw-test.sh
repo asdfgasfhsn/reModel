@@ -20,11 +20,11 @@ for late in joiner host; do
     h=; j=
     [[ $late == host ]] && h=50 || j=50
     log_h=$out/slow-redraw-$late-host.log log_j=$out/slow-redraw-$late-joiner.log
-    REMODEL_TEST_REDRAW_MS=$h "$root/tools/headless-sway" -t 55 -- "$root/tools/capped" "$bin" \
+    REMODEL_TEST_REDRAW_MS=$h "$root/tools/headless-sway" -s -t 55 -- "$root/tools/capped" "$bin" \
         --game "$game" --rom "$roms" --host "$port" --net-players 2 > "$log_h" 2>&1 &
     pid_h=$!
     sleep 6
-    REMODEL_TEST_REDRAW_MS=$j "$root/tools/headless-sway" -t 49 -- "$root/tools/capped" "$bin" \
+    REMODEL_TEST_REDRAW_MS=$j "$root/tools/headless-sway" -s -t 49 -- "$root/tools/capped" "$bin" \
         --game "$game" --rom "$roms" --join "127.0.0.1:$port" > "$log_j" 2>&1 &
     pid_j=$!
     wait "$pid_h" "$pid_j" || true
