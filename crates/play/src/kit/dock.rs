@@ -420,34 +420,7 @@ fn time(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// How light a colour is, as WCAG measures it.
-    fn luminance([r, g, b]: [f32; 3]) -> f32 {
-        let lin = |c: f32| {
-            let c = c / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-    }
-
-    /// `c` over `under`, as egui blends (premultiplied, display values).
-    fn over(c: Color32, under: [f32; 3]) -> [f32; 3] {
-        let through = 1.0 - f32::from(c.a()) / 255.0;
-        let top = [c.r(), c.g(), c.b()];
-        std::array::from_fn(|i| f32::from(top[i]) + under[i] * through)
-    }
-
-    /// The contrast of `ink` on `layers` over a white picture, the worst
-    /// there is for light text on a see-through panel.
-    fn over_white(ink: Color32, layers: &[Color32]) -> f32 {
-        let ground = layers.iter().fold([255.0; 3], |under, c| over(*c, under));
-        let (a, b) = (luminance(over(ink, ground)), luminance(ground));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
+    use crate::kit::pen::contrast::over_white;
 
     /// Over white, the dock's text reads at 4.5:1 or better, and its symbols
     /// and the reason a cell is off at 3:1: on the panel, on a cell, under

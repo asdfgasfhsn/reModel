@@ -474,10 +474,13 @@ fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32),
         pen.text(&format!(" · {}", c.state), state, At::Left, end, base, Some(rest), Role::Other, r);
     }
     if let Some(x) = arrows {
-        for (nav, dir, y) in [(Nav::Up, -1.0, base - 14.0 * s), (Nav::Down, 1.0, base + 1.0 * s)] {
-            triangle(&pen.p, pos2(x, y), vec2(0.0, dir), 7.0 * s, pen::CYAN);
-            let hit = Rect::from_center_size(pos2(x, y), vec2(28.0, 15.0) * s);
-            if c.shown > 0.0 && click(ui, ("version", dir < 0.0), hit).clicked() {
+        // Stacked, as up and down are.
+        let mid = base - 7.0 * s;
+        for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
+            let side = if up { -1.0 } else { 1.0 };
+            pen.arrow_upright(x, mid + side * 5.0 * s, up, pen::CYAN);
+            let hit = Rect::from_two_pos(pos2(x - 16.0 * s, mid), pos2(x + 16.0 * s, mid + side * 20.0 * s));
+            if c.shown > 0.0 && click(ui, ("version", up), hit).clicked() {
                 out.push(Event::Press(nav));
             }
         }
@@ -588,28 +591,15 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Rgba;
-
-    /// WCAG contrast of `text` on `fill` laid over pure white.
-    fn over_white(text: Color32, fill: Color32) -> f32 {
-        // (Blended as the screen blends it: on the stored values.)
-        let [r, g, b, a] = fill.to_array();
-        let on = |c: u8| (u16::from(c) + (255 - u16::from(a))).min(255) as u8;
-        let back = Color32::from_rgb(on(r), on(g), on(b));
-        let light = |c: Color32| {
-            let c = Rgba::from(c);
-            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
-        };
-        (light(text) + 0.05) / (light(back) + 0.05)
-    }
+    use crate::kit::pen::contrast::over_white;
 
     #[test]
     fn text_over_a_white_picture_reads() {
         for fill in [BAR_FILL, SHADE_FILL, pen::PANEL] {
             for text in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
-                assert!(over_white(text, fill) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, fill));
+                assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
             }
-            assert!(over_white(pen::CYAN, fill) >= 3.0, "symbols on {fill:?}");
+            assert!(over_white(pen::CYAN, &[fill]) >= 3.0, "symbols on {fill:?}");
             assert!(fill.a() < 255, "still see-through");
         }
     }
