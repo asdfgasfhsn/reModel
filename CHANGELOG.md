@@ -13,6 +13,23 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.24.0 (2026-12-25): screen filters
+
+**Not tried yet:** the filters on a real Windows PC. The automatic tests pass there, but nobody on the project has looked at the picture. If something looks wrong, please use Report a problem.
+
+**The CRT picture style is gone; Arcade CRT replaces it and looks different.** A game set to CRT becomes Sharp with Arcade CRT, and a strength set for the old look is dropped. `--crt N` still works and means `--shader arcade-crt`.
+
+- **Screen filter** is its own row under Picture style (Settings > Picture) and works with any style: **Arcade CRT** (a slot mask on a curved tube), **Studio CRT** (fine stripes on a flat tube), **Lines only** and **Game pixels** (the game's own 496 x 384 grid as square pixels). Y on the row opens Scanlines, Mask, Curve and Screen glow, kept for each filter. Off is the default.
+- Scanlines follow the game's lines where the picture is about 1,150 rows tall or more; on smaller screens every other row is darker instead, evenly down the screen. In a light-gun game the curve is held flat, so the gun aims where the picture shows.
+- A filter that is too slow for the machine is turned off for that run, and a message says so. This needs a graphics driver that can time its work.
+- **Wide views of `doa` and `lastbrnx`** (#57): the sky at the sides is the stage's own, without the hard joins beside the 4:3 frame. The endings were not looked at.
+- The bar shown over a game's own test menu now says to choose EXIT to save your changes (#25). The games only keep a changed setting, such as the difficulty, when you leave the menu that way.
+- On a Mac, choosing the ROM folder no longer brings up macOS's question about network volumes unless you open one, and its question about finding devices on your local network now says why: reModel looks for link play games hosted there.
+- On Windows: importing a RetroArch overlay works when its settings file gives a full path (`C:\...`), and games are no longer checked again because the folder's path was written with other slashes.
+- Link play: one network packet that is too large no longer holds up the ones behind it on Windows. A Mac and a PC now calculate alike where a game's sum has no valid result, which could make linked games drift apart; it was seen only in `skytargt`, which has no link play.
+- Guide: **Swap the two** (for two controllers of one model) is on the Controls page, not in the pause menu.
+- Known: Arcade CRT's scanlines stay straight where the picture curves, and Lines only is weaker on a 1440-row screen than on a 1080-row one. In Sega Rally you still catch the first opponents earlier than on the arcade (#36).
+
 ## 0.24.0-rc2 (2026-12-25)
 
 The changes since 0.24.0-rc1, found by trying it on a Mac and by the first full test run on Windows. The light at the corners and the new wording on the Mac have not been looked at on a Mac yet.
