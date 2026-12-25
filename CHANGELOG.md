@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Play times**: reModel now notes when you last played each game and for how long, in `play-times.txt` in the data folder. It never leaves your computer and is not part of a problem report.
 - **The horizon is back** under Channels and the Wall: it slides with the game you choose, takes the colour of its kind and comes to rest when left alone. Settings > System > Games > Horizon: Moving, Still or Off.
 - **A new launcher, Channels.** A channel is one game's attract preview across the window with its bezel beside it: left and right step through the games, up and down through a game's versions, A goes on from where you were in the chosen version (the hint says Continue; Play when there is nothing saved) and X (**More**) opens the game's panel over its picture: Play from the start, the version, playing together, saves and settings. LB and RB (Q and E) switch to the **Wall**, every game at once, which is where a new library opens. Continue (Y) names the game it goes back to. The carousel and grid are still there, unchanged, as **Classic**: Settings > System > Games > Launcher. On the Players screen **Leave seat** is now X, not Y.
 - **Menu motion**: the menus move with one set of timings, and Settings > System > Menu motion turns travel off (as the system is set, unless you choose).

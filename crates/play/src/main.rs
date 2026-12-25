@@ -75,6 +75,7 @@ mod pages;
 mod perf;
 mod perfcheck;
 mod photo;
+mod playtime;
 mod preview;
 mod rec;
 #[cfg(test)]
@@ -2478,6 +2479,8 @@ struct Play {
     launcher_calm: bool,
     /// The horizon under Channels and the Wall.
     horizon: horizon::Horizon,
+    /// When each game was last played, and for how long.
+    playtime: playtime::Records,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2951,6 +2954,7 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
+        self.playtime.stop();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -6062,6 +6066,7 @@ impl Play {
             self.after_frame();
             ran += 1;
         }
+        self.count_play(now, ran);
         if let Some(w) = &mut self.resume_watch {
             let snd = self.session.as_ref().and_then(|s| s.sound.as_ref()).map(|s| (s.step(), s.queued()));
             if w.redraw(now, ran, snd) {
@@ -7285,6 +7290,7 @@ impl Play {
             }
             Err(e) => return self.menu.error(format!("Factory settings: {e}")),
         }
+        self.playtime.forget(&set);
         if !was_playing {
             self.launcher.read_places(saves::dir);
             self.menu.notify("Factory settings restored");
@@ -7296,6 +7302,19 @@ impl Play {
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
         self.menu.notify("Factory settings restored");
+    }
+
+    /// The play-time records' clock: it runs while the player's own game
+    /// does (`ran` frames of it in this redraw), not the launcher's preview,
+    /// a script, a replay, or a game that is paused.
+    fn count_play(&mut self, now: Instant, ran: u32) {
+        let own = self.session.as_ref().filter(|s| !s.preview && s.script.is_none());
+        match own.filter(|_| self.live.is_none() && !self.launcher.open) {
+            Some(s) if ran > 0 => self.playtime.ran(s.game.id, now),
+            // (A redraw between two of the game's frames is not a pause.)
+            Some(_) if !self.menu_paused() && self.photo.is_none() => {}
+            _ => self.playtime.stop(),
+        }
     }
 
     /// The player-wide settings, as the launcher or menu left them.
@@ -8975,6 +8994,7 @@ impl ApplicationHandler<Wake> for Play {
             return;
         }
         log::reason("ended by the system");
+        self.playtime.stop();
         if let Some(s) = &mut self.session {
             s.save_eeprom();
             s.save_resume();
@@ -9572,6 +9592,7 @@ impl Play {
             last_input: Instant::now(),
             launcher_rested: false,
             horizon: Default::default(),
+            playtime: playtime::Records::load(&settings::data_dir()),
             launcher_calm: false,
         }
     }

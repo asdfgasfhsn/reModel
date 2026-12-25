@@ -3391,7 +3391,8 @@ too" shows; select it again within four seconds. The player then:
    backup SRAM with the high scores, for every game), and the
    game's resume states (`saves/resume.save` and `before.save`, with their
    `.played` notes). For link play it also deletes the
-   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
+   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state),
+   and it drops the set's line from `play-times.txt`;
 2. with the game running, **drops the session without saving it** and starts
    the game from power-on, as Reset game does, so the new session reads no file
    and the game starts from its own defaults (and nothing writes the old
@@ -5005,6 +5006,15 @@ driver, under the user's cache folder).
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
+- `play-times.txt`: for each set (so for each version) when it was last
+  running and for how many seconds in all: `set last-played seconds`, the
+  first in seconds since 1970. Only your own play counts, while the game runs:
+  not the pause menu, the launcher, its previews or a replay. Written when a
+  game starts, every 30 seconds of play, and on leaving it, so a crash loses
+  little. It stays on this computer: nothing sends it and a problem report
+  does not include it. A file that cannot be read is renamed
+  `play-times.txt.bad` and a new one begun. Factory settings drops the game's
+  line.
 - `devices.txt` and `controls/kind-<kind>.txt`: wheels, pedals and other
   devices, and what they do in every game of a kind of cabinet
   ([above](#wheels))
