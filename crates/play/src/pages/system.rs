@@ -3,6 +3,7 @@
 
 use super::{Cx, Did, Out};
 use crate::folders::shown;
+use crate::horizon;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::library::Style;
@@ -76,7 +77,17 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
             }
         });
-        out.group("Games", vec![row]);
+        let choices = horizon::Setting::ALL.map(horizon::Setting::label);
+        let at = horizon::Setting::ALL.iter().position(|s| *s == v.horizon).unwrap_or(0);
+        let floor = Row::stepper("horizon", "Horizon", &choices, at)
+            .every_game()
+            .help("The lit floor behind Channels and the Wall. It comes to rest when left alone.");
+        let floor = out.row(cx, floor, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.extend(horizon::Setting::ALL.get(*i).map(|s| Action::Horizon(*s)));
+            }
+        });
+        out.group("Games", vec![row, floor]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

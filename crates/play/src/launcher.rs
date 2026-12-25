@@ -202,7 +202,10 @@ impl Layout {
     pub fn backdrop(mode: ViewMode) -> (f32, f32) {
         match mode {
             ViewMode::Carousel => (0.64, 1.0),
-            ViewMode::Grid | ViewMode::Channels | ViewMode::Wall => (0.92, 0.3),
+            ViewMode::Grid => (0.92, 0.3),
+            // The horizon: the floor the screen stands on (`horizon`).
+            ViewMode::Channels => (0.72, 0.85),
+            ViewMode::Wall => (0.72, 0.7),
         }
     }
 }
@@ -816,6 +819,14 @@ impl Launcher {
         } else {
             self.mode
         }
+    }
+
+    /// What the horizon follows under Channels and the Wall: the chosen
+    /// game's place among those listed, and its kind. None for Classic,
+    /// whose backdrop is its own.
+    pub fn horizon(&self) -> Option<(usize, usize, Option<romset::Kind>)> {
+        (self.style == Style::Channels)
+            .then(|| (self.index().unwrap_or(0), self.grid.len(), self.selected().map(|g| g.kind)))
     }
 
     /// The games the grid lists now, and how many there are in all.

@@ -49,6 +49,7 @@ mod gpustart;
 mod gputime;
 mod gundump;
 mod hints;
+mod horizon;
 mod inputcheck;
 mod joy;
 mod joydump;
@@ -554,6 +555,17 @@ const LAUNCHER_REST: Duration = Duration::from_secs(60);
 /// over it, or a carousel with no preview playing) redraws this often
 /// rather than at every refresh; input wakes it at once.
 const LAUNCHER_CALM: Duration = Duration::from_micros(33_333);
+/// How long until the launcher's next redraw while it is idle: the heartbeat
+/// at rest; else when egui asks (`repaint`), and no later than the backdrop's
+/// next step, which a horizon that has stopped (`still`) does not take.
+fn idle_gap(rested: bool, still: bool, repaint: Duration) -> Duration {
+    match (rested, still) {
+        (true, _) => MENU_HEARTBEAT,
+        (false, true) => repaint.min(MENU_HEARTBEAT),
+        (false, false) => repaint.min(LAUNCHER_CALM),
+    }
+}
+
 /// Following the display: a gap between redraws longer than this is a
 /// stall (a driver or window-system hitch), counted as one refresh rather
 /// than caught up (as the audio rate control, `sound::STALL`).
@@ -2464,6 +2476,9 @@ struct Play {
     /// The launcher is calm: only its backdrop moves, redrawn every
     /// `LAUNCHER_CALM` (`Play::launcher_idle`).
     launcher_calm: bool,
+    /// The horizon under Channels and the Wall, and when it was last moved.
+    horizon: horizon::Horizon,
+    horizon_drawn: Option<Instant>,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2887,6 +2902,7 @@ impl Play {
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
+            horizon: self.settings.horizon,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
@@ -7204,7 +7220,7 @@ impl Play {
                 }
                 menu::Action::Quit => self.quit(el),
                 // System settings are the launcher's.
-                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) => {}
+                menu::Action::ChooseFolder(..) | menu::Action::Launcher(..) | menu::Action::Horizon(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7578,17 +7594,36 @@ impl Play {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
         let l = launcher::layout(screen);
         // The carousel's floor lies under the posters; the grid's is faint.
+        // Channels and the Wall have the horizon, which follows the games.
         let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
+        let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
+            setting: self.settings.horizon,
+            level,
+            kind,
+            at: Some((at, of)),
+            idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
+        });
+        let dt = self.horizon_drawn.replace(now).map_or(0.0, |t| (now - t).as_secs_f32());
+        let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
+        let floor = match follows {
+            Some(to) => {
+                self.horizon.step(dt, &to);
+                self.horizon
+            }
+            None => classic,
+        };
         let g = self.gpu.as_mut().unwrap();
         let core = g.drawer.core();
         let params = backdrop::Params {
             size: [size[0] as f32, size[1] as f32],
             horizon,
             scale: ppp * l.u,
-            phase: (secs * 0.18).fract() as f32,
-            drift: (secs * 0.004 % 1000.0) as f32,
-            level,
-            _pad: 0.0,
+            phase: floor.phase,
+            drift: floor.drift,
+            level: floor.level,
+            offset: floor.offset,
+            tint: floor.tint,
+            flash: 0.0,
         };
         core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
@@ -7761,6 +7796,7 @@ impl Play {
         let mut vrr_pref = vrr_now;
         let mut choose = None;
         let mut style = None;
+        let mut floor = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -7798,6 +7834,7 @@ impl Play {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
+                    menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
@@ -7828,6 +7865,10 @@ impl Play {
             self.settings.launcher = style;
             self.settings.save();
             self.launcher.set_style(style);
+        }
+        if let Some(floor) = floor {
+            self.settings.horizon = floor;
+            self.settings.save();
         }
         if let Some(folder) = choose {
             let now = match folder {
@@ -8027,6 +8068,7 @@ impl Play {
             && !self.launcher_rested
             && !busy
             && !self.launcher.animating()
+            && !(self.launcher.horizon().is_some() && self.horizon.easing())
             && self.players.is_none()
             && self.keys.is_empty()
             && !repaint.is_zero()
@@ -8045,7 +8087,9 @@ impl Play {
         let now = Instant::now();
         let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
         self.launcher_calm = calm && idle;
-        let next = if self.launcher_rested { MENU_HEARTBEAT } else { repaint.min(LAUNCHER_CALM) };
+        // (A horizon at rest asks for nothing.)
+        let still = self.launcher.horizon().is_some() && self.horizon.at_rest();
+        let next = idle_gap(self.launcher_rested, still, repaint);
         self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
         self.idle_redraw_at = idle.then(|| now + next);
     }
@@ -9513,6 +9557,8 @@ impl Play {
             focused: true,
             last_input: Instant::now(),
             launcher_rested: false,
+            horizon: Default::default(),
+            horizon_drawn: None,
             launcher_calm: false,
         }
     }
@@ -10320,6 +10366,16 @@ mod menu_close_tests {
         assert!(r.play.launcher_should_rest(now + LAUNCHER_REST));
         r.play.focused = false;
         assert!(r.play.launcher_should_rest(now));
+    }
+
+    #[test]
+    fn a_still_horizon_asks_for_no_redraws() {
+        let never = Duration::MAX;
+        assert_eq!(idle_gap(false, false, never), LAUNCHER_CALM);
+        assert_eq!(idle_gap(false, true, never), MENU_HEARTBEAT);
+        assert_eq!(idle_gap(true, false, never), MENU_HEARTBEAT);
+        // What egui wants sooner is not put off.
+        assert_eq!(idle_gap(false, true, Duration::from_millis(5)), Duration::from_millis(5));
     }
 
     /// The preview's texture: the window's size while a page wants it, freed

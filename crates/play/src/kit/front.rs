@@ -252,9 +252,7 @@ fn top_bar(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: 
     let s = cx.s;
     let (left, right) = grid::frame(full, s);
     let band = Rect::from_min_size(full.min, vec2(full.width(), BAR_H * s));
-    let over_picture = matches!(front.body, Body::Channel(_));
-    let fill = if over_picture { BAR_FILL } else { pen::BG };
-    ui.painter().rect_filled(band, 0.0, fill);
+    ui.painter().rect_filled(band, 0.0, BAR_FILL);
     ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
     let mut x = left;
     if let Some((texture, aspect)) = front.logo {
@@ -503,7 +501,7 @@ fn title_block(cx: &mut Cx, ui: &mut Ui, c: &Channel, (left, right): (f32, f32),
 
 fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, out: &mut Vec<Event>) {
     let s = cx.s;
-    ui.painter().rect_filled(full, 0.0, pen::BG);
+    // (The horizon shows between the covers: `backdrop` is under this.)
     let (left, right) = grid::frame(full, s);
     let band = Rect::from_min_max(
         pos2(full.left(), full.top() + FILTER_TOP * s),

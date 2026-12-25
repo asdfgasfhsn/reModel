@@ -1909,6 +1909,14 @@ System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
 LB and RB (Q and E) or a click on the tabs, and the one in use is kept
 (`view = wall`) for next time.
 
+**The horizon.** Channels and the Wall stand on the wireframe floor and hills.
+It slides a step with each game, takes the colour of the game's kind (racing
+cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
+7 seconds after the last press, eases to a stop, after which it asks for no
+redraws. Settings > System > Games > **Horizon**: Moving (the default), Still
+or Off (`horizon = still` in `play-settings.txt`). Classic keeps its own
+backdrop.
+
 ### Channels
 
 **A channel** is one game across the window: its attract preview at 4:3 with
