@@ -294,5 +294,17 @@ Checked:
 
   Loading takes about twice as long in vblanks. No game needed an exception.
 
-Open: slowdown later in the games and in two-player play, link play, tours and moves timed to frames,
-the browser build's speed, and playing by hand.
+- **Longer runs**, the same way, frames 1000 to 7000, low / this setting:
+  `vcop2` 39 / 69, `motoraid` 32 / 78, `manxtt` 1 / 5, `dynamcop` 36 / 90
+  vblanks with no idle time. Every stretch of 10 or more is at the low profile
+  too, shorter. `skytargt` (30 Hz): 6 / 10 stretches of two or more.
+- **Link play** (two machines in one process, `coin-start`, 5,000 frames):
+  `srallyc`, `manxtt` and `motoraid` reach their linked race, with the same
+  combined hash interpreted and on the JIT; linked saves made at frames 1900
+  and 3900 end on the straight run's. Not tried over a network.
+- **Tours**: `srallyc`, `vf2`, `vcop2` and `skytargt` tours reach the same
+  stages as before by picture (`bench`, `coin-start`, and the two that poke
+  RAM not looked at). None was redone. Only `topskatr` has moves.
+
+Open: slowdown in later stages, link play over a network, the browser build's
+speed, and playing by hand.
