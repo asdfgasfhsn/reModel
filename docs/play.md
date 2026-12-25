@@ -438,8 +438,9 @@ picture. Only the 3D layer is drawn smaller: the tiles, the HUD, text and
 menus stay at the screen's size. Edge smoothing (`aa`) works at the
 smaller size. Like brightness it is the player's, whatever the style: a
 style leaves it as it is. Picture > Fine tuning > Rendering has it as its
-first row, "Render resolution", listing the choices from the most lines to the
-fewest ("67%", "Board ×1"); the focused row's help gives the size on the
+first row, "Render resolution" (the dock's Rendering tab too), listing the
+screen's own and its shares ("67%") and then the board's multiples ("Board
+×1"), largest first; the focused row's help gives the size on the
 picture ("Draws the 3D at 1280×720 ..."). Photos are drawn at their own size, and the launcher's previews at the
 board's own lines ("Board ×1"). With temporal anti-aliasing the same row sets the temporal upscaler's size (below),
 50% or more; the list leaves out anything smaller.
@@ -3800,8 +3801,9 @@ The rows, in three blocks:
   play or a network game) and **Cheats** (for a game whose poke table has
   cheats, saying "1 on" or "off"; greyed in a network game, absent in link
   play).
-- **Picture style** and **Volume** ("Effects" for a game with a music board),
-  changed where they stand, the same rows as in the settings; **Settings**
+- **Picture** (its value is the picture style), which opens the tuning dock
+  over the game (below, "Tuning over the game"); **Volume** ("Effects" for a
+  game with a music board), changed where it stands; **Settings**
   (the settings screen, below), marked while a device waits to be set up, and
   then it opens on Controls.
 - **Reset game** (press it twice: the game starts again from power-on,
@@ -3813,8 +3815,7 @@ The other things the menu once listed are in the settings, over a game too:
 progress) and **Players** under Controls > This device (a game with more than
 one seat, not a network game).
 
-On the panel, up and down move, left and right change Picture style and
-Volume, A or Enter presses, B or Esc goes back a page and from the first page
+On the panel, up and down move, left and right change Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
 - **Save slots**: a page of the panel with a card for the quick slot (F5/F9)
@@ -3937,24 +3938,44 @@ link game the sections that lose some say so. B or Esc goes back one level.
   again restores the last custom values of that game (kept while reModel
   runs, not in the files).
 
-  **Tuning over the game.** Over a game, **Y** (**T** on the keyboard) on
-  Picture style (the panel's too), Brightness, Gamma, Black level, the
-  Rendering rows, Screen shape, HUD position or a row of the frame opens the
-  live dock on that row, along the bottom of the picture: tabs Style, Filter, Light
-  (with the 16 grey steps), Rendering, Shape and Frame (LB and RB, Tab), the
-  settings' own rows as cells, **Hide** (Y), **Compare**, **Save for…** and
-  **Back**, which returns to the row. The game stays as the menu had it:
+  **Tuning over the game.** The pause menu's **Picture** row, and **Tune over
+  the game** at the top of Settings > Picture, open a dock along the bottom of
+  the picture. The search (below) opens it on the setting chosen. **B** (Esc)
+  goes back to where it was opened from. The game stays as the menu had it:
   paused, or running on in a network game.
 
-  **Compare** (the button under Picture style, or in the dock; not in link
-  play) shows the arcade original left of a vertical divider and the chosen
-  picture right of it, labelled "Before" and "After". Drag the divider with
-  the mouse; or with the focus on the Compare button, move it with left and
-  right (Up goes back to the cells). The game is drawn twice
-  (`draw::Compare`, `gpu::Renderer::with_quality` and `wipe`): the original
-  into a kept picture, the chosen style into the window, and the original's
-  part left of the divider copied over. It costs double while it shows; the
-  texture pack, if on, shows on both sides.
+  | tab | cells |
+  |---|---|
+  | Look | Picture style, Screen filter, and the filter's Scanlines, Mask, Curve and CRT glow |
+  | Light | Brightness, Gamma, Black level, over a strip of 16 grey steps |
+  | Shape | Screen shape, HUD position |
+  | Frame | Frame, Frame lighting, Edge glow, Frame fit, Side fill (on a screen wider than the frame) |
+  | Rendering | Render resolution, Edge smoothing (Shimmer reduction is one of its choices), Shading, Bloom, Depth buffer |
+
+  | what | gamepad | keyboard | mouse |
+  |---|---|---|---|
+  | Next or previous setting | d-pad up and down | Up and Down | click a cell |
+  | Change it | d-pad left and right (they stop at the ends) | Left and Right | the cell's arrows |
+  | Open a long list; step a short value round | A | Enter | click the focused cell |
+  | Tab | LB, RB | Tab, Shift+Tab | click its name |
+  | Compare on or off; hold to move the divider | tap or hold LT or RT | PageUp, PageDown | click the hint; drag the divider |
+  | Save for… | X | S | click the hint |
+  | Take the last change back | View | Ctrl+Z | click "Undo" |
+  | Hide the dock, and show it | Y | T | click the hint |
+
+  A cell with a value kept for this game has a small square. When more than
+  one setting was changed in a visit, **Save for…** starts with "All N
+  settings changed this visit" on, so one choice saves them all for a kind of
+  game or for every game.
+
+  **Compare** (also the button under Picture style; not in link play, where
+  the game would be drawn twice) shows the arcade original left of a vertical
+  divider and the chosen picture right of it, labelled "Before" and "After".
+  It stays up while you change cells and tabs, and ends with the dock. The
+  game is drawn twice (`draw::Compare`, `gpu::Renderer::with_quality` and
+  `wipe`): the original into a kept picture, the chosen style into the window,
+  and the original's part left of the divider copied over. It costs double
+  while it shows; the texture pack, if on, shows on both sides.
 
   **The Comic look** (`look` setting, off by default; the Comic style is
   Sharp with smooth lighting and the look on) draws ink outlines, the
@@ -3975,7 +3996,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   turns it on or takes it off, and choosing one doesn't make the style
   *Custom*. The row opens the list:
 
-  | filter (`shader`) | what it draws | Scanlines | Mask | Curve | Screen glow |
+  | filter (`shader`) | what it draws | Scanlines | Mask | Curve | CRT glow |
   |---|---|---|---|---|---|
   | Off (`off`) | nothing: every pixel as without filters | | | | |
   | Arcade CRT (`arcade-crt`) | a slot mask on a curved tube | 80% | Slot | 40% | 30% |
@@ -3983,8 +4004,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   | Lines only (`lines-only`) | scanlines, no mask | 50% | None | Flat | Off |
   | Game pixels (`game-pixels`) | the game's own 496 x 384 grid as square pixels | | | | |
 
-  The dock's *Filter* tab has the filter and its four controls (Game pixels
-  has none); **Y** on the row opens it. A control changed by hand is kept
+  The dock's *Look* tab has the filter and its four controls (Game pixels
+  has none). A control changed by hand is kept
   with that filter (`shader.NAME.scanlines`, `.mask`, `.curve`, `.glow`;
   `auto` is the filter's own), so stepping to another filter and back keeps
   it. *Save for…* moves the filter and its controls as one. The filter is

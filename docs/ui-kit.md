@@ -20,7 +20,7 @@ but no window and no ROM.
 |---|---|---|
 | Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 13 rows in 3 blocks | help text, tuning |
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
-| Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, 3 actions | anything the picture does not show |
+| Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
 
@@ -246,8 +246,8 @@ focus on Stay): at most 13
 rows, 4 apart so the focus ring stays off their text. Save slots and Cheats
 are pages of the same panel.
 
-- Picture style and Volume are the settings' own rows, borrowed, so they
-  change the same way in both places.
+- Volume is the settings' own row, borrowed, so it changes the same way in
+  both places. Picture is a link: it opens the live dock.
 - A on a slot's card opens the overlay list titled by the slot: **Load** and
   **Save over this slot**, or for an empty slot **Save here** alone (Load is
   left out, not greyed). Focus starts on the first of them. Saving over a
@@ -260,12 +260,19 @@ One component (`Layout::Dock`) for photo mode (`photo/dock.rs`) and for
 tuning over the game (`pages/tune.rs`, whose cells are the settings screen's
 own rows).
 
-- Cells wrap to 3 a line at 4:3. Photo mode asks for one row
-  (`Dock::one_row`), as it had before.
-- With Compare on and the Compare button focused, left and right move the
-  divider, Up goes back to the cells and the mouse drags it; the line over
-  the dock says so while it applies.
-- A cell that is alone on its tab is two cells wide.
+- Top to bottom: the tab line (LB, the tabs, RB; at its right what a change
+  applies to, or what View takes back), the cells, a line of help about the
+  focused one, and the hint bar. Its text starts and ends on the page frame's
+  edges, and its height is the same on every tab.
+- Only cells take the focus. Up and down walk them and stop at the ends; left
+  and right change the focused one and stop at its ends; A opens a long list,
+  steps a short value round, or does `Dock::accept` (photo mode: the shutter).
+- Six cells a line; at 4:3 two lines of three that run down each column, so
+  Down is the cell below. A cell has one width, alone on its tab or not.
+- The hint bar has six entries at most. Hidden (Y), the dock is its hint bar:
+  "Show the settings" and `Dock::back`.
+- `Dock::sweeps` makes the triggers Compare's: a tap is `Compare(None)` (on or
+  off), a hold `Compare(Some(by))` each frame (move the divider).
 
 ## Who has the keys
 
