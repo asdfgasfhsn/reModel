@@ -3393,7 +3393,10 @@ impl Play {
                     sess.bye("could not start the game");
                 }
                 eprintln!("{set}: {e}");
-                self.menu.error(format!("Can't start {set}: {e}"));
+                // By its title, and the file without the folder the player chose.
+                let title = romset::games::find(set).map_or(set, |g| g.title);
+                let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
+                self.menu.error(format!("Can't start {title}: {}", e.to_string().replace(&folder, "")));
                 self.launcher.open = true;
                 self.launcher_seen = true;
             }
@@ -7572,8 +7575,8 @@ impl Play {
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).
-        // A channel's preview fills the window; the carousel's and the
-        // page's is drawn smaller.
+        // A channel's preview is as large as the window holds at 4:3; the
+        // carousel's and the page's is drawn smaller.
         let hero = self.launcher.hero(&l);
         let pw = (hero.width() * ppp).round().max(16.0) as u32;
         let ph = (hero.height() * ppp).round().max(16.0) as u32;
@@ -7639,7 +7642,8 @@ impl Play {
         let selected = self.launcher.selected();
         let resume = selected.and_then(|g| std::fs::metadata(resume_path(g.id)).and_then(|m| m.modified()).ok());
         let progress = selected.and_then(|g| self.previews.progress(g.id));
-        let failed = selected.and_then(|g| self.preview.failed.get(g.id)).cloned();
+        let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
+        let failed = selected.and_then(|g| self.preview.failed.get(g.id)).map(|e| e.replace(&folder, ""));
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| library::saved_in(&saves::dir(set)));
         let view = launcher::View {
             preview: preview_view,

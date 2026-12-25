@@ -5,8 +5,13 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::{Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still, HINTS};
+use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still, HINTS};
 use romset::VariantKind;
+
+/// A channel's picture, preview and cover alike: the original 4:3, the bezel
+/// beside it, whatever the game's own picture settings, so nothing moves when
+/// the preview starts.
+const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
 
 /// A channel's bar and title fade this long after the last press or
 /// movement, over [`FADE`].
@@ -17,7 +22,7 @@ impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
         if self.style == Style::Channels && self.mode == ViewMode::Channels && self.page.is_none() {
-            l.screen
+            front::picture_rect(l.screen, CHANNEL_SHAPE)
         } else {
             l.hero()
         }
@@ -179,14 +184,11 @@ impl Launcher {
         let shown = self.shown(ctx, view);
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
-        let screen = ctx.content_rect();
         // Only this game's preview: the last one is still fading out.
         let live = view.preview.filter(|p| p.set == game.id).map(|p| {
             let [x, y, w, h] = p.picture;
-            (Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }, w / h)
+            Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }
         });
-        let aspect = live.map_or(4.0 / 3.0, |(_, a)| a * screen.width() / screen.height());
-        let live = live.map(|l| l.0);
         let still = if self.covers.bare(card.id) {
             Still::Title
         } else {
@@ -215,7 +217,7 @@ impl Launcher {
         });
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
         Channel {
-            aspect,
+            aspect: CHANNEL_SHAPE,
             live,
             still,
             bezel,
@@ -455,6 +457,20 @@ mod tests {
         r.l.set_mode(ViewMode::Channels);
         r.l.set_games(&games(&SET), &[]);
         assert_eq!(r.l.mode, ViewMode::Channels);
+    }
+
+    #[test]
+    fn a_channel_previews_at_4_3_and_the_page_as_before() {
+        let mut r = rig(&SET, &["stcc"]);
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0), egui::vec2(3440.0, 1440.0)] {
+            let l = layout(Rect::from_min_size(egui::Pos2::ZERO, size));
+            let hero = r.l.hero(&l);
+            assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
+            assert!(l.screen.expand(0.5).contains_rect(hero));
+            r.l.open_page(page::Level::Main, false);
+            assert_eq!(r.l.hero(&l), l.hero());
+            r.l.page = None;
+        }
     }
 
     #[test]
