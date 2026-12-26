@@ -367,4 +367,4 @@ crates/play/src/netpage.rs	ui.label(egui::RichText::new(n.clone()).size(14.0 * s
 crates/play/src/netpage.rs	ui.label(theme::heading(ui.ctx(), &format!("{lan}:{port}"), 30.0));
 crates/play/src/photo/dock.rs	let line = Stroke::new(1.0, pal().light(90));
 crates/play/src/photo/dock.rs	let p = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::unique("photo-thirds")));
-crates/play/src/photo/dock.rs	use egui::{vec2, Color32, Id, Order, Rect, Stroke};
+crates/play/src/photo/dock.rs	use egui::{vec2, Id, Order, Rect, Stroke};
