@@ -7372,6 +7372,8 @@ impl Play {
                     tint: horizon::tint_of(Some(*kind)),
                     flash,
                     marquee: 1.0,
+                    // (Print's ground stands behind a held start too.)
+                    ink: look::variants().floor_dots.then(|| print_ink(look::unit3(look::pal().ground), false, 0.0)),
                     ..Default::default()
                 };
                 start_ground(g, &params)
@@ -8161,17 +8163,7 @@ impl Play {
             tint: floor.tint,
             flash: 0.0,
             marquee,
-            ink: (flat.floor_dots && follows.is_some()).then(|| {
-                let p = look::pal();
-                backdrop::Ink {
-                    paper: floor.paper,
-                    navy: look::unit3(p.floor),
-                    red: look::unit3(p.floor_2),
-                    yellow: look::unit3(p.floor_line),
-                    bare: f32::from(u8::from(bare)),
-                    shift,
-                }
-            }),
+            ink: (flat.floor_dots && follows.is_some()).then(|| print_ink(floor.paper, bare, shift)),
         };
         core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
@@ -9291,6 +9283,19 @@ fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
     let t = g.ground.as_ref().unwrap();
     core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
     t.id
+}
+
+/// The look's inks for the printed ground (`backdrop::Ink`).
+fn print_ink(paper: [f32; 3], bare: bool, shift: f32) -> backdrop::Ink {
+    let p = look::pal();
+    backdrop::Ink {
+        paper,
+        navy: look::unit3(p.floor),
+        red: look::unit3(p.floor_2),
+        yellow: look::unit3(p.floor_line),
+        bare: f32::from(u8::from(bare)),
+        shift,
+    }
 }
 
 /// The menu's sound for a press.
