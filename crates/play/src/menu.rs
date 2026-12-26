@@ -758,12 +758,12 @@ pub(crate) fn side_panel(
             ui.allocate_rect(reg.panel, Sense::click_and_drag());
             let p = ui.painter().clone();
             p.add(
-                egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
+                egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: pal().shade_at(140) }
                     .as_shape(reg.panel, 0.0),
             );
             p.rect_filled(reg.panel, 0.0, pal().panel);
             p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
-            let rule = Stroke::new(1.0, Color32::from_white_alpha(20));
+            let rule = Stroke::new(1.0, pal().light(20));
             p.hline(reg.header.x_range(), reg.header.bottom(), rule);
             p.hline(reg.foot.x_range(), reg.foot.top(), rule);
             // The header: the game, then the page's heading.
@@ -789,7 +789,7 @@ pub(crate) fn side_panel(
                     vec2(32.0 * s, 32.0 * s),
                 );
                 let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
-                let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { pal().raised };
+                let fill = if resp.hovered() { pal().light(36) } else { pal().raised };
                 p.rect_filled(r, theme::ROW_RADIUS * s, fill);
                 p.text(
                     r.center() - vec2(1.0, 2.0 * s),
@@ -841,9 +841,9 @@ fn pill_sized(
             }
             None => {
                 if hover {
-                    p.rect_filled(rect, radius, Color32::from_white_alpha(18));
+                    p.rect_filled(rect, radius, pal().light(18));
                 }
-                p.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(51)), egui::StrokeKind::Inside);
+                p.rect_stroke(rect, radius, Stroke::new(1.0, pal().light(51)), egui::StrokeKind::Inside);
             }
         }
         let ink = if enabled { pal().text } else { pal().text_dim };
@@ -878,7 +878,7 @@ pub(crate) fn slot_card(
         p.rect_stroke(rect, radius, Stroke::new(2.0 * s, pal().accent), egui::StrokeKind::Inside);
     } else {
         let white = if r.hovered() { 14 } else { 8 };
-        p.rect_filled(rect, radius, Color32::from_white_alpha(white));
+        p.rect_filled(rect, radius, pal().light(white));
     }
     let pic = Rect::from_min_size(rect.min + vec2(8.0 * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
     match thumb {
@@ -904,11 +904,11 @@ pub(crate) fn slot_card(
     // A state made with a cheat on: a tag after the name.
     if info.is_some_and(|i| !i.cheats.is_empty()) {
         let font = FontId::new(11.0 * s, theme::bold());
-        let galley = p.layout_no_wrap("CHEATS".into(), font, theme::YELLOW);
+        let galley = p.layout_no_wrap("CHEATS".into(), font, pal().yellow);
         let tag =
             Rect::from_min_size(pos2(x + name_w + 10.0 * s, y + 3.0 * s), galley.size() + vec2(12.0 * s, 4.0 * s));
         p.rect_filled(tag, 4.0 * s, Color32::from_rgba_unmultiplied(255, 210, 63, 36));
-        p.galley(tag.min + vec2(6.0 * s, 2.0 * s), galley, theme::YELLOW);
+        p.galley(tag.min + vec2(6.0 * s, 2.0 * s), galley, pal().yellow);
     }
     y += 23.0 * s;
     if let Some(info) = info {

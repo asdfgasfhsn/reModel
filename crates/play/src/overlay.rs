@@ -257,9 +257,9 @@ pub fn status_of(speed_percent: Option<f64>, trouble: bool) -> Status {
 impl Status {
     fn colour(self) -> Color32 {
         match self {
-            Status::Good => theme::GREEN,
-            Status::Off => theme::YELLOW,
-            Status::Bad => theme::RED,
+            Status::Good => pal().green,
+            Status::Off => pal().yellow,
+            Status::Bad => pal().red,
             Status::Unknown => pal().text_dim,
         }
     }
@@ -478,10 +478,10 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
     let speed_text = speed.map_or("--".to_string(), |s| format!("{s:.0}%"));
     let speed_colour = match st {
         Status::Good | Status::Unknown => pal().text,
-        Status::Off => theme::YELLOW,
+        Status::Off => pal().yellow,
         Status::Bad => {
             if speed.is_some_and(|s| s < SPEED_RED) {
-                theme::RED
+                pal().red
             } else {
                 pal().text
             }
@@ -506,7 +506,7 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
             }
             if let Some(n) = &f.net {
                 parts.push((" · ".into(), pal().text_dim));
-                parts.push((format!("D {}", n.delay), if n.delay >= 6 { theme::YELLOW } else { pal().text_2 }));
+                parts.push((format!("D {}", n.delay), if n.delay >= 6 { pal().yellow } else { pal().text_2 }));
                 parts.push((" · ".into(), pal().text_dim));
                 parts.push((format!("held {:.0}%", n.held_pct), held_colour(n.held_pct)));
             }
@@ -552,9 +552,9 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
 
 fn held_colour(pct: f64) -> Color32 {
     if pct > crate::netverdict::HELD_RED {
-        theme::RED
+        pal().red
     } else if pct > crate::netverdict::HELD_NOTE {
-        theme::YELLOW
+        pal().yellow
     } else {
         pal().text_2
     }
@@ -661,9 +661,9 @@ fn paint_full(
     };
     kv(y + 1.25 * em, "Display", display, pal().text);
     let both = if c.dropped > 0 {
-        theme::RED
+        pal().red
     } else if c.late > 0 {
-        theme::YELLOW
+        pal().yellow
     } else {
         pal().text
     };
@@ -684,7 +684,7 @@ fn paint_full(
     let legend = [
         (pal().accent, "emulate"),
         (pal().primary, "draw"),
-        (theme::YELLOW, if f.gpu_measured { "GPU" } else { "GPU (n/a)" }),
+        (pal().yellow, if f.gpu_measured { "GPU" } else { "GPU (n/a)" }),
         (pal().text, "frame"),
     ];
     for (col, name) in legend {
@@ -725,7 +725,7 @@ fn paint_full(
         let frac = (a.queued / full).clamp(0.0, 1.0) as f32;
         let low = a.queued < a.aim * 0.33;
         let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
-        p.rect_filled(fill, 0.35 * em, if low { theme::RED } else { pal().accent });
+        p.rect_filled(fill, 0.35 * em, if low { pal().red } else { pal().accent });
         let aim_x = bar.left() + bar.width() * 0.5;
         p.line_segment(
             [pos2(aim_x, bar.top() - 0.2 * em), pos2(aim_x, bar.bottom() + 0.2 * em)],
@@ -736,16 +736,16 @@ fn paint_full(
             y,
             "Buffer",
             format!("{:.0} ms (aim {:.0})", a.queued * 1000.0, a.aim * 1000.0),
-            if low { theme::RED } else { pal().text },
+            if low { pal().red } else { pal().text },
         );
-        kv(y + 1.25 * em, "Underruns", a.underruns.to_string(), if a.underruns > 0 { theme::RED } else { pal().text });
+        kv(y + 1.25 * em, "Underruns", a.underruns.to_string(), if a.underruns > 0 { pal().red } else { pal().text });
         // In a network game the pitch is shown as measured, against the arcade clock.
         let (k, v) = if net.is_some() {
             ("Pitch vs arcade clock", format!("{:.4}  {:+.1}%", a.ratio, (a.ratio - 1.0) * 100.0))
         } else {
             ("Pitch", format!("{:.4}", a.ratio))
         };
-        let col = if net.is_some() && (a.ratio - 1.0).abs() > 0.01 { theme::YELLOW } else { pal().text };
+        let col = if net.is_some() && (a.ratio - 1.0).abs() > 0.01 { pal().yellow } else { pal().text };
         kv(y + 2.5 * em, k, v, col);
         y += 3.75 * em;
     }
@@ -756,7 +756,7 @@ fn paint_full(
         section(p, em, left, right, y, "Network", &format!("{} players", n.players));
         y += sec_h + 0.35 * em;
         let vh = vg.size().y.max(em);
-        let dot = if n.verdict.wrong() { theme::RED } else { theme::GREEN };
+        let dot = if n.verdict.wrong() { pal().red } else { pal().green };
         p.circle_filled(pos2(left + 0.4 * em, y + 0.5 * em), 0.3 * em, dot);
         p.galley(pos2(left + 1.3 * em, y), vg, pal().text_2);
         y += vh + 0.5 * em;
@@ -765,16 +765,16 @@ fn paint_full(
             y,
             &if n.auto { format!("Delay (auto, {})", n.profile.name()) } else { "Delay (fixed)".to_string() },
             format!("{}{} · {ms:.0} ms", n.delay, if n.at_limit { " (limit)" } else { "" }),
-            if n.delay >= 6 { theme::YELLOW } else { pal().text },
+            if n.delay >= 6 { pal().yellow } else { pal().text },
         );
         kv(
             y + 1.25 * em,
             "Held, 10 s",
             format!("{} of {} · {:.0}%", n.held_count, n.strip.len().max(1), n.held_pct),
             if n.held_pct > crate::netverdict::HELD_RED {
-                theme::RED
+                pal().red
             } else if n.held_pct > crate::netverdict::HELD_NOTE {
-                theme::YELLOW
+                pal().yellow
             } else {
                 pal().text
             },
@@ -792,7 +792,7 @@ fn paint_full(
             y + 1.25 * em,
             n.verdict.label,
             n.verdict.row.clone(),
-            if n.verdict.wrong() { theme::RED } else { pal().text },
+            if n.verdict.wrong() { pal().red } else { pal().text },
         );
     }
 }
@@ -815,7 +815,7 @@ fn strip(p: &Painter, em: f32, r: Rect, holds: &[u16]) {
         }
         let h = (v as f32 / 40.0).min(1.0) * r.height();
         let h = h.max(0.15 * em);
-        let col = if v > 174 { theme::RED } else { theme::YELLOW };
+        let col = if v > 174 { pal().red } else { pal().yellow };
         p.rect_filled(
             Rect::from_min_max(
                 pos2(r.left() + k as f32 * w, r.bottom() - h),
@@ -832,8 +832,8 @@ fn strip(p: &Painter, em: f32, r: Rect, holds: &[u16]) {
 /// the named machine and the seconds waited), else the verdict's cause when something is wrong.
 fn badge_cause(verdict: &crate::netverdict::Verdict, waiting: Option<&str>) -> Option<(String, Color32)> {
     match waiting {
-        Some(w) => Some((w.to_string(), theme::YELLOW)),
-        None if verdict.wrong() => Some((verdict.cause.clone(), theme::RED)),
+        Some(w) => Some((w.to_string(), pal().yellow)),
+        None if verdict.wrong() => Some((verdict.cause.clone(), pal().red)),
         None => None,
     }
 }
@@ -861,7 +861,7 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
         let players = if n.players == 1 { "1 player".to_string() } else { format!("{} players", n.players) };
         parts.push((format!("Link · {players}"), font.clone(), dim));
         sep(&mut parts);
-        parts.push((format!("Delay {}", n.delay), font.clone(), if n.delay >= 6 { theme::YELLOW } else { dim }));
+        parts.push((format!("Delay {}", n.delay), font.clone(), if n.delay >= 6 { pal().yellow } else { dim }));
         sep(&mut parts);
         parts.push((n.rtt_ms.map_or("- ms".to_string(), |r| format!("{r:.0} ms")), font.clone(), dim));
         if let Some((c, col)) = &cause {
@@ -899,16 +899,16 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
         rect,
         size.y / 2.0,
         pal().panel.gamma_multiply(0.86),
-        Stroke::new(1.0, if wrong { alpha(theme::RED, 0.6) } else { pal().panel_edge }),
+        Stroke::new(1.0, if wrong { alpha(pal().red, 0.6) } else { pal().panel_edge }),
         egui::StrokeKind::Inside,
     );
     let mid = rect.center().y;
     let dot_col = if wrong {
-        theme::RED
+        pal().red
     } else if cause.is_some() {
-        theme::YELLOW
+        pal().yellow
     } else {
-        theme::GREEN
+        pal().green
     };
     painter.circle_filled(pos2(rect.left() + pad.x + dot / 2.0, mid), dot / 2.0, dot_col);
     let mut x = rect.left() + pad.x + dot + gap;
@@ -960,11 +960,11 @@ fn graph(p: &Painter, em: f32, r: Rect, c: &Collector, target_fps: f64) {
             p.add(Shape::line(pts, Stroke::new(1.2, col)));
         }
     };
-    line(gpu, theme::YELLOW);
+    line(gpu, pal().yellow);
     line(interval, pal().text);
     for (ms, col, label) in [
         (frame, alpha(pal().text, 0.35), format!("{frame:.1} ms")),
-        (frame * 2.0, alpha(theme::RED, 0.45), "2 frames".to_string()),
+        (frame * 2.0, alpha(pal().red, 0.45), "2 frames".to_string()),
     ] {
         let pts = [pos2(r.left(), y(ms)), pos2(r.right(), y(ms))];
         p.extend(Shape::dashed_line(&pts, Stroke::new(1.0, col), 4.0, 4.0));
@@ -987,11 +987,11 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms
         let h = ((n as f32 + 1.0).log10() / top) * (r.height() - label_h - 2.0);
         let ms = i as f64;
         let col = if ms + 1.0 >= late_ms {
-            theme::RED
+            pal().red
         } else if (ms + 0.5 - frame_ms).abs() < 1.2 {
             pal().accent
         } else {
-            theme::YELLOW
+            pal().yellow
         };
         let x = r.left() + i as f32 * bw;
         let bottom = r.bottom() - label_h;
@@ -1065,13 +1065,13 @@ mod tests {
             assert_eq!(v.kind, Kind::Network, "setup: no records at {secs} s");
             let w = waiting_text(&["P1"], secs);
             let (shown, col) = badge_cause(&v, Some(&w)).unwrap();
-            assert_eq!((shown.as_str(), col), (text, theme::YELLOW));
+            assert_eq!((shown.as_str(), col), (text, pal().yellow));
         }
         // Not waiting: the verdict's cause when wrong, nothing when fine.
         let fine = decide(&base);
         assert_eq!(badge_cause(&fine, None), None);
         let wrong = decide(&Input { stopped_s: Some(0.2), ..base.clone() });
-        assert_eq!(badge_cause(&wrong, None), Some(("This machine paused for 0.2 s".to_string(), theme::RED)));
+        assert_eq!(badge_cause(&wrong, None), Some(("This machine paused for 0.2 s".to_string(), pal().red)));
     }
 
     #[test]

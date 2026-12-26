@@ -320,7 +320,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (d, "list")
             }
             Control::Link { .. } if armed => {
-                (chip(&mut pen, &at, "Press again to confirm", pen::YELLOW, pen::YELLOW, 30.0), "link")
+                (chip(&mut pen, &at, "Press again to confirm", pal().yellow, pal().yellow, 30.0), "link")
             }
             Control::Link { value, chevron, attention, .. } => {
                 let end = slots.value_right;
@@ -342,7 +342,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             }
             Control::Binding { input, gone, listening: l, .. } => {
                 let d = match (&listening, l) {
-                    (Some(prompt), Some(_)) => chip(&mut pen, &at, prompt, pen::YELLOW, pen::YELLOW, 30.0),
+                    (Some(prompt), Some(_)) => chip(&mut pen, &at, prompt, pal().yellow, pal().yellow, 30.0),
                     _ => {
                         let text = if input.is_empty() { "Not set" } else { input };
                         let ink = if *gone || input.is_empty() { pal().text_off } else { pal().text };
@@ -361,7 +361,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                         pos2(slots.value_right, rect.center().y + h / 2.0),
                     );
                     pen.fill(r, grid::RADIUS, pen::white(15));
-                    pen.outline(r, grid::RADIUS, 1.0, pen::YELLOW);
+                    pen.outline(r, grid::RADIUS, 1.0, pal().yellow);
                     typed_in = Some(r);
                     Drawn { start: r.left(), end: r.right(), baseline: Some(slots.baseline) }
                 } else {

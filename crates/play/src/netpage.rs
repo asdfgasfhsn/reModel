@@ -364,7 +364,7 @@ impl NetPage {
                         }
                     }
                     NetState::Failed(e) => {
-                        ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(theme::YELLOW));
+                        ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(pal().yellow));
                         ui.add_space(12.0 * s);
                         if focus.menu_row(ui, "Back", "") {
                             state_back = true;
@@ -373,7 +373,7 @@ impl NetPage {
                 }
                 if let Some(n) = note.as_ref() {
                     ui.add_space(8.0 * s);
-                    ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(theme::YELLOW));
+                    ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(pal().yellow));
                 }
             });
             false

@@ -357,20 +357,15 @@ impl PlayersScreen {
         let sel = self.sel == i && !self.on_button;
         let radius = 18.0 * u;
         if held.is_some() {
-            p.rect_filled(rect, radius, Color32::from_white_alpha(if r.hovered() { 30 } else { 22 }));
+            p.rect_filled(rect, radius, pal().light(if r.hovered() { 30 } else { 22 }));
         } else {
-            p.rect_filled(rect, radius, Color32::from_white_alpha(8));
+            p.rect_filled(rect, radius, pal().light(8));
         }
         if sel {
             p.rect_stroke(rect, radius, Stroke::new(2.5 * u, pal().accent), StrokeKind::Inside);
         } else if held.is_none() {
             let pts = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
-            p.extend(egui::Shape::dashed_line(
-                &pts,
-                Stroke::new(1.6 * u, Color32::from_white_alpha(46)),
-                10.0 * u,
-                7.0 * u,
-            ));
+            p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.6 * u, pal().light(46)), 10.0 * u, 7.0 * u));
         }
         let pad = 22.0 * u;
         let ink = if held.is_some() { color } else { color.gamma_multiply(0.35) };
@@ -390,7 +385,7 @@ impl PlayersScreen {
         );
         match held {
             Some((name, detail)) => {
-                p.rect_filled(strip, 12.0 * u, Color32::from_white_alpha(14));
+                p.rect_filled(strip, 12.0 * u, pal().light(14));
                 let icon = Rect::from_min_size(strip.min + vec2(12.0 * u, 14.0 * u), vec2(60.0 * u, 44.0 * u));
                 p.rect_filled(icon, 8.0 * u, color);
                 let kb = seats.held(i) == Some(Who::Keyboard);
@@ -404,9 +399,9 @@ impl PlayersScreen {
                 let lamp = pos2(strip.right() - 18.0 * u, strip.center().y);
                 let lit = seats.lit(i);
                 if lit {
-                    p.circle_filled(lamp, 12.0 * u, theme::GREEN.gamma_multiply(0.25));
+                    p.circle_filled(lamp, 12.0 * u, pal().green.gamma_multiply(0.25));
                 }
-                p.circle_filled(lamp, 6.5 * u, if lit { theme::GREEN } else { Color32::from_white_alpha(40) });
+                p.circle_filled(lamp, 6.5 * u, if lit { pal().green } else { pal().light(40) });
                 let room = lamp.x - 16.0 * u - (icon.right() + 14.0 * u);
                 let detail = if kb { view.keys.to_string() } else { detail };
                 let font = FontId::new(20.0 * u, theme::bold());

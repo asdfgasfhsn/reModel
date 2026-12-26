@@ -53,11 +53,7 @@ pub(super) fn show(
     let s = cx.s;
     cx.accent = Some(game.accent);
     // The game behind, dimmed.
-    crate::stage::ground(ui.painter()).rect_filled(
-        crate::stage::to_window(ui.ctx(), screen),
-        0.0,
-        Color32::from_black_alpha(176),
-    );
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pal().shade_at(176));
     let (mut at, mut sheet) = columns(screen, s);
     // The wide sheet: the settings page's own list and panel on it.
     let wide = page.stage.then(|| settings::columns(screen, s, true));

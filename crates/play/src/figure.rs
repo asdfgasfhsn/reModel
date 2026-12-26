@@ -646,7 +646,7 @@ pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> 
         let (fill, ink, stroke) = if lit {
             (pal().accent, pal().ink, Stroke::NONE)
         } else if clash {
-            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), theme::YELLOW, Stroke::new(2.0 * s, theme::YELLOW))
+            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), pal().yellow, Stroke::new(2.0 * s, pal().yellow))
         } else if bound {
             (pal().accent_at(60), pal().text, Stroke::new(1.5 * s, pal().accent_at(150)))
         } else {

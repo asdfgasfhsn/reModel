@@ -104,7 +104,7 @@ fn steps(ui: &mut egui::Ui, n: usize) {
                 pos2(rect.left() + k as f32 * 20.0 * s, rect.center().y - 2.0 * s),
                 vec2(16.0 * s, 4.0 * s),
             );
-            let c = if k < n { pal().accent } else { Color32::from_white_alpha(40) };
+            let c = if k < n { pal().accent } else { pal().light(40) };
             ui.painter().rect_filled(r, 2.0 * s, c);
         }
     });
@@ -132,11 +132,11 @@ fn switch(p: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
     let fill = if !enabled && on {
         pal().accent.gamma_multiply(0.45)
     } else if !enabled {
-        Color32::from_white_alpha(14)
+        pal().light(14)
     } else if on {
         pal().accent
     } else {
-        Color32::from_white_alpha(40)
+        pal().light(40)
     };
     p.rect_filled(rect, theme::ROW_RADIUS * s, fill);
     let knob = if on { rect.right() - 10.0 * s } else { rect.left() + 10.0 * s };
@@ -366,7 +366,7 @@ impl Menu {
                 });
             });
             let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
             let (pad, h) = (20.0 * s, 44.0 * s);
             let r = Rect::from_min_size(
                 pos2(foot.left() + pad, foot.center().y - h / 2.0),
@@ -502,7 +502,7 @@ impl Menu {
                 });
             });
             let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
             let pad = 20.0 * s;
             let text = format!(
                 "Nothing is sent. The report is saved as a file you attach yourself. About {} before zipping.",
@@ -608,7 +608,7 @@ impl Menu {
                 });
             });
             let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
             let (pad, h) = (20.0 * s, 40.0 * s);
             let r = Rect::from_min_size(
                 pos2(foot.left() + pad, foot.center().y - h / 2.0),
@@ -654,7 +654,7 @@ impl Menu {
                             let size = std::fs::metadata(p).map_or(0, |m| m.len() as usize);
                             (format!("{} ({})", redact.apply(&p.display().to_string()), human(size)), pal().text)
                         }
-                        Some(Err(e)) => (e.clone(), theme::RED),
+                        Some(Err(e)) => (e.clone(), pal().red),
                         None => (String::new(), pal().text),
                     };
                     ui.horizontal(|ui| {
@@ -716,7 +716,7 @@ impl Menu {
                 });
             });
             let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
             let galley = ui.painter().layout(
                 "On GitHub, describe what happened and drag the file into Logs. The form is not filled with log text."
                     .to_string(),
@@ -814,7 +814,7 @@ impl Menu {
                 });
             });
             let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
+            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
             let (pad, gap, h) = (16.0 * s, 8.0 * s, 38.0 * s);
             let w = (foot.width() - 2.0 * pad - gap) / 2.0;
             let at = |col: f32, row: f32| {
@@ -907,7 +907,7 @@ fn act_row(ui: &mut egui::Ui, a: &Act, s: f32) {
         FontId::new(12.0 * s, FontFamily::Proportional),
         pal().text_dim,
     );
-    let short = if a.short > 0 { theme::YELLOW } else { pal().text_dim };
+    let short = if a.short > 0 { pal().yellow } else { pal().text_dim };
     let line = format!("presses {} · held a frame or more {} · too short {}", a.presses, a.reached, a.short);
     p.text(
         rect.left_bottom() + vec2(16.0 * s, -8.0 * s),
@@ -926,7 +926,7 @@ fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
     p.rect_filled(
         Rect::from_center_size(pos2(rect.right() - 18.0 * s, rect.top() + 18.0 * s), vec2(10.0 * s, 10.0 * s)),
         2.0 * s,
-        if lit { theme::GREEN } else { Color32::from_white_alpha(40) },
+        if lit { pal().green } else { pal().light(40) },
     );
     let mut job = egui::text::LayoutJob::single_section(
         d.name.clone(),
@@ -943,7 +943,7 @@ fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
         FontId::new(12.0 * s, FontFamily::Proportional),
         pal().text_dim,
     );
-    let short = if d.short() > 0 { theme::YELLOW } else { pal().text_dim };
+    let short = if d.short() > 0 { pal().yellow } else { pal().text_dim };
     p.text(
         rect.left_top() + vec2(16.0 * s, 42.0 * s),
         Align2::LEFT_TOP,
@@ -960,7 +960,7 @@ fn warn_row(ui: &mut egui::Ui, text: &str, s: f32) {
             egui::Label::new(
                 egui::RichText::new(format!("! {text}"))
                     .font(FontId::new(13.0 * s, FontFamily::Proportional))
-                    .color(theme::YELLOW),
+                    .color(pal().yellow),
             )
             .wrap(),
         );

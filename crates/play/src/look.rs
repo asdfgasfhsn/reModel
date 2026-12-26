@@ -119,6 +119,17 @@ palette! {
     cab_side, "cab-side", rgb(0x11, 0x16, 0x20);
     cab_glass, "cab-glass", rgb(0x07, 0x09, 0x0e);
     cab_line, "cab-line", rgb(0xdf, 0xe5, 0xf0);
+    /// Scrims over a picture or a page, and shadows: thinned where used.
+    shade, "shade", rgb(0, 0, 0);
+    /// Wrong, short of something, and well.
+    red, "red", rgb(255, 42, 61);
+    yellow, "yellow", rgb(255, 210, 63);
+    green, "green", rgb(47, 211, 107);
+    /// The pad's face buttons, as a cap or a chip shows them.
+    cap_a, "cap-a", rgb(47, 211, 107);
+    cap_b, "cap-b", rgb(255, 77, 94);
+    cap_x, "cap-x", rgb(58, 160, 255);
+    cap_y, "cap-y", rgb(255, 210, 63);
 }
 
 impl Palette {
@@ -146,6 +157,10 @@ impl Palette {
 
     pub fn deep_at(&self, a: u8) -> Color32 {
         at(self.deep, a)
+    }
+
+    pub fn shade_at(&self, a: u8) -> Color32 {
+        at(self.shade, a)
     }
 
     pub fn rail_at(&self, a: u8) -> Color32 {
@@ -356,8 +371,9 @@ mod tests {
 
     #[test]
     fn thinned_white_is_egui_white() {
-        for a in [8, 20, 26, 140, 255] {
+        for a in 0..=255 {
             assert_eq!(DEFAULT.light(a), Color32::from_white_alpha(a));
+            assert_eq!(DEFAULT.shade_at(a), Color32::from_black_alpha(a));
         }
     }
 }

@@ -9,6 +9,7 @@ use super::{Action, Mode, Row};
 use crate::kit::spec::{self, Control, Layout, Screen};
 use crate::kit::{Event, Input, Kit, Press, Source, Value};
 use crate::launcher::Nav;
+use crate::look::pal;
 use egui::{vec2, Color32, Id, Order, Rect, Stroke};
 use std::time::Instant;
 
@@ -293,7 +294,7 @@ impl Mode {
 /// The thirds over `r`.
 fn paint_grid(ctx: &egui::Context, r: Rect) {
     let p = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::unique("photo-thirds")));
-    let line = Stroke::new(1.0, Color32::from_white_alpha(90));
+    let line = Stroke::new(1.0, pal().light(90));
     for k in 1..3 {
         let f = k as f32 / 3.0;
         let x = r.left() + r.width() * f;

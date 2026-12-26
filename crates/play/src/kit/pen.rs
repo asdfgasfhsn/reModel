@@ -9,8 +9,6 @@ use crate::theme;
 use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape, Stroke, StrokeKind};
 use std::sync::Arc;
 
-pub use crate::theme::YELLOW;
-
 /// A picture dimmed to `level`, shown at `strength` (0 to 1).
 pub fn shaded(level: u8, strength: f32) -> Color32 {
     Color32::from_gray(level).gamma_multiply(strength)
@@ -18,7 +16,7 @@ pub fn shaded(level: u8, strength: f32) -> Color32 {
 
 /// Black over a picture, at `a`.
 pub fn veil(a: u8) -> Color32 {
-    Color32::from_black_alpha(a)
+    pal().shade_at(a)
 }
 
 /// The logo's red, at `a`: the rail and its glow.
@@ -37,7 +35,7 @@ pub const PICTURE: Color32 = Color32::WHITE;
 
 /// A hairline.
 pub fn black(a: u8) -> Color32 {
-    Color32::from_black_alpha(a)
+    pal().shade_at(a)
 }
 
 pub fn line() -> Color32 {

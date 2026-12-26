@@ -131,7 +131,7 @@ pub fn paint(ctx: &egui::Context, mode: &Mode, picture: Option<[f32; 4]>) {
                             ui.label(
                                 egui::RichText::new("OPERATOR MENU")
                                     .font(FontId::new(15.0 * s, theme::bold()))
-                                    .color(theme::YELLOW),
+                                    .color(pal().yellow),
                             );
                             if let Some(lead) = lead {
                                 ui.label(

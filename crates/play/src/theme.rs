@@ -92,7 +92,7 @@ pub fn px(ctx: &Context, v: f32) -> f32 {
 }
 
 fn shadow(offset_y: i8, blur: u8, alpha: u8) -> egui::Shadow {
-    egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: Color32::from_black_alpha(alpha) }
+    egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: pal().shade_at(alpha) }
 }
 
 /// egui's style at scale `s`: the palette, the type scale (body 16, small
@@ -104,7 +104,7 @@ fn style_at(ctx: &Context, s: f32) {
         v.window_fill = pal().panel;
         v.panel_fill = pal().panel;
         v.extreme_bg_color = pal().ground;
-        v.faint_bg_color = Color32::from_white_alpha(8);
+        v.faint_bg_color = pal().light(8);
         v.window_stroke = Stroke::new(1.0, pal().panel_edge);
         v.window_corner_radius = (CARD_RADIUS * s).into();
         v.menu_corner_radius = (ROW_RADIUS * s).into();
@@ -115,14 +115,14 @@ fn style_at(ctx: &Context, s: f32) {
         v.override_text_color = Some(pal().text);
         let r: egui::CornerRadius = (ROW_RADIUS * s).into();
         let w = &mut v.widgets;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(28));
+        w.noninteractive.bg_stroke = Stroke::new(1.0, pal().light(28));
         for x in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
             x.corner_radius = r;
         }
         w.inactive.bg_fill = pal().raised;
         w.inactive.weak_bg_fill = pal().raised;
-        w.hovered.bg_fill = Color32::from_white_alpha(36);
-        w.hovered.weak_bg_fill = Color32::from_white_alpha(36);
+        w.hovered.bg_fill = pal().light(36);
+        w.hovered.weak_bg_fill = pal().light(36);
         w.hovered.bg_stroke = Stroke::new(1.0, pal().accent);
         w.active.bg_fill = pal().accent_at(70);
         w.active.weak_bg_fill = pal().accent_at(70);
@@ -228,7 +228,7 @@ pub fn menu_row_with(ui: &mut Ui, id: egui::Id, label: &str, hint: &str, focused
     if focused {
         menu_row_focus(p, rect, s);
     } else if r.hovered() && enabled {
-        p.rect_filled(rect, ROW_RADIUS * s, Color32::from_white_alpha(14));
+        p.rect_filled(rect, ROW_RADIUS * s, pal().light(14));
     }
     let pad = 20.0 * s;
     let (c1, c2) = if enabled { (pal().text, pal().text_dim) } else { (pal().text_dim, pal().text_off) };
@@ -263,7 +263,7 @@ pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focuse
     if focused {
         menu_row_focus(p, rect, s);
     } else if r.hovered() && enabled {
-        p.rect_filled(rect, ROW_RADIUS * s, Color32::from_white_alpha(14));
+        p.rect_filled(rect, ROW_RADIUS * s, pal().light(14));
     }
     let pad = 20.0 * s;
     let width = (rect.width() - 2.0 * pad - inset * s).max(10.0);
@@ -317,10 +317,10 @@ impl<'a> Chip<'a> {
     /// The cap's text and, for a face button, its colour.
     fn face(self) -> (&'a str, Option<Color32>) {
         match self {
-            Chip::A => ("A", Some(GREEN)),
-            Chip::B => ("B", Some(Color32::from_rgb(255, 77, 94))),
-            Chip::X => ("X", Some(Color32::from_rgb(58, 160, 255))),
-            Chip::Y => ("Y", Some(YELLOW)),
+            Chip::A => ("A", Some(pal().cap_a)),
+            Chip::B => ("B", Some(pal().cap_b)),
+            Chip::X => ("X", Some(pal().cap_x)),
+            Chip::Y => ("Y", Some(pal().cap_y)),
             Chip::Menu => ("≡", None),
             Chip::LeftRight => ("◂ ▸", None),
             Chip::Key(k) => (k, None),
@@ -381,11 +381,8 @@ pub fn paint_chip_at(p: &Painter, chip: Chip, at: egui::Pos2, s: f32, d: f32) {
         return;
     }
     let r = Rect::from_min_size(pos2(at.x, at.y - d / 2.0), vec2(w, d));
-    let (fill, ink) = if chip == Chip::Menu {
-        (Color32::from_rgb(230, 235, 245), pal().ink)
-    } else {
-        (Color32::from_white_alpha(36), pal().text)
-    };
+    let (fill, ink) =
+        if chip == Chip::Menu { (Color32::from_rgb(230, 235, 245), pal().ink) } else { (pal().light(36), pal().text) };
     p.rect_filled(r, 2.0 * s, fill);
     if chip == Chip::LeftRight {
         // Two painted arrows: the bundled fonts may lack the glyphs.

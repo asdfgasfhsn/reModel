@@ -30,8 +30,7 @@ fn dim(ui: &Ui, screen: Rect) {
 
 fn boxed(pen: &mut Pen, r: Rect) {
     pen.p.add(
-        egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: Color32::from_black_alpha(150) }
-            .as_shape(r, RADIUS * pen.s),
+        egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: pal().shade_at(150) }.as_shape(r, RADIUS * pen.s),
     );
     pen.fill(r, RADIUS, pal().boxed);
     pen.outline(r, RADIUS, 1.0, pal().panel_edge);
@@ -130,7 +129,7 @@ fn search(cx: &mut Cx, ui: &mut Ui, owner: &str, query: &str, r: Rect) {
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(r, grid::RADIUS, pen::white(15));
-        pen.outline(r, grid::RADIUS, 1.0, pen::YELLOW);
+        pen.outline(r, grid::RADIUS, 1.0, pal().yellow);
     }
     let (seen, mut text) = match cx.st.search.take() {
         // The caller has not changed it: keep what is being typed.

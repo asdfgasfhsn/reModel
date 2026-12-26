@@ -77,10 +77,10 @@ impl Pen<'_> {
         let r = Rect::from_min_size(pos2(x, y - h / 2.0), vec2(w, h));
         let base = self.centre_baseline(y, grid::CAP_SIZE);
         let face = match c {
-            Cap::A => Some(("A", crate::theme::GREEN)),
-            Cap::B => Some(("B", egui::Color32::from_rgb(255, 77, 94))),
-            Cap::X => Some(("X", egui::Color32::from_rgb(58, 160, 255))),
-            Cap::Y => Some(("Y", pen::YELLOW)),
+            Cap::A => Some(("A", pal().cap_a)),
+            Cap::B => Some(("B", pal().cap_b)),
+            Cap::X => Some(("X", pal().cap_x)),
+            Cap::Y => Some(("Y", pal().cap_y)),
             _ => None,
         };
         if let Some((letter, fill)) = face {

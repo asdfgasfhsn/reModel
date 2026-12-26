@@ -57,7 +57,7 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
         pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
         let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
         pen.fill(bar, 3.0, pen::white(20));
-        let ink = if meter.watched { pen::YELLOW } else { pal().accent };
+        let ink = if meter.watched { pal().yellow } else { pal().accent };
         let v = meter.value.clamp(-1.0, 1.0);
         let (from, to) = if meter.centred {
             let mid = bar.center().x;
