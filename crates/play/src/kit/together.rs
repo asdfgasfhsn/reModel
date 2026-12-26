@@ -360,6 +360,8 @@ fn lobby(
         pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
         // (One that runs past the edge is that much fainter.)
         let past = ((r.right() - right) / r.width()).clamp(0.0, 1.0);
+        // (Print does not fade: it is cut at the frame's edge.)
+        let past = if crate::look::printed() { 0.0 } else { past };
         pen.p.multiply_opacity((1.0 - off / SLIDE) * (1.0 - past * PAST));
         card(&mut pen, r, host, t.at == (LOBBY, i));
     }
@@ -387,7 +389,7 @@ fn lobby(
 /// A hosted game: its poster, title, who hosts it and the places.
 fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
     let s = pen.s;
-    if lit {
+    if lit && !crate::look::printed() {
         let glow =
             egui::epaint::RectShape::filled(r.expand(2.0 * s), grid::RADIUS * s, pal().accent.gamma_multiply(0.42))
                 .with_blur_width(22.0 * s);
@@ -488,7 +490,8 @@ fn shelf(
     // Where the row goes on, its posters fade into the floor: by their own
     // alpha, so that no edge of a shade shows against it.
     let from = right + (SPILL - FADE) * s;
-    let more = ((end - shift) / step).clamp(0.0, 1.0);
+    let printed = crate::look::printed();
+    let more = if printed { 0.0 } else { ((end - shift) / step).clamp(0.0, 1.0) };
     let alpha = |x: f32| 1.0 - more * ((x - from) / (FADE * s)).clamp(0.0, 1.0);
     // (The lit one last, over its neighbours.)
     let others = (0..shelf.items.len()).filter(|&i| !(here && i == col));
@@ -505,11 +508,13 @@ fn shelf(
         }
         let fades = !lit && more > 0.0 && r.right() > from;
         let mut pen = Pen::new(ui, s, log);
-        let clip = view.intersect(pen.p.clip_rect());
+        // (Crop marks stand outside a printed row's frame.)
+        let frame = if lit && printed { view.expand(8.0 * s) } else { view };
+        let clip = frame.intersect(pen.p.clip_rect());
         let solid =
             if fades { Rect::from_min_max(clip.min, pos2(from.min(clip.right()), clip.bottom())) } else { clip };
         pen.p = pen.p.with_clip_rect(solid);
-        if lit {
+        if lit && !printed {
             let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 4.0 * s, pal().accent.gamma_multiply(0.45))
                 .with_blur_width(26.0 * s);
             pen.p.add(glow);
@@ -517,13 +522,19 @@ fn shelf(
         // (A small shelf's titles can't be read: its heading names the game.)
         let item = &shelf.items[i];
         let tile = if large > 0.5 { &item.titled } else { &item.plain };
-        let dark = if here { DARK_HERE } else { DARK_AWAY };
+        let dark = match (printed, here) {
+            (true, _) => 0,
+            (_, true) => DARK_HERE,
+            _ => DARK_AWAY,
+        };
         if fades {
             poster::draw(&mut pen, r, &Tile { title: None, ..tile.clone() });
         } else {
             poster::draw(&mut pen, r, tile);
         }
-        if lit {
+        if lit && printed {
+            pen.marked(r);
+        } else if lit {
             pen.outline(r.expand(2.0 * s), 4.0, 2.0, pal().accent);
         } else {
             pen.fill(r, 4.0, pen::veil(dark));

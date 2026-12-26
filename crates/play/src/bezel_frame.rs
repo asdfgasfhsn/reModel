@@ -490,7 +490,6 @@ pub(crate) const P_COUNTS: usize = P_ROWS + MAX_ROWS * 4;
 pub(crate) const P_EDGES: usize = P_COUNTS + MAX_ROWS;
 
 include!(concat!(env!("OUT_DIR"), "/frames.rs"));
-include!(concat!(env!("OUT_DIR"), "/ink_frames.rs"));
 
 /// The prefix of a built-in frame's name in the menu and in a pick: not a plain file name
 /// (it has a colon), so it can never be one of the player's files.
@@ -528,38 +527,35 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
 }
 
-/// Whether the look's own frames are used in a game. Off until their art is
-/// done again: a game keeps the frame it has in the default look.
-const INK_BEZELS: bool = false;
-
-/// The Three inks frame for `game`: its own, else its kind of game's, else
-/// the look's plain one.
+/// The Three inks frame for `game`: its kind of cabinet's, drawn here in the
+/// look's inks (`ink_bezel`), with no lamps and no live lighting.
 fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
-    let kind = romset::games::find(game.id).ok().map(|g| match g.kind {
-        romset::Kind::Racing => "kind-racing",
-        romset::Kind::Fighting => "kind-fighting",
-        romset::Kind::Shooting => "kind-shooting",
-        romset::Kind::Sports => "kind-sports",
-    });
-    let names = [Some(game.id), game.parent, kind, Some("plain")];
-    let f = names.into_iter().flatten().find_map(|n| INK_FRAMES.iter().find(|f| f.0 == n))?;
-    let name = format!("{BUILT_IN}three inks {}", f.0);
-    let loaded = bezel::frame::load_art_bytes(&format!("{}.webp", f.0), f.1, Some(f.2));
-    let (art, sidecar, notes) = loaded.map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
-    for n in notes {
-        eprintln!("bezel: {name}: {n}");
-    }
+    let kind = romset::games::find(game.id).ok()?.kind;
+    let pal = crate::look::Look::ThreeInks.palette();
+    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+    let inks = crate::ink_bezel::Inks {
+        paper: rgb(pal.ground),
+        navy: rgb(pal.floor),
+        red: rgb(pal.floor_2),
+        yellow: rgb(pal.floor_line),
+    };
+    let art = crate::ink_bezel::paint(kind, inks);
+    let what = match kind {
+        romset::Kind::Racing => "driving",
+        romset::Kind::Fighting => "fighting",
+        romset::Kind::Shooting => "gun",
+        romset::Kind::Sports => "sport",
+    };
+    let name = format!("{BUILT_IN}three inks {what}");
+    let text = "lighting = off\nwide = wings\nwing = both side.png seamless\n";
+    let (sidecar, _) = Sidecar::parse(text);
     let wings = [0, 1].map(|i| {
         let w = sidecar.wings[i].as_ref()?;
-        let (pic, decoded) = bezel::frame::load_extra_bytes(&w.file, f.3, WING_SHAPE)
-            .map_err(|e| eprintln!("bezel: {name}: {e}"))
-            .ok()?;
-        let mut t = Tex::from_rgba(pic.size, &pic.rgba);
-        if pic.size != [decoded[0] as usize, decoded[1] as usize] {
-            t.decoded = decoded;
-        }
-        Some((t, w.inner_left, w.seamless))
+        Some((Tex::from_rgba(art.wing_size, &art.wing), w.inner_left, w.seamless))
     });
+    let art = bezel::frame::from_pixels(&name, art.size, art.rgba, Some(art.window))
+        .map_err(|e| eprintln!("bezel: {name}: {e}"))
+        .ok()?;
     Some(Frame::new(name, art, sidecar, Extras { wings, ..Extras::default() }, None))
 }
 
@@ -588,9 +584,8 @@ pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<
     lookup_in(dir, game, pick, crate::look::chosen())
 }
 
-/// [`lookup`] in `look`: with [`INK_BEZELS`], its frames stand in for the
-/// built-in ones where the player has chosen none (a pick or a file of theirs
-/// always wins).
+/// [`lookup`] in `look`: a look's own frames stand in for the built-in ones
+/// where the player has chosen none (a pick or a file of theirs always wins).
 fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate::look::Look) -> Option<Frame> {
     // A pick of a built-in frame: used if it loads, else the automatic choice.
     if let Some(name) = pick.strip_prefix(BUILT_IN) {
@@ -615,7 +610,7 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
-    if INK_BEZELS && look == crate::look::Look::ThreeInks {
+    if look == crate::look::Look::ThreeInks {
         if let Some(f) = ink_frame(game) {
             eprintln!("bezel: {} uses {}", game.id, f.name);
             return Some(f);
@@ -1239,19 +1234,21 @@ mod tests {
         Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
     }
 
-    /// Every kind of game has an ink frame with both its side panels; a file
-    /// of the player's still wins.
+    /// Every kind of game has an ink frame with both its side panels, the
+    /// look's own; a file of the player's still wins.
     #[test]
-    fn three_inks_frames_are_there_and_switched_off() {
+    fn three_inks_frames_are_the_looks_own() {
         let none = std::path::Path::new("no-bezels-here");
-        for id in ["daytona", "vf2", "vcop", "von", "hotd", "waverunr"] {
+        for (id, what) in [("daytona", "driving"), ("vf2", "fighting"), ("vcop", "gun"), ("waverunr", "driving")] {
             let key = romset::scopes::GameKey::of(romset::games::find(id).unwrap());
-            // The art and the choice by kind still work,
-            let f = ink_frame(&key).unwrap();
+            let f = lookup_in(none, &key, "", crate::look::Look::ThreeInks).unwrap();
             assert!(f.name.contains("three inks") && f.has_wings(), "{id}: {}", f.name);
-            // and a game in the look keeps the default look's frame.
-            let name = |look| lookup_in(none, &key, "", look).map(|f| f.name);
-            assert_eq!(name(crate::look::Look::ThreeInks), name(crate::look::Look::Default), "{id}");
+            assert_eq!(f.sidecar.lighting, Some(Lighting::Off), "{id}");
+            if id != "waverunr" {
+                assert!(f.name.ends_with(what), "{id}: {}", f.name);
+            }
+            let default = lookup_in(none, &key, "", crate::look::Look::Default).map(|f| f.name);
+            assert_ne!(Some(f.name), default, "{id}");
         }
     }
 

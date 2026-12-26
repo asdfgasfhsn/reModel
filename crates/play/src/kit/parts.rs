@@ -36,8 +36,9 @@ pub(super) fn heading(cx: &mut Cx, ui: &mut Ui, title: &str, first: bool, style:
     let x = r.left() + pad * cx.s;
     let base = pen.centre_baseline(line.center().y, grid::TEXT);
     pen.text(
-        &title.to_uppercase(),
-        look(grid::TEXT, Face::Semi, pal().text_dim),
+        // (A printed look's headings: its titles' cut, sentence case.)
+        &if crate::look::printed() { title.to_string() } else { title.to_uppercase() },
+        look(grid::TEXT, if crate::look::printed() { Face::Title } else { Face::Semi }, pal().text_dim),
         At::Left,
         x,
         base,

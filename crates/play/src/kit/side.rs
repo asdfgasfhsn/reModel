@@ -68,9 +68,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         pen.text(&side.game, dim, At::Left, edge, panel.top() + 36.0 * s, Some(room), Role::Other, panel);
         // A title too long for the panel is set smaller before it is cut.
-        let mut l = look(24.0, Face::Bold, pal().text);
+        let mut l = look(24.0, Face::heading(), pal().text);
         if pen.width(&side.heading, l) > room {
-            l = look(18.0, Face::Bold, pal().text);
+            l = look(18.0, Face::heading(), pal().text);
         }
         pen.text(&side.heading, l, At::Left, edge, panel.top() + 70.0 * s, Some(room), Role::Other, panel);
         if !side.lead.is_empty() {

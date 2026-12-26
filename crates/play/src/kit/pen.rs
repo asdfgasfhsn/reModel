@@ -58,6 +58,16 @@ pub enum Face {
 }
 
 impl Face {
+    /// What a heading inside a page is set in: a printed look's headings are
+    /// all in its titles' cut.
+    pub(super) fn heading() -> Face {
+        if printed() {
+            Face::Title
+        } else {
+            Face::Bold
+        }
+    }
+
     fn family(self) -> FontFamily {
         match self {
             Face::Regular => FontFamily::Proportional,
@@ -143,7 +153,15 @@ impl<'a> Pen<'a> {
 
     pub fn format(&self, l: Look) -> egui::TextFormat {
         // (The printed headings' face is narrow: set a size up.)
-        let up = if printed() && matches!(l.face, Face::Title) { 1.2 } else { 1.0 };
+        let up = if printed() && matches!(l.face, Face::Title) {
+            if l.size < 30.0 {
+                1.2
+            } else {
+                1.04
+            }
+        } else {
+            1.0
+        };
         let size = l.size * up * self.s;
         egui::TextFormat {
             font_id: FontId::new(size, l.face.family()),
@@ -371,7 +389,7 @@ impl<'a> Pen<'a> {
     }
 
     /// A printed focused picture: a keyline, the block and crop marks.
-    fn marked(&mut self, r: Rect) {
+    pub(super) fn marked(&mut self, r: Rect) {
         let s = self.s;
         self.block(r.expand(3.0 * s), 6.0 * s);
         self.p.rect_stroke(r, 0.0, Stroke::new(3.0 * s, pal().text), StrokeKind::Outside);

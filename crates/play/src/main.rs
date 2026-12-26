@@ -53,6 +53,7 @@ mod gputime;
 mod gundump;
 mod hints;
 mod horizon;
+mod ink_bezel;
 mod inputcheck;
 mod joy;
 mod joydump;
@@ -8020,15 +8021,9 @@ impl Play {
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
         let marquee = f32::from(u8::from(follows.is_some()));
-        // (Behind the other places the printed ground is quiet, and behind a
-        // game's own page it is bare paper.)
-        let quiet = if self.launcher.page_open() {
-            2.0
-        } else if self.launcher.section() == launcher::Section::Channels {
-            0.0
-        } else {
-            1.0
-        };
+        // (Behind the other places and a game's page the printed ground is bare
+        // paper: nothing stands behind their words or between their posters.)
+        let bare = self.launcher.page_open() || self.launcher.section() != launcher::Section::Channels;
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         self.launcher.pad_style = self.pad_live().style;
         // (Its floor scrolls with the clock, but not with motion reduced.)
@@ -8048,13 +8043,7 @@ impl Play {
             // (On the stage; the floor and sky run on to the window's edges.)
             // (The printed ground's stripe passes between the pictures and
             // the words under them.)
-            horizon: (screen.top()
-                + match quiet {
-                    _ if !flat.floor_dots => horizon,
-                    q if q < 0.5 => 0.645,
-                    _ => 0.62,
-                } * screen.height())
-                / window.y,
+            horizon: (screen.top() + if flat.floor_dots { 0.645 } else { horizon } * screen.height()) / window.y,
             scale: ppp * l.u,
             phase: floor.phase,
             drift: floor.drift,
@@ -8070,7 +8059,7 @@ impl Play {
                     navy: look::unit3(p.floor),
                     red: look::unit3(p.floor_2),
                     yellow: look::unit3(p.floor_line),
-                    quiet,
+                    bare: f32::from(u8::from(bare)),
                 }
             }),
         };

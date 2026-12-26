@@ -599,6 +599,8 @@ pub(super) fn draw(
         }
         let closeness = (1.0 - o.abs()).clamp(0.0, 1.0);
         let aspect = slot.size.x / slot.size.y;
+        // (Print does not dim: the block and the size carry the difference.)
+        let bright = if crate::look::printed() { 1.0 } else { slot.bright };
         // Its reflection, the foot of it on the floor.
         if closeness < 1.0 && !variants().floor_dots {
             // (Without its title where that is to be had, and gone soon:
@@ -636,12 +638,12 @@ pub(super) fn draw(
             // Whole, standing in the middle of what it is in.
             let part = (2.0 / 3.0 / aspect).min(1.0);
             let span = (0.5 - part / 2.0, 0.5 + part / 2.0);
-            let shade = tone(slot.bright, slot.alpha);
+            let shade = tone(bright, slot.alpha);
             p.add(Shape::mesh(face(&slot, eye, poster, span, (0.0, 1.0), whole, |_, _| shade)));
             // Its title, gone where it stands in the screen: the block under
             // the screen says it.
             if let Some(titled) = item.titled.filter(|_| closeness < 1.0) {
-                let shade = tone(slot.bright, slot.alpha * (1.0 - closeness));
+                let shade = tone(bright, slot.alpha * (1.0 - closeness));
                 p.add(Shape::mesh(face(&slot, eye, titled, span, (0.0, 1.0), whole, |_, _| shade)));
             }
         }

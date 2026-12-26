@@ -68,7 +68,29 @@ impl Splash {
         let rect = egui::Rect::from_center_size(screen.center(), size * scale);
         let a = (alpha * 255.0).round() as u8;
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("splash")));
-        painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(a));
+        if crate::look::printed() {
+            // Printed: the logo on a navy slip with its offset block, on
+            // paper, and a printer's control strip under it.
+            let p = crate::look::pal();
+            painter.rect_filled(screen, 0.0, p.ground.gamma_multiply(alpha));
+            let slip = rect.expand(screen.height() * 0.04);
+            let by = egui::vec2(9.0, 9.0) * (screen.height() / 720.0);
+            painter.rect_filled(slip.translate(by), 0.0, p.block.gamma_multiply(alpha));
+            painter.rect_filled(slip, 0.0, p.floor.gamma_multiply(alpha));
+            let patch = screen.height() * 0.03;
+            let inks = [p.floor, p.floor, p.block, p.block, p.floor_line, p.floor_line, p.well, p.floor, p.block];
+            for (i, ink) in inks.into_iter().enumerate() {
+                let x = screen.center().x + (i as f32 - 4.5) * patch;
+                let at = egui::pos2(x, slip.bottom() + patch * 1.5);
+                painter.rect_filled(
+                    egui::Rect::from_min_size(at, egui::Vec2::splat(patch)),
+                    0.0,
+                    ink.gamma_multiply(alpha),
+                );
+            }
+        } else {
+            painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(a));
+        }
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         painter.image(texture.id(), rect, uv, egui::Color32::from_white_alpha(a));
         // Keep the fade moving even when nothing else redraws egui.

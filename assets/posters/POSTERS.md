@@ -364,50 +364,8 @@ table from `posters.json`.)
 
 ## Ink bezels
 
-The Three inks theme has its own frames, one per kind of game, in
-`assets/looks/three-inks/bezels/`: `kind-racing`, `kind-fighting`,
-`kind-shooting`, `kind-sports` and `plain` (any other game). Each is a 1672x941 WebP with the 4:3 opening
-cut out, a sidecar `.txt`, and a wing picture for displays wider than
-16:9. The frame format is in `docs/bezels-reference.md`.
-
-1. **Prompt.** The style text is in `assets/posters/tools/poster-gen.py` (`bezel`) and
-   whole in [PROMPTS.md](PROMPTS.md). An entry in `bezels.json` fills five
-   slots: `scene` ("a stadium at night, built around a giant scoreboard
-   screen"), `round` (what stands round the opening: the frame itself, one
-   thing left and right carrying the lamps, the faint background, and
-   across the bottom band the buttons, with their number and places said
-   exactly: "in the exact centre one large round button, to the left of it
-   a row of four identical rounded-rectangle buttons"), `paper`, `a`, `b`
-   (the theme's paper and inks for that kind). `make bezel-gen IDS=KIND`.
-   The opening is always asked for as 54% by 72% of the image, 5% from the
-   top, so every frame's window lands at about `384,47,903,677`.
-2. **Cut.** `assets/posters/tools/bezel-cut.sh ART.png assets/looks/three-inks/bezels/kind-KIND.webp` makes the
-   opening transparent and prints `window = x,y,w,h`. If the width is not
-   1.33 times the height within a few pixels, make another try.
-3. **Feather.** `assets/posters/tools/bezel-feather.sh assets/looks/three-inks/bezels/kind-KIND.webp [PIXELS]`
-   blends each side's outer strip (134 px; more, 230, where the art runs to
-   the edge) into that side's own edge colour and writes
-   `kind-KIND-wing.webp`, the same colour as a panel. With `wide = wings` and
-   `wing = both kind-KIND-wing.webp seamless` in the sidecar, the paper goes
-   on past 16:9 with no join at 21:9.
-4. **Lamps.** Read each lamp's and button's place off the art in its own
-   pixels (draw a 100 px grid over a copy of the picture and read them off), as
-   `lamp = NAME x,y,w,h #COLOUR`. The colour is one of the frame's two
-   inks: in this theme a lit lamp is ink, not a coloured light.
-5. **Binds.** After the built-in frame of the same cabinet: the tower
-   lamps of the racing frame follow `game.speed` (and `input.gas` where a
-   game has no speed signal), view buttons `lamp.view1`-`4`, start
-   `game.playing` and `input.start`; fighting lanterns follow each player's
-   buttons; the shooting frame's bulbs and lenses follow `game.playing.p1`
-   / `.p2` and `input.fire1` / `fire2`.
-6. **Extend.** `extend = top X0-X1, ...` and `extend = bottom ...` mark
-   the plain runs of the top and bottom borders, inside the window's
-   columns, that may be repeated when the picture is drawn wider than 4:3;
-   keep them clear of lamps, bolts and buttons. The shooting frame's bulbs
-   leave only short runs, so it carries `extend_max = 16:9`.
-7. **Check.** `remodel bezel check assets/looks/three-inks/bezels/kind-KIND.webp` must report 0
-   errors. It warns that `ink-KIND` is not a looked-up name: the theme maps
-   a game's kind to its frame itself.
+The Three inks theme's frames are not generated pictures: they are drawn in
+code, in `crates/play/src/ink_bezel.rs`.
 
 ## Where everything is
 

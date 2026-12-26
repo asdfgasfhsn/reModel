@@ -25,8 +25,8 @@ struct Params {
     marquee: f32,
     // 1: the printed ground of a look, in the inks below.
     ink: f32,
-    // Behind a printed page: 0 the whole scene, 1 the quiet one, 2 bare paper.
-    quiet: f32,
+    // 1: bare paper, without the printed scene.
+    bare: f32,
     paper: vec4f,
     navy: vec4f,
     red: vec4f,
@@ -81,7 +81,7 @@ fn halftone(at: vec2f, tone: f32, angle: f32, pitch: f32) -> f32 {
 
 // The printed ground: flat rays from behind the picture, a sun with a red
 // screen over it, and a side-art stripe across the page on the horizon, bare
-// paper under it. Quiet: a light screen over a thinner stripe.
+// paper under it.
 fn printed(at: vec2f) -> vec3f {
     let cy = pr.horizon * pr.size.y;
     let u = pr.scale;
@@ -92,13 +92,10 @@ fn printed(at: vec2f) -> vec3f {
     let far = length(out_);
     let r = 330.0 * u;
     let sun = halftone(at, 0.1 + 0.75 * pow(min(far / r, 1.0), 2.2), 1.309, 9.0);
-    // The quiet screen starts under the headings and thickens to the stripe.
-    let top = cy - 190.0 * u;
-    let sky = halftone(at, 0.22 * clamp((at.y - top) / max(cy - top, 1.0), 0.0, 1.0), 0.7854, 7.0);
-    if pr.quiet > 1.5 {
+    if pr.bare > 0.5 {
         return c;
     }
-    if above && pr.quiet < 0.5 {
+    if above {
         // Twenty-six sectors over the half turn, every other one yellow.
         let turn = atan2(-out_.y, -out_.x) / 3.14159265 * 26.0;
         let edge = abs(fract(turn * 0.5) - 0.25) - 0.25;
@@ -107,13 +104,10 @@ fn printed(at: vec2f) -> vec3f {
         c = mix(c, pr.paper.rgb, clamp(r + 10.0 * u - far + 0.5, 0.0, 1.0));
         let disc = clamp(r - far + 0.5, 0.0, 1.0);
         c = mix(c, mix(pr.yellow.rgb, pr.red.rgb, sun), disc);
-    } else if above {
-        c = mix(c, pr.navy.rgb, sky * step(top, at.y));
     }
-    let thin = step(0.5, pr.quiet);
     let below = (at.y - cy) / u;
-    let red = mix(20.0, 8.0, thin);
-    let yellow = mix(8.0, 4.0, thin);
+    let red = 20.0;
+    let yellow = 8.0;
     if below >= 0.0 && below < 7.0 + red + yellow {
         c = pr.navy.rgb;
         if below >= 5.0 {

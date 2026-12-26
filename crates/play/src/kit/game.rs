@@ -259,6 +259,9 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     ui.set_opacity(words);
     let beside = (free - x).max(240.0 * s);
     let mut y = under + 12.0 * s;
+    // Printed, the facts stand in a spec box, drawn behind them once their
+    // end is known.
+    let spec = printed().then(|| ui.painter().add(egui::Shape::Noop));
     // The version: a stepper where there are several, else said.
     if let Some(row) = &page.version {
         // The side panel's row: a page row's value column is wider than
@@ -297,6 +300,22 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         }
         pen.text(line, look(size, face, ink), At::Left, x, y + 16.0 * s, Some(beside), Role::Other, within);
         y += 23.0 * s;
+    }
+    if let Some(spec) = spec {
+        let box_ = Rect::from_min_max(
+            pos2(x - 12.0 * s, under + 8.0 * s),
+            pos2(x + beside.min(row_w + 40.0 * s), (y + 8.0 * s).min(hero.bottom() + 6.0 * s)),
+        );
+        let edge = egui::Stroke::new(1.5 * s, pal().panel_edge);
+        let mut parts = vec![egui::Shape::Rect(egui::epaint::RectShape::new(
+            box_,
+            0.0,
+            pal().panel,
+            edge,
+            egui::StrokeKind::Inside,
+        ))];
+        parts.push(egui::Shape::rect_filled(box_.with_max_y(box_.top() + 4.0 * s), 0.0, pal().panel_edge));
+        ui.painter().set(spec, egui::Shape::Vec(parts));
     }
 }
 
@@ -522,7 +541,9 @@ fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rec
             pen.p.image(t, r, uv, pen::shaded(if hit.focused { 150 } else { 110 }, 1.0));
         }
         let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 44.0 * s), r.max);
-        pen.fill(band, 0.0, pen::veil(190));
+        // (Printed, a solid strip of paper under the picture.)
+        let strip = if printed() { pal().panel } else { pen::veil(190) };
+        pen.fill(band, 0.0, strip);
         let l = look(grid::TEXT, Face::Semi, pal().text);
         let room = Some(r.width() - 16.0 * s);
         pen.text(&card.name, l, At::Left, r.left() + 8.0 * s, band.top() + 19.0 * s, room, Role::Name, r);

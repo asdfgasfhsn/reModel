@@ -553,7 +553,8 @@ mod tests {
                     assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
                 }
                 assert!(over_white(pal().accent, &[fill]) >= 3.0, "symbols on {fill:?}");
-                assert!(fill.a() < 255, "still see-through");
+                // (Paper is solid.)
+                assert!(crate::look::printed() || fill.a() < 255, "still see-through");
             }
         });
     }

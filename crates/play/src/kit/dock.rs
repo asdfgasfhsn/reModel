@@ -458,6 +458,7 @@ mod tests {
             for ink in [pal().text, pal().text_2] {
                 text("hint bar", ink, &[pal().panel], 4.5);
             }
+            let _band = crate::look::band();
             for ink in [pal().text, pal().accent_light] {
                 text("Compare's labels", ink, &[crate::theme::TAG_FILL], 4.5);
             }

@@ -405,8 +405,8 @@ mod tests {
     fn the_three_inks_file_is_read_whole() {
         let (palette, warnings) = palette_of(THREE_INKS);
         assert_eq!(warnings, Vec::<String>::new());
-        assert_eq!(palette.text, rgb(0xf3, 0xe6, 0xc8));
-        assert_eq!(palette.plate_edge, rgba(0xf3, 0xe6, 0xc8, 140));
+        assert_eq!(palette.text, rgb(0x10, 0x1a, 0x3a));
+        assert_eq!(palette.plate_edge, rgba(0x10, 0x1a, 0x3a, 140));
         assert_eq!(palette.cab_line, palette.text);
         assert_ne!(palette.ground, DEFAULT.ground);
     }

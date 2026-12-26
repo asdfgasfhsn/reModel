@@ -90,6 +90,8 @@ impl State {
                     let points = vec![tip, back + vec2(0.0, -6.0) * s, back + vec2(0.0, 6.0) * s];
                     p.add(egui::Shape::convex_polygon(points, pal().ink, Stroke::NONE));
                 }
+                // (Over the game: light letters on a dark tag, in a printed look too.)
+                let _band = crate::look::band();
                 // How far right the labels drawn reach.
                 let taken = std::cell::Cell::new(f32::NEG_INFINITY);
                 let tag = |p: &egui::Painter, pos: egui::Pos2, align: Align2, text: String, colour: Color32| {

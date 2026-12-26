@@ -163,9 +163,9 @@ screen. The user's own covers and bezels stay above any look.
 
 ## 8. Bezels in a look
 
-Switched off for now (`INK_BEZELS` in `crates/play/src/bezel_frame.rs`): the
-art and the choice by kind are built, but every game keeps the bezel it has in
-the default look.
+Three inks draws its own in code (`crates/play/src/ink_bezel.rs`): side art in
+the look's inks for each kind of cabinet, mirrored and anchored to the picture's
+edge, with no live lighting. A player's own pick or file still wins.
 
 Same picture size and sidecar as the default bezels (see `docs/bezels.md`).
 Bezel lighting strength stays the user's setting in every look.

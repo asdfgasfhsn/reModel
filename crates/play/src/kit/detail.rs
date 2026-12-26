@@ -33,7 +33,8 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     let mut y = r.top() + 12.0 * s;
     let head = look(grid::TEXT, Face::Semi, pal().text_dim);
     let base = r.top() + grid::STEP_TITLE_BASE * s;
-    pen.text(&m.title.to_uppercase(), head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
+    let title = if crate::look::printed() { m.title.clone() } else { m.title.to_uppercase() };
+    pen.text(&title, head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
     if cfg!(test) {
         pen.log.headings.push(x);
     }
@@ -169,7 +170,7 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     if let Some(row) = row {
         let mut pen = Pen::new(ui, s, cx.log);
         if !row.help.is_empty() {
-            let title = look(19.0, Face::Bold, pal().text);
+            let title = look(19.0, Face::heading(), pal().text);
             y = paragraph(&mut pen, &row.name, title, pos2(r.left(), y), w, 2, r, Role::Other) + 6.0 * s;
             let text = look(grid::TEXT, Face::Regular, pal().text_2);
             y = paragraph(&mut pen, &row.help, text, pos2(r.left(), y), w, 4, r, Role::Help) + 12.0 * s;
