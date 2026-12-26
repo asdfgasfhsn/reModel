@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## 0.26.5 (2026-12-27): a hidden window no longer keeps a Mac busy
 
-- **On a Mac, reModel no longer uses a whole processor core while its window is hidden** behind another app or minimised. It affected the launcher, the pause menu and a running game. Measured on an M3 Max: the launcher went from 102% of a core to 0.4%, the pause menu from 103% to 0.7%, and a game from 116% to 17%, with the game's speed and sound unchanged.
+- **On a Mac, reModel no longer uses a whole processor core while its window is hidden** behind another app or minimised. It affected the launcher, the pause menu and a running game. Measured on an M3 Max, of one core: the launcher and the pause menu went from over 100% to about 2%, and a game from about 115% to about 30% behind another app and about 60% minimised. The game keeps its speed.
 - Known and not fixed: with the Mac's display asleep, a game or the pause menu left open can still use more than a core. Quit reModel before you leave the Mac.
 
 ## 0.26.4 (2026-12-27): a save that can't be loaded no longer costs you your place
