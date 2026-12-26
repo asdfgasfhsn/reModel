@@ -129,6 +129,9 @@ impl Launcher {
         }
         // (Again, for what the presses moved to: its cover, this frame.)
         self.channel_art(ctx);
+        if self.together {
+            self.together_settle();
+        }
         let front = self.front_data(ctx, view);
         let events = self.front.front(ctx, &front, self.pad_used);
         for event in events {
@@ -160,7 +163,7 @@ impl Launcher {
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
-                Event::Row(col, row) => clicks.push(Click::TogetherRow((col, row))),
+                Event::Row(row, col) => clicks.push(Click::TogetherRow((row, col))),
                 Event::Packed { .. } => {}
             }
         }
@@ -175,7 +178,7 @@ impl Launcher {
             Nav::Continue => clicks.push(Click::Continue),
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
             _ if self.together => match nav {
-                Nav::Accept => clicks.push(Click::TogetherRow(self.together_cursor())),
+                Nav::Accept => clicks.push(Click::TogetherChoose),
                 _ => self.together_move(nav),
             },
             // A plays and X opens the game's page, in both views.
@@ -358,7 +361,18 @@ impl Launcher {
         };
         if self.together {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
-            out.push(entry(either(Cap::A, "Enter"), "Choose", Nav::Accept));
+            let (row, col) = self.together_cursor();
+            let what = match row {
+                0 => self.lan_hosts.get(col).map(|f| format!("Join {}", f.name)),
+                1 => Some("Host".to_string()),
+                _ => self.together_data().shelves[1]
+                    .items
+                    .get(col)
+                    .map(|i| if i.detail == "Split screen" { "Play split" } else { "Play" }.to_string()),
+            };
+            if let Some(what) = what {
+                out.push(entry(either(Cap::A, "Enter"), &what, Nav::Accept));
+            }
             if let Some(c) = view.cont {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
@@ -432,7 +446,8 @@ impl Launcher {
             (Section::Channels, false) => format!("{} · {at} of {shown}", self.filter.label()),
         };
         let pad = self.pad_used;
-        let banner = self.lan_hosts.first().map(|f| {
+        // (Together shows its hosts itself.)
+        let banner = self.lan_hosts.first().filter(|_| !self.together).map(|f| {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });

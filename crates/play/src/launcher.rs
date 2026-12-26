@@ -294,6 +294,8 @@ pub(crate) enum Click {
     LanJoin,
     /// A row of Together: its list and place in it.
     TogetherRow((usize, usize)),
+    /// A on Together's focus.
+    TogetherChoose,
     /// On the page: back a level, or to the games.
     PageBack,
     /// Go down to a level of the page.
@@ -363,8 +365,9 @@ pub struct Launcher {
     wheel: f32,
     /// Play together is the place shown.
     together: bool,
-    /// The focus in Together's lists ([`together`]).
-    together_at: (usize, usize),
+    /// The focus in Together ([`together`]): its band, and each band's place.
+    together_row: usize,
+    together_cols: [usize; 3],
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
@@ -465,7 +468,8 @@ impl Default for Launcher {
             last_frame: None,
             wheel: 0.0,
             together: false,
-            together_at: (0, 0),
+            together_row: 1,
+            together_cols: [0; 3],
             settings_open: false,
             places: HashMap::new(),
             pictures: HashMap::new(),
@@ -1260,7 +1264,8 @@ impl Launcher {
                 }
             }
             Click::LanJoin => self.join_found(0, actions),
-            Click::TogetherRow(at) => self.together_choose(at, view, actions),
+            Click::TogetherRow(at) => self.together_click(at, view, actions),
+            Click::TogetherChoose => self.together_choose(view, actions),
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
@@ -1325,7 +1330,7 @@ impl Launcher {
             game: self.selected().map(|g| g.id),
             filter: self.filter,
             page: self.page.is_some(),
-            row: self.together_at,
+            row: (self.together_row, self.together_cols[self.together_row]),
         }
     }
 

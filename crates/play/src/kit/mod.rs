@@ -52,6 +52,7 @@ mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
+pub mod together;
 
 pub use bar::Cap;
 pub use event::{Event, Input, Press, Value};

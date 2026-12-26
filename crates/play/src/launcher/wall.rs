@@ -22,7 +22,7 @@ impl Launcher {
         self.select(game);
     }
 
-    fn tile(&self, card: &'static romset::Game) -> Tile {
+    pub(super) fn tile(&self, card: &'static romset::Game) -> Tile {
         let titled = |art| Tile { art, title: Some(card.title.to_string()), note: card.year.to_string() };
         match self.covers.tile(card.id) {
             Some(Some(_)) => Tile { art: self.covers.tile_titled(card.id).map(|t| t.id()), ..Tile::default() },

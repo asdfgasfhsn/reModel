@@ -3,7 +3,8 @@
 //! from. Choosing opens what the game's panel already offers.
 
 use super::*;
-use crate::kit::front::{Column, Together};
+use crate::kit::poster::Tile;
+use crate::kit::together::{HostCard, Shelf, ShelfItem, Together, LOBBY};
 
 /// What a row of Together does.
 #[derive(Clone, Copy)]
@@ -18,64 +19,100 @@ enum Target {
     Split(&'static romset::Game),
 }
 
-impl Launcher {
-    fn together_rows(&self) -> [Vec<(Target, String, String)>; 3] {
-        let mut hosted = Vec::new();
-        for (i, f) in self.lan_hosts.iter().enumerate() {
-            let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
-            hosted.push((Target::Join(i), title, format!("{} · {} of {}", f.name, f.players, f.max)));
+impl Target {
+    fn card(self) -> Option<&'static romset::Game> {
+        match self {
+            Target::Join(_) => None,
+            Target::Host(c) | Target::Cabinet(c) | Target::Split(c) => Some(c),
         }
+    }
+}
+
+impl Launcher {
+    /// The games that can be hosted and those for two on this screen, each
+    /// with what you get, by title.
+    fn together_shelves(&self) -> [Vec<(Target, String)>; 2] {
         let (mut host, mut here) = (Vec::new(), Vec::new());
         for &card in &self.cards {
             let version = library::chosen_version(card, &self.versions_of(card), &self.chosen);
-            let split = crate::link::play_for(version.id).map(crate::link::max_players);
-            if let Some(machines) = crate::link::title_machines(card.id).filter(|_| split.is_some()) {
-                host.push((
-                    Target::Host(card),
-                    card.title.to_string(),
-                    match machines {
-                        2 => "2 machines".to_string(),
-                        n => format!("2 to {n} machines"),
-                    },
-                ));
+            let split = crate::link::play_for(version.id).is_some();
+            if let Some(machines) = crate::link::title_machines(card.id).filter(|_| split) {
+                let detail = match machines {
+                    2 => "2 machines".to_string(),
+                    n => format!("2 to {n} machines"),
+                };
+                host.push((Target::Host(card), detail));
             }
             if crate::seats::cabinet_players(&version.controls) > 1 {
-                here.push((Target::Cabinet(card), card.title.to_string(), "One cabinet".to_string()));
-            } else if split.is_some() {
-                here.push((Target::Split(card), card.title.to_string(), "Split screen".to_string()));
+                here.push((Target::Cabinet(card), "One cabinet".to_string()));
+            } else if split {
+                here.push((Target::Split(card), "Split screen".to_string()));
             }
         }
-        host.sort_by(|a, b| a.1.cmp(&b.1));
-        here.sort_by(|a, b| a.1.cmp(&b.1));
-        [hosted, host, here]
-    }
-
-    /// Where the focus is: the row last gone to, or the nearest there is.
-    pub(super) fn together_cursor(&self) -> (usize, usize) {
-        let lens = self.together_rows().map(|c| c.len());
-        let (col, row) = self.together_at;
-        let col = if lens[col.min(2)] > 0 { col.min(2) } else { lens.iter().position(|&n| n > 0).unwrap_or(0) };
-        (col, row.min(lens[col].saturating_sub(1)))
-    }
-
-    /// A direction in the lists. Left and right pass over an empty one.
-    pub(super) fn together_move(&mut self, nav: Nav) {
-        let lens = self.together_rows().map(|c| c.len());
-        let (mut col, mut row) = self.together_cursor();
-        match nav {
-            Nav::Up => row = row.saturating_sub(1),
-            Nav::Down => row = (row + 1).min(lens[col].saturating_sub(1)),
-            Nav::Left => col = (0..col).rev().find(|&c| lens[c] > 0).unwrap_or(col),
-            Nav::Right => col = (col + 1..3).find(|&c| lens[c] > 0).unwrap_or(col),
-            _ => return,
+        for list in [&mut host, &mut here] {
+            list.sort_by_key(|(t, _)| t.card().map_or("", |c| c.title));
         }
-        self.together_at = (col, row.min(lens[col].saturating_sub(1)));
+        [host, here]
     }
 
-    /// Choose the row `at`: a join, a game's panel, or the Players screen.
-    pub(super) fn together_choose(&mut self, at: (usize, usize), view: &View, actions: &mut Vec<Action>) {
-        let Some(&(target, ..)) = self.together_rows().get(at.0).and_then(|c| c.get(at.1)) else { return };
-        self.together_at = at;
+    fn together_lens(&self) -> [usize; 3] {
+        let [host, here] = self.together_shelves().map(|c| c.len());
+        [self.lan_hosts.len(), host, here]
+    }
+
+    /// Where the focus is: its band and place, or the nearest there is.
+    pub(super) fn together_cursor(&self) -> (usize, usize) {
+        let lens = self.together_lens();
+        let (row, cols) = (self.together_row.min(2), self.together_cols);
+        let row = if lens[row] > 0 { row } else { (1..3).chain([0]).find(|&r| lens[r] > 0).unwrap_or(1) };
+        (row, cols[row].min(lens[row].saturating_sub(1)))
+    }
+
+    /// Keep what the cursor resolves to.
+    pub(super) fn together_settle(&mut self) {
+        let (row, col) = self.together_cursor();
+        self.together_row = row;
+        self.together_cols[row] = col;
+    }
+
+    /// A direction: up and down between the bands, left and right inside one.
+    pub(super) fn together_move(&mut self, nav: Nav) {
+        self.together_settle();
+        let lens = self.together_lens();
+        let (mut row, col) = (self.together_row, self.together_cols[self.together_row]);
+        match nav {
+            Nav::Up => row = (0..row).rev().find(|&r| lens[r] > 0).unwrap_or(row),
+            Nav::Down => row = (row + 1..3).find(|&r| lens[r] > 0).unwrap_or(row),
+            Nav::Left => self.together_cols[row] = col.saturating_sub(1),
+            Nav::Right => self.together_cols[row] = (col + 1).min(lens[row].saturating_sub(1)),
+            _ => {}
+        }
+        self.together_row = row;
+        self.together_settle();
+    }
+
+    /// A click: the focused one is chosen, another takes the focus.
+    pub(super) fn together_click(&mut self, at: (usize, usize), view: &View, actions: &mut Vec<Action>) {
+        if at == self.together_cursor() {
+            self.together_choose(view, actions);
+        } else {
+            self.together_row = at.0.min(2);
+            self.together_cols[self.together_row] = at.1;
+            self.together_settle();
+        }
+    }
+
+    /// Choose what has the focus: a join, a game's panel, or the Players
+    /// screen.
+    pub(super) fn together_choose(&mut self, view: &View, actions: &mut Vec<Action>) {
+        self.together_settle();
+        let (row, col) = self.together_cursor();
+        let target = if row == LOBBY {
+            (col < self.lan_hosts.len()).then_some(Target::Join(col))
+        } else {
+            self.together_shelves()[row - 1].get(col).map(|t| t.0)
+        };
+        let Some(target) = target else { return };
         match target {
             Target::Join(i) => self.join_found(i, actions),
             Target::Host(card) | Target::Split(card) => {
@@ -96,19 +133,53 @@ impl Launcher {
     }
 
     pub(super) fn together_data(&self) -> Together {
-        let mut rows = self.together_rows().into_iter().map(|c| c.into_iter().map(|(_, a, b)| (a, b)).collect());
-        let mut column = |title, empty: &[&'static str]| Column {
-            title,
-            rows: rows.next().unwrap_or_default(),
-            empty: empty.to_vec(),
+        let hosts = self
+            .lan_hosts
+            .iter()
+            .map(|f| HostCard {
+                title: romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string()),
+                who: f.name.clone(),
+                players: f.players,
+                max: f.max,
+            })
+            .collect();
+        let [host, here] = self.together_shelves().map(|list| {
+            let item = |(target, detail): (Target, String)| {
+                let card = target.card()?;
+                let titled = self.tile(card);
+                let plain = match self.covers.tile(card.id) {
+                    Some(Some(t)) => Tile { art: Some(t.id()), ..Tile::default() },
+                    _ => Tile { title: None, ..titled.clone() },
+                };
+                Some(ShelfItem { name: card.title.to_string(), detail, titled, plain })
+            };
+            list.into_iter().filter_map(item).collect::<Vec<_>>()
+        });
+        let count = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                format!("1 game {one}")
+            } else {
+                format!("{n} games {many}")
+            }
         };
         Together {
-            columns: [
-                column("Join a game", &["Nobody is hosting on your network yet.", "Host one from the next list."]),
-                column("Host a game", &["None of your games link over a network."]),
-                column("Two on this screen", &["None of your games take two here."]),
+            shelves: [
+                Shelf {
+                    title: "Host a game",
+                    summary: count(host.len(), "links over a network", "link over a network"),
+                    empty: "None of your games link over a network.",
+                    items: host,
+                },
+                Shelf {
+                    title: "Two on this screen",
+                    summary: count(here.len(), "takes two players here", "take two players here"),
+                    empty: "None of your games take two here.",
+                    items: here,
+                },
             ],
+            hosts,
             at: self.together_cursor(),
+            cols: self.together_cols,
         }
     }
 }
@@ -118,28 +189,66 @@ mod tests {
     use super::super::tests::{games, Rig};
     use super::*;
 
-    #[test]
-    fn together_lists_what_can_be_played_and_choosing_opens_it() {
+    fn names(t: &Together, shelf: usize) -> Vec<&str> {
+        t.shelves[shelf].items.iter().map(|i| i.name.as_str()).collect()
+    }
+
+    fn rig(ids: &[&str]) -> Rig {
         let mut r = Rig::new(&[], &[]);
         r.l.set_style(Style::Channels);
-        r.l.set_games(&games(&["daytona", "vf2"]), &[]);
+        r.l.set_games(&games(ids), &[]);
         r.l.open_together();
         r.press(1, Nav::Down);
+        r.press(1, Nav::Up);
+        r.actions.clear();
+        r
+    }
+
+    #[test]
+    fn together_shelves_what_can_be_played_and_a_opens_the_right_panel_row() {
+        let mut r = rig(&["daytona", "vf2", "vcop2"]);
         let data = r.l.together_data();
-        let names = |c: usize| data.columns[c].rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>();
-        assert!(names(0).is_empty(), "nobody hosts in a test");
-        assert_eq!(names(1).len(), 1, "Daytona links");
-        assert_eq!(names(2).len(), 2, "Daytona split, Virtua Fighter 2 on one cabinet");
-        assert_eq!(data.at.0, 1, "the focus passes over the empty list");
+        assert!(data.hosts.is_empty(), "nobody hosts in a test");
+        assert_eq!(names(&data, 0), ["Daytona USA"], "what links");
+        assert_eq!(names(&data, 1).len(), 3, "Daytona split, two on one cabinet");
+        assert_eq!(data.at, (1, 0), "with nobody hosting the focus starts on Host");
+        r.press(1, Nav::Up);
+        assert_eq!(r.l.together_cursor().0, 1, "the quiet band takes no focus");
         r.press(1, Nav::Accept);
-        assert_eq!(r.l.page.as_ref().map(|p| p.level), Some(page::Level::Together), "host: the game's panel");
+        assert_eq!(r.l.page.as_ref().map(|p| p.level), Some(page::Level::Together));
+        r.press(1, Nav::Accept);
+        assert!(
+            r.actions.iter().any(|a| matches!(a, Action::NetHost { set } if set == "daytona")),
+            "Host has the focus"
+        );
         r.press(1, Nav::Back).press(1, Nav::Back);
         assert!(r.l.page.is_none());
         assert_eq!(r.l.section(), Section::Together);
-        r.press(1, Nav::Right).press(1, Nav::Down).press(1, Nav::Accept);
+        // Daytona is first of the second shelf: the split.
+        r.actions.clear();
+        r.press(1, Nav::Down).press(1, Nav::Accept).press(1, Nav::Accept);
         assert!(
-            r.actions.iter().any(|a| matches!(a, Action::Players { set, link: None } if set == "vf2")),
+            r.actions.iter().any(|a| matches!(a, Action::Players { link: Some(2), .. })),
+            "2 players on this screen has the focus"
+        );
+        r.press(1, Nav::Back).press(1, Nav::Back);
+        r.press(1, Nav::Right).press(1, Nav::Accept);
+        assert!(
+            r.actions.iter().any(|a| matches!(a, Action::Players { link: None, .. })),
             "one cabinet: the Players screen"
         );
+    }
+
+    #[test]
+    fn each_band_keeps_its_place() {
+        let mut r = rig(&["daytona", "srallyc", "vf2"]);
+        r.press(1, Nav::Right);
+        assert_eq!(r.l.together_cursor(), (1, 1));
+        r.press(1, Nav::Down).press(2, Nav::Right);
+        assert_eq!(r.l.together_cursor(), (2, 2));
+        r.press(1, Nav::Up);
+        assert_eq!(r.l.together_cursor(), (1, 1));
+        r.press(1, Nav::Down);
+        assert_eq!(r.l.together_cursor(), (2, 2));
     }
 }

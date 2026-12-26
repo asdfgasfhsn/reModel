@@ -1,0 +1,311 @@
+//! The inside of the Together place (docs/ui-kit.md, "Together"): three bands
+//! stacked on the horizon. At the top, the games hosted on the network; under
+//! it two shelves of posters, the games that can be hosted and the games for
+//! two on this screen. The launcher says what is there and where the focus is
+//! ([`Together`]); this draws it and reports the mouse.
+
+use super::front::Event;
+use super::log::{Log, Role};
+use super::motion::{self, Pace, Value};
+use super::pen::{self, look, At, Face, Pen};
+use super::poster::{self, Tile};
+use egui::{pos2, vec2, Id, Rect, Sense, Ui};
+
+/// The content inside its place, design points: from its top and from its
+/// foot.
+const TOP: f32 = 18.0;
+const FOOT: f32 = 8.0;
+/// The network's band with nobody hosting.
+const QUIET_H: f32 = 70.0;
+/// Under the network's band, and between the shelves.
+const UNDER_LOBBY: f32 = 16.0;
+const BETWEEN: f32 = 12.0;
+/// A band's heading line, and where its content starts.
+const HEAD_BASE: f32 = 22.0;
+const CONTENT: f32 = 34.0;
+/// Above and below the posters, inside a shelf.
+const AIR: f32 = 8.0;
+const GAP: f32 = 12.0;
+/// The lit poster against the others.
+const LIT: f32 = 1.045;
+/// What the lit poster's glow may spill over.
+const SPILL: f32 = 14.0;
+/// The fade where a row goes on.
+const FADE: f32 = 80.0;
+/// How much black lies over a poster: of another band, and of this one.
+const DARK_AWAY: u8 = 97;
+const DARK_HERE: u8 = 36;
+
+/// The bands, top to bottom.
+pub const LOBBY: usize = 0;
+pub const SHELVES: [usize; 2] = [1, 2];
+
+#[derive(Clone, Debug)]
+pub struct Together {
+    /// The games hosted on the network, those with a place first.
+    pub hosts: Vec<HostCard>,
+    pub shelves: [Shelf; 2],
+    /// The focus: its band and its place in it.
+    pub at: (usize, usize),
+    /// Each band's remembered place.
+    pub cols: [usize; 3],
+}
+
+#[derive(Clone, Debug)]
+pub struct HostCard {
+    pub title: String,
+    pub who: String,
+    pub players: usize,
+    pub max: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Shelf {
+    pub title: &'static str,
+    /// What the heading says while the focus is elsewhere.
+    pub summary: String,
+    /// What stands in an empty one.
+    pub empty: &'static str,
+    pub items: Vec<ShelfItem>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ShelfItem {
+    pub name: String,
+    /// What you get: "2 to 4 machines", "Split screen".
+    pub detail: String,
+    /// The poster with its title, and without.
+    pub titled: Tile,
+    pub plain: Tile,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct State {
+    /// Each shelf's lit place, on its way.
+    at: [Value; 2],
+    started: bool,
+}
+
+/// Where the content's parts are in `pane`: the network's band and the two
+/// shelves.
+fn bands(pane: Rect, s: f32, lobby: f32) -> [Rect; 3] {
+    let top = pane.top() + TOP * s;
+    let rest = (pane.bottom() - FOOT * s - top) / s - lobby - UNDER_LOBBY - BETWEEN;
+    let shelf = rest / 2.0;
+    let band = |y: f32, h: f32| Rect::from_min_size(pos2(pane.left(), top + y * s), vec2(pane.width(), h * s));
+    let first = lobby + UNDER_LOBBY;
+    [band(0.0, lobby), band(first, shelf), band(first + shelf + BETWEEN, shelf)]
+}
+
+/// A band's heading: its name, and what follows it on the same line.
+struct Head<'a> {
+    name: &'a str,
+    here: bool,
+    /// The lit item and what you get, in the focused band.
+    lit: Option<(&'a str, &'a str)>,
+    /// Said instead elsewhere.
+    summary: &'a str,
+    count: Option<String>,
+}
+
+fn heading(pen: &mut Pen, band: Rect, (left, right): (f32, f32), head: &Head) {
+    let s = pen.s;
+    let base = band.top() + HEAD_BASE * s;
+    // (The floor runs behind: the words keep their ground.)
+    let shade = pen.p.add(egui::Shape::Noop);
+    let colour = if head.here { pen::TEXT } else { pen::TEXT_2 };
+    let name = look(22.0, Face::Title, colour);
+    let mut end = pen.text(head.name, name, At::Left, left, base, Some(right - left), Role::Heading, band).1;
+    let count = head.count.as_deref().map_or(right, |count| {
+        let l = look(16.0, Face::Regular, pen::TEXT_DIM);
+        pen.text(count, l, At::Right, right, base, None, Role::Value, band).0 - 14.0 * s
+    });
+    let mut say = |pen: &mut Pen, text: &str, l, gap: f32| {
+        let x = end + gap * s;
+        if count - x > 40.0 * s {
+            end = pen.text(text, l, At::Left, x, base, Some(count - x), Role::Other, band).1;
+        }
+    };
+    match head.lit {
+        Some((name, detail)) => {
+            say(pen, name, look(19.0, Face::Semi, pen::TEXT), 20.0);
+            say(pen, "·", look(17.0, Face::Regular, pen::TEXT_DIM), 12.0);
+            say(pen, detail, look(17.0, Face::Regular, pen::TEXT_2), 12.0);
+        }
+        None => say(pen, head.summary, look(17.0, Face::Regular, pen::TEXT_DIM), 14.0),
+    }
+    let behind = Rect::from_min_max(pos2(left - 16.0 * s, band.top()), pos2(end + 24.0 * s, band.top() + 30.0 * s));
+    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, super::front::LINE_SHADE).with_blur_width(8.0 * s);
+    pen.p.set(shade, soft);
+}
+
+fn click(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, r: Rect) -> egui::Response {
+    ui.interact(r, Id::unique(("together", id)), Sense::CLICK)
+}
+
+/// Draw the place in `pane`, its text between `edges`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    state: &mut State,
+    log: &mut Log,
+    ui: &mut Ui,
+    s: f32,
+    t: &Together,
+    pane: Rect,
+    edges: (f32, f32),
+    out: &mut Vec<Event>,
+) {
+    let ctx = ui.ctx().clone();
+    let (now, reduced) = (ctx.input(|i| i.time), motion::reduced(&ctx));
+    if !state.started {
+        for (at, row) in state.at.iter_mut().zip(SHELVES) {
+            at.jump(t.cols[row] as f32);
+        }
+        state.started = true;
+    }
+    let areas = bands(pane, s, if t.hosts.is_empty() { QUIET_H } else { 178.0 });
+    lobby(log, ui, s, t, areas[LOBBY], edges, out);
+    for (i, row) in SHELVES.into_iter().enumerate() {
+        state.at[i].travel(t.cols[row] as f32, Pace::Move, now, reduced);
+        let at = state.at[i].drive(&ctx);
+        shelf(log, ui, s, t, row, areas[row], edges, at, out);
+    }
+}
+
+fn lobby(
+    log: &mut Log,
+    ui: &mut Ui,
+    s: f32,
+    t: &Together,
+    band: Rect,
+    (left, right): (f32, f32),
+    out: &mut Vec<Event>,
+) {
+    let mut pen = Pen::new(ui, s, log);
+    let here = t.at.0 == LOBBY;
+    let joinable = t.hosts.len();
+    let summary = match joinable {
+        0 => String::new(),
+        1 => "1 game to join".to_string(),
+        n => format!("{n} games to join"),
+    };
+    let head = Head { name: "On your network", here, lit: None, summary: &summary, count: None };
+    heading(&mut pen, band, (left, right), &head);
+    let top = band.top() + CONTENT * s;
+    if t.hosts.is_empty() {
+        let base = top + 20.0 * s;
+        let l = look(17.0, Face::Regular, pen::TEXT_2);
+        let end = pen.text("Nobody is hosting right now.", l, At::Left, left, base, None, Role::Help, band).1;
+        let wide = (right - left) / s > 900.0;
+        let more = if wide {
+            "A game shows up here the moment someone on your network hosts one."
+        } else {
+            "Hosted games show up here."
+        };
+        let x = end + 14.0 * s;
+        let l = look(17.0, Face::Regular, pen::TEXT_DIM);
+        pen.text(more, l, At::Left, x, base, Some(right - x), Role::Help, band);
+        return;
+    }
+    let n = t.hosts.len();
+    let w = ((right - left - (n - 1) as f32 * 16.0 * s) / n as f32).min(430.0 * s);
+    for (i, host) in t.hosts.iter().enumerate() {
+        let x = left + i as f32 * (w + 16.0 * s);
+        let r = Rect::from_min_max(pos2(x, top), pos2(x + w, band.bottom() - 4.0 * s));
+        if click(ui, (LOBBY, i), r).clicked() {
+            out.push(Event::Row(LOBBY, i));
+        }
+        let mut pen = Pen::new(ui, s, log);
+        if t.at == (LOBBY, i) {
+            pen.focus(r, 6.0, true);
+        } else {
+            pen.fill(r, 6.0, pen::PANEL);
+        }
+        let inside = Some(w - 36.0 * s);
+        let l = look(26.0, Face::Title, pen::TEXT);
+        pen.text(&host.title, l, At::Left, x + 18.0 * s, r.top() + 40.0 * s, inside, Role::Other, band);
+        let l = look(17.0, Face::Regular, pen::TEXT_2);
+        let who = format!("{} is hosting", host.who);
+        pen.text(&who, l, At::Left, x + 18.0 * s, r.top() + 68.0 * s, inside, Role::Other, band);
+        let l = look(16.0, Face::Semi, pen::TEXT);
+        let count = format!("{} of {}", host.players, host.max);
+        pen.text(&count, l, At::Left, x + 18.0 * s, r.top() + 96.0 * s, inside, Role::Value, band);
+    }
+}
+
+/// A band's posters in a row, the lit one kept in the middle until an end is
+/// reached. `at`: the lit place, on its way.
+#[allow(clippy::too_many_arguments)]
+fn shelf(
+    log: &mut Log,
+    ui: &mut Ui,
+    s: f32,
+    t: &Together,
+    row: usize,
+    band: Rect,
+    (left, right): (f32, f32),
+    at: f32,
+    out: &mut Vec<Event>,
+) {
+    let shelf = &t.shelves[row - 1];
+    let here = t.at.0 == row;
+    let col = t.cols[row].min(shelf.items.len().saturating_sub(1));
+    let item = shelf.items.get(col);
+    let mut pen = Pen::new(ui, s, log);
+    let head = Head {
+        name: shelf.title,
+        here,
+        lit: item.filter(|_| here).map(|i| (i.name.as_str(), i.detail.as_str())),
+        summary: &shelf.summary,
+        count: (here && item.is_some()).then(|| format!("{} of {}", col + 1, shelf.items.len())),
+    };
+    heading(&mut pen, band, (left, right), &head);
+    let top = band.top() + CONTENT * s;
+    let Some(_) = item else {
+        let l = look(17.0, Face::Regular, pen::TEXT_2);
+        pen.text(shelf.empty, l, At::Left, left, top + 24.0 * s, Some(right - left), Role::Help, band);
+        return;
+    };
+    let h = band.bottom() - top - 2.0 * AIR * s;
+    let w = h / 1.5;
+    let step = w + GAP * s;
+    let strip = shelf.items.len() as f32 * step - GAP * s;
+    let end = (strip - (right - left)).max(0.0);
+    let shift = (at * step - (right - left - w) / 2.0).clamp(0.0, end);
+    let rect_of = |i: usize| Rect::from_min_size(pos2(left - shift + i as f32 * step, top + AIR * s), vec2(w, h));
+    let view = Rect::from_min_max(pos2(left - SPILL * s, top - 4.0 * s), pos2(right + SPILL * s, band.bottom()));
+    // (The lit one last, over its neighbours.)
+    let others = (0..shelf.items.len()).filter(|&i| !(here && i == col));
+    for i in others.chain((here).then_some(col)) {
+        let lit = here && i == col;
+        let r = rect_of(i);
+        let r = if lit { Rect::from_center_size(r.center(), r.size() * LIT) } else { r };
+        let seen = r.intersect(view);
+        if !seen.is_positive() {
+            continue;
+        }
+        if click(ui, (row, i), seen).clicked() {
+            out.push(Event::Row(row, i));
+        }
+        let mut pen = Pen::new(ui, s, log);
+        pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
+        if lit {
+            let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 4.0 * s, pen::CYAN.gamma_multiply(0.45))
+                .with_blur_width(26.0 * s);
+            pen.p.add(glow);
+        }
+        poster::draw(&mut pen, r, &shelf.items[i].titled);
+        if lit {
+            pen.outline(r.expand(2.0 * s), 4.0, 2.0, pen::CYAN);
+        } else {
+            pen.fill(r, 4.0, pen::veil(if here { DARK_HERE } else { DARK_AWAY }));
+            // Where the band was left, if not at its start.
+            let kept = !here && i == col && col > 0;
+            pen.outline(r, 4.0, if kept { 1.5 } else { 1.0 }, pen::white(if kept { 115 } else { 36 }));
+        }
+    }
+    if end - shift > 1.0 {
+        let fade = Rect::from_min_max(pos2(right + SPILL * s - FADE * s, view.top()), view.max);
+        Pen::new(ui, s, log).fade_right(fade);
+    }
+}
