@@ -1190,7 +1190,11 @@ impl Launcher {
                 }
             }
 
-            // Animation.
+            // Animation: none with motion reduced, things are where they go.
+            let still = crate::kit::motion::reduced(ctx);
+            if still {
+                self.slide = 0.0;
+            }
             self.slide -= self.slide * ease(dt, 14.0);
             if self.slide.abs() < 0.01 {
                 self.slide = 0.0;
@@ -1833,10 +1837,15 @@ impl Launcher {
         let first = if n > count && n >= 2 { -1 } else { 0 };
         let order: Vec<(i32, &'static romset::Game)> =
             (first..count as i32).map(|k| (k, self.carousel[(at as i32 + k).rem_euclid(n as i32) as usize])).collect();
+        let still = crate::kit::motion::reduced(ui.ctx());
         let sizes: Vec<Vec2> = order
             .iter()
             .map(|(_, g)| {
-                let t = self.grow.entry(g.id).or_insert(if self.cur.map(|c| c.id) == Some(g.id) { 1.0 } else { 0.0 });
+                let target = if self.cur.map(|c| c.id) == Some(g.id) { 1.0 } else { 0.0 };
+                let t = self.grow.entry(g.id).or_insert(target);
+                if still {
+                    *t = target;
+                }
                 small + (big - small) * *t
             })
             .collect();
@@ -2031,6 +2040,9 @@ impl Launcher {
         let genre_font = FontId::new(18.0 * u, FontFamily::Proportional);
         let (posters, focus) = (&self.posters, &mut self.focus);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            if crate::kit::motion::reduced(ui.ctx()) {
+                ui.style_mut().scroll_animation = egui::style::ScrollAnimation::none();
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let (_, space) = ui.allocate_space(vec2(area.width(), total));
                 let origin = space.min + vec2(10.0 * u, 8.0 * u);
@@ -2665,6 +2677,19 @@ mod tests {
         assert_eq!(r.l.covers.changes(), before + 1);
         r.l.set_games(&games(&["hotd"]), &[]);
         assert_eq!(r.l.covers.changes(), before + 2);
+    }
+
+    #[test]
+    fn the_carousel_neither_slides_nor_grows_with_motion_reduced() {
+        let mut r = Rig::new(&SET, &[]);
+        r.frame(&[], Vec::new());
+        crate::kit::motion::set_reduced(&r.ctx, true);
+        r.frame(&[Nav::Right], Vec::new());
+        r.frame(&[], Vec::new());
+        let on = r.l.cur.unwrap().id;
+        assert_eq!(r.l.slide, 0.0);
+        assert!(r.l.grow.iter().all(|(id, t)| *t == f32::from(*id == on)), "{:?}", r.l.grow);
+        assert!(!r.l.animating());
     }
 
     #[test]
