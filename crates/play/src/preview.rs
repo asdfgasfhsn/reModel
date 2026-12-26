@@ -39,6 +39,9 @@ pub struct Setup {
 /// boards there too.
 pub struct Ready {
     pub game: &'static romset::Game,
+    /// The chips it was built from: a start of this game need not load them
+    /// again.
+    pub roms: romset::RomSet,
     /// Without its JIT, which is enabled where it runs.
     pub machine: model2::Built,
     pub live: Option<model2::audio::Live>,
@@ -277,6 +280,7 @@ fn run(
     let machine = model2::Built::new(machine)?;
     Some(Event::Ready(Box::new(Ready {
         game,
+        roms,
         machine,
         live: live.flatten(),
         geo: setup.geo,

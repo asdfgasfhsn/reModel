@@ -1489,6 +1489,11 @@ fn scene_state(game: &str, name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The chips held in `kept`, if they are `set`'s as read from `rom`.
+fn kept_for<T>(kept: Option<(PathBuf, &'static str, T)>, rom: &std::path::Path, set: &str) -> Option<T> {
+    kept.filter(|(from, id, _)| from == rom && *id == set).map(|(_, _, chips)| chips)
+}
+
 /// The game being played, or previewed in the launcher.
 struct Session {
     game: &'static romset::Game,
@@ -2291,6 +2296,9 @@ struct Play {
     slot_cache: Option<Vec<Option<saves::SlotInfo>>>,
     launcher: launcher::Launcher,
     previews: preview::Previews,
+    /// The last preview's chips, for the start that follows it: the folder
+    /// they were read from, the set and the chips.
+    preview_roms: Option<(PathBuf, &'static str, romset::RomSet)>,
     preview: PreviewState,
     /// The bindings the launcher's Controls page edits (its game's).
     launcher_bindings: Option<romset::Bindings>,
@@ -3272,6 +3280,8 @@ impl Play {
         self.steer_ab = false;
         self.overlay_data.reset();
         self.previews.cancel_all();
+        // (Taken for any start: it is not held while a game runs.)
+        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set);
         self.use_values(set);
         let values = self.values.clone();
         let started = romset::games::find(set).map_err(|e| e.to_string()).and_then(|game| {
@@ -3281,7 +3291,10 @@ impl Play {
                 }
                 None => None,
             };
-            let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
+            let roms = match kept_roms {
+                Some(roms) => roms,
+                None => romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?,
+            };
             println!("roms          {}: {}", game.id, roms.sources_summary());
             let linked = match players {
                 0 | 1 => None,
@@ -3692,7 +3705,8 @@ impl Play {
     /// Start the launcher's preview from what a preview job got ready.
     fn start_preview(&mut self, r: preview::Ready) {
         let t = Instant::now();
-        let preview::Ready { game, machine, live, made, took, built, loaded, .. } = r;
+        let preview::Ready { game, roms, machine, live, made, took, built, loaded, .. } = r;
+        self.preview_roms = Some((self.settings.rom.clone(), game.id, roms));
         let mut machine = machine.take();
         // The i960 as in a game (previews were interpreted: with smooth
         // motion on, that was 2 to 3 times the game's emulation time).
@@ -10161,6 +10175,7 @@ impl Play {
                 l
             },
             previews: preview::Previews::default(),
+            preview_roms: None,
             preview: PreviewState::default(),
             launcher_bindings: None,
             splash,
@@ -11945,5 +11960,20 @@ mod launcher_call_tests {
         std::fs::remove_file(&file).unwrap();
         play.open_launcher();
         assert_eq!(play.launcher.place(), None, "read again on the way back");
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::kept_for;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_start_takes_the_preview_s_chips_only_for_the_same_set_and_folder() {
+        let kept = || Some((PathBuf::from("/a"), "daytona", 1));
+        assert_eq!(kept_for(kept(), Path::new("/a"), "daytona"), Some(1));
+        assert_eq!(kept_for(kept(), Path::new("/a"), "daytonas"), None);
+        assert_eq!(kept_for(kept(), Path::new("/b"), "daytona"), None);
+        assert_eq!(kept_for(None::<(PathBuf, &str, u8)>, Path::new("/a"), "daytona"), None);
     }
 }
