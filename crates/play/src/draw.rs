@@ -75,6 +75,13 @@ impl Core {
 /// How often at most a surface that times out is configured again.
 const RECOVER_EVERY: Duration = Duration::from_secs(15);
 
+/// The surface gave no texture because the window isn't being shown (covered,
+/// minimised, another workspace), and not because the surface is broken.
+/// macOS says so at once (`Occluded`), elsewhere the acquire times out.
+pub fn unseen(outcome: &wgpu::CurrentSurfaceTexture) -> bool {
+    matches!(outcome, wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded)
+}
+
 /// The surface gave no texture (`outcome`): put it right, so a later draw
 /// can go on.
 ///
@@ -92,8 +99,7 @@ const RECOVER_EVERY: Duration = Duration::from_secs(15);
 /// configured again once every `RECOVER_EVERY`. Lost and outdated surfaces
 /// are configured again at once.
 pub fn recover_surface(core: &mut Core, config: &wgpu::SurfaceConfiguration, outcome: &wgpu::CurrentSurfaceTexture) {
-    use wgpu::CurrentSurfaceTexture as T;
-    if matches!(outcome, T::Timeout | T::Occluded) && core.recovered.is_some_and(|t| t.elapsed() < RECOVER_EVERY) {
+    if unseen(outcome) && core.recovered.is_some_and(|t| t.elapsed() < RECOVER_EVERY) {
         return;
     }
     core.recovered = Some(Instant::now());

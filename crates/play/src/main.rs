@@ -659,6 +659,15 @@ const DRAW_FAILURES_TO_QUIT: u32 = 120;
 /// An idle menu over a paused game redraws this often anyway, to show
 /// what finished in the background (a texture pack loading, a look built).
 const MENU_HEARTBEAT: Duration = Duration::from_millis(500);
+
+/// How long the launcher waits before it tries to draw again after `misses`
+/// redraws in a row found the window hidden; None: at once (a miss or two may
+/// be a hitch of a window that shows). A few times a second at most, but for
+/// one that is `working` (the network panel, a game being started), whose
+/// work runs on its redraws.
+fn unseen_gap(misses: u32, working: bool) -> Option<Duration> {
+    (misses >= photo::QUIET_REDRAWS).then_some(if working { photo::IDLE_POLL } else { MENU_HEARTBEAT })
+}
 const FADE_OUT: Duration = Duration::from_millis(200);
 /// Seconds of game the player may run behind before run-ahead is turned
 /// off.
@@ -2457,6 +2466,9 @@ struct Play {
     /// The launcher is calm: only its backdrop moves, redrawn every
     /// `LAUNCHER_CALM` (`Play::launcher_idle`).
     launcher_calm: bool,
+    /// The launcher's redraws in a row that got no picture because the window
+    /// isn't being shown (`Play::launcher_missed`).
+    launcher_unseen: u32,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -7393,6 +7405,7 @@ impl Play {
             outcome => {
                 draw::recover_surface(core, &g.config, &outcome);
                 self.stats.surface_misses += 1;
+                self.launcher_missed(draw::unseen(&outcome));
                 return;
             }
         };
@@ -7476,6 +7489,7 @@ impl Play {
             self.settings.save();
         }
         self.status();
+        self.launcher_seen();
         self.launcher_idle(ran > 0 || acted);
         self.note_idle();
     }
@@ -8002,16 +8016,47 @@ impl Play {
     /// nothing changes (`idle_wake`). The menu over a paused game does not
     /// (`menu_idle`).
     fn can_idle(&self) -> bool {
-        self.photo.is_some() || (self.launcher.open && (self.launcher_rested || self.launcher_calm))
+        self.photo.is_some()
+            || (self.launcher.open && (self.launcher_rested || self.launcher_calm || self.launcher_hidden()))
     }
 
-    /// The launcher rests when the window has lost focus or there has been
-    /// no input for `LAUNCHER_REST`, unless the network panel is open.
+    /// The launcher rests when the window has lost focus or isn't being
+    /// shown, or there has been no input for `LAUNCHER_REST`, unless the
+    /// network panel is open.
     fn launcher_should_rest(&self, now: Instant) -> bool {
         self.launcher.open
             && !self.launcher.net_open()
             && !self.start.busy()
-            && (!self.focused || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
+            && (!self.focused
+                || self.launcher_hidden()
+                || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
+    }
+
+    /// The launcher's window isn't being shown.
+    fn launcher_hidden(&self) -> bool {
+        unseen_gap(self.launcher_unseen, false).is_some()
+    }
+
+    /// A redraw of the launcher got no picture. With the window hidden
+    /// (`unseen`) nothing holds the redraws back (macOS refuses the picture at
+    /// once, with no wait for the display), so the next one waits
+    /// (`unseen_gap`), or comes with input, focus or the window showing again.
+    /// A surface that is lost or out of date is drawn again at once.
+    fn launcher_missed(&mut self, unseen: bool) {
+        self.launcher_unseen = if unseen { self.launcher_unseen.saturating_add(1) } else { 0 };
+        let working = self.launcher.net_open() || self.start.busy();
+        let now = Instant::now();
+        let gap = unseen_gap(self.launcher_unseen, working);
+        self.idle_wake = gap.map(|g| now + photo::IDLE_POLL.min(g));
+        self.idle_redraw_at = gap.map(|g| now + g);
+    }
+
+    /// A redraw of the launcher got its picture: after hidden ones it goes on
+    /// at the display's rate, and not at the rest's next heartbeat.
+    fn launcher_seen(&mut self) {
+        if std::mem::take(&mut self.launcher_unseen) > 0 {
+            self.menu_quiet = 0;
+        }
     }
 
     /// After a redraw of the launcher: resting, after `QUIET_REDRAWS` stop
@@ -9512,6 +9557,7 @@ impl Play {
             last_input: Instant::now(),
             launcher_rested: false,
             launcher_calm: false,
+            launcher_unseen: 0,
         }
     }
 }
@@ -10319,6 +10365,48 @@ mod menu_close_tests {
         assert!(r.play.launcher_should_rest(now + LAUNCHER_REST));
         r.play.focused = false;
         assert!(r.play.launcher_should_rest(now));
+    }
+
+    /// A hidden window is tried again a few times a second, not in a loop:
+    /// a miss or two are tried again at once.
+    #[test]
+    fn a_hidden_launcher_waits_between_tries() {
+        assert_eq!([0, 1, 2].map(|n| unseen_gap(n, false)), [None; 3]);
+        assert_eq!(unseen_gap(3, false), Some(MENU_HEARTBEAT));
+        assert_eq!(unseen_gap(u32::MAX, false), Some(MENU_HEARTBEAT));
+        assert_eq!(unseen_gap(3, true), Some(photo::IDLE_POLL));
+        use wgpu::CurrentSurfaceTexture as T;
+        assert!(draw::unseen(&T::Occluded) && draw::unseen(&T::Timeout));
+        assert!(!draw::unseen(&T::Lost) && !draw::unseen(&T::Outdated));
+    }
+
+    /// The launcher hidden: it rests though it has the focus and was just
+    /// used, and goes on at once when it shows. A lost surface never waits.
+    #[test]
+    fn the_launcher_rests_while_hidden_and_wakes_when_shown() {
+        let mut r = Rig::new();
+        (r.play.launcher.open, r.play.focused) = (true, true);
+        let now = Instant::now();
+        r.play.last_input = now;
+        r.play.launcher_missed(true);
+        r.play.launcher_missed(true);
+        assert!(r.play.idle_wake.is_none() && !r.play.can_idle(), "a hitch waits for nothing");
+        r.play.launcher_missed(true);
+        assert!(r.play.idle_wake.is_some() && r.play.can_idle() && r.play.launcher_should_rest(now));
+        let at = r.play.idle_redraw_at.unwrap();
+        assert!(at >= now + MENU_HEARTBEAT, "the next try is a heartbeat away");
+        // Lost or out of date: at once.
+        r.play.launcher_missed(false);
+        assert!(r.play.idle_wake.is_none() && !r.play.can_idle() && !r.play.launcher_should_rest(now));
+        // Shown again: no longer resting, and the quiet redraws are counted afresh.
+        (0..5).for_each(|_| r.play.launcher_missed(true));
+        r.play.menu_quiet = 9;
+        r.play.launcher_seen();
+        assert!(!r.play.can_idle() && !r.play.launcher_should_rest(now) && r.play.menu_quiet == 0);
+        // A picture as usual leaves the count alone.
+        r.play.menu_quiet = 2;
+        r.play.launcher_seen();
+        assert_eq!(r.play.menu_quiet, 2);
     }
 
     /// The preview's texture: the window's size while a page wants it, freed
