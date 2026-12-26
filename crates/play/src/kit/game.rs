@@ -95,6 +95,13 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         column(cx, ui, page, at, right, dx, words, since);
     });
     front::picture(cx, ui, &page.hero, r);
+    // The preview, being made: a line along the picture's foot.
+    if let Some(done) = page.hero.progress {
+        let line = Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), r.max);
+        let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
+        ui.painter().rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pen::CYAN.gamma_multiply(0.25));
+        ui.painter().rect_filled(part, 0.0, pen::CYAN);
+    }
     let edge = egui::Stroke::new(1.0 * s, pen::white(60));
     ui.painter().rect_stroke(r, 0.0, edge, egui::StrokeKind::Outside);
     ui.scope(|ui| {

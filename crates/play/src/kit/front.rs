@@ -73,7 +73,18 @@ pub enum Body {
 /// Playing together: what there is to say.
 #[derive(Clone, Debug)]
 pub struct Together {
-    pub lines: Vec<String>,
+    pub columns: [Column; 3],
+    /// The focused row: its list and place in it.
+    pub at: (usize, usize),
+}
+
+/// One of Together's lists: rows of a game and what to say of it, or what
+/// stands in an empty one.
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub title: &'static str,
+    pub rows: Vec<(String, String)>,
+    pub empty: Vec<&'static str>,
 }
 
 /// Where the picture is in a pane.
@@ -104,6 +115,8 @@ pub enum Event {
     Tile(usize),
     Play(usize),
     Banner,
+    /// A row of Together: its list and place in it.
+    Row(usize, usize),
     /// How the Wall was packed.
     Packed {
         cols: usize,
@@ -284,7 +297,7 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
     match body {
         Body::Channel(c) => channel(cx, ui, c, pane, edges, out),
         Body::Wall(w) => wall(cx, ui, w, pane, edges, out),
-        Body::Together(t) => together(cx, ui, t, pane, edges),
+        Body::Together(t) => together(cx, ui, t, pane, edges, out),
         Body::Settings => {
             let s = cx.s;
             let pen = Pen::new(ui, s, cx.log);
@@ -294,17 +307,62 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
     }
 }
 
-fn together(cx: &mut Cx, ui: &mut Ui, t: &Together, pane: Rect, (left, right): (f32, f32)) {
+fn together(cx: &mut Cx, ui: &mut Ui, t: &Together, pane: Rect, (left, right): (f32, f32), out: &mut Vec<Event>) {
     let s = cx.s;
-    let mut pen = Pen::new(ui, s, cx.log);
-    let mut base = pane.top() + 52.0 * s;
-    let title = look(30.0, Face::Bold, pen::TEXT);
-    pen.text("Play together", title, At::Left, left, base, Some(right - left), Role::Other, pane);
-    base += 40.0 * s;
-    for line in &t.lines {
-        let l = look(18.0, Face::Regular, pen::TEXT_2);
-        pen.text(line, l, At::Left, left, base, Some(right - left), Role::Other, pane);
-        base += 32.0 * s;
+    let gap = 32.0 * s;
+    let wide = (right - left - 2.0 * gap) / 3.0;
+    let (top, row) = (pane.top() + 96.0 * s, 56.0 * s);
+    let fit = (((pane.bottom() - 28.0 * s - top) / row).floor() as usize).max(1);
+    for (c, column) in t.columns.iter().enumerate() {
+        let x = left + c as f32 * (wide + gap);
+        let mut pen = Pen::new(ui, s, cx.log);
+        let title = look(24.0, Face::Bold, pen::TEXT);
+        pen.text(column.title, title, At::Left, x, pane.top() + 56.0 * s, Some(wide), Role::Heading, pane);
+        pen.hline(egui::Rangef::new(x, x + wide), pane.top() + 76.0 * s);
+        if column.rows.is_empty() {
+            for (i, line) in column.empty.iter().enumerate() {
+                let l = look(18.0, Face::Regular, pen::TEXT_2);
+                let base = top + (32.0 + i as f32 * 28.0) * s;
+                pen.text(line, l, At::Left, x, base, Some(wide), Role::Help, pane);
+            }
+            continue;
+        }
+        // (The focused list scrolls to keep its row in sight.)
+        let first = if t.at.0 == c { (t.at.1 + 1).saturating_sub(fit) } else { 0 };
+        for (i, (name, note)) in column.rows.iter().enumerate().skip(first).take(fit) {
+            let r = Rect::from_min_size(pos2(x, top + (i - first) as f32 * row), vec2(wide, row - 4.0 * s));
+            if click(ui, ("together", c, i), r).clicked() {
+                out.push(Event::Row(c, i));
+            }
+            let mut pen = Pen::new(ui, s, cx.log);
+            if t.at == (c, i) {
+                pen.focus(r, 0.0, true);
+            } else {
+                // (The floor runs behind: the words keep their ground.)
+                pen.p.rect_filled(r, 0.0, pen::PANEL);
+            }
+            let inside = Some(wide - 24.0 * s);
+            let l = look(18.0, Face::Semi, pen::TEXT);
+            pen.text(name, l, At::Left, x + 12.0 * s, r.top() + 23.0 * s, inside, Role::Other, pane);
+            let l = look(14.0, Face::Regular, pen::TEXT_2);
+            pen.text(note, l, At::Left, x + 12.0 * s, r.top() + 43.0 * s, inside, Role::Value, pane);
+        }
+        let under = column.rows.len().saturating_sub(first + fit);
+        if under > 0 {
+            let mut pen = Pen::new(ui, s, cx.log);
+            let l = look(14.0, Face::Regular, pen::TEXT_2);
+            let base = top + fit as f32 * row + 18.0 * s;
+            pen.text(
+                &format!("{under} more"),
+                l,
+                At::Left,
+                x + 12.0 * s,
+                base,
+                Some(wide - 24.0 * s),
+                Role::Help,
+                pane,
+            );
+        }
     }
 }
 

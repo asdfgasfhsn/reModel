@@ -773,6 +773,41 @@ mod tests {
         assert_eq!(limits::problems(&screens, &[]), Vec::<String>::new());
     }
 
+    /// Together's two ways in, and the banner's, each on its own row.
+    #[test]
+    fn a_way_into_playing_together_stands_on_its_row() {
+        for row in ["host", "players2", "join hosted"] {
+            let mut r = rig("stcc");
+            r.l.lan_hosts = vec![hosting("stcc")];
+            r.l.open_page(Level::Together, false);
+            r.l.page.as_mut().unwrap().want(Level::Together, row);
+            r.frame(&[], Vec::new());
+            r.frame(&[], Vec::new());
+            let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
+            let ctx = r.ctx.clone();
+            let mut page = r.l.page.take().unwrap();
+            let info = r.l.page_info(&ctx, &mut page, card, game);
+            assert_eq!(r.l.panel.focused_row(&together(&info, "")), Some(row));
+        }
+    }
+
+    fn hosting(game: &str) -> linknet::Found {
+        linknet::Found {
+            addr: "192.168.1.20:47890".parse().unwrap(),
+            game: game.into(),
+            name: "Sam".into(),
+            players: 1,
+            max: 2,
+            version: env!("CARGO_PKG_VERSION").into(),
+            rom_hash: None,
+            delay: 2,
+            lobby: linknet::Lobby::Open,
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        }
+    }
+
     #[test]
     fn a_save_says_why_it_cannot_be_loaded() {
         let mut save = SlotInfo {

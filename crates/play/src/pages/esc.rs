@@ -261,7 +261,34 @@ pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> Side
         heading: heading.into(),
         lead: lead.into(),
         blocks,
-        version: format!("reModel {}", remodel_version::VERSION),
+        version: format!("reModel {}", release(remodel_version::VERSION)),
         back: if panel == Panel::Esc { BackTo::Resume } else { BackTo::Back },
+    }
+}
+
+/// The release a build's version string is of (`v0.25.0-rc1-26-gabc-dirty`:
+/// `0.25.0-rc1`), for the foot of the panel; a problem report has it all.
+fn release(version: &str) -> &str {
+    let v = version.strip_prefix('v').unwrap_or(version);
+    let mut ends = v.match_indices('-').map(|(i, _)| i);
+    let first = ends.next();
+    match first {
+        Some(i) if v[i + 1..].starts_with("rc") => &v[..ends.next().unwrap_or(v.len())],
+        Some(i) => &v[..i],
+        None => v,
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::release;
+
+    #[test]
+    fn the_foot_names_the_release_and_not_the_build() {
+        assert_eq!(release("v0.25.0"), "0.25.0");
+        assert_eq!(release("v0.25.0-rc1"), "0.25.0-rc1");
+        assert_eq!(release("v0.25.0-rc1-26-g26bef2b4-dirty"), "0.25.0-rc1");
+        assert_eq!(release("v0.24.0-3-gabc1234"), "0.24.0");
+        assert_eq!(release("0.25.0"), "0.25.0");
     }
 }

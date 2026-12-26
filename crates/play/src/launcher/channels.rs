@@ -5,7 +5,6 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::Together;
 use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
 use crate::kit::marquee;
 use romset::VariantKind;
@@ -161,6 +160,7 @@ impl Launcher {
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
+                Event::Row(col, row) => clicks.push(Click::TogetherRow((col, row))),
                 Event::Packed { .. } => {}
             }
         }
@@ -173,9 +173,11 @@ impl Launcher {
             Nav::PrevGroup => self.turn(-1, clicks),
             Nav::NextGroup => self.turn(1, clicks),
             Nav::Continue => clicks.push(Click::Continue),
-            // (Together has nothing of its own to press yet: B goes home.)
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
-            _ if self.together => {}
+            _ if self.together => match nav {
+                Nav::Accept => clicks.push(Click::TogetherRow(self.together_cursor())),
+                _ => self.together_move(nav),
+            },
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
@@ -341,22 +343,6 @@ impl Launcher {
         }
     }
 
-    fn together_data(&self) -> Together {
-        let mut lines: Vec<String> = self
-            .lan_hosts
-            .iter()
-            .map(|f| {
-                let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
-                format!("{} is hosting {title}.", f.name)
-            })
-            .collect();
-        if lines.is_empty() {
-            lines.push("Nobody is hosting on your network.".into());
-        }
-        lines.push("To host or join, open a game and choose Play together.".into());
-        Together { lines }
-    }
-
     fn hints(&self, view: &View) -> Vec<Entry> {
         let wall = self.mode == ViewMode::Wall;
         let pad = self.pad_used;
@@ -371,6 +357,8 @@ impl Launcher {
             None => "Settings".into(),
         };
         if self.together {
+            out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
+            out.push(entry(either(Cap::A, "Enter"), "Choose", Nav::Accept));
             if let Some(c) = view.cont {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
@@ -798,7 +786,7 @@ mod tests {
             assert_eq!(r.l.section(), to);
         }
         assert!(!r.l.wants_preview());
-        assert!(r.l.front.painted("Play together"));
+        assert!(r.l.front.painted("Host a game"));
         // Settings is asked for, and the place behind it is kept.
         r.press(1, Nav::NextGroup);
         assert!(r.actions.iter().any(|a| matches!(a, Action::Settings)));
