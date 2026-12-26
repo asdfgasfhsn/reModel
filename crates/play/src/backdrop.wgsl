@@ -92,8 +92,9 @@ fn printed(at: vec2f) -> vec3f {
     let far = length(out_);
     let r = 330.0 * u;
     let sun = halftone(at, 0.1 + 0.75 * pow(min(far / r, 1.0), 2.2), 1.309, 9.0);
-    let top = 71.0 * u;
-    let sky = halftone(at, 0.1 + 0.12 * clamp((at.y - top) / max(cy - top, 1.0), 0.0, 1.0), 0.7854, 7.0);
+    // The quiet screen starts under the headings and thickens to the stripe.
+    let top = cy - 190.0 * u;
+    let sky = halftone(at, 0.22 * clamp((at.y - top) / max(cy - top, 1.0), 0.0, 1.0), 0.7854, 7.0);
     if pr.quiet > 1.5 {
         return c;
     }

@@ -74,6 +74,7 @@ fn install_fonts(ctx: &Context) {
     f.families.insert(semibold(), with("inter-semibold"));
     f.families.insert(bold(), with("inter-bold"));
     f.families.insert(title(), with("saira-bold"));
+    f.families.insert(FontFamily::Name("title-ink".into()), with("saira-ink"));
     f.families.insert(display(), with("exo2-black-italic"));
     ctx.set_fonts(f);
 }

@@ -459,6 +459,10 @@ fn floor(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -
 /// it and on the floor down to `foot`. `live`: the light is the running
 /// game's, else its poster's.
 pub(super) fn light(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, live: f32) {
+    // (Print has no glow: the picture stands on its block.)
+    if crate::look::printed() {
+        return;
+    }
     let strength = if live > 0.0 { LIT * live } else { LIT_STILL };
     cast(p, screen, foot, s, texture, strength);
 }

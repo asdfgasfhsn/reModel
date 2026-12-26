@@ -103,10 +103,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     // window's edge.
     if printed() {
         let from = at.right() + (screen.right() - at.right()) * 0.45;
-        let field = Rect::from_min_max(
-            pos2(from, screen.top() + marquee::HEADER_H * s + 7.0 * s),
-            pos2(screen.right(), at.bottom() + SHELF_AIR * s / 2.0),
-        );
+        let field = Rect::from_min_max(pos2(from, at.top() + 140.0 * s), pos2(screen.right(), at.bottom() - 28.0 * s));
         let field = crate::stage::to_window(ui.ctx(), field);
         let mut pen = Pen::new(ui, s, cx.log);
         pen.p = crate::stage::ground(&pen.p);
