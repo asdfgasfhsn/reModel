@@ -288,7 +288,8 @@ impl Launcher {
             },
             (None, Some(t)) => from(t, format!("You left off {}", age(t))),
             _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
-            _ if library::played_rank(&self.recent, card).is_some() => said("Played before"),
+            // (Played, with nothing to say of when: nothing is said.)
+            _ if library::played_rank(&self.recent, card).is_some() => said(""),
             _ => said("Not played yet"),
         }
     }
