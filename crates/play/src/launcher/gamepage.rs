@@ -125,7 +125,7 @@ fn last_played(at: SystemTime) -> String {
 /// Where the player stands with this version: a line each, the headline
 /// first; a line with nothing behind it is left out.
 fn played(now: &Now, left_off: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = left_off.map(str::to_string).into_iter().collect();
+    let mut out: Vec<String> = left_off.filter(|l| !l.is_empty()).map(str::to_string).into_iter().collect();
     if let Some(r) = now.played {
         out.extend(r.last.map(last_played));
         if r.seconds >= 60.0 {
@@ -227,16 +227,8 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             let kind = g.genre.to_lowercase();
             let board = g.board.name();
             let mut lines = vec![format!("A {} {kind} game on the {board} board{with}.", g.year)];
-            // (The line is the title's: another version may differ.)
-            lines.extend(romset::games::state::of(g.id).filter(|_| g.id == info.card.id).map(str::to_string));
-            match (info.links, info.cabinet) {
-                (true, _) => {
-                    lines.push(format!("Up to {} players over link play.", info.machines.unwrap_or(2)));
-                }
-                (false, n) if n > 1 => lines.push(format!("{n} players on one cabinet.")),
-                _ => {}
-            }
-            lines.extend(info.about.iter().cloned());
+            lines.push(players(info));
+            lines.extend(differs(info));
             let record = now.played.filter(|r| r.seconds >= 60.0);
             let figure = record.map(|r| (time_played(r.seconds), r.last.map_or_else(String::new, last_played)));
             Shelf { figure, lines, ..Shelf::default() }
@@ -246,6 +238,39 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             ..Shelf::default()
         },
     }
+}
+
+/// How many can play, and how.
+fn players(info: &Info) -> String {
+    if info.links && info.link_ok {
+        let all = info.machines.unwrap_or(2);
+        format!("Up to {all} players over a network, or up to {} on this screen.", info.on_screen)
+    } else if info.cabinet > 1 {
+        format!("Up to {} players on one cabinet.", info.cabinet)
+    } else {
+        "For one player.".into()
+    }
+}
+
+/// What a player would notice about a version other than the main one.
+fn differs(info: &Info) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(v) = romset::variants::get(info.game.id) {
+        out.push(
+            match v.kind {
+                VariantKind::Revision => "This version is another official revision.",
+                VariantKind::Region => "This version was made for another market.",
+                VariantKind::CrossBoard => "This version is the same game on another board.",
+                VariantKind::Prototype => "This version is a prototype or location-test build, and may be unfinished.",
+                VariantKind::Hack => "This version is a modified set, not an official release.",
+            }
+            .to_string(),
+        );
+    }
+    if info.links && !info.link_ok {
+        out.push("Link play is not available in this version.".into());
+    }
+    out
 }
 
 /// Playing together: the side panel, over the page.
@@ -631,7 +656,7 @@ mod tests {
         r.press(2, Nav::NextGroup);
         assert_eq!(r.l.page.as_ref().unwrap().tab, ABOUT);
         assert!(
-            r.l.panel.painted_part("on the Model 2C board") && r.l.panel.painted_part("car and gearbox select"),
+            r.l.panel.painted_part("on the Model 2C board") && r.l.panel.painted_part("over a network"),
             "{:?}",
             r.texts()
         );

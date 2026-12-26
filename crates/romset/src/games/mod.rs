@@ -30,7 +30,6 @@ pub mod signals;
 mod skisuprg;
 mod skytargt;
 mod srallyc;
-pub mod state;
 mod stcc;
 mod topskatr;
 mod variants;

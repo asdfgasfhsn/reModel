@@ -13,12 +13,12 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Entry, GameAction, GameView, Slot};
 use super::state::Hit;
 use super::{detail, hints, marquee, parts, rows, Cx, Event, Source};
-use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Id, Rect, Sense, TextureId, Ui, UiBuilder};
 
 /// The picture: its top and height, design points; less in a narrow window.
 const TOP: f32 = 76.0;
-const HERO_H: f32 = 396.0;
-const HERO_H_NARROW: f32 = 336.0;
+const HERO_H: f32 = 380.0;
+const HERO_H_NARROW: f32 = 324.0;
 /// Between the picture and the column beside it.
 const BESIDE: f32 = 26.0;
 /// The cabinet drawing's largest side.
@@ -31,6 +31,8 @@ const DRAW_AFTER: f64 = 0.26;
 /// A save's card: the most its height, and the gap between two.
 const CARD_H: f32 = 176.0;
 const CARD_GAP: f32 = 14.0;
+/// Between the picture's foot and the tabs.
+const SHELF_AIR: f32 = 14.0;
 /// A row of the shelf is no wider than this.
 const ROW_W: f32 = 560.0;
 
@@ -107,11 +109,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     ui.scope(|ui| {
         let come = arrived(since, 0.26, 0.34);
         ui.set_opacity(come);
-        let top = at.bottom() + 4.0 * s + (1.0 - come) * 36.0 * s;
+        let top = at.bottom() + SHELF_AIR * s + (1.0 - come) * 36.0 * s;
         // Darker under the shelf, so that its words read over the horizon.
-        let under = Rect::from_min_max(pos2(screen.left(), at.bottom()), pos2(screen.right(), foot));
+        let edge = at.bottom() + SHELF_AIR * s / 2.0;
+        let under = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), foot));
         ui.painter().rect_filled(under, 0.0, pen::veil(190));
-        ui.painter().hline(screen.x_range(), at.bottom(), egui::Stroke::new(1.0 * s, pen::white(24)));
+        ui.painter().hline(screen.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
         shelf(cx, ui, page, (left, right), top, foot);
     });
     if page.covered {
@@ -184,12 +187,28 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         at.x += w + gap;
     }
     let under = at.y + h;
+    // The version's row, measured first: it keeps its width, and the cabinet
+    // takes what is left beside it, or stands under it, or goes.
+    let row_w = (room + grid::SIDE_NAME_PAD * s).min(280.0 * s);
+    let (row_h, need) = {
+        let pen = Pen::new(ui, s, cx.log);
+        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        if page.version.is_some() {
+            let note = pen.width(&page.version_note, dim);
+            (Style::Side.height() * s, row_w - grid::SIDE_NAME_PAD * s + 12.0 * s + note)
+        } else {
+            let name = pen.width(&page.version_note, look(17.0, Face::Semi, pen::TEXT));
+            (30.0 * s, pen.width("Version", dim) + 18.0 * s + name)
+        }
+    };
     // The cabinet at the right, on the picture's foot line; the poster where
     // there is no drawing, and beside it in a wide window.
-    let side = (hero.bottom() - 24.0 * s - under - 4.0 * s).min(CABINET * s);
+    let floor = hero.bottom() - 30.0 * s;
+    let beside_row = (floor - under - 4.0 * s).min(right - x - need - 16.0 * s);
+    let below_row = floor - (under + 12.0 * s + row_h) - 4.0 * s;
+    let side = beside_row.max(below_row).min(CABINET * s);
     let mut free = right;
     if side >= 90.0 * s {
-        let floor = hero.bottom() - 22.0 * s;
         let wide = ctx.content_rect().width() / s >= WIDE;
         if let Some(drawing) = &page.hero.drawing {
             let r = Rect::from_min_size(pos2(right - side + dx, floor - side), vec2(side, side));
@@ -197,12 +216,14 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
             drawing.paint(ui.painter(), r, done, &pen::CABINET_TONES, pen::CABINET_LINE);
             let mut pen = Pen::new(ui, s, cx.log);
             let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-            let base = hero.bottom() - 4.0 * s;
+            let base = hero.bottom() - 10.0 * s;
             pen.text(&page.cabinet, dim, At::Centre, r.center().x, base, Some(side), Role::Other, within);
             free = r.left() - 12.0 * s;
         }
-        if let Some(poster) = page.poster.filter(|_| page.hero.drawing.is_none() || wide) {
-            let w = side * 2.0 / 3.0;
+        let w = side * 2.0 / 3.0;
+        // (Beside the drawing only where it clears the version's row.)
+        let fits = page.hero.drawing.is_none() || (wide && free - w - x >= need + 16.0 * s);
+        if let Some(poster) = page.poster.filter(|_| fits) {
             let centre = pos2(free - w / 2.0 + dx, floor - side / 2.0);
             channel::turned(ui.painter(), centre, side, s, poster, words);
             free = centre.x - w / 2.0 - 16.0 * s - dx;
@@ -215,8 +236,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     if let Some(row) = &page.version {
         // The side panel's row: a page row's value column is wider than
         // the room here, and ran into the label.
-        let w = (beside + grid::SIDE_NAME_PAD * s).min(300.0 * s);
-        let r = Rect::from_min_size(pos2(x - grid::SIDE_NAME_PAD * s, y), vec2(w, Style::Side.height() * s));
+        let r = Rect::from_min_size(pos2(x - grid::SIDE_NAME_PAD * s, y), vec2(row_w, row_h));
         rows::row(cx, ui, row, Style::Side, r);
         let mut pen = Pen::new(ui, s, cx.log);
         let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
@@ -304,7 +324,7 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
         })
         .collect();
     if !cards.is_empty() {
-        row_of_saves(cx, ui, &cards, area, band);
+        row_of_saves(cx, ui, &cards, page.poster, area, band);
         return;
     }
     let mut pen = Pen::new(ui, s, cx.log);
@@ -335,11 +355,11 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
             if two && i == shelf.lines.len().div_ceil(2) {
                 (cx_, yy) = (x + width + 32.0 * s, y);
             }
-            if yy + 20.0 * s > area.bottom() {
+            let job = pen.job(line, body);
+            if yy + pen.wrapped(job, width, 8).size().y > area.bottom() {
                 break;
             }
-            let rows = ((area.bottom() - yy) / (22.0 * s)) as usize;
-            yy = detail::paragraph(&mut pen, line, body, pos2(cx_, yy), width, rows.max(1), area, Role::Other);
+            yy = detail::paragraph(&mut pen, line, body, pos2(cx_, yy), width, 8, area, Role::Other);
             yy += 6.0 * s;
         }
     }
@@ -387,7 +407,7 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
 
 /// The saves as pictures, one row, scrolled so that the lit one is near the
 /// middle.
-fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], area: Rect, tabs: Rect) {
+fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], poster: Option<TextureId>, area: Rect, tabs: Rect) {
     let s = cx.s;
     let h = area.height().min(CARD_H * s);
     let (w, gap) = (h * 4.0 / 3.0, CARD_GAP * s);
@@ -417,7 +437,7 @@ fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], area: Rect, tabs: Rec
         for (i, card) in cards.iter().enumerate() {
             let min = pos2(area.left() + i as f32 * (w + gap) - off, area.top());
             let r = Rect::from_min_size(min, vec2(w, h));
-            save(cx, ui, card, r);
+            save(cx, ui, card, poster, r);
         }
         if area.left() + total - off > area.right() + 1.0 {
             // More follow: the edge fades.
@@ -431,7 +451,7 @@ fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], area: Rect, tabs: Rec
     });
 }
 
-fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, r: Rect) {
+fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rect) {
     let s = cx.s;
     let resp = ui.interact(r, parts::slot_id(&card.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
@@ -443,11 +463,10 @@ fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, r: Rect) {
         if let Some(t) = picture {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             pen.p.image(t, r, uv, pen::shaded(if hit.focused { 255 } else { 184 }, 1.0));
-        } else {
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-            let middle = r.top() + (r.height() - 44.0 * s) / 2.0;
-            let base = pen.centre_baseline(middle, grid::TEXT);
-            pen.text("No picture", dim, At::Centre, r.center().x, base, None, Role::Other, r);
+        } else if let Some(t) = poster {
+            // No picture was kept: the middle of the game's poster, dimmed.
+            let uv = Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75));
+            pen.p.image(t, r, uv, pen::shaded(if hit.focused { 150 } else { 110 }, 1.0));
         }
         let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 44.0 * s), r.max);
         pen.fill(band, 0.0, pen::veil(190));
