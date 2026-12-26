@@ -1251,7 +1251,7 @@ fn one_player_has_a_rumble_row_with_two_pads() {
         let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
         let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
         let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
-        let mut pages = Pages { section: Section::Players, ..Pages::default() };
+        let pages = Pages { section: Section::Players, ..Pages::default() };
         with_saves(&scene, &[], pads, |view| format!("{:?}", pages.build(&scene.s, &prefs, view).0))
     };
     assert!(shown(From::Game, 2).contains("Rumble controller"));
