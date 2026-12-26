@@ -211,6 +211,15 @@ pub fn playable(id: &str) -> Option<&'static Game> {
     ALL.iter().copied().find(|g| g.id == id).or_else(|| crate::variants::get(id).and_then(crate::variants::resolve))
 }
 
+/// Whether a run has shown that the set `id`'s arithmetic fault handler
+/// returns or restarts the game when it divides by zero, so that it may be
+/// entered (docs/hw/model2a.md, section 10). Every other set, versions of
+/// these included, stops with the fault: a handler that waits for ever would
+/// look like a hang.
+pub fn fault_handler_shown(id: &str) -> bool {
+    matches!(id, "vf2" | "fvipers" | "schamp" | "stcc")
+}
+
 /// The game `id`: a title, or a variant resolved into a full [`Game`] (its
 /// parent's manifest with its swaps and overrides: [`crate::variants`]).
 pub fn find(id: &str) -> Result<&'static Game, Error> {

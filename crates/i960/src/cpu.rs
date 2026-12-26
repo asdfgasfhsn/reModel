@@ -89,7 +89,8 @@ const CC_LESS: u32 = 0b100;
 
 /// Whether the procedure at `start` can reach a `ret` of its own: a handler
 /// that says what happened and then stays there, itself or in a procedure
-/// it calls (`dynabb97`'s), can not. `known` holds the procedures already
+/// it calls (`dynabb97`'s), can not. Nor can one with a loop that moves
+/// nothing on ([`waits`]). `known` holds the procedures already
 /// looked at (one being looked at counts as returning); calls by address
 /// only are followed. A `bal` comes back to the next word or past a string
 /// written after it (`vf2`'s handlers print that way: the routine returns
@@ -108,6 +109,7 @@ fn returns(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32
 }
 
 fn reaches_ret(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32, bool>) -> bool {
+    let mut found = false;
     let mut seen = std::collections::HashSet::new();
     let mut todo = vec![start];
     while let Some(a) = todo.pop() {
@@ -115,8 +117,13 @@ fn reaches_ret(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap
             continue;
         }
         let insn = decode(a, |x| bus.fetch(x));
+        if let Flow::Jump(t) | Flow::Branch(t) = insn.flow {
+            if t <= a && waits(bus, t, a) {
+                return false;
+            }
+        }
         match insn.flow {
-            Flow::Return => return true,
+            Flow::Return => found = true,
             Flow::Jump(t) => todo.push(t),
             Flow::Branch(t) => todo.extend([t, insn.next()]),
             Flow::IndirectJump | Flow::Invalid => {}
@@ -132,7 +139,33 @@ fn reaches_ret(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap
             }
         }
     }
-    false
+    found
+}
+
+/// Whether the loop from `top` back to the branch at `end` can not be seen
+/// to end: none of its instructions moves a register on from its own value
+/// (a count, a pointer), so it waits for something else to change what it
+/// reads, as `srallyc`'s handler does for a word nothing counts down.
+fn waits(bus: &impl Bus, top: u32, end: u32) -> bool {
+    // (A body too long to look through can not be seen to end.)
+    let mut a = top;
+    while a <= end && end - top < 0x4000 {
+        let insn = decode(a, |x| bus.fetch(x));
+        if let Some((&Operand::Reg(to), from)) = insn.operands.split_last() {
+            let reads = from.iter().any(|o| match *o {
+                Operand::Reg(r) => r == to,
+                Operand::Mem(MemRef::Base { abase, .. }) => abase == to,
+                Operand::Mem(MemRef::Index { index, .. }) => index == to,
+                Operand::Mem(MemRef::BaseIndex { abase, index, .. }) => abase == to || index == to,
+                _ => false,
+            });
+            if reads {
+                return false;
+            }
+        }
+        a = insn.next();
+    }
+    true
 }
 
 /// The word after the text at `at`, if there is text there: printable
@@ -234,6 +267,10 @@ pub struct Cpu {
     pub unhandled_iac: Vec<[u32; 4]>,
     /// The game's set id, for the lines about its faults.
     pub set: &'static str,
+    /// Whether the game's fault handler may be entered at all. On for a CPU
+    /// on its own; a machine turns it off for a game whose handler no run
+    /// has shown to come back.
+    pub enter_faults: bool,
     /// The faults its handlers took, a site once. (Neither this nor
     /// `in_fault` is saved: they are for the logs only.)
     pub faults: Vec<Handled>,
@@ -288,6 +325,7 @@ impl Cpu {
             locals: LocalCache::default(),
             unhandled_iac: Vec::new(),
             set: "",
+            enter_faults: true,
             faults: Vec::new(),
             in_fault: None,
             icache: Vec::new(),
@@ -444,13 +482,14 @@ impl Cpu {
     /// with return status 001, from which `ret` restores the arithmetic
     /// controls.
     ///
-    /// A handler that restarts the game (a reinitialise IAC, as `srallyc`'s)
-    /// has its `ret` after it, so it is entered too, as on the board. Either
-    /// way the logs get a line ([`Handled`]).
+    /// A handler that restarts the game (a reinitialise IAC) would be noted
+    /// as that; no game entered has been seen to. Either way the logs get a
+    /// line ([`Handled`]).
     ///
-    /// An error, stopping as before, if the game has no handler it could
-    /// come back from: no table, no entry, one of the system-procedure kind
-    /// (none seen), or a handler with no `ret` to reach.
+    /// An error, stopping as before, unless the game's handler is one to
+    /// enter ([`Cpu::enter_faults`]) and could come back: not with no table,
+    /// no entry, one of the system-procedure kind (none seen), no `ret` to
+    /// reach, or a loop on the way that nothing is seen to end.
     ///
     /// The chip reads the table's address from the PRCB when it initialises
     /// and keeps it; here it is read when needed, so that save states keep
@@ -463,7 +502,8 @@ impl Cpu {
         const KIND: u32 = 0x0003_0002;
         let table = bus.read32(self.prcb.wrapping_add(40));
         let handler = if table == 0 { 0 } else { bus.read32(table.wrapping_add(ENTRY)) };
-        if handler == 0 || handler & 3 != 0 || !returns(bus, handler, &mut Default::default()) {
+        let enter = self.enter_faults && handler != 0 && handler & 3 == 0;
+        if !enter || !returns(bus, handler, &mut Default::default()) {
             return Err(FaultKind::ZeroDivide);
         }
         let fp = (self.r[SP].wrapping_add(48 + 63)) & !63;

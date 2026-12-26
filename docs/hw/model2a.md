@@ -661,18 +661,18 @@ The chip handles a fault by calling a procedure from the **fault table**, whose 
 
 For the **arithmetic zero-divide** (`divo`, `divi`, `remo`, `remi`, `modi`, `ediv`) the manual says the fault comes before the instruction runs (no change of control flow of its own) and the saved IP is the next instruction: so the destination keeps its value and the handler's `ret` goes on after the divide.
 
-reModel delivers that one fault, when the table gives it a local-procedure handler that can reach a `ret` (itself, and through the procedures it calls). Anything else stops the run with `Fault`, as before, and so does every other fault. When the handler returns or restarts the game, one line a fault site says so on standard error (so in `play.log`): the set, the address and which it did. `srallyc`'s restart is covered by a test that hands the CPU a divide by zero between two of the game's instructions (needs the ROMs).
+reModel delivers that one fault for the sets where a run has shown the handler comes back (`vf2`, `fvipers`, `schamp`, `stcc`; `romset::games::fault_handler_shown`), and only while a look through the handler finds a `ret` it can reach and no loop that nothing moves on. Everything else stops the run with `Fault`, as before, and so does every other fault. Unlike the chip it reads the table's address when the fault comes, not at initialisation (no game is known to change it). The time the chip takes to enter the handler is not known and not charged. When the handler returns, one line a fault site says so on standard error (so in `play.log`).
 
-Unlike the chip it reads the table's address when the fault comes, not at initialisation (no game is known to change it; `zerogun` clears its PRCB, so there a zero-divide finds no table and stops). The time the chip takes to enter the handler is not known and not charged.
-
-What each set's arithmetic entry is (the entry read after boot by running them; what the handler does, by reading its code):
+What each set's arithmetic entry is (read after boot by running them):
 
 | Sets | Handler | A zero-divide |
 |---|---|---|
-| `vf2`, `fvipers`, `schamp` | prints into RAM and returns | goes on |
-| `srallyc`, `manxtt`, `manxttc`, `stcc` | restarts the program: a reinitialize IAC (after a delay, or after printing the registers), never reaching its `ret` | restarts, as the board would |
+| `vf2`, `fvipers`, `schamp`, `stcc` | prints and returns (*confirmed by a forced divide in each, and by `vf2` on free play*) | goes on |
+| `srallyc`, `manxtt`, `manxttc` | stores a count and reloads it until it is 0; nothing was seen to count it down (*`srallyc` and `manxtt` run for 20 million instructions; `manxttc` by reading*) | stops |
 | `daytona`, `desert`, `bel` | a system-procedure entry naming an empty procedure | stops |
 | `vcop2` | none (0) | stops |
-| the other 2A-CRX, 2B and 2C sets | stays in a loop, most after printing | stops |
+| the other 2A-CRX, 2B and 2C sets | stays in a loop, most after printing (*by reading*) | stops |
+
+Versions of these sets (other revisions and countries) have not been run and stop.
 
 `vf2`'s handlers print with a routine that takes its format string from after the `balx` and returns past it, and reads widths with `dmovt`: the condition code is 000 for a digit and 010 otherwise, as the instruction's page has it (chapter 6's overview says the reverse; the game's `dmovt; bo` leaving the loop on a non-digit agrees with the page).

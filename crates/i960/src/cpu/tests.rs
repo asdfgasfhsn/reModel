@@ -603,12 +603,31 @@ fn a_divide_by_zero_stops_without_a_handler_that_comes_back() {
 }
 
 #[test]
-fn a_handler_that_may_halt_or_return_is_entered() {
+fn a_handler_that_may_halt_counts_as_halting() {
     // be HANDLER+8; b . ; ret
     let handler = [ctrl(0x12, HANDLER, HANDLER + 8), ctrl(0x08, HANDLER + 4, HANDLER + 4), RET];
     let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &handler);
-    run(&mut cpu, &mut ram, 1);
-    assert_eq!(cpu.ip, HANDLER);
+    assert!(cpu.step(&mut ram).is_err());
+}
+
+#[test]
+fn a_loop_nothing_moves_on_counts_as_halting_and_a_counted_one_does_not() {
+    // ld 0x5000, g4; cmpobne 0, g4, .-8; ret -- and the same with the
+    // count taken down in the loop (subo 1, g4, g4).
+    let [load, addr] = mem_abs(0x90, G4, 0x5000);
+    let waits = [load, addr, cobr_lit(0x35, 0, G4, HANDLER + 8, HANDLER), RET];
+    let counts = [lit(0x592, 1, G4, G4), cobr_lit(0x35, 0, G4, HANDLER + 4, HANDLER), RET];
+    for (handler, entered) in [(&waits[..], false), (&counts[..], true)] {
+        let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, handler);
+        assert_eq!(cpu.step(&mut ram).is_ok(), entered);
+    }
+}
+
+#[test]
+fn a_cpu_told_not_to_enter_handlers_stops() {
+    let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &[RET]);
+    cpu.enter_faults = false;
+    assert!(cpu.step(&mut ram).is_err());
 }
 
 #[test]

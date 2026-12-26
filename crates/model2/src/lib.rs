@@ -117,6 +117,7 @@ impl Machine {
         let mut cpu = Cpu::new();
         cpu.set_costs(bus::costs_of(roms.game.board));
         cpu.set = roms.game.id;
+        cpu.enter_faults = romset::games::fault_handler_shown(roms.game.id);
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
         let native = recomp::i960_blocks(program_hash ^ cpu.costs().key()).map(|blocks| {
@@ -1019,33 +1020,52 @@ mod tests {
         assert!(another_version("topskatr", "vcop").contains("another game"));
     }
 
-    /// `srallyc`'s arithmetic fault handler restarts the game. The divide is
-    /// given to the CPU on its own, between two of the game's instructions:
-    /// nothing of the game's is changed. Needs the ROMs; skipped without.
+    /// A divide by zero in each set whose fault table was looked at, given
+    /// to the CPU on its own between two of the game's instructions (nothing
+    /// of the game's is changed): `vf2`, `fvipers`, `schamp` and `stcc`'s
+    /// handlers return and the game runs on; `srallyc` and `manxtt`'s, which
+    /// wait for ever, are not entered. Needs the ROMs; a set without them is
+    /// skipped.
     #[test]
-    fn a_divide_by_zero_restarts_sega_rally() {
+    fn a_divide_by_zero_does_what_each_games_handler_was_shown_to_do() {
         let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
-        let game = romset::games::find("srallyc").expect("a game");
-        let Ok(roms) = RomSet::load(game, &rom, false) else {
-            eprintln!("skipped: no srallyc ROMs in {}", rom.display());
-            return;
-        };
-        let mut m = Machine::new(&roms);
-        let frames = |m: &mut Machine, n: u64| {
-            let end = m.frames + n;
-            while m.frames < end {
-                m.run_slice(u64::MAX).expect("runs");
-            }
-        };
-        frames(&mut m, 300);
-        // divo 0, g1, g2.
-        let at = m.cpu.ip;
-        let divide = i960::decode(at, |a| (a == at).then_some(0x7094_4d80));
-        assert_eq!(divide.mnemonic, "divo");
-        m.cpu.exec(&mut m.bus, &divide.view()).expect("the game takes it");
-        assert!(m.cpu.faults.is_empty(), "the handler has not finished");
-        frames(&mut m, 300);
-        let [fault] = m.cpu.faults[..] else { panic!("{:x?}", m.cpu.faults) };
-        assert_eq!((fault.ip, fault.restarted), (at, true));
+        // None: the run stops with the fault.
+        for (set, restarted) in [
+            ("vf2", Some(false)),
+            ("fvipers", Some(false)),
+            ("schamp", Some(false)),
+            ("stcc", Some(false)),
+            ("srallyc", None),
+            ("manxtt", None),
+            ("manxttc", None),
+        ] {
+            let game = romset::games::find(set).expect("a game");
+            let Ok(roms) = RomSet::load(game, &rom, false) else {
+                eprintln!("skipped: no {set} ROMs in {}", rom.display());
+                continue;
+            };
+            let mut m = Machine::new(&roms);
+            let frames = |m: &mut Machine, n: u64| {
+                let end = m.frames + n;
+                while m.frames < end {
+                    m.run_slice(u64::MAX).unwrap_or_else(|e| panic!("{set}: {e:?}"));
+                }
+            };
+            frames(&mut m, 600);
+            // divo 0, g1, g2, as if it ended where the CPU is now, so that
+            // the handler's return goes on with the instruction that was due.
+            let at = m.cpu.ip - 4;
+            let divide = i960::decode(at, |a| (a == at).then_some(0x7094_4d80));
+            assert_eq!(divide.mnemonic, "divo");
+            let taken = m.cpu.exec(&mut m.bus, &divide.view());
+            let Some(restarted) = restarted else {
+                assert_eq!(taken, Err(i960::cpu::FaultKind::ZeroDivide), "{set}");
+                continue;
+            };
+            taken.unwrap_or_else(|e| panic!("{set}: {e:?}"));
+            frames(&mut m, 600);
+            let [fault] = m.cpu.faults[..] else { panic!("{set}: {:x?}", m.cpu.faults) };
+            assert_eq!((fault.ip, fault.restarted), (at, restarted), "{set}");
+        }
     }
 }
