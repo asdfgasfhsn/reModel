@@ -164,8 +164,23 @@ pub(super) fn button(
     over: bool,
     within: Rect,
 ) -> (f32, bool) {
+    button_in(cx, ui, id, label, left, over, within, pen::TEXT)
+}
+
+/// [`button`] with its label in `ink`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn button_in(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    left: egui::Pos2,
+    over: bool,
+    within: Rect,
+    ink: egui::Color32,
+) -> (f32, bool) {
     let s = cx.s;
-    let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+    let l = look(grid::TEXT, Face::Semi, ink);
     let w = Pen::new(ui, s, cx.log).width(label, l) + 40.0 * s;
     let r = Rect::from_min_size(left, vec2(w, grid::BUTTON_H * s));
     let resp = ui.interact(r, id, Sense::CLICK);
