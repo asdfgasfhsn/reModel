@@ -602,6 +602,10 @@ impl Device {
     pub(crate) fn forget(&self) {
         self.calls.lock().unwrap().clear();
     }
+    /// The strongest constant level told, either way.
+    pub(crate) fn strongest(&self) -> i16 {
+        self.calls.lock().unwrap().iter().filter_map(|&c| level(c)).map(i16::saturating_abs).max().unwrap_or(0)
+    }
     pub(crate) fn pushed(&self) -> bool {
         self.calls.lock().unwrap().iter().any(|&c| level(c).is_some_and(|l| l != 0))
     }
@@ -1372,4 +1376,37 @@ fn a_hand_written_stop_button_keeps_its_code_and_is_named_by_number() {
         assert_eq!(s.stop.name(), name);
         assert!(s.text().contains(&format!("wheel_stop = button:{code}:0")), "{}", s.text());
     }
+}
+
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
+    use super::run::LOGGED;
+    let mut game = Game::new();
+    game.device.set_delay(300);
+    game.force.focus(true);
+    LOGGED.with_borrow_mut(Vec::clear);
+    let mut n = 0;
+    let mut until = |game: &mut Game, byte: u8, at: f32, driven: bool, line: &str| {
+        let from = Instant::now();
+        while !LOGGED.with_borrow(|l| l.iter().any(|l| l.contains(line))) {
+            assert!(from.elapsed() < Duration::from_secs(60), "{line:?} not in {:?}", LOGGED.with_borrow(Clone::clone));
+            n += 1;
+            game.wheel.position = Some(at);
+            game.force.frame(n, &[byte], driven, Some(&game.wheel));
+            std::thread::sleep(17 * MS);
+        }
+    };
+    until(
+        &mut game,
+        0x57,
+        0.0,
+        false,
+        "game: force is on, strength 30%, centring 100%: waits for the wheel to be turned and the race to run",
+    );
+    until(&mut game, 0x57, 0.1, false, "waits for the race to run");
+    until(&mut game, 0x57, 0.1, true, "game: first force sent: the game asks push -100%");
+    until(&mut game, 0x57, 0.1, true, ": ready");
+    game.wheel.saved.on = false;
+    until(&mut game, 0x57, 0.1, true, "game: force is off: turned off in the settings");
 }

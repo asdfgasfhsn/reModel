@@ -776,12 +776,17 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
 - Off by default; per wheel; only after the push test. Starting a new test clears the
   pass (once its first push is asked for; leaving its first screen changes nothing), and
-  it only passes on what the player felt. From the last step on it is passed: force is
-  saved as on, and only "Turn it off" turns it off (F10 or the stop key stop it as in a
-  game).
-- A push counts as sent once it reached its strength without the wheel being lost. One
-  that did not is repeated, three times at most. A wheel button repeats a push once; a
-  second press with no movement seen steps up, as "I felt nothing" does. Never over 35%.
+  it only passes on what the player felt. It is passed once both directions are found:
+  force is saved as on, with F10 to stop it, and only "Turn it off" turns it off. The stop
+  input is chosen after that, or not; on those screens F10 and the stop button end a push
+  without holding the force off.
+- A push that moved the axis under 5 degrees is followed by the next strength, on "Push
+  again", a wheel button or "I felt nothing": the one G29 reported moved 0 to 2.7 degrees
+  at 15% of full (its friction) and 68 to 94 at 25%.
+- A push counts as sent once it reached its strength without the wheel being lost, and is
+  asked about once it has ended. One that did not is repeated, three times at most. At the
+  strongest push a second wheel button with nothing seen to move counts as "I felt
+  nothing". Never over 35%.
 - Every push (level, peak written, uploads, how far the axis moved), input and result of
   the test is in `play.log`; on Windows also the force feedback state, gain and each
   effect's status (read only).
@@ -801,8 +806,8 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   turned on again from the pause menu) and an upload error (until restart). No force in
   link, network or `--fast` runs.
 - The screens' own pushes are the test's only: pulses of 35% at most, warned 3 s ahead,
-  and the stop step's steady push, 15% at most, which needs renewing every 300 ms (a hung
-  screen lets go) and ends after 30 s.
+  and the stop step's steady push, at the strength the directions were found at (35% at
+  most, 10 s at most), which needs renewing every 300 ms (a hung screen lets go).
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
   leaves the wheel free. A killed one has its effects erased by the kernel (Linux; on
   Windows this is unconfirmed, below).

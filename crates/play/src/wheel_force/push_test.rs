@@ -7,6 +7,11 @@ use super::engine::{PULSE_FIRST, PULSE_MAX};
 const LEVELS: [f32; 3] = [PULSE_FIRST, 0.25, PULSE_MAX];
 /// How the test fails when nothing was felt or seen at any strength.
 pub const NOT_MOVED: &str = "the wheel did not move";
+/// A push that moved the wheel less than this did not beat the wheel's own
+/// friction, or only took up the play in a hand's grip: nobody can be asked
+/// which way it went. (A G29 at 15% of full moved 0 to 2.7 degrees; at 25%, 68
+/// to 94.)
+pub const STEP_DEGREES: f32 = 5.0;
 /// The axis itself answers past this.
 pub const MOVED_DEGREES: f32 = 2.0;
 
@@ -69,29 +74,36 @@ impl PushTest {
         self.first
     }
 
+    /// The same push, one strength up; false: there is none.
+    pub fn stronger(&mut self) -> bool {
+        let Step::Pulse { side, .. } = self.step else { return false };
+        let Some(&level) = LEVELS.get(self.level + 1) else { return false };
+        self.level += 1;
+        self.step = Step::Pulse { side, level };
+        true
+    }
+
     /// After a pulse: how far the axis moved (degrees, right positive) and
     /// what the player saw (None: nothing).
     pub fn answer(&mut self, moved: f32, saw: Option<Side>) {
-        let Step::Pulse { side, .. } = self.step else { return };
+        let Step::Pulse { .. } = self.step else { return };
         let axis = (moved.abs() > MOVED_DEGREES).then_some(if moved > 0.0 { Side::Right } else { Side::Left });
         if axis.zip(saw).is_some_and(|(a, b)| a != b) {
             self.step = Step::Failed("the wheel's axis and your answer disagree");
             return;
         }
         // (The axis alone never passes: push again.)
-        if axis.is_some() && saw.is_none() {
+        if saw.is_none() && moved.abs() >= STEP_DEGREES {
             self.unfelt += 1;
             if self.unfelt > 2 {
                 self.step = Step::Failed("the wheel's axis moved and you felt nothing");
             }
             return;
         }
-        let Some(went) = axis.or(saw) else {
-            self.level += 1;
-            self.step = match LEVELS.get(self.level) {
-                Some(&level) => Step::Pulse { side, level },
-                None => Step::Failed(NOT_MOVED),
-            };
+        let Some(went) = saw else {
+            if !self.stronger() {
+                self.step = Step::Failed(NOT_MOVED);
+            }
             return;
         };
         self.step = match self.first {

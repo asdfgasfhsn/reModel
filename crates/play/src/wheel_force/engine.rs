@@ -64,8 +64,6 @@ pub const PULSE_HOLD: Duration = Duration::from_millis(500);
 /// (The test's first push; the steps are in [`super::push_test`].)
 pub const PULSE_FIRST: f32 = 0.15;
 pub const PULSE_MAX: f32 = 0.35;
-/// The stop step's steady push: at most this, and only while it is renewed.
-pub const HOLD_MAX: f32 = 0.15;
 pub const HOLD_LEASE: Duration = Duration::from_millis(300);
 
 /// A reversal counts when the wheel swung this far since the last one.
@@ -245,6 +243,11 @@ impl Engine {
         self.restart();
     }
 
+    /// The wheel has been turned far enough for a game's force.
+    pub fn armed(&self) -> bool {
+        self.armed
+    }
+
     /// A game frame ran (a frame clears the pause).
     pub fn frame(&mut self, f: Frame) {
         if let Some(at) = f.wheel.filter(|w| w.is_finite()) {
@@ -292,7 +295,7 @@ impl Engine {
             self.pulse = None;
             let since = *self.holding.get_or_insert(now);
             let up = (now.saturating_duration_since(since).as_secs_f32() / PULSE_RAMP.as_secs_f32()).min(1.0);
-            self.out = self.slew(push.clamp(-HOLD_MAX, HOLD_MAX) * up, dt);
+            self.out = self.slew(push.clamp(-PULSE_MAX, PULSE_MAX) * up, dt);
             return Command { state: State::On, on: true, push: self.out, centring: 0.0 };
         }
         if self.holding.take().is_some() {

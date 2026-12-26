@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **Wheel force test: finding the two directions now passes it**, with force on and F10 to stop it. Choosing another stop key or button comes after, and is optional. A push that hardly moved the wheel is followed by a stronger one, and the stop-key step pushes at the strength that moved it (it was 15%, under one G29's friction) for ten seconds at most (#25).
+- `play.log` says in each game whether wheel force is on, what it waits for, and when the first force was sent (#25).
+
 ## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
 
 - **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. This covers all four versions of the game. Fighting Vipers, Sonic Championship, Sonic the Fighters and Sega Touring Car Championship also carry on if they ever divide by zero, and `play.log` says when a game does; any other game stops with the fault, as before.

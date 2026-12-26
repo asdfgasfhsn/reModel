@@ -348,6 +348,10 @@ struct Playing {
     stopped: Option<Cause>,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
+    /// What the log last said of this game's force, and whether its first
+    /// force was logged.
+    logged: String,
+    sent_logged: bool,
     name: String,
 }
 
@@ -686,6 +690,38 @@ impl Force {
             p.said = said;
         }
         let r = report.unwrap_or_default();
+        // (For a report: whether this game has force, and what it waits for.)
+        let line = match steering {
+            None => Some("no wheel is set up on the steering".to_string()),
+            Some(s) if !cli.unwrap_or(s.saved.on) => Some("force is off: turned off in the settings".into()),
+            Some(_) if refusal.is_some() || p.why.is_some() => {
+                Some(format!("force is off: {}", refusal.as_deref().or(p.why.as_deref()).unwrap_or_default()))
+            }
+            Some(_) if held.is_some() || p.stopped.is_some() => Some("force is off: it was stopped".into()),
+            // (Still opening: nothing to say yet.)
+            Some(_) if r.caps.is_none() => None,
+            Some(s) => {
+                let tune = s.saved.tune();
+                let waits = match (r.armed, driven) {
+                    (false, false) => "waits for the wheel to be turned and the race to run",
+                    (false, true) => "waits for the wheel to be turned",
+                    (true, false) => "waits for the race to run",
+                    (true, true) if r.state == State::Stopped(Cause::Focus) => "waits for the window to be in front",
+                    (true, true) => "ready",
+                };
+                Some(format!("force is on, strength {}%, centring {}%: {waits}", tune.strength, tune.centring))
+            }
+        };
+        if let Some(line) = line.filter(|l| *l != p.logged) {
+            run::note(&format!("game: {line}"));
+            p.logged = line;
+        }
+        if driven && (r.sent != 0.0 || r.centring != 0.0) && !std::mem::replace(&mut p.sent_logged, true) {
+            // (What the game asks, of the strength set: what was written
+            // first is only the start of a ramp.)
+            let (push, centring) = (push * 100.0, centring * 100.0);
+            run::note(&format!("game: first force sent: the game asks push {push:+.0}%, centring {centring:.0}%"));
+        }
         *status = Status {
             device: steering.map(|s| s.name.clone()),
             refusal,

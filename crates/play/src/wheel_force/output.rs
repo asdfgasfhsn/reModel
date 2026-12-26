@@ -96,6 +96,8 @@ pub struct Report {
     pub caps: Option<Caps>,
     pub state: State,
     pub halved: bool,
+    /// The wheel has been turned enough for a game's force.
+    pub armed: bool,
     /// The constant force last sent, of full, right positive.
     pub sent: f32,
     pub centring: f32,
@@ -466,7 +468,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
-            r.halved = engine.halved;
+            (r.halved, r.armed) = (engine.halved, engine.armed());
             r.push = pushing.as_ref().map(|p| p.0.clone());
             #[cfg(test)]
             {

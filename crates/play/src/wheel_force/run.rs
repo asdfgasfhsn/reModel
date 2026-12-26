@@ -3,9 +3,9 @@
 //! and pass on what the player does. The only forces are its own pushes, each
 //! announced [`WARNING`] ahead.
 
-use super::engine::{HOLD_MAX, PULSE_MAX};
+use super::engine::PULSE_MAX;
 use super::output::{Failed, Output, Pushed};
-use super::push_test::{PushTest, Side, Step, MOVED_DEGREES, NOT_MOVED};
+use super::push_test::{PushTest, Side, Step, MOVED_DEGREES, NOT_MOVED, STEP_DEGREES};
 use super::Caps;
 use super::{Saved, Stop};
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ pub const WARNING: Duration = Duration::from_secs(3);
 /// The longest a pulse is watched: its ramps and hold, and a little.
 pub const WATCH: Duration = Duration::from_millis(1200);
 /// The stop step's push ends by itself after this: nobody may be there.
-pub const HOLD_LONGEST: Duration = Duration::from_secs(30);
+pub const HOLD_LONGEST: Duration = Duration::from_secs(10);
 /// An answer by turning the wheel: this far, held this long. (Degrees as the
 /// swing detector counts them: an unset rotation counts wide.)
 pub const TURN_DEGREES: f32 = 45.0;
@@ -35,9 +35,14 @@ const REACHED: f32 = 0.95;
 
 /// A line of the test's in `play.log`.
 fn log(line: &str) {
-    println!("wheel force   test {line}");
+    note(&format!("test {line}"));
+}
+
+/// A line of wheel force's in `play.log`.
+pub(super) fn note(line: &str) {
+    println!("wheel force   {line}");
     #[cfg(test)]
-    LOGGED.with_borrow_mut(|l| l.push(line.to_string()));
+    LOGGED.with_borrow_mut(|l| l.push(line.trim_start_matches("test ").to_string()));
 }
 
 // (What this thread logged, for the tests.)
@@ -115,6 +120,8 @@ pub struct FirstRun {
     held_over: Option<Instant>,
     /// Wheel button presses have asked for this push again.
     pub repeated: bool,
+    /// This push is stronger: the last did not move the wheel.
+    pub stepped: bool,
     /// The push before this one was not sent: it comes again.
     pub unsent: bool,
     unsent_in_a_row: u8,
@@ -168,6 +175,7 @@ impl FirstRun {
             since_asked: None,
             held_over: None,
             repeated: false,
+            stepped: false,
             unsent: false,
             unsent_in_a_row: 0,
             unmoved: false,
@@ -190,7 +198,7 @@ impl FirstRun {
     pub fn seen(&self) -> Option<Seen> {
         let Push::Asking { moved, .. } = self.push else { return None };
         (self.stage == Stage::Direction).then(|| match self.read {
-            _ if moved.abs() > MOVED_DEGREES => Seen::Moved,
+            _ if moved.abs() >= STEP_DEGREES => Seen::Moved,
             Some(_) => Seen::Still,
             None => Seen::Unread,
         })
@@ -203,18 +211,19 @@ impl FirstRun {
     }
 
     /// A button of the wheel at the direction or the stop step. It never
-    /// pushes at one level for ever: after one repeat that moved nothing, the
-    /// next press is "I felt nothing".
+    /// pushes at one level for ever: a push that moved nothing is followed by a
+    /// stronger one, and at the strongest a second press is "I felt nothing".
     pub fn wheel_pressed(&mut self, now: Instant) {
+        let top = self.test.level() >= PULSE_MAX;
         match self.seen() {
-            Some(Seen::Still) if self.repeated => {
+            Some(Seen::Still) if top && self.repeated => {
                 log("input: a wheel button again, with nothing seen to move");
                 self.answer(None, now);
             }
             // (Not seen: it cannot step up, so it stops repeating.)
             Some(Seen::Unread) if self.repeated => {}
             seen => {
-                self.repeated |= matches!(seen, Some(Seen::Still | Seen::Unread));
+                self.repeated |= seen == Some(Seen::Unread) || (seen == Some(Seen::Still) && top);
                 self.again(now);
             }
         }
@@ -281,7 +290,8 @@ impl FirstRun {
 
     fn hold_level(&self) -> f32 {
         match self.test.step() {
-            Step::Passed { .. } => self.test.level().min(HOLD_MAX),
+            // (What moved this wheel: less would not be felt.)
+            Step::Passed { .. } => self.test.level(),
             _ => 0.0,
         }
     }
@@ -381,13 +391,23 @@ impl FirstRun {
     pub fn answer(&mut self, saw: Option<Side>, now: Instant) {
         let Push::Asking { moved, .. } = self.push else { return };
         log(&format!("answered: {}", saw.map_or("nothing", Side::name)));
-        (self.uncounted, self.repeated) = (false, false);
+        (self.uncounted, self.repeated, self.stepped) = (false, false, false);
+        let level = self.test.level();
         self.test.answer(moved, saw);
+        self.stepped = self.test.level() > level;
         match self.test.step() {
             Step::Pulse { .. } => self.warn(now),
             Step::Passed { invert } => {
                 self.saved.invert = invert;
                 log(&format!("direction found: {}", if invert { "reversed" } else { "left is left" }));
+                // (Passed: force is on from here, stopped by F10, whatever
+                // becomes of the screens.)
+                (self.saved.on, self.saved.tested) = (true, true);
+                log(&format!(
+                    "passed: wheel force on, strength {}%, {} stops it",
+                    self.saved.tune().strength,
+                    self.saved.stop.name()
+                ));
                 self.stage = Stage::StopKey;
                 self.warn(now);
             }
@@ -423,20 +443,29 @@ impl FirstRun {
         let asked = matches!(self.push, Push::Asking { .. } | Push::Rested);
         if asked && matches!(self.stage, Stage::Direction | Stage::StopKey) {
             log("input: push again");
+            // (A wheel that did not move gets a stronger one.)
+            self.stepped = self.seen() == Some(Seen::Still) && self.test.stronger();
+            if self.stepped {
+                log(&format!("the wheel hardly moved: stepping up to {:.0}%", self.test.level() * 100.0));
+            }
             self.warn(now);
         }
     }
 
-    /// The stop input was chosen.
+    /// The stop input was chosen (F10: kept as it is, and practised).
     pub fn chose(&mut self, stop: Stop) {
         if self.stage == Stage::StopKey {
             self.saved.stop = stop;
             log(&format!("input: stop with {}", stop.name()));
+            self.next();
+        }
+    }
+
+    /// Past the stop step, with the stop input as it is.
+    pub fn next(&mut self) {
+        if self.stage == Stage::StopKey {
             self.hush();
             self.stage = Stage::Strength;
-            // (Passed: on from here, however the screens are left.)
-            (self.saved.on, self.saved.tested) = (true, true);
-            log(&format!("passed: wheel force on, strength {}%", self.saved.tune().strength));
         }
     }
 
