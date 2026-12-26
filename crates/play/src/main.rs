@@ -8233,6 +8233,7 @@ impl Play {
         let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
+        let mut cabinet = None;
         let mut key_cue = None;
         g.overlay.stage = true;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -8290,6 +8291,7 @@ impl Play {
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
                     menu::Action::TestRumble(gain) => rumble_test = Some(gain),
+                    menu::Action::Cabinet(id, n) => cabinet = Some((id, n)),
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
@@ -8306,6 +8308,9 @@ impl Play {
         });
         if let Some(gain) = rumble_test {
             self.ff_test_start(gain);
+        }
+        if let Some((id, n)) = cabinet {
+            self.cabinet_setting(id, n);
         }
         if changed {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
