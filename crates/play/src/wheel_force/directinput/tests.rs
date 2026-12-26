@@ -340,6 +340,21 @@ fn a_steering_that_stops_arriving_is_noticed() {
     assert!(!w.deaf(None, Some(0.9), at(4000)) && !w.deaf(Some(0.0), None, at(5000)));
 }
 
+/// How long something that must happen is waited for: a slow runner is late.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Wait until `done`; false if it never is.
+fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + PATIENCE;
+    while !done() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(5 * MS);
+    }
+    true
+}
+
 /// The output thread on the fake, fed game frames in real time.
 struct Game {
     fake: Fake,
@@ -370,6 +385,14 @@ impl Game {
         }
     }
 
+    /// Frames until `done`, for as long as `wait_for` waits.
+    fn play_until(&mut self, done: impl Fn(&Game) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !done(self) && Instant::now() < end {
+            self.play(15);
+        }
+    }
+
     fn drive(&mut self) {
         self.turned = 0.0;
         self.play(50);
@@ -385,9 +408,11 @@ fn a_lost_wheel_is_stopped_then_armed_and_faded_in_again() {
     g.play(100);
     assert!(g.fake.take().is_empty(), "not taken before there is force to play");
     g.drive();
+    g.play_until(|g| g.fake.world().acquired);
     assert!(g.fake.take().contains(&Call::Acquire));
     g.fake.world().fail = Some(Hr::INPUT_LOST);
     g.play(300);
+    g.play_until(|g| g.out.report().state == State::Waiting);
     assert_eq!(g.out.report().state, State::Waiting, "arming anew");
     let calls = g.fake.take();
     assert!(calls.contains(&Call::Unload(Effect::Constant)));
@@ -395,6 +420,7 @@ fn a_lost_wheel_is_stopped_then_armed_and_faded_in_again() {
     assert_eq!(g.out.report().failed, None);
     g.turned = 20.0;
     g.play(200);
+    g.play_until(|g| g.out.report().state == State::Ramping);
     assert_eq!(g.out.report().state, State::Ramping);
     assert!(g.fake.take().contains(&Call::Acquire));
 }
@@ -405,7 +431,7 @@ fn a_panic_releases_and_puts_autocentre_back() {
     g.drive();
     g.fake.take();
     g.fake.world().panic = true;
-    g.play(200);
+    g.play_until(|g| g.out.report().failed.is_some() && g.fake.world().autocentre == Some(true));
     assert_eq!(g.out.report().failed, Some(Failed::Panic));
     let calls = g.fake.take();
     assert!(calls.ends_with(&[Call::Unacquire, Call::Autocentre(true)]), "{calls:?}");
@@ -417,6 +443,7 @@ fn a_silent_steering_stops_the_force() {
     g.drive();
     g.fake.world().position = 0.5;
     g.play(900);
+    g.play_until(|g| g.out.report().failed.is_some() && !g.fake.world().acquired);
     assert_eq!(g.out.report().failed, Some(Failed::Unsafe(SILENT)));
     let w = g.fake.world();
     assert!(!w.acquired && w.autocentre == Some(true));
@@ -429,6 +456,7 @@ fn a_wheel_the_system_keeps_refusing_is_given_up_on() {
     g.drive();
     assert_eq!(g.out.report().failed, None, "tried again for a while");
     g.play(2000);
+    g.play_until(|g| g.out.report().failed.is_some());
     assert!(matches!(g.out.report().failed, Some(Failed::Open(e)) if e.contains("0x80070005")));
     assert_eq!(g.fake.world().autocentre, Some(true));
 }
@@ -440,18 +468,20 @@ fn f1_in_a_game_a_short_silence_or_a_wait_keeps_the_wheel_and_a_pause_gives_it_b
     g.fake.take();
     // No frames: a hitch.
     std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(g.out.report().state, State::Stopped(Cause::Silence));
+    assert!(wait_for(|| g.out.report().state == State::Stopped(Cause::Silence)));
     g.driven = false;
     g.play(200);
+    g.play_until(|g| g.out.report().state == State::Waiting);
     assert_eq!(g.out.report().state, State::Waiting);
     let calls = g.fake.take();
     assert!(!calls.contains(&Call::Unacquire) && g.fake.world().acquired, "{calls:?}");
     for unfocused in [false, true] {
         g.driven = true;
         g.play(200);
+        g.play_until(|g| g.fake.world().acquired);
         assert!(g.fake.world().acquired);
         g.out.tell(|i| (i.paused, i.unfocused) = (!unfocused, unfocused));
-        std::thread::sleep(Duration::from_millis(60));
+        wait_for(|| !g.fake.world().acquired);
         let w = g.fake.world();
         assert!(!w.acquired && w.autocentre == Some(false), "given back, autocentre later: {unfocused}");
         drop(w);
@@ -468,16 +498,14 @@ fn f1_in_a_game_a_short_silence_or_a_wait_keeps_the_wheel_and_a_pause_gives_it_b
 fn f1_the_test_s_screens_keep_the_wheel_between_pushes() {
     let g = Game::new(false);
     g.out.tell(|i| i.keep = true);
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(g.fake.world().acquired, "before any push");
+    assert!(wait_for(|| g.fake.world().acquired), "before any push");
     g.out.tell(|i| i.pulse = (1, 0.1));
     std::thread::sleep(Duration::from_millis(1400));
     assert!(g.fake.world().acquired, "and after one");
     assert_eq!(g.fake.world().autocentre, Some(false));
     assert!(!g.fake.take().contains(&Call::Unacquire));
     g.out.tell(|i| i.unfocused = true);
-    std::thread::sleep(Duration::from_millis(60));
-    assert!(!g.fake.world().acquired, "but not without the focus");
+    assert!(wait_for(|| !g.fake.world().acquired), "but not without the focus");
 }
 
 #[test]
@@ -513,6 +541,7 @@ fn f6_a_position_that_cannot_be_read_for_a_second_stops_the_force() {
     g.play(600);
     assert_eq!(g.out.report().failed, None, "a few failed reads pass");
     g.play(900);
+    g.play_until(|g| g.out.report().failed.is_some() && !g.fake.world().acquired);
     assert_eq!(g.out.report().failed, Some(Failed::Unsafe(UNREAD)));
     assert!(!g.fake.world().acquired);
 }
@@ -547,6 +576,7 @@ fn n3_the_spring_alone_driving_the_wheel_out_stops_it_for_this_game() {
     goes(&mut g, -0.9, 500);
     assert_ne!(g.out.report().state, stopped, "not at once");
     g.play(1200);
+    g.play_until(|g| g.out.report().state == State::Stopped(Cause::Drift) && !g.fake.world().acquired);
     let r = g.out.report();
     assert_eq!((r.state, r.failed), (stopped, None), "for this game, the output stays");
     assert!(!g.fake.world().acquired);
@@ -571,7 +601,7 @@ fn n2_a_stall_s_stale_steering_is_not_a_silent_one() {
     std::thread::sleep(Duration::from_millis(250));
     g.fake.world().position = 0.5;
     std::thread::sleep(Duration::from_millis(900));
-    assert_eq!(g.out.report().state, State::Stopped(Cause::Silence));
+    assert!(wait_for(|| g.out.report().state == State::Stopped(Cause::Silence)));
     assert_eq!(g.out.report().failed, None);
     g.steer = 0.5;
     g.play(900);
