@@ -534,7 +534,9 @@ that knows only 3 refuses a marked one as newer. A format 3 or 4 file saved from
 refused with a message naming both ("this save state is from another version
 of the game: it is for Top Skater (Japan), this is Top Skater (USA)"). A file with a newer format is refused with a message
 ("this save state was made by reModel X with format N; this build reads
-format M"), not loaded. States only load into the same program ROMs (and the same variant). A state carries everything the
+format M"), not loaded. The machine state is format 3 on Model 2A, whose
+timing changed (docs/hw/i960-timing-design.md), and 2 on the other boards: an
+older Model 2A save is refused, and has no converter. States only load into the same program ROMs (and the same variant). A state carries everything the
 machine holds that later behaviour depends on, including the native
 geometrizer's halt (a command it loops on for ever) when it is in one;
 that is a trailing record, present only then, so a state without one reads

@@ -3670,7 +3670,7 @@ impl Play {
             Ok(d) => d,
             Err(e) => return self.menu.error(format!("Can't read {}: {e}", path.display())),
         };
-        let before = s.machine.frames;
+        let (before, loads) = (s.machine.frames, s.machine.loads());
         // The cheats the state was made with on, which a load turns back on.
         let cheats = model2::save_info(&data[..data.len().min(512)]).map(|i| i.cheats).unwrap_or_default();
         let result = model2::load_session_parts(&mut s.machine, &data).and_then(|live| {
@@ -3717,6 +3717,8 @@ impl Play {
                 }
                 self.menu.notify(if marked { format!("{done}, cheats on") } else { done.to_string() });
             }
+            // Refused before anything was loaded: play on.
+            Err(e) if s.machine.loads() == loads => self.menu.error(format!("Not loaded: {e}")),
             Err(e) => {
                 // The machine may be half loaded: start the game afresh.
                 let set = s.game.id.to_string();

@@ -381,18 +381,41 @@ fn seconds(s: &str, line: usize) -> Result<f64, Error> {
     }
 }
 
+/// The revision of `game`'s timing, for boards where it has changed: the
+/// `timing` line of a recording's header (Model 2A: 1 since the i960 is
+/// charged as docs/hw/i960-timing-design.md says; without the line, three
+/// clocks an instruction).
+fn timing_of(game: &str) -> Option<&'static str> {
+    let board = romset::games::find(game).ok()?.board;
+    (crate::bus::costs_of(board).flat == 0).then_some("1")
+}
+
 impl Recording {
     /// A recording of `game` from power-on with the factory EEPROM, nothing
     /// in it yet.
     pub fn new(game: &str, build: &str) -> Recording {
-        Recording {
-            game: game.to_string(),
-            header: vec![
-                ("build".into(), build.to_string()),
-                ("start".into(), "power-on".into()),
-                ("eeprom".into(), "factory".into()),
-            ],
-            ..Recording::default()
+        let mut header = vec![
+            ("build".into(), build.to_string()),
+            ("start".into(), "power-on".into()),
+            ("eeprom".into(), "factory".into()),
+        ];
+        if let Some(t) = timing_of(game) {
+            header.push(("timing".into(), t.into()));
+        }
+        Recording { game: game.to_string(), header, ..Recording::default() }
+    }
+
+    /// Whether this build runs the game with the timing it was recorded
+    /// with; if not, it would play out differently.
+    pub fn check_timing(&self) -> Result<(), String> {
+        match (self.get("timing"), timing_of(&self.game)) {
+            (a, b) if a == b => Ok(()),
+            (None, Some(_)) => Err("this recording was made by an older reModel, before this game's timing was \
+                 corrected: the game would play out differently, so it can't be replayed"
+                .into()),
+            _ => Err("this recording was made with another timing of the game than this build's, so it can't be \
+                 replayed"
+                .into()),
         }
     }
 
@@ -1309,5 +1332,18 @@ mod tests {
         assert_ne!(at1100, idle_bytes(&g.controls));
         assert_eq!(r.inputs_at(&mut c, 1103, &g.controls), at1100);
         assert_eq!(r.inputs_at(&mut c, 1105, &g.controls), idle_bytes(&g.controls));
+    }
+
+    /// Model 2A's timing changed: its recordings say which they were made
+    /// with, and older ones are refused.
+    #[test]
+    fn a_recording_from_before_a_games_timing_changed_is_refused() {
+        let new = Recording::new("srallyc", "reModel test");
+        assert_eq!(new.get("timing"), Some("1"));
+        assert_eq!(Recording::parse(&new.text()).unwrap().check_timing(), Ok(()));
+        let old = Recording::parse(&new.text().replace("timing 1\n", "")).unwrap();
+        assert!(old.check_timing().unwrap_err().contains("older reModel"));
+        let other = Recording::new("topskatr", "reModel test");
+        assert_eq!((other.get("timing"), other.check_timing()), (None, Ok(())));
     }
 }

@@ -122,6 +122,7 @@ impl Live {
                 game.id
             ));
         }
+        rec.check_timing().map_err(|e| format!("{}: {e}", path.display()))?;
         if rec.end.as_ref().and_then(|e| e.steps).is_some() {
             return Err("this recording ends after a number of instructions, not a frame (a bench tour): `remodel replay` runs it".into());
         }

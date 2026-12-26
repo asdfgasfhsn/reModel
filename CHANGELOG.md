@@ -13,6 +13,12 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.26.0 (2026-12-26): a truer speed for the Model 2A games
+
+- **The Model 2A games run at a slower, truer speed.** The main processor used to be too fast in these games: Sega Rally Championship, Virtua Fighter 2, Virtua Cop 2, Manx TT, Motor Raid, Sky Target, Dynamite Cop / Dynamite Deka 2, and the Model 2A versions of Dead or Alive, Zero Gunner and Pilot Kids. In Sega Rally you now catch the second opponent at about 16 to 18 seconds instead of 8, closer to the arcade (#36). Busy scenes may slow down, and the timing of sounds can differ slightly.
+- **Save states made in those games before this version no longer load**, and neither do recordings of them. reModel says so; start the game again and make a new save. Every other game's saves and recordings work as before.
+- Known: in Sega Rally you still catch the first opponent too early, at about 5 seconds instead of 8 to 9.
+
 ## 0.25.0 (2026-12-26): picture settings over the game
 
 **Not tried yet:** the new picture settings on a real Windows PC, two arcade sticks, and wheel force on a real wheel. The automatic tests pass. If you have any of these, a report helps (#42, #25).

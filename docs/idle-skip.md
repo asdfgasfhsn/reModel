@@ -70,8 +70,9 @@ taken. So the machine credits `k` whole passes of `p` instructions, as
 many as fit both before the span ends and in what the caller allowed
 (`run_slice`'s `max`):
 
-- the instruction count goes up by `k * p`, and time by `k * p` times
-  the cycles per instruction;
+- the instruction count goes up by `k * p`, and time by `k` times the
+  clocks the probe's pass took (on Model 2A a pass must also leave the
+  instruction cache's tags as it found them);
 - each counter gets `k` times what one pass added (wrapping, as `addo`
   does);
 - the copro runs on as `k * p` retires would have run it, in a batch: the
@@ -109,7 +110,8 @@ and the bus watches their accesses the same way. *Confirmed* on
 `topskatr`, `vf2` and `lastbrnx` (2026-11-13): `make bench RECOMP=1` gives
 the interpreter's hashes with the same instructions skipped (topskatr
 400275251269648e 82.0%, vf2 23a2a5094a998773 60.6%, lastbrnx
-c3ec82727bacd608 74.4%); recompiled with the skip, lastbrnx runs 600M
+c3ec82727bacd608 74.4%; hashes of that date, today's are in
+`tools/expected-hashes.txt`); recompiled with the skip, lastbrnx runs 600M
 instructions in 23.9 s (3.0x real time) against 87.7 s interpreted. `srallyc`
 runs its code from work RAM, so its loop is always interpreted.
 
@@ -169,6 +171,10 @@ second pass is the fixed point.
 | `lastbrnx` | `c3ec82727bacd608` (same) | 74.4% | 90.5 s (0.80x) | 90.5 s (0.80x) | 1.00x |
 | `srallyc` | `45fbec5e9d1215cf` (same) | 85.6% | 31.1 s (2.31x) | 7.0 s (10.36x) | 4.48x |
 | `vf2` | `23a2a5094a998773` (same) | 60.6% | 25.9 s (2.78x) | 14.8 s (4.87x) | 1.75x |
+
+The hashes are of the builds measured; today's are in
+`tools/expected-hashes.txt`. `srallyc` and `vf2` have had other timing since
+(`docs/hw/i960-timing-design.md`), so their times are old too.
 
 The 2B games gain least in this run because the geometrizer's chip
 program (the SHARC on its thread) is the limit there: the i960 side

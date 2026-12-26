@@ -32,7 +32,9 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// 8: blocks up to [`MAX_BLOCK`] = 4,096 bytes (1,792 before) and datagrams read up to
 /// [`MAX_DATAGRAM`] = 16,384 bytes (4,096 before): no packet's layout changed, but an older
 /// build would refuse the larger blocks and packets, so it is refused at the start.
-pub const PROTO: u8 = 8;
+/// 9: no packet changed, but Model 2A's timing did: linked to a build from before it, the
+/// cabinets would run at different speeds.
+pub const PROTO: u8 = 9;
 /// The size records are packed to (under an Ethernet MTU): a data or relay packet takes another
 /// frame of records only while it stays under `MAX_PACKET` - 200 bytes, one frame at least. What
 /// is read is [`MAX_DATAGRAM`].

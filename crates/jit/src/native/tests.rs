@@ -57,7 +57,7 @@ impl Bus for Flat {
 }
 
 impl Host for Flat {
-    fn retire(&mut self, _cpu: &mut Cpu) -> bool {
+    fn retire(&mut self, _cpu: &mut Cpu, _clocks: u32) -> bool {
         self.retired += 1;
         true
     }

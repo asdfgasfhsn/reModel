@@ -47,6 +47,7 @@ pub mod video;
 pub mod recomp;
 pub mod runahead;
 pub mod texwatch;
+pub mod timing;
 
 pub use bus::Model2Bus;
 use i960::cpu::{Cpu, Stop};
@@ -58,7 +59,7 @@ use std::collections::BTreeSet;
 
 /// Average cycles per instruction, for timing timers and vblank against
 /// instruction count. The i960KB averages a little under this on game code.
-pub const CYCLES_PER_INSN: u64 = 3;
+pub const CYCLES_PER_INSN: u64 = i960::cost::Costs::FLAT.flat as u64;
 pub(crate) const TGP_WORDS_PER_INSN: u64 = 2;
 
 /// A recompiled i960 block: runs from its start address until it
@@ -105,6 +106,8 @@ pub struct Machine {
     loads: u64,
     /// The game's idle loops and their skipping (`idle`).
     idle: idle::IdleSkip,
+    /// The opt-in cost model (`timing`); None in normal running.
+    timing: Option<Box<timing::Timing>>,
 }
 
 impl Machine {
@@ -112,9 +115,10 @@ impl Machine {
         let mut bus = Model2Bus::new(roms);
         bus.sky_spec = roms.game.sky;
         let mut cpu = Cpu::new();
+        cpu.set_costs(bus::costs_of(roms.game.board));
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
-        let native = recomp::i960_blocks(program_hash).map(|blocks| {
+        let native = recomp::i960_blocks(program_hash ^ cpu.costs().key()).map(|blocks| {
             let mut table = vec![None; (PROGRAM_END / 4) as usize];
             // Only word-aligned starts can be dispatched; a block at an
             // odd address (from a build before `remodel recomp` dropped
@@ -140,7 +144,9 @@ impl Machine {
             frame_profile: Profile::default(),
             loads: 0,
             idle: idle::IdleSkip::new(roms.game),
+            timing: timing::from_default(),
         }
+        .timed()
     }
 
     /// The game's own sky panorama, from its ROM or work RAM, for wide views
@@ -154,6 +160,26 @@ impl Machine {
         self.sky().inspect(|s| s.hold(self.bus.sky_ram(), self.bus.frames))
     }
 
+    /// The cost model runs on the interpreter alone, every instruction
+    /// stepped and the copro run with each.
+    fn timed(mut self) -> Self {
+        if self.timing.is_some() {
+            self.cpu.set_costs(i960::cost::Costs::FLAT);
+            self.bus.waits = None;
+            self.bus.timed_interrupts = Some(0);
+            self.disable_native();
+            self.disable_native_sharc();
+            self.idle.set(false);
+            self.bus.run_copro_every_retire();
+        }
+        self
+    }
+
+    /// Whether `ip` is in one of the game's idle loops.
+    fn idle_loop_at(&self, ip: u32) -> bool {
+        self.idle.contains(ip)
+    }
+
     pub fn step(&mut self) -> Result<(), Stop> {
         let r = self.step_behind();
         self.bus.sync_copro();
@@ -163,6 +189,11 @@ impl Machine {
     /// [`Machine::step`], leaving the copro behind (`Model2Bus::sync_copro`)
     /// where it may run so: for loops that bring it up to date at their end.
     fn step_behind(&mut self) -> Result<(), Stop> {
+        if let Some(mut t) = self.timing.take() {
+            let r = t.step(self);
+            self.timing = Some(t);
+            return r;
+        }
         // Interrupt entry happens inside `step`, so attribute bus accesses
         // to the instruction actually executed (approximate on IRQ entry).
         self.bus.cur_ip = self.cpu.ip;
@@ -173,7 +204,8 @@ impl Machine {
             self.indirect.insert((ip, self.cpu.ip));
         }
 
-        if self.bus.retire_insn(&mut self.cpu) {
+        let clocks = self.cpu.last_cost;
+        if self.bus.retire_insn(&mut self.cpu, clocks) {
             self.frames = self.bus.frames;
             self.frame_profile.clear();
         }
@@ -222,6 +254,7 @@ impl Machine {
         config: jit::Config,
         list: Option<std::sync::Arc<jit::HotList>>,
     ) -> Result<(), String> {
+        let config = jit::Config { costs: self.cpu.costs(), ..config };
         let mut j = jit::Jit::new(config)?;
         j.set_stops(self.idle.starts());
         self.bus.count_code_writes();
@@ -296,7 +329,7 @@ impl Machine {
     /// skips through the game's idle loops (`idle`).
     pub fn run_slice(&mut self, max: u64) -> Result<u64, Stop> {
         let (start, frames) = (self.cpu.icount, self.frames);
-        let native = self.is_native();
+        let native = self.is_native() && self.timing.is_none();
         while self.cpu.icount - start < max && self.frames == frames {
             let left = max - (self.cpu.icount - start);
             if !self.idle_skip(left)? {
@@ -374,7 +407,8 @@ impl Machine {
         self.bus.cur_ip = ip;
         let (ip, _) = self.cpu.step_insn(&mut self.bus)?;
         self.coverage.insert(ip);
-        self.bus.retire_insn(&mut self.cpu);
+        let clocks = self.cpu.last_cost;
+        self.bus.retire_insn(&mut self.cpu, clocks);
         Ok(())
     }
 
@@ -404,33 +438,70 @@ impl Machine {
         self.bus.geo.sync();
         buf.clear();
         let mut w = state::Writer { buf };
-        w.buf.extend_from_slice(format!("REMODEL-STATE-{STATE_FORMAT}\n").as_bytes());
+        w.buf.extend_from_slice(format!("REMODEL-STATE-{}\n", self.state_format()).as_bytes());
         self.program_hash.save(&mut w);
-        self.cpu.save(&mut w);
+        self.save_cpu(&mut w);
         self.bus.save(&mut w);
         w.buf
     }
 
+    /// The time so far, the instruction cache's lines and when the 2A TGP is
+    /// done: what a lockstep compares beside the CPU.
+    pub fn clocks(&self) -> (u64, &[u32], Option<u64>) {
+        (self.bus.now, &self.cpu.tags, self.bus.waits.as_ref().map(|w| w.busy))
+    }
+
+    /// The layout this machine's states have (`REMODEL-STATE-<n>`).
+    fn state_format(&self) -> u32 {
+        if bus::costs_of(self.bus.board).flat == 0 {
+            STATE_FORMAT_2A
+        } else {
+            STATE_FORMAT
+        }
+    }
+
+    /// The CPU's state and, where the format has them (the opt-in cost model
+    /// runs without them), the lines its instruction cache holds.
+    fn save_cpu(&self, w: &mut state::Writer) {
+        use state::State as _;
+        self.cpu.save(w);
+        if self.state_format() == STATE_FORMAT_2A {
+            self.cpu.tags.save(w);
+        }
+    }
+
+    fn load_cpu(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
+        use state::State as _;
+        self.cpu.load(r)?;
+        if self.state_format() == STATE_FORMAT_2A {
+            self.cpu.tags.load(r)?;
+        }
+        Ok(())
+    }
+
     /// Restore a state from [`Machine::save_state`]. On error the machine
-    /// may be partly loaded: build a new one.
+    /// may be partly loaded: build a new one, unless [`Machine::loads`] has
+    /// not moved (the state was refused, and nothing loaded).
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
         use state::State as _;
-        self.loads += 1;
+        let format = self.state_format();
         let mut r = state::Reader::new(data);
         match split_header(data, STATE_PREFIX) {
             None => return Err("not a reModel save state".into()),
-            Some((n, _)) if n > STATE_FORMAT => return Err(too_new("machine state", None, n, STATE_FORMAT)),
-            Some((n, _)) if n < STATE_FORMAT => {
-                return Err(format!("machine state format {n} is older than this build's {STATE_FORMAT}"))
+            Some((n, _)) if n > format => return Err(too_new("machine state", None, n, format)),
+            Some((n, _)) if n < format && format == STATE_FORMAT_2A => return Err(OLDER_TIMING.into()),
+            Some((n, _)) if n < format => {
+                return Err(format!("machine state format {n} is older than this build's {format}"))
             }
-            Some(_) => r.bytes(STATE_PREFIX.len() + STATE_FORMAT.to_string().len() + 1).map_err(|e| e.to_string())?,
+            Some(_) => r.bytes(STATE_PREFIX.len() + format.to_string().len() + 1).map_err(|e| e.to_string())?,
         };
         let mut hash = 0u64;
         hash.load(&mut r).map_err(|e| e.to_string())?;
         if hash != self.program_hash {
             return Err("save state is for a different ROM set".into());
         }
-        self.cpu.load(&mut r).map_err(|e| e.to_string())?;
+        self.loads += 1;
+        self.load_cpu(&mut r).map_err(|e| e.to_string())?;
         self.bus.load(&mut r).map_err(|e| e.to_string())?;
         if !r.done() {
             return Err("save state has trailing data".into());
@@ -448,12 +519,11 @@ impl Machine {
     /// ([`runahead::RunAhead`]). Diagnostics (coverage, profiles) stay
     /// this machine's own. Both must be built from the same ROM set.
     pub fn copy_from(&mut self, src: &mut Machine, marks: &mut bus::CopyMarks) {
-        use state::State as _;
         assert_eq!(self.program_hash, src.program_hash, "copy between machines of different games");
         let mut w = state::Writer { buf: std::mem::take(&mut marks.cpu) };
         w.buf.clear();
-        src.cpu.save(&mut w);
-        self.cpu.load(&mut state::Reader::new(&w.buf)).expect("a CPU's own state loads");
+        src.save_cpu(&mut w);
+        self.load_cpu(&mut state::Reader::new(&w.buf)).expect("a CPU's own state loads");
         marks.cpu = w.buf;
         self.bus.copy_from(&mut src.bus, marks);
         self.frames = src.frames;
@@ -526,6 +596,13 @@ const CHEATS_LINE_MAX: usize = 400;
 /// The inner machine state's layout (`REMODEL-STATE-<n>`), bumped when any
 /// saved field is added, removed or reordered.
 pub const STATE_FORMAT: u32 = 2;
+/// Model 2A's, whose timing (docs/hw/i960-timing-design.md) is part of the
+/// state: 3. The other boards still write and read 2.
+pub const STATE_FORMAT_2A: u32 = 3;
+
+/// The refusal of a Model 2A state from before its timing changed.
+pub const OLDER_TIMING: &str = "this save was made by an older reModel, before this game's timing was corrected, \
+     and can't be loaded; start the game again and make a new save";
 
 static APP_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
@@ -837,6 +914,7 @@ mod tests {
             frame_profile,
             loads,
             idle,
+            timing: _,
         } = m;
         send(frames);
         send(program_hash);

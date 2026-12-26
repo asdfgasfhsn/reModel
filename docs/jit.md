@@ -135,11 +135,13 @@ each store, inline path or not ("Code in RAM").
 
 Most retires do nothing but pass time: the copro is stopped or waiting on
 its input, and no timer, vblank or UART event is due. The machine says how
-many of the next retires are like that (`JitHost::quiet`, for `Model2Bus`
-the idle-loop skip's own bound, `quiet_retires`, when the copro is idle or
+many clocks that lasts (`JitHost::quiet`, for `Model2Bus`
+the idle-loop skip's own bound, `quiet_clocks`, when the copro is idle or
 may run behind (the next section), no interrupt line is waiting to be
 passed on, and less than the budget). While that count lasts, a block's
-step is inline: count the instruction, take one off the count, go on. The
+step is inline: count the instruction, take its clocks off the count
+(3, or on Model 2A its own, with the instruction cache's tags checked once a
+line; docs/hw/i960-timing-design.md), go on. The
 retires are owed, and made at once (`JitHost::retire_quiet`: time and the
 budget move on) before anything reaches the machine: every helper call
 settles them first and leaves the count at 0, so the step after it is the
