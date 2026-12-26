@@ -33,6 +33,8 @@ pub struct Scene {
     /// A List or Binding row with its overlay open.
     pub open: Option<(String, bool)>,
     pub toasts: Vec<Toast>,
+    /// The on-screen keyboard, up.
+    pub board: Option<super::keyboard::Board>,
     /// The page's device figure.
     pub figure: Option<crate::figure::Figure>,
     /// A view of the launcher, made with the sample picture, in place of
@@ -89,6 +91,7 @@ pub fn frame(
             let now = ui.input(|i| i.time);
             kit.st.armed = scene.armed.clone().map(|id| (id, now));
             kit.st.typing = scene.typing.clone();
+            kit.st.board = scene.board.clone();
             kit.st.open = scene.open.clone().map(|(row, options)| super::Open { row, options });
             for t in &scene.toasts {
                 kit.toast(ui.ctx(), t.clone());

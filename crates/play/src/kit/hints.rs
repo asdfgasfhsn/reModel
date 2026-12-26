@@ -183,7 +183,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                         h.push(one(press, "Options", Rank::Normal));
                     }
                 }
-                Control::Text { .. } if pad => {
+                Control::Text { .. } if pad && row.keyboard == 0 => {
                     h.push(hint(vec![Cap::Key("Keyboard")], "Needs a keyboard", None, Rank::Normal))
                 }
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),

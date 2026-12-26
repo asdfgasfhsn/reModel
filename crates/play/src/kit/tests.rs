@@ -433,6 +433,7 @@ fn scene_of(layout: Layout) -> Scene {
         source: Source::Keys,
         armed: None,
         typing: None,
+        board: None,
         open: None,
         toasts: Vec::new(),
         figure: None,

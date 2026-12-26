@@ -62,6 +62,8 @@ pub struct State {
     pub armed: Option<(String, f64)>,
     /// The Text row being typed into, and what it holds.
     pub typing: Option<(String, String)>,
+    /// The on-screen keyboard, while it is up.
+    pub board: Option<super::keyboard::Board>,
     /// When typing last heard a key.
     pub typed: f64,
     /// The Text row asked to be typed into ([`super::Kit::edit`]).
