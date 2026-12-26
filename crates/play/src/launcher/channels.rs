@@ -364,6 +364,7 @@ impl Launcher {
             let (row, col) = self.together_cursor();
             let what = match row {
                 0 => self.lan_hosts.get(col).map(|f| format!("Join {}", f.name)),
+
                 1 => Some("Host".to_string()),
                 _ => self.together_data().shelves[1]
                     .items
@@ -452,12 +453,13 @@ impl Launcher {
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });
         // What has just been said stands in the header's right for a while.
-        let note = self.note.filter(|(_, at)| at.elapsed() < NOTE);
-        if let Some((_, at)) = note {
+        let note = self.note.clone().filter(|(_, at)| at.elapsed() < NOTE);
+        if let Some((_, at)) = &note {
             ctx.request_repaint_after(NOTE.saturating_sub(at.elapsed()));
         }
+        let noted = note.is_some();
         let (who, banner) = match note {
-            Some((text, _)) => (text.to_string(), None),
+            Some((text, _)) => (text, None),
             None => (who, banner),
         };
         Front {
@@ -466,7 +468,7 @@ impl Launcher {
             who,
             banner,
             hints: self.hints(view),
-            filtered: shown != of || note.is_some(),
+            filtered: shown != of || noted,
             covered: view.menu_open,
             dim: false,
             body,

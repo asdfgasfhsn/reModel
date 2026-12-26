@@ -368,6 +368,9 @@ pub struct Launcher {
     /// The focus in Together ([`together`]): its band, and each band's place.
     together_row: usize,
     together_cols: [usize; 3],
+    /// The host the focus is on, and whether Together has opened on one.
+    together_host: Option<std::net::SocketAddr>,
+    together_entered: bool,
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
@@ -397,6 +400,8 @@ pub struct Launcher {
     lan: Option<linknet::Browser>,
     lan_off: bool,
     lan_hosts: Vec<linknet::Found>,
+    /// Those with every place taken: Together lists them, nothing joins them.
+    lan_full: Vec<linknet::Found>,
     lan_next: Option<std::time::Instant>,
     posters: HashMap<String, egui::TextureHandle>,
     /// Each poster blurred (a small copy, stretched), the carousel's
@@ -412,7 +417,7 @@ pub struct Launcher {
     front: crate::kit::Kit,
     cue: Option<Cue>,
     /// What the header has to say, and since when.
-    note: Option<(&'static str, Instant)>,
+    note: Option<(String, Instant)>,
     /// What draws the game's panel over them ([`panel`]).
     panel: crate::kit::Kit,
     /// The page under the layer `panel` shows over it.
@@ -470,6 +475,8 @@ impl Default for Launcher {
             together: false,
             together_row: 1,
             together_cols: [0; 3],
+            together_host: None,
+            together_entered: false,
             settings_open: false,
             places: HashMap::new(),
             pictures: HashMap::new(),
@@ -485,6 +492,7 @@ impl Default for Launcher {
             lan: None,
             lan_off: false,
             lan_hosts: Vec::new(),
+            lan_full: Vec::new(),
             lan_next: None,
             posters: HashMap::new(),
             blurs: HashMap::new(),
@@ -589,6 +597,8 @@ struct Heard {
     filter: Filter,
     page: bool,
     row: (usize, usize),
+    /// A would do nothing here.
+    refused: bool,
 }
 
 /// The sound for a frame that went from `was` to `is` with `navs` pressed.
@@ -604,6 +614,8 @@ fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue
         Some(Cue::Move)
     } else if pressed(&[Nav::Back]) {
         Some(Cue::Back)
+    } else if pressed(&[Nav::Accept]) && is.refused {
+        Some(Cue::End)
     } else if pressed(&[Nav::Accept]) {
         Some(Cue::Select)
     } else if pressed(&[Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::PrevGroup, Nav::NextGroup]) {
@@ -1331,12 +1343,13 @@ impl Launcher {
             filter: self.filter,
             page: self.page.is_some(),
             row: (self.together_row, self.together_cols[self.together_row]),
+            refused: self.together && self.together_full(),
         }
     }
 
     /// Say `text` in the header for a few seconds.
-    pub fn say(&mut self, text: &'static str) {
-        self.note = Some((text, Instant::now()));
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), Instant::now()));
     }
 
     /// Where the chosen game's picture is, or its tile: what a start grows
@@ -1415,6 +1428,26 @@ impl Launcher {
     /// carousel's is bigger, under it) and the view switch.
     /// Look for games hosted on this network about once a second: the ones
     /// this player could join (a game they have, the same reModel, a free seat).
+    /// The games heard hosted now: those that can be joined, and the full.
+    fn hear(&mut self, heard: Vec<linknet::Found>, ctx: &egui::Context) {
+        let open = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
+        let (open, full): (Vec<_>, Vec<_>) = heard.into_iter().partition(open);
+        let told = |v: &[linknet::Found]| v.iter().map(|f| (f.addr, f.players)).collect::<Vec<_>>();
+        if told(&open) != told(&self.lan_hosts) || told(&full) != told(&self.lan_full) {
+            ctx.request_repaint();
+        }
+        let new = open.iter().find(|f| !self.lan_hosts.iter().chain(&self.lan_full).any(|h| h.addr == f.addr));
+        // (Elsewhere the header's banner says it.)
+        if let Some(f) = new.filter(|_| self.together) {
+            let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
+            self.say(format!("{} is hosting {title}", f.name));
+        }
+        (self.lan_hosts, self.lan_full) = (open, full);
+        if self.together {
+            self.together_settle();
+        }
+    }
+
     fn poll_lan(&mut self, ctx: &egui::Context) {
         if self.lan_off {
             return;
@@ -1436,20 +1469,9 @@ impl Launcher {
         }
         let Some(b) = self.lan.as_mut() else { return };
         let all = &self.all;
-        let before = self.lan_hosts.len();
-        self.lan_hosts = b
-            .poll()
-            .into_iter()
-            .filter(|f| {
-                f.version == env!("CARGO_PKG_VERSION")
-                    && f.lobby == linknet::Lobby::Open
-                    && f.players < f.max
-                    && all.iter().any(|g| g.id == f.game)
-            })
-            .collect();
-        if self.lan_hosts.len() != before {
-            ctx.request_repaint();
-        }
+        let ours = |f: &linknet::Found| f.version == env!("CARGO_PKG_VERSION") && all.iter().any(|g| g.id == f.game);
+        let heard = b.poll().into_iter().filter(|f| ours(f) && f.lobby != linknet::Lobby::Starting).collect();
+        self.hear(heard, ctx);
     }
 
     /// The banner for a game hosted on this network: who, what, and Join.
@@ -3348,7 +3370,14 @@ mod cue_tests {
 
     #[test]
     fn a_press_sounds_by_what_it_did() {
-        let at = |place, game| Heard { place, game: Some(game), filter: Filter::All, page: false, row: (0, 0) };
+        let at = |place, game| Heard {
+            place,
+            game: Some(game),
+            filter: Filter::All,
+            page: false,
+            row: (0, 0),
+            refused: false,
+        };
         let here = at(Section::Channels, "vf2");
         let cue = |is, navs: &[Nav]| cue_of(here, is, navs, &[]);
         assert_eq!(cue(here, &[]), None, "nothing pressed, nothing heard");

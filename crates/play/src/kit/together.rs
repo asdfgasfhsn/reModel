@@ -15,8 +15,17 @@ use egui::{pos2, vec2, Id, Rect, Sense, Ui};
 /// foot.
 const TOP: f32 = 18.0;
 const FOOT: f32 = 8.0;
-/// The network's band with nobody hosting.
+/// The network's band with nobody hosting, and with hosts.
 const QUIET_H: f32 = 70.0;
+const HOSTS_H: f32 = 178.0;
+/// A host's card: its narrowest and widest, and between two.
+const CARD_MIN: f32 = 300.0;
+const CARD_MAX: f32 = 430.0;
+const CARD_GAP: f32 = 16.0;
+/// A place in a host's game.
+const MARK: (f32, f32, f32) = (12.0, 16.0, 17.0);
+/// A full game's card is dimmed by this much black.
+const FULL_DARK: u8 = 97;
 /// Under the network's band, and between the shelves.
 const UNDER_LOBBY: f32 = 16.0;
 const BETWEEN: f32 = 12.0;
@@ -53,6 +62,10 @@ pub struct Together {
 
 #[derive(Clone, Debug)]
 pub struct HostCard {
+    /// Which host: the same one while it is heard.
+    pub key: std::net::SocketAddr,
+    /// The game's poster, without its title.
+    pub art: Tile,
     pub title: String,
     pub who: String,
     pub players: usize,
@@ -83,6 +96,8 @@ pub struct ShelfItem {
 pub struct State {
     /// Each shelf's lit place, on its way.
     at: [Value; 2],
+    /// The lit host's place, on its way.
+    host: Value,
     started: bool,
 }
 
@@ -161,10 +176,13 @@ pub(super) fn draw(
         for (at, row) in state.at.iter_mut().zip(SHELVES) {
             at.jump(t.cols[row] as f32);
         }
+        state.host.jump(t.cols[LOBBY] as f32);
         state.started = true;
     }
-    let areas = bands(pane, s, if t.hosts.is_empty() { QUIET_H } else { 178.0 });
-    lobby(log, ui, s, t, areas[LOBBY], edges, out);
+    let areas = bands(pane, s, if t.hosts.is_empty() { QUIET_H } else { HOSTS_H });
+    state.host.travel(t.cols[LOBBY] as f32, Pace::Move, now, reduced);
+    let host = state.host.drive(&ctx);
+    lobby(log, ui, s, t, areas[LOBBY], edges, host, out);
     for (i, row) in SHELVES.into_iter().enumerate() {
         state.at[i].travel(t.cols[row] as f32, Pace::Move, now, reduced);
         let at = state.at[i].drive(&ctx);
@@ -172,6 +190,9 @@ pub(super) fn draw(
     }
 }
 
+/// The games hosted on the network: a card each, or a quiet line. `at`: the
+/// lit card, on its way.
+#[allow(clippy::too_many_arguments)]
 fn lobby(
     log: &mut Log,
     ui: &mut Ui,
@@ -179,13 +200,15 @@ fn lobby(
     t: &Together,
     band: Rect,
     (left, right): (f32, f32),
+    at: f32,
     out: &mut Vec<Event>,
 ) {
     let mut pen = Pen::new(ui, s, log);
     let here = t.at.0 == LOBBY;
-    let joinable = t.hosts.len();
+    let joinable = t.hosts.iter().filter(|h| h.players < h.max).count();
     let summary = match joinable {
-        0 => String::new(),
+        _ if t.hosts.is_empty() => String::new(),
+        0 => "no places left".to_string(),
         1 => "1 game to join".to_string(),
         n => format!("{n} games to join"),
     };
@@ -196,8 +219,7 @@ fn lobby(
         let base = top + 20.0 * s;
         let l = look(17.0, Face::Regular, pen::TEXT_2);
         let end = pen.text("Nobody is hosting right now.", l, At::Left, left, base, None, Role::Help, band).1;
-        let wide = (right - left) / s > 900.0;
-        let more = if wide {
+        let more = if (right - left) / s > 900.0 {
             "A game shows up here the moment someone on your network hosts one."
         } else {
             "Hosted games show up here."
@@ -205,31 +227,115 @@ fn lobby(
         let x = end + 14.0 * s;
         let l = look(17.0, Face::Regular, pen::TEXT_DIM);
         pen.text(more, l, At::Left, x, base, Some(right - x), Role::Help, band);
+        pen.fill(
+            Rect::from_min_max(pos2(left, band.bottom() - 2.0 * s), pos2(right, band.bottom())),
+            0.0,
+            pen::CYAN.gamma_multiply(0.22),
+        );
         return;
     }
-    let n = t.hosts.len();
-    let w = ((right - left - (n - 1) as f32 * 16.0 * s) / n as f32).min(430.0 * s);
+    let n = t.hosts.len() as f32;
+    let width = right - left;
+    let w = ((width - (n - 1.0) * CARD_GAP * s) / n).clamp(CARD_MIN * s, CARD_MAX * s);
+    let step = w + CARD_GAP * s;
+    let strip = n * step - CARD_GAP * s;
+    let end = (strip - width).max(0.0);
+    let shift = (at * step - (width - w) / 2.0).clamp(0.0, end);
+    let view =
+        Rect::from_min_max(pos2(left - SPILL * s, band.top()), pos2(right + SPILL * s, band.bottom() + SPILL * s));
     for (i, host) in t.hosts.iter().enumerate() {
-        let x = left + i as f32 * (w + 16.0 * s);
-        let r = Rect::from_min_max(pos2(x, top), pos2(x + w, band.bottom() - 4.0 * s));
-        if click(ui, (LOBBY, i), r).clicked() {
+        let x = left - shift + i as f32 * step;
+        let r = Rect::from_min_max(pos2(x, top + 4.0 * s), pos2(x + w, band.bottom() - 4.0 * s));
+        let seen = r.intersect(view);
+        if !seen.is_positive() {
+            continue;
+        }
+        if click(ui, (LOBBY, i), seen).clicked() {
             out.push(Event::Row(LOBBY, i));
         }
         let mut pen = Pen::new(ui, s, log);
-        if t.at == (LOBBY, i) {
-            pen.focus(r, 6.0, true);
+        pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
+        card(&mut pen, r, host, t.at == (LOBBY, i));
+    }
+    if end - shift > 1.0 {
+        let fade = Rect::from_min_max(pos2(right + SPILL * s - FADE * s, top), view.max);
+        Pen::new(ui, s, log).fade_right(fade);
+    }
+    // Room left after them says that more may come.
+    let x = left + strip + CARD_GAP * s;
+    if t.hosts.len() < 3 && width / s > 900.0 && right - x > 150.0 * s {
+        let mut pen = Pen::new(ui, s, log);
+        let l = look(16.0, Face::Regular, pen::TEXT_DIM);
+        let wide = (right - x).min(260.0 * s);
+        let at = pos2(x, top + (band.bottom() - top) / 2.0 - 22.0 * s);
+        super::detail::paragraph(
+            &mut pen,
+            "reModel keeps listening for other hosts.",
+            l,
+            at,
+            wide,
+            2,
+            band,
+            Role::Help,
+        );
+    }
+}
+
+/// A hosted game: its poster, title, who hosts it and the places.
+fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
+    let s = pen.s;
+    if lit {
+        let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 6.0 * s, pen::CYAN.gamma_multiply(0.42))
+            .with_blur_width(22.0 * s);
+        pen.p.add(glow);
+    }
+    pen.fill(r, 6.0, pen::PANEL);
+    if lit {
+        pen.fill(r, 6.0, pen::focus_fill());
+        pen.focus(r, 6.0, false);
+    } else {
+        pen.outline(r, 6.0, 1.5, pen::white(40));
+    }
+    let h = r.height() - 20.0 * s;
+    let art = Rect::from_min_size(r.min + vec2(10.0, 10.0) * s, vec2(h / 1.5, h));
+    poster::draw(pen, art, &host.art);
+    pen.outline(art, 4.0, 1.0, pen::white(50));
+    let x = art.right() + 16.0 * s;
+    let wide = (r.right() - 18.0 * s - x).max(1.0);
+    let name = pen.job(&host.title, look(26.0, Face::Title, pen::TEXT));
+    let name = pen.wrapped(name, wide, 2);
+    let (w, mh, step) = MARK;
+    let left = host.max.saturating_sub(host.players);
+    let said = match left {
+        0 => "Full".to_string(),
+        1 => "1 place left".to_string(),
+        n => format!("{n} places left"),
+    };
+    let l = if left == 0 { look(16.0, Face::Regular, pen::TEXT_DIM) } else { look(16.0, Face::Semi, pen::TEXT) };
+    let marks = host.max as f32 * step * s;
+    // (The words go under the places where they don't fit beside them.)
+    let beside = marks + 8.0 * s + pen.width(&said, l) <= wide;
+    let block = name.size().y + 24.0 * s + 9.0 * s + mh * s + if beside { 0.0 } else { 24.0 * s };
+    let mut y = r.center().y - block / 2.0;
+    let after = y + name.size().y;
+    pen.put(name, pos2(x, y), Role::Other, 26.0, r);
+    y = after + 3.0 * s;
+    let who = format!("{} is hosting", host.who);
+    let small = look(17.0, Face::Regular, pen::TEXT_2);
+    pen.text(&who, small, At::Left, x, y + 17.0 * s, Some(wide), Role::Other, r);
+    y += 30.0 * s;
+    for i in 0..host.max {
+        let mark = Rect::from_min_size(pos2(x + i as f32 * step * s, y), vec2(w, mh) * s);
+        if i < host.players {
+            pen.fill(mark, 2.0, pen::TEXT);
         } else {
-            pen.fill(r, 6.0, pen::PANEL);
+            pen.outline(mark, 2.0, 1.5, pen::white(128));
         }
-        let inside = Some(w - 36.0 * s);
-        let l = look(26.0, Face::Title, pen::TEXT);
-        pen.text(&host.title, l, At::Left, x + 18.0 * s, r.top() + 40.0 * s, inside, Role::Other, band);
-        let l = look(17.0, Face::Regular, pen::TEXT_2);
-        let who = format!("{} is hosting", host.who);
-        pen.text(&who, l, At::Left, x + 18.0 * s, r.top() + 68.0 * s, inside, Role::Other, band);
-        let l = look(16.0, Face::Semi, pen::TEXT);
-        let count = format!("{} of {}", host.players, host.max);
-        pen.text(&count, l, At::Left, x + 18.0 * s, r.top() + 96.0 * s, inside, Role::Value, band);
+    }
+    let (at, base) = if beside { (x + marks + 8.0 * s, y + 13.0 * s) } else { (x, y + mh * s + 20.0 * s) };
+    pen.text(&said, l, At::Left, at, base, Some(r.right() - 8.0 * s - at), Role::Value, r);
+    if left == 0 {
+        pen.fill(r, 6.0, pen::veil(FULL_DARK));
     }
 }
 

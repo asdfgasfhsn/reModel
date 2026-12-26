@@ -57,7 +57,7 @@ impl Launcher {
 
     fn together_lens(&self) -> [usize; 3] {
         let [host, here] = self.together_shelves().map(|c| c.len());
-        [self.lan_hosts.len(), host, here]
+        [self.lan_hosts.len() + self.lan_full.len(), host, here]
     }
 
     /// Where the focus is: its band and place, or the nearest there is.
@@ -65,7 +65,30 @@ impl Launcher {
         let lens = self.together_lens();
         let (row, cols) = (self.together_row.min(2), self.together_cols);
         let row = if lens[row] > 0 { row } else { (1..3).chain([0]).find(|&r| lens[r] > 0).unwrap_or(1) };
-        (row, cols[row].min(lens[row].saturating_sub(1)))
+        // The lit host is followed where the list moves it; one that is gone
+        // leaves the focus on the nearest card.
+        let followed = self.together_host.filter(|_| row == LOBBY);
+        let col = followed.and_then(|addr| self.hosts().position(|f| f.addr == addr)).unwrap_or(cols[row]);
+        (row, col.min(lens[row].saturating_sub(1)))
+    }
+
+    /// The hosted games as the band lists them: those with a place first.
+    fn hosts(&self) -> impl Iterator<Item = &linknet::Found> {
+        self.lan_hosts.iter().chain(&self.lan_full)
+    }
+
+    /// The focus is on a game with no place left.
+    pub(super) fn together_full(&self) -> bool {
+        let (row, col) = self.together_cursor();
+        row == LOBBY && col >= self.lan_hosts.len() && col < self.hosts().count()
+    }
+
+    /// The first time Together opens with a game to join, on it.
+    pub(super) fn together_enter(&mut self) {
+        if !self.together_entered && !self.lan_hosts.is_empty() {
+            (self.together_entered, self.together_row, self.together_cols[LOBBY]) = (true, LOBBY, 0);
+            self.together_host = None;
+        }
     }
 
     /// Keep what the cursor resolves to.
@@ -73,6 +96,10 @@ impl Launcher {
         let (row, col) = self.together_cursor();
         self.together_row = row;
         self.together_cols[row] = col;
+        if row == LOBBY {
+            let host = self.hosts().nth(col).map(|f| f.addr);
+            self.together_host = host;
+        }
     }
 
     /// A direction: up and down between the bands, left and right inside one.
@@ -87,6 +114,8 @@ impl Launcher {
             Nav::Right => self.together_cols[row] = (col + 1).min(lens[row].saturating_sub(1)),
             _ => {}
         }
+        // (The press has moved on: the host is taken from the new place.)
+        self.together_host = None;
         self.together_row = row;
         self.together_settle();
     }
@@ -98,6 +127,7 @@ impl Launcher {
         } else {
             self.together_row = at.0.min(2);
             self.together_cols[self.together_row] = at.1;
+            self.together_host = None;
             self.together_settle();
         }
     }
@@ -134,13 +164,22 @@ impl Launcher {
 
     pub(super) fn together_data(&self) -> Together {
         let hosts = self
-            .lan_hosts
-            .iter()
-            .map(|f| HostCard {
-                title: romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string()),
-                who: f.name.clone(),
-                players: f.players,
-                max: f.max,
+            .hosts()
+            .map(|f| {
+                let card = self.cards.iter().copied().find(|c| library::is_version_of(&f.game, c));
+                let art = match card.map(|c| (c, self.covers.tile(c.id))) {
+                    Some((_, Some(Some(t)))) => Tile { art: Some(t.id()), ..Tile::default() },
+                    Some((c, _)) => Tile { title: None, ..self.tile(c) },
+                    None => Tile::default(),
+                };
+                HostCard {
+                    key: f.addr,
+                    art,
+                    title: card.map_or_else(|| f.game.clone(), |c| c.title.to_string()),
+                    who: f.name.clone(),
+                    players: f.players,
+                    max: f.max,
+                }
             })
             .collect();
         let [host, here] = self.together_shelves().map(|list| {
@@ -250,5 +289,88 @@ mod tests {
         assert_eq!(r.l.together_cursor(), (1, 1));
         r.press(1, Nav::Down);
         assert_eq!(r.l.together_cursor(), (2, 2));
+    }
+
+    fn host(n: u8, game: &str, players: usize, max: usize) -> linknet::Found {
+        linknet::Found {
+            addr: std::net::SocketAddr::from(([192, 168, 1, n], 47890)),
+            game: game.into(),
+            name: format!("host{n}"),
+            players,
+            max,
+            version: env!("CARGO_PKG_VERSION").into(),
+            rom_hash: None,
+            delay: 2,
+            lobby: if players < max { linknet::Lobby::Open } else { linknet::Lobby::Full },
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        }
+    }
+
+    fn hear(r: &mut Rig, hosts: Vec<linknet::Found>) {
+        let ctx = r.ctx.clone();
+        r.l.hear(hosts, &ctx);
+        r.frame(&[], Vec::new());
+    }
+
+    #[test]
+    fn a_host_that_appears_waits_for_the_player_and_up_reaches_it() {
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 2, 8)]);
+        assert_eq!(r.l.together_cursor().0, 1, "the focus is not moved for the player");
+        r.press(1, Nav::Up);
+        assert_eq!(r.l.together_cursor(), (0, 0));
+        r.press(1, Nav::Accept);
+        assert!(r.l.page.is_some(), "Join: the game's panel");
+        r.press(1, Nav::Accept);
+        assert!(r.actions.iter().any(|a| matches!(a, Action::NetJoinAt { .. })), "Join has the panel's focus");
+    }
+
+    #[test]
+    fn opening_together_on_a_host_starts_on_it() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&["daytona"]), &[]);
+        hear(&mut r, vec![host(1, "daytona", 8, 8), host(2, "daytona", 1, 8)]);
+        r.l.open_together();
+        r.frame(&[], Vec::new());
+        assert_eq!(r.l.together_cursor(), (0, 0));
+        let data = r.l.together_data();
+        assert_eq!(data.hosts[0].who, "host2", "the one with a place first");
+    }
+
+    #[test]
+    fn a_full_game_is_listed_and_cannot_be_joined() {
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 8, 8)]);
+        assert!(r.l.lan_hosts.is_empty(), "no banner or Join for it");
+        r.press(1, Nav::Up);
+        assert_eq!(r.l.together_cursor(), (0, 0));
+        assert!(r.l.together_full());
+        r.press(1, Nav::Accept);
+        assert!(r.l.page.is_none() && r.actions.is_empty());
+    }
+
+    #[test]
+    fn the_focus_follows_its_host_and_falls_to_the_nearest() {
+        let mut r = rig(&["daytona"]);
+        let all = [host(1, "daytona", 1, 8), host(2, "daytona", 1, 8), host(3, "daytona", 1, 8)];
+        hear(&mut r, all.to_vec());
+        r.press(1, Nav::Up).press(1, Nav::Right);
+        assert_eq!(r.l.together_cursor(), (0, 1));
+        // The first fills: it goes to the end, and the focus stays with its host.
+        hear(&mut r, vec![host(1, "daytona", 8, 8), all[1].clone(), all[2].clone()]);
+        assert_eq!(r.l.together_cursor(), (0, 0));
+        // Its host goes: the nearest card.
+        hear(&mut r, vec![host(1, "daytona", 8, 8), all[2].clone()]);
+        assert_eq!(r.l.together_cursor(), (0, 0));
+        r.press(1, Nav::Right);
+        hear(&mut r, vec![all[2].clone()]);
+        assert_eq!(r.l.together_cursor(), (0, 0), "the last card gone: the one before");
+        hear(&mut r, Vec::new());
+        assert_eq!(r.l.together_cursor().0, 1, "none left: Host a game");
+        hear(&mut r, vec![all[0].clone()]);
+        assert_eq!(r.l.together_cursor().0, 1, "and it is not moved back");
     }
 }
