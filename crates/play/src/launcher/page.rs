@@ -614,7 +614,8 @@ impl Launcher {
 
     /// The page's background: the poster blurred, dark, over the backdrop.
     fn paint_page_background(&self, p: &Painter, l: &Layout, card: &romset::Game) {
-        let s = l.screen;
+        let s = crate::stage::to_window(p.ctx(), l.screen);
+        let p = &crate::stage::ground(p);
         if let Some(tex) = self.blurs.get(card.id) {
             let [w, h] = tex.size();
             let (w, h) = (w as f32, h as f32);

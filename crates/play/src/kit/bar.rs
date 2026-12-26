@@ -247,8 +247,11 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f
     let live = cx.takes(false) || cx.takes(true);
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.p.rect_filled(r, 0.0, pen::PANEL);
-    pen.hline(r.x_range(), r.top() + 0.5);
+    // (Its fill and rule run on past the stage.)
+    let under = crate::stage::to_window(pen.p.ctx(), r);
+    let beyond = crate::stage::ground(&pen.p);
+    beyond.rect_filled(under, 0.0, pen::PANEL);
+    beyond.hline(under.x_range(), r.top() + 0.5, egui::Stroke::new(1.0, pen::line()));
     let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
     let gap = if r.width() < 500.0 * s { 16.0 } else { 20.0 } * s;
     let width = |pen: &Pen, h: &Hint| {

@@ -43,8 +43,9 @@ pub fn rest(full: Rect, aspect: f32) -> Rect {
 /// `ground` (a picture of the whole window, else black) at `dark`, the picture
 /// in `at` at `strength`, and `words` under it. Over the game, under the menu.
 pub fn paint(ctx: &Context, ground: Option<TextureId>, dark: f32, art: Option<(Art, Rect, f32)>, words: Option<Words>) {
-    let p = ctx.layer_painter(LayerId::new(Order::Middle, Id::unique("game cover")));
-    let full = ctx.content_rect();
+    // (Over the whole window, whatever the launcher's stage is.)
+    let p = crate::stage::ground(&ctx.layer_painter(LayerId::new(Order::Middle, Id::unique("game cover"))));
+    let full = ctx.viewport_rect();
     let s = crate::theme::scale(ctx);
     let byte = |a: f32| (a.clamp(0.0, 1.0) * 255.0) as u8;
     let white = |a: f32| white_at(byte(a));

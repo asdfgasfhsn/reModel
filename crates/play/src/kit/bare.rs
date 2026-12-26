@@ -58,7 +58,7 @@ impl Kit {
         let line = foot - (grid::BUTTON_H + 16.0) * s;
         // Over whatever is behind, which gets no click.
         ui.allocate_rect(full, Sense::click_and_drag());
-        ui.painter().rect_filled(full, 0.0, pen::BG);
+        crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), full), 0.0, pen::BG);
         {
             let mut pen = Pen::new(ui, s, cx.log);
             pen.hline(top.x_range(), top.bottom() - 0.5);

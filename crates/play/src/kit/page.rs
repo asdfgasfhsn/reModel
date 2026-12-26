@@ -45,7 +45,7 @@ pub(super) const UNDER_TABS: f32 = grid::BAR_H + 18.0 + grid::SUB_H + 8.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pen::BG);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));

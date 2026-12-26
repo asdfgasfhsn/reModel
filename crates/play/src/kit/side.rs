@@ -46,12 +46,15 @@ pub fn panel_rect(screen: Rect, s: f32) -> Rect {
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
     let panel = panel_rect(screen, s);
-    let p = ui.painter();
+    // (The panel's ground goes on to the window's edges beside it.)
+    let p = crate::stage::ground(ui.painter());
+    let under = crate::stage::to_window(ui.ctx(), panel);
     p.add(
         egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
             .as_shape(panel, 0.0),
     );
-    p.rect_filled(panel, 0.0, pen::PANEL);
+    p.rect_filled(under, 0.0, pen::PANEL);
+    let p = ui.painter();
     p.vline(panel.left(), panel.y_range(), egui::Stroke::new(1.0, pen::EDGE));
     // The rows are 10 in from the panel; the headings stand on their names.
     let edge = panel.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * s;

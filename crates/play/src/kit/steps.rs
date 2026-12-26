@@ -22,7 +22,7 @@ pub fn text_id(id: &str) -> Id {
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pen::BG);
     let narrow = cx.narrow;
     let (left, right) = grid::frame(screen, s);
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), grid::BAR_H * s));

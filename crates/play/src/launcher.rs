@@ -1417,7 +1417,9 @@ impl Launcher {
     }
 
     fn paint_background(&self, p: &Painter, l: &Layout, view: &View) {
-        let s = l.screen;
+        // (A background: it runs on past the stage.)
+        let s = crate::stage::to_window(p.ctx(), l.screen);
+        let p = &crate::stage::ground(p);
         match self.mode {
             ViewMode::Carousel | ViewMode::Channels => {
                 let cover = |tex: egui::TextureId, uv: Rect, alpha: u8| {
@@ -2176,8 +2178,10 @@ impl Launcher {
         clicks: &mut Vec<Click>,
     ) {
         let u = l.u;
-        p.rect_filled(l.bar, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
-        p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
+        let under = crate::stage::to_window(p.ctx(), l.bar);
+        let beyond = crate::stage::ground(p);
+        beyond.rect_filled(under, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
+        beyond.hline(under.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
         let font = FontId::new(16.0 * u, FontFamily::Proportional);
         let d = theme::CHIP_LARGE;
         let mut x = l.top.left();
@@ -2318,11 +2322,13 @@ mod tests {
             self.time += 0.1;
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                // (As the player: the launcher is on its stage.)
+                safe_area_insets: Some(crate::stage::insets(self.size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
             };
-            theme::sync(&self.ctx, self.size.y);
+            theme::sync(&self.ctx, crate::stage::of(self.size).height());
             self.l.last_frame = Some(Instant::now() - Duration::from_millis(100));
             let Rig { ctx, l, actions, .. } = self;
             let mut out = ctx.run_ui(input, |ui| {

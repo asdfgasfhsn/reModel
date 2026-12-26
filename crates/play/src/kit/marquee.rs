@@ -134,6 +134,14 @@ fn plate(r: Rect) -> Vec<Pos2> {
 }
 
 fn band_fill(pen: &Pen, band: Rect) {
+    // (Across the window, and up to its top, past the stage.)
+    let ctx = pen.p.ctx();
+    let p = crate::stage::ground(&pen.p);
+    let wide = crate::stage::to_window(ctx, band);
+    if wide.top() < band.top() {
+        p.rect_filled(Rect::from_min_max(wide.min, pos2(wide.right(), band.top())), 0.0, pen::HEAD_TOP);
+    }
+    let band = Rect::from_min_max(pos2(wide.left(), band.top()), pos2(wide.right(), band.bottom()));
     let mut fill = egui::Mesh::default();
     fill.colored_vertex(band.left_top(), pen::HEAD_TOP);
     fill.colored_vertex(band.right_top(), pen::HEAD_TOP);
@@ -141,7 +149,7 @@ fn band_fill(pen: &Pen, band: Rect) {
     fill.colored_vertex(band.right_bottom(), pen::BG);
     fill.add_triangle(0, 1, 2);
     fill.add_triangle(1, 3, 2);
-    pen.p.add(Shape::mesh(fill));
+    p.add(Shape::mesh(fill));
 }
 
 /// The logo at `left`, around `mid`: where what follows it starts.
@@ -215,7 +223,8 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     }
     // The rail, and the lit length of it under the chosen plate.
     let y = band.bottom() - 1.0 * s;
-    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, pen::red(140)));
+    let across = crate::stage::to_window(&ctx, band).x_range();
+    crate::stage::ground(&pen.p).hline(across, y, Stroke::new(2.0 * s, pen::red(140)));
     let (to_x, to_w) = (chosen.left() - 4.0 * s, chosen.width() + 8.0 * s);
     if state.sized != (full.width(), full.height()) {
         state.sized = (full.width(), full.height());
@@ -275,7 +284,8 @@ pub(super) fn crumb(
     x += 20.0 * s;
     let l = look(18.0, Face::Title, pen::TEXT);
     pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
-    pen.p.hline(band.x_range(), band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
+    let across = crate::stage::to_window(&ctx, band).x_range();
+    crate::stage::ground(&pen.p).hline(across, band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
     ui.interact(hit, Id::unique("marquee-crumb"), Sense::CLICK).clicked()
 }
 

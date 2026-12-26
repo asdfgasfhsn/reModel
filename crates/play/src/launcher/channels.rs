@@ -984,8 +984,8 @@ mod tests {
         assert_eq!(r.l.index().unwrap(), (was + 1) % SET.len(), "not yet a notch back");
         let ids = all_games();
         let mut r = wall(&ids, &[]);
-        // (Narrow, so that there are rows to scroll.)
-        r.size = egui::vec2(240.0, 720.0);
+        // (Small, so that there are rows to scroll.)
+        r.size = egui::vec2(640.0, 480.0);
         r.press(1, Nav::Up);
         let was = r.l.index().unwrap();
         turn(&mut r, 5, -8.0);

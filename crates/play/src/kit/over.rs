@@ -24,7 +24,8 @@ pub fn answer_id(i: usize) -> Id {
 }
 
 fn dim(ui: &Ui, screen: Rect) {
-    ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 153));
+    let dark = Color32::from_rgba_unmultiplied(4, 6, 11, 153);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, dark);
 }
 
 fn boxed(pen: &mut Pen, r: Rect) {

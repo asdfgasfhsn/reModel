@@ -89,6 +89,7 @@ mod seats;
 mod settings;
 mod sound;
 mod splash;
+mod stage;
 mod starting;
 mod steer;
 mod sticklog;
@@ -422,7 +423,8 @@ usage: remodel-play [options]
   --exact            run at the arcade's exact 57.524 frames per second
                      (default: one frame per display refresh when the
                      refresh is 60 or 120 Hz, which is 4.3% fast but smooth)
-  --fullscreen       start fullscreen
+  --fullscreen       start full screen (a new install does)
+  --windowed         start in a window
   --vrr [on|off]     variable refresh (G-Sync, FreeSync): present each game
                      frame once, as it is made, at the exact speed, so the
                      display follows the game; for this run, and the
@@ -528,7 +530,7 @@ shading, crease, finer levels and brightness balance, texture pack and
 filtering, material maps and their rule, bloom, geometrizer) given here are for this run only, over the
 defaults for all games and the game's own, which the menu (from the launcher
 too) keeps.
---rom and --fullscreen are remembered.
+--rom, --fullscreen and --windowed are remembered.
 
 keys: Esc menu (pause), F5 quick save, F9 quick load, F8 photo mode, F11
 fullscreen. The
@@ -962,12 +964,23 @@ fn default_options() -> Options {
     }
 }
 
+/// Whether `o` is a run no player sits at.
+fn unattended(o: &Options) -> bool {
+    o.shot.is_some()
+        || o.shot_frames.is_some()
+        || o.seconds.is_some()
+        || o.frames.is_some()
+        || o.replay.is_some()
+        || o.joy_replay.is_some()
+        || o.stress.is_some()
+}
+
 fn options(s: &mut Settings) -> Result<Options, String> {
     let mut o = default_options();
     let mut args = std::env::args().skip(1).peekable();
     let mut cli = |k: &str, v: &str| s.cli.insert(k.to_string(), v.to_string());
     let mut rom = None;
-    let mut fullscreen = false;
+    let mut fullscreen = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
         let frame = |v: String, what: &str| v.parse::<u64>().map_err(|_| format!("{what} wants a frame's number"));
@@ -1337,7 +1350,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     .filter(|s| (0.0..=120.0).contains(s))
                     .ok_or("--photo-history wants seconds, 0 to 120")?
             }
-            "--fullscreen" => fullscreen = true,
+            "--fullscreen" => fullscreen = Some(true),
+            "--windowed" => fullscreen = Some(false),
             "--vrr" => {
                 o.vrr = Some(match args.next_if(|v| !v.starts_with("--")).as_deref() {
                     None | Some("on") => true,
@@ -1425,7 +1439,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     if let Some(rom) = rom {
         s.rom = rom;
     }
-    s.fullscreen |= fullscreen;
+    match fullscreen {
+        Some(asked) => s.fullscreen = asked,
+        // A run nobody sits at (a picture, a replay, a measurement) keeps the
+        // window it asks for: a new data folder's full screen is for players.
+        None if s.fresh && unattended(&o) => s.fullscreen = false,
+        None => {}
+    }
     if s.cli.get("smooth").is_some_and(|v| v == "true") && s.cli.get("geo").is_some_and(|v| v == "chip") {
         eprintln!("--smooth: off with --geo chip (in-betweens come from the native geometrizer)");
     }
@@ -1951,6 +1971,9 @@ struct Overlay {
     /// When the last pass asked to be run again (egui's repaint delay:
     /// zero for at once, an animation or a hover; long for never).
     repaint: Duration,
+    /// The launcher is up: it is laid out on the stage (`stage`), not the
+    /// whole window.
+    stage: bool,
 }
 
 /// What the launcher's preview draws with: the attract loop at the board's
@@ -2515,6 +2538,10 @@ struct Play {
     skip_kept: Vec<gilrs::Button>,
     /// The game just left kept its place.
     place_kept: bool,
+    /// A first start opened full screen: the launcher is to say the way out.
+    tell_fullscreen: bool,
+    /// The window has been a window: its size and place are the player's.
+    was_windowed: bool,
     /// When each game was last played, and for how long.
     playtime: playtime::Records,
 }
@@ -7544,6 +7571,21 @@ impl Play {
         self.rec_event(format!("fullscreen {}", if fullscreen { "on" } else { "off" }));
         if let Some(g) = &self.gpu {
             g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+            // Out of the full screen it started in, there is no earlier
+            // window to go back to: 1280x720 in the screen's middle. (Where
+            // the system places windows itself, only the size is taken.)
+            if !fullscreen && !self.was_windowed {
+                self.was_windowed = true;
+                let size = winit::dpi::LogicalSize::new(1280.0, 720.0);
+                let _ = g.window.request_inner_size(size);
+                if let Some(monitor) = g.window.current_monitor() {
+                    let (at, room) = (monitor.position(), monitor.size());
+                    let size: winit::dpi::PhysicalSize<u32> = size.to_physical(monitor.scale_factor());
+                    let x = at.x + (room.width.saturating_sub(size.width) / 2) as i32;
+                    let y = at.y + (room.height.saturating_sub(size.height) / 2) as i32;
+                    g.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+                }
+            }
         }
         self.settings.fullscreen = fullscreen;
         self.settings.save();
@@ -7846,7 +7888,8 @@ impl Play {
     ) -> Vec<launcher::Action> {
         let now = Instant::now();
         let secs = (now - self.started).as_secs_f64();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
+        let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+        let screen = stage::of(window);
         let l = launcher::layout(screen);
         // The carousel's floor lies under the posters; the grid's is faint.
         // Channels and the Wall have the horizon, which follows the games.
@@ -7876,7 +7919,8 @@ impl Play {
         let core = g.drawer.core();
         let params = backdrop::Params {
             size: [size[0] as f32, size[1] as f32],
-            horizon,
+            // (On the stage; the floor and sky run on to the window's edges.)
+            horizon: (screen.top() + horizon * screen.height()) / window.y,
             scale: ppp * l.u,
             phase: floor.phase,
             drift: floor.drift,
@@ -8069,6 +8113,11 @@ impl Play {
             self.returning = None;
         }
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        // Once, on a first start: the way out of full screen, in the header.
+        if self.tell_fullscreen && !covered && self.splash.done() {
+            self.tell_fullscreen = false;
+            self.launcher.say("Full screen. F11 leaves it.");
+        }
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
@@ -8091,6 +8140,7 @@ impl Play {
         let mut chosen = Vec::new();
         let mut rumble_test = None;
         let mut key_cue = None;
+        g.overlay.stage = true;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -8996,10 +9046,11 @@ fn run_overlay<T: Default>(
     let mut raw = o.state.take_egui_input(&g.window);
     let ppp = ppp.unwrap_or(g.window.scale_factor() as f32);
     raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-    raw.screen_rect =
-        Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp));
+    let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+    raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, window));
+    raw.safe_area_insets = Some(if o.stage { stage::insets(window) } else { Default::default() });
     let mut result = T::default();
-    theme::sync(&o.ctx, size[1] as f32 / ppp);
+    theme::sync(&o.ctx, if o.stage { stage::of(window).height() } else { window.y });
     let out = o.ctx.run_ui(raw, |ui_root| result = ui(ui_root.ctx()));
     o.repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
     o.state.handle_platform_output(&g.window, out.platform_output);
@@ -9413,6 +9464,7 @@ impl ApplicationHandler<Wake> for Play {
         let attrs = Window::default_attributes()
             .with_title("reModel")
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(stage::SMALLEST.0, stage::SMALLEST.1))
             .with_fullscreen(self.settings.fullscreen.then_some(Fullscreen::Borderless(None)));
         // The app id (Wayland) and class (X11) the desktop entry names
         // (`make install-desktop`), so the window gets its icon.
@@ -9569,7 +9621,7 @@ impl ApplicationHandler<Wake> for Play {
                 if window.fullscreen().is_some() { ", fullscreen" } else { "" }
             );
         }
-        let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
+        let overlay = Overlay { ctx, state, repaint: Duration::ZERO, stage: false };
         let gpu_timer = gputime::GpuTimer::new(renderer.device(), renderer.queue());
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
@@ -9873,6 +9925,8 @@ impl Play {
         let joy_replay = opts.joy_replay.take();
         // (Nor are a replay's devices.)
         joy.no_write |= stress.is_some() || joy_replay.is_some();
+        let tell_fullscreen = settings.fresh && settings.fullscreen;
+        let was_windowed = !settings.fullscreen;
         Play {
             opts,
             settings,
@@ -10007,6 +10061,8 @@ impl Play {
             returning: None,
             shown_at: None,
             place_kept: false,
+            tell_fullscreen,
+            was_windowed,
             skip_kept: Vec::new(),
             cues: Default::default(),
             menu_was_open: false,

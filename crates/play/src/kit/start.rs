@@ -11,7 +11,7 @@ use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &StartPage, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pen::BG);
     let top = screen.top();
     let foot = screen.bottom() - grid::HINT_H * s;
     cx.foot = foot;

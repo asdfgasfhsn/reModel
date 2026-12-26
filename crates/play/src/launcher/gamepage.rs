@@ -724,18 +724,24 @@ mod tests {
     }
 
     #[test]
-    fn the_page_fits_at_three_window_shapes() {
-        for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
+    fn the_page_fits_at_every_window_shape() {
+        for (w, h) in crate::stage::SHAPES {
+            let size = vec2(w, h);
             let mut r = rig("stcc");
             r.size = size;
             r.l.places.insert("stcc", saved_place(Start::Resume, None));
             r.press(1, Nav::Saves);
             r.press(6, Nav::Right);
-            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let stage = crate::stage::of(size);
             for text in ["Continue", "Play from the start", "Play together", "Game settings", "Extras"] {
                 let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text} at {size:?}"));
-                assert!(screen.contains_rect(at), "{text} {at:?} {size:?}");
+                assert!(stage.contains_rect(at), "{text} {at:?} {size:?}");
             }
+            // The shelf is there under the picture, with room for its cards.
+            let s = crate::theme::scale(&r.ctx);
+            let hero = crate::kit::game::hero(stage, s);
+            let room = stage.bottom() - (48.0 + 6.0) * s - (hero.bottom() + (14.0 + 46.0) * s);
+            assert!(room >= 120.0 * s, "{size:?}: {room}");
         }
     }
 

@@ -346,8 +346,13 @@ At startup the reModel logo shows for 1.5 s, then fades out
 over 0.5 s over the launcher (or the game booting underneath). Any
 key, click or gamepad button skips it; `--no-splash` leaves it out. The
 logo (`assets/reModel-logo-1086.png`, half the size of the original) is
-built into the binary and decoded with `remodel-png`. `--fullscreen`
-starts fullscreen (remembered, as `--rom` is), and `--interp` runs the
+built into the binary and decoded with `remodel-png`. A new install
+starts full screen (borderless); **F11** leaves it, as does Settings, Screen,
+Fullscreen, and the first start says so in the launcher's header.
+`--windowed` starts in a window and `--fullscreen` full screen, each
+remembered as `--rom` is; an existing settings file keeps what it says. A run
+nobody sits at (`--shot`, `--frames`, `--seconds`, a replay) on a new data
+folder stays in its window. `--interp` runs the
 i960 on the interpreter in a build with recompiled code. `--no-idle-skip`
 runs the games' idle loops instruction by instruction instead of
 fast-forwarding through them (`docs/idle-skip.md`): the game is the same
@@ -1900,6 +1905,13 @@ still runs through the skipped passes, five steps for each i960
 instruction credited.
 
 ## The launcher
+
+**F11** switches full screen and a window. The launcher and its Settings keep
+a shape between 4:3 and 2.4: in a taller or wider window they stand in the
+middle at the nearest of those, and the sky, the floor and the bars' fill run
+on to the window's edges. A running game uses the whole window. The window is
+not made smaller than 854x480 (a tiling window manager may still size it as it
+likes).
 
 The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
