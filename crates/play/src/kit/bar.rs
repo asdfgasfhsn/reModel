@@ -180,7 +180,7 @@ pub(super) fn tabs_with(
         }
         if lit {
             let line = Rect::from_min_max(pos2(r.left(), band.bottom() - 3.0 * s), r.right_bottom());
-            pen.fill(line, 0.0, if sub { pen::TEXT_2 } else { pen::CYAN });
+            pen.fill(line, 0.0, if sub { pen::TEXT_2 } else { cx.accent.unwrap_or(pen::CYAN) });
         }
         if ui.interact(r, Id::unique(("kit-tab", id, i)), Sense::CLICK).clicked() && live {
             chosen = Some(i);

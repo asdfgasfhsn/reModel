@@ -1518,7 +1518,7 @@ mod tests {
     #[test]
     fn the_dock_is_opened_from_one_row_and_returns_to_it() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "brightness");
+        let mut r = at_row(Section::Picture, "light");
         r.key(egui::Key::T).run(&[&[Nav::Continue], &[], &[]]);
         assert!(!r.shows("Rendering"), "{:?}", r.texts);
         let mut r = at_row(Section::Picture, "tune-over");

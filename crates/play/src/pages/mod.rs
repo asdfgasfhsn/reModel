@@ -35,6 +35,7 @@ pub use tests::{gallery_screens, stopped_panel};
 
 use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
+use crate::kit::poster;
 use crate::kit::spec::Scope as Scoping;
 use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
@@ -125,6 +126,8 @@ struct Cx<'a> {
     vrr: Option<bool>,
     /// Where in the section: Picture's Fine tuning and its tab.
     fine: Option<usize>,
+    /// The rows are read for the dock's cells.
+    docked: bool,
     /// There is a picture of the running game to show.
     live: bool,
     /// The screen filters turned off for being too slow.
@@ -260,6 +263,18 @@ impl Out {
                 _ => "Not changed for this game.".to_string(),
             };
             row.scope_line = Some(line);
+        }
+        // A game's sheet says it beside the name.
+        if let Some(game) = title(cx.view).filter(|_| cx.view.inherit.is_some()) {
+            if !keys.is_empty() && row.unavailable.is_none() {
+                row.beside = Some(match () {
+                    _ if cx.own(keys) => (true, format!("Only for {game}")),
+                    _ => match cx.wider(keys) {
+                        Some(place) => (true, format!("Set for {}", place_name(place).to_lowercase())),
+                        None => (false, "Follows Settings".to_string()),
+                    },
+                });
+            }
         }
         self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
         Entry::Row(row)
@@ -569,6 +584,8 @@ pub struct Pages {
     undo_of: &'static str,
     /// What the last save or removal did, for Undo.
     undo: Vec<crate::settings::scoped::Saved>,
+    /// The poster of the game whose settings are up, from the launcher.
+    pub sheet_art: Option<poster::Tile>,
     /// An event a test hands the screen.
     #[cfg(test)]
     replay: Option<Event>,
@@ -928,6 +945,7 @@ impl Pages {
             fullscreen: *prefs.fullscreen,
             overlay: None,
             vrr: None,
+            docked: false,
             fine: None,
             live: false,
             slow: &self.slow,
@@ -974,6 +992,7 @@ impl Pages {
             fullscreen: *prefs.fullscreen,
             overlay: prefs.overlay.as_deref().copied(),
             vrr: prefs.vrr.as_deref().copied(),
+            docked: false,
             fine: self.fine,
             live: self.has_game,
             slow: &self.slow,
@@ -1190,6 +1209,7 @@ impl Pages {
         }
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
+            sheet(self.section, p, view, self.sheet_art.clone());
         }
         // Compare's divider over the picture, under the dock.
         match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
@@ -1744,6 +1764,55 @@ fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
     page.section = shown.iter().position(|x| *x == section).unwrap_or(0);
     // (Settings never names a game.)
     page.who = if game { title(view).unwrap_or_default() } else { "reModel and this machine" }.into();
+}
+
+/// One game's settings stand in a sheet with its poster and title. (The
+/// Controls chapter is its own wide page, as Settings has it.)
+fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>) {
+    let Some(game) = view.game.filter(|_| view.system.is_none()) else { return };
+    if section == Section::Controls || page.sub_page.is_some() {
+        return;
+    }
+    // A sheet is short: its rows stand together, and only the sound is set
+    // off with a title.
+    let mut groups: Vec<Group> = Vec::new();
+    for mut group in std::mem::take(&mut page.groups) {
+        match group.title.as_deref() {
+            Some("Volume") => group.title = Some("Sound".into()),
+            Some("Style" | "Light" | "Shape and bezel") => group.title = None,
+            _ => {}
+        }
+        match groups.last_mut() {
+            Some(last) if group.title.is_none() => last.entries.append(&mut group.entries),
+            _ => groups.push(group),
+        }
+    }
+    page.groups = groups;
+    let cabinet = section == Section::Cabinet;
+    let own = view.inherit.map_or(0, |i| {
+        let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
+        KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
+    });
+    let note = match own {
+        _ if cabinet => "The cabinet's own settings. Nothing here comes from Settings.".into(),
+        0 => "Everything here follows Settings.".into(),
+        1 => "1 setting is this game's own. The rest follow Settings.".into(),
+        n => format!("{n} settings are this game's own. The rest follow Settings."),
+    };
+    let banner = match section {
+        Section::Cabinet => "These are the cabinet's own settings, as its operator would set them.",
+        Section::Cheats => esc::CHEATS_LEAD,
+        _ => "",
+    };
+    let name = title(view).unwrap_or(game.title);
+    page.sheet = Some(crate::kit::spec::Sheet {
+        title: name.into(),
+        facts: format!("Game settings · {} · {} · only this game", game.board.name(), game.year),
+        accent: crate::titled::accent(game),
+        poster: art.unwrap_or_else(|| poster::Tile { art: None, title: Some(name.into()), note: String::new() }),
+        note,
+        banner: banner.into(),
+    });
 }
 
 /// The game the settings are for.

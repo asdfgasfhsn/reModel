@@ -1,0 +1,113 @@
+//! A game's settings: its poster at the left and a sheet at the right with
+//! its title, chapters and rows, over the game's picture or page. The same
+//! [`Page`] as a settings page, which has a [`spec::Sheet`] set.
+
+use super::grid::{self, Style};
+use super::log::Role;
+use super::pen::{self, look, At, Face, Pen};
+use super::spec::{self, Page, Row};
+use super::{bar, detail, hints, parts, poster, Cx, Event};
+use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
+
+/// The poster's width and the sheet's, design points.
+const POSTER_W: f32 = 230.0;
+const SHEET_W: f32 = 700.0;
+/// The narrowest a sheet is before the poster goes.
+const SHEET_MIN: f32 = 600.0;
+const GAP: f32 = 28.0;
+const TOP: f32 = 28.0;
+const TITLE: f32 = 30.0;
+const PAD: f32 = 14.0;
+
+/// Where the poster (if there is room) and the sheet go.
+pub(super) fn columns(screen: Rect, s: f32) -> (Option<Rect>, Rect) {
+    let (left, right) = grid::frame(screen, s);
+    let room = (right - left) / s;
+    let poster = (room - SHEET_MIN - GAP).min(POSTER_W);
+    let poster = (poster >= 150.0).then_some(poster);
+    let sheet = SHEET_W.min(room - poster.map_or(0.0, |w| w + GAP));
+    let y = screen.top() + TOP * s..=screen.bottom() - (grid::HINT_H + 8.0) * s;
+    let sheet_r = Rect::from_x_y_ranges(right - sheet * s..=right, y);
+    let poster_r = poster.map(|w| Rect::from_min_size(pos2(left, sheet_r.top()), vec2(w, w * 1.5) * s));
+    (poster_r, sheet_r)
+}
+
+pub(super) fn show(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    page: &Page,
+    game: &spec::Sheet,
+    row: Option<&Row>,
+    hint: hints::Bar,
+    screen: Rect,
+) {
+    let s = cx.s;
+    cx.accent = Some(game.accent);
+    // The game behind, dimmed.
+    crate::stage::ground(ui.painter()).rect_filled(
+        crate::stage::to_window(ui.ctx(), screen),
+        0.0,
+        Color32::from_black_alpha(176),
+    );
+    let (at, sheet) = columns(screen, s);
+    let foot = screen.bottom() - grid::HINT_H * s;
+    if let Some(r) = at {
+        let mut pen = Pen::new(ui, s, cx.log);
+        poster::draw(&mut pen, r, &game.poster);
+        if !game.note.is_empty() {
+            let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+            let job = pen.job(&game.note, l);
+            let g = pen.wrapped(job, r.width() - 2.0 * PAD * s, 4);
+            let under = pos2(r.left(), r.bottom() + 12.0 * s);
+            let note = Rect::from_min_size(under, vec2(r.width(), g.size().y + 2.0 * PAD * s));
+            pen.fill(note, grid::RADIUS, pen::BG);
+            pen.put(g, under + vec2(PAD, PAD) * s, Role::Other, grid::TEXT, note);
+        }
+    }
+    let inner = sheet.shrink2(vec2(PAD * s, 0.0));
+    let mut y = sheet.top() + 16.0 * s;
+    {
+        let mut pen = Pen::new(ui, s, cx.log);
+        pen.fill(sheet, grid::RADIUS, pen::BG);
+        let edge = Rect::from_min_size(sheet.min, vec2(sheet.width(), 3.0 * s));
+        pen.fill(edge, 0.0, game.accent);
+        let x = inner.left() + grid::NAME_PAD * s;
+        let room = inner.width() - 2.0 * grid::NAME_PAD * s;
+        let l = look(TITLE, Face::Bold, pen::TEXT);
+        pen.text(&game.title, l, At::Left, x, y + TITLE * s, Some(room), Role::Other, sheet);
+        y += (TITLE + 12.0) * s;
+        let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+        pen.text(&game.facts, l, At::Left, x, y + grid::TEXT * s, Some(room), Role::Value, sheet);
+        y += (grid::TEXT + 12.0) * s;
+    }
+    let band = Rect::from_x_y_ranges(inner.x_range(), y..=y + grid::SUB_H * s);
+    if let (_, Some(i)) = bar::tabs(cx, ui, "section", &page.sections, page.section, band.left(), band, false) {
+        cx.out.push(Event::Section(i));
+    }
+    y = band.bottom() + 6.0 * s;
+    if !game.banner.is_empty() {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let x = inner.left() + grid::NAME_PAD * s;
+        let job = pen.job(&game.banner, look(grid::TEXT, Face::Regular, pen::TEXT_2));
+        let g = pen.wrapped(job, inner.width() - (3.0 * grid::NAME_PAD) * s, 3);
+        let r = Rect::from_min_size(pos2(x, y), vec2(inner.width() - 2.0 * grid::NAME_PAD * s, g.size().y + 16.0 * s));
+        pen.fill(r, grid::SMALL, pen::white(12));
+        pen.fill(Rect::from_min_size(r.min, vec2(3.0 * s, r.height())), 0.0, game.accent);
+        pen.put(g, r.min + vec2(14.0, 8.0) * s, Role::Other, grid::TEXT, r);
+        y = r.bottom() + 6.0 * s;
+    }
+    // The focused row's help stands at the sheet's foot.
+    let body_bottom = detail::narrow_foot(cx, ui, page, row, inner, sheet, sheet.bottom() - 6.0 * s);
+    cx.foot = body_bottom;
+    let area = Rect::from_x_y_ranges(inner.x_range(), y..=body_bottom - 4.0 * s);
+    ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+        ui.set_clip_rect(area);
+        let scroll = cx.st.focus.scroll_area("kit-sheet").tight().on(pen::BG);
+        scroll.show(ui, |ui| {
+            cx.st.focus.origin = Some(ui.cursor().min);
+            parts::groups(cx, ui, &page.groups, Style::Page);
+        });
+    });
+    let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
+    bar::hint_bar(cx, ui, r, grid::frame(screen, s), hint.hints, &hint.note);
+}

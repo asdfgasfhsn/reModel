@@ -169,6 +169,7 @@ impl Kit {
             dock: None,
             foot_rect: None,
             inert: false,
+            accent: None,
             under_header: false,
         };
         let mut out = Vec::new();

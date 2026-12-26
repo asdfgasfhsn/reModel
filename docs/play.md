@@ -4124,7 +4124,12 @@ link game the sections that lose some say so. B or Esc goes back one level.
   screens**. Then **Report a problem**, the version, and for testing the
   geometrizer and the catalogue.
 
-**Game settings** has these chapters, each only where the game has a use for it:
+**Game settings** stands over the game's picture or page: its poster at the
+left, and a sheet with its title, its colour on the top edge. Beside each
+setting it says where the value comes from, **Follows Settings** or **Only for**
+the game. Over a running game, brightness, gamma and black level are one row,
+**Light**, which opens the tuning dock. The chapters are these, each only where
+the game has a use for it:
 
 - **Cabinet**: free play (**Coins**), the **Test menu** and **Factory
   settings** (not in a network game; only with a game running).

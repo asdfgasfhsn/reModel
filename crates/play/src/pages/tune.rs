@@ -163,6 +163,7 @@ fn cell(mut row: Row) -> Row {
 
 /// The cells of `tab`, from the settings screen's own pages.
 pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
+    let cx = &Cx { docked: true, ..*cx };
     let (name, ids) = TABS[tab];
     let rows = match name {
         "Look" => {

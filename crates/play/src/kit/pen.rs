@@ -292,6 +292,19 @@ impl<'a> Pen<'a> {
         self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, CYAN), StrokeKind::Outside);
     }
 
+    /// The focus in a game's sheet: a white edge, the glow in its colour.
+    pub fn focus_in(&mut self, r: Rect, radius: f32, edge: Color32, glow: Color32) {
+        if cfg!(test) {
+            self.log.focused.push((r, self.p.clip_rect()));
+        }
+        self.fill(r, radius, white(16));
+        let radius = radius.min(grid::RADIUS) * self.s;
+        let halo = Stroke::new(4.0 * self.s, glow.gamma_multiply(0.45));
+        let halo = egui::epaint::RectShape::stroke(r, radius, halo, StrokeKind::Outside);
+        self.p.add(halo.with_blur_width(8.0 * self.s));
+        self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, edge), StrokeKind::Outside);
+    }
+
     /// The bar at a focused row's left.
     pub fn focus_bar(&mut self, r: Rect) {
         let bar = Rect::from_min_size(r.min, vec2(self.px(4.0), r.height())).shrink2(vec2(0.0, self.px(8.0)));

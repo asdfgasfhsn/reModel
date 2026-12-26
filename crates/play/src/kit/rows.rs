@@ -215,8 +215,13 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
 
     let mut pen = Pen::new(ui, cx.s, cx.log);
     if focused {
-        pen.focus(rect, grid::RADIUS, true);
-        pen.focus_bar(rect);
+        match cx.accent {
+            Some(glow) => pen.focus_in(rect, grid::RADIUS, pen::TEXT, glow),
+            None => {
+                pen.focus(rect, grid::RADIUS, true);
+                pen.focus_bar(rect);
+            }
+        }
     } else if resp.hovered() && !info_only {
         pen.fill(rect, grid::RADIUS, pen::white(12));
     }
@@ -239,7 +244,18 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     // The mark column. The side panel and overlays have none.
     let gap = pen.px(grid::GAP);
     let mut mark: Option<(f32, f32)> = None;
-    if style == Style::Page && !unavailable {
+    if let (Some(accent), Some((own, words))) = (cx.accent, &row.beside) {
+        let mut x = name_right + gap;
+        if *own {
+            let side = pen.px(grid::SQUARE);
+            let dot = Rect::from_center_size(pos2(x + side / 2.0, rect.center().y), vec2(side, side));
+            pen.fill(dot, grid::SMALL, accent);
+            x = dot.right() + pen.px(8.0);
+        }
+        let l = look(grid::TEXT, Face::Regular, if *own { pen::TEXT } else { pen::TEXT_DIM });
+        let end = pen.text(words, l, At::Left, x, slots.baseline, None, Role::Mark, rect).1;
+        mark = Some((name_right + gap, end));
+    } else if style == Style::Page && !unavailable && cx.accent.is_none() {
         let words = match (&row.changed, row.scope) {
             (Some(place), _) => Some((place.as_str(), pen::TEXT_DIM)),
             (None, Scope::EveryGame) => Some(("Same for every game", pen::OFF)),
@@ -265,7 +281,11 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
         }
     }
 
-    let free_left = if mark.is_some() { slots.value_left } else { name_right + gap };
+    let free_left = match mark {
+        _ if cx.accent.is_some() => mark.map_or(name_right, |m| m.1) + gap,
+        Some(_) => slots.value_left,
+        None => name_right + gap,
+    };
     let at = Place { slots, rect, free_left };
     let colour = pen::TEXT;
     let mut halves = None;

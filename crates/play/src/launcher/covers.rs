@@ -49,13 +49,13 @@ enum Done {
 
 /// The player's cover in `dir` (and no title for it), else reModel's poster
 /// (and its title is to be lettered on); None for neither.
-fn own_cover(game: &Game, dir: &Path) -> Option<(ColorImage, bool)> {
+pub(super) fn own_cover(game: &Game, dir: &Path) -> Option<(ColorImage, bool)> {
     let theirs = art::cover(game, dir).map(|i| (i, false));
     theirs.or_else(|| art::own_poster(game).and_then(art::decode).map(|i| (i, true)))
 }
 
 /// `image` (2:3) at `w` pixels wide, if it is wider.
-fn shrink(image: ColorImage, w: usize) -> ColorImage {
+pub(super) fn shrink(image: ColorImage, w: usize) -> ColorImage {
     let [from_w, from_h] = image.size;
     if from_w <= w {
         return image;

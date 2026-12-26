@@ -248,7 +248,12 @@ fn every_setting_has_exactly_one_home() {
             for w in build(&mut pages, &scene, place).1 {
                 // The style cards set every picture row, and are only the
                 // home of the style itself.
-                let keys = if w.id == "preset" { &w.keys[..1] } else { w.keys };
+                // ("Light" is the three rows it stands for, in a sheet.)
+                let keys = match w.id.as_str() {
+                    "preset" => &w.keys[..1],
+                    "light" => &[][..],
+                    _ => w.keys,
+                };
                 for key in keys {
                     let comic = matches!(place.1, Some(3 | 4));
                     let tab = if comic { Some(3) } else { place.1 };
@@ -518,12 +523,13 @@ fn remove_takes_back_one_rows_value() {
                     assert_eq!(after.look_tuning, rest, "{at}");
                 }
                 "frame" => assert!(diff.iter().all(|k| matches!(*k, "bezel" | "bezel_frame")), "{at}"),
+                "light" => assert!(diff.iter().all(|k| matches!(*k, "brightness" | "gamma" | "black_level")), "{at}"),
                 _ => assert_eq!(diff.len(), 1, "{at}"),
             }
             tried += 1;
         }
     }
-    assert!(tried >= 9, "{tried}");
+    assert!(tried >= 8, "{tried}");
 }
 
 /// A value the game's style gives has no line of its own to take out.
@@ -635,7 +641,8 @@ fn a_quiet_section_asks_for_no_frames() {
 #[test]
 fn a_closed_page_wants_no_picture() {
     let game = romset::games::playable("daytona").unwrap();
-    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let scene =
+        Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     let mut pages = Pages { section: Section::Picture, ..Pages::default() };
@@ -1135,7 +1142,8 @@ fn every_old_row_is_in_one_of_the_two_places() {
         roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
         tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";
     const BOTH: &str = "black_level brightness frame gamma lighting preset sfx_db shader wide";
-    const GAME: &str = "factory free_play link_audio link_layout link_pack net_delay operator pack players tune-over";
+    const GAME: &str =
+        "factory free_play link_audio link_layout link_pack net_delay light operator pack players tune-over";
     let mut pages = Pages::default();
     let (mut settings, mut game) = (BTreeSet::new(), BTreeSet::new());
     for scene in scenes() {

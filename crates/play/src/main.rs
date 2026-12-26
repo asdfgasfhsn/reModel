@@ -7129,6 +7129,11 @@ impl Play {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
                 None => menu::Keeps::default(),
             };
+            let playing = self.session.as_ref().map(|s| s.game);
+            self.menu.pages.sheet_art = match (&self.gpu, playing.filter(|_| self.menu.open && !self.menu.system)) {
+                (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+                _ => None,
+            };
             // (Settings, opened from the pause menu, are the system's.)
             let system_mode = self.menu.system;
             let inherit = of_menu.filter(|_| !system_mode).map(|id| self.inherit_for(id));
@@ -8121,6 +8126,10 @@ impl Play {
             rumble,
         };
         let vrr_now = self.vrr_on();
+        self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
+            (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+            _ => None,
+        };
         let pad = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
         let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };

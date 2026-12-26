@@ -16,6 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - **Settings and Game settings are two places.** Settings is reModel and this machine, on five pages (Picture, Display, Controls, Sound, System), and names no game. Game settings is one game, from its page or the pause menu (Cabinet, Picture and sound, Controls, Cheats, Players), and what you change there is that game's alone. The pause menu has **Game settings** and **reModel settings** in place of Settings and Cheats.
+- **Game settings has its own look**: the game's poster, a sheet with its title and colour, and beside each row whether it follows Settings or is the game's own.
 - **"Save for…" is gone.** A game's row follows Settings until you change it; X (S or Del) hands it back.
 - **One family of shapes**: the same small corner on every card, row and dialog, and values on one right edge.
 - **Full screen by default**: a new install starts full screen, and says once that F11 leaves it. `--windowed` joins `--fullscreen`; an existing settings file keeps what it says.

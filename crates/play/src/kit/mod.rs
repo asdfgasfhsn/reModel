@@ -45,6 +45,7 @@ mod parts;
 mod pen;
 pub mod poster;
 mod rows;
+mod sheet;
 mod side;
 pub mod spec;
 mod start;
@@ -116,6 +117,8 @@ struct Cx<'a> {
     inert: bool,
     /// Under the launcher's Marquee header: a page has no heading of its own.
     under_header: bool,
+    /// A game's sheet is up: its colour, for the focus and the marks.
+    accent: Option<egui::Color32>,
 }
 
 impl Cx<'_> {
@@ -597,6 +600,7 @@ impl Kit {
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
             inert: false,
+            accent: None,
             under_header,
         };
         let over = shown.as_deref();
@@ -702,7 +706,10 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Under => {}
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
-        Layout::Page(p) => page::show(cx, ui, p, row, under, full),
+        Layout::Page(p) => match &p.sheet {
+            Some(game) => sheet::show(cx, ui, p, game, row, under, full),
+            None => page::show(cx, ui, p, row, under, full),
+        },
         Layout::Game(g) => game::show(cx, ui, g, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),

@@ -187,8 +187,13 @@ fn first_sentence(help: &str) -> String {
 fn top(cx: &Cx, out: &mut Out) {
     let (s, game) = (cx.s, cx.view.game);
     let at = Preset::ALL.iter().position(|p| *p == s.preset).unwrap_or(0);
-    let mut row = Row::new("preset", "Picture style", Control::Presets { cards: style_cards(), at })
-        .help(&style_line(s.preset, game));
+    // (A game's sheet has no room for the cards: a list of their names.)
+    let control = if cx.game() && !cx.docked {
+        Control::List { choices: style_cards().into_iter().map(|c| c.title).collect(), at }
+    } else {
+        Control::Presets { cards: style_cards(), at }
+    };
+    let mut row = Row::new("preset", "Picture style", control).help(&style_line(s.preset, game));
     if cx.view.inherit.is_some() {
         row.scope_line = Some(format!("Other games use {}.", cx.view.keeps.all_games.label()));
     }
@@ -272,6 +277,11 @@ fn top(cx: &Cx, out: &mut Out) {
          shades black, Deepest more of them.",
         |t, v| t.s.black_level = v,
     ));
+    // In a game's sheet with its picture at hand, the three are one row that
+    // opens the dock over it.
+    if over && cx.game() && !cx.docked {
+        rows = vec![light_link(cx, out)];
+    }
     out.group("Light", rows);
     super::screen::main(cx, out);
     if cx.game() {
@@ -280,6 +290,23 @@ fn top(cx: &Cx, out: &mut Out) {
         let fine = fine_link(cx, out);
         out.group("", vec![fine]);
     }
+}
+
+/// A game's light: what it is, and the way to set it on the picture.
+fn light_link(cx: &Cx, out: &mut Out) -> Entry {
+    let s = cx.s;
+    let mut value = format!("Brightness {} · Gamma {:.2}", s.brightness, f32::from(s.gamma) / 100.0);
+    if s.black_level != 0 {
+        value += &format!(" · Black {}", s.black_level);
+    }
+    let row = Row::link("light", "Light", &value)
+        .help("Brightness, gamma and black level for this game, set on the game itself: the tuning dock opens.");
+    out.row(cx, row, &["brightness", "gamma", "black_level"], |t, did| {
+        if matches!(did, Did::Activate) {
+            let tab = super::tune::tab_of("brightness").unwrap_or(0);
+            t.tune = Some((tab, "brightness".into(), "light".into()));
+        }
+    })
 }
 
 /// The row that opens Fine tuning.

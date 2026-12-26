@@ -173,11 +173,7 @@ fn find<'a>(rows: &'a [Found], id: &str) -> &'a Found {
 #[test]
 fn del_takes_a_value_from_where_it_is_marked_and_undo_puts_it_back() {
     let dir = folder("save-for-del");
-    for (id, file) in [
-        ("brightness", "daytona/settings.txt"),
-        ("black_level", "scopes/kind-driving.txt"),
-        ("pedal_dead", "scopes/kind-driving.txt"),
-    ] {
+    for (id, file) in [("light", "daytona/settings.txt"), ("pedal_dead", "scopes/kind-driving.txt")] {
         seed(&dir);
         let mut p = Player::new(&dir, From::Game);
         let rows = p.rows();
