@@ -78,6 +78,8 @@ pub enum Action {
     /// Factory settings: delete the game's own settings and resume state,
     /// and start it again if it's running (`factory`).
     Factory,
+    /// Choice `n` of the cabinet's own setting with this row id (`cabset`).
+    Cabinet(&'static str, usize),
     /// Open photo mode.
     Photo,
     /// Open the Players screen: who plays which seat.
@@ -1332,6 +1334,7 @@ mod tests {
                 Action::Reset => "reset",
                 Action::Operator => "operator",
                 Action::Factory => "factory",
+                Action::Cabinet(..) => "cabinet",
                 Action::Photo => "photo",
                 Action::Players => "players",
                 Action::Cheat(_) => "cheat",

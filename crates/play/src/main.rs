@@ -37,6 +37,7 @@ mod bezel;
 mod bezel_frame;
 mod bezel_light;
 mod cabinet;
+mod cabset;
 mod cheats;
 mod controls;
 mod draw;
@@ -3119,6 +3120,41 @@ impl Play {
         }
         if !self.kept {
             self.place_kept = s.save_resume_with(picture);
+        }
+        // (Now the game has written what it had, and nothing writes after.)
+        drop(s);
+        if self.write_cabinet() {
+            self.place_kept = false;
+        }
+    }
+
+    /// Write the cabinet settings chosen while a game ran, now that it does
+    /// not. True if any waited and was written.
+    fn write_cabinet(&mut self) -> bool {
+        if !self.menu.pages.cabinet.waits() {
+            return false;
+        }
+        match self.menu.pages.cabinet.write(&settings::data_dir()) {
+            Ok(()) => true,
+            Err(e) => {
+                self.menu.error(format!("Cabinet settings: {e}"));
+                false
+            }
+        }
+    }
+
+    /// A choice made on one of the cabinet's own rows: kept for the next
+    /// start while the game runs, written at once otherwise.
+    fn cabinet_setting(&mut self, id: &'static str, n: usize) {
+        let set = self.menu.pages.cabinet.set();
+        let playing = self.session.as_ref().is_some_and(|s| !s.preview && Some(s.game.id) == set);
+        if playing && !self.launcher.open {
+            self.menu.pages.cabinet.keep(id, n);
+        } else if let Err(e) = self.menu.pages.cabinet.set_now(&settings::data_dir(), id, n) {
+            self.menu.error(format!("Cabinet settings: {e}"));
+        } else {
+            // (Continue may have gone.)
+            self.launcher.read_places(saves::dir);
         }
     }
 
@@ -7131,6 +7167,20 @@ impl Play {
                 None => menu::Keeps::default(),
             };
             let playing = self.session.as_ref().map(|s| s.game);
+            match self.session.as_ref().filter(|s| !s.preview) {
+                Some(s) if self.menu.open && !self.menu.system => {
+                    if !self.menu.pages.cabinet.looked(s.game.id) {
+                        // (What the game has saved since it started: a first
+                        // run's record is not on disk yet.)
+                        if s.script.is_none() && self.live.is_none() && romset::opsettings::table(s.game.id).is_some() {
+                            s.save_eeprom();
+                        }
+                        self.menu.pages.cabinet.open(&settings::data_dir(), s.game.id);
+                    }
+                }
+                _ if !self.menu.open => self.menu.pages.cabinet.close(),
+                _ => {}
+            }
             self.menu.pages.sheet_art = match (&self.gpu, playing.filter(|_| self.menu.open && !self.menu.system)) {
                 (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
                 _ => None,
@@ -7454,6 +7504,7 @@ impl Play {
                     }
                 }
                 menu::Action::Factory => self.factory_settings(),
+                menu::Action::Cabinet(id, n) => self.cabinet_setting(id, n),
                 menu::Action::Photo => {
                     // (Its hints name what opened it.)
                     let pad = self.menu.pad_used;
@@ -7536,6 +7587,7 @@ impl Play {
         let players = s.link.as_ref().map_or(0, |l| l.n());
         self.rec_event("reset".to_string());
         self.session = None;
+        self.write_cabinet();
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
         self.menu.notify("Game reset");
@@ -7569,6 +7621,7 @@ impl Play {
             Err(e) => return self.menu.error(format!("Factory settings: {e}")),
         }
         self.playtime.forget(&set);
+        self.menu.pages.cabinet.forget();
         if !was_playing {
             self.launcher.read_places(saves::dir);
             self.menu.notify("Factory settings restored");
@@ -8127,6 +8180,10 @@ impl Play {
             rumble,
         };
         let vrr_now = self.vrr_on();
+        match game.filter(|_| self.menu.open) {
+            Some(g) => self.menu.pages.cabinet.open(&settings::data_dir(), g.id),
+            None => self.menu.pages.cabinet.close(),
+        }
         self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
             (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
             _ => None,

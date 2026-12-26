@@ -215,11 +215,7 @@ fn top(cx: &Cx, out: &mut Out) {
     // (The dock is the game's, from the pause menu; Fine tuning is Settings'.)
     let mut above = Vec::new();
     if over && cx.game() {
-        let value = match s.shader {
-            gpu::Filter::Off => s.preset.label().to_string(),
-            f => format!("{}, {}", s.preset.label(), f.label()),
-        };
-        let row = Row::link(super::tune::OVER, "Tune over the game", &value)
+        let row = Row::link(super::tune::OVER, "Tune the picture", "")
             .help("Picture style, screen filter, light, shape, frame and rendering, set on the game's own picture.");
         let dock = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
@@ -437,7 +433,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
 
 /// A row waiting on a setting the dock holds leads there; Back returns.
 fn waiting(cx: &Cx, out: &mut Out, id: (&str, &str), why: &str, help: &str, on: (&'static str, &'static str)) -> Entry {
-    let help = format!("{help} {} is set in Tune over the game, on Rendering.", on.1);
+    let help = format!("{help} {} is set in Tune the picture, on Rendering.", on.1);
     let mut row = Row::link(id.0, id.1, why).help(&help);
     row.accept_hint = Some(format!("Go to {}", on.1));
     let from = id.0.to_string();

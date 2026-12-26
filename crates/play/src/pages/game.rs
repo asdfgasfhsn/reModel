@@ -1,7 +1,7 @@
 //! A game's Cabinet and Players chapters, and the rows for testing reModel.
 
 use super::{seated, Cx, Did, Out, PLAYERS, PLAYERS_HELP};
-use crate::kit::spec::Row;
+use crate::kit::spec::{Entry, Row};
 use crate::menu::{Action, View};
 
 /// Its free play setting is one reModel knows.
@@ -11,12 +11,43 @@ fn coins(view: &View) -> bool {
 
 /// The Cabinet chapter has a row.
 pub(super) fn has_cabinet(view: &View) -> bool {
-    view.playing.is_some() || coins(view)
+    view.game.is_some() && !view.running || coins(view)
 }
 
 /// The Players chapter has a row.
 pub(super) fn has_players(view: &View) -> bool {
     view.game.and_then(|g| crate::link::play_for(g.id)).is_some() || seated(view)
+}
+
+/// The rows of the game's own record (`cabset`): none where the game is
+/// linked, or its layout is not measured.
+fn own_record(cx: &Cx, out: &mut Out, rows: &mut Vec<Entry>) {
+    let view = cx.view;
+    let Some(game) = view.game.filter(|_| cx.game() && !view.running && view.link.is_none()) else { return };
+    let Some(list) = cx.cabinet.rows().filter(|_| cx.cabinet.set() == Some(game.id)) else { return };
+    if view.playing.is_some() && cx.cabinet.waits() {
+        let help = "Uses the changes now. It ends the game in progress.";
+        let row = Row::action("cab-restart", "Restart the game now", "", true).help(help);
+        rows.push(out.row(cx, row, &[], |t, did| {
+            if matches!(did, Did::Activate) {
+                t.actions.push(Action::Reset);
+            }
+        }));
+    }
+    if list.is_empty() {
+        let help = "The game writes its settings the first time it runs; then they can be changed here.";
+        let row = Row::info("cab-none", "Cabinet settings", "After the first run").help(help);
+        rows.push(out.row(cx, row, &[], |_, _| {}));
+    }
+    for (setting, at) in list {
+        let id = setting.id;
+        let choices = setting.choices().into_iter().map(|c| c.0).enumerate().collect();
+        let help = match setting.help {
+            "" => "The cabinet's own setting, as its test menu has it. Used from the game's next start.",
+            help => help,
+        };
+        rows.push(out.pick(cx, (id, setting.name), &[], choices, &at, help, move |t, n| t.cab = Some((id, n))));
+    }
 }
 
 /// What the cabinet's operator would set.
@@ -25,27 +56,36 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
     let playing = view.playing.is_some();
     let alone = !view.running && view.link.is_none();
     let mut rows = Vec::new();
+    own_record(cx, out, &mut rows);
     if coins(view) {
         let list = crate::link::FreePlay::ALL.iter().map(|f| (*f, f.label().to_string())).collect();
         let help = "Free play starts without coins, from the next start. In a network game the host's counts.";
         rows.push(
-            out.pick(cx, ("free_play", "Coins"), &["free_play"], list, &s.free_play, help, |t, v| t.s.free_play = v),
+            out.pick(cx, ("free_play", "Free play"), &["free_play"], list, &s.free_play, help, |t, v| {
+                t.s.free_play = v
+            }),
         );
     }
-    if playing && alone {
+    if !view.running {
         let (id, help) = (("operator", "Test menu"), "The arcade's own test menu. It ends the game in progress.");
-        rows.push(out.row(cx, Row::action(id.0, id.1, "", true).help(help), &[], |t, did| {
-            if matches!(did, Did::Activate) {
-                t.actions.push(Action::Operator);
-            }
-        }));
-    }
-    if playing && !view.running {
+        rows.push(match () {
+            _ if !playing => out.unavailable(cx, id, &[], "Start the game first", help),
+            _ if !alone => out.unavailable(cx, id, &[], "Not in link play", help),
+            _ => out.row(cx, Row::action(id.0, id.1, "", true).help(help), &[], |t, did| {
+                if matches!(did, Did::Activate) {
+                    t.actions.push(Action::Operator);
+                }
+            }),
+        });
         let (id, help) =
             (("factory", "Factory settings"), "Erases this game's records and settings, and starts it again.");
-        rows.push(out.row(cx, Row::action(id.0, id.1, "", false).help(help), &[], |t, did| {
-            t.ask_factory |= matches!(did, Did::Activate);
-        }));
+        rows.push(if !playing {
+            out.unavailable(cx, id, &[], "Start the game first", help)
+        } else {
+            out.row(cx, Row::action(id.0, id.1, "", false).help(help), &[], |t, did| {
+                t.ask_factory |= matches!(did, Did::Activate);
+            })
+        });
     }
     out.group("", rows);
 }

@@ -132,6 +132,8 @@ struct Cx<'a> {
     live: bool,
     /// The screen filters turned off for being too slow.
     slow: &'a [Slow],
+    /// The game's own cabinet settings.
+    cabinet: &'a crate::cabset::Cabinet,
 }
 
 impl Cx<'_> {
@@ -199,6 +201,8 @@ struct Target<'a, 'p> {
     fine: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
+    /// A cabinet setting was chosen: its row and choice.
+    cab: Option<(&'static str, usize)>,
     ask_quit: bool,
     /// Open the screen filters' list.
     filters: bool,
@@ -553,6 +557,10 @@ pub struct Pages {
     slow: Vec<Slow>,
     /// Factory settings is asking.
     asking: bool,
+    /// The game's cabinet settings: the caller reads and writes them.
+    pub cabinet: crate::cabset::Cabinet,
+    /// A change to them is asking, the first time.
+    cab_ask: Option<(&'static str, usize)>,
     /// "Quit reModel?" is up.
     quitting: Option<Quitting>,
     /// The pad's presses for the next frame, each with whether it repeats.
@@ -746,6 +754,7 @@ impl Pages {
         self.thumbs.clear();
         self.pad.clear();
         (self.asking, self.quitting) = (false, None);
+        self.cab_ask = None;
         self.caught.clear();
         self.back = None;
         self.held = None;
@@ -964,6 +973,7 @@ impl Pages {
             fine: None,
             live: false,
             slow: &self.slow,
+            cabinet: &self.cabinet,
         };
         let mut rows = Vec::new();
         for tab in 0..tune::TAB_COUNT {
@@ -1011,6 +1021,7 @@ impl Pages {
             fine: self.fine,
             live: self.has_game,
             slow: &self.slow,
+            cabinet: &self.cabinet,
         };
         let mut out = Out::default();
         if let Some(t) = &self.tune {
@@ -1066,6 +1077,19 @@ impl Pages {
             }
         }
         let Out { page, wired } = out;
+        let cab = self.cab_ask.map(|_| {
+            let kept = "Save slots are kept: loading one brings its settings back.";
+            let first = match view.playing {
+                Some(_) => "The game uses this when it starts again, and the place to Continue from is dropped.",
+                None => "The place to Continue from is dropped.",
+            };
+            Over::Question(Question {
+                title: "Change the cabinet's settings?".into(),
+                sentence: format!("{first} {kept}"),
+                buttons: ["Change it".into(), "Keep it".into()],
+                safe: 1,
+            })
+        });
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
@@ -1074,7 +1098,7 @@ impl Pages {
                 safe: 1,
             })
         });
-        (Screen { layout: Layout::Page(page), over }, wired)
+        (Screen { layout: Layout::Page(page), over: over.or(cab) }, wired)
     }
 
     /// Why the save of the focused slot's card can't be loaded, if it can't.
@@ -1224,7 +1248,7 @@ impl Pages {
         }
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
-            sheet(self.section, p, view, self.sheet_art.clone());
+            sheet(self.section, p, view, self.sheet_art.clone(), self.cabinet.waits());
         }
         // Compare's divider over the picture, under the dock.
         match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
@@ -1419,7 +1443,7 @@ impl Pages {
                 Event::ToastButton(id) if id == save::UNDO => {
                     self.todo = Some(Todo::Undo);
                 }
-                Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking => {
+                Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking && self.cab_ask.is_none() => {
                     let (section, fine) = (self.section, self.fine);
                     // Over a game, what the dock has is found there.
                     let mut rows = Vec::new();
@@ -1539,6 +1563,7 @@ impl Pages {
             goto: None,
             fine: false,
             ask_factory: false,
+            cab: None,
             ask_quit: false,
             filters: false,
             chose: None,
@@ -1561,6 +1586,17 @@ impl Pages {
                 // (B or Esc on the question closes it: the kit says Close.)
                 Event::Back | Event::Close if self.asking => {
                     self.asking = false;
+                    continue;
+                }
+                Event::Back | Event::Close if self.cab_ask.is_some() => {
+                    self.cab_ask = None;
+                    continue;
+                }
+                Event::Button(i) if self.cab_ask.is_some() => {
+                    if let (Some((id, n)), 0) = (self.cab_ask.take(), i) {
+                        self.cabinet.agreed = true;
+                        target.actions.push(Action::Cabinet(id, n));
+                    }
                     continue;
                 }
                 Event::Back if self.fine.is_some() => {
@@ -1726,6 +1762,16 @@ impl Pages {
             leave = Some(Leave::Report);
         }
         self.asking |= target.ask_factory;
+        if let Some((id, n)) = target.cab {
+            // Asked once, where there is something to lose: a game in
+            // progress, or a place to Continue from.
+            if !self.cabinet.agreed && (view.playing.is_some() || self.cabinet.place) {
+                self.cab_ask = Some((id, n));
+                ctx.request_repaint();
+            } else {
+                target.actions.push(Action::Cabinet(id, n));
+            }
+        }
         // The next frame shows what changed. With nothing done, egui rests.
         if acted || changed {
             ctx.request_repaint();
@@ -1811,7 +1857,7 @@ fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
 
 /// One game's settings stand in a sheet with its poster and title. (The
 /// Controls chapter is its own wide page, as Settings has it.)
-fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>) {
+fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>, waits: bool) {
     let Some(game) = view.game.filter(|_| view.system.is_none()) else { return };
     if section == Section::Controls || page.sub_page.is_some() {
         return;
@@ -1837,6 +1883,7 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
         KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
     });
     let note = match own {
+        _ if cabinet && waits => "The changes are used when the game starts again.".into(),
         _ if cabinet => "The cabinet's own settings. Nothing here comes from Settings.".into(),
         0 => "Everything here follows Settings.".into(),
         1 => "1 setting is this game's own. The rest follow Settings.".into(),

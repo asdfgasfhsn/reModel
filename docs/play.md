@@ -2594,7 +2594,7 @@ screens say FREE PLAY, as on the cabinet.
 
 The `free_play` setting (Game settings, Cabinet; the launcher's game
 settings, shown only for games that have the choice), `--free-play` and
-`--no-free-play`: **Link play only** (the default: on in split-screen and
+`--no-free-play`: **Only in linked games** (the default: on in split-screen and
 network link play, off in a single game), **Always** or **Never**. It
 applies when the game starts. The game's settings are patched in memory
 (for srallyc, with its EEPROM checksum fixed): the player's own settings
@@ -4134,15 +4134,38 @@ the game. Over a running game, brightness, gamma and black level are one row,
 **Light**, which opens the tuning dock. The chapters are these, each only where
 the game has a use for it:
 
-- **Cabinet**: free play (**Coins**), the **Test menu** and **Factory
-  settings** (not in a network game; only with a game running).
-- **Picture and sound**: over a game, **Tune over the game**; the picture
+- **Cabinet**: the game's own settings ([below](#cabinet-settings)), **Free
+  play**, the **Test menu** and **Factory settings** (not in a network game;
+  the last two need the game running, and say so from its page).
+- **Picture and sound**: over a game, **Tune the picture**; the picture
   style, screen filter and texture pack; brightness, gamma and black level;
   screen shape and bezel; the sound levels.
 - **Controls**: the pages above, for this game.
 - **Cheats** (from the Esc menu; not in a network or link game).
 - **Players**: the Players screen, the link play layout and sound, the texture
   pack in link play and the input delay when hosting.
+
+  ### Cabinet settings
+
+  The Cabinet chapter has the settings the arcade's operator would change in
+  the game's test menu: difficulty, race length or rounds, lives, attract
+  mode sound, country and free play, as far as each game has them. They are
+  the game's own, kept in its record, and take effect when it starts.
+
+  - From the game's page a change is written at once.
+  - From the Esc menu it is kept, **Restart the game now** uses it, and it is
+    written when the game is left otherwise.
+  - Writing drops the place to **Continue** from, which would bring the old
+    settings back; the first change asks. Save slots are kept, and loading
+    one brings the settings it was saved with.
+
+  The rows appear once the game has run and saved its record. Cabinet type
+  and the link settings are not offered, and a version whose record hasn't
+  been measured has the Test menu only. **Factory settings** puts everything
+  back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
+  reader and writer changes only a setting's bytes and the checksums
+  (`romset::opsettings`), and `make operator-settings-test` checks them
+  against what each game saves.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
   *Smooth modern* (recommended), *Comic* and *Custom*; choosing one
@@ -4151,8 +4174,8 @@ the game has a use for it:
   again restores the last custom values of that game (kept while reModel
   runs, not in the files).
 
-  **Tuning over the game.** The pause menu's **Picture** row, and **Tune over
-  the game** at the top of Game settings > Picture and sound, open a dock along the bottom of
+  **Tuning over the game.** The pause menu's **Picture** row, and **Tune the
+  picture** at the top of Game settings > Picture and sound, open a dock along the bottom of
   the picture. The search (below) opens it on the setting chosen. **B** (Esc)
   goes back to where it was opened from. Searching for one of a CRT filter's
   controls with the filter off opens the dock on Screen filter and says so. The game stays as the menu had it:

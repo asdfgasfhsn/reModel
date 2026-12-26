@@ -1,0 +1,58 @@
+use super::*;
+
+/// A made-up `daytona` data folder: the record at its defaults, a resume
+/// state, a save slot.
+fn folder(name: &str) -> PathBuf {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name);
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(data.join("daytona/saves")).unwrap();
+    let table = opsettings::table("daytona").unwrap();
+    let mut image = vec![0; 128];
+    image[..6].copy_from_slice(b"SEGA\x40\x82");
+    table.records[0].seal(&mut image);
+    std::fs::write(data.join("daytona/io-settings.bin"), image).unwrap();
+    for f in ["resume.save", "slot1.save"] {
+        std::fs::write(data.join("daytona/saves").join(f), b"x").unwrap();
+    }
+    data
+}
+
+fn choice(c: &Cabinet, id: &str) -> usize {
+    c.rows().unwrap().iter().find(|r| r.0.id == id).unwrap().1
+}
+
+#[test]
+fn a_change_waits_for_the_restart_then_drops_the_place_to_continue_from() {
+    let data = folder("cabset-wait");
+    let mut c = Cabinet::default();
+    c.open(&data, "daytona");
+    assert!(c.place && !c.waits());
+    let before = std::fs::read(data.join("daytona/io-settings.bin")).unwrap();
+    c.keep("cab-difficulty", 3);
+    assert_eq!((choice(&c, "cab-difficulty"), c.waits()), (3, true));
+    assert_eq!(std::fs::read(data.join("daytona/io-settings.bin")).unwrap(), before);
+    c.write(&data).unwrap();
+    assert!(!c.waits() && !c.place);
+    assert_eq!(std::fs::read(data.join("daytona/io-settings.bin")).unwrap()[0x20], 3);
+    assert!(!data.join("daytona/saves/resume.save").exists());
+    assert!(data.join("daytona/saves/slot1.save").exists());
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn choosing_what_the_record_has_keeps_nothing_and_no_record_shows_no_row() {
+    let data = folder("cabset-same");
+    let mut c = Cabinet::default();
+    c.open(&data, "daytona");
+    c.keep("cab-difficulty", 3);
+    // (The made-up record is at choice 0.)
+    c.keep("cab-difficulty", 0);
+    assert!(!c.waits());
+    std::fs::remove_file(data.join("daytona/io-settings.bin")).unwrap();
+    c.close();
+    c.open(&data, "daytona");
+    assert_eq!(c.rows().map(|r| r.len()), Some(0));
+    c.open(&data, "daytonas");
+    assert!(c.rows().is_none());
+    std::fs::remove_dir_all(data).unwrap();
+}

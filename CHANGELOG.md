@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Cabinet settings in Game settings**: difficulty, race length or rounds, lives, attract mode sound, country and free play, for 31 games, without the arcade's test menu. They are written to the game's own record and used when it starts.
+- **X in Game settings changes only that game**: a row set for its kind of cabinet gets Settings' value as the game's own; the other games keep theirs.
 - **Settings and Game settings are two places.** Settings is reModel and this machine, on five pages (Picture, Display, Controls, Sound, System), and names no game. Game settings is one game, from its page or the pause menu (Cabinet, Picture and sound, Controls, Cheats, Players), and what you change there is that game's alone. The pause menu has **Game settings** and **reModel settings** in place of Settings and Cheats.
 - **Game settings has its own look**: the game's poster, a sheet with its title and colour, and beside each row whether it follows Settings or is the game's own.
 - **"Save for…" is gone.** A game's row follows Settings until you change it; X (S or Del) hands it back.

@@ -213,7 +213,7 @@ impl FreePlay {
 
     pub fn label(self) -> &'static str {
         match self {
-            FreePlay::Auto => "Link play only",
+            FreePlay::Auto => "Only in linked games",
             FreePlay::On => "Always",
             FreePlay::Off => "Never",
         }
