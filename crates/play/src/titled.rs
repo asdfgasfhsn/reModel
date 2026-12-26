@@ -160,15 +160,29 @@ fn blend(under: Color32, over: [u8; 3], a: f32) -> Color32 {
     Color32::from_rgb(mix(under.r(), over[0]), mix(under.g(), over[1]), mix(under.b(), over[2]))
 }
 
+/// How far a scrim darkens what the title stands on: enough that the title
+/// reads (4.5:1 and more) over white.
+const SCRIM: f32 = 0.65;
+
 /// `poster` with `game`'s title on it, as `look` sets it.
 pub fn bake(poster: &ColorImage, game: &Game, look: Look) -> ColorImage {
+    lettered_poster(poster, game, look, false)
+}
+
+/// The same on a picture that leaves no band for it: the foot is darkened
+/// from over the title down, fading in above.
+pub fn bake_on_scrim(picture: &ColorImage, game: &Game) -> ColorImage {
+    lettered_poster(picture, game, Look::Default, true)
+}
+
+fn lettered_poster(poster: &ColorImage, game: &Game, look: Look, scrim: bool) -> ColorImage {
     let mut out = poster.clone();
     let [w, h] = out.size;
     if w < 16 || h < 16 {
         return out;
     }
     match look {
-        Look::Default => banded(&mut out, &setting(game)),
+        Look::Default => banded(&mut out, &setting(game), scrim),
         Look::ThreeInks => ink(&mut out, game),
     }
     out
@@ -230,10 +244,21 @@ fn letter(out: &mut ColorImage, face: &[u8], s: &Setting, stand: Stand, colour: 
 
 /// The default look: in the band the picture leaves at its foot, a short bar
 /// in the game's colour over the title.
-fn banded(out: &mut ColorImage, s: &Setting) {
+fn banded(out: &mut ColorImage, s: &Setting, scrim: bool) {
     let [w, h] = out.size;
     let width = w as f32;
     let foot = h as f32 - MARGIN * width;
+    if scrim {
+        // (Full from just over the bar; the letters' block is measured on a
+        // copy first.)
+        let Some((block, bottom)) = letter(&mut out.clone(), cut(s.kind), s, Stand::Foot(foot), INK) else { return };
+        let from = (bottom - block - (BAR.2 + BAR.1 + 0.02) * width).max(0.0);
+        let fade = 0.16 * width;
+        for y in (from - fade).max(0.0) as usize..h {
+            let a = SCRIM * ((y as f32 - (from - fade)) / fade).clamp(0.0, 1.0);
+            out.pixels[y * w..(y + 1) * w].iter_mut().for_each(|p| *p = blend(*p, [0, 0, 0], a));
+        }
+    }
     let Some((block, bottom)) = letter(out, cut(s.kind), s, Stand::Foot(foot), INK) else { return };
     let bar_bottom = bottom - block - BAR.2 * width;
     let (x0, x1) = ((MARGIN * width) as usize, ((MARGIN + BAR.0) * width) as usize);
@@ -313,6 +338,40 @@ mod tests {
         for g in romset::games::ALL {
             let s = setting(g);
             assert!(!s.lines.is_empty() && s.lines.len() <= 2, "{}: {s:?}", g.id);
+        }
+    }
+
+    /// Over the worst picture there is for white letters.
+    #[test]
+    fn a_title_on_the_players_picture_reads() {
+        fn luminance(c: Color32) -> f32 {
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+        }
+        let ink = luminance(Color32::from_rgb(INK[0], INK[1], INK[2]));
+        let (w, h) = (600, 900);
+        let white = ColorImage::filled([w, h], Color32::WHITE);
+        for g in romset::games::ALL {
+            let out = bake_on_scrim(&white, g);
+            // Every row with a letter in it is as dark as that beside it.
+            let lettered = (0..h)
+                .filter(|y| (0..w / 2).any(|x| out.pixels[y * w + x] == Color32::from_rgb(INK[0], INK[1], INK[2])));
+            let mut any = false;
+            for y in lettered {
+                any = true;
+                let under = luminance(out.pixels[y * w + w - 1]);
+                let contrast = (ink + 0.05) / (under + 0.05);
+                assert!(contrast >= 4.5, "{}: {contrast} at {y}", g.id);
+            }
+            assert!(any, "{}", g.id);
+            assert_eq!(out.pixels[..w * h / 3], white.pixels[..w * h / 3], "{}: the top is left", g.id);
         }
     }
 

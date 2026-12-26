@@ -147,16 +147,8 @@ impl Palette {
         at(self.accent, a)
     }
 
-    pub fn primary_at(&self, a: u8) -> Color32 {
-        at(self.primary, a)
-    }
-
     pub fn ground_at(&self, a: u8) -> Color32 {
         at(self.ground, a)
-    }
-
-    pub fn panel_at(&self, a: u8) -> Color32 {
-        at(self.panel, a)
     }
 
     pub fn deep_at(&self, a: u8) -> Color32 {
@@ -211,8 +203,8 @@ fn swap(palette: Palette) -> Swap {
     Swap(CURRENT.replace(palette), STYLES.get(), LIT.get())
 }
 
-/// The default look, colours and styles, while the result lives: Classic and
-/// the figures over a game keep their own.
+/// The default look, colours and styles, while the result lives: the figures
+/// over a game keep their own.
 pub fn plain() -> Swap {
     let was = swap(DEFAULT);
     STYLES.set(Variants::default());

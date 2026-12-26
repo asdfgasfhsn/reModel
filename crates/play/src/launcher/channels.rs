@@ -61,9 +61,9 @@ const NOTE: std::time::Duration = std::time::Duration::from_secs(4);
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
-        if self.style == Style::Channels && self.page.is_some() {
+        if self.page.is_some() {
             crate::kit::game::hero(l.screen, crate::theme::scale_for(l.screen.height()))
-        } else if self.style == Style::Channels && self.mode == ViewMode::Channels {
+        } else if self.mode == ViewMode::Channels {
             let s = crate::theme::scale_for(l.screen.height());
             front::picture_rect(crate::kit::marquee::pane(l.screen, s), CHANNEL_SHAPE)
         } else {
@@ -73,9 +73,10 @@ impl Launcher {
 
     /// The card `by` places from the selected one, round the list.
     fn neighbour(&self, by: i32) -> Option<&'static romset::Game> {
-        let n = self.grid.len() as i32;
-        let at = self.index()? as i32;
-        Some(self.grid[(at + by).rem_euclid(n) as usize])
+        let n = self.every.len() as i32;
+        let cur = self.cur?;
+        let at = self.every.iter().position(|g| g.id == cur.id)? as i32;
+        Some(self.every[(at + by).rem_euclid(n) as usize])
     }
 
     /// The covers the screen needs: the channel's and its neighbours' in
@@ -110,8 +111,6 @@ impl Launcher {
         join: bool,
         clicks: &mut Vec<Click>,
     ) {
-        // Nothing here takes a widget's focus.
-        self.pending_focus = None;
         let blocked = view.menu_open || self.net_page.is_some();
         let links = !self.together && self.cur.is_some_and(|c| crate::link::title_links(c.id));
         if !blocked {
@@ -192,8 +191,8 @@ impl Launcher {
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
-            // (A filter holds in both views, so B leaves it in both.)
-            Nav::Back if self.filter != Filter::All => self.set_filter(Filter::All),
+            // (The filter is the Wall's: Channels shows no sign of it.)
+            Nav::Back if wall && self.filter != Filter::All => self.set_filter(Filter::All),
             Nav::Back => clicks.push(Click::Quit),
             Nav::PrevFilter if wall => self.cycle_filter(-1),
             Nav::NextFilter if wall => self.cycle_filter(1),
@@ -236,14 +235,12 @@ impl Launcher {
     /// The bar and title are part way gone.
     pub(super) fn fading(&self) -> bool {
         let idle = self.touched.elapsed().as_secs_f32();
-        self.style == Style::Channels
-            && self.mode == ViewMode::Channels
-            && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
+        self.mode == ViewMode::Channels && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
     }
 
     /// Whether the picture now drawn gets light round it.
     pub fn lights_the_picture(&self) -> bool {
-        self.style == Style::Channels && self.mode == ViewMode::Channels && !self.together
+        self.mode == ViewMode::Channels && !self.together
     }
 
     /// What the preview window shows of the chosen game while its preview is
@@ -251,7 +248,7 @@ impl Launcher {
     /// player's own cover: the same twice). None where no window is up.
     pub fn window_art(&self) -> Option<(&'static romset::Game, egui::TextureId, egui::TextureId)> {
         let up = self.mode == ViewMode::Channels && !self.together || self.page.is_some();
-        let card = self.cur.filter(|_| up && self.style == Style::Channels)?;
+        let card = self.cur.filter(|_| up)?;
         let item = self.item(card);
         Some((self.version()?, item.poster?, item.titled.or(item.poster)?))
     }
@@ -284,7 +281,7 @@ impl Launcher {
 
     /// The row: the chosen game and those beside it, none twice.
     fn row(&self) -> Vec<(i32, Item)> {
-        let n = self.grid.len() as i32;
+        let n = self.every.len() as i32;
         let (before, after) = (((n - 1) / 2).min(4), (n / 2).min(4));
         (-before..=after).filter_map(|by| Some((by, self.item(self.neighbour(by)?)))).collect()
     }
@@ -302,7 +299,6 @@ impl Launcher {
             LeftOff { head, line, picture }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
-        // (`view.resume` is the game before's for a frame after a step.)
         match (self.place(), self.resumed_at(game.id)) {
             (Some(p), _) => match (p.why_not, p.from) {
                 (Some(why), _) => from(p.at, why.to_string()),
@@ -413,15 +409,15 @@ impl Launcher {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
             out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-            out.push(entry(either(Cap::B, "Esc"), "Channels", Nav::Back));
+            out.push(entry(either(Cap::B, "Esc"), marquee::SHOWCASE, Nav::Back));
             return out;
         }
         // (With one game there is nowhere to go.)
         if wall && self.grid.len() > 1 {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
         } else if !wall {
-            if self.grid.len() > 1 {
-                out.push(moving(Cap::Arrows, "Channel"));
+            if self.every.len() > 1 {
+                out.push(moving(Cap::Arrows, "Game"));
             }
             if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
@@ -430,7 +426,7 @@ impl Launcher {
         // What A does with this version: go on, start it, or (a place that
         // can't be loaded) open the panel, which X then needn't say again.
         let place = self.place();
-        let blocked = place.is_some_and(|p| p.why_not.is_some());
+        let blocked = place.is_some_and(|p| p.why_not.is_some() || view.no_preview.and_then(broken_file).is_some());
         let a = match place {
             _ if blocked => "Game page",
             Some(_) => "Continue",
@@ -450,7 +446,7 @@ impl Launcher {
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {name}"), Nav::Continue));
         }
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-        let back = if self.filter != Filter::All { "All games" } else { "Quit" };
+        let back = if wall && self.filter != Filter::All { "All games" } else { "Quit" };
         out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
         out
     }
@@ -481,17 +477,17 @@ impl Launcher {
             })
             .collect();
         let body = body_of(self, ctx, place);
-        let at = self.index().map_or(1, |i| i + 1);
+        let at = self.cur.and_then(|c| self.every.iter().position(|g| g.id == c.id)).map_or(1, |i| i + 1);
         let who = match (Section::ALL[place], shown == of) {
             (Section::Together | Section::Settings, _) => String::new(),
             (Section::Wall, true) => format!("{of} game{}", if of == 1 { "" } else { "s" }),
             (Section::Wall, false) => format!("{shown} of {of} games"),
-            (Section::Channels, true) => format!("{at} of {shown}"),
-            (Section::Channels, false) => format!("{} · {at} of {shown}", self.filter.label()),
+            (Section::Channels, _) => format!("{at} of {of}"),
         };
         let pad = self.pad_used;
         // (Together shows its hosts itself.)
-        let banner = self.lan_hosts.first().filter(|_| !self.together).map(|f| {
+        let lobby = self.net_page.is_some();
+        let banner = self.lan_hosts.first().filter(|_| !self.together && !lobby).map(|f| {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });
@@ -501,7 +497,10 @@ impl Launcher {
             ctx.request_repaint_after(NOTE.saturating_sub(at.elapsed()));
         }
         let noted = note.is_some();
+        // (The lobby's panel lies over the header's right: nothing is said
+        // under it.)
         let (who, banner) = match note {
+            _ if lobby => (String::new(), None),
             Some((text, _)) => (text, None),
             None => (who, banner),
         };
@@ -511,7 +510,7 @@ impl Launcher {
             who,
             banner,
             hints: self.hints(view),
-            filtered: shown != of || noted,
+            filtered: (shown != of && self.mode == ViewMode::Wall) || noted,
             // (The lobby lies over it: one hint bar, and the panel's.)
             covered: view.menu_open || self.net_page.is_some(),
             dim: self.net_page.is_some(),
@@ -528,10 +527,101 @@ mod tests {
     use crate::theme;
 
     /// The Channels launcher over `ids`, drawn headless.
+    /// With the game's files missing its saved place is not offered: the
+    /// hint says Game page, and A opens it without starting anything.
+    #[test]
+    fn missing_files_never_start_a_saved_place() {
+        let mut r = rig(&["stcc"], &[]);
+        r.l.places.insert("stcc", super::super::tests::saved_place(Start::Resume, None));
+        let mut view = tests_view(&r);
+        view.no_preview = Some("a.63: not in stcc/, stcc.zip, stcc.7z or ");
+        let words: Vec<String> = r.l.hints(&view).into_iter().map(|h| h.what).collect();
+        assert!(words.iter().any(|w| w == "Game page") && !words.iter().any(|w| w == "Continue"), "{words:?}");
+        let card = r.l.cur.unwrap();
+        let mut actions = Vec::new();
+        r.l.play_card(card, view.no_preview, &mut actions);
+        assert!(r.l.page.is_some() && !actions.iter().any(|a| matches!(a, Action::Play { .. })));
+        // On the page Continue is greyed and the focus is not on it, nor on
+        // Play from the start: A starts nothing.
+        let ctx = r.ctx.clone();
+        for navs in [vec![], vec![], vec![], vec![Nav::Accept]] {
+            let mut out = Vec::new();
+            let mut full = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, r.size)),
+                    ..Default::default()
+                },
+                |ui| out = r.l.ui(ui.ctx(), navs.clone(), &view),
+            );
+            full.textures_delta.clear();
+            assert!(!out.iter().any(|a| matches!(a, Action::Play { .. })));
+        }
+        assert!(r.l.panel.on_action_or_nothing("settings"));
+    }
+
+    /// The host's lobby lies over the header's right: nothing is said under
+    /// it, neither another host's banner nor a note, and our own open lobby
+    /// is not offered back to us.
+    #[test]
+    fn nothing_is_said_under_the_lobby_s_panel() {
+        let mut r = rig(&["stcc"], &[]);
+        let ctx = r.ctx.clone();
+        let cfg = linknet::Config {
+            game: "stcc".into(),
+            rom_hash: 1,
+            version: env!("CARGO_PKG_VERSION").into(),
+            name: "Player".into(),
+            block: 448,
+            max_hosts: 2,
+            fps: model2::pacing::FPS,
+            faults: linknet::Faults::default(),
+            timeout: std::time::Duration::from_secs(1),
+            check_every: 10,
+        };
+        let host = linknet::Host::bind(cfg.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = host.local_addr().port();
+        let found = |addr: String| linknet::Found {
+            addr: addr.parse().unwrap(),
+            game: "stcc".into(),
+            name: "Sam".into(),
+            players: 1,
+            max: 2,
+            version: env!("CARGO_PKG_VERSION").into(),
+            rom_hash: None,
+            delay: 2,
+            lobby: linknet::Lobby::Open,
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        };
+        r.l.lan_hosts = vec![found("192.168.1.20:47890".into())];
+        let view = tests_view(&r);
+        assert!(r.l.front_data(&ctx, &view).banner.is_some());
+        let game = r.l.version().unwrap();
+        r.l.show_net(crate::netpage::NetPage::host(game, cfg, host, 0));
+        r.l.say("Sam is hosting".to_string());
+        let front = r.l.front_data(&ctx, &view);
+        assert_eq!((front.banner, front.who), (None, String::new()));
+        r.l.hear(vec![found(format!("127.0.0.1:{port}"))], &ctx);
+        assert!(r.l.lan_hosts.is_empty(), "our own");
+    }
+
+    /// The first time, with nothing played, the Wall opens. A view kept
+    /// from before is opened as it was, played or not.
+    #[test]
+    fn a_kept_view_is_not_overridden_when_nothing_was_played() {
+        for (kept, opens) in [(false, ViewMode::Wall), (true, ViewMode::Channels)] {
+            let mut r = Rig::new(&[], &[]);
+            r.l.mode = ViewMode::Channels;
+            r.l.view_kept = kept;
+            r.l.set_games(&games(&SET), &[]);
+            assert_eq!(r.l.mode, opens, "kept: {kept}");
+        }
+    }
+
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {
-        // As the player starts: the style, then what the scan finds.
+        // As the player starts: what the scan finds.
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         let recent: Vec<String> = recent.iter().map(|s| s.to_string()).collect();
         r.l.set_games(&games(ids), &recent);
         settle(&mut r);
@@ -695,9 +785,7 @@ mod tests {
         let mut r = rig(&SET, &["stcc"]);
         let ctx = r.ctx.clone();
         r.press(1, Nav::Right);
-        // As the player has it the frame of a step: the last game's time.
-        let mut view = tests_view(&r);
-        view.resume = Some(SystemTime::now());
+        let view = tests_view(&r);
         let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
         assert_eq!(said.head, "Not played yet");
         // And the kit's layer for pages is ready before one is opened.
@@ -814,16 +902,72 @@ mod tests {
     }
 
     #[test]
-    fn b_leaves_a_filter_in_both_views_before_it_asks_to_quit() {
-        for view in [ViewMode::Channels, ViewMode::Wall] {
-            let mut r = rig(&SET, &["stcc"]);
-            r.l.set_mode(view);
-            r.l.set_filter(Filter::Kind(romset::Kind::Racing));
-            settle(&mut r);
-            assert!(r.l.front.painted("All games"), "{view:?}");
-            r.press(1, Nav::Back);
-            assert_eq!(r.l.filter, Filter::All, "{view:?}");
-            assert!(r.actions.is_empty(), "{view:?}: {} actions", r.actions.len());
+    fn b_leaves_a_filter_on_the_wall_before_it_asks_to_quit() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        settle(&mut r);
+        assert!(r.l.front.painted("All games"));
+        r.press(1, Nav::Back);
+        assert_eq!(r.l.filter, Filter::All);
+        assert!(r.actions.is_empty(), "{} actions", r.actions.len());
+    }
+
+    /// The filter is the Wall's: Channels has every game, says nothing of
+    /// it, and B there goes straight to quitting.
+    #[test]
+    fn channels_has_every_game_whatever_the_filter_is() {
+        let mut r = rig(&SET, &["stcc"]);
+        let all = r.l.every.len();
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        assert!(r.l.grid.len() < all);
+        r.l.set_mode(ViewMode::Channels);
+        settle(&mut r);
+        let ctx = r.ctx.clone();
+        let view = tests_view(&r);
+        let front = r.l.front_data(&ctx, &view);
+        assert!(front.who.ends_with(&format!(" of {all}")) && !front.filtered, "{}", front.who);
+        assert!(!r.l.front.painted("All games"));
+        let first = r.l.cur.unwrap().id;
+        r.press(all, Nav::Right);
+        assert_eq!(r.l.cur.unwrap().id, first, "round every game");
+        r.press(1, Nav::Back);
+        assert!(matches!(r.actions[..], [Action::AskQuit]));
+        assert_eq!(r.l.filter, Filter::Kind(romset::Kind::Racing), "kept for the Wall");
+        // Nor does a filter that matches nothing.
+        r.l.filter = Filter::Recent;
+        r.l.recent.clear();
+        r.l.relist();
+        assert!(r.l.grid.is_empty());
+        r.press(1, Nav::Right);
+        assert!(r.l.index().is_some());
+    }
+
+    /// To a Wall that lacks the chosen game: the next by title stands in and
+    /// the header says which; back unmoved, Channels has its own again.
+    #[test]
+    fn a_wall_without_the_chosen_game_says_what_it_chose() {
+        let mut r = rig(&SET, &[]);
+        r.l.set_mode(ViewMode::Channels);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        r.l.select_set("vf2");
+        settle(&mut r);
+        r.press(1, Nav::NextGroup);
+        assert_eq!(r.l.mode, ViewMode::Wall);
+        let chose = r.l.cur.unwrap();
+        assert_eq!(chose.kind, romset::Kind::Racing);
+        let note = r.l.note.clone().unwrap().0;
+        assert!(note.contains(chose.title) && note.contains("Virtua Fighter 2"), "{note}");
+        r.press(1, Nav::PrevGroup);
+        assert_eq!(r.selected(), "vf2");
+        // Moved on the Wall, the choice goes with the player.
+        r.press(1, Nav::NextGroup);
+        r.press(1, Nav::Left).press(1, Nav::Right).press(1, Nav::Left);
+        let there = r.l.cur.unwrap().id;
+        r.press(1, Nav::PrevGroup);
+        if there != chose.id {
+            assert_eq!(r.l.cur.unwrap().id, there);
         }
     }
 
@@ -897,7 +1041,7 @@ mod tests {
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
             // The page has it at the top left.
-            r.l.open_page(page::Level::Main, false);
+            r.l.open_page(page::Level::Main);
             let on_page = r.l.hero(&l);
             assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.contains_rect(on_page), "{size:?}");
@@ -937,7 +1081,7 @@ mod tests {
     #[test]
     fn a_channel_steps_games_and_versions_round() {
         let mut r = rig(&["daytona", "daytonase", "hotd", "vf2"], &["daytona"]);
-        let (n, first) = (r.l.grid.len(), r.l.cur.unwrap().id);
+        let (n, first) = (r.l.every.len(), r.l.cur.unwrap().id);
         r.press(n, Nav::Right);
         assert_eq!(r.l.cur.unwrap().id, first);
         r.press(1, Nav::Left).press(1, Nav::Right);
@@ -1062,7 +1206,8 @@ mod tests {
         r.l.select_set("srallyc");
         r.l.set_filter(Filter::Kind(romset::Kind::Racing));
         assert_eq!(r.selected(), "srallyc");
-        // And coming back from a game the filter does not have shows all.
+        // And coming back to the Wall from a game the filter does not have
+        // shows all.
         r.l.set_games(&games(&ids), &["vf2".to_string()]);
         r.l.select_set("vf2");
         settle(&mut r);
@@ -1132,7 +1277,6 @@ mod tests {
             progress: None,
             no_preview: None,
             window: None,
-            resume: None,
             cont: r.cont,
             menu_open: false,
             capturing: false,
@@ -1277,7 +1421,7 @@ mod tests {
             assert!(r.played().is_empty(), "{view:?}");
             // Starting over is there to be chosen.
             r.l.page = None;
-            r.l.open_page(super::super::page::Level::Main, false);
+            r.l.open_page(super::super::page::Level::Main);
             r.frame(&[], Vec::new());
             r.l.panel.focus("play");
             r.frame(&[], Vec::new());

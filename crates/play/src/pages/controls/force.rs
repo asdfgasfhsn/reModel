@@ -111,10 +111,8 @@ pub fn row(v: &View) -> Option<Row> {
     }
     let here = v.force.here()?;
     if v.game.is_some() {
-        // (The pause menu calls Settings "reModel settings".)
-        let settings = if v.running { "reModel settings" } else { "Settings" };
-        let help = format!("The wheel's own, for every game: {settings} > Controls.");
-        return Some(Row::info(ELSEWHERE, "Wheel force", &format!("In {settings}")).help(&help));
+        let help = "The wheel's own, for every game: Settings > Controls.";
+        return Some(Row::info(ELSEWHERE, "Wheel force", "In Settings").help(help));
     }
     let value = match &here.wheel {
         None => "Not connected",

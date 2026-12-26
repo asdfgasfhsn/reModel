@@ -1,7 +1,7 @@
 // The launcher's backdrop, in the logo's style: a neon wireframe grid floor
 // scrolling slowly towards the viewer under a horizon of low-poly wireframe
-// mountains, on black. Cyan in Classic; Channels and the Wall tint it by the
-// kind of game, slide it sideways and flash it (`horizon.rs`). One full-screen triangle; colours are
+// mountains, on the window's ground colour, tinted by the kind of game, slid
+// sideways and flashed (`horizon.rs`). One full-screen triangle; colours are
 // display values (the surface isn't sRGB).
 
 struct Params {
@@ -21,13 +21,12 @@ struct Params {
     // The lines' colour, and the white of a start (0..1).
     tint: vec3f,
     flash: f32,
-    // 1 under Channels and the Wall: stronger, on the window's ground colour.
-    marquee: f32,
     // 1: the printed ground of a look, in the inks below.
     ink: f32,
     // The sun's side step on a change of game, units.
     shift: f32,
     spare: f32,
+    spare_2: f32,
     // The printed ground's colours, by what they print.
     ground: vec4f,
     ground_2: vec4f,
@@ -169,8 +168,8 @@ fn printed(at: vec2f) -> vec3f {
 fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let h = pr.size.y;
     let p = vec2f((frag.x - pr.size.x * 0.5) / h, (frag.y - pr.horizon * h) / h);
-    let gain = 1.0 + 0.8 * pr.marquee;
-    let width = 1.2 * pr.scale * (1.0 + 0.25 * pr.marquee);
+    let gain = 1.8;
+    let width = 1.5 * pr.scale;
     var c = vec3f(0.0);
 
     // Sky: black, a faint blue band down to the horizon.
@@ -205,7 +204,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let q = frag.xy / pr.size - 0.5;
     c *= 1.0 - dot(q, q) * 1.1;
     c *= pr.level;
-    c += GROUND * pr.marquee * (1.0 - c);
+    c += GROUND * (1.0 - c);
     if pr.ink > 0.5 {
         c = printed(frag.xy);
     }

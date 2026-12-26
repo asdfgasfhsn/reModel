@@ -22,9 +22,8 @@ const PICTURE: u64 = 100;
 const TABS: [&str; 4] = ["Saves", "Controls", "About", "Extras"];
 const SAVES: usize = 0;
 const CONTROLS: usize = 1;
+#[cfg(test)]
 const ABOUT: usize = 2;
-
-const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
 
 const NO_SAVES: &str = "Quick save from the pause menu while you play, and the moment shows up here as a \
                         picture. reModel also keeps your place when you leave a game.";
@@ -38,6 +37,8 @@ struct Now<'a> {
     no_preview: Option<&'a str>,
     /// What the Bezel row says.
     bezel: &'a str,
+    /// Whose cover the game has: "Ours", "Your picture", "Missing".
+    cover: &'static str,
     played: Option<crate::playtime::Record>,
     /// Where Back goes: "Games", "Together".
     home: &'static str,
@@ -58,7 +59,9 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     let place = now.place.filter(|_| damaged.is_none());
     if let Some(p) = place {
         let mut a = one("continue", "Continue");
-        a.off = p.why_not.is_some();
+        // Nor with the game's files unreadable (greyed, not gone: the
+        // place is still there once they are back).
+        a.off = p.why_not.is_some() || broken.is_some();
         reason = p.why_not.unwrap_or_default().to_string();
         out.push(a);
     }
@@ -271,7 +274,11 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             Shelf { figure, lines, ..Shelf::default() }
         }
         _ => Shelf {
-            entries: vec![row("picture", "Picture", now.picture), row("bezel", "Bezel", now.bezel)],
+            entries: vec![
+                row("picture", "Picture", now.picture),
+                row("bezel", "Bezel", now.bezel),
+                row("cover", "Cover", now.cover),
+            ],
             ..Shelf::default()
         },
     }
@@ -324,7 +331,8 @@ fn together(info: &Info, name: &str) -> Screen {
     net.push(named(Row::link("host", "Host a network game", "")));
     net.push(named(Row::link("join", "Join a network game", "")));
     let name = if name.is_empty() { linknet::default_name() } else { name.to_string() };
-    let blocks = vec![here, net, vec![named(Row::text("name", "Your name", &name))]];
+    let row = Row::text("name", "Your name", &name).keyboard(linknet::MAX_NAME);
+    let blocks = vec![here, net, vec![named(row)]];
     let panel = SidePanel {
         game: super::wall::facts(info.game),
         heading: "Play together".into(),
@@ -408,16 +416,21 @@ impl Launcher {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { return };
         self.channel_art(ctx);
         let Some(mut page) = self.page.take() else { return };
-        // The second press of a double click that opened the page plays.
-        if let Some(t) = page.dbl_until {
-            if Instant::now() >= t {
-                page.dbl_until = None;
-            } else if ctx.input(|i| i.pointer.primary_pressed()) {
-                self.last_click = None;
-                clicks.push(Click::PlayCard(card));
-                self.page = Some(page);
-                return;
+        // Choosing the cover is a page of its own, over this one.
+        if let Some(cover) = &mut page.cover {
+            let pad: Vec<(Nav, bool)> = navs.into_iter().filter(|_| !blocked).map(|n| (n, false)).collect();
+            let hands = if self.pad_used { Source::Pad } else { Source::Keys };
+            let done = cover.frame(ctx, &pad, from_keys, blocked, hands);
+            if done.changed {
+                page.cover_word = None;
+                self.cover_changed();
             }
+            if done.close {
+                page.cover = None;
+                self.panel.focus("cover");
+            }
+            self.page = Some(page);
+            return;
         }
         // (Where it grows from, as it was on the frame that opened it.)
         if !std::mem::replace(&mut page.placed, true) {
@@ -427,17 +440,10 @@ impl Launcher {
                 _ => Some(crate::kit::front::picture_rect(crate::kit::marquee::pane(full, s), CHANNEL_SHAPE)),
             };
         }
-        // Saves and About are tabs of the page.
-        let level = page.level;
         let mut seek = page.seek.take();
-        match level {
-            Level::Saves => (page.tab, page.level) = (SAVES, Level::Main),
-            Level::About => (page.tab, page.level) = (ABOUT, Level::Main),
-            Level::Version => {
-                page.level = Level::Main;
-                seek = Some("version".to_string());
-            }
-            _ => {}
+        if page.level == Level::Version {
+            page.level = Level::Main;
+            seek = Some("version".to_string());
         }
         let info = self.page_info(ctx, &mut page, card, game);
         // A place that can't be loaded starts on its card, not on Play.
@@ -449,7 +455,13 @@ impl Launcher {
         if let Some(target) = seek {
             self.panel.focus(&target);
         }
-        page.pending = None;
+        // With the files unreadable Continue is greyed: the focus leaves it,
+        // and not for Play from the start.
+        let broken = view.no_preview.and_then(channels::broken_file).is_some() && self.places.contains_key(game.id);
+        if broken && !page.broken && self.panel.on_action_or_nothing("continue") {
+            self.panel.focus("settings");
+        }
+        page.broken = broken;
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
                 self.panel.set_picture(PICTURE + i as u64, thumb.id());
@@ -458,7 +470,14 @@ impl Launcher {
             }
         }
         let hero = self.channel_data(ctx, view);
+        let dir = self.covers_dir();
+        let cover = match page.cover_word {
+            Some((set, word)) if set == game.id => word,
+            _ => super::coverpage::word(game, &dir),
+        };
+        page.cover_word = Some((game.id, cover));
         let now = Now {
+            cover,
             place: self.places.get(game.id).copied(),
             picture: view.picture,
             no_preview: view.no_preview,
@@ -484,17 +503,15 @@ impl Launcher {
             self.backing.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
             self.backing.show(ctx, &screen, &Input { deaf: true, ..Input::default() });
             screen = together(&info, &self.player_name);
-            // (A pad is told why A does nothing on the name.)
-            let on_name = self.pad_used && self.panel.focused_row(&screen) == Some("name");
-            if let (true, Screens::Side(panel)) = (on_name, &mut screen.layout) {
-                panel.version = NEEDS_KEYBOARD.into();
-            }
         }
         let typing = ctx.egui_wants_keyboard_input();
         let mut pad = Vec::new();
         let cont = view.cont.is_some_and(|c| c.game.id == game.id && c.from != Start::New);
+        let on_screen = self.panel.keyboard_up(ctx);
         for nav in navs.into_iter().filter(|_| !blocked) {
             match nav {
+                // (The on-screen keyboard takes every button: Start is its Done.)
+                other if on_screen => pad.push((other, false)),
                 Nav::Start | Nav::Settings if !typing => clicks.push(Click::Settings),
                 // Y on a game's page continues that game, never another.
                 Nav::Continue if cont => clicks.push(Click::Continue),
@@ -524,6 +541,10 @@ impl Launcher {
                         self.player_name = name;
                         self.name_edited = true;
                     }
+                }
+                Event::Activate(id) if id == "cover" => {
+                    let photos = self.photo_dir.as_deref();
+                    page.cover = Some(Box::new(super::coverpage::CoverPage::new(game, self.covers_dir(), photos)));
                 }
                 Event::Activate(id) => clicks.extend(activated(&id)),
                 _ => {}
@@ -598,7 +619,6 @@ mod tests {
     /// Channels on `game`'s channel.
     fn rig(game: &str) -> Rig {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&SET), &[game.to_string()]);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
@@ -660,25 +680,174 @@ mod tests {
         assert_eq!((r.l.mode, r.selected()), (ViewMode::Wall, "stcc"));
     }
 
-    #[test]
-    fn a_pad_goes_past_the_name_and_is_told_it_needs_a_keyboard() {
+    /// Playing together, the pad on "Your name", `name` there.
+    fn on_the_name(name: &str) -> Rig {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
+        r.l.player_name = name.into();
+        r.l.open_page(Level::Together);
         r.frame(&[], Vec::new());
         // Up from the first row is round to the last: the name.
         r.press(1, Nav::Up);
-        assert!(r.l.panel.painted(NEEDS_KEYBOARD) && r.l.panel.painted("Your name"), "{:?}", r.texts());
         r.actions.clear();
+        r
+    }
+
+    /// The names asked to be kept.
+    fn named(r: &Rig) -> Vec<String> {
+        let name = |a: &Action| match a {
+            Action::SetPlayerName(n) => Some(n.clone()),
+            _ => None,
+        };
+        r.actions.iter().filter_map(name).collect()
+    }
+
+    fn walk(r: &mut Rig, navs: &[Nav]) {
+        for &nav in navs {
+            r.press(1, nav);
+        }
+    }
+
+    #[test]
+    fn a_pad_types_a_name_a_symbol_and_a_delete() {
+        use Nav::{Accept as A, Down, Left, Right, Up};
+        let mut r = on_the_name("Sam");
+        r.press(1, A);
+        assert_eq!(r.l.panel.typed(), Some("Sam"), "the sheet, with the old name");
+        // From "q": down to "a", which is a capital by itself and replaces the old name.
+        walk(&mut r, &[Down, A]);
+        assert_eq!(r.l.panel.typed(), Some("A"));
+        // "l", "e", "x".
+        walk(&mut r, &[Left, Left, A, Up, Right, Right, Right, Right, A, Down, Down, Left, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex"));
+        // RB: the symbols; X takes the one just typed back.
+        walk(&mut r, &[Nav::NextGroup, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex?"));
+        r.press(1, Nav::Saves);
+        assert_eq!(r.l.panel.typed(), Some("Alex"));
+        // "!" (down to the named keys, round to the top, one left), then Start.
+        walk(&mut r, &[Down, Down, Left, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex!"));
+        assert!(named(&r).is_empty());
+        r.press(1, Nav::Start);
+        assert_eq!(r.l.panel.typed(), None);
+        assert_eq!(named(&r), ["Alex!"]);
+        assert_eq!(r.l.player_name, "Alex!");
+        // Start was Done, not Settings, and the panel has its focus back.
+        assert!(r.actions.iter().all(|a| matches!(a, Action::SetPlayerName(_))), "{}", r.actions.len());
+        r.press(1, A);
+        assert_eq!(r.l.panel.typed(), Some("Alex!"));
+    }
+
+    #[test]
+    fn the_keys_named_on_the_sheet_work_from_their_keys_too() {
+        use Nav::{Accept as A, Down, Right};
+        let mut r = on_the_name("");
+        r.press(1, A);
+        // The named keys are under the last row of letters: Capitals, Space, Delete, the next page, Done.
+        walk(&mut r, &[Nav::Continue, A]);
+        // (Delete cleared the machine's name, so "q" is the first letter.)
+        let start = r.l.panel.typed().unwrap().to_string();
+        r.press(1, Nav::Saves).press(1, Nav::Saves);
+        assert!(r.l.panel.typed().unwrap().len() < start.len());
+        for _ in 0..linknet::MAX_NAME {
+            r.press(1, Nav::Saves);
+        }
+        assert_eq!(r.l.panel.typed(), Some(""));
+        // q, space, q: capitals after a space; LB turns that round.
+        walk(&mut r, &[A, Nav::Continue, Nav::PrevGroup, A]);
+        assert_eq!(r.l.panel.typed(), Some("Q q"));
+        // Down to the named keys (under "q": Capitals), then each in turn.
+        walk(&mut r, &[Down, Down, Down, A, Nav::Up, A, Down, Right, A, Right, A]);
+        assert_eq!(r.l.panel.typed(), Some("Q qZ"), "Capitals, \"z\" above it, Space, Delete");
+        walk(&mut r, &[Right, A]);
+        assert!(r.l.panel.painted("!"), "the symbols: {:?}", r.texts());
+        walk(&mut r, &[Right, A]);
+        assert_eq!(r.l.panel.typed(), None, "Done");
+        assert_eq!(named(&r), ["Q qZ"]);
+    }
+
+    #[test]
+    fn back_keeps_the_old_name() {
+        for back in [Nav::Back, Nav::View] {
+            let mut r = on_the_name("Sam");
+            r.press(1, Nav::Accept).press(1, Nav::Accept);
+            assert_eq!(r.l.panel.typed(), Some("Q"));
+            r.press(1, back);
+            assert_eq!(r.l.panel.typed(), None);
+            assert!(named(&r).is_empty() && r.l.player_name == "Sam");
+            // Still playing together, on the name.
+            assert_eq!(level(&r), Some(Level::Together), "{back:?}");
+            r.press(1, Nav::Accept);
+            assert_eq!(r.l.panel.typed(), Some("Sam"));
+        }
+    }
+
+    #[test]
+    fn an_emptied_name_is_saved_as_the_default() {
+        let mut r = on_the_name("Sam");
+        r.press(1, Nav::Accept).press(1, Nav::Saves);
+        assert_eq!(r.l.panel.typed(), Some(""));
+        r.press(1, Nav::Start);
+        // The player keeps linknet's default for an empty one.
+        assert_eq!(named(&r), [""]);
+        assert!(r.l.panel.painted(&linknet::default_name()), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn a_real_keyboard_types_into_the_sheet() {
+        let mut r = on_the_name("Sam");
         r.press(1, Nav::Accept);
-        assert!(r.actions.is_empty() && !r.l.panel.holds_keys(), "{}", r.actions.len());
-        r.press(1, Nav::Up).press(1, Nav::Accept);
-        assert!(matches!(r.actions.last(), Some(Action::NetJoin { .. })), "the row above the name");
+        // Letters the launcher has keys for (s, c, q, e) and a space are text here.
+        r.frame(&[], vec![egui::Event::Text("sc qe!".into())]);
+        assert_eq!(r.l.panel.typed(), Some("sc qe!"));
+        r.key(egui::Key::Backspace);
+        r.key(egui::Key::Tab);
+        r.frame(&[], vec![egui::Event::Paste("\tZoë\n".into())]);
+        assert_eq!(r.l.panel.typed(), Some("sc qeZoë"));
+        r.key(egui::Key::Enter);
+        assert_eq!(r.l.panel.typed(), None);
+        assert_eq!(named(&r), ["sc qeZoë"]);
+        assert!(r.actions.iter().all(|a| matches!(a, Action::SetPlayerName(_))), "{}", r.actions.len());
+        // And Esc is Back.
+        let mut r = on_the_name("Sam");
+        r.press(1, Nav::Accept);
+        r.frame(&[], vec![egui::Event::Text("x".into())]);
+        r.key(egui::Key::Escape);
+        assert_eq!(r.l.panel.typed(), None);
+        assert!(named(&r).is_empty() && r.l.player_name == "Sam");
+        assert_eq!(level(&r), Some(Level::Together));
+    }
+
+    #[test]
+    fn a_click_types_a_key_and_a_click_on_the_row_types_in_place() {
+        let mut r = on_the_name("Sam");
+        let click = |r: &mut Rig, text: &str| {
+            let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text}: {:?}", r.texts())).center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+            r.frame(&[], vec![button(true)]);
+            r.frame(&[], vec![button(false)]);
+            r.frame(&[], Vec::new());
+        };
+        r.press(1, Nav::Accept);
+        click(&mut r, "W");
+        click(&mut r, "Done");
+        assert_eq!(named(&r), ["W"]);
+        r.actions.clear();
+        click(&mut r, "W");
+        assert_eq!(r.l.panel.typed(), None, "no sheet for the mouse");
+        assert!(r.l.panel.holds_keys() && r.ctx.egui_wants_keyboard_input(), "typing in the row");
     }
 
     #[test]
     fn a_keyboard_types_the_name() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
+        r.l.open_page(Level::Together);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         r.key(egui::Key::ArrowUp);
@@ -734,7 +903,6 @@ mod tests {
     #[test]
     fn a_version_is_stepped_where_it_stands() {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["daytona", "daytonase", "daytonat"]), &["daytona".to_string()]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves).press(1, Nav::Down).press(1, Nav::Right);
@@ -784,7 +952,6 @@ mod tests {
         assert_eq!((r.selected(), level(&r)), ("stcc", Some(Level::Main)));
         // Down is a version of the card it was pressed on.
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["daytona", "daytonase", "hotd"]), &["daytona".to_string()]);
         r.frame(&[], Vec::new());
         r.actions.clear();
@@ -807,7 +974,6 @@ mod tests {
         // (A set no other test keeps saves for.)
         let _ = std::fs::remove_dir_all(saves::dir("skytargt"));
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["skytargt", "hotd"]), &["skytargt".to_string()]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves);
@@ -827,7 +993,8 @@ mod tests {
         std::fs::write(saves::before_file("skytargt"), b"state").unwrap();
         r.l.back_from_game();
         r.actions.clear();
-        r.l.open_page(Level::Saves, false);
+        r.l.open_page(Level::Main);
+        r.l.page.as_mut().unwrap().want("saves");
         r.press(1, Nav::Down).press(1, Nav::Up);
         assert!(r.l.panel.painted("2 saves") || r.l.panel.painted_part("of 2 saves"), "{:?}", r.texts());
         std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
@@ -842,13 +1009,13 @@ mod tests {
         assert!(r.l.page.as_ref().is_some_and(|p| p.saves_for.is_some()));
         r.l.read_places(|g| saves::dir(&format!("none-{g}")));
         let page = r.l.page.as_ref().unwrap();
-        assert_eq!((page.saves_for, page.used_for), (None, None));
+        assert_eq!(page.saves_for, None);
     }
 
     #[test]
     fn every_tab_fits_the_kit_s_limits() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Main, false);
+        r.l.open_page(Level::Main);
         r.frame(&[], Vec::new());
         let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
         let ctx = r.ctx.clone();
@@ -859,6 +1026,7 @@ mod tests {
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         let now = Now {
+            cover: "Ours",
             place: Some(saved_place(Start::Resume, None)),
             picture: "Arcade original",
             no_preview: None,
@@ -885,7 +1053,7 @@ mod tests {
         r.press(1, Nav::Back);
         r.l.open_together();
         r.frame(&[], Vec::new());
-        r.l.open_page(Level::Main, false);
+        r.l.open_page(Level::Main);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         assert!(r.l.panel.painted("Back to Together") && r.l.panel.painted("Together"), "{:?}", r.texts());
@@ -897,23 +1065,43 @@ mod tests {
         let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
         let ctx = r.ctx.clone();
         let mut page = r.l.page.take().unwrap_or_else(|| {
-            r.l.open_page(Level::Main, false);
+            r.l.open_page(Level::Main);
             r.l.page.take().unwrap()
         });
         let info = r.l.page_info(&ctx, &mut page, card, game);
         for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
         {
-            let now = Now { place: None, picture: "", no_preview: Some(why), bezel: "", played: None, home: "Games" };
+            let now = Now {
+                cover: "Ours",
+                place: None,
+                picture: "",
+                no_preview: Some(why),
+                bezel: "",
+                played: None,
+                home: "Games",
+            };
             let (buttons, reason) = actions(&info, &now);
             assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
             assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
         }
+        // A saved place can't be gone on from without the files: it stays in
+        // sight, greyed.
+        let now = Now {
+            place: Some(crate::launcher::tests::saved_place(Start::Resume, None)),
+            picture: "",
+            no_preview: Some("a.63: not in stcc/, stcc.zip, stcc.7z or "),
+            bezel: "",
+            cover: "Ours",
+            played: None,
+            home: "Games",
+        };
+        let (buttons, _) = actions(&info, &now);
+        assert_eq!((buttons[0].id.as_str(), buttons[0].off), ("continue", true));
     }
 
     #[test]
     fn every_game_for_two_calls_it_playing_together() {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["vf2"]), &[]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves);
@@ -925,8 +1113,8 @@ mod tests {
         for row in ["host", "players2", "join hosted"] {
             let mut r = rig("stcc");
             r.l.lan_hosts = vec![hosting("stcc")];
-            r.l.open_page(Level::Together, false);
-            r.l.page.as_mut().unwrap().want(Level::Together, row);
+            r.l.open_page(Level::Together);
+            r.l.page.as_mut().unwrap().want(row);
             r.frame(&[], Vec::new());
             r.frame(&[], Vec::new());
             let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
@@ -957,8 +1145,8 @@ mod tests {
     #[test]
     fn a_page_under_the_menu_takes_no_key_and_no_typing() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
-        r.l.page.as_mut().unwrap().want(Level::Together, "name");
+        r.l.open_page(Level::Together);
+        r.l.page.as_mut().unwrap().want("name");
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         let at = r.l.panel.on();
@@ -1013,6 +1201,13 @@ mod tests {
             mdns: true,
             broadcast: false,
         }];
+        // From Channels the filter, which is the Wall's, is left alone.
+        r.l.apply(Click::LanJoin, &tests_view(), &mut r.actions);
+        assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::Kind(romset::Kind::Racing)));
+        // From the Wall it gives way.
+        r.l.page = None;
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
         r.l.apply(Click::LanJoin, &tests_view(), &mut r.actions);
         assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::All));
         assert!(r.l.index().is_some());
@@ -1024,7 +1219,6 @@ mod tests {
             progress: None,
             no_preview: None,
             window: None,
-            resume: None,
             cont: None,
             menu_open: false,
             capturing: false,
@@ -1033,5 +1227,51 @@ mod tests {
             picture: "",
             bezel: "",
         }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::super::coverpage::drawn;
+    use super::super::tests::{games, Rig, SET};
+    use super::*;
+
+    /// Extras has the game's cover; choosing one there reads the launcher's
+    /// covers again and the row says so.
+    #[test]
+    fn extras_leads_to_the_cover_and_the_choice_reaches_the_launcher() {
+        let (covers, _) = drawn::folders("extras");
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&SET), &["stcc".to_string()]);
+        r.l.covers.dir = Some(covers.clone());
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves).press(3, Nav::NextGroup);
+        assert!(r.l.panel.painted("Cover") && r.l.panel.painted("Ours"), "{:?}", r.texts());
+        for _ in 0..8 {
+            let screen_has = r.l.page.as_ref().unwrap().cover.is_some();
+            if screen_has {
+                break;
+            }
+            r.press(1, Nav::Down).press(1, Nav::Accept);
+            if r.l.page.as_ref().unwrap().cover.is_none() {
+                r.press(1, Nav::Right).press(1, Nav::Accept);
+            }
+        }
+        assert!(r.l.page.as_ref().unwrap().cover.is_some(), "the Cover row opens it: {:?}", r.texts());
+        let before = r.l.covers.changes();
+        // The folder's row, then its first picture, once it is read.
+        r.press(1, Nav::Accept);
+        for _ in 0..2000 {
+            r.frame(&[], Vec::new());
+            if !r.l.page.as_ref().unwrap().cover.as_ref().unwrap().waiting() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        r.press(1, Nav::Accept);
+        assert!(r.l.covers.changes() > before);
+        r.press(1, Nav::Back);
+        assert!(r.l.page.as_ref().unwrap().cover.is_none());
+        assert!(r.l.panel.painted("Your picture"), "{:?}", r.texts());
     }
 }

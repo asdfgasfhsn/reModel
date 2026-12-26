@@ -687,13 +687,12 @@ fn where_there_is_no_wheel_force_nothing_arms() {
     assert!(!d.force.live() && d.force.busy() == 0);
 }
 
-/// The force is the wheel's: a game's own settings only say where it is, in
-/// the words of where the player is.
+/// The force is the wheel's: a game's own settings only say where it is.
 #[test]
 fn game_settings_point_to_settings_for_the_wheel_s_force() {
     let mut d = desk();
     d.run(20);
-    for (running, place) in [(false, "In Settings"), (true, "In reModel settings")] {
+    for (running, place) in [(false, "In Settings"), (true, "In Settings")] {
         d.running = running;
         let row = super::force::row(&d.view()).expect("a row");
         assert!(matches!(&row.control, Control::Info { value } if value == place), "{:?}", row.control);

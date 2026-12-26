@@ -466,7 +466,7 @@ impl Start {
         page.rows = rows.into_iter().map(Entry::Row).collect();
         page.back = "Quit".into();
         let over = match () {
-            () if self.quitting => Some(esc::quit_list("")),
+            () if self.quitting => Some(esc::quit_list()),
             () if self.which => Some(Over::List(List {
                 title: "Games that work".into(),
                 items: romset::games::ALL.iter().map(|g| ListItem::choice(g.title, "", false)).collect(),

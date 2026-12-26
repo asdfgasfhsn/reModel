@@ -4,7 +4,7 @@
 and Steam's Add a Non-Steam Game. Nobody has run them on a real Deck yet.
 If a step is wrong or something doesn't work,
 [open an issue](https://github.com/asdfgasfhsn/reModel/issues): Esc menu >
-Help > Report a problem saves a zip with the logs and system details to
+Settings > System > Report a problem saves a zip with the logs and system details to
 attach (or attach `play.log`, under "Files" below).
 
 The Deck runs the Linux AppImage from the
@@ -56,8 +56,8 @@ every game.
 |---|---|
 | Play | the Deck's sticks, d-pad and buttons, as a gamepad |
 | Open the menu (pauses) | Start and Select pressed together, or held together for half a second. The Steam button belongs to Steam, so the Guide button doesn't reach reModel |
-| Quit back to Steam | **Quit reModel** in that menu, or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
-| Go to the launcher | **Back to games**, above Quit reModel |
+| Quit back to Steam | **Back to games** in that menu, then B and **Quit**; or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
+| Go to the launcher | **Back to games**, the menu's last row |
 | Remap | the menu's **Controls** page, per game |
 | Photo mode | hold **View** (the Deck's Select) and press **Y** |
 | Quick save, quick load | hold **View** and press **R1** (save) or **L1** (load) |

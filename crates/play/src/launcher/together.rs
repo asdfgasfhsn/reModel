@@ -178,9 +178,9 @@ impl Launcher {
             Target::Split(card) => {
                 self.select(card);
                 self.filter_gives_way();
-                self.open_page(page::Level::Together, false);
+                self.open_page(page::Level::Together);
                 if let Some(page) = &mut self.page {
-                    page.want(page::Level::Together, "players2");
+                    page.want("players2");
                 }
             }
             Target::Cabinet(card) => {
@@ -263,7 +263,6 @@ mod tests {
 
     fn rig(ids: &[&str]) -> Rig {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(ids), &[]);
         r.l.open_together();
         r.press(1, Nav::Down);
@@ -409,7 +408,6 @@ mod tests {
     #[test]
     fn opening_together_on_a_host_starts_on_it() {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["daytona"]), &[]);
         hear(&mut r, vec![host(1, "daytona", 8, 8), host(2, "daytona", 1, 8)]);
         r.l.open_together();

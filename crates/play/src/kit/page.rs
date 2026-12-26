@@ -56,7 +56,16 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
-    let (list, panel) = columns(screen, s, page.stage);
+    let (mut list, mut panel) = columns(screen, s, page.stage);
+    // At 4:3 there is no panel, but a tall picture (a cover) still stands
+    // beside the rows: what it shows is what they change.
+    let beside = panel.is_none() && detail::tall(cx, page);
+    if beside {
+        let right = grid::frame(screen, s).1;
+        let at = right - grid::COVER_W * s;
+        list.max.x = at - (grid::COLUMN_GAP_MIN - grid::VALUE_PAD) * s;
+        panel = Some(Rect::from_x_y_ranges(at..=right, screen.y_range()));
+    }
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
     let under_tabs = page.sub_page.is_some() || !page.sub_tabs.is_empty();
     let list_top = y + if under_tabs { (grid::SUB_H + 8.0) * s } else { 0.0 };
@@ -89,7 +98,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         let r = Rect::from_x_y_ranges(panel.x_range(), top + 18.0 * s..=foot);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.set_clip_rect(r);
-            detail::panel(cx, ui, page, row, r);
+            // (Beside the rows at 4:3, their help stays under them.)
+            detail::panel(cx, ui, page, row.filter(|_| !beside), r);
         });
     }
     // (The bar stays where it is while the page slides.)
@@ -101,7 +111,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.
-fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
+pub(super) fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
     let (left, right) = grid::frame(r, s);
     let mut x = left;

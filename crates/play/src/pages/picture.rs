@@ -219,7 +219,8 @@ fn top(cx: &Cx, out: &mut Out) {
             .help("Picture style, screen filter, light, shape, bezel and rendering, set on the game's own picture.");
         let dock = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
-                t.tune = Some((0, "preset".into(), super::tune::OVER.into()));
+                // (No cell named: the one last left, the first the first time.)
+                t.tune = Some((0, String::new(), super::tune::OVER.into()));
             }
         });
         above.push(dock);

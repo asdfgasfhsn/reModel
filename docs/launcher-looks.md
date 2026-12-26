@@ -7,7 +7,7 @@ are two, both built into the player: `default` and `three-inks` (a printed
 page: paper, navy, red and yellow).
 
 The setting is "Launcher look" (`launcher_look` in the settings file) and takes
-effect at once. Classic, and the figures and warnings drawn over a game, keep
+effect at once. The figures and warnings drawn over a game keep
 the default colours in every look. Looks are not read from a folder on disk:
 another one is added in the code, as below.
 
@@ -120,8 +120,8 @@ Three inks and no fourth: the kind of game says which ink does which job
 
 On a red ground the block behind a focus is yellow.
 
-**Cream is only behind what is read.** Channels has the full scene, and its
-words stand on two slips of paper. Wall, Together, Settings, the game page and
+**Cream is only behind what is read.** Showcase has the full scene, and its
+words stand on two slips of paper. Library, Together, Settings, the game page and
 the pause menu stand on navy with the same scene barely printed (land at 24%
 of the kind's ink, sun at 20%), and set their words straight on it in paper
 (`[ground]` in `look.txt`; tested to 4.5 to 1 against the brightest pixel the

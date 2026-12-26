@@ -35,6 +35,8 @@ pub enum Press {
     Undo,
     /// "/".
     Find,
+    /// Start or Enter on the on-screen keyboard.
+    Done,
 }
 
 impl Press {

@@ -792,8 +792,7 @@ fn open_notice(why: &str) -> String {
     let first = why.split(". ").next().unwrap_or(why).trim_end_matches('.');
     let mut rest = first.chars();
     let first: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
-    // (Said while playing: the pause menu's name for the place.)
-    format!("Wheel force is off: {first}. See reModel settings > Controls.")
+    format!("Wheel force is off: {first}. See Settings > Controls.")
 }
 
 /// Whether `indy500` is being driven, as its ground table says: the drive

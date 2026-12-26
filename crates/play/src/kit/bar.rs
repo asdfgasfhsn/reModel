@@ -53,6 +53,8 @@ pub fn cap(press: Press, source: Source) -> Cap {
         Press::Undo => Cap::Key("Ctrl+Z"),
         Press::Remove => Cap::Key("Del"),
         Press::Find => Cap::Key("/"),
+        Press::Done if pad => Cap::Key("Start"),
+        Press::Done => Cap::Key("Enter"),
         Press::Up | Press::Down => Cap::UpDown,
         Press::Left | Press::Right => Cap::Arrows,
     }

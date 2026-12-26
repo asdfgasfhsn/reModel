@@ -10,6 +10,41 @@ pub struct Screen {
     pub over: Option<Over>,
 }
 
+/// Who plays which seat: one to four cards.
+#[derive(Clone, Debug, Default)]
+pub struct SeatsPage {
+    /// At the bar's right: whom it is about.
+    pub who: String,
+    pub lead: String,
+    /// In the order of their places: left to right, then down.
+    pub seats: Vec<SeatCard>,
+    pub status: String,
+    /// The button at the status line's end ([`Event::Button`] 0).
+    pub button: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatCard {
+    /// "Left side", "Bottom left".
+    pub place: String,
+    pub player: String,
+    pub colour: egui::Color32,
+    /// What holds the seat.
+    pub device: Option<SeatDevice>,
+    /// What an empty seat says: two lines.
+    pub ask: (String, String),
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatDevice {
+    pub name: String,
+    pub detail: String,
+    /// It is being pressed, and the words for that and for not.
+    pub lit: bool,
+    pub pressed: (String, String),
+}
+
 /// A button of the game's page.
 #[derive(Clone, Debug)]
 pub struct GameAction {
@@ -86,6 +121,7 @@ pub enum Layout {
     Game(Box<GameView>),
     Dock(Dock),
     Steps(Steps),
+    Seats(Box<SeatsPage>),
 }
 
 /// L1: the Esc menu and its short pages, docked on the right.
@@ -239,6 +275,9 @@ pub struct Row {
     pub scope_line: Option<String>,
     /// What the hint bar says A does here, where "Open" says too little.
     pub accept_hint: Option<String>,
+    /// A Text row a pad can type into, on the on-screen keyboard: the most
+    /// characters it holds (0: a keyboard only).
+    pub keyboard: usize,
 }
 
 /// What sits at a row's right.
@@ -375,6 +414,13 @@ impl Row {
 
     pub fn text(id: &str, name: &str, value: &str) -> Row {
         Row::new(id, name, Control::Text { value: value.into() })
+    }
+
+    /// A pad's A on this Text row brings up the on-screen keyboard, which
+    /// holds `limit` characters.
+    pub fn keyboard(mut self, limit: usize) -> Row {
+        self.keyboard = limit;
+        self
     }
 
     pub fn info(id: &str, name: &str, value: &str) -> Row {

@@ -7,7 +7,7 @@
 use crate::art;
 use crate::drawing::Drawing;
 use crate::look::Look;
-use crate::titled;
+use crate::own_cover;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use romset::Game;
 use std::collections::{HashMap, HashSet};
@@ -48,14 +48,6 @@ enum Done {
     Placeholder(Option<ColorImage>),
 }
 
-/// The player's cover in `dir` (and no title for it), else reModel's poster
-/// in `look` (and the look whose title is to be lettered on it); None for
-/// neither.
-pub(super) fn own_cover(game: &Game, dir: &Path, look: Look) -> Option<(ColorImage, Option<Look>)> {
-    let theirs = art::cover(game, dir).map(|i| (i, None));
-    theirs.or_else(|| art::poster_in(look, game).and_then(|(bytes, of)| art::decode(bytes).map(|i| (i, Some(of)))))
-}
-
 /// `image` (2:3) at `w` pixels wide, if it is wider.
 pub(super) fn shrink(image: ColorImage, w: usize) -> ColorImage {
     let [from_w, from_h] = image.size;
@@ -67,20 +59,20 @@ pub(super) fn shrink(image: ColorImage, w: usize) -> ColorImage {
     ColorImage::from_rgba_unmultiplied(to, &px)
 }
 
-fn decode(job: Job, dir: &Path, cabinets: &Path, look: Look) -> Done {
+fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
     match job {
         Job::Tile(g, w) => Done::Tile(
             g.id,
-            own_cover(g, dir, look).map(|(i, of)| {
+            own_cover::load(g, dir).map(|(i, letter)| {
                 let i = shrink(i, w);
-                let titled = of.map(|of| titled::bake(&i, g, of));
+                let titled = own_cover::lettered(&i, g, letter);
                 (i, titled)
             }),
         ),
         Job::Full(g) => Done::Full(
             g.id,
-            own_cover(g, dir, look).map(|(i, of)| {
-                let titled = of.map(|of| titled::bake(&i, g, of));
+            own_cover::load(g, dir).map(|(i, letter)| {
+                let titled = own_cover::lettered(&i, g, letter);
                 (i, titled)
             }),
         ),
@@ -95,7 +87,7 @@ fn decode(job: Job, dir: &Path, cabinets: &Path, look: Look) -> Done {
 }
 
 /// Do the jobs of the latest list sent, in its order, until the sender goes.
-fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, cabinets: PathBuf, look: Look) {
+fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, cabinets: PathBuf) {
     let mut todo = std::collections::VecDeque::new();
     loop {
         if todo.is_empty() {
@@ -106,7 +98,7 @@ fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, 
             todo = list.into();
         }
         if let Some(job) = todo.pop_front() {
-            if done.send(decode(job, &dir, &cabinets, look)).is_err() {
+            if done.send(decode(job, &dir, &cabinets)).is_err() {
                 return;
             }
         }
@@ -184,19 +176,13 @@ impl Covers {
         self.titled.remove(set);
     }
 
-    /// Drop every texture (the other launcher loads its own).
-    pub fn clear(&mut self) {
-        *self = Covers { dir: self.dir.take(), look: self.look, ..Covers::default() };
-    }
-
     pub fn look(&self) -> Look {
         self.look
     }
 
     /// Read `look`'s posters from here on.
     pub fn set_look(&mut self, look: Look) {
-        self.look = look;
-        self.clear();
+        *self = Covers { dir: self.dir.take(), look, ..Covers::default() };
     }
 
     /// The card's small copy with its title on (a player's own cover: as it
@@ -255,8 +241,7 @@ impl Covers {
             let (done, rx) = mpsc::channel();
             let dir = self.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"));
             let cabinets = crate::settings::data_dir().join("cabinets");
-            let look = self.look;
-            let _ = std::thread::Builder::new().name("art".into()).spawn(move || work(jobs, done, dir, cabinets, look));
+            let _ = std::thread::Builder::new().name("art".into()).spawn(move || work(jobs, done, dir, cabinets));
             (tx, rx)
         });
         posters.retain(|set, _| want.full.iter().any(|g| g.id == set.as_str()));
@@ -494,5 +479,41 @@ mod tests {
         settle(&ctx, &mut c, &cards, &cards, &mut posters);
         assert_eq!(posters["daytona"].size(), [400, 600]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod chosen_tests {
+    use super::super::coverpage::drawn;
+    use super::*;
+    use crate::own_cover::{Choice, Source};
+
+    /// The channel's cover and the Wall's tile are the chosen picture, with a
+    /// title only where asked.
+    #[test]
+    fn the_chosen_cover_is_the_one_read_everywhere() {
+        let (dir, _) = drawn::folders("read");
+        let game = romset::games::find("daytona").unwrap();
+        let chosen = Choice { source: Source::File("tall-flyer.png".into()), ..Choice::default() };
+        crate::own_cover::set(game, &dir, chosen.clone()).unwrap();
+        for title in [false, true] {
+            crate::own_cover::set(game, &dir, Choice { title, ..chosen.clone() }).unwrap();
+            let ctx = egui::Context::default();
+            let mut c = Covers { dir: Some(dir.clone()), ..Covers::default() };
+            let cards = [game];
+            let (mut posters, mut blurs) = (HashMap::new(), HashMap::new());
+            for _ in 0..4000 {
+                let want = Want { full: &cards, cards: &cards, picture: None };
+                c.frame(&ctx, want, &mut posters, &mut blurs);
+                if !c.waiting(Want { full: &cards, cards: &cards, picture: None }, &posters) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(posters.contains_key("daytona"));
+            assert_eq!(c.titled("daytona").is_some(), title);
+            assert!(c.tile_titled("daytona").is_some());
+            assert_eq!(c.lettered.contains_key("daytona"), title);
+        }
     }
 }

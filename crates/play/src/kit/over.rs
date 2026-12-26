@@ -23,12 +23,12 @@ pub fn answer_id(i: usize) -> Id {
     Id::unique(("kit-answer", i))
 }
 
-fn dim(ui: &Ui, screen: Rect) {
+pub(super) fn dim(ui: &Ui, screen: Rect) {
     let dark = pal().ground_at(153);
     crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, dark);
 }
 
-fn boxed(pen: &mut Pen, r: Rect) {
+pub(super) fn boxed(pen: &mut Pen, r: Rect) {
     pen.p.add(
         egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: crate::look::soft(pal().shade_at(150)) }
             .as_shape(r, RADIUS * pen.s),

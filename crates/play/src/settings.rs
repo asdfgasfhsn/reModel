@@ -1112,9 +1112,7 @@ pub struct Settings {
     /// saves the one that worked (docs/play.md, "Startup crash").
     pub gpu_backend: Option<crate::gpustart::Backend>,
     /// The launcher's view (one game or all of them), kept for next time.
-    pub launcher_view: crate::library::ViewMode,
-    /// Which launcher (`launcher = channels|classic`): System settings.
-    pub launcher: crate::library::Style,
+    pub launcher_view: Option<crate::library::ViewMode>,
     /// The launcher's and menus' look (`launcher_look = default|three-inks`): System
     /// settings.
     pub look: crate::look::Look,
@@ -1180,7 +1178,6 @@ impl Default for Settings {
             vrr: false,
             gpu_backend: None,
             launcher_view: Default::default(),
-            launcher: Default::default(),
             look: Default::default(),
             horizon: Default::default(),
             motion: Default::default(),
@@ -1395,6 +1392,15 @@ pub fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
+/// `v` as written after "=": in quotes of its own where the reader would
+/// take `v`'s for quotes round it (a name in quote marks).
+fn quoted(v: &str) -> std::borrow::Cow<'_, str> {
+    match v.as_bytes() {
+        [q @ (b'"' | b'\''), .., e] if q == e => format!("\"{v}\"").into(),
+        _ => v.into(),
+    }
+}
+
 fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -1593,8 +1599,10 @@ impl Settings {
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
-                "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
-                "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
+                // (A view of the old carousel launcher opens Showcase.)
+                "view" => s.launcher_view = Some(crate::library::ViewMode::parse(v).unwrap_or_default()),
+                // (The old choice of launcher: taken out by the next save.)
+                "launcher" => {}
                 "launcher_look" => s.look = crate::look::Look::parse(v).unwrap_or_default(),
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
                 "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
@@ -1638,14 +1646,17 @@ impl Settings {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nview = {}\nplayer_name = {}\n",
+            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nplayer_name = {}\n",
             self.rom.display(),
             self.game,
             self.recent.join(","),
             self.fullscreen,
-            self.launcher_view.name(),
-            self.player_name,
+            quoted(&self.player_name),
         );
+        // (Only once there has been a view: a new library opens on all of it.)
+        if let Some(view) = self.launcher_view {
+            text += &format!("view = {}\n", view.name());
+        }
         // Only what is not the default.
         let default = crate::overlay::Setting::default();
         if self.overlay.mode != default.mode {
@@ -1653,9 +1664,6 @@ impl Settings {
         }
         if self.overlay.corner != default.corner {
             text += &format!("overlay_corner = {}\n", self.overlay.corner.name());
-        }
-        if self.launcher != Default::default() {
-            text += &format!("launcher = {}\n", self.launcher.name());
         }
         if self.look != Default::default() {
             text += &format!("launcher_look = {}\n", self.look.name());
@@ -1715,7 +1723,9 @@ impl Settings {
         if self.no_write {
             return Ok(());
         }
-        self.kept.write(&self.at("play-settings.txt"), &self.entries(), named, &self.text(), |_| false, None)
+        // `launcher` chose the old launcher's style: named, so a save drops it.
+        let named = [named, &["launcher"]].concat();
+        self.kept.write(&self.at("play-settings.txt"), &self.entries(), &named, &self.text(), |_| false, None)
     }
 
     /// A file in the folder the settings are kept in.
@@ -3514,6 +3524,11 @@ mod tests {
         assert_eq!(Settings::parse(&s.text()).player_name, "Sam");
         // Not a game setting: it does not leak into the defaults for all games.
         assert!(!Settings::parse(&s.text()).defaults.contains_key("player_name"));
+        // The reader takes a value's own quotes off: a name's are kept.
+        for name in ["'Ace'", "\"Ace\"", "\"", "'"] {
+            s.player_name = name.into();
+            assert_eq!(Settings::parse(&s.text()).player_name, name);
+        }
         // A hand-edited name is cleaned like a typed one; an empty one is the default.
         assert_eq!(Settings::parse("player_name =   A very long name indeed  \n").player_name, "A very long name");
         assert_eq!(Settings::parse("player_name =\n").player_name, linknet::default_name());
@@ -3523,25 +3538,30 @@ mod tests {
     fn the_launcher_view_is_kept() {
         use crate::library::ViewMode;
         let mut s = Settings::default();
-        assert_eq!(s.launcher_view, ViewMode::Carousel);
-        s.launcher_view = ViewMode::Grid;
-        assert!(s.text().contains("view = grid"));
-        assert_eq!(Settings::parse(&s.text()).launcher_view, ViewMode::Grid);
-        // A file without it, or with a name it doesn't know, is the carousel.
-        assert_eq!(Settings::parse("rom = x\n").launcher_view, ViewMode::Carousel);
-        assert_eq!(Settings::parse("view = list\n").launcher_view, ViewMode::Carousel);
+        assert_eq!(s.launcher_view, None);
+        assert!(!s.text().contains("view = "));
+        s.launcher_view = Some(ViewMode::Wall);
+        assert!(s.text().contains("view = wall"));
+        assert_eq!(Settings::parse(&s.text()).launcher_view, Some(ViewMode::Wall));
+        assert_eq!(Settings::parse("rom = x\n").launcher_view, None);
     }
 
+    /// A file from the carousel and grid launcher loads, opens Showcase and
+    /// loses the old keys when next saved.
     #[test]
-    fn the_launcher_is_channels_unless_the_file_says_classic() {
-        use crate::library::Style;
-        assert_eq!(Settings::parse("rom = x\n").launcher, Style::Channels);
-        assert_eq!(Settings::parse("launcher = list\n").launcher, Style::Channels);
-        let mut s = Settings::default();
-        assert!(!s.text().contains("launcher ="), "the default is not written, so it can move");
-        s.launcher = Style::Classic;
-        assert_eq!(Settings::parse(&s.text()).launcher, Style::Classic);
-        assert!(!Settings::parse(&s.text()).defaults.contains_key("launcher"));
+    fn a_classic_launcher_s_file_opens_showcase_and_is_cleaned_by_a_save() {
+        for view in ["carousel", "grid"] {
+            let dir = std::env::temp_dir().join(format!("remodel-old-launcher-{view}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("play-settings.txt"), format!("launcher = classic\nview = {view}\n")).unwrap();
+            let s = Settings::for_test_in(&dir);
+            assert_eq!(s.launcher_view, Some(crate::library::ViewMode::Channels), "{view}");
+            s.save();
+            let text = std::fs::read_to_string(dir.join("play-settings.txt")).unwrap();
+            assert!(!text.contains("launcher"), "{text}");
+            assert_eq!(Settings::parse(&text).launcher_view, Some(crate::library::ViewMode::Channels), "{text}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

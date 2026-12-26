@@ -6,7 +6,6 @@ use crate::horizon;
 use crate::kit::motion::Choice;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
-use crate::library::Style;
 use crate::look::Look;
 use crate::menu::{Action, Folder, Page};
 use crate::starting;
@@ -72,16 +71,6 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         if view.playing.is_none() {
             out.group("Folders", rows);
         }
-        let styles = Style::ALL.map(Style::label);
-        let at = Style::ALL.iter().position(|s| *s == v.launcher).unwrap_or(0);
-        let row = Row::switch("launcher", "Launcher", styles, at)
-            .every_game()
-            .help("Channels: the game's preview over the window, and a wall of covers. Classic: carousel and grid.");
-        let row = out.row(cx, row, &[], |t, did| {
-            if let Did::Set(Value::Index(i)) = did {
-                t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
-            }
-        });
         let at = Look::ALL.iter().position(|l| *l == v.look).unwrap_or(0);
         let look = Row::switch("launcher-look", "Launcher look", Look::ALL.map(Look::label), at)
             .every_game()
@@ -93,9 +82,11 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
         let choices = horizon::Setting::ALL.map(horizon::Setting::label);
         let at = horizon::Setting::ALL.iter().position(|s| *s == v.horizon).unwrap_or(0);
-        let floor = Row::stepper("horizon", "Horizon", &choices, at)
-            .every_game()
-            .help("The lit floor behind Channels and the Wall. It comes to rest when left alone.");
+        let floor = Row::stepper("horizon", "Horizon", &choices, at).every_game().help(&format!(
+            "The lit floor behind {} and {}. It comes to rest when left alone.",
+            crate::kit::marquee::SHOWCASE,
+            crate::kit::marquee::LIBRARY
+        ));
         let floor = out.row(cx, floor, &[], |t, did| {
             if let Did::Set(Value::Index(i)) = did {
                 t.actions.extend(horizon::Setting::ALL.get(*i).map(|s| Action::Horizon(*s)));
@@ -120,7 +111,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
             }
         });
-        out.group("Launcher", vec![row, look, floor, motion, startup]);
+        out.group("Launcher", vec![look, floor, motion, startup]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

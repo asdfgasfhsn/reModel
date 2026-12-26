@@ -131,7 +131,7 @@ fn nav_of(press: Press) -> Option<Nav> {
         Press::Extra => Nav::Continue,
         Press::Options => Nav::Settings,
         Press::Find => Nav::View,
-        Press::Tune | Press::Remove | Press::Undo => return None,
+        Press::Tune | Press::Remove | Press::Undo | Press::Done => return None,
     })
 }
 

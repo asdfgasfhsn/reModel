@@ -134,7 +134,7 @@ impl Advert {
             (Some(t), reg) => {
                 let instance = match reg {
                     Some(_) => self.instance.clone(),
-                    None => format!("{} {} {}", t.name, t.game, self.port),
+                    None => instance_name(t, self.port, &self.host),
                 };
                 let props: HashMap<String, String> = t.encode().into_iter().collect();
                 let info = ServiceInfo::new(SERVICE, &instance, &self.host, (), self.port, props)
@@ -174,6 +174,14 @@ impl Drop for Advert {
             let _ = rx.recv_timeout(Duration::from_millis(500));
         }
     }
+}
+
+/// The advert's instance name, which the network tells services apart by (it
+/// is never shown). Two hosts nobody named are both "Player", so it carries the
+/// responder's own tag too.
+fn instance_name(t: &Txt, port: u16, host: &str) -> String {
+    let tag = host.trim_start_matches("remodel-").trim_end_matches(".local.");
+    format!("{} {} {port} {tag}", t.name, t.game)
 }
 
 /// Looking for adverts.
@@ -327,6 +335,14 @@ pub fn multicast_available() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_hosts_of_one_name_are_two_services() {
+        let a = instance_name(&txt(), 47890, "remodel-0000aaaa.local.");
+        let b = instance_name(&txt(), 47890, "remodel-0000bbbb.local.");
+        assert_ne!(a, b);
+        assert!(a.ends_with(" 47890 0000aaaa"), "{a}");
+    }
 
     fn txt() -> Txt {
         Txt {

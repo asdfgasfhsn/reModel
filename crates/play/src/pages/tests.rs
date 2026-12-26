@@ -34,10 +34,15 @@ pub(super) struct Scene {
 }
 
 pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
-    with_saves(scene, &[], f)
+    with_saves(scene, &[], 0, f)
 }
 
-fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: impl FnOnce(&View) -> R) -> R {
+fn with_saves<R>(
+    scene: &Scene,
+    saves: &[Option<crate::saves::SlotInfo>],
+    pads: usize,
+    f: impl FnOnce(&View) -> R,
+) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -62,6 +67,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
         temporal_supported: true,
         has_bezel: true,
         bezel_files: if playing { &files } else { &[] },
+        pads,
         frame_name: None,
         frame_loading: false,
         light_hint: None,
@@ -86,7 +92,6 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
             _ => None,
         },
         running: from == From::Network,
-        kept: false,
         cheats: if playing { &cheats } else { &[] },
         rumble: Default::default(),
     };
@@ -359,18 +364,12 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
         out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
     }
-    // "Quit reModel?" over the panel and over the launcher.
-    (pages.panel, pages.slot) = (Some(Panel::Esc), None);
-    for (name, from, quitting) in [
-        ("real-quit", From::Game, super::Quitting::Game),
-        ("real-quit-network", From::Network, super::Quitting::Game),
-        ("real-quit-launcher", From::Game, super::Quitting::Launcher),
-    ] {
-        pages.quitting = Some(quitting);
-        let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
-        out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
-    }
-    pages.quitting = None;
+    // "Quit reModel?" over the launcher.
+    (pages.panel, pages.slot) = (None, None);
+    pages.quitting = true;
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
+    out.push(("real-quit-launcher".into(), build(&mut pages, &scene, (Section::Picture, None)).0));
+    pages.quitting = false;
     // The live dock over the game.
     (pages.panel, pages.slot) = (None, None);
     for (name, tab, compare) in [
@@ -381,7 +380,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         ("real-dock-rendering", 4, false),
         ("real-dock-compare", 0, true),
     ] {
-        let mut tune = super::tune::Tune::new(tab, "picture", false);
+        let mut tune = super::tune::Tune::new(tab, super::tune::OVER, false);
         tune.compare = compare;
         pages.tune = Some(tune);
         let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
@@ -990,7 +989,7 @@ fn the_fullest_pause_menu_needs_no_scrolling() {
         let s = crate::theme::scale_for(size.y);
         let row = |id: &str| kit.row_rect(id).unwrap_or_else(|| panic!("{size:?}: no row {id}"));
         row("wheel-force");
-        assert!(row("quit").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("quit"));
+        assert!(row("games").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("games"));
     }
 }
 
@@ -1020,7 +1019,7 @@ fn the_pause_menu_says_why_a_slot_cannot_be_loaded() {
         let mut texts = Vec::new();
         for _ in 0..3 {
             let mut picture = Default::default();
-            let out = with_saves(&scene, &saves, |view| {
+            let out = with_saves(&scene, &saves, 0, |view| {
                 let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
                 let prefs =
                     &mut Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
@@ -1159,7 +1158,7 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
 #[test]
 fn every_old_row_is_in_one_of_the_two_places() {
     const SETTINGS: &str = "aa bezel_fill bezel_wide bloom catalogue corner crease depth edge_glow exact fine \
-        fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges launcher look \
+        fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges look \
         look_reset materials materials_relief menu_sounds motion music_db overlay packs photos render report \
         roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
         tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";
@@ -1234,4 +1233,29 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
     let Some(Over::Question(q)) = screen.over else { panic!("no question") };
     assert_eq!(q.title, "Lose your place in Daytona USA?");
     assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
+}
+
+/// No style is tagged: a new install starts on Arcade original, so none is
+/// "Recommended" over it.
+#[test]
+fn no_picture_style_is_called_recommended() {
+    let cards = super::style_cards();
+    assert!(cards.iter().all(|c| !c.note.eq_ignore_ascii_case("recommended")));
+}
+
+/// A one-player game gets to the Players screen for its rumble only: over the
+/// paused game, with two or more pads.
+#[test]
+fn one_player_has_a_rumble_row_with_two_pads() {
+    let game = romset::games::playable("daytona").unwrap();
+    let shown = |from, pads| {
+        let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+        let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+        let pages = Pages { section: Section::Players, ..Pages::default() };
+        with_saves(&scene, &[], pads, |view| format!("{:?}", pages.build(&scene.s, &prefs, view).0))
+    };
+    assert!(shown(From::Game, 2).contains("Rumble controller"));
+    assert!(!shown(From::Game, 1).contains("Rumble controller"));
+    assert!(!shown(From::GamePage, 2).contains("Rumble controller"));
 }

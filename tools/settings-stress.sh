@@ -54,7 +54,7 @@ for game in $GAMES; do
 		log=$OUT/$game-$seed.log
 		(
 			cd "$work/cwd" || exit 1
-			# `launcher` stands for no game: the carousel, moved along, with
+			# `launcher` stands for no game: the launcher, moved along, with
 			# its live previews (which draw with the settings changed).
 			target="--game $game --input coin-start"
 			if [ "$game" = launcher ]; then

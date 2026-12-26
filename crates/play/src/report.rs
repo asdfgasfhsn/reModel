@@ -961,6 +961,29 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     launch(cmd)
 }
 
+/// Open the folder `dir` in the file manager.
+pub fn open_folder(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(dir);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(dir);
+        c
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(dir);
+        c
+    };
+    launch(cmd)
+}
+
 /// Show `file` in the file manager: its folder, with the file selected
 /// where the platform can (Windows, macOS).
 pub fn show_file(file: &Path) -> std::io::Result<()> {

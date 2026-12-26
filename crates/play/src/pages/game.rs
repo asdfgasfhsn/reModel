@@ -86,6 +86,14 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
                 t.ask_factory |= matches!(did, Did::Activate);
             })
         });
+        if playing {
+            let help = "Starts it again from power on. Its records, settings and save slots are kept.";
+            rows.push(out.row(cx, Row::action("reset", "Start the game over", "", true).help(help), &[], |t, did| {
+                if matches!(did, Did::Activate) {
+                    t.actions.push(Action::Reset);
+                }
+            }));
+        }
     }
     out.group("", rows);
 }
@@ -94,7 +102,13 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
 pub(super) fn players(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
     if seated(view) {
-        let row = Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP);
+        let alone = view.link.is_none() && view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) == 1);
+        let row = match alone {
+            true => {
+                Row::link(PLAYERS, "Rumble controller", "").help("Which controller gets the rumble. Every one plays.")
+            }
+            false => Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP),
+        };
         let row = out.row(cx, row, &[], |_, _| {});
         out.group("This cabinet", vec![row]);
     }

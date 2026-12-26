@@ -77,6 +77,9 @@ fn response(prefix: &str, name: &str, r: Response, help: &str) -> Vec<Row> {
     ]
 }
 
+/// The keys that switch full screen (`crate::fullscreen_key`).
+const FULLSCREEN: &str = if cfg!(target_os = "macos") { "Ctrl+Cmd+F / F11" } else { "F11" };
+
 /// The player's own shortcuts: what, the key, the pad's buttons, help.
 const FIXED: [(&str, &str, &[P], &str); 9] = [
     ("Esc menu", "Esc", &[P::Select, P::Start], "Pause the game and open the menu."),
@@ -87,7 +90,7 @@ const FIXED: [(&str, &str, &[P], &str); 9] = [
     ("Performance overlay", "F7", &[], "Show how fast the game runs."),
     ("Service and Test", "F1 / F2", &[], "The cabinet's own service and test buttons."),
     ("Operator menu", "", &[P::Select, P::West], "The cabinet's own settings."),
-    ("Full screen", "F11", &[], "Fill the screen, or go back to a window."),
+    ("Full screen", FULLSCREEN, &[], "Fill the screen, or go back to a window."),
 ];
 
 pub fn shortcuts(style: PadStyle) -> Vec<Group> {
