@@ -1474,8 +1474,8 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 - The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
   may not move at 15%: **Push again** or **I felt nothing** gets a stronger one.
 - A wheel may need more than 20% of its strength to move at all (one G29 did). The game's
-  weaker kicks, and its centring at 15%, may then not be felt: raise **Strength** and
-  **Centring** on the Wheel force page, a little at a time.
+  centring may then not be felt. After the test its weaker kicks start where your wheel
+  moved; for harder ones raise **Strength** a little at a time.
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
@@ -1488,9 +1488,9 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
 switch away. It sends at most 60% of the wheel's strength, force and centring together,
-and starts at **Strength 30% and Centring 15%** (of a quarter of the wheel's strength at
-most): raise them in small steps, hands on the wheel. Centring is a force the test does
-not try. It needs a spring effect from the
+and starts at **Strength 30% and Centring 60%** (of a quarter of the wheel's strength, so
+15% of full at most): raise them in small steps. Centring is a force the test does
+not try: hands on the wheel in your first race. It needs a spring effect from the
 driver; without one there is none. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is

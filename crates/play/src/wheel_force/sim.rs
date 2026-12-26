@@ -22,10 +22,16 @@ pub enum Hands {
 
 pub struct Wheel {
     /// kg m2, Nm at full force, Nm, Nm s/rad.
-    inertia: f32,
+    pub inertia: f32,
     full: f32,
-    friction: f32,
-    damping: f32,
+    pub friction: f32,
+    pub damping: f32,
+    /// How far out the centring reaches what is asked, degrees.
+    pub full_at: f32,
+    /// The spring sees where the wheel was this many steps ago (a driver
+    /// that works it out on the computer).
+    pub late: usize,
+    past: VecDeque<f32>,
     /// Degrees and degrees a second, right positive.
     pub angle: f32,
     speed: f32,
@@ -44,6 +50,9 @@ impl Wheel {
             full,
             friction,
             damping: 0.02,
+            full_at: CENTRING_FULL_AT,
+            late: 0,
+            past: VecDeque::new(),
             angle: 0.0,
             speed: 0.0,
             delay,
@@ -57,10 +66,16 @@ impl Wheel {
         self.queue.push_back(command);
         let c =
             if self.queue.len() > self.delay { self.queue.pop_front().unwrap_or_default() } else { Command::default() };
+        self.past.push_back(self.angle);
+        let seen = if self.past.len() > self.late {
+            self.past.pop_front().unwrap_or_default()
+        } else {
+            self.past.front().copied().unwrap_or_default()
+        };
         let mut motor = 0.0;
         if c.on {
             let push = if self.reversed { -c.push } else { c.push };
-            motor = (push - c.centring * (self.angle / CENTRING_FULL_AT).clamp(-1.0, 1.0)) * self.full;
+            motor = (push - c.centring * (seen / self.full_at).clamp(-1.0, 1.0)) * self.full;
         }
         let rad = |d: f32| d.to_radians();
         let mut torque = motor - self.damping * rad(self.speed);

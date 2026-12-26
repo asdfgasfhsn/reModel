@@ -892,9 +892,17 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
 - Total 60% of full, strength 30% to start and 60% at most, as on Linux (raised from 30%
-  and 5% after the report above, which felt nothing of them); centring starts at 15% of
-  its quarter, since the test does not try it. Set in `engine::Limits`. A wheel never
+  and 5% after the report above, which felt nothing of them); the centring setting starts at
+  60% of its quarter, so the game's most is 15% of the wheel's full strength (the road asks
+  5/7 of it, 11%). The test does not try it. Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
+- **The spring is weak near the middle** if the driver applies its coefficient as Microsoft
+  describes (force grows with the distance from the centre, the whole of it at the end of
+  travel): 11% is about 1% at 20 degrees out on a 900 degree wheel. How Logitech's driver
+  applies it is not known (no wheel). In the made-up wheel, 15% at the most comes to rest at
+  270 and 900 degrees with the spring up to 100 ms late, except on a rim with next to no
+  damping and 50 ms or more late at 270 degrees, which keeps swinging, slowly enough that
+  the swing guard may not see it.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
   wheel goes outward by a fifth of its half turn without coming back and is still out there
   1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.

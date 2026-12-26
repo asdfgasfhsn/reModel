@@ -263,8 +263,8 @@ impl Controls {
             named_stop: None,
         };
         let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low_centring(limits) {
-            "How much of the game's pull to the middle reaches the wheel. Low to start with: the test does not \
-                 try it. Raise it a little at a time."
+            "How much of the game's pull to the middle reaches the wheel. The test does not try it: hands on \
+                 the wheel in your first race."
         } else {
             "How much of the game's pull to the middle reaches the wheel."
         });

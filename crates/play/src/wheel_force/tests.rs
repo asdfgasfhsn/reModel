@@ -1138,6 +1138,43 @@ fn swing(wheel: &mut Wheel, seconds: f32, hands: Hands, mut force: impl FnMut(f3
         .collect()
 }
 
+/// The Windows starting centring at its most, on a light rim nobody holds,
+/// with a spring the computer works out late: it comes to rest.
+#[test]
+fn windows_centring_comes_to_rest_on_a_light_wheel() {
+    let centring = f32::from(Limits::of(true).centring) / 100.0 * CENTRING_MAX;
+    assert!((centring - 0.15).abs() < 1e-6);
+    // Turned over its range, degrees; its end of travel is half of it.
+    for turns in [270.0, 900.0] {
+        for late in [10, 50, 100] {
+            for (friction, damping) in [(0.17, 0.02), (0.02, 0.02), (0.02, 0.005), (0.005, 0.005)] {
+                for full_at in [turns / 2.0, 45.0] {
+                    let mut wheel = Wheel::new(false, late);
+                    (wheel.inertia, wheel.friction, wheel.damping) = (0.015, friction, damping);
+                    (wheel.full_at, wheel.late, wheel.angle) = (full_at, late, 90.0);
+                    let on = |_| Command { state: State::On, on: true, push: 0.0, centring };
+                    let angles = swing(&mut wheel, 20.0, Hands::Off, on);
+                    let most = |a: &[f32]| a.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                    let (early, end) = (most(&angles[..5000]), most(&angles[18_000..]));
+                    let rest = angles[18_000..].iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
+                    println!(
+                        "{turns} deg, late {late} ms, friction {friction}, damping {damping}, full at {full_at}: \
+                         out to {early:.0}, last 2 s {:.1} to {:.1}",
+                        rest.0, rest.1
+                    );
+                    // (Linear over the wheel's range, as DirectInput's spring
+                    // is described; the much stiffer one is only printed.)
+                    // (A rim with next to no damping and a spring 50 ms late
+                    // can keep swinging: docs/force-feedback.md.)
+                    if full_at > 45.0 && damping >= 0.02 {
+                        assert!(end <= 90.5 && rest.1 - rest.0 < 10.0, "swinging: {rest:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn t16_hands_off_it_comes_to_rest() {
     for strong in [false, true] {

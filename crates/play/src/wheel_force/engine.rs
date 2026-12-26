@@ -23,8 +23,9 @@ impl Limits {
     /// The one place the cap is set.
     pub const fn of(windows: bool) -> Limits {
         if windows {
-            // (Little centring to start with: the test does not try it.)
-            Limits { total: 0.60, strength: 60, default: 30, centring: 15 }
+            // (The most the game can ask is then 15% of the wheel's full
+            // strength: the test does not try the centring.)
+            Limits { total: 0.60, strength: 60, default: 30, centring: 60 }
         } else {
             Limits { total: 0.60, strength: 60, default: 30, centring: 100 }
         }

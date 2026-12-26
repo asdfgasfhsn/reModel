@@ -185,7 +185,7 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 fn on_windows_the_settings_start_at_30_and_little_centring() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
     d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
     assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
 }
@@ -198,7 +198,7 @@ fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let key = d.force.here().expect("a wheel").key;
     d.rig.j.set_wheel(key, old).unwrap();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
 }
 
 #[test]
