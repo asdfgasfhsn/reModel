@@ -8010,8 +8010,11 @@ impl Play {
         self.set_menu(false);
         self.session = None;
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
+        let asked = Instant::now();
         self.start_game_n(&set, from, players);
         let Some(s) = &self.session else { return };
+        // (How long the player waited on the load, for a report of a slow one.)
+        println!("start         {set}: ready in {} ms", asked.elapsed().as_millis());
         self.preview.failed.remove(&set);
         // (A state loaded has no start-up to cover; Continue with nothing
         // saved starts from power-on, and has.)
