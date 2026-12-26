@@ -219,6 +219,8 @@ pub struct View<'a> {
     pub progress: Option<f32>,
     /// Why it can't be previewed.
     pub no_preview: Option<&'a str>,
+    /// The chosen game's window while its preview is on the way.
+    pub window: Option<crate::kit::front::Window>,
     /// When its resume state was saved, if it has one.
     pub resume: Option<SystemTime>,
     /// The quick resume: the last game played and its latest state.
@@ -2320,6 +2322,7 @@ mod tests {
             preview: None,
             progress: None,
             no_preview: None,
+            window: None,
             resume: None,
             cont,
             menu_open,

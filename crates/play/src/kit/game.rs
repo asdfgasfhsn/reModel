@@ -100,6 +100,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     let foot = screen.bottom() - grid::HINT_H * s;
     let at = hero(screen, s);
     let r = between(page.from.unwrap_or(at), at, grown);
+    // (The preview window's size once the page has grown, inside its mount.)
+    let mount = if printed() { 8.0 * s } else { 0.0 };
+    ui.ctx().data_mut(|d| d.insert_temp(super::front::window_size_id(), at.shrink(mount).size()));
     light(ui, page, r, foot, s);
 
     let back = match cx.st.source {

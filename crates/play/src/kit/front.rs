@@ -74,7 +74,7 @@ pub enum Body {
 
 /// Where the picture is in a pane.
 pub use super::channel::screen_rect as picture_rect;
-pub use super::channel::{Channel, Item, LeftOff, Live};
+pub use super::channel::{window_size_id, Channel, Item, LeftOff, Live, Window};
 pub use super::together::Together;
 
 #[derive(Clone, Debug)]
@@ -386,8 +386,14 @@ pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
             }
         }
     }
-    if let Some(live) = c.live {
+    let window = c.window.filter(|w| chosen.is_some_and(|i| i.set == w.set));
+    if let Some(window) = window {
+        p.image(window.texture, full, uv, Color32::WHITE);
+    } else if let Some(live) = c.live {
         p.image(live.texture, full, live.uv, Color32::from_white_alpha((live.alpha * 255.0) as u8));
+    }
+    if c.no_preview {
+        super::channel::no_preview_label(cx.log, ui, cx.s, full);
     }
 }
 

@@ -246,6 +246,16 @@ impl Launcher {
         self.style == Style::Channels && self.mode == ViewMode::Channels && !self.together
     }
 
+    /// What the preview window shows of the chosen game while its preview is
+    /// on the way: the game, its poster and the poster with its title on (a
+    /// player's own cover: the same twice). None where no window is up.
+    pub fn window_art(&self) -> Option<(&'static romset::Game, egui::TextureId, egui::TextureId)> {
+        let up = self.mode == ViewMode::Channels && !self.together || self.page.is_some();
+        let card = self.cur.filter(|_| up && self.style == Style::Channels)?;
+        let item = self.item(card);
+        Some((self.version()?, item.poster?, item.titled.or(item.poster)?))
+    }
+
     /// What stands `by` places from the chosen game.
     fn item(&self, card: &'static romset::Game) -> Item {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
@@ -322,6 +332,7 @@ impl Launcher {
         });
         let live = shown_live.filter(|p| p.set == game.id);
         let gone = shown_live.filter(|p| p.set != game.id);
+        let window = view.window.filter(|w| w.set == game.id);
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
         // (Left alone, the title stays while something is being waited for.)
         if busy.is_some() {
@@ -354,6 +365,8 @@ impl Launcher {
             aspect: CHANNEL_SHAPE,
             live,
             gone,
+            window,
+            no_preview: view.no_preview.is_some(),
             row: self.row(),
             turn: self.turned,
             progress: busy,
@@ -1118,6 +1131,7 @@ mod tests {
             preview: None,
             progress: None,
             no_preview: None,
+            window: None,
             resume: None,
             cont: r.cont,
             menu_open: false,

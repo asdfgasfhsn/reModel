@@ -78,6 +78,33 @@ pub struct LeftOff {
     pub picture: Option<TextureId>,
 }
 
+/// The preview window's own picture, and the game it is of.
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    pub set: &'static str,
+    pub texture: TextureId,
+}
+
+/// The label of a window that will get no picture, at its foot's left, beside
+/// the poster.
+pub(super) fn no_preview_label(log: &mut Log, ui: &mut Ui, s: f32, window: Rect) {
+    let p = ui.painter().clone();
+    let mut pen = Pen::new(ui, s, log);
+    let job = pen.job("No preview", look(13.0, Face::Semi, pal().text));
+    let g = pen.wrapped(job, window.width(), 1);
+    let pad = vec2(7.0, 5.0) * s;
+    let size = g.size() + pad * 2.0;
+    let r = Rect::from_min_size(pos2(window.left() + 8.0 * s, window.bottom() - 8.0 * s - size.y), size);
+    p.rect_filled(r, 2.0 * s, pal().panel);
+    p.rect_stroke(r, 2.0 * s, Stroke::new(1.0 * s, pal().screen_edge), egui::StrokeKind::Inside);
+    pen.put(g, r.min + pad, Role::Other, 13.0, window);
+}
+
+/// Where the window's size on screen is kept for whoever draws it.
+pub fn window_size_id() -> Id {
+    Id::unique("preview-window-size")
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Channel {
     /// The picture's width over its height.
@@ -85,6 +112,11 @@ pub struct Channel {
     pub live: Option<Live>,
     /// The picture of the game just left, going from its screen.
     pub gone: Option<Live>,
+    /// The chosen game's window while its preview is on the way, drawn whole
+    /// elsewhere (`preview_window`): it stands for the poster and the picture.
+    pub window: Option<Window>,
+    /// The chosen game has no preview.
+    pub no_preview: bool,
     /// The row: how many places from the chosen game, and what stands there.
     pub row: Vec<(i32, Item)>,
     /// Counts the steps along the row, so a step can be told from a jump.
@@ -550,6 +582,11 @@ pub(super) fn draw(
     let lag = row.lag.drive(&ctx);
     let fresh = row.fresh.drive(&ctx);
     let screen = screen_rect(pane, c.aspect);
+    if !inert {
+        ctx.data_mut(|d| d.insert_temp(window_size_id(), screen.size()));
+    }
+    // Where the window is its own picture, the live one is in it.
+    let windowed = c.window.map(|w| w.set);
     let eye = EYE * s;
     let n = a_side(pane);
 
@@ -682,6 +719,10 @@ pub(super) fn draw(
                 p.add(Shape::mesh(face(&slot, eye, titled, span, (0.0, 1.0), whole, |_, _| shade)));
             }
         }
+        if let Some(w) = c.window.filter(|w| w.set == item.set && k == 0) {
+            let shade = tone(1.0, slot.alpha * closeness);
+            p.add(Shape::mesh(face(&slot, eye, w.texture, (0.0, 1.0), (0.0, 1.0), whole, |_, _| shade)));
+        }
         if item.stand_in || item.poster.is_none() {
             let mut pen = Pen::new(ui, s, log);
             let size = if closeness > 0.5 { 30.0 } else { 17.0 };
@@ -695,13 +736,14 @@ pub(super) fn draw(
             pen.put_centred(g, at, Role::Other, size, within);
         }
         // The picture itself, opening from a bright line.
-        if let Some(l) = c.live.filter(|l| l.set == item.set && k == 0) {
+        if let Some(l) = c.live.filter(|l| l.set == item.set && k == 0 && windowed != Some(l.set)) {
             let shown = opacity * closeness;
             if shown > 0.0 && tune > 0.0 {
                 // (Print puts the picture down: no bright line, no fade.)
                 let printed = crate::look::printed();
                 let open = if reduced || printed { 1.0 } else { 0.01 + 0.99 * (1.0 - (1.0 - tune).powi(3)) };
-                let fade = if reduced && !printed { tune } else { 1.0 };
+                // (With motion reduced the picture is swapped in.)
+                let fade = 1.0;
                 let down = (0.5 - open / 2.0, 0.5 + open / 2.0);
                 let uv = Rect::from_min_max(
                     pos2(l.uv.left(), l.uv.top() + l.uv.height() * down.0),
@@ -760,6 +802,9 @@ pub(super) fn draw(
         }
     }
 
+    if c.no_preview && !inert {
+        no_preview_label(log, ui, s, screen);
+    }
     // The first preview, being made.
     if let Some(done) = c.progress {
         let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 3.0 * s), screen.max);

@@ -2037,7 +2037,14 @@ The games before and after stand at its sides as posters, turned toward you:
 two a side on a 16:9 or wider window, one on a narrower one. Until the
 preview runs, the game's poster stands in the screen, and a thin line along
 the screen's lower edge fills while a first preview is being made; the
-picture then opens from a bright line. Left and right hand over: the screen
+picture then opens onto it. While it loads the screen is not still: a wire
+mesh in the game's colour lies over the poster and rings pass through it,
+from a quarter of a second in, so a quick preview shows none; the title stays
+clean on top. The picture opens from each square, the middle first. A game with no preview keeps its
+poster under the still pattern, labelled "No preview". The game page's
+picture does the same. Under reduced motion the pattern is still and the
+picture is swapped in; Horizon Still or Off leaves it moving, since it says
+something is loading. Left and right hand over: the screen
 turns away into its poster while the next swings round to the front (420 ms,
 shorter when you press quickly). Under reduced motion nothing travels.
 

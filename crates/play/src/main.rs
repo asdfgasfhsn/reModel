@@ -83,6 +83,7 @@ mod perfcheck;
 mod photo;
 mod playtime;
 mod preview;
+mod preview_window;
 mod rec;
 #[cfg(test)]
 mod recomplauncher;
@@ -2069,6 +2070,7 @@ struct Gpu {
     refresh: Option<f64>,
     overlay: Overlay,
     preview: Option<PreviewTarget>,
+    preview_window: Option<PreviewWindow>,
     /// The small copy of it that the launcher's light comes from.
     glow: Option<glow::Glow>,
     /// The settings screen's preview of the running game, while it is up.
@@ -2276,6 +2278,16 @@ struct PreviewState {
     failed: preview::Failed,
     /// The game whose preview is wanted (the selected card's).
     wanted: Option<String>,
+    /// The preview window's clocks while its preview is on the way.
+    window: preview_window::Clock,
+}
+
+/// The preview window drawn while its preview is on the way.
+struct PreviewWindow {
+    pass: preview_window::Pass,
+    target: Option<PreviewTarget>,
+    /// What is in the target.
+    drawn: Option<(preview_window::State, &'static str, [egui::TextureId; 2])>,
 }
 
 /// A named device's button, for wheel force: its stop button, and what the
@@ -3764,6 +3776,7 @@ impl Play {
             ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile(game.cabinet))
         });
         self.preview.shown = None;
+        self.preview.drawn_size = None;
         self.preview.leaving = None;
         self.sync.reset();
         self.reset_cost();
@@ -7866,6 +7879,74 @@ impl Play {
         }
     }
 
+    /// The preview window's own picture for this redraw, while the chosen
+    /// game's preview (`live`) is on the way or `failed`.
+    fn preview_window(
+        &mut self,
+        live: Option<&launcher::PreviewView>,
+        failed: bool,
+        fallback: egui::Vec2,
+        ppp: f32,
+    ) -> Option<kit::front::Window> {
+        let art = self.launcher.window_art();
+        let set = art.map(|a| a.0.id);
+        // (A picture only once the game has been drawn into it.)
+        let live = live.filter(|p| Some(p.set) == set && self.preview.drawn_size.is_some());
+        let now = self.started.elapsed().as_secs_f64();
+        let reduced = self.reduced_motion();
+        let state = self.preview.window.step(now, set, live.is_some(), failed, reduced)?;
+        let (game, poster, lettered) = art?;
+        let g = self.gpu.as_mut()?;
+        let ctx = g.overlay.ctx.clone();
+        let points: egui::Vec2 = ctx.data(|d| d.get_temp(kit::front::window_size_id())).unwrap_or(fallback);
+        let size = [(points.x * ppp).round().max(16.0) as u32, (points.y * ppp).round().max(16.0) as u32];
+        let scale = theme::scale(&ctx) * ppp;
+        let core = g.drawer.core();
+        let device = core.renderer.device();
+        let view_of = |id| Some(core.egui.texture(&id)?.texture.as_ref()?.create_view(&Default::default()));
+        let (poster_view, lettered_view) = (view_of(poster)?, view_of(lettered)?);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let w = g.preview_window.get_or_insert_with(|| PreviewWindow {
+            pass: preview_window::Pass::new(device, format),
+            target: None,
+            drawn: None,
+        });
+        if w.target.as_ref().is_none_or(|t| t.size != size) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("preview window"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let id = match &w.target {
+                Some(t) => {
+                    core.egui.update_egui_texture_from_wgpu_texture(device, &view, wgpu::FilterMode::Linear, t.id);
+                    t.id
+                }
+                None => core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear),
+            };
+            w.target = Some(PreviewTarget { _texture: texture, view, id, size });
+            w.drawn = None;
+        }
+        let target = w.target.as_ref()?;
+        let key = (state, game.id, [poster, lettered]);
+        let picture = live.and_then(|p| Some((&g.preview.as_ref()?.view, p.picture)));
+        // (Still dots are drawn once; a picture arriving changes each time.)
+        if picture.is_some() || w.drawn != Some(key) {
+            let how = preview_window::Drawing::mesh(game.kind);
+            let from = preview_window::Sources { poster: &poster_view, lettered: &lettered_view, picture };
+            let size = size.map(|v| v as f32);
+            w.pass.draw(device, core.renderer.queue(), &target.view, (size, scale), &state, &how, &from);
+            w.drawn = Some(key);
+        }
+        Some(kit::front::Window { set: game.id, texture: target.id })
+    }
+
     /// One redraw with the launcher open.
     fn launcher_frame(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
@@ -8274,7 +8355,10 @@ impl Play {
                 }
             }
             let shown = *self.preview.shown.get_or_insert(now);
+            // (A window that opens onto the picture does the fading in.)
+            let windowed = self.launcher.window_art().is_some();
             let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
+            let fade_in = if windowed { 1.0 } else { fade_in };
             let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
             let set = self.session.as_ref().map_or("", |s| s.game.id);
             let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
@@ -8304,7 +8388,10 @@ impl Play {
             let has_art = bezel::art_set(g).is_some();
             pages::bezel_now(self.values.bezel, &self.values.bezel_frame, &files, has_art)
         });
+        let fallback = [pw as f32 / ppp, ph as f32 / ppp].into();
+        let window = self.preview_window(preview_view.as_ref(), failed.is_some(), fallback, ppp);
         let view = launcher::View {
+            window,
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
             no_preview: failed.as_deref(),
@@ -8440,7 +8527,8 @@ impl Play {
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
         let bindings = &mut self.launcher_bindings;
-        let animating = launcher.animating() || self.session.is_some() || progress.is_some();
+        let animating =
+            launcher.animating() || self.session.is_some() || progress.is_some() || self.preview.window.moving();
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
@@ -8816,6 +8904,7 @@ impl Play {
             && !self.launcher_rested
             && !busy
             && !self.launcher.animating()
+            && !self.preview.window.moving()
             && !(self.launcher.horizon().is_some() && self.horizon.easing(self.started.elapsed().as_secs_f64()))
             && self.players.is_none()
             && self.keys.is_empty()
@@ -10034,6 +10123,7 @@ impl ApplicationHandler<Wake> for Play {
             refresh,
             overlay,
             preview: None,
+            preview_window: None,
             glow: None,
             live: None,
             ground: None,

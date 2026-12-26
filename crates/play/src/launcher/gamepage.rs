@@ -1023,6 +1023,7 @@ mod tests {
             preview: None,
             progress: None,
             no_preview: None,
+            window: None,
             resume: None,
             cont: None,
             menu_open: false,

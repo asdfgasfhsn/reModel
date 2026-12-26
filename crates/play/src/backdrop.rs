@@ -270,25 +270,24 @@ fn pass(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::look::pal;
 
     /// The backdrop as drawn: RGBA rows of `size`.
     fn render(device: &wgpu::Device, queue: &wgpu::Queue, params: &Params) -> Vec<u8> {
         let backdrop = Backdrop::new(device, wgpu::TextureFormat::Rgba8Unorm);
-        read(device, queue, params, |target| backdrop.draw(device, queue, target, params))
+        read(device, queue, params.size.map(|v| v as u32), |target| backdrop.draw(device, queue, target, params))
     }
 
     /// What `draw` leaves in a target of `params`' size.
-    fn read(
+    pub(crate) fn read(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        params: &Params,
+        [w, h]: [u32; 2],
         mut draw: impl FnMut(&wgpu::TextureView),
     ) -> Vec<u8> {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let [w, h] = params.size.map(|v| v as u32);
         let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -351,14 +350,17 @@ mod tests {
         let direct = render(&device, &queue, &still);
         let mut backdrop = Backdrop::new(&device, wgpu::TextureFormat::Rgba8Unorm);
         for (frame, kept) in [false, true, true].into_iter().enumerate() {
-            let got = read(&device, &queue, &still, |t| backdrop.draw_kept(&device, &queue, t, &still));
+            let got =
+                read(&device, &queue, still.size.map(|v| v as u32), |t| backdrop.draw_kept(&device, &queue, t, &still));
             assert!(got == direct, "frame {frame}");
             assert_eq!(backdrop.kept.is_some(), kept, "frame {frame}");
         }
         for moved in [Params { phase: 0.4, ..still }, Params { size: [320.0, 200.0], ..still }] {
             let want = render(&device, &queue, &moved);
             for frame in 0..2 {
-                let got = read(&device, &queue, &moved, |t| backdrop.draw_kept(&device, &queue, t, &moved));
+                let got = read(&device, &queue, moved.size.map(|v| v as u32), |t| {
+                    backdrop.draw_kept(&device, &queue, t, &moved)
+                });
                 assert!(got == want, "{moved:?} frame {frame}");
                 assert_eq!(backdrop.kept.is_some(), frame == 1);
             }
