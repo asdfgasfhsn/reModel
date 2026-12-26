@@ -1021,6 +1021,31 @@ fn a_short_window_keeps_four_rows_over_the_meters() {
     }
 }
 
+/// A page under the launcher's header that is only seen leaving has no hint
+/// bar of its own: the next place's stands still below it.
+#[test]
+fn a_leaving_page_draws_no_hint_bar() {
+    let row = Row::info("r", "A row", "").help("Help.");
+    let page = Page { groups: vec![Group::new("Rows", vec![Entry::Row(row)])], ..Page::default() };
+    let screen = Screen { layout: Layout::Page(page), over: None };
+    let ctx = gallery::context(vec2(1280.0, 720.0));
+    let mut kit = Kit::default();
+    let mut bar = |leaving: bool| {
+        kit.set_below_header(Some(0.0));
+        kit.set_leaving(leaving);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            kit.show(ui.ctx(), &screen, &Input::default());
+        });
+        out.textures_delta.clear();
+        kit.log.texts.iter().any(|t| t.ink.top() > 672.0)
+    };
+    assert!(bar(false) && !bar(true));
+}
+
 // ---- who has the keys ----
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {

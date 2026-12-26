@@ -55,7 +55,7 @@ impl Launcher {
         }
     }
 
-    pub(super) fn wall_data(&self) -> front::Wall {
+    pub(super) fn wall_data(&self, ctx: &egui::Context) -> front::Wall {
         let line = match (self.cur, self.version()) {
             (Some(card), Some(game)) => {
                 let mut facts = facts(game);
@@ -74,6 +74,7 @@ impl Launcher {
             cursor: self.index().unwrap_or(0),
             line,
             first_row: self.packed.1,
+            away: self.picture_away(ctx),
         }
     }
 }

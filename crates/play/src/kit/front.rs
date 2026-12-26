@@ -86,6 +86,8 @@ pub struct Wall {
     pub line: (String, String),
     /// The first row shown, when they scroll.
     pub first_row: usize,
+    /// The chosen tile's picture is on its way here: its place stands empty.
+    pub away: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,9 +185,10 @@ impl Kit {
             // The chosen one last, over the others' edges.
             let others = front.beside.iter().map(|(i, b)| (*i, b));
             for (i, body) in others.chain([(front.place, &front.body)]) {
-                let dx = (i as f32 - at) * step;
+                let Some(slot) = cx.st.marquee.slot(i) else { continue };
+                let dx = (slot - at) * step;
                 let r = pane.translate(vec2(dx, 0.0));
-                let shown = marquee::strength(i, at);
+                let shown = marquee::strength(slot, at);
                 let current = i == front.place;
                 if r.right() <= full.left() || r.left() >= full.right() || (!current && shown <= 0.0) {
                     continue;
@@ -282,12 +285,8 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
                 }
             }
         }
-        Body::Settings => {
-            let s = cx.s;
-            let pen = Pen::new(ui, s, cx.log);
-            pen.p.rect_filled(pane.shrink(1.0), 0.0, pen::PANEL);
-            pen.p.rect_stroke(pane.shrink(1.0), 0.0, egui::Stroke::new(1.0, pen::EDGE), egui::StrokeKind::Inside);
-        }
+        // (The menu's own page, drawn over this as it comes and goes.)
+        Body::Settings => {}
     }
 }
 
@@ -490,7 +489,11 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     if let Some(r) = big {
         pen.p
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
-        poster::draw(&mut pen, r, &w.tiles[cursor]);
+        if w.away {
+            pen.fill(r, 4.0, pen::SCREEN_BEHIND);
+        } else {
+            poster::draw(&mut pen, r, &w.tiles[cursor]);
+        }
         pen.focus(r, 4.0, false);
         if !cx.inert {
             cx.st.tile = Some(r);

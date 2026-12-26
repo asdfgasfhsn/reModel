@@ -138,10 +138,24 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
 
 /// The page's picture on its way back to where it came from: over the
 /// launcher, the live preview or the cover.
-pub fn leaving(ctx: &egui::Context, texture: egui::TextureId, uv: Rect, from: Rect, to: Rect, t: f32) {
+pub fn leaving(
+    ctx: &egui::Context,
+    texture: egui::TextureId,
+    uv: Rect,
+    // Set for a poster, which is not stretched.
+    aspect: Option<f32>,
+    (from, to): (Rect, Rect),
+    t: f32,
+) {
     let t = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("game-leaving")));
-    p.image(texture, between(from, to, t), uv, pen::shaded(255, 1.0 - t * t));
+    let mut at = between(from, to, t);
+    if let Some(aspect) = aspect {
+        let w = at.width().min(at.height() * aspect);
+        at = Rect::from_center_size(at.center(), egui::vec2(w, w / aspect));
+    }
+    // (Whole until it lands: its place stands empty till then.)
+    p.image(texture, at, uv, egui::Color32::WHITE);
 }
 
 /// The picture's light beside it and on the floor, as on its channel.

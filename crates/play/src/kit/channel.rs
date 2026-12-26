@@ -100,6 +100,9 @@ pub struct Channel {
     /// The header's and title's opacity, which the title block here leaves
     /// alone: nothing of it lies over the picture.
     pub shown: f32,
+    /// The chosen picture is elsewhere, on its way here: its screen stands
+    /// empty.
+    pub away: bool,
 }
 
 /// What the row keeps between frames.
@@ -533,6 +536,11 @@ pub(super) fn draw(
         let outline = slot.corners(eye);
         p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        if c.away && k == 0 {
+            let edge = pen::white((60.0 * slot.alpha) as u8);
+            p.add(Shape::closed_line(outline, Stroke::new(1.0 * s, edge)));
+            continue;
+        }
         if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
             let shade = tone(0.45, slot.alpha * closeness);
             let mesh = face(&slot, eye, blur, (0.0, 1.0), (0.0, 1.0), crop(2.0 / 3.0, aspect), |_, _| shade);

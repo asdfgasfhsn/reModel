@@ -792,6 +792,10 @@ impl Launcher {
                 picture.is_file().then_some((set, picture))
             })
             .collect();
+        // (An open page lists them too.)
+        if let Some(page) = &mut self.page {
+            (page.saves_for, page.used_for) = (None, None);
+        }
     }
 
     /// When `set`'s resume state was saved, as last read (no file is read).

@@ -80,6 +80,26 @@ impl Cover {
         Cover { began: now, wait, grow, veil, lift: Value::at_rest(1.0), words: Value::at_rest(0.0), lifting: false }
     }
 
+    /// The answer to the press, before anything is loaded: grown quickly and
+    /// held under its name. [`Cover::loaded`] says what follows.
+    pub fn press(now: f64, reduced: bool) -> Cover {
+        let mut cover = Cover::new(now, Some(u64::MAX), reduced);
+        cover.grow = Value::at_rest(0.0);
+        cover.grow.travel(1.0, Pace::Shift, now, reduced);
+        cover.words.fade(1.0, Pace::Shift, now, reduced);
+        cover
+    }
+
+    /// The picture is up: the load may hold the screen still.
+    pub fn grown(&self, now: f64) -> bool {
+        !self.grow.moving(now)
+    }
+
+    /// The game is loaded: the frame to wait for, or none to wait for.
+    pub fn loaded(&mut self, wait: Option<u64>) {
+        self.wait = wait;
+    }
+
     /// It is a start from power-on, with a board to cover.
     pub fn holds_back(&self) -> bool {
         self.wait.is_some()
@@ -193,6 +213,22 @@ mod tests {
         assert!(c.at(LIMIT - 0.1, 0, false).is_some());
         let _ = c.at(LIMIT, 0, false);
         assert_eq!(c.at(LIMIT + 0.5, 0, false), None);
+    }
+
+    #[test]
+    fn a_press_is_answered_before_the_load_and_the_cover_goes_on_after_it() {
+        let mut c = Cover::press(0.0, false);
+        assert!(!c.grown(0.0));
+        let _ = c.at(0.0, 0, false);
+        let l = c.at(0.25, 0, false).unwrap();
+        assert!(c.grown(0.25));
+        assert_eq!((l.grow, l.veil, l.words), (1.0, 1.0, 1.0));
+        // A long load, then nothing to wait for: it fades, it does not cut.
+        c.loaded(None);
+        assert!(c.at(3.0, 1, false).is_some_and(|l| l.veil > 0.9));
+        assert!(c.at(3.2, 8, false).is_some_and(|l| l.veil < 1.0 && l.veil > 0.0));
+        assert_eq!(c.at(3.5, 20, false), None);
+        assert!(Cover::press(0.0, true).grown(0.0), "reduced motion: there at once");
     }
 
     #[test]

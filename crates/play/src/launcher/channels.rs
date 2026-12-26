@@ -348,6 +348,7 @@ impl Launcher {
             version,
             drawing: self.covers.drawing(game.id),
             shown,
+            away: self.picture_away(ctx),
         }
     }
 
@@ -426,15 +427,14 @@ impl Launcher {
         let place = self.section().index();
         let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
             Section::Channels => Body::Channel(launcher.channel_data(ctx, view)),
-            Section::Wall => Body::Wall(launcher.wall_data()),
+            Section::Wall => Body::Wall(launcher.wall_data(ctx)),
             Section::Together => Body::Together(launcher.together_data()),
             Section::Settings => Body::Settings,
         };
-        // (The places beside are only seen while one slides to another; under
-        // Settings, not at all.)
+        // (The places beside are only seen while one slides to another.)
         let still = self.front.marquee_rests_at(ctx, place);
         let beside = (0..Section::ALL.len())
-            .filter(|&i| !still && i != place && place != Section::Settings.index())
+            .filter(|&i| !still && i != place)
             .map(|i| {
                 let mut body = body_of(self, ctx, i);
                 // (A channel seen at the side has no title to read.)
@@ -562,6 +562,26 @@ mod tests {
             r.frame(&[], Vec::new());
         }
         assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "arrived");
+    }
+
+    #[test]
+    fn going_to_settings_keeps_the_place_left_in_view() {
+        let mut r = rig(&SET, &["stcc"]);
+        let (view, ctx) = (tests_view(&r), r.ctx.clone());
+        r.l.settings_open = true;
+        let beside: Vec<usize> = r.l.front_data(&ctx, &view).beside.iter().map(|b| b.0).collect();
+        assert!(beside.contains(&Section::Channels.index()), "{beside:?}");
+    }
+
+    #[test]
+    fn back_from_the_page_the_picture_is_in_one_place() {
+        let mut r = rig(&SET, &["stcc"]);
+        let (view, ctx) = (tests_view(&r), r.ctx.clone());
+        r.press(1, Nav::Saves).press(1, Nav::Back);
+        assert!(r.l.channel_data(&ctx, &view).away, "on its way back: the channel's screen is empty");
+        assert!(r.l.wall_data(&ctx).away);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!r.l.channel_data(&ctx, &view).away, "landed");
     }
 
     #[test]

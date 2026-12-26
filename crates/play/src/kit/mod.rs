@@ -396,6 +396,17 @@ impl Kit {
         self.below_header = at;
     }
 
+    /// Where the place `i` stands in that row.
+    pub fn marquee_slot(&self, i: usize) -> Option<f32> {
+        self.st.marquee.slot(i)
+    }
+
+    /// The page under the header has been left and is only seen going: its
+    /// hint bar is not drawn, and it stops above where the next one's is.
+    pub fn set_leaving(&mut self, leaving: bool) {
+        self.st.leaving = leaving;
+    }
+
     /// Where the row of places under the header is, as a place's number.
     pub fn marquee_at(&self, ctx: &Context) -> f32 {
         self.st.marquee.at(ctx.input(|i| i.time))
@@ -509,6 +520,7 @@ impl Kit {
             full = full.translate(egui::vec2(dx, 0.0));
         }
         let time = ctx.input(|i| i.time);
+        self.st.shift = self.below_header.filter(|_| under_header).unwrap_or(0.0);
         self.log = log::Log::default();
         self.st.picture_box = false;
         let narrow = full.width() / s < grid::NARROW;
