@@ -457,7 +457,9 @@ impl Launcher {
         };
         let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
-        let poster = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
+        // (The same order as the channel's: a version's own cover first.)
+        let poster = self.covers.titled(game.id).or_else(|| self.posters.get(game.id));
+        let poster = poster.or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
         let look = Look { logo, poster };
         let mut screen = screen(page.tab, &info, &now, &page.saves, hero, look, page.from);
         let pad = (page.tab == CONTROLS).then(|| pad_figure(info.game, self.pad_style));

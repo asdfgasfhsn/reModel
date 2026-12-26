@@ -244,7 +244,10 @@ impl Launcher {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
         let cover = self.poster_of(card, game);
         let stand_in = cover.is_none() && self.covers.bare(game.id);
-        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile_titled(card.id));
+        // (A version's own cover is shown as it is: the lettered poster of
+        // its title must not stand in for it.)
+        let titled = self.covers.titled(game.id).or_else(|| self.posters.get(game.id));
+        let titled = titled.or_else(|| self.covers.tile_titled(card.id));
         Item {
             titled: titled.or(cover).map(|t| t.id()),
             set: game.id,
@@ -518,6 +521,30 @@ mod tests {
     /// The selected game is one the view lists.
     fn focused(r: &Rig) -> bool {
         r.l.index().is_some()
+    }
+
+    #[test]
+    fn a_version_s_own_cover_stands_in_place_of_the_lettered_poster() {
+        let mut r = rig(&["daytona", "daytonase"], &["daytona"]);
+        let version = romset::games::find("daytonase").unwrap();
+        let view = tests_view(&r);
+        r.l.apply(Click::SetVersion(version), &view, &mut r.actions);
+        settle(&mut r);
+        let card = r.l.cur.unwrap();
+        // (The covers are decoded on a thread of their own.)
+        for _ in 0..3000 {
+            if r.l.covers.tile_titled(card.id).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            r.frame(&[], Vec::new());
+        }
+        assert!(r.l.covers.tile_titled(card.id).is_some(), "the premise: the title has a lettered poster");
+        // As a cover of the player's own comes: no title baked for it.
+        let theirs = r.ctx.load_texture("theirs", egui::ColorImage::example(), egui::TextureOptions::LINEAR);
+        r.l.posters.insert(version.id.to_string(), theirs.clone());
+        r.l.covers.untitle(version.id);
+        assert_eq!(r.l.item(card).titled, Some(theirs.id()));
     }
 
     #[test]

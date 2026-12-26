@@ -175,6 +175,11 @@ impl Covers {
         self.games
     }
 
+    #[cfg(test)]
+    pub fn untitle(&mut self, set: &str) {
+        self.titled.remove(set);
+    }
+
     /// Drop every texture (the other launcher loads its own).
     pub fn clear(&mut self) {
         *self = Covers { dir: self.dir.take(), ..Covers::default() };
