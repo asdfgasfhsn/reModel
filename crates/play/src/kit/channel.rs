@@ -393,10 +393,9 @@ fn floor(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -
 /// it and on the floor down to `foot`. `live`: the light is the running
 /// game's, else its poster's.
 pub(super) fn light(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, live: f32) {
-    for (texture, strength) in [(texture, if live > 0.0 { LIT * live } else { LIT_STILL })] {
-        p.add(Shape::mesh(halo(screen, texture, strength)));
-        p.add(Shape::mesh(floor(screen, foot, s, texture, strength * 0.8)));
-    }
+    let strength = if live > 0.0 { LIT * live } else { LIT_STILL };
+    p.add(Shape::mesh(halo(screen, texture, strength)));
+    p.add(Shape::mesh(floor(screen, foot, s, texture, strength * 0.8)));
 }
 
 /// A poster `height` high turned as a neighbour in the row is, its middle at
