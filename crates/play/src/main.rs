@@ -8051,7 +8051,7 @@ impl Play {
             horizon: (screen.top()
                 + match quiet {
                     _ if !flat.floor_dots => horizon,
-                    q if q < 0.5 => 0.658,
+                    q if q < 0.5 => 0.645,
                     _ => 0.62,
                 } * screen.height())
                 / window.y,

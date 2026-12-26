@@ -102,7 +102,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     // Printed, a red field behind the right of the page, thickening to the
     // window's edge.
     if printed() {
-        let from = at.right() + (screen.right() - at.right()) * 0.45;
+        let from = at.right() + (screen.right() - at.right()) * 0.5;
         let field = Rect::from_min_max(pos2(from, at.top() + 140.0 * s), pos2(screen.right(), at.bottom() - 28.0 * s));
         let field = crate::stage::to_window(ui.ctx(), field);
         let mut pen = Pen::new(ui, s, cx.log);

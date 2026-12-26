@@ -459,10 +459,6 @@ fn floor(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -
 /// it and on the floor down to `foot`. `live`: the light is the running
 /// game's, else its poster's.
 pub(super) fn light(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, live: f32) {
-    // (Print has no glow: the picture stands on its block.)
-    if crate::look::printed() {
-        return;
-    }
     let strength = if live > 0.0 { LIT * live } else { LIT_STILL };
     cast(p, screen, foot, s, texture, strength);
 }
@@ -470,6 +466,10 @@ pub(super) fn light(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture:
 /// The screen's light in `texture`'s colours, round `lit` and on the floor to
 /// `foot`: a soft fall added to the scene, or a dot screen over it.
 fn cast(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, strength: f32) {
+    // (Print has no glow: the picture stands on its block.)
+    if crate::look::printed() {
+        return;
+    }
     if variants().dot_light {
         p.add(Shape::mesh(halo_dots(screen, s, texture, strength)));
         p.add(Shape::mesh(floor_dots(screen, foot, s, texture, strength * 0.8)));
