@@ -1034,6 +1034,13 @@ mod tests {
             mdns: true,
             broadcast: false,
         }];
+        // From Channels the filter, which is the Wall's, is left alone.
+        r.l.apply(Click::LanJoin, &tests_view(), &mut r.actions);
+        assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::Kind(romset::Kind::Racing)));
+        // From the Wall it gives way.
+        r.l.page = None;
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
         r.l.apply(Click::LanJoin, &tests_view(), &mut r.actions);
         assert_eq!((r.selected(), r.l.filter), ("vf2", Filter::All));
         assert!(r.l.index().is_some());

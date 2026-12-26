@@ -73,7 +73,8 @@ impl Launcher {
             filters: self.chips.iter().filter(|_| !lone).map(|f| f.label().to_string()).collect(),
             filter: self.chips.iter().position(|f| *f == self.filter).unwrap_or(0),
             tiles: self.grid.iter().map(|c| self.tile(c)).collect(),
-            cursor: self.index().unwrap_or(0),
+            // (Beside, while Channels has a game the filter leaves out.)
+            cursor: self.nearest_in_grid().unwrap_or(0),
             line,
             first_row: self.packed.1,
             away: self.picture_away(ctx),

@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **A filter now only affects the Wall**: Channels always has every game. If the Wall's filter leaves out the game you were on, the header says which one was chosen instead.
 - In the host's lobby the header no longer says who is hosting under the panel, and your own open lobby is not offered back to you.
 - **With a game's files missing or damaged, Continue is greyed** and the focus leaves it; your place is kept for when they are back.
 - The **Smooth modern** picture style is no longer tagged "Recommended": a new install starts on Arcade original.

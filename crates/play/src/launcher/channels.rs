@@ -73,9 +73,10 @@ impl Launcher {
 
     /// The card `by` places from the selected one, round the list.
     fn neighbour(&self, by: i32) -> Option<&'static romset::Game> {
-        let n = self.grid.len() as i32;
-        let at = self.index()? as i32;
-        Some(self.grid[(at + by).rem_euclid(n) as usize])
+        let n = self.every.len() as i32;
+        let cur = self.cur?;
+        let at = self.every.iter().position(|g| g.id == cur.id)? as i32;
+        Some(self.every[(at + by).rem_euclid(n) as usize])
     }
 
     /// The covers the screen needs: the channel's and its neighbours' in
@@ -192,8 +193,8 @@ impl Launcher {
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
-            // (A filter holds in both views, so B leaves it in both.)
-            Nav::Back if self.filter != Filter::All => self.set_filter(Filter::All),
+            // (The filter is the Wall's: Channels shows no sign of it.)
+            Nav::Back if wall && self.filter != Filter::All => self.set_filter(Filter::All),
             Nav::Back => clicks.push(Click::Quit),
             Nav::PrevFilter if wall => self.cycle_filter(-1),
             Nav::NextFilter if wall => self.cycle_filter(1),
@@ -274,7 +275,7 @@ impl Launcher {
 
     /// The row: the chosen game and those beside it, none twice.
     fn row(&self) -> Vec<(i32, Item)> {
-        let n = self.grid.len() as i32;
+        let n = self.every.len() as i32;
         let (before, after) = (((n - 1) / 2).min(4), (n / 2).min(4));
         (-before..=after).filter_map(|by| Some((by, self.item(self.neighbour(by)?)))).collect()
     }
@@ -407,7 +408,7 @@ impl Launcher {
         if wall && self.grid.len() > 1 {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
         } else if !wall {
-            if self.grid.len() > 1 {
+            if self.every.len() > 1 {
                 out.push(moving(Cap::Arrows, "Channel"));
             }
             if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
@@ -437,7 +438,7 @@ impl Launcher {
             out.push(entry(either(Cap::Y, "C"), &format!("Continue {name}"), Nav::Continue));
         }
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-        let back = if self.filter != Filter::All { "All games" } else { "Quit" };
+        let back = if wall && self.filter != Filter::All { "All games" } else { "Quit" };
         out.push(entry(either(Cap::B, "Esc"), back, Nav::Back));
         out
     }
@@ -468,13 +469,12 @@ impl Launcher {
             })
             .collect();
         let body = body_of(self, ctx, place);
-        let at = self.index().map_or(1, |i| i + 1);
+        let at = self.cur.and_then(|c| self.every.iter().position(|g| g.id == c.id)).map_or(1, |i| i + 1);
         let who = match (Section::ALL[place], shown == of) {
             (Section::Together | Section::Settings, _) => String::new(),
             (Section::Wall, true) => format!("{of} game{}", if of == 1 { "" } else { "s" }),
             (Section::Wall, false) => format!("{shown} of {of} games"),
-            (Section::Channels, true) => format!("{at} of {shown}"),
-            (Section::Channels, false) => format!("{} · {at} of {shown}", self.filter.label()),
+            (Section::Channels, _) => format!("{at} of {of}"),
         };
         let pad = self.pad_used;
         // (Together shows its hosts itself.)
@@ -502,7 +502,7 @@ impl Launcher {
             who,
             banner,
             hints: self.hints(view),
-            filtered: shown != of || noted,
+            filtered: (shown != of && self.mode == ViewMode::Wall) || noted,
             // (The lobby lies over it: one hint bar, and the panel's.)
             covered: view.menu_open || self.net_page.is_some(),
             dim: self.net_page.is_some(),
@@ -884,16 +884,72 @@ mod tests {
     }
 
     #[test]
-    fn b_leaves_a_filter_in_both_views_before_it_asks_to_quit() {
-        for view in [ViewMode::Channels, ViewMode::Wall] {
-            let mut r = rig(&SET, &["stcc"]);
-            r.l.set_mode(view);
-            r.l.set_filter(Filter::Kind(romset::Kind::Racing));
-            settle(&mut r);
-            assert!(r.l.front.painted("All games"), "{view:?}");
-            r.press(1, Nav::Back);
-            assert_eq!(r.l.filter, Filter::All, "{view:?}");
-            assert!(r.actions.is_empty(), "{view:?}: {} actions", r.actions.len());
+    fn b_leaves_a_filter_on_the_wall_before_it_asks_to_quit() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        settle(&mut r);
+        assert!(r.l.front.painted("All games"));
+        r.press(1, Nav::Back);
+        assert_eq!(r.l.filter, Filter::All);
+        assert!(r.actions.is_empty(), "{} actions", r.actions.len());
+    }
+
+    /// The filter is the Wall's: Channels has every game, says nothing of
+    /// it, and B there goes straight to quitting.
+    #[test]
+    fn channels_has_every_game_whatever_the_filter_is() {
+        let mut r = rig(&SET, &["stcc"]);
+        let all = r.l.every.len();
+        r.l.set_mode(ViewMode::Wall);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        assert!(r.l.grid.len() < all);
+        r.l.set_mode(ViewMode::Channels);
+        settle(&mut r);
+        let ctx = r.ctx.clone();
+        let view = tests_view(&r);
+        let front = r.l.front_data(&ctx, &view);
+        assert!(front.who.ends_with(&format!(" of {all}")) && !front.filtered, "{}", front.who);
+        assert!(!r.l.front.painted("All games"));
+        let first = r.l.cur.unwrap().id;
+        r.press(all, Nav::Right);
+        assert_eq!(r.l.cur.unwrap().id, first, "round every game");
+        r.press(1, Nav::Back);
+        assert!(matches!(r.actions[..], [Action::AskQuit]));
+        assert_eq!(r.l.filter, Filter::Kind(romset::Kind::Racing), "kept for the Wall");
+        // Nor does a filter that matches nothing.
+        r.l.filter = Filter::Recent;
+        r.l.recent.clear();
+        r.l.relist();
+        assert!(r.l.grid.is_empty());
+        r.press(1, Nav::Right);
+        assert_eq!(r.l.index().is_some(), true);
+    }
+
+    /// To a Wall that lacks the chosen game: the next by title stands in and
+    /// the header says which; back unmoved, Channels has its own again.
+    #[test]
+    fn a_wall_without_the_chosen_game_says_what_it_chose() {
+        let mut r = rig(&SET, &[]);
+        r.l.set_mode(ViewMode::Channels);
+        r.l.set_filter(Filter::Kind(romset::Kind::Racing));
+        r.l.select_set("vf2");
+        settle(&mut r);
+        r.press(1, Nav::NextGroup);
+        assert_eq!(r.l.mode, ViewMode::Wall);
+        let chose = r.l.cur.unwrap();
+        assert_eq!(chose.kind, romset::Kind::Racing);
+        let note = r.l.note.clone().unwrap().0;
+        assert!(note.contains(chose.title) && note.contains("Virtua Fighter 2"), "{note}");
+        r.press(1, Nav::PrevGroup);
+        assert_eq!(r.selected(), "vf2");
+        // Moved on the Wall, the choice goes with the player.
+        r.press(1, Nav::NextGroup);
+        r.press(1, Nav::Left).press(1, Nav::Right).press(1, Nav::Left);
+        let there = r.l.cur.unwrap().id;
+        r.press(1, Nav::PrevGroup);
+        if there != chose.id {
+            assert_eq!(r.l.cur.unwrap().id, there);
         }
     }
 
@@ -1007,7 +1063,7 @@ mod tests {
     #[test]
     fn a_channel_steps_games_and_versions_round() {
         let mut r = rig(&["daytona", "daytonase", "hotd", "vf2"], &["daytona"]);
-        let (n, first) = (r.l.grid.len(), r.l.cur.unwrap().id);
+        let (n, first) = (r.l.every.len(), r.l.cur.unwrap().id);
         r.press(n, Nav::Right);
         assert_eq!(r.l.cur.unwrap().id, first);
         r.press(1, Nav::Left).press(1, Nav::Right);
@@ -1132,7 +1188,8 @@ mod tests {
         r.l.select_set("srallyc");
         r.l.set_filter(Filter::Kind(romset::Kind::Racing));
         assert_eq!(r.selected(), "srallyc");
-        // And coming back from a game the filter does not have shows all.
+        // And coming back to the Wall from a game the filter does not have
+        // shows all.
         r.l.set_games(&games(&ids), &["vf2".to_string()]);
         r.l.select_set("vf2");
         settle(&mut r);

@@ -359,7 +359,13 @@ pub struct Launcher {
     /// The carousel's games (everything, the played first) and the grid's
     /// (filtered, sorted).
     carousel: Vec<&'static romset::Game>,
+    /// The filtered list: the Wall's (and Classic's grid's).
     grid: Vec<&'static romset::Game>,
+    /// Every card A to Z: Channels', which no filter touches.
+    every: Vec<&'static romset::Game>,
+    /// Channels' game, and the one the Wall chose in its place for its
+    /// filter leaving that one out: coming back unmoved restores it.
+    stood_in: Option<(&'static romset::Game, &'static romset::Game)>,
     /// The selected game.
     cur: Option<&'static romset::Game>,
     /// When the selection last changed.
@@ -483,6 +489,8 @@ impl Default for Launcher {
             chips: vec![Filter::All],
             carousel: Vec::new(),
             grid: Vec::new(),
+            every: Vec::new(),
+            stood_in: None,
             cur: None,
             selected_at: Instant::now(),
             slide: 0.0,
@@ -665,6 +673,9 @@ impl Launcher {
         // covers are not read again. A scan says so itself: `rescanned`.)
         let changed = !games.iter().map(|g| g.id).eq(self.all.iter().map(|g| g.id));
         self.all = games.to_vec();
+        if changed {
+            self.stood_in = None;
+        }
         self.cards = library::cards(games);
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
         self.recent = recent.to_vec();
@@ -685,8 +696,9 @@ impl Launcher {
             Style::Classic => self.carousel.first().copied(),
             // Channels opens on the game last played.
             Style::Channels => {
-                let last = recent.iter().find_map(|r| self.grid.iter().copied().find(|c| library::is_version_of(r, c)));
-                last.or_else(|| self.grid.first().copied())
+                let list = self.view_list();
+                let last = recent.iter().find_map(|r| list.iter().copied().find(|c| library::is_version_of(r, c)));
+                last.or_else(|| list.first().copied())
             }
         };
         self.cur = keep.or(first);
@@ -748,13 +760,15 @@ impl Launcher {
         // Channels' two views have one order, A to Z.
         let sort = if self.style == Style::Channels { Sort::AtoZ } else { self.sort };
         self.grid = library::list(&self.cards, &self.recent, self.filter, sort);
+        self.every = library::list(&self.cards, &self.recent, Filter::All, Sort::AtoZ);
     }
 
     /// The games the current view lists.
     fn view_list(&self) -> &[&'static romset::Game] {
         match self.mode {
             ViewMode::Carousel => &self.carousel,
-            ViewMode::Grid | ViewMode::Channels | ViewMode::Wall => &self.grid,
+            ViewMode::Channels => &self.every,
+            ViewMode::Grid | ViewMode::Wall => &self.grid,
         }
     }
 
@@ -826,6 +840,7 @@ impl Launcher {
     /// panel says why.
     fn play_card(&mut self, card: &'static romset::Game, no_preview: Option<&str>, actions: &mut Vec<Action>) {
         let set = library::chosen_version(card, &self.versions_of(card), &self.chosen).id;
+        self.stood_in = None;
         // (What was found wrong is the chosen game's.)
         let broken =
             no_preview.and_then(channels::broken_file).is_some() && self.version().is_some_and(|g| g.id == set);
@@ -851,7 +866,6 @@ impl Launcher {
         }
     }
 
-    /// In Channels a filter that leaves the selected game out gives way.
     /// Go to the game `lan_hosts[i]` hosts, its panel on Join.
     fn join_found(&mut self, i: usize, actions: &mut Vec<Action>) {
         let Some(f) = self.lan_hosts.get(i).cloned() else { return };
@@ -869,6 +883,8 @@ impl Launcher {
         }
     }
 
+    /// On the Wall a filter that leaves the selected game out gives way
+    /// (Channels lists every game, whatever the filter).
     fn filter_gives_way(&mut self) {
         if self.style == Style::Channels && self.index().is_none() {
             self.set_filter(Filter::All);
@@ -951,12 +967,34 @@ impl Launcher {
         }
         self.mode = mode;
         self.slide = 0.0;
+        // Unmoved on the Wall since it stood another in: Channels has its own again.
+        if let Some((was, instead)) = self.stood_in.take() {
+            if mode == ViewMode::Channels && self.cur.is_some_and(|c| c.id == instead.id) {
+                self.select(was);
+            }
+        }
         if self.index().is_none() {
-            if let Some(first) = self.view_list().first().copied() {
-                self.select(first);
+            let was = self.cur;
+            let near = self.nearest_in_grid().map(|i| self.grid[i]);
+            if let Some(near) = near.or_else(|| self.view_list().first().copied()) {
+                self.select(near);
+                if let (ViewMode::Wall, Some(was)) = (mode, was) {
+                    self.stood_in = Some((was, near));
+                    self.say(format!("{} isn't in {}: chose {}", was.title, self.filter.label(), near.title));
+                }
             }
         }
         self.pending_focus = Some((self.selected_id(), 6));
+    }
+
+    /// Where the chosen game stands in the filtered list, or else the first
+    /// after it by title (the last, past the end).
+    fn nearest_in_grid(&self) -> Option<usize> {
+        let cur = self.cur?;
+        let exact = self.grid.iter().position(|g| g.id == cur.id);
+        exact
+            .or_else(|| self.grid.iter().position(|g| (g.title, g.id) > (cur.title, cur.id)))
+            .or_else(|| self.grid.len().checked_sub(1))
     }
 
     /// Show the games `filter` keeps (when it is among the chips).
@@ -965,6 +1003,7 @@ impl Launcher {
             return;
         }
         self.filter = filter;
+        self.stood_in = None;
         self.relist();
         if self.mode != ViewMode::Carousel && self.index().is_none() {
             if let Some(first) = self.grid.first().copied() {
@@ -1008,7 +1047,7 @@ impl Launcher {
     /// whose backdrop is its own.
     pub fn horizon(&self) -> Option<(usize, usize, Option<romset::Kind>)> {
         (self.style == Style::Channels)
-            .then(|| (self.index().unwrap_or(0), self.grid.len(), self.selected().map(|g| g.kind)))
+            .then(|| (self.index().unwrap_or(0), self.view_list().len(), self.selected().map(|g| g.kind)))
     }
 
     /// The games the grid lists now, and how many there are in all.

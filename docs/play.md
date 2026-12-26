@@ -2056,6 +2056,9 @@ scrolls by rows, the next row's edge in view. Above are the filters
 for each kind there is a game of; and the board families, where the games span
 two). Under it, the chosen game's name, board, year, kind and versions. The
 first time, before anything has been played, the launcher opens here.
+The filter is the Wall's alone: Channels always has every game. Going to a
+Wall that leaves out the game you were on, the next one by title is chosen and
+the header says which; go back without moving and Channels has yours again.
 
 | | Channel | Wall | Keys | Mouse |
 |---|---|---|---|---|
@@ -2066,7 +2069,7 @@ first time, before anything has been played, the launcher opens here.
 | Places | LB, RB | LB, RB | Q, E | the plates |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
-| Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
+| Back | B: quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
 
 A goes on from where the **chosen version** was: the newest of where you
 left off, the quick save and the slots, and the hint bar says **Continue**.
