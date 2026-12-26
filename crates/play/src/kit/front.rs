@@ -15,7 +15,7 @@ use super::poster::{self, Tile};
 use super::spec::Tab;
 use super::{Cx, Kit, Press, Source};
 use crate::launcher::Nav;
-use crate::look::pal;
+use crate::look::{pal, variants};
 use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId, Ui};
 
 /// The filters' band and the Wall's name line, design points, the Wall's
@@ -514,6 +514,9 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         tile_click(&resp, i, false, out);
     }
     if let Some(r) = big {
+        if variants().block_focus {
+            pen.p.rect_filled(r.translate(vec2(9.0, 9.0) * s), 0.0, pal().block);
+        }
         pen.p
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
         poster::draw(&mut pen, r, &w.tiles[cursor]);

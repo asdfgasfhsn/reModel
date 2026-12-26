@@ -7,7 +7,7 @@ use super::grid;
 use super::log::{Log, Role};
 use super::motion::{self, Pace, Value};
 use super::pen::{self, look, At, Face, Pen};
-use crate::look::pal;
+use crate::look::{pal, variants};
 use egui::{pos2, vec2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureId, Ui};
 
 /// The header's height, design points.
@@ -183,7 +183,12 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
         let l = look(18.0, Face::Title, if lit { pal().on_plate } else { pal().text_dim });
         let w = pen.width(name, l) + 2.0 * PLATE_PAD * s;
         let r = Rect::from_min_size(pos2(x, band.top() + PLATE_TOP * s), vec2(w, PLATE_H * s));
-        if lit {
+        if lit && variants().flat_plate {
+            chosen = r;
+            let block = plate(r.translate(vec2(5.0, 5.0) * s));
+            pen.p.add(Shape::convex_polygon(block, pal().block, Stroke::NONE));
+            pen.p.add(Shape::convex_polygon(plate(r), pal().plate_lit, Stroke::NONE));
+        } else if lit {
             chosen = r;
             // A glow: two soft strokes under the edge.
             for (width, alpha) in [(9.0, 22.0), (4.5, 55.0)] {
@@ -193,8 +198,9 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
             let edge = Stroke::new(1.5 * s, pal().accent.gamma_multiply(flicker));
             pen.p.add(Shape::convex_polygon(plate(r), pal().plate_lit.gamma_multiply(flicker), edge));
         } else {
-            let edge = Stroke::new(1.5 * s, pen::white(41));
-            pen.p.add(Shape::convex_polygon(plate(r), pen::white(8), edge));
+            let edge = Stroke::new(1.5 * s, pal().plate_edge);
+            let fill = if variants().flat_plate { Color32::TRANSPARENT } else { pen::white(8) };
+            pen.p.add(Shape::convex_polygon(plate(r), fill, edge));
         }
         let base = pen.centre_baseline(r.center().y, 18.0);
         pen.text(name, l, At::Centre, r.center().x, base, None, Role::Value, band);
@@ -209,7 +215,7 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     }
     // The rail, and the lit length of it under the chosen plate.
     let y = band.bottom() - 1.0 * s;
-    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, pen::red(140)));
+    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, pal().rail));
     let (to_x, to_w) = (chosen.left() - 4.0 * s, chosen.width() + 8.0 * s);
     if state.sized != (full.width(), full.height()) {
         state.sized = (full.width(), full.height());
@@ -219,10 +225,14 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     state.rail_x.travel(to_x, Pace::Shift, now, reduced);
     state.rail_w.travel(to_w, Pace::Shift, now, reduced);
     let lit = Rect::from_min_size(pos2(state.rail_x.drive(&ctx), y - 2.0 * s), vec2(state.rail_w.drive(&ctx), 4.0 * s));
-    for (grow, alpha) in [(5.0, 30), (2.0, 70)] {
-        pen.p.rect_filled(lit.expand(grow * s), (2.0 + grow) * s, pen::red(alpha));
+    if variants().flat_plate {
+        pen.p.rect_filled(lit.expand2(vec2(0.0, 1.0 * s)), 0.0, pal().rail_lit);
+    } else {
+        for (grow, alpha) in [(5.0, 30), (2.0, 70)] {
+            pen.p.rect_filled(lit.expand(grow * s), (2.0 + grow) * s, pen::red(alpha));
+        }
+        pen.p.rect_filled(lit, 2.0 * s, pen::red(255));
     }
-    pen.p.rect_filled(lit, 2.0 * s, pen::red(255));
     // At the right, what is shown or who is hosting.
     let base = pen.centre_baseline(mid, grid::TEXT);
     let room = right - end - 24.0 * s;

@@ -4,7 +4,7 @@
 
 use super::grid;
 use super::log::{Log, Role, Text};
-use crate::look::pal;
+use crate::look::{pal, variants};
 use crate::theme;
 use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape, Stroke, StrokeKind};
 use std::sync::Arc;
@@ -229,12 +229,21 @@ impl<'a> Pen<'a> {
 
     pub fn fill(&mut self, r: Rect, radius: f32, fill: Color32) {
         self.painted(r);
-        self.p.rect_filled(r, radius * self.s, fill);
+        self.p.rect_filled(r, self.corner(radius), fill);
+    }
+
+    /// A corner of `radius` design points, in this look.
+    pub fn corner(&self, radius: f32) -> f32 {
+        if variants().square {
+            0.0
+        } else {
+            radius * self.s
+        }
     }
 
     pub fn outline(&mut self, r: Rect, radius: f32, width: f32, colour: Color32) {
         self.painted(r);
-        self.p.rect_stroke(r, radius * self.s, Stroke::new(width * self.s, colour), StrokeKind::Inside);
+        self.p.rect_stroke(r, self.corner(radius), Stroke::new(width * self.s, colour), StrokeKind::Inside);
     }
 
     pub fn hline(&self, x: egui::Rangef, y: f32) {
@@ -251,7 +260,7 @@ impl<'a> Pen<'a> {
         }
         self.p.rect_stroke(
             r.expand(self.px(1.0)),
-            (radius + 1.0) * self.s,
+            self.corner(radius + 1.0),
             Stroke::new(3.0 * self.s, pal().accent),
             StrokeKind::Outside,
         );

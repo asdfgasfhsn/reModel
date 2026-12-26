@@ -66,6 +66,40 @@ fn frames() -> String {
     out + "];\n"
 }
 
+/// The Three inks look's frames, `assets/looks/three-inks/bezels/NAME.webp`
+/// with `NAME.txt` and the side panels `NAME-wing.webp`, as a static table
+/// `INK_FRAMES` of (name, art, sidecar, wing).
+fn ink_frames() -> String {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let dir = Path::new(&manifest).join("../../assets/looks/three-inks/bezels");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let read = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let mut names: Vec<String> = read
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "txt"))
+        .filter_map(|e| Some(e.path().file_stem()?.to_str()?.to_string()))
+        .collect();
+    names.sort();
+    let mut out = String::from(
+        "/// The Three inks frames: (name, art, sidecar text, side panel).\n\
+         pub static INK_FRAMES: &[(&str, &[u8], &str, &[u8])] = &[\n",
+    );
+    for n in names {
+        let file = |name: String| {
+            let path = dir.join(name);
+            println!("cargo:rerun-if-changed={}", path.display());
+            path.canonicalize().unwrap_or_else(|e| panic!("{}: {e}", path.display())).display().to_string()
+        };
+        out += &format!(
+            "    ({n:?}, include_bytes!({:?}), include_str!({:?}), include_bytes!({:?})),\n",
+            file(format!("{n}.webp")),
+            file(format!("{n}.txt")),
+            file(format!("{n}-wing.webp")),
+        );
+    }
+    out + "];\n"
+}
+
 /// `assets/cabinets/<set>.cab.json` as a static table `CABINETS` of (set,
 /// text): the launcher's cabinet drawings (`drawing.rs`).
 fn cabinets() -> String {
@@ -114,5 +148,6 @@ fn main() {
     );
     std::fs::write(out.join("ink_posters.rs"), ink).unwrap();
     std::fs::write(out.join("frames.rs"), frames()).unwrap();
+    std::fs::write(out.join("ink_frames.rs"), ink_frames()).unwrap();
     std::fs::write(out.join("cabinets.rs"), cabinets()).unwrap();
 }

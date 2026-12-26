@@ -10,7 +10,7 @@
 //! alpha adds), from a small copy of the picture, so the picture itself is
 //! never tinted or covered.
 
-use crate::look::pal;
+use crate::look::{pal, variants};
 use std::sync::Arc;
 
 use super::grid;
@@ -362,6 +362,71 @@ fn halo(screen: Rect, texture: TextureId, strength: f32) -> Mesh {
     mesh
 }
 
+/// The light round the screen as a dot screen: the same colours and reach,
+/// each dot the colour of the picture's nearest edge, drawn over (not added).
+fn halo_dots(screen: Rect, s: f32, texture: TextureId, strength: f32) -> Mesh {
+    let mut mesh = Mesh::with_texture(texture);
+    let reach = screen.height() * REACH;
+    let pitch = 8.0 * s;
+    let outer = screen.expand(reach);
+    let across = (outer.width() / pitch) as usize + 1;
+    let down = (outer.height() / pitch) as usize + 1;
+    for j in 0..down {
+        for i in 0..across {
+            let at = outer.min + vec2(i as f32, j as f32) * pitch;
+            if screen.contains(at) {
+                continue;
+            }
+            let near = pos2(at.x.clamp(screen.left(), screen.right()), at.y.clamp(screen.top(), screen.bottom()));
+            let part = at.distance(near) / reach;
+            let light = FALL.windows(2).find(|w| part <= w[1].0).map_or(0.0, |w| {
+                let t = (part - w[0].0) / (w[1].0 - w[0].0);
+                w[0].1 + (w[1].1 - w[0].1) * t
+            });
+            let u = ((near.x - screen.left()) / screen.width()).clamp(INSET, 1.0 - INSET);
+            let v = ((near.y - screen.top()) / screen.height()).clamp(INSET, 1.0 - INSET);
+            dot(&mut mesh, at, 1.7 * s, pos2(u, v), DOTS * strength * light);
+        }
+    }
+    mesh
+}
+
+/// The floor's light as dots, a little coarser.
+fn floor_dots(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -> Mesh {
+    let mut mesh = Mesh::with_texture(texture);
+    let half = screen.width() / 2.0 + 170.0 * s;
+    let depth = (bottom - screen.bottom()).max(1.0);
+    let pitch = 10.0 * s;
+    for j in 0..(depth / pitch) as usize + 1 {
+        for i in 0..(2.0 * half / pitch) as usize + 1 {
+            let at = pos2(screen.center().x - half + i as f32 * pitch, screen.bottom() + (j as f32 + 0.5) * pitch);
+            let (a, t) = ((at.x - screen.center().x) / half, (at.y - screen.bottom()) / depth);
+            let w = (1.0 - (a * a + t * t).sqrt()).max(0.0);
+            let u = ((at.x - screen.left()) / screen.width()).clamp(INSET, 1.0 - INSET);
+            dot(&mut mesh, at, 2.0 * s, pos2(u, 1.0 - INSET), DOTS * strength * w);
+        }
+    }
+    mesh
+}
+
+/// A dot covers less than the light it stands for, so it is drawn stronger.
+const DOTS: f32 = 1.8;
+
+/// A six-sided dot, its whole face the texture's colour at `uv`.
+fn dot(mesh: &mut Mesh, at: Pos2, radius: f32, uv: Pos2, alpha: f32) {
+    if alpha < 0.04 {
+        return;
+    }
+    let color = tone(1.0, alpha.min(1.0));
+    let first = mesh.vertices.len() as u32;
+    for (x, y) in [(1.0, 0.0), (0.5, 0.866), (-0.5, 0.866), (-1.0, 0.0), (-0.5, -0.866), (0.5, -0.866)] {
+        mesh.vertices.push(egui::epaint::Vertex { pos: at + vec2(x, y) * radius * 1.1, uv, color });
+    }
+    for k in 1..5 {
+        mesh.add_triangle(first, first + k, first + k + 1);
+    }
+}
+
 /// The screen's light on the floor under it, from the picture's foot.
 fn floor(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -> Mesh {
     const ACROSS: usize = 12;
@@ -452,7 +517,7 @@ pub(super) fn draw(
 
     let p = ui.painter().clone();
     // A faint wash of the poster's colours behind it all.
-    if let Some(blur) = chosen.and_then(|i| i.blur) {
+    if let Some(blur) = chosen.and_then(|i| i.blur).filter(|_| !variants().paper_sky) {
         let r = pane.with_max_y(screen.bottom());
         let uv = crop(2.0 / 3.0, r.width() / r.height());
         let mut mesh = Mesh::with_texture(blur);
@@ -475,8 +540,13 @@ pub(super) fn draw(
     let lit_at = slot_at(lag, screen, s, n);
     let lit_rect = Rect::from_center_size(lit_at.centre, lit_at.size);
     for &(texture, strength) in &lights {
-        p.add(Shape::mesh(halo(lit_rect, texture, strength)));
-        p.add(Shape::mesh(floor(screen, pane.bottom(), s, texture, strength * 0.8)));
+        if variants().dot_light {
+            p.add(Shape::mesh(halo_dots(lit_rect, s, texture, strength)));
+            p.add(Shape::mesh(floor_dots(screen, pane.bottom(), s, texture, strength * 0.8)));
+        } else {
+            p.add(Shape::mesh(halo(lit_rect, texture, strength)));
+            p.add(Shape::mesh(floor(screen, pane.bottom(), s, texture, strength * 0.8)));
+        }
     }
 
     // The row, the farthest first.
@@ -493,7 +563,7 @@ pub(super) fn draw(
         let closeness = (1.0 - o.abs()).clamp(0.0, 1.0);
         let aspect = slot.size.x / slot.size.y;
         // Its reflection, the foot of it on the floor.
-        if closeness < 1.0 {
+        if closeness < 1.0 && !variants().floor_dots {
             // (Without its title where that is to be had, and gone soon:
             // lettering upside down draws the eye.)
             if let Some(poster) = item.poster.or(item.titled) {
@@ -511,6 +581,13 @@ pub(super) fn draw(
         }
         // Behind it all, black, with a soft fall of shadow.
         let outline = slot.corners(eye);
+        // The solid block behind the chosen screen, where the look has one.
+        if variants().block_focus && closeness > 0.0 {
+            let by = vec2(9.0, 9.0) * s;
+            let block = outline.iter().map(|p| *p + by).collect();
+            let colour = pal().block.gamma_multiply(slot.alpha * closeness);
+            p.add(Shape::convex_polygon(block, colour, Stroke::NONE));
+        }
         p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
@@ -577,9 +654,14 @@ pub(super) fn draw(
                 p.add(Shape::mesh(mesh));
             }
         }
-        // A thin plain edge.
-        let edge = pen::white((60.0 * slot.alpha * (0.6 + 0.4 * closeness)) as u8);
-        p.add(Shape::closed_line(outline, Stroke::new(1.0 * s, edge)));
+        // A thin plain edge; a keyline, where the look has one.
+        let edge = if !variants().block_focus {
+            Stroke::new(1.0 * s, pen::white((60.0 * slot.alpha * (0.6 + 0.4 * closeness)) as u8))
+        } else {
+            let part = 0.7 + 0.3 * closeness;
+            Stroke::new((1.5 + 0.5 * closeness) * s, pal().screen_edge.gamma_multiply(slot.alpha * part))
+        };
+        p.add(Shape::closed_line(outline, edge));
         if k != 0 && !inert && slot.alpha > 0.5 {
             let hit = Rect::from_center_size(slot.centre, slot.size * vec2(slot.turn.cos(), 1.0));
             if ui.interact(hit, Id::unique(("channel-poster", k)), Sense::CLICK).clicked() {
@@ -593,8 +675,8 @@ pub(super) fn draw(
     if let Some(done) = c.progress {
         let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 3.0 * s), screen.max);
         let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
-        p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().accent.gamma_multiply(0.25));
-        p.rect_filled(part, 0.0, pal().accent);
+        p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().mark.gamma_multiply(0.25));
+        p.rect_filled(part, 0.0, pal().mark);
     }
     if !inert && ui.interact(screen, Id::unique("channel-screen"), Sense::CLICK).double_clicked() {
         navs.push(Nav::Accept);
@@ -650,7 +732,9 @@ fn title_block(
     let ctx = ui.ctx().clone();
     let slide = vec2(lag.clamp(-1.0, 1.0) * 70.0 * s, 0.0);
     ui.scope(|ui| {
-        ui.painter().add(Shape::mesh(pool(block.shrink2(vec2(0.0, 6.0 * s)), vec2(64.0, 20.0) * s)));
+        if !variants().floor_dots {
+            ui.painter().add(Shape::mesh(pool(block.shrink2(vec2(0.0, 6.0 * s)), vec2(64.0, 20.0) * s)));
+        }
         ui.set_opacity((1.0 - lag.abs()).clamp(0.0, 1.0));
         let within = block.expand2(vec2(80.0 * s, 24.0 * s));
         let block = block.translate(slide);
@@ -677,7 +761,17 @@ fn title_block(
             if let Some(picture) = left_off.picture {
                 let r = Rect::from_min_size(pos2(edge - 76.0 * s, block.top() + 10.0 * s), vec2(76.0, 57.0) * s);
                 pen.p.image(picture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), pen::PICTURE);
-                pen.p.rect_stroke(r, 3.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
+                if variants().block_focus {
+                    // (The block below and beside the picture, then its keyline.)
+                    let by = 4.0 * s;
+                    let below = Rect::from_min_max(pos2(r.left() + by, r.bottom()), r.max + vec2(by, by));
+                    let beside = Rect::from_min_max(pos2(r.right(), r.top() + by), r.max + vec2(by, 0.0));
+                    pen.p.rect_filled(below, 0.0, pal().block);
+                    pen.p.rect_filled(beside, 0.0, pal().block);
+                    pen.p.rect_stroke(r, 0.0, Stroke::new(1.5 * s, pal().screen_edge), egui::StrokeKind::Outside);
+                } else {
+                    pen.p.rect_stroke(r, 3.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
+                }
                 right_x = r.left() - 12.0 * s;
             }
             let room = 300.0 * s;
@@ -718,7 +812,7 @@ fn title_block(
             let mid = base - 6.0 * s;
             for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
                 let side = if up { -1.0 } else { 1.0 };
-                pen.arrow_upright(ax, mid + side * 5.0 * s, up, pal().accent);
+                pen.arrow_upright(ax, mid + side * 5.0 * s, up, pal().mark);
                 let hit = Rect::from_two_pos(pos2(ax - 14.0 * s, mid), pos2(ax + 14.0 * s, mid + side * 18.0 * s));
                 if !inert && ui.interact(hit, Id::unique(("channel-version", up)), Sense::CLICK).clicked() {
                     navs.push(nav);

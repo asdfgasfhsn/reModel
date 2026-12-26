@@ -8,6 +8,7 @@
 
 use egui::Color32;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
@@ -15,6 +16,16 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied_const(r, g, b, a)
+}
+
+/// Bytes as a shader's 0 to 1.
+pub fn unit(rgb: [u8; 3]) -> [f32; 3] {
+    rgb.map(|v| f32::from(v) / 255.0)
+}
+
+pub fn unit3(colour: Color32) -> [f32; 3] {
+    let [r, g, b, _] = colour.to_srgba_unmultiplied();
+    unit([r, g, b])
 }
 
 /// `colour`'s own red, green and blue, at `a` of 255. (For an opaque colour,
@@ -153,9 +164,75 @@ pub fn pal() -> Palette {
     CURRENT.get()
 }
 
-/// Draw with `palette` from here on, on this thread.
-pub fn set(palette: Palette) {
-    CURRENT.set(palette);
+/// The drawing styles of a look (docs/launcher-looks.md, section 5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Variants {
+    /// `horizon = floor-dots`: a flat floor under rows of dots, so no
+    /// reflection and no shade behind the words on it.
+    pub floor_dots: bool,
+    /// `focus = keyline-block`.
+    pub block_focus: bool,
+    /// `plate = flat-block`.
+    pub flat_plate: bool,
+    /// `edge-light = dots`.
+    pub dot_light: bool,
+    /// `sky = paper`.
+    pub paper_sky: bool,
+    /// `corner = 0`.
+    pub square: bool,
+}
+
+thread_local! {
+    static STYLES: Cell<Variants> = const { Cell::new(Variants {
+        floor_dots: false,
+        block_focus: false,
+        flat_plate: false,
+        dot_light: false,
+        paper_sky: false,
+        square: false,
+    }) };
+}
+
+/// The current look's drawing styles.
+pub fn variants() -> Variants {
+    STYLES.get()
+}
+
+/// The styles a `look.txt` names.
+fn variants_of(text: &str) -> Variants {
+    let is = |key: &str, value: &str| {
+        let mut pairs = text.lines().take_while(|l| !l.trim().starts_with('[')).filter_map(|l| l.split_once('='));
+        pairs.any(|(k, v)| k.trim() == key && v.trim() == value)
+    };
+    Variants {
+        floor_dots: is("horizon", "floor-dots"),
+        block_focus: is("focus", "keyline-block"),
+        flat_plate: is("plate", "flat-block"),
+        dot_light: is("edge-light", "dots"),
+        paper_sky: is("sky", "paper"),
+        square: is("corner", "0"),
+    }
+}
+
+/// The look the player chose, for what is not drawn on the UI's thread (the
+/// games' frames).
+static CHOSEN: AtomicU8 = AtomicU8::new(0);
+
+pub fn choose(look: Look) {
+    CHOSEN.store(look as u8, Ordering::Relaxed);
+}
+
+pub fn chosen() -> Look {
+    Look::ALL[usize::from(CHOSEN.load(Ordering::Relaxed)).min(Look::ALL.len() - 1)]
+}
+
+/// Draw in `look` from here on, on this thread.
+pub fn apply(look: Look) {
+    CURRENT.set(look.palette());
+    STYLES.set(match look {
+        Look::Default => Variants::default(),
+        Look::ThreeInks => variants_of(THREE_INKS),
+    });
 }
 
 /// A look (`launcher_look =` in the settings): colours, art and a few drawing styles.
@@ -242,10 +319,10 @@ pub const THREE_INKS: &str = include_str!("../../../assets/looks/three-inks/look
 #[cfg(test)]
 pub fn in_each(check: impl Fn(&str)) {
     for look in Look::ALL {
-        set(look.palette());
+        apply(look);
         check(look.name());
     }
-    set(DEFAULT);
+    apply(Look::Default);
 }
 
 #[cfg(test)]
@@ -260,6 +337,12 @@ mod tests {
         assert_eq!(palette.plate_edge, rgba(0xf3, 0xe6, 0xc8, 140));
         assert_eq!(palette.cab_line, palette.text);
         assert_ne!(palette.ground, DEFAULT.ground);
+    }
+
+    #[test]
+    fn three_inks_draws_its_own_way() {
+        let v = variants_of(THREE_INKS);
+        assert!(v.floor_dots && v.block_focus && v.flat_plate && v.dot_light && v.paper_sky && v.square);
     }
 
     #[test]

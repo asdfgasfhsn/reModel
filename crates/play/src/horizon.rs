@@ -64,6 +64,8 @@ pub struct Target {
     pub setting: Setting,
     pub level: f32,
     pub kind: Option<Kind>,
+    /// The chosen poster's paper, for a look whose sky is one.
+    pub paper: Option<[f32; 3]>,
     /// The chosen game's place, and how many there are.
     pub at: Option<(usize, usize)>,
     /// Seconds since the last press or movement.
@@ -81,6 +83,8 @@ pub struct Horizon {
     pub offset: f32,
     pub tint: [f32; 3],
     pub level: f32,
+    pub paper: [f32; 3],
+    sheet: [Value; 3],
     slide: Value,
     colour: [Value; 3],
     bright: Value,
@@ -98,6 +102,8 @@ impl Default for Horizon {
             offset: 0.0,
             tint: CYAN,
             level: 0.0,
+            paper: [0.0; 3],
+            sheet: Default::default(),
             slide: Value::default(),
             colour: CYAN.map(Value::at_rest),
             bright: Value::default(),
@@ -130,7 +136,9 @@ impl Horizon {
             }
         }
         self.at = to.at;
+        let paper = to.paper.unwrap_or_default();
         if self.last.replace(now).is_none() {
+            self.sheet = paper.map(Value::at_rest);
             // The first picture is simply there.
             self.bright.jump(level);
             self.speed.jump(scroll);
@@ -148,17 +156,24 @@ impl Horizon {
         for (v, t) in self.colour.iter_mut().zip(tint) {
             v.fade(t, Pace::Launch, now, to.reduced);
         }
+        for (v, t) in self.sheet.iter_mut().zip(paper) {
+            v.fade(t, Pace::Shift, now, to.reduced);
+        }
         self.offset = self.slide.get(now);
         self.level = self.bright.get(now);
         self.tint = std::array::from_fn(|i| self.colour[i].get(now));
+        self.paper = std::array::from_fn(|i| self.sheet[i].get(now));
         let speed = self.speed.get(now);
-        self.phase = (self.phase + speed * dt).fract();
+        // (Two squares long: the printed floor's bands are every other one.)
+        self.phase = (self.phase + speed * dt) % 2.0;
         self.drift = (self.drift + speed * dt * 0.022) % 1000.0;
     }
 
     /// It is sliding or changing colour: it wants every refresh.
     pub fn easing(&self, now: f64) -> bool {
-        self.slide.moving(now) || self.bright.moving(now) || self.colour.iter().any(|c| c.moving(now))
+        self.slide.moving(now)
+            || self.bright.moving(now)
+            || self.colour.iter().chain(&self.sheet).any(|c| c.moving(now))
     }
 
     /// Nothing about it will change until the launcher does.

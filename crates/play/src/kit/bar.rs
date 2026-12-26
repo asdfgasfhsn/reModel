@@ -6,7 +6,7 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::Tab;
 use super::{Cx, Press, Source};
-use crate::look::pal;
+use crate::look::{pal, variants};
 use egui::{pos2, vec2, Id, Rect, Sense, Stroke, Ui};
 
 /// A key cap's height.
@@ -249,7 +249,11 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
     pen.p.rect_filled(r, 0.0, pal().panel);
-    pen.hline(r.x_range(), r.top() + 0.5);
+    if variants().flat_plate {
+        pen.p.hline(r.x_range(), r.top() + pen.s, egui::Stroke::new(2.0 * pen.s, pal().panel_edge));
+    } else {
+        pen.hline(r.x_range(), r.top() + 0.5);
+    }
     let l = look(grid::TEXT, Face::Regular, pal().text_2);
     let gap = if r.width() < 500.0 * s { 16.0 } else { 20.0 } * s;
     let width = |pen: &Pen, h: &Hint| {

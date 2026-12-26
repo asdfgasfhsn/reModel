@@ -150,7 +150,8 @@ pub fn install(ctx: &Context) {
 
 /// Draw in `look` from here on: its colours, and egui's widgets in them.
 pub fn set_look(ctx: &Context, look: crate::look::Look) {
-    crate::look::set(look.palette());
+    crate::look::choose(look);
+    crate::look::apply(look);
     let s = ctx.data(|d| d.get_temp::<f32>(Id::unique("theme-scale")));
     style_at(ctx, s.unwrap_or(1.0));
 }

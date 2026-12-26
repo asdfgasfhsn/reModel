@@ -7799,7 +7799,11 @@ impl Play {
         // The carousel's floor lies under the posters; the grid's is faint.
         // Channels and the Wall have the horizon, which follows the games.
         let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
+        let flat = look::variants();
+        let paper = self.launcher.selected().filter(|_| flat.paper_sky).and_then(titled::ink_title);
+        let paper = paper.and_then(|t| t.paper).map(look::unit);
         let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
+            paper: paper.or(flat.paper_sky.then(|| look::unit3(look::pal().ground))),
             setting: self.settings.horizon,
             level,
             kind,
@@ -7829,6 +7833,17 @@ impl Play {
             tint: floor.tint,
             flash: 0.0,
             marquee,
+            ink: (flat.floor_dots && follows.is_some()).then(|| {
+                let p = look::pal();
+                backdrop::Ink {
+                    sky: floor.paper,
+                    floor: look::unit3(p.floor),
+                    band: look::unit3(p.floor_2),
+                    lane: look::unit3(p.floor_line),
+                    edge: look::unit3(p.horizon_line),
+                    dots: look::unit3(p.dots),
+                }
+            }),
         };
         core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the

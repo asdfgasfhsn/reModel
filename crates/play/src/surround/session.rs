@@ -82,6 +82,8 @@ pub struct Surround {
     pub frame: Option<bezel_frame::Frame>,
     /// What was last asked for: game, Frame on, the pick (none with it off).
     frame_for: Option<(String, bool, String)>,
+    /// The look it was looked up in.
+    frame_look: crate::look::Look,
     /// What `frame` was decoded for: game and pick. It is kept while Frame is
     /// off, so turning it back on draws it at once.
     frame_of: Option<(String, String)>,
@@ -349,6 +351,11 @@ impl Surround {
     pub fn refresh_frame(&mut self, scene: &Scene, wake: impl FnOnce() -> Option<bezel_frame::Wake>) -> bool {
         let values = scene.values;
         let on = values.bezel;
+        // Another look has other frames.
+        let look = crate::look::chosen();
+        if self.frame_look != look {
+            (self.frame_look, self.frame_for, self.frame, self.frame_of) = (look, None, None, None);
+        }
         // Nothing to look up again (no allocation until something changed).
         let unchanged = match (&scene.game, &self.frame_for) {
             (None, None) => true,
