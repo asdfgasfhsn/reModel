@@ -529,7 +529,7 @@ fn shelf(
             pen.outline(r, 4.0, if kept { 1.5 } else { 1.0 }, pen::white(if kept { 115 } else { 36 }));
         }
         if fades {
-            pen.p = pen.p.with_clip_rect(clip);
+            pen.p.set_clip_rect(clip);
             let part = Rect::from_min_max(pos2(r.left().max(from), r.top()), r.max).intersect(view);
             if part.is_positive() {
                 pen.p.add(egui::Shape::mesh(faded(tile.art, r, part, dark, alpha)));
