@@ -502,6 +502,8 @@ pub(crate) struct Device {
     pull: AtomicBool,
     /// Opening it hangs.
     slow: AtomicBool,
+    /// Opening it takes this long, milliseconds.
+    delay: AtomicUsize,
 }
 
 struct Fake {
@@ -514,6 +516,7 @@ impl Fake {
         if device.slow.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_secs(10));
         }
+        std::thread::sleep(Duration::from_millis(device.delay.load(Ordering::SeqCst) as u64));
         if device.away.load(Ordering::SeqCst) {
             return Err("no such device".into());
         }
@@ -568,6 +571,14 @@ impl Device {
     /// Offer no force; or be gone to the system.
     pub(crate) fn set_slow(&self) {
         self.slow.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_slow(&self) -> bool {
+        self.slow.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_delay(&self, ms: usize) {
+        self.delay.store(ms, Ordering::SeqCst);
     }
 
     pub(crate) fn set_pull(&self) {

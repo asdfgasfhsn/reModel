@@ -129,6 +129,8 @@ pub struct FirstRun {
     ever_read: bool,
     opened: Instant,
     said_open: bool,
+    /// "Go on" was pressed while the wheel was still opening.
+    go: bool,
 }
 
 /// Whether the wheel at `at` is far enough `way` (1 right, -1 left) from
@@ -175,6 +177,7 @@ impl FirstRun {
             ever_read: false,
             opened: Instant::now(),
             said_open: false,
+            go: false,
         }
     }
 
@@ -318,10 +321,59 @@ impl FirstRun {
 
     /// "Go on".
     pub fn go_on(&mut self, now: Instant) {
-        if self.stage == Stage::Before && self.ready() {
-            log("input: go on");
-            self.stage = Stage::Direction;
-            self.warn(now);
+        if self.stage != Stage::Before {
+            return;
+        }
+        if !self.ready() {
+            // (Not lost: it takes effect once the wheel is open.)
+            if !std::mem::replace(&mut self.go, true) {
+                log("input: go on, kept until the wheel is open");
+            }
+            return;
+        }
+        log("input: go on");
+        self.stage = Stage::Direction;
+        self.warn(now);
+    }
+
+    /// "Go on" was pressed and waits for the wheel.
+    pub fn waiting(&self) -> bool {
+        self.go && self.stage == Stage::Before
+    }
+
+    /// Tests: wait, in real time, until the device's thread has caught up with
+    /// the screen: opened the wheel (`opening`), seen what it was told, and,
+    /// while a push plays, sent it, or finished it once the screen's clock is
+    /// past it.
+    #[cfg(test)]
+    pub fn keep_up(&self, now: Instant, opening: bool) {
+        let from = self.out.report().ticks;
+        let start = Instant::now();
+        loop {
+            let r = self.out.report();
+            if r.failed.is_some() {
+                return;
+            }
+            let opened = r.caps.is_some() || !opening;
+            let seen = r.caps.is_none() || r.ticks >= from + 2;
+            let push = match self.push {
+                Push::Pushing { until, .. } => {
+                    self.asked == 0.0
+                        || r.push.as_ref().filter(|p| p.number == self.pulses).is_some_and(|p| {
+                            p.done || p.cut.is_some() || (now < until && p.peak >= self.asked * REACHED)
+                        })
+                }
+                _ => true,
+            };
+            if opened && seen && push {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the wheel's thread did not catch up in a minute: open {opened}, ticking {seen}, push {push}: {:?}",
+                r.push
+            );
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -358,6 +410,12 @@ impl FirstRun {
             self.hush();
             self.push = Push::Rested;
         }
+    }
+
+    /// Tests: the device's thread stops where it is.
+    #[cfg(test)]
+    pub fn freeze(&self) {
+        self.out.tell(|i| i.freeze = true);
     }
 
     /// The same push once more.
@@ -427,6 +485,9 @@ impl FirstRun {
             self.hush();
             return Err(failed);
         }
+        if self.waiting() && self.ready() {
+            self.go_on(now);
+        }
         // (Out of focus nothing plays: the wait starts again once back.)
         if !focused {
             if matches!(self.push, Push::Warning(_) | Push::Pushing { .. } | Push::Holding(_)) {
@@ -469,6 +530,10 @@ impl FirstRun {
                     return Ok(());
                 };
                 self.log_push(&sent, moved);
+                // (One given up on must not turn up in the next warning.)
+                if sent.is_err() {
+                    self.hush();
+                }
                 if self.stage == Stage::Direction {
                     self.unsent = sent.is_err();
                     if let Err(why) = sent {
@@ -535,10 +600,13 @@ impl FirstRun {
             // (A try at no strength sends nothing.)
             _ if self.asked == 0.0 => Some(Ok(Pushed::default())),
             Some(p) if p.cut.is_some() => Some(Err((p.cut.clone().unwrap_or_default(), p))),
-            Some(p) if p.peak >= self.asked * REACHED => Some(Ok(p)),
-            got if last => {
+            // (Only a push that has ended is asked about: an answer is never
+            // given to one still on its way.)
+            Some(p) if p.done && p.peak >= self.asked * REACHED => Some(Ok(p)),
+            got if last || got.as_ref().is_some_and(|p| p.done) => {
                 let why = match &got {
-                    Some(_) => "it did not reach its strength",
+                    Some(p) if p.done => "it did not reach its strength",
+                    Some(_) => "it was too late",
                     None => "the wheel did not answer",
                 };
                 Some(Err((why.into(), got.unwrap_or_default())))

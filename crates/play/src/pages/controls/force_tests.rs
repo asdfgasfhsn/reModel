@@ -889,7 +889,9 @@ fn the_pause_menu_says_what_force_is_doing() {
         d.force.frame(1, &[], true, Some(wheel));
         paused(&d.force)
     };
-    assert_eq!(play(&mut d, &wheel).as_deref(), Some("On"));
+    // (No wheel force on macOS: the row says so.)
+    let on = if crate::wheel_force::supported() { "On" } else { "Not available" };
+    assert_eq!(play(&mut d, &wheel).as_deref(), Some(on));
     d.force.stop_pressed(Stop::F10);
     assert!(d.force.stopped(), "the menu's row turns it on again");
     d.force.resume();
@@ -910,6 +912,7 @@ fn force_in_a_game(d: &mut Desk) -> bool {
 }
 
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_test_from_the_launcher_reaches_the_game_in_that_run_and_the_next() {
     let dir = std::env::temp_dir().join(format!("remodel-wheel-launcher-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -940,4 +943,63 @@ fn a_test_from_the_launcher_reaches_the_game_in_that_run_and_the_next() {
     assert_eq!(kept_on(&d), (true, true), "read back");
     assert!(force_in_a_game(&mut d), "a new run");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn go_on_pressed_while_the_wheel_opens_goes_on_once_it_is_open() {
+    for wheel_button in [false, true] {
+        let mut d = desk();
+        d.open_force();
+        d.device.set_delay(1500);
+        d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
+        d.run(20);
+        assert!(!d.force.run().unwrap().ready(), "still opening");
+        if wheel_button {
+            d.wheel_button(1);
+        } else {
+            d.act(Event::Button(0));
+        }
+        assert_eq!(stage(&d), Stage::Before);
+        let step = format!("{:?}", d.screen().layout);
+        assert!(step.contains("goes on by itself") && step.contains("\"Opening the wheel\""), "{step}");
+        d.force_run(20);
+        d.run(20);
+        assert_eq!(stage(&d), Stage::Direction, "no second press");
+    }
+}
+
+/// The screen's clock, past the push now playing, without the device's.
+fn screen_only(d: &mut Desk, ms: u64) {
+    let now = d.rig.now + std::time::Duration::from_millis(ms);
+    d.force.run_mut().unwrap().poll(now, Default::default(), true).unwrap();
+}
+
+#[test]
+fn a_push_still_on_its_way_is_not_asked_about() {
+    // The device's thread stops mid-push: no question while it has not ended.
+    let mut d = desk();
+    pushing(&mut d);
+    d.force.run().unwrap().freeze();
+    screen_only(&mut d, 1500);
+    assert!(!asking(&d), "not ended");
+    d.force.run_mut().unwrap().answer(Some(crate::wheel_force::Side::Right), d.rig.now);
+    assert!(d.force.run().unwrap().test().first().is_none());
+    // Given up on: repeated, not asked about.
+    screen_only(&mut d, 3000);
+    let run = d.force.run().unwrap();
+    assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{:?}", run.push);
+}
+
+#[test]
+fn a_push_that_never_reached_the_wheel_is_not_asked_about() {
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.force.run().unwrap().freeze();
+    screen_only(&mut d, 3100);
+    screen_only(&mut d, 3100 + 1500);
+    assert!(!asking(&d), "still waited for");
+    screen_only(&mut d, 3100 + 3000);
+    let run = d.force.run().unwrap();
+    assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{:?}", run.push);
 }

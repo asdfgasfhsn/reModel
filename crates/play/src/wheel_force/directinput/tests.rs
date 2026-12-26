@@ -629,8 +629,9 @@ fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
     let at = At { degrees: Some(0.0), wide: Some(0.0), position: Some(0.0) };
     let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
         *now += Duration::from_millis(ms);
+        run.keep_up(*now, true);
         run.poll(*now, at, true).unwrap();
-        std::thread::sleep(Duration::from_millis(40));
+        run.keep_up(*now, true);
         run.poll(*now, at, true).unwrap();
     };
     step(&mut run, &mut now, 100);
@@ -638,8 +639,8 @@ fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
     for unsent in 1..=3 {
         step(&mut run, &mut now, 3100);
         assert!(matches!(run.push, Push::Pushing { .. }), "{unsent}");
+        // (Taken while it plays; the next step sees the thread has noticed.)
         fake.world().fail = Some(Hr::INPUT_LOST);
-        std::thread::sleep(Duration::from_millis(400));
         step(&mut run, &mut now, 1300);
         assert!(run.seen().is_none(), "not asked about");
         assert_eq!(run.test().level(), 0.15);
@@ -660,22 +661,23 @@ fn a_wheel_never_read_is_not_said_to_have_stood_still() {
     let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
     let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
     let mut now = Instant::now();
-    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64, real: u64| {
+    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
         *now += Duration::from_millis(ms);
+        run.keep_up(*now, true);
         run.poll(*now, At::default(), true).unwrap();
-        std::thread::sleep(Duration::from_millis(real));
+        run.keep_up(*now, true);
         run.poll(*now, At::default(), true).unwrap();
     };
-    step(&mut run, &mut now, 100, 40);
+    step(&mut run, &mut now, 100);
     run.go_on(now);
     for level in [0.15, 0.25, 0.35] {
-        step(&mut run, &mut now, 3100, 400);
-        step(&mut run, &mut now, 1300, 40);
+        step(&mut run, &mut now, 3100);
+        step(&mut run, &mut now, 1300);
         assert_eq!((run.seen(), run.test().level()), (Some(Seen::Unread), level));
         // One repeat by a wheel button, then no more.
         run.wheel_pressed(now);
-        step(&mut run, &mut now, 3100, 400);
-        step(&mut run, &mut now, 1300, 40);
+        step(&mut run, &mut now, 3100);
+        step(&mut run, &mut now, 1300);
         run.wheel_pressed(now);
         assert!(matches!(run.push, Push::Asking { .. }) && run.test().level() == level);
         run.answer(None, now);

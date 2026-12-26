@@ -21,6 +21,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **A passed wheel force test now leaves force on**, however its last step is left, unless you choose "Turn it off" or stop it. The pause menu shows whether the wheel has force and why not (#25).
 - **Wheel force is stronger**: the test pushes at 15, 25 and 35% (was 10, 15 and 20), "Try it" at the chosen strength up to 35%, and Windows now starts at 30% strength (60% at most, was 30%) with 15% centring. A wheel that passed the test on an earlier release keeps its strength: raise it on the Wheel force page (#25).
 - `play.log` now has the whole wheel test: each push, what was sent and seen to move, each answer and the result (#25).
+- Wheel force test: "Go on" pressed while the wheel is still opening is no longer lost, and which way the wheel went is asked only once the push has ended (#25).
 - **Browsing games no longer uses more and more memory**: a preview's memory, its compiled code included, is given back when it goes. On Linux, going through every game four times ended at 2.7 GB in 0.25.0.
 - **Link play on one screen runs smoother on CPUs with performance and efficiency cores**: each machine past the first now keeps one thread for the whole session instead of a new one every frame, which the system mostly put on a slow efficiency core. Two linked machines on a hybrid CPU (6 performance, 8 efficiency cores): `daytona` 1.28 to 0.92 ms a frame for the link step, `srallyc` 0.76 to 0.58, `sgt24h` 1.68 to 1.54; the games play the same, frame for frame (docs/play.md, "What link play costs").
 

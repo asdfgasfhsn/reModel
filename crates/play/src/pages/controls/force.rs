@@ -702,8 +702,10 @@ impl Controls {
                         WARNING.as_secs(),
                         if v.force.system() == "windows" { CRASH } else { "" }
                     )
+                } else if run.waiting() {
+                    "Opening the wheel. reModel goes on by itself once it is open.".into()
                 } else {
-                    "Opening the wheel. Go on works once it is open.".into()
+                    "Opening the wheel. reModel goes on once it is open.".into()
                 };
                 let rules = [
                     "Both hands on the rim",
@@ -742,7 +744,7 @@ impl Controls {
                     vec![StepBlock::Rows(Group::new("Before you go on", rules))],
                     vec![StepBlock::Rows(Group::new("This wheel", wheel))],
                 ];
-                s.buttons = buttons(&["Go on", "Not now"]);
+                s.buttons = buttons(&[if run.waiting() { "Opening the wheel" } else { "Go on" }, "Not now"]);
                 s.note = LEAVING.into();
                 s.also = vec![("Any wheel button", "Go on")];
             }

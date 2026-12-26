@@ -192,6 +192,12 @@ impl Force {
         self.screens.probe.as_ref().and_then(|p| p.2.as_ref()?.as_ref().ok().copied())
     }
 
+    /// Tests: the wheel is still being asked what it offers.
+    #[cfg(test)]
+    pub fn probing(&self) -> bool {
+        self.screens.probe.as_ref().is_some_and(|p| p.2.is_none())
+    }
+
     /// The page waits (or no longer) for a wheel button.
     pub fn listen(&mut self, on: bool) {
         self.screens.listening = on;

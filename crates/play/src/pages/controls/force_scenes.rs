@@ -5,7 +5,7 @@
 use super::scenes::{Desk, On, PageScene, WHEEL};
 use crate::kit::spec::Toast;
 use crate::kit::{Event, Layout, Screen, Value};
-use crate::wheel_force::{Cause, Push, State};
+use crate::wheel_force::{Cause, State};
 use romset::bindings::joy::{DeviceKey, Element};
 use std::time::Duration;
 
@@ -25,9 +25,6 @@ pub fn wheel_code(n: u16) -> Element {
 const NOT_ALLOWED: &str = "No permission to write to the wheel. Log in at the computer itself and plug the wheel in \
      again; if that does not help, the system's udev rules for wheels are missing (/dev/input/event5)";
 
-/// Real time enough for a push to reach its strength.
-pub const PUSH_MS: u64 = 360;
-
 pub const G29: (u16, u16) = (0x046d, 0xc24f);
 
 impl Desk {
@@ -41,13 +38,23 @@ impl Desk {
         key
     }
 
-    /// Time passing with the wheel force thread running.
+    /// Time passing with the wheel force thread running: on return it has
+    /// caught up with the screen (a slow opening excepted).
     pub fn force_run(&mut self, ms: u64) {
         self.run(ms);
-        // (The output thread keeps its own time: a push needs its ramp of it
-        // to have been sent.)
-        let pushing = self.force.run().is_some_and(|r| matches!(r.push, Push::Pushing { .. }));
-        std::thread::sleep(Duration::from_millis(if pushing { PUSH_MS } else { 40 }));
+        match self.force.run() {
+            Some(run) => run.keep_up(self.rig.now, !self.device.is_slow()),
+            None => {
+                // (The page asks the wheel what it offers on a thread of its own.)
+                let from = std::time::Instant::now();
+                while self.force.probing() && !self.device.is_slow() {
+                    assert!(from.elapsed() < Duration::from_secs(60), "the wheel was not asked in a minute");
+                    std::thread::sleep(Duration::from_millis(2));
+                    self.run(0);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
     }
 
     /// The wheel's level once a push that should be playing is there. (On a

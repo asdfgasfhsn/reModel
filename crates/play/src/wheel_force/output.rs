@@ -86,6 +86,8 @@ pub struct Pushed {
     pub uploads: u32,
     /// Why it did not run whole, if it did not.
     pub cut: Option<String>,
+    /// Its time is over: the thread pushes no more of it.
+    pub done: bool,
 }
 
 #[derive(Clone, Default)]
@@ -101,6 +103,9 @@ pub struct Report {
     pub upload_us: u64,
     pub failed: Option<Failed>,
     pub push: Option<Pushed>,
+    /// Test hook: the thread's ticks so far.
+    #[cfg(test)]
+    pub ticks: u64,
 }
 
 impl std::fmt::Display for Failed {
@@ -454,6 +459,8 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 p.cut = p.cut.take().or(cut);
                 p.peak = p.peak.max(sender.sent().abs());
                 p.uploads = sender.uploads - *before;
+            } else {
+                p.done = true;
             }
         }
         {
@@ -461,6 +468,10 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
             r.halved = engine.halved;
             r.push = pushing.as_ref().map(|p| p.0.clone());
+            #[cfg(test)]
+            {
+                r.ticks += 1;
+            }
             // (Taking it may have told more of it.)
             r.caps = Some(sender.backend.caps());
         }

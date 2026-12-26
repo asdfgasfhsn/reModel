@@ -811,17 +811,22 @@ impl Player {
         (0..n).for_each(|_| self.frame(Vec::new()));
     }
 
-    /// `ms` pass on the screen's clock.
+    /// `ms` pass on the screen's clock, the wheel's thread keeping up.
     fn pass(&mut self, ms: u64) {
         for _ in 0..ms / 100 {
             self.pages.skew += std::time::Duration::from_millis(100);
+            let now = std::time::Instant::now() + self.pages.skew;
+            if let Some(run) = self.pages.wheel.run() {
+                if matches!(run.push, crate::wheel_force::Push::Pushing { until, .. } if now >= until) {
+                    run.keep_up(now, false);
+                }
+            }
             self.frame(Vec::new());
         }
-        // (The output thread keeps its own time.)
-        let pushing =
-            self.pages.wheel.run().is_some_and(|r| matches!(r.push, crate::wheel_force::Push::Pushing { .. }));
-        let real = if pushing { crate::pages::controls::force_scenes::PUSH_MS } else { 40 };
-        std::thread::sleep(std::time::Duration::from_millis(real));
+        match self.pages.wheel.run() {
+            Some(run) => run.keep_up(std::time::Instant::now() + self.pages.skew, true),
+            None => std::thread::sleep(std::time::Duration::from_millis(40)),
+        }
         self.frames(2);
     }
 
@@ -896,6 +901,8 @@ fn the_first_run_by_keyboard() {
     s.key(Key::ArrowRight);
     assert_eq!(s.at(), 0, "On starts the test");
     s.key(Key::Enter);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     assert_eq!(s.at(), 1);
     s.pass(3200);
     s.pass(1400);
