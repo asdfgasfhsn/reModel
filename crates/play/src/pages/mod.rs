@@ -464,7 +464,8 @@ fn style_cards() -> Vec<Card> {
             let note = match p {
                 Preset::Original => "As the cabinet",
                 Preset::Sharp => "Clean and crisp",
-                Preset::Enhanced => "Recommended",
+                // (No tag: a new install does not start on it.)
+                Preset::Enhanced => "",
                 Preset::Comic => "Ink and dots",
                 Preset::Custom => "Your own mix",
             };

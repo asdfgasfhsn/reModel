@@ -89,7 +89,7 @@ fn presets() -> Row {
     let cards = vec![
         Card::new("Arcade original", "as the cabinet"),
         Card::new("Sharp", ""),
-        Card::new("Smooth modern", "recommended"),
+        Card::new("Smooth modern", ""),
         Card::new("Comic", ""),
         Card::new("Custom", "your fine tuning"),
     ];

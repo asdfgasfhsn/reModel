@@ -1228,3 +1228,11 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
     assert_eq!(q.title, "Lose your place in Daytona USA?");
     assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
 }
+
+/// No style is tagged: a new install starts on Arcade original, so none is
+/// "Recommended" over it.
+#[test]
+fn no_picture_style_is_called_recommended() {
+    let cards = super::style_cards();
+    assert!(cards.iter().all(|c| !c.note.eq_ignore_ascii_case("recommended")));
+}

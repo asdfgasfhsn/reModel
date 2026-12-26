@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- The **Smooth modern** picture style is no longer tagged "Recommended": a new install starts on Arcade original.
 - **Your name in a network game is "Player" until you change it**, not your computer account's name. A name already saved is kept: check it on a game page's Play together if it was never your choice.
 - **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
 - **The launcher no longer freezes when a preview starts** (80 to 260 ms, each time): the game's machine is built and its state loaded on the preview's loading thread.

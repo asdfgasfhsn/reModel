@@ -4238,7 +4238,7 @@ the game has a use for it:
   against what each game saves.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
-  *Smooth modern* (recommended), *Comic* and *Custom*; choosing one
+  *Smooth modern*, *Comic* and *Custom*; choosing one
   applies it at once. *Custom* is whatever Fine tuning made: a row changed
   there makes the style Custom, and choosing another style and then Custom
   again restores the last custom values of that game (kept while reModel
