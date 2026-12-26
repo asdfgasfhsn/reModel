@@ -97,26 +97,54 @@ look; go through it before calling a look done.
 
 ## 6. Ground
 
-`printed()` in `backdrop.wgsl` draws it from the inks: thirteen flat rays and a
-screened sun behind the pictures, and a side-art stripe under them, with bare
-paper below. Behind every page but Channels it is bare paper, so that no dot
-stands behind words. To exchange the ground, replace that function.
+`printed()` in `backdrop.wgsl` draws "dot land": one 45 degree dot screen
+carries a floor that rolls towards the viewer, two ridges and a flat sun, with
+a rule along the horizon. The screen is fixed to the paper: each dot takes its
+size from the tone at its own cell's centre, so a moving tone swells and
+shrinks dots where they stand and nothing crawls (tested). Under 5 real pixels
+of pitch it is a flat mix. The cell and the dot are two functions of their own
+(`screen_cell`, `screen_dot`), which know nothing of the scene and can screen
+any rectangle. It reads the horizon's `phase` (which wraps at 2), `drift`,
+`offset` and `level`, so Horizon Moving, Still and Off and reduced motion work
+as they do for the lit floor, and at rest the picture is drawn once and copied.
 
-Halftone (the shader's `halftone`, and `Pen::halftone`): dots on a fixed
-screen, sized by tone; under 5 real pixels of pitch it is a flat mix.
+Three inks and no fourth: the kind of game says which ink does which job
+(`horizon::roles`).
+
+| Kind | Ground | Land and ridge | Far ridge, rule | Sun |
+|---|---|---|---|---|
+| Racing | navy | red | paper | yellow |
+| Fighting | red | navy | paper | yellow |
+| Shooting | navy | yellow | paper | red |
+| Sports | yellow | navy | paper | red |
+
+On a red ground the block behind a focus is yellow.
+
+**Cream is only behind what is read.** Channels has the full scene, and its
+words stand on two slips of paper. Wall, Together, Settings, the game page and
+the pause menu stand on navy with the same scene barely printed (land at 24%
+of the kind's ink, sun at 20%), and set their words straight on it in paper
+(`[ground]` in `look.txt`; tested to 4.5 to 1 against the brightest pixel the
+moving scene can put behind them). Rows of settings, the version box, cards,
+questions and toasts are slips of cream (`look::sheet`). A full page over a
+game stands on a window-sized picture of the quiet scene (`look::page_ground`),
+drawn when what it is drawn from changes and not otherwise. The report's steps
+and the controller set-up stay on cream: they are all reading.
 
 ## 7. Motion (Three inks)
 
 | Event | Movement | Reduced motion |
 |---|---|---|
 | Focus moves | the block slides out over 120 ms, 60 ms late | in place |
-| Game changes | the row slides; the sun shifts 16 px and settles in 180 ms, its red screen 2 px late; the dots stay | swaps |
+| Game changes | the row slides; the land slides a step, the sun shifts 16 px and settles in 180 ms, the inks fade to the new kind's; the dots stay | swaps |
+| Left alone | the land rolls, and comes to rest 7 seconds after the last press | still |
 | Place changes | hard cut; the double rule draws across in 160 ms | cut |
 | Sheet, slip, page | slides, opaque from the first frame | appears |
 | Preview arrives | put down whole | same |
 | Loading | strip patches fill | same |
 
-Nothing fades and nothing eases for longer than 180 ms.
+Parts do not fade and do not ease for longer than 180 ms; the ground moves as
+the lit floor does.
 
 ## 8. Bezels
 

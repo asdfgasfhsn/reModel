@@ -25,15 +25,11 @@ pub struct Params {
     pub ink: Option<Ink>,
 }
 
-/// The printed ground's inks.
+/// The printed ground.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ink {
-    pub paper: [f32; 3],
-    pub navy: [f32; 3],
-    pub red: [f32; 3],
-    pub yellow: [f32; 3],
-    /// 1: bare paper, without the scene.
-    pub bare: f32,
+    /// Its colours, in `horizon::Role`'s order.
+    pub colours: crate::horizon::Roles,
     /// The sun's side step on a change of game, units; it settles to 0.
     pub shift: f32,
 }
@@ -41,22 +37,21 @@ pub struct Ink {
 /// The grid's own colour, and Classic's always.
 pub const CYAN: [f32; 3] = [0.184, 0.902, 0.937];
 /// The size of `Params` in the shader.
-const PARAMS: usize = 128;
+const PARAMS: usize = 160;
 
 impl Params {
-    fn bytes(&self) -> Vec<u8> {
-        // The printed ground reads none of the lit floor's numbers: left
-        // out, so that it is kept while they move.
+    /// What the shader is given: equal parameters draw the same picture.
+    pub fn bytes(&self) -> Vec<u8> {
+        // The printed ground has no lit lines or flash of a start: left out,
+        // so that it is kept while they change.
         let lit = f32::from(u8::from(self.ink.is_none()));
         let [r, g, b] = self.tint.map(|c| c * lit);
         let [w, h] = self.size;
-        let [phase, drift, level, offset] = [self.phase, self.drift, self.level, self.offset].map(|v| v * lit);
-        let start = [w, h, self.horizon, self.scale, phase, drift, level, offset];
+        let start = [w, h, self.horizon, self.scale, self.phase, self.drift, self.level, self.offset];
         let flat = f32::from(u8::from(self.ink.is_some()));
         let ink = self.ink.unwrap_or_default();
-        let colours = [ink.paper, ink.navy, ink.red, ink.yellow];
-        let colours = colours.into_iter().flat_map(|[r, g, b]| [r, g, b, 0.0]);
-        let head = start.into_iter().chain([r, g, b, self.flash, self.marquee * lit, flat, ink.bare, ink.shift]);
+        let colours = ink.colours.into_iter().flat_map(|[r, g, b]| [r, g, b, 0.0]);
+        let head = start.into_iter().chain([r, g, b, self.flash * lit, self.marquee * lit, flat, ink.shift, 0.0]);
         head.chain(colours).flat_map(|f| f.to_le_bytes()).collect()
     }
 }
@@ -373,18 +368,133 @@ mod tests {
     }
 
     /// What the kept picture is keyed on: everything the printed ground
-    /// reads (its inks, the quiet page, the sun's step), and nothing of the
-    /// lit floor's, which moves without changing it.
+    /// reads, and nothing of the lit floor's alone.
     #[test]
-    fn the_printed_ground_is_kept_while_the_lit_floor_would_move() {
-        let ink = Ink { paper: [0.9, 0.9, 0.8], navy: [0.0, 0.0, 0.2], ..Ink::default() };
+    fn the_printed_ground_is_kept_while_the_lit_lines_would_change() {
+        let ink = Ink { colours: crate::horizon::Roles::default(), shift: 0.0 };
         let still = Params { size: [640.0, 360.0], horizon: 0.6, scale: 1.0, ink: Some(ink), ..Params::default() };
-        let moving = Params { phase: 0.4, drift: 1.0, offset: 2.0, level: 1.0, tint: CYAN, marquee: 1.0, ..still };
-        assert_eq!(still.bytes(), moving.bytes());
-        for changed in [Ink { bare: 1.0, ..ink }, Ink { shift: 4.0, ..ink }, Ink { red: [0.8, 0.1, 0.1], ..ink }] {
-            assert_ne!(still.bytes(), Params { ink: Some(changed), ..still }.bytes());
+        let lit = Params { tint: CYAN, marquee: 1.0, flash: 0.5, ..still };
+        assert_eq!(still.bytes(), lit.bytes());
+        let mut colours = ink.colours;
+        colours[2] = [0.8, 0.1, 0.1];
+        for changed in [
+            Params { phase: 0.4, ..still },
+            Params { drift: 0.1, ..still },
+            Params { offset: 0.45, ..still },
+            Params { level: 1.0, ..still },
+            Params { ink: Some(Ink { shift: 4.0, ..ink }), ..still },
+            Params { ink: Some(Ink { colours, ..ink }), ..still },
+            Params { ink: None, ..still },
+        ] {
+            assert_ne!(still.bytes(), changed.bytes(), "{changed:?}");
         }
-        assert_ne!(still.bytes(), Params { ink: None, ..still }.bytes());
+        assert_eq!(still.bytes().len(), PARAMS);
+    }
+
+    /// The land's phase wraps at two without a jump.
+    #[test]
+    fn the_printed_land_is_the_same_at_both_ends_of_its_phase() {
+        let Some((device, queue)) = crate::surround_gpu::tests::gpu(false) else { return };
+        let ink = Ink { colours: printed_roles(romset::Kind::Racing, false), shift: 0.0 };
+        let at = |phase| Params {
+            size: [640.0, 360.0],
+            horizon: 0.6,
+            scale: 1.0,
+            level: 1.0,
+            phase,
+            ink: Some(ink),
+            ..Params::default()
+        };
+        let (start, end, half) = (at(0.0), at(2.0), at(0.5));
+        let start = render(&device, &queue, &start);
+        let differing = |other: &[u8]| start.iter().zip(other).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        // (A dot's edge may fall a step either way in the arithmetic.)
+        let end = differing(&render(&device, &queue, &end));
+        let half = differing(&render(&device, &queue, &half));
+        assert!(end * 20 < half, "{end} against {half}");
+    }
+
+    /// The dots keep their places: as the land rolls under them each only
+    /// swells or shrinks, so in any 45 degree cell the ink of one frame lies
+    /// within the other's.
+    #[test]
+    fn the_printed_dots_grow_and_shrink_where_they_stand() {
+        let Some((device, queue)) = crate::surround_gpu::tests::gpu(false) else { return };
+        let ink = Ink { colours: printed_roles(romset::Kind::Racing, false), shift: 0.0 };
+        let (w, h, horizon) = (640usize, 720usize, 0.3);
+        let at = |phase| Params {
+            size: [w as f32, h as f32],
+            horizon,
+            scale: 1.0,
+            level: 1.0,
+            phase,
+            ink: Some(ink),
+            ..Params::default()
+        };
+        let ground = ink.colours[0].map(|c| (c * 255.0).round() as u8);
+        let inked = |pixels: &[u8]| -> Vec<bool> {
+            pixels.chunks(4).map(|p| (0..3).any(|i| p[i].abs_diff(ground[i]) > 96)).collect()
+        };
+        let (a, b) = (inked(&render(&device, &queue, &at(0.0))), inked(&render(&device, &queue, &at(0.12))));
+        // (The cell a pixel is in, as the shader has it: a 9 px screen at 45
+        // degrees.)
+        let turn = std::f32::consts::FRAC_1_SQRT_2;
+        let mut cells = std::collections::HashMap::<(i32, i32), [u32; 2]>::new();
+        // (The floor, clear of the horizon's rule.)
+        for y in (h as f32 * horizon) as usize + 20..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let cell =
+                    (((turn * fx - turn * fy) / 9.0).floor() as i32, ((turn * fx + turn * fy) / 9.0).floor() as i32);
+                let (a, b) = (a[y * w + x], b[y * w + x]);
+                let only = cells.entry(cell).or_default();
+                only[0] += u32::from(a && !b);
+                only[1] += u32::from(b && !a);
+            }
+        }
+        let changed = cells.values().filter(|c| c[0] + c[1] > 0).count();
+        assert!(changed > cells.len() / 4, "the land rolled: {changed} of {}", cells.len());
+        // (A rim pixel or two may fall either way.)
+        let moved = cells.values().filter(|c| c[0] > 2 && c[1] > 2).count();
+        assert_eq!(moved, 0, "of {}", cells.len());
+    }
+
+    fn printed_roles(kind: romset::Kind, quiet: bool) -> crate::horizon::Roles {
+        let page = crate::look::Look::ThreeInks.palette();
+        crate::horizon::roles(&page, Some(kind), quiet)
+    }
+
+    /// Text set straight on the quiet ground reads over the worst pixel that
+    /// can move behind it: every kind, at phases, slides and drifts.
+    #[test]
+    fn text_on_the_quiet_printed_ground_reads_over_its_brightest_pixel() {
+        let Some((device, queue)) = crate::surround_gpu::tests::gpu(false) else { return };
+        let ground = crate::look::ground_of_three_inks();
+        for kind in romset::Kind::ALL {
+            let ink = Ink { colours: printed_roles(kind, true), shift: 0.0 };
+            let mut brightest: f32 = 0.0;
+            for step in 0..8 {
+                let t = step as f32;
+                let p = Params {
+                    size: [640.0, 360.0],
+                    horizon: 0.6,
+                    scale: 1.0,
+                    level: 1.0,
+                    phase: t * 0.23,
+                    offset: t * 0.45,
+                    drift: t * 0.37,
+                    ink: Some(ink),
+                    ..Params::default()
+                };
+                let pixels = render(&device, &queue, &p);
+                brightest = pixels.chunks(4).map(|p| luminance([p[0], p[1], p[2]])).fold(brightest, f32::max);
+            }
+            for text in [ground.text, ground.text_2, ground.text_dim] {
+                let text = luminance([text.r(), text.g(), text.b()]);
+                let contrast = (text + 0.05) / (brightest + 0.05);
+                assert!(contrast >= 4.5, "{kind:?} {text}: {contrast:.2}");
+            }
+        }
     }
 
     /// The Wall's name line lies on the floor with nothing under it: its

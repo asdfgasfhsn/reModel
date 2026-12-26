@@ -5,6 +5,7 @@
 
 use crate::backdrop::CYAN;
 use crate::kit::motion::{Pace, Value};
+use crate::look::Palette;
 use romset::Kind;
 
 /// Whether the horizon moves (`horizon` in play-settings.txt).
@@ -58,14 +59,50 @@ pub fn tint_of(kind: Option<Kind>) -> [f32; 3] {
     }
 }
 
+/// What the printed ground's colours are for, in `Roles`' order: the ground,
+/// a second ground (kept for another pattern; dot land has no use for it),
+/// the land, the near ridge, the far ridge with the horizon's rule, and the sun.
+pub const ROLES: usize = 6;
+/// The printed ground's colour for each role, 0..1.
+pub type Roles = [[f32; 3]; ROLES];
+
+/// The printed ground for a kind of game, from a look's three inks on its
+/// paper and navy (`ground`, `floor`, `floor-2`, `floor-line`): the kind says
+/// which ink does which job, and no page needs a fourth. `quiet`: behind a
+/// page of words, the same scene barely printed on the navy.
+pub fn roles(p: &Palette, kind: Option<Kind>, quiet: bool) -> Roles {
+    let [paper, navy, red, yellow] = [p.ground, p.floor, p.floor_2, p.floor_line].map(crate::look::unit3);
+    let [dim, dim_2] = [p.floor_quiet, p.floor_quiet_2].map(crate::look::unit3);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+    let kind = kind.unwrap_or(Kind::Racing);
+    let (own, other) = match kind {
+        Kind::Racing | Kind::Fighting => (red, yellow),
+        Kind::Shooting | Kind::Sports => (yellow, red),
+    };
+    if quiet {
+        let land = mix(navy, own, 0.24);
+        [navy, dim_2, land, land, dim, mix(navy, other, 0.2)]
+    } else if ground_is_own_ink(kind) {
+        [own, mix(own, navy, 0.14), navy, navy, paper, other]
+    } else {
+        [navy, dim_2, own, own, paper, other]
+    }
+}
+
+/// Whether the kind prints its ink as the ground, with navy land on it
+/// (fighting on red, sports on yellow), rather than the reverse.
+fn ground_is_own_ink(kind: Kind) -> bool {
+    matches!(kind, Kind::Fighting | Kind::Sports)
+}
+
 /// What the launcher shows, for the horizon to follow.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Target {
     pub setting: Setting,
     pub level: f32,
     pub kind: Option<Kind>,
-    /// The chosen poster's paper, for a look whose sky is one.
-    pub paper: Option<[f32; 3]>,
+    /// The printed ground's colours, for a look that prints one.
+    pub roles: Option<Roles>,
     /// The chosen game's place, and how many there are.
     pub at: Option<(usize, usize)>,
     /// Seconds since the last press or movement.
@@ -83,8 +120,8 @@ pub struct Horizon {
     pub offset: f32,
     pub tint: [f32; 3],
     pub level: f32,
-    pub paper: [f32; 3],
-    sheet: [Value; 3],
+    pub roles: Roles,
+    inks: [[Value; 3]; ROLES],
     slide: Value,
     colour: [Value; 3],
     bright: Value,
@@ -102,8 +139,8 @@ impl Default for Horizon {
             offset: 0.0,
             tint: CYAN,
             level: 0.0,
-            paper: [0.0; 3],
-            sheet: Default::default(),
+            roles: Roles::default(),
+            inks: Default::default(),
             slide: Value::default(),
             colour: CYAN.map(Value::at_rest),
             bright: Value::default(),
@@ -136,9 +173,9 @@ impl Horizon {
             }
         }
         self.at = to.at;
-        let paper = to.paper.unwrap_or_default();
+        let roles = to.roles.unwrap_or_default();
         if self.last.replace(now).is_none() {
-            self.sheet = paper.map(Value::at_rest);
+            self.inks = roles.map(|c| c.map(Value::at_rest));
             // The first picture is simply there.
             self.bright.jump(level);
             self.speed.jump(scroll);
@@ -156,13 +193,13 @@ impl Horizon {
         for (v, t) in self.colour.iter_mut().zip(tint) {
             v.fade(t, Pace::Launch, now, to.reduced);
         }
-        for (v, t) in self.sheet.iter_mut().zip(paper) {
+        for (v, t) in self.inks.iter_mut().flatten().zip(roles.into_iter().flatten()) {
             v.fade(t, Pace::Shift, now, to.reduced);
         }
         self.offset = self.slide.get(now);
         self.level = self.bright.get(now);
         self.tint = std::array::from_fn(|i| self.colour[i].get(now));
-        self.paper = std::array::from_fn(|i| self.sheet[i].get(now));
+        self.roles = std::array::from_fn(|i| std::array::from_fn(|c| self.inks[i][c].get(now)));
         let speed = self.speed.get(now);
         // (Two squares long: the printed floor's bands are every other one.)
         self.phase = (self.phase + speed * dt) % 2.0;
@@ -173,7 +210,7 @@ impl Horizon {
     pub fn easing(&self, now: f64) -> bool {
         self.slide.moving(now)
             || self.bright.moving(now)
-            || self.colour.iter().chain(&self.sheet).any(|c| c.moving(now))
+            || self.colour.iter().chain(self.inks.iter().flatten()).any(|c| c.moving(now))
     }
 
     /// Nothing about it will change until the launcher does.
@@ -212,6 +249,22 @@ mod tests {
         run(&mut h, &mut now, 1.0, &at(0, 0.0));
         run(&mut h, &mut now, 1.0, &at(9, 0.0));
         assert!((h.offset + SLIDE).abs() < 1e-4, "{}", h.offset);
+    }
+
+    #[test]
+    fn a_kind_of_game_says_which_ink_prints_the_ground() {
+        let page = crate::look::Look::ThreeInks.palette();
+        let [paper, navy, red, yellow] =
+            [page.ground, page.floor, page.floor_2, page.floor_line].map(crate::look::unit3);
+        let full = |k| roles(&page, Some(k), false);
+        let jobs = |r: Roles| [r[0], r[2], r[4], r[5]];
+        assert_eq!(jobs(full(Kind::Racing)), [navy, red, paper, yellow]);
+        assert_eq!(jobs(full(Kind::Fighting)), [red, navy, paper, yellow]);
+        assert_eq!(jobs(full(Kind::Shooting)), [navy, yellow, paper, red]);
+        assert_eq!(jobs(full(Kind::Sports)), [yellow, navy, paper, red]);
+        for kind in Kind::ALL {
+            assert_eq!(roles(&page, Some(kind), true)[0], navy, "quiet pages sit on navy");
+        }
     }
 
     #[test]

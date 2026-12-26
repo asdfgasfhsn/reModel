@@ -25,14 +25,16 @@ struct Params {
     marquee: f32,
     // 1: the printed ground of a look, in the inks below.
     ink: f32,
-    // 1: bare paper, without the printed scene.
-    bare: f32,
-    // The sun and rays' side step on a change of game, units.
+    // The sun's side step on a change of game, units.
     shift: f32,
-    paper: vec4f,
-    navy: vec4f,
-    red: vec4f,
-    yellow: vec4f,
+    spare: f32,
+    // The printed ground's colours, by what they print.
+    ground: vec4f,
+    ground_2: vec4f,
+    land: vec4f,
+    ridge_ink: vec4f,
+    far_ink: vec4f,
+    sun_ink: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -61,70 +63,106 @@ fn tri(x: f32) -> f32 {
 
 // Height of the mountains above the horizon at `x` (units of the height).
 fn ridge(x: f32) -> f32 {
+    return ridge_at(x, x);
+}
+
+// The same, `side` saying how far from the picture this stands.
+fn ridge_at(x: f32, off: f32) -> f32 {
     let h = tri(x * 0.9 + 0.13) * 0.55 + tri(x * 2.3 + 0.41) * 0.3 + tri(x * 5.1 + 0.7) * 0.15;
     // Lower in the middle, where the picture is.
-    let side = smoothstep(0.15, 1.1, abs(x));
+    let side = smoothstep(0.15, 1.1, abs(off));
     return 0.035 + h * mix(0.025, 0.11, side);
 }
 
-// How much of this pixel a halftone screen inks: `tone` 0..1, the screen at
-// `angle` (radians) with `pitch` in units of a 720 high window. Its dots are
-// set in whole pixels; too fine to print (under 5), it is the flat mix.
-fn halftone(at: vec2f, tone: f32, angle: f32, pitch: f32) -> f32 {
-    let step_ = round(pitch * pr.scale);
-    if step_ < 5.0 {
-        return tone;
-    }
-    let turn = mat2x2f(cos(angle), -sin(angle), sin(angle), cos(angle));
-    let cell = (fract(turn * at / step_) - 0.5) * step_;
-    let r = step_ * 0.5 * sqrt(clamp(tone, 0.0, 1.0)) * 1.13;
-    return clamp(r - length(cell) + 0.5, 0.0, 1.0) * step(0.015, tone);
+// A halftone screen fixed to the paper: the dots stay put and only their
+// size changes, each taking its tone at its own cell's centre, so that a
+// moving tone swells and shrinks dots and never slides them. `screen_cell`
+// finds the cell a pixel is in and `screen_dot` how much of the pixel its dot
+// covers; neither knows what is being drawn, so the same two serve any
+// rectangle. Below a 5 px pitch there is no dot to see: the flat mix.
+struct Cell {
+    // Where to take the tone: the cell's centre (the pixel, when flat).
+    at: vec2f,
+    // The pixel's distance from the centre, and the pitch in pixels (0: flat).
+    from_centre: f32,
+    pitch: f32,
 }
 
-// The printed ground: flat rays from behind the picture, a sun with a red
-// screen over it, and a side-art stripe across the page on the horizon, bare
-// paper under it.
+fn screen_cell(at: vec2f, angle: f32, pitch: f32) -> Cell {
+    let step_ = round(pitch * pr.scale);
+    if step_ < 5.0 {
+        return Cell(at, 0.0, 0.0);
+    }
+    let ca = cos(angle);
+    let sa = sin(angle);
+    let turn = mat2x2f(ca, sa, -sa, ca);
+    let g = turn * at / step_;
+    let id = floor(g) + 0.5;
+    return Cell(transpose(turn) * (id * step_), length((g - id) * step_), step_);
+}
+
+fn screen_dot(tone: f32, cell: Cell) -> f32 {
+    if cell.pitch == 0.0 {
+        return clamp(tone, 0.0, 1.0);
+    }
+    let r = cell.pitch * 0.5 * sqrt(clamp(tone, 0.0, 1.0)) * 1.13;
+    return clamp(r - cell.from_centre + 0.5, 0.0, 1.0) * step(0.02, tone);
+}
+
+// A pixel's place in units of the height, from the middle of the horizon.
+fn from_horizon(at: vec2f) -> vec2f {
+    return vec2f((at.x - pr.size.x * 0.5) / pr.size.y, (at.y - pr.horizon * pr.size.y) / pr.size.y);
+}
+
+// The printed floor's tone: land rolling towards the viewer (`phase`, which
+// repeats each whole) and sliding with the game (`offset`).
+fn roll(p: vec2f) -> f32 {
+    let z = 0.35 / max(p.y, 1e-4);
+    let wx = p.x * z * 2.2 + pr.offset;
+    let wz = z + pr.phase;
+    let along = 0.5 + 0.5 * sin(6.2831853 * wz + 1.5 * sin(wx * 0.8));
+    let across = 0.5 + 0.5 * cos(3.14159265 * wx * 0.6);
+    let far = exp(-z * 0.13) * smoothstep(0.0, 0.04, p.y);
+    let tone = mix(0.05, 0.80, smoothstep(0.12, 0.88, along * (0.5 + 0.5 * across)));
+    return mix(0.34, tone, far);
+}
+
+// The printed ground, "dot land": one 45 degree screen carries the floor,
+// both ridges and a flat sun; a rule runs along the horizon.
 fn printed(at: vec2f) -> vec3f {
-    let cy = pr.horizon * pr.size.y;
-    let u = pr.scale;
-    let out_ = at - vec2f(pr.size.x * 0.5 + pr.shift * u, cy);
-    var c = pr.paper.rgb;
-    let above = at.y < cy;
-    // (Screens are computed for every pixel, then picked.)
-    let far = length(out_);
-    // (The red screen arrives a step behind the shapes it lies on.)
-    let late = length(out_ - vec2f(2.0 * sign(pr.shift) * min(abs(pr.shift), 1.0) * u, 0.0));
-    let r = 330.0 * u;
-    let sun = halftone(at, 0.1 + 0.75 * pow(min(late / r, 1.0), 2.2), 1.309, 9.0);
-    if pr.bare > 0.5 {
-        return c;
-    }
-    if above {
-        // Twenty-six sectors over the half turn, every other one yellow.
-        let turn = atan2(-out_.y, -out_.x) / 3.14159265 * 26.0;
-        let edge = abs(fract(turn * 0.5) - 0.25) - 0.25;
-        let soft = clamp(0.5 - edge * 2.0 * 3.14159265 / 26.0 * far, 0.0, 1.0);
-        c = mix(c, pr.yellow.rgb, soft);
-        c = mix(c, pr.paper.rgb, clamp(r + 10.0 * u - far + 0.5, 0.0, 1.0));
-        let disc = clamp(r - far + 0.5, 0.0, 1.0);
-        c = mix(c, mix(pr.yellow.rgb, pr.red.rgb, sun), disc);
-    }
-    let below = (at.y - cy) / u;
-    let red = 14.0;
-    let yellow = 6.0;
-    if below >= 0.0 && below < 7.0 + red + yellow {
-        c = pr.navy.rgb;
-        if below >= 5.0 {
-            c = pr.red.rgb;
-        }
-        if below >= 5.0 + red {
-            c = pr.yellow.rgb;
-        }
-        if below >= 5.0 + red + yellow {
-            c = pr.navy.rgb;
+    let p = from_horizon(at);
+    let cell = screen_cell(at, 0.78539816, 9.0);
+    let pc = from_horizon(cell.at);
+    var tone = 0.0;
+    var ink = pr.land.rgb;
+    if pc.y > 0.0 {
+        tone = roll(pc);
+    } else {
+        let up = -pc.y;
+        let near = ridge_at(pc.x + pr.drift, pc.x);
+        let far = ridge_at(pc.x * 0.7 + pr.drift * 0.5 + 7.3, pc.x) * 1.7 + 0.025;
+        let sun = length(pc - vec2f(pr.shift * pr.scale / pr.size.y, 0.0)) / 0.8;
+        if up < near {
+            tone = 0.86 - 0.4 * up / near;
+            ink = pr.ridge_ink.rgb;
+        } else if up < far {
+            tone = 0.36;
+            ink = pr.far_ink.rgb;
+        } else if sun < 1.0 {
+            tone = 0.7 - 0.58 * sun;
+            ink = pr.sun_ink.rgb;
         }
     }
-    return c;
+    var c = mix(pr.ground.rgb, ink, screen_dot(tone, cell));
+    let below = p.y * pr.size.y / pr.scale;
+    if below >= 0.0 && below < 3.0 {
+        c = pr.far_ink.rgb;
+    }
+    if below >= 3.0 && below < 9.0 {
+        c = pr.sun_ink.rgb;
+    }
+    // (Horizon off: the bare ground.)
+    return mix(pr.ground.rgb, c, pr.level);
 }
 
 @fragment

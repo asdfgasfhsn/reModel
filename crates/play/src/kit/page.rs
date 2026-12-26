@@ -46,11 +46,13 @@ pub(super) const UNDER_TABS: f32 = grid::BAR_H + 18.0 + grid::SUB_H + 8.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
+    // (Print: the page stands on the navy ground, its rows on a slip.)
+    let _ground = crate::look::on_ground();
     let mut ground = crate::stage::to_window(ui.ctx(), screen);
     if cx.st.leaving {
         ground.max.y = screen.bottom() - grid::HINT_H * s;
     }
-    crate::stage::ground(ui.painter()).rect_filled(ground, 0.0, pal().ground);
+    crate::look::page_ground(&crate::stage::ground(ui.painter()), ground);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
@@ -62,6 +64,11 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, (list_top, foot)) } else { foot };
     cx.foot = body_bottom;
     let x = list.x_range();
+    let slip = crate::look::sheet();
+    if slip.is_some() {
+        let r = Rect::from_x_y_ranges(x, y - 8.0 * s..=body_bottom - 4.0 * s);
+        ui.painter().rect_filled(r, 0.0, pal().ground);
+    }
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
         let line = Rect::from_x_y_ranges(x, y..=y + grid::SUB_H * s);
         sub_line(cx, ui, page, line);
@@ -77,6 +84,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
             parts::groups(cx, ui, &page.groups, Style::Page);
         });
     });
+    drop(slip);
     if let Some(panel) = panel {
         let r = Rect::from_x_y_ranges(panel.x_range(), top + 18.0 * s..=foot);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {

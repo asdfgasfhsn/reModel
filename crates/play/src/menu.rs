@@ -772,7 +772,12 @@ pub(crate) fn side_panel(
             ui.allocate_rect(reg.panel, Sense::click_and_drag());
             let p = ui.painter().clone();
             theme::panel_shadow(&p, reg.panel);
-            p.rect_filled(reg.panel, 0.0, pal().panel);
+            let _ground = crate::look::on_ground();
+            if crate::look::printed() {
+                crate::look::page_ground(&p, reg.panel);
+            } else {
+                p.rect_filled(reg.panel, 0.0, pal().panel);
+            }
             p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
             let rule = Stroke::new(1.0, pal().light(20));
             p.hline(reg.header.x_range(), reg.header.bottom(), rule);

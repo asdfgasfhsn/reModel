@@ -54,7 +54,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: crate::look::soft(pal().shade_at(140)) }
             .as_shape(panel, 0.0),
     );
-    p.rect_filled(under, 0.0, pal().panel);
+    let _ground = crate::look::on_ground();
+    if crate::look::printed() {
+        crate::look::page_ground(&p, under);
+    } else {
+        p.rect_filled(under, 0.0, pal().panel);
+    }
     let p = ui.painter();
     // (A printed slip has a heavy edge.)
     let edge = if crate::look::printed() { 3.0 * s } else { 1.0 };

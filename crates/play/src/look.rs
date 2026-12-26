@@ -106,6 +106,10 @@ palette! {
     block, "block", rgb(255, 42, 61);
     /// The horizon.
     floor, "floor", Color32::TRANSPARENT;
+    /// The printed ground behind a page of words: its far ridge and rule, and
+    /// its second ground, both shades of the navy.
+    floor_quiet, "floor-quiet", Color32::TRANSPARENT;
+    floor_quiet_2, "floor-quiet-2", Color32::TRANSPARENT;
     floor_2, "floor-2", Color32::TRANSPARENT;
     floor_line, "floor-line", rgb(34, 229, 255);
     horizon_line, "horizon-line", rgba(34, 229, 255, 153);
@@ -179,21 +183,32 @@ thread_local! {
     /// default look they are the page's own.
     static BAND: Cell<Palette> = const { Cell::new(DEFAULT) };
     static LIT: Cell<Palette> = const { Cell::new(DEFAULT) };
+    /// A printed look's page (cream) and its navy ground, whose text is the
+    /// paper's colour; and the picture of the quiet printed ground that full
+    /// pages over a game stand on, if one is drawn.
+    static PAGE: Cell<Palette> = const { Cell::new(DEFAULT) };
+    static GROUND: Cell<Palette> = const { Cell::new(DEFAULT) };
+    static SHEET_LIT: Cell<Palette> = const { Cell::new(DEFAULT) };
+    static GROUND_LIT: Cell<Palette> = const { Cell::new(DEFAULT) };
+    static SCENE: Cell<Option<egui::TextureId>> = const { Cell::new(None) };
+    /// The printed ground under the launcher is the chosen kind's own ink.
+    static RED_GROUND: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Draws in other colours until dropped.
 #[must_use]
-pub struct Swap(Palette, Variants);
+pub struct Swap(Palette, Variants, Palette);
 
 impl Drop for Swap {
     fn drop(&mut self) {
         CURRENT.set(self.0);
         STYLES.set(self.1);
+        LIT.set(self.2);
     }
 }
 
 fn swap(palette: Palette) -> Swap {
-    Swap(CURRENT.replace(palette), STYLES.get())
+    Swap(CURRENT.replace(palette), STYLES.get(), LIT.get())
 }
 
 /// The default look, colours and styles, while the result lives: Classic and
@@ -212,6 +227,69 @@ pub fn band() -> Swap {
 /// A focused row's colours while the result lives, if `on`.
 pub fn lit(on: bool) -> Option<Swap> {
     on.then(|| swap(LIT.get()))
+}
+
+/// On a printed look's navy ground, while the result lives: text is the
+/// paper's colour, and a focused row is a slip of the paper. In the default
+/// look there is no other ground, and nothing changes.
+pub fn on_ground() -> Option<Swap> {
+    printed().then(|| {
+        let was = swap(GROUND.get());
+        LIT.set(GROUND_LIT.get());
+        was
+    })
+}
+
+/// Back on the paper, while the result lives: a cream slip on the navy
+/// ground, for what is read.
+pub fn sheet() -> Option<Swap> {
+    printed().then(|| {
+        let was = swap(PAGE.get());
+        LIT.set(SHEET_LIT.get());
+        was
+    })
+}
+
+/// The quiet printed ground, drawn over the whole window, that full pages
+/// stand on (`page_ground`).
+pub fn set_scene(scene: Option<egui::TextureId>) {
+    SCENE.set(scene);
+}
+
+/// Fill `r` with what a full page stands on: the look's ground, or in print the
+/// part of the quiet scene that lies there, where there is one.
+pub fn page_ground(p: &egui::Painter, r: egui::Rect) {
+    match SCENE.get().filter(|_| printed()) {
+        Some(scene) => {
+            let all = p.ctx().viewport_rect();
+            let at = |v: egui::Pos2| ((v - all.min) / all.size()).to_pos2();
+            p.image(scene, r, egui::Rect::from_min_max(at(r.min), at(r.max)), Color32::WHITE);
+        }
+        None => {
+            p.rect_filled(r, 0.0, pal().ground);
+        }
+    }
+}
+
+/// The printed ground under the launcher is now the chosen game's own ink
+/// (red for a fight): the block behind a focus is yellow on it.
+pub fn set_red_ground(red: bool) {
+    RED_GROUND.set(red);
+}
+
+/// The block's colour changed to suit a red ground, while the result lives.
+pub fn over_red_ground() -> Option<Swap> {
+    (printed() && RED_GROUND.get()).then(|| {
+        let mut p = pal();
+        p.block = p.floor_line;
+        swap(p)
+    })
+}
+
+/// The Three inks look's navy ground, for the tests of what reads on it.
+#[cfg(test)]
+pub fn ground_of_three_inks() -> Palette {
+    over(Look::ThreeInks.palette(), THREE_INKS, &["[ground]"]).0
 }
 
 /// Whether the look is printed: hard edges, flat fills, its own focus.
@@ -323,8 +401,16 @@ pub fn apply(look: Look) {
         Look::ThreeInks => over(page, THREE_INKS, &[name]).0,
     };
     CURRENT.set(page);
+    PAGE.set(page);
+    GROUND.set(part("[ground]"));
+    // (A focused row there is a slip of the paper, and what is on it is navy,
+    // on a plate or off.)
+    let mut slip = page;
+    (slip.plate_lit, slip.on_plate) = (page.ground, page.text);
+    GROUND_LIT.set(slip);
     BAND.set(part("[band]"));
     LIT.set(part("[lit]"));
+    SHEET_LIT.set(part("[lit]"));
     STYLES.set(match look {
         Look::Default => Variants::default(),
         Look::ThreeInks => variants_of(THREE_INKS),
@@ -468,7 +554,8 @@ mod tests {
         let page = palette_of(THREE_INKS).0;
         let band = over(page, THREE_INKS, &["[band]"]).0;
         let lit = over(page, THREE_INKS, &["[lit]"]).0;
-        for (part, p) in [("page", page), ("band", band), ("lit", lit)] {
+        let ground = over(page, THREE_INKS, &["[ground]"]).0;
+        for (part, p) in [("page", page), ("band", band), ("lit", lit), ("ground", ground)] {
             let texts = [p.text, p.text_2, p.text_dim, p.text_off, p.red, p.yellow, p.green, p.accent];
             for under in [p.ground, Color32::from_rgb(p.panel.r(), p.panel.g(), p.panel.b())] {
                 // (A panel is all but opaque: its own colour stands for it.)

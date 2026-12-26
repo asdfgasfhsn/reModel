@@ -2075,6 +2075,9 @@ struct Gpu {
     live: Option<PreviewTarget>,
     /// The horizon behind a start, while one is held.
     ground: Option<PreviewTarget>,
+    /// Print's quiet ground under the menu's pages, and what it was drawn
+    /// from: drawn again only when that changes.
+    scene: Option<(PreviewTarget, Vec<u8>)>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -7372,8 +7375,11 @@ impl Play {
                     tint: horizon::tint_of(Some(*kind)),
                     flash,
                     marquee: 1.0,
-                    // (Print's ground stands behind a held start too.)
-                    ink: look::variants().floor_dots.then(|| print_ink(look::unit3(look::pal().ground), false, 0.0)),
+                    // (Print's quiet ground stands behind a held start too.)
+                    ink: look::variants().floor_dots.then(|| backdrop::Ink {
+                        colours: horizon::roles(&look::pal(), Some(*kind), true),
+                        shift: 0.0,
+                    }),
                     ..Default::default()
                 };
                 start_ground(g, &params)
@@ -7383,6 +7389,36 @@ impl Play {
                     g.drawer.core().egui.free_texture(&t.id);
                 }
             }
+            // Print's menu pages and pause menu stand on the quiet ground.
+            let scene = (self.menu.open && look::variants().floor_dots).then(|| {
+                let playing = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game.kind);
+                let kind = playing.or_else(|| self.launcher.selected().map(|g| g.kind));
+                let params = backdrop::Params {
+                    size: [g.config.width as f32, g.config.height as f32],
+                    horizon: 0.661,
+                    scale: ppp * launcher::layout(window).u,
+                    phase: self.horizon.phase,
+                    drift: self.horizon.drift,
+                    offset: self.horizon.offset,
+                    level: f32::from(u8::from(self.settings.horizon != horizon::Setting::Off)),
+                    ink: Some(backdrop::Ink {
+                        colours: if self.launcher.open {
+                            self.horizon.roles
+                        } else {
+                            horizon::roles(&look::pal(), kind, true)
+                        },
+                        shift: 0.0,
+                    }),
+                    ..Default::default()
+                };
+                scene_ground(g, &params)
+            });
+            if scene.is_none() {
+                if let Some((t, _)) = g.scene.take() {
+                    g.drawer.core().egui.free_texture(&t.id);
+                }
+            }
+            look::set_scene(scene);
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
@@ -8113,19 +8149,23 @@ impl Play {
         // Channels and the Wall have the horizon, which follows the games.
         let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
         let flat = look::variants();
+        // (Behind the other places and a game's page the printed ground is
+        // the same scene barely printed: words stand on it.)
+        let quiet = self.launcher.page_open() || self.launcher.section() != launcher::Section::Channels;
         let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
-            paper: flat.paper_sky.then(|| look::unit3(look::pal().ground)),
+            roles: flat.floor_dots.then(|| horizon::roles(&look::pal(), kind, quiet)),
             setting: self.settings.horizon,
-            level,
+            // (The printed scene is there or it isn't; no page dims it.)
+            level: if flat.floor_dots { 1.0 } else { level },
             kind,
             at: Some((at, of)),
             idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
         let marquee = f32::from(u8::from(follows.is_some()));
-        // (Behind the other places and a game's page the printed ground is bare
-        // paper: nothing stands behind their words or between their posters.)
-        let bare = self.launcher.page_open() || self.launcher.section() != launcher::Section::Channels;
+        look::set_red_ground(
+            !quiet && flat.floor_dots && self.launcher.selected().is_some_and(|g| g.kind == romset::Kind::Fighting),
+        );
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         self.launcher.pad_style = self.pad_live().style;
         // (Its floor scrolls with the clock, but not with motion reduced.)
@@ -8163,7 +8203,7 @@ impl Play {
             tint: floor.tint,
             flash: 0.0,
             marquee,
-            ink: (flat.floor_dots && follows.is_some()).then(|| print_ink(floor.paper, bare, shift)),
+            ink: (flat.floor_dots && follows.is_some()).then_some(backdrop::Ink { colours: floor.roles, shift }),
         };
         core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
@@ -9258,44 +9298,58 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
 /// The backdrop drawn into a window-sized picture, for egui to lay over the
 /// game (kept in `g.ground` while it is wanted).
 fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
+    let kept = g.ground.take();
+    let t = ground_target(g, kept, "start horizon");
+    let core = g.drawer.core();
+    core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
+    let id = t.id;
+    g.ground = Some(t);
+    id
+}
+
+/// The quiet printed ground as a window-sized picture, drawn only when what
+/// it is drawn from changes (kept in `g.scene`).
+fn scene_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
+    let of = params.bytes();
+    let (kept, was) = match g.scene.take() {
+        Some((t, was)) => (Some(t), was),
+        None => (None, Vec::new()),
+    };
+    let same = kept.as_ref().is_some_and(|t| t.size == [g.config.width, g.config.height]) && was == of;
+    let t = ground_target(g, kept, "quiet ground");
+    if !same {
+        let core = g.drawer.core();
+        core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
+    }
+    let id = t.id;
+    g.scene = Some((t, of));
+    id
+}
+
+/// `kept` if it is the window's size, else a new picture that size for egui.
+fn ground_target(g: &mut Gpu, kept: Option<PreviewTarget>, label: &str) -> PreviewTarget {
     let [w, h] = [g.config.width, g.config.height];
     let format = g.config.format;
     let core = g.drawer.core();
-    if g.ground.as_ref().is_none_or(|t| t.size != [w, h]) {
-        let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("start horizon"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let device = core.renderer.device();
-        if let Some(old) = g.ground.take() {
-            core.egui.free_texture(&old.id);
+    if let Some(t) = kept {
+        if t.size == [w, h] {
+            return t;
         }
-        let id = core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear);
-        g.ground = Some(PreviewTarget { _texture: texture, view, id, size: [w, h] });
+        core.egui.free_texture(&t.id);
     }
-    let t = g.ground.as_ref().unwrap();
-    core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
-    t.id
-}
-
-/// The look's inks for the printed ground (`backdrop::Ink`).
-fn print_ink(paper: [f32; 3], bare: bool, shift: f32) -> backdrop::Ink {
-    let p = look::pal();
-    backdrop::Ink {
-        paper,
-        navy: look::unit3(p.floor),
-        red: look::unit3(p.floor_2),
-        yellow: look::unit3(p.floor_line),
-        bare: f32::from(u8::from(bare)),
-        shift,
-    }
+    let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let id = core.egui.register_native_texture(core.renderer.device(), &view, wgpu::FilterMode::Linear);
+    PreviewTarget { _texture: texture, view, id, size: [w, h] }
 }
 
 /// The menu's sound for a press.
@@ -9983,6 +10037,7 @@ impl ApplicationHandler<Wake> for Play {
             glow: None,
             live: None,
             ground: None,
+            scene: None,
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,

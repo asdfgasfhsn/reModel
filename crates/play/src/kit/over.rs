@@ -55,6 +55,8 @@ fn items_h(list: &List) -> f32 {
 pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     let s = cx.s;
     dim(ui, screen);
+    // (What is read lies on paper.)
+    let _sheet = crate::look::sheet();
     let line = grid::TEXT * grid::LINE;
     let lead = if list.lead.is_empty() { 0.0 } else { line };
     let note = if list.note.is_empty() { 0.0 } else { 2.0 * line + 10.0 };
@@ -206,6 +208,7 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
 pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     let s = cx.s;
     dim(ui, screen);
+    let _sheet = crate::look::sheet();
     let w = (grid::QUESTION_W * s).min(screen.width() - 32.0 * s);
     let text_w = w - 40.0 * s;
     let lines = {
@@ -264,6 +267,7 @@ pub(super) fn toast_size(cx: &mut Cx, ui: &Ui, t: &Toast, max: f32) -> egui::Vec
 /// A toast: its kind's word, the text, and maybe a button. It
 /// takes no focus; a click puts it away, and on the button also reports it.
 pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f32) -> f32 {
+    let _sheet = crate::look::sheet();
     let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
     let (g, button, whole) = toast_parts(&pen, t, max);

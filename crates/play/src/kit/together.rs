@@ -389,6 +389,8 @@ fn lobby(
 
 /// A hosted game: its poster, title, who hosts it and the places.
 fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
+    // (What is read lies on paper.)
+    let _sheet = crate::look::sheet();
     let s = pen.s;
     if lit && !crate::look::printed() {
         let glow =

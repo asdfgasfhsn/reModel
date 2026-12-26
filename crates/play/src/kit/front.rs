@@ -279,9 +279,16 @@ fn header(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect, pad: bool, out: &
 /// moved with it).
 fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), out: &mut Vec<Event>) {
     match body {
-        Body::Channel(c) => channel(cx, ui, c, pane, edges, out),
-        Body::Wall(w) => wall(cx, ui, w, pane, edges, out),
+        Body::Channel(c) => {
+            let _red = crate::look::over_red_ground();
+            channel(cx, ui, c, pane, edges, out)
+        }
+        Body::Wall(w) => {
+            let _ground = crate::look::on_ground();
+            wall(cx, ui, w, pane, edges, out)
+        }
         Body::Together(t) => {
+            let _ground = crate::look::on_ground();
             let bands = super::together::draw(&mut cx.st.together, cx.log, ui, cx.s, t, pane, edges, out);
             // The wheel steps along the row under the pointer.
             for (band, r) in bands.into_iter().enumerate() {

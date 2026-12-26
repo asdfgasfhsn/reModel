@@ -89,6 +89,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         cx.st.game_grow.travel(1.0, Pace::Scene, now, reduced);
     }
     let grown = cx.st.game_grow.drive(&ctx);
+    // (Print: on the navy ground, with slips for what is read.)
+    let _ground = crate::look::on_ground();
     let since = now - *cx.st.game_since.get_or_insert(now);
     let since = if still { 60.0 } else { since };
     if since < DRAW_AFTER + DRAW_IN {
@@ -106,19 +108,6 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     };
     if marquee::crumb(cx.log, ui, s, screen, page.logo, (&back, page.home), &page.title) && !page.covered {
         cx.out.push(Event::Back);
-    }
-
-    // Printed, a red field behind the right of the page, thickening to the
-    // window's edge.
-    if printed() {
-        let from = at.right() + (screen.right() - at.right()) * 0.5;
-        let field = Rect::from_min_max(pos2(from, at.top() + 140.0 * s), pos2(screen.right(), at.bottom() - 28.0 * s));
-        let field = crate::stage::to_window(ui.ctx(), field);
-        let mut pen = Pen::new(ui, s, cx.log);
-        pen.p = crate::stage::ground(&pen.p);
-        pen.halftone(field, 1.309, 9.0, pal().block, |p| {
-            0.08 + 0.5 * ((p.x - from) / field.width()).max(0.0).powf(1.4)
-        });
     }
 
     // The column comes in from the right, the words after the buttons.
@@ -155,19 +144,22 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         ui.set_opacity(opacity(come));
         let top = at.bottom() + SHELF_AIR * s + (1.0 - come) * 36.0 * s;
         // Darker under the shelf, so that its words read over the horizon.
+        // (The quiet printed ground needs none: tested.)
         let edge = at.bottom() + SHELF_AIR * s / 2.0;
-        let under = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), foot));
-        let beyond = crate::stage::ground(ui.painter());
-        let under = crate::stage::to_window(ui.ctx(), under);
-        beyond.rect_filled(under, 0.0, pen::veil(190));
-        // (The tabs stand on a plain row: the hill line runs just there.)
-        let tabs = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), top + 44.0 * s));
-        beyond.rect_filled(
-            crate::stage::to_window(ui.ctx(), tabs.intersect(Rect::everything_above(foot))),
-            0.0,
-            pen::veil(235),
-        );
-        beyond.hline(under.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
+        if !printed() {
+            let under = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), foot));
+            let beyond = crate::stage::ground(ui.painter());
+            let under = crate::stage::to_window(ui.ctx(), under);
+            beyond.rect_filled(under, 0.0, pen::veil(190));
+            // (The tabs stand on a plain row: the hill line runs just there.)
+            let tabs = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), top + 44.0 * s));
+            beyond.rect_filled(
+                crate::stage::to_window(ui.ctx(), tabs.intersect(Rect::everything_above(foot))),
+                0.0,
+                pen::veil(235),
+            );
+            beyond.hline(under.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
+        }
         shelf(cx, ui, page, (left, right), top, foot);
     });
     if page.covered {
@@ -300,6 +292,8 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         }
     }
     ui.set_opacity(opacity(words));
+    // The version and where the player stands are read: on paper.
+    let _sheet = crate::look::sheet();
     let beside = (free - x).max(240.0 * s);
     let mut y = under + 12.0 * s;
     // Printed, the facts stand in a spec box, drawn behind them once their
@@ -575,6 +569,7 @@ fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], poster: Option<Textur
 }
 
 fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rect) {
+    let _sheet = crate::look::sheet();
     let s = cx.s;
     let resp = ui.interact(r, parts::slot_id(&card.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };

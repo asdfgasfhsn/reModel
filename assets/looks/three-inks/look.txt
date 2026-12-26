@@ -43,6 +43,8 @@ green = #17602f
 floor = #101a3a
 floor-2 = #e2301c
 floor-line = #f1b424
+floor-quiet = #26345f
+floor-quiet-2 = #16224a
 horizon-line = #101a3a
 dots = #e2301c
 screen-edge = #101a3a, 3 px
@@ -78,6 +80,41 @@ cap-a = #4cc26f
 cap-b = #f2705f
 cap-x = #62a9ea
 cap-y = #f1b424
+
+# A page of words on the navy ground (Together, Library, Settings, the game
+# page, the pause menu): paper on navy, with cream slips for what is read
+# (those are the page's colours above), and a slip for the focus.
+[ground]
+ground = #101a3a
+panel = #16224a
+panel-edge = #eadfc2
+head-top = #101a3a
+box = #16224a
+deep = #16224a
+well = #26345f
+card = #16224a
+blank = #16224a
+text = #eadfc2
+text-2 = #eadfc2
+text-dim = #bdb59d
+text-off = #9a9585
+ink = #101a3a
+accent = #eadfc2
+accent-light = #eadfc2
+primary = #eadfc2
+primary-hover = #f4ecd6
+raised = #eadfc2 at 8%
+plate-lit = #eadfc2
+on-plate = #101a3a
+plate-edge = #eadfc2 at 55%
+mark = #eadfc2
+rail = #eadfc2
+rail-lit = #eadfc2
+shade = #101a3a
+screen-edge = #eadfc2, 3 px
+red = #f2705f
+yellow = #f1b424
+green = #4cc26f
 
 # A focused row, reversed.
 [lit]

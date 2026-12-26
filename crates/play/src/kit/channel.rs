@@ -831,6 +831,9 @@ fn title_block(
         ui.set_opacity(if crate::look::printed() { 1.0 } else { (1.0 - lag.abs()).clamp(0.0, 1.0) });
         let within = block.expand2(vec2(80.0 * s, 24.0 * s));
         let block = block.translate(slide);
+        // Printed, the words stand on two slips of paper over the ground,
+        // drawn behind them once their widths are known.
+        let slips = crate::look::printed().then(|| [(), ()].map(|()| ui.painter().add(Shape::Noop)));
 
         // The cabinet, drawn in as its game arrives.
         let mut x = block.left();
@@ -931,7 +934,8 @@ fn title_block(
                 break;
             }
         }
-        pen.text(&c.title, title, At::Left, x, block.top() + 50.0 * s, Some(room), Role::Other, within);
+        let mut said =
+            pen.text(&c.title, title, At::Left, x, block.top() + 50.0 * s, Some(room), Role::Other, within).1;
         let facts = look(if narrow { 16.0 } else { 18.0 }, Face::Regular, pal().text_2);
         let base = block.top() + 82.0 * s;
         let (_, end) = pen.text(&c.facts, facts, At::Left, x, base, Some(room), Role::Other, within);
@@ -944,7 +948,19 @@ fn title_block(
             } else {
                 (x, room, base + 24.0 * s)
             };
-            pen.text(&c.state, dim, At::Left, at, base, Some(width), Role::Other, within);
+            said = said.max(pen.text(&c.state, dim, At::Left, at, base, Some(width), Role::Other, within).1);
+        }
+        if let Some([left, right]) = slips {
+            let across = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, block.top()..=block.bottom());
+            let slip = |r: Rect| {
+                let edge = Stroke::new(1.5 * s, pal().panel_edge);
+                Shape::Rect(egui::epaint::RectShape::new(r, 0.0, pal().panel, edge, egui::StrokeKind::Inside))
+            };
+            let pad = 16.0 * s;
+            ui.painter().set(left, slip(across(block.left() - pad, said.max(end) + pad)));
+            if taken > 0.0 {
+                ui.painter().set(right, slip(across(block.right() - taken - pad, block.right() + pad)));
+            }
         }
     });
 }
