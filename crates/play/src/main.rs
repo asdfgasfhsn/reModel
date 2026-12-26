@@ -7805,6 +7805,7 @@ impl Play {
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
         let marquee = f32::from(u8::from(follows.is_some()));
+        self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
         let floor = match follows {
             Some(to) => {

@@ -7,6 +7,8 @@ use super::channels::CHANNEL_SHAPE;
 use super::page::{Info, Level};
 use super::*;
 use crate::kit::front::Channel;
+use crate::kit::marquee;
+use crate::kit::motion::Pace;
 use crate::kit::spec::{Entry, GameAction, GameView, Row, Screen, Shelf, SidePanel, Slot, Tab};
 use crate::kit::{Event, Input, Layout as Screens, Source, Value};
 use romset::VariantKind;
@@ -21,9 +23,8 @@ const ABOUT: usize = 2;
 
 const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
 
-const SAVES_LEAD: &str = "Start the game from a save. Saving is in the pause menu.";
-const NO_SAVES: &str = "No saves yet. Quick save from the pause menu while you play and it shows up here with its \
-                        picture and time. reModel also keeps your place when you leave a game.";
+const NO_SAVES: &str = "Quick save from the pause menu while you play, and the moment shows up here as a \
+                        picture. reModel also keeps your place when you leave a game.";
 
 /// What the page says that is not the game's: the preview, where the player
 /// stands.
@@ -32,7 +33,9 @@ struct Now<'a> {
     place: Option<Place>,
     picture: &'static str,
     no_preview: Option<&'a str>,
-    bezel: bool,
+    /// What the Bezel row says.
+    bezel: &'a str,
+    played: Option<crate::playtime::Record>,
 }
 
 fn act(id: &str, name: &str) -> Row {
@@ -41,14 +44,12 @@ fn act(id: &str, name: &str) -> Row {
 
 fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     let broken = now.no_preview.and_then(channels::broken_file);
-    let one =
-        |id: &str, label: &str| GameAction { id: id.into(), label: label.into(), note: String::new(), off: false };
+    let one = |id: &str, label: &str| GameAction { id: id.into(), label: label.into(), off: false };
     let mut out = Vec::new();
     let mut reason = String::new();
     let place = now.place.filter(|_| broken.is_none());
     if let Some(p) = place {
         let mut a = one("continue", "Continue");
-        a.note = age(p.at);
         a.off = p.why_not.is_some();
         reason = p.why_not.unwrap_or_default().to_string();
         out.push(a);
@@ -85,20 +86,68 @@ fn version_name(g: &romset::Game) -> String {
     name
 }
 
+/// The version's stepper and "1 of 6", or the one there is.
 fn version(info: &Info) -> (Option<Row>, String) {
     let n = info.versions.len();
     if n < 2 {
-        return (None, "The only version.".into());
+        return (None, version_name(info.game));
     }
     let at = info.versions.iter().position(|g| g.id == info.game.id).unwrap_or(0);
     let names: Vec<String> = info.versions.iter().map(|g| version_name(g)).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let row = Row::stepper("version", "Version", &names, at);
-    let mut note = format!("{} of {n} versions.", at + 1);
-    if crate::link::title_links(info.game.id) && !info.link_ok {
-        note += " No link play in this one.";
+    let mut row = Row::stepper("version", "Version", &names, at);
+    row.accept_hint = Some("Next version".to_string());
+    (Some(row), format!("{} of {n}", at + 1))
+}
+
+/// "6 h 20 min", "45 min".
+fn time_played(seconds: f64) -> String {
+    let minutes = (seconds / 60.0) as u64;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => "Under a minute".into(),
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
     }
-    (Some(row), note)
+}
+
+/// "Last played today at 08:12".
+fn last_played(at: SystemTime) -> String {
+    let when = saves::day_and_time(at);
+    let when = match when.rsplit_once(' ') {
+        Some((day, time)) => format!("{day} at {time}"),
+        None => when,
+    };
+    let when = when.replace("Today", "today").replace("Yesterday", "yesterday");
+    format!("Last played {when}")
+}
+
+/// Where the player stands with this version: a line each, the headline
+/// first; a line with nothing behind it is left out.
+fn played(now: &Now, left_off: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = left_off.map(str::to_string).into_iter().collect();
+    if let Some(r) = now.played {
+        out.extend(r.last.map(last_played));
+        if r.seconds >= 60.0 {
+            out.push(format!("{} played", time_played(r.seconds)));
+        }
+    }
+    out
+}
+
+/// What is in front of the player, in a sentence.
+fn played_with(cabinet: romset::Cabinet) -> Option<&'static str> {
+    use romset::Cabinet as C;
+    Some(match cabinet {
+        C::Driving => "a wheel and pedals",
+        C::Handlebar => "handlebars",
+        C::RideOn => "a board or skis you ride",
+        C::Gun => "light guns",
+        C::TwinStick => "two levers",
+        C::StickAndButtons => "a lever and buttons",
+        C::FlightStick => "a flight stick",
+        C::Special => return None,
+    })
 }
 
 /// What a pad's inputs do in the game, the first player's.
@@ -128,13 +177,27 @@ fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
     out
 }
 
-fn slot_entries(saves: &[SaveItem]) -> Vec<Entry> {
+/// The saves as cards: when and which version; for one that can't be loaded,
+/// why.
+fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry> {
     let used = saves.iter().enumerate().filter_map(|(i, item)| {
         let info = item.info.as_ref()?;
+        let mut line = saves::day_and_time(info.time);
+        if versions {
+            line = format!("{line} · {version}");
+        }
+        if !info.cheats.is_empty() {
+            line = format!("{line} · {}", info.cheats.join(", "));
+        }
+        let broken = match (info.loads, &info.made_by) {
+            (true, _) => String::new(),
+            (false, Some(by)) => format!("Made by reModel {by}, which this version can't load."),
+            (false, None) => "Not a save this version can read.".into(),
+        };
         Some(Entry::Slot(Slot {
             id: format!("save{i}"),
             name: item.name.clone(),
-            saved: Some([saves::when_line(info), saves::meta(info)]),
+            saved: Some([line, broken]),
             picture: item.thumb.as_ref().map(|_| PICTURE + i as u64),
         }))
     });
@@ -143,48 +206,45 @@ fn slot_entries(saves: &[SaveItem]) -> Vec<Entry> {
 
 fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
     let row = |id: &str, name: &str, value: &str| Entry::Row(Row::link(id, name, value));
-    let fact = |what: &str, says: String| (what.to_string(), says);
     match TABS.get(tab).copied() {
         Some("Saves") => {
-            let entries = slot_entries(saves);
-            let lead = if entries.is_empty() { NO_SAVES } else { SAVES_LEAD };
-            Shelf { lead: lead.into(), entries, ..Shelf::default() }
+            let entries = slot_entries(saves, &info.version_label, info.versions.len() > 1);
+            if entries.is_empty() {
+                Shelf { heading: "No saves yet".into(), lead: NO_SAVES.into(), ..Shelf::default() }
+            } else {
+                Shelf { entries, ..Shelf::default() }
+            }
         }
         Some("Controls") => Shelf {
             lead: "On a gamepad, as the game comes.".into(),
-            facts: pad_controls(info.game),
+            binds: pad_controls(info.game),
             entries: vec![row("controls", "Change controls", "")],
             ..Shelf::default()
         },
         Some("About") => {
             let g = info.game;
-            let players = match (info.links, info.cabinet) {
-                (true, _) => format!("Up to {} linked", info.machines.unwrap_or(2)),
-                (false, n) if n > 1 => format!("{n} on one cabinet"),
-                _ => "1 player".into(),
-            };
+            let with = played_with(g.cabinet).map_or_else(String::new, |w| format!(", played with {w}"));
+            let kind = g.genre.to_lowercase();
+            let board = g.board.name();
+            let mut lines = vec![format!("A {} {kind} game on the {board} board{with}.", g.year)];
             // (The line is the title's: another version may differ.)
-            let state = romset::games::state::of(g.id).filter(|_| g.id == info.card.id);
-            Shelf {
-                facts: vec![
-                    fact("Board", g.board.name().into()),
-                    fact("Year", g.year.to_string()),
-                    fact("Kind", g.genre.into()),
-                    fact("Cabinet", g.cabinet.name().into()),
-                    fact("Players", players),
-                    fact("Versions", info.versions.len().max(1).to_string()),
-                ],
-                lines: state.map(str::to_string).into_iter().chain(info.about.iter().cloned()).collect(),
-                ..Shelf::default()
+            lines.extend(romset::games::state::of(g.id).filter(|_| g.id == info.card.id).map(str::to_string));
+            match (info.links, info.cabinet) {
+                (true, _) => {
+                    lines.push(format!("Up to {} players over link play.", info.machines.unwrap_or(2)));
+                }
+                (false, n) if n > 1 => lines.push(format!("{n} players on one cabinet.")),
+                _ => {}
             }
+            lines.extend(info.about.iter().cloned());
+            let record = now.played.filter(|r| r.seconds >= 60.0);
+            let figure = record.map(|r| (time_played(r.seconds), r.last.map_or_else(String::new, last_played)));
+            Shelf { figure, lines, ..Shelf::default() }
         }
-        _ => {
-            let mut entries = vec![row("picture", "Picture", now.picture)];
-            if now.bezel {
-                entries.push(row("bezel", "Bezel", "Has its own art"));
-            }
-            Shelf { entries, ..Shelf::default() }
-        }
+        _ => Shelf {
+            entries: vec![row("picture", "Picture", now.picture), row("bezel", "Bezel", now.bezel)],
+            ..Shelf::default()
+        },
     }
 }
 
@@ -215,27 +275,54 @@ fn together(info: &Info, name: &str) -> Screen {
     Screen { layout: Screens::Side(panel), over: None }
 }
 
+/// What the page shows of the game besides what [`Info`] says.
+struct Look {
+    logo: Option<(egui::TextureId, f32)>,
+    poster: Option<egui::TextureId>,
+}
+
 /// The page: `tab` of its shelf, `hero` in its picture, grown from `from`.
-fn screen(tab: usize, info: &Info, now: &Now, saves: &[SaveItem], hero: Channel, from: Option<Rect>) -> Screen {
+fn screen(
+    tab: usize,
+    info: &Info,
+    now: &Now,
+    saves: &[SaveItem],
+    mut hero: Channel,
+    look: Look,
+    from: Option<Rect>,
+) -> Screen {
     let (actions, mut reason) = actions(info, now);
-    let (version, note) = version(info);
+    let (version, version_note) = version(info);
     let g = info.card;
-    let kind = if g.cabinet == romset::Cabinet::Special { "Its own" } else { g.cabinet.name() };
-    if reason == hero.state {
+    let cabinet = match g.cabinet {
+        romset::Cabinet::Special => String::new(),
+        c => format!("{} cabinet", c.name()),
+    };
+    let mut state = hero.state.clone();
+    if let Some(done) = hero.progress {
+        state = format!("Getting the preview ready, {:.0}%", done.clamp(0.0, 1.0) * 100.0);
+    }
+    if reason == state || hero.left_off.as_ref().is_some_and(|l| l.head == reason) {
         reason.clear();
     }
+    let played = played(now, hero.left_off.as_ref().map(|l| l.head.as_str()));
+    let facts = std::mem::take(&mut hero.facts);
     let view = GameView {
-        kicker: format!("{} · {} cabinet", super::wall::facts(info.game), kind),
+        logo: look.logo,
         title: g.title.to_string(),
-        state: hero.state.clone(),
+        facts,
+        state,
         actions,
         reason,
         version,
-        note,
+        version_note,
+        played,
         tabs: TABS.iter().map(|t| Tab::new(t)).collect(),
         tab,
         shelf: shelf(tab, info, now, saves),
         hero,
+        cabinet,
+        poster: look.poster,
         from,
         covered: false,
     };
@@ -310,9 +397,14 @@ impl Launcher {
             place: self.places.get(game.id).copied(),
             picture: view.picture,
             no_preview: view.no_preview,
-            bezel: crate::bezel::art_set(game).is_some(),
+            bezel: if crate::bezel::art_set(game).is_some() { "Has its own art" } else { "Plain" },
+            played: self.played,
         };
-        let mut screen = screen(page.tab, &info, &now, &page.saves, hero, page.from);
+        let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
+        let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
+        let poster = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
+        let look = Look { logo, poster };
+        let mut screen = screen(page.tab, &info, &now, &page.saves, hero, look, page.from);
         // Playing together lies over the page, which stays as it was.
         if page.level == Level::Together {
             if let Screens::Game(g) = &mut screen.layout {
@@ -367,6 +459,30 @@ impl Launcher {
             }
         }
         self.page = Some(page);
+    }
+
+    /// The page has closed: its picture goes back over what is there now.
+    pub(super) fn draw_leaving(&mut self, ctx: &egui::Context, l: &Layout, view: &View) {
+        let Some(since) = self.leaving else { return };
+        let t = (since.elapsed().as_secs_f64() / Pace::Shift.secs()) as f32;
+        if t >= 1.0 || self.page.is_some() || crate::kit::motion::reduced(ctx) {
+            self.leaving = None;
+            return;
+        }
+        let s = crate::theme::scale(ctx);
+        let from = crate::kit::game::hero(ctx.content_rect(), s);
+        let live = view.preview.filter(|p| Some(p.set) == self.selected().map(|g| g.id));
+        let art = match live {
+            Some(p) => {
+                let [x, y, w, h] = p.picture;
+                Some((p.texture, Rect::from_min_size(pos2(x, y), vec2(w, h))))
+            }
+            None => self.cover_art().map(|t| (t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)))),
+        };
+        if let Some((texture, uv)) = art {
+            crate::kit::game::leaving(ctx, texture, uv, from, self.picture_at(l), t);
+        }
+        ctx.request_repaint();
     }
 }
 
@@ -496,9 +612,17 @@ mod tests {
     fn every_action_the_shelf_s_tabs_and_the_way_back() {
         let mut r = rig("stcc");
         r.press(1, Nav::Saves);
-        for text in
-            ["Play", "Play together", "Game settings", "Saves", "Controls", "About", "Extras", "The only version."]
-        {
+        for text in [
+            "Play",
+            "Play together",
+            "Game settings",
+            "Saves",
+            "Controls",
+            "About",
+            "Extras",
+            "Version",
+            "the only one",
+        ] {
             assert!(r.l.panel.painted(text), "{text}: {:?}", r.texts());
         }
         // LB and RB turn the shelf, not the places, and stop at its ends.
@@ -506,7 +630,11 @@ mod tests {
         assert_eq!(r.l.page.as_ref().unwrap().tab, SAVES);
         r.press(2, Nav::NextGroup);
         assert_eq!(r.l.page.as_ref().unwrap().tab, ABOUT);
-        assert!(r.l.panel.painted("Board") && r.l.panel.painted_part("car and gearbox select"), "{:?}", r.texts());
+        assert!(
+            r.l.panel.painted_part("on the Model 2C board") && r.l.panel.painted_part("car and gearbox select"),
+            "{:?}",
+            r.texts()
+        );
         assert_eq!(r.l.mode, ViewMode::Channels);
         r.actions.clear();
         r.press(2, Nav::Right).press(1, Nav::Accept);
@@ -600,7 +728,7 @@ mod tests {
         r.l.places.insert("skytargt", saved_place(Start::Resume, None));
         r.l.back_from_game();
         r.press(1, Nav::Up).press(1, Nav::Down).press(1, Nav::Up);
-        assert!(r.l.panel.painted("Where you left off"), "{:?}", r.texts());
+        assert!(r.l.panel.painted("Can't be loaded"), "{:?}", r.texts());
         r.l.back_from_game();
         r.press(1, Nav::Accept).press(1, Nav::Accept);
         assert_eq!(r.played().first(), Some(&("skytargt".to_string(), Start::Resume)));
@@ -612,7 +740,7 @@ mod tests {
         r.actions.clear();
         r.l.open_page(Level::Saves, false);
         r.press(1, Nav::Down).press(1, Nav::Up);
-        assert!(r.l.panel.painted("Before that"), "{:?}", r.texts());
+        assert!(r.l.panel.painted("2 saves") || r.l.panel.painted_part("of 2 saves"), "{:?}", r.texts());
         std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
     }
 
@@ -632,13 +760,14 @@ mod tests {
             place: Some(saved_place(Start::Resume, None)),
             picture: "Arcade original",
             no_preview: None,
-            bezel: true,
+            bezel: "Has its own art",
+            played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
         };
         let view = tests_view();
         let mut screens = Vec::new();
         for tab in 0..TABS.len() {
             let hero = r.l.channel_data(&ctx, &view);
-            screens.push(screen(tab, &info, &now, &[], hero, None));
+            screens.push(screen(tab, &info, &now, &[], hero, Look { logo: None, poster: None }, None));
         }
         screens.push(together(&info, ""));
         assert_eq!(limits::problems(&screens, &[]), Vec::<String>::new());

@@ -2047,31 +2047,33 @@ bar does not list them.
 
 **The game's page in Channels.** X (S), **Game page** in the hint bar, opens
 it from a channel or the Wall. The picture grows from the channel (or the
-tile) into the top left without starting the preview over. Beside it: the
-board, year, kind and cabinet, the title, where you stand with it, then
-buttons: **Continue** with the save's age (only when there is a save of the
-chosen version to go back to; greyed when this version cannot load it) and
-**Play from the start** (just **Play** without it), so A after X always starts
-something; **Players** and **Play together** as below (Play together opens a
-list over the page), and **Game settings**. Under them the **Version**, stepped
-left and right, where the title has more than one.
+tile) into the top left without starting the preview over, the horizon and the
+picture's light stay behind it, and B takes it back where it came from. Beside
+it: the title, board, year, kind and controls, then buttons: **Continue** (only
+when there is a save of the chosen version to go back to; greyed when this
+version cannot load it) and **Play from the start** (just **Play** without it),
+so A after X always starts something; **Players** and **Play together** as
+below (Play together opens a list over the page), and **Game settings**. Under
+them the **Version**, stepped left and right where the title has more than one;
+when you left off, when you last played it and for how long (a line with
+nothing behind it is left out); and the cabinet's drawing.
 
 Below is a shelf with four tabs, turned with LB and RB (Q and E):
 
-- **Saves**: a card for each used state, with its picture, when and what made
-  it; A starts from it. With none, it says how to make one.
+- **Saves**: a row of pictures, one per used state, with its time and version;
+  A starts from it. One this version cannot load says which reModel made it.
+  With none, it says how to make one.
 - **Controls**: what a gamepad's buttons, sticks and triggers do as the game
   comes, and **Change controls**.
-- **About**: board, year, kind, cabinet, players and versions, how far the
-  title is (from [status.md](status.md)) and what sets this version apart.
-- **Extras**: the picture style in use and, where the game has its own, the
-  bezel.
+- **About**: how long you have played it, then what it is, how far the title is
+  (from [status.md](status.md)), its players and what sets this version apart.
+- **Extras**: the picture style in use and the bezel.
 
-The hint bar says A with what is focused and B **Back to games**, and Y
-continues only this game. Your name, under Play together, is typed on a
-keyboard: a pad goes past it, and the list says so. A file that cannot be read
-is named under the buttons and Play is greyed out. What follows describes
-Classic's page, whose levels hold the same things.
+The hint bar says A with what is focused, LB RB **Section** and B **Back to
+games**, and Y continues only this game. Your name, under Play together, is
+typed on a keyboard: a pad goes past it, and the list says so. A file that
+cannot be read is named beside the picture and Play is greyed out. What follows
+describes Classic's page, whose levels hold the same things.
 
 **The game page.** A, Enter or a click on the selected poster opens a full
 page for the game; double-clicking a poster plays at once. Y (C) continues the

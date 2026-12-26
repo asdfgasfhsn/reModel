@@ -378,6 +378,8 @@ impl Launcher {
     pub(super) fn page_back(&mut self) {
         let Some(page) = &self.page else { return };
         if page.level == Level::Main {
+            // (In Channels its picture goes back where it came from.)
+            self.leaving = (self.style == Style::Channels).then(Instant::now);
             self.page = None;
             self.pending_focus = Some((self.selected_id(), 6));
         } else {

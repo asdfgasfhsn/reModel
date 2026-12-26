@@ -407,6 +407,10 @@ pub struct Launcher {
     panel: crate::kit::Kit,
     /// The page under the layer `panel` shows over it.
     backing: crate::kit::Kit,
+    /// The game page closed then: its picture is on its way back.
+    leaving: Option<Instant>,
+    /// The chosen version's play record.
+    pub(crate) played: Option<crate::playtime::Record>,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
     /// When something was last pressed or the pointer moved (a channel's
@@ -480,6 +484,8 @@ impl Default for Launcher {
             note: None,
             panel: Default::default(),
             backing: Default::default(),
+            leaving: None,
+            played: None,
             packed: (1, 0),
             touched: Instant::now(),
             player_name: String::new(),
@@ -1047,6 +1053,7 @@ impl Launcher {
         } else if self.style == Style::Channels {
             let navs = if blocked { Vec::new() } else { all.clone() };
             self.front_frame(ctx, view, navs, page_view, &mut clicks);
+            self.draw_leaving(ctx, &l, view);
         } else {
             let page_navs = if blocked { Vec::new() } else { all.clone() };
             let page_navs = self.override_navs(page_navs);

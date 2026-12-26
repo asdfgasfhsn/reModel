@@ -324,13 +324,20 @@ up instead of scrolling: the gaps at the rules first, then between rows, then
 the version line goes. The Players screen draws its own seat cards inside the
 kit's bar, button and hint bar (`kit/bare.rs`).
 
-The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) has no header:
-the picture is at the left, 372 points high (300 in a narrow window), the name,
-buttons and version beside it, the shelf across the foot. Its picture grows from
-where the player came from (`GameView::from`) as a `Scene`, the rest fading in;
-reduced motion shows it in place. LB and RB, and LT and RT, turn the shelf's
-tabs, clamped. The version is a stepper however many releases there are (the
-one stepper outside 3 to 6 choices). Playing together is the side panel over it.
+The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) keeps the
+Channels scene behind it: the horizon, the picture's light beside it and on the
+floor, and the header band, with "Games › Title" where the plates stand. The
+picture is at the left from 76 points down, 396 high (336 in a narrow window);
+the title, facts, a row of 44-point buttons, the version and where the player
+stands are beside it, with the cabinet's drawing at the right on the picture's
+foot line (the poster where there is no drawing; both from 1500 points wide).
+Below is the shelf. Saves are one row of 4:3 pictures that scrolls to keep the
+lit one near the middle. The picture grows from where the player came from
+(`GameView::from`) as a `Scene` and goes back there on leaving; the words come
+in from the right and the shelf from below; reduced motion shows it all in
+place. LB and RB, and LT and RT, turn the shelf's tabs, clamped. The version is
+a stepper however many releases there are (the one stepper outside 3 to 6
+choices). Playing together is the side panel over it.
 
 Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30

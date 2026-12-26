@@ -133,6 +133,30 @@ fn plate(r: Rect) -> Vec<Pos2> {
     ]
 }
 
+fn band_fill(pen: &Pen, band: Rect) {
+    let mut fill = egui::Mesh::default();
+    fill.colored_vertex(band.left_top(), pen::HEAD_TOP);
+    fill.colored_vertex(band.right_top(), pen::HEAD_TOP);
+    fill.colored_vertex(band.left_bottom(), pen::BG);
+    fill.colored_vertex(band.right_bottom(), pen::BG);
+    fill.add_triangle(0, 1, 2);
+    fill.add_triangle(1, 3, 2);
+    pen.p.add(Shape::mesh(fill));
+}
+
+/// The logo at `left`, around `mid`: where what follows it starts.
+fn draw_logo(pen: &Pen, ctx: &egui::Context, s: f32, left: f32, mid: f32, logo: Option<(TextureId, f32)>) -> f32 {
+    let Some((texture, aspect)) = logo else { return left };
+    // Pixel for pixel: the texture was made at this size.
+    let ppp = ctx.pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let tall = snap(LOGO_H * s);
+    let r = Rect::from_min_size(pos2(snap(left), snap(mid - tall / 2.0)), vec2(tall * aspect, tall));
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    pen.p.image(texture, r, uv, Color32::WHITE);
+    r.right() + 24.0 * s
+}
+
 /// Draw the header over the top of `full`.
 pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full: Rect, h: &Header) -> Option<Clicked> {
     let ctx = ui.ctx().clone();
@@ -142,26 +166,9 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let mut clicked = None;
     let flicker = state.flicker(&ctx);
     let mut pen = Pen::new(ui, s, log);
-    let mut fill = egui::Mesh::default();
-    fill.colored_vertex(band.left_top(), pen::HEAD_TOP);
-    fill.colored_vertex(band.right_top(), pen::HEAD_TOP);
-    fill.colored_vertex(band.left_bottom(), pen::BG);
-    fill.colored_vertex(band.right_bottom(), pen::BG);
-    fill.add_triangle(0, 1, 2);
-    fill.add_triangle(1, 3, 2);
-    pen.p.add(Shape::mesh(fill));
+    band_fill(&pen, band);
     let mid = band.top() + (PLATE_TOP + PLATE_H / 2.0) * s;
-    let mut x = left;
-    if let Some((texture, aspect)) = h.logo {
-        // Pixel for pixel: the texture was made at this size.
-        let ppp = ctx.pixels_per_point();
-        let snap = |v: f32| (v * ppp).round() / ppp;
-        let tall = snap(LOGO_H * s);
-        let r = Rect::from_min_size(pos2(snap(x), snap(mid - tall / 2.0)), vec2(tall * aspect, tall));
-        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        pen.p.image(texture, r, uv, Color32::WHITE);
-        x = r.right() + 24.0 * s;
-    }
+    let mut x = draw_logo(&pen, &ctx, s, left, mid, h.logo);
     let hit =
         |ui: &Ui, id: &str, i: usize, r: Rect| ui.interact(r, Id::unique(("marquee", id, i)), Sense::CLICK).clicked();
     // LB and RB at the two ends: a click goes one along. In Settings they are
@@ -237,6 +244,39 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
         pen.text(h.who, l, At::Right, right, base, Some(room), Role::Value, band);
     }
     clicked
+}
+
+/// The header over a game's page: the logo, "B Games › Title" where the
+/// plates stand, and the rail. True when "Games" was clicked.
+pub(super) fn crumb(
+    log: &mut Log,
+    ui: &mut Ui,
+    s: f32,
+    full: Rect,
+    logo: Option<(TextureId, f32)>,
+    back: &Cap,
+    title: &str,
+) -> bool {
+    let ctx = ui.ctx().clone();
+    let (left, right) = grid::frame(full, s);
+    let band = Rect::from_min_size(full.min, vec2(full.width(), HEADER_H * s));
+    let mut pen = Pen::new(ui, s, log);
+    band_fill(&pen, band);
+    let mid = band.top() + (PLATE_TOP + PLATE_H / 2.0) * s;
+    let mut x = draw_logo(&pen, &ctx, s, left, mid, logo);
+    let from = x;
+    x += pen.cap(back, x, mid, band) + 10.0 * s;
+    let base = pen.centre_baseline(mid, 18.0);
+    let dim = look(18.0, Face::Title, pen::TEXT_DIM);
+    let (_, end) = pen.text("Games", dim, At::Left, x, base, None, Role::Other, band);
+    let hit = Rect::from_min_max(pos2(from, band.top()), pos2(end, band.bottom()));
+    x = end + 10.0 * s;
+    pen.arrow(x, mid, 1.0, pen::TEXT_DIM);
+    x += 20.0 * s;
+    let l = look(18.0, Face::Title, pen::TEXT);
+    pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
+    pen.p.hline(band.x_range(), band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
+    ui.interact(hit, Id::unique("marquee-crumb"), Sense::CLICK).clicked()
 }
 
 #[cfg(test)]

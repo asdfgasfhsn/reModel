@@ -64,7 +64,6 @@ impl Records {
     }
 
     /// `set`'s record, if it has ever run.
-    #[cfg_attr(not(test), allow(dead_code))] // (The game page shows it.)
     pub fn get(&self, set: &str) -> Option<Record> {
         self.games.get(set).copied()
     }

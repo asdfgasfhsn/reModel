@@ -15,8 +15,6 @@ pub struct Screen {
 pub struct GameAction {
     pub id: String,
     pub label: String,
-    /// Said after the label, dim: when the save it goes to was made.
-    pub note: String,
     /// It can't be done now (the page's `reason` says why).
     pub off: bool,
 }
@@ -24,34 +22,46 @@ pub struct GameAction {
 /// What the game's page's shelf holds under its chosen tab.
 #[derive(Clone, Debug, Default)]
 pub struct Shelf {
+    /// Saves: a heading where there are none, and what it says then.
+    pub heading: String,
     pub lead: String,
-    /// Save cards, side by side, or rows.
+    /// Save cards (a row of pictures; `saved` is the card's second line and,
+    /// for one that can't be loaded, why), or rows.
     pub entries: Vec<Entry>,
-    /// (What it is, what it says).
-    pub facts: Vec<(String, String)>,
+    /// About: the time played, large, and when it was last played.
+    pub figure: Option<(String, String)>,
+    /// (An input, what it does), in two columns.
+    pub binds: Vec<(String, String)>,
     pub lines: Vec<String>,
 }
 
 /// L6: a game's page.
 #[derive(Clone, Debug)]
 pub struct GameView {
-    /// Board, year, kind, cabinet.
-    pub kicker: String,
+    /// The logo and its width over its height, for the header.
+    pub logo: Option<(egui::TextureId, f32)>,
     pub title: String,
-    /// Where the player stands with it.
+    /// "Model 2 · 1994 · Racing · Wheel and pedals".
+    pub facts: String,
+    /// What is being waited for, or what is wrong (empty: nothing).
     pub state: String,
     pub actions: Vec<GameAction>,
     /// Why an action is off.
     pub reason: String,
     /// The version's stepper, where there is more than one.
     pub version: Option<Row>,
-    /// A line about the version.
-    pub note: String,
+    /// Beside it, "1 of 6"; with one version, its name.
+    pub version_note: String,
+    /// Where the player stands: the first line is the headline.
+    pub played: Vec<String>,
     pub tabs: Vec<Tab>,
     pub tab: usize,
     pub shelf: Shelf,
     /// The preview, or what stands for it.
     pub hero: super::front::Channel,
+    /// Its cabinet's drawing and name, and the game's poster.
+    pub cabinet: String,
+    pub poster: Option<egui::TextureId>,
     /// Where the picture grows from.
     pub from: Option<egui::Rect>,
     /// Another layer lies over the page: no hint bar of its own.

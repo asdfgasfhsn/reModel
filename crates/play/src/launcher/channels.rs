@@ -678,11 +678,11 @@ mod tests {
             let hero = r.l.hero(&l);
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
-            // The page has it no larger, at the top left.
+            // The page has it at the top left.
             r.l.open_page(page::Level::Main, false);
             let on_page = r.l.hero(&l);
             assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
-            assert!(on_page.area() < hero.area() + 1.0 && l.screen.contains_rect(on_page), "{size:?}");
+            assert!(l.screen.contains_rect(on_page), "{size:?}");
             assert!(on_page.left() < hero.left(), "{size:?}");
             assert!(r.l.wants_preview());
             r.l.page = None;

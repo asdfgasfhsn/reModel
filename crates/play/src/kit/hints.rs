@@ -138,6 +138,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     let (sections, sub_tabs) = match layout {
         Layout::Page(p) => (p.sections.len() > 1, p.sub_tabs.len() > 1),
+        Layout::Game(g) => (g.tabs.len() > 1, false),
         _ => (false, false),
     };
     if matches!(layout, Layout::Page(_)) {
@@ -197,7 +198,11 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
             Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),
-            Layout::Game(_) => h.push(one(Press::Accept, label, Rank::Normal)),
+            // (Nothing to say for an action that is off.)
+            Layout::Game(g) if !g.actions.iter().any(|a| a.off && a.label == label) => {
+                h.push(one(Press::Accept, label, Rank::Normal));
+            }
+            Layout::Game(_) => {}
             _ => {
                 h.push(one(Press::Accept, label, Rank::Normal));
                 h.push(change("Button"));

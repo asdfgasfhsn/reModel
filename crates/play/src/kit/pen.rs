@@ -52,6 +52,8 @@ pub const CABINET_TONES: [Color32; 4] = [
 pub const CABINET_LINE: Color32 = Color32::from_rgb(0xdf, 0xe5, 0xf0);
 /// A save's own picture, drawn as it is.
 pub const PICTURE: Color32 = Color32::WHITE;
+/// A save's card, under its picture.
+pub const CARD: Color32 = Color32::from_rgb(14, 20, 34);
 
 /// A hairline.
 pub fn black(a: u8) -> Color32 {
@@ -248,6 +250,21 @@ impl<'a> Pen<'a> {
     pub fn fill(&mut self, r: Rect, radius: f32, fill: Color32) {
         self.painted(r);
         self.p.rect_filled(r, radius * self.s, fill);
+    }
+
+    /// `r` fading to the background at its right: a row that goes on.
+    pub fn fade_right(&self, r: Rect) {
+        let mut mesh = egui::Mesh::default();
+        let dark = Color32::from_rgba_premultiplied(BG.r(), BG.g(), BG.b(), 255);
+        for (at, colour) in [(r.left_top(), Color32::TRANSPARENT), (r.right_top(), dark)] {
+            mesh.colored_vertex(at, colour);
+        }
+        for (at, colour) in [(r.left_bottom(), Color32::TRANSPARENT), (r.right_bottom(), dark)] {
+            mesh.colored_vertex(at, colour);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        self.p.add(egui::Shape::mesh(mesh));
     }
 
     pub fn outline(&mut self, r: Rect, radius: f32, width: f32, colour: Color32) {
