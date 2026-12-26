@@ -30,7 +30,14 @@ impl Launcher {
             let version = library::chosen_version(card, &self.versions_of(card), &self.chosen);
             let split = crate::link::play_for(version.id).map(crate::link::max_players);
             if let Some(machines) = crate::link::title_machines(card.id).filter(|_| split.is_some()) {
-                host.push((Target::Host(card), card.title.to_string(), format!("2 to {machines} machines")));
+                host.push((
+                    Target::Host(card),
+                    card.title.to_string(),
+                    match machines {
+                        2 => "2 machines".to_string(),
+                        n => format!("2 to {n} machines"),
+                    },
+                ));
             }
             if crate::seats::cabinet_players(&version.controls) > 1 {
                 here.push((Target::Cabinet(card), card.title.to_string(), "One cabinet".to_string()));
