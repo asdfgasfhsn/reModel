@@ -469,7 +469,7 @@ impl Launcher {
                 g.covered = true;
             }
             self.backing.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
-            self.backing.show(ctx, &screen, &Input::default());
+            self.backing.show(ctx, &screen, &Input { deaf: true, ..Input::default() });
             screen = together(&info, &self.player_name);
             // (A pad is told why A does nothing on the name.)
             let on_name = self.pad_used && self.panel.focused_row(&screen) == Some("name");
@@ -491,7 +491,7 @@ impl Launcher {
         }
         self.panel.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
         // (Under the menu it is seen and takes nothing.)
-        let input = Input { pad: &pad, from_keys, ..Input::default() };
+        let input = Input { pad: &pad, from_keys, deaf: blocked, ..Input::default() };
         let events = self.panel.show(ctx, &screen, &input).events;
         for event in events.into_iter().filter(|_| !blocked) {
             match event {
@@ -865,6 +865,24 @@ mod tests {
             mdns: true,
             broadcast: false,
         }
+    }
+
+    #[test]
+    fn a_page_under_the_menu_takes_no_key_and_no_typing() {
+        let mut r = rig("stcc");
+        r.l.open_page(Level::Together, false);
+        r.l.page.as_mut().unwrap().want(Level::Together, "name");
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        let at = r.l.panel.on();
+        r.menu_open = true;
+        r.key(egui::Key::ArrowUp);
+        r.key(egui::Key::Enter);
+        r.frame(&[], vec![egui::Event::Text("x".into())]);
+        r.menu_open = false;
+        r.frame(&[], Vec::new());
+        assert_eq!(r.l.panel.on(), at);
+        assert!(!r.ctx.egui_wants_keyboard_input() && r.l.player_name.is_empty());
     }
 
     #[test]

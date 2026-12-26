@@ -837,6 +837,14 @@ fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Pres
 fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, input: &Input, fresh: bool) {
     cx.st.focus.begin(&[]);
     cx.st.over.begin(&[]);
+    if input.deaf {
+        cx.st.queued.clear();
+        cx.st.armed = None;
+        if let Some((id, _)) = cx.st.typing.take() {
+            ctx.memory_mut(|m| m.surrender_focus(field::field_id(&id)));
+        }
+        return;
+    }
     let query = matches!(over, Some(Over::List(l)) if l.query.is_some());
     // A click elsewhere ends typing into a row, and disarms one; so does the
     // row becoming unavailable.
