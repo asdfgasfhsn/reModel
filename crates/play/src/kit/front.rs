@@ -21,7 +21,8 @@ use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId
 /// from the top of its place.
 const FILTER_TOP: f32 = 8.0;
 const FILTER_H: f32 = 43.0;
-const WALL_TOP: f32 = 75.0;
+/// Above the Wall's tiles and below them.
+const WALL_AIR: f32 = 12.0;
 const LINE_H: f32 = 44.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
@@ -496,18 +497,32 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
 
     let bottom = full.bottom() - (LINE_H + 6.0) * s;
-    let area = Rect::from_min_max(pos2(left, full.top() + WALL_TOP * s), pos2(right, bottom));
+    let top = band.bottom() + WALL_AIR * s;
+    let area = Rect::from_min_max(pos2(left, top), pos2(right, bottom - (WALL_AIR - 6.0) * s));
     let n = w.tiles.len();
-    let f = poster::fit(n, area.width() / s, area.height() / s);
+    // No tile so small, on this screen, that its title can't be read.
+    let narrowest = poster::LETTERED_PX / (s * ui.ctx().pixels_per_point());
+    let f = poster::fit(n, area.width() / s, area.height() / s, narrowest);
     let (tw, th, gap, between) = (f.w * s, f.w * 1.5 * s, poster::GAP * s, f.gap * s);
-    let shown_rows = if f.scroll { (((area.height() + gap) / (th + gap)) as usize).max(1) } else { f.rows };
+    // Whole rows, with room left for an edge of the next.
+    let shown_rows =
+        if f.scroll { (((area.height() - poster::PEEK * th) / (th + gap)) as usize).clamp(1, f.rows) } else { f.rows };
     let cursor = w.cursor.min(n.saturating_sub(1));
     let row = cursor / f.cols;
     let first = w.first_row.clamp((row + 1).saturating_sub(shown_rows), row).min(f.rows.saturating_sub(shown_rows));
     out.push(Event::Packed { cols: f.cols, first_row: first });
     let block = shown_rows.min(f.rows) as f32 * (th + gap) - gap;
     // The first column on the frame's left edge, whatever the count.
-    let origin = pos2(area.left(), area.top() + ((area.height() - block) / 2.0).max(0.0));
+    // Where rows scroll, the whole height is used: from the top, or at the
+    // end from the bottom, so that the row left behind shows its edge.
+    let y = if !f.scroll {
+        area.top() + ((area.height() - block) / 2.0).max(0.0)
+    } else if first + shown_rows >= f.rows && first > 0 {
+        area.bottom() - block
+    } else {
+        area.top()
+    };
+    let origin = pos2(area.left(), y);
     let rect_of = |i: usize| {
         let at = vec2((i % f.cols) as f32 * (tw + between), ((i / f.cols) as f32 - first as f32) * (th + gap));
         Rect::from_min_size(origin + at, vec2(tw, th))
@@ -517,8 +532,12 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         let nav = if turned > 0 { Nav::Up } else { Nav::Down };
         out.extend((0..turned.unsigned_abs()).map(|_| Event::Press(nav)));
     }
-    let visible = first * f.cols..n.min((first + shown_rows) * f.cols);
+    let from = if f.scroll { first.saturating_sub(1) } else { first };
+    let visible = from * f.cols..n.min((first + shown_rows + 1) * f.cols);
     let mut pen = Pen::new(ui, s, cx.log);
+    let whole = pen.p.clone();
+    // (A row cut off at an edge; the focus ring has its little room.)
+    pen.p = whole.with_clip_rect(area.expand(4.0 * s).intersect(whole.clip_rect()));
     // The focused one is drawn last, over its neighbours, inside the area.
     let big = (n > 0).then(|| {
         let r = rect_of(cursor);
@@ -532,9 +551,13 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     });
     // (Its click before the others', which it covers.)
     for i in visible.clone().filter(|i| *i != cursor) {
-        poster::draw(&mut pen, rect_of(i), &w.tiles[i]);
         let r = rect_of(i);
-        let resp = click(ui, ("tile", i), r);
+        let seen = r.intersect(area);
+        if !seen.is_positive() {
+            continue;
+        }
+        poster::draw(&mut pen, r, &w.tiles[i]);
+        let resp = click(ui, ("tile", i), seen);
         if resp.hovered() {
             pen.outline(r, 4.0, 2.0, pen::white(120));
         }
@@ -550,9 +573,10 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         }
         tile_click(&click(ui, "focused-tile", r), cursor, true, out);
     }
+    pen.p = whole;
     // Where the rows scroll: how far down, in the frame's margin.
     if f.scroll && f.rows > shown_rows {
-        let track = Rect::from_min_size(pos2(right + 10.0 * s, origin.y), vec2(4.0 * s, block));
+        let track = Rect::from_min_size(pos2(right + 10.0 * s, area.top()), vec2(4.0 * s, area.height()));
         let part = |row: usize| track.top() + track.height() * row as f32 / f.rows as f32;
         pen.fill(track, 2.0, pen::white(28));
         pen.fill(track.with_min_y(part(first)).with_max_y(part(first + shown_rows)), 2.0, pen::white(150));

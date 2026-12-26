@@ -1999,8 +1999,10 @@ title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
 (`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
 replaces reModel's. The format is in `crates/play/src/drawing.rs`.
 
-**The Wall** is every game at once, as large as fits, in A to Z order; tiles
-get no narrower than 48 points before the rows scroll. Above are the filters
+**The Wall** is every game at once, as large as fits, in A to Z order, each
+poster with its title. A tile is never narrower than 110 of the screen's own
+pixels, so that the title can be read: where not every game fits, the Wall
+scrolls by rows, the next row's edge in view. Above are the filters
 (All; Recent, once something was played; Racing, Fighting, Shooting and Sports
 for each kind there is a game of; and the board families, where the games span
 two). Under it, the chosen game's name, board, year, kind and versions. The

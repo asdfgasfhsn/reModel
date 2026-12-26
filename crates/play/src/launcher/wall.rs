@@ -23,12 +23,9 @@ impl Launcher {
     }
 
     fn tile(&self, card: &'static romset::Game) -> Tile {
-        let titled = |art| Tile { art, small: None, title: Some(card.title.to_string()), note: card.year.to_string() };
+        let titled = |art| Tile { art, title: Some(card.title.to_string()), note: card.year.to_string() };
         match self.covers.tile(card.id) {
-            Some(Some(t)) => {
-                let art = self.covers.tile_titled(card.id).map(|t| t.id());
-                Tile { art, small: Some(t.id()), ..Tile::default() }
-            }
+            Some(Some(_)) => Tile { art: self.covers.tile_titled(card.id).map(|t| t.id()), ..Tile::default() },
             Some(None) => titled(self.covers.placeholder().map(|t| t.id())),
             // (Not decoded yet: a dark tile for a moment.)
             None => Tile::default(),
