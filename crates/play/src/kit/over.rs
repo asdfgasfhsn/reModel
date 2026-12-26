@@ -161,6 +161,7 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
     } else if resp.hovered() {
         pen.fill(r, grid::RADIUS, pen::white(12));
     }
+    let _lit = crate::look::lit(hit.focused);
     let slots = grid::slots(r, s, Style::Over, false);
     let l = look(grid::NAME_SIZE, Face::Semi, pal().text);
     let painted = pen.log.painted.len();

@@ -80,7 +80,7 @@ impl Kit {
         let mut pen = Pen::new(ui, s, cx.log);
         if frame.focused {
             let r = Rect::from_min_size(at, vec2(w, grid::BUTTON_H * s));
-            pen.focus(r, grid::RADIUS, true);
+            pen.focus(r, grid::RADIUS, !crate::look::printed());
         }
         let l = look(grid::TEXT, Face::Regular, pal().text_2);
         let base = pen.centre_baseline(line + grid::BUTTON_H * s / 2.0, grid::TEXT);

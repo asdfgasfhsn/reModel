@@ -234,6 +234,7 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
+    let _lit = crate::look::lit(hit.focused);
     // A does one thing on the whole dock where it says so (the shutter).
     if hit.accepted && !button && dock.accept.is_some() {
         cx.out.push(Event::DockAccept);

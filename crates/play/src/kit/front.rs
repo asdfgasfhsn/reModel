@@ -344,7 +344,8 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
 
 /// Behind the Wall's name line.
 pub fn line_shade() -> Color32 {
-    pal().ground_at(204)
+    // (Print backs a text with solid paper.)
+    pal().ground_at(if crate::look::printed() { 255 } else { 204 })
 }
 
 /// The chosen game's picture in `full`: the preview, or until there is one

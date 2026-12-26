@@ -7,7 +7,7 @@ use super::grid;
 use super::log::{Log, Role};
 use super::motion::{self, Pace, Value};
 use super::pen::{self, look, At, Face, Pen};
-use crate::look::{pal, variants};
+use crate::look::{pal, printed, variants};
 use egui::{pos2, vec2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureId, Ui};
 
 /// The header's height, design points.
@@ -128,6 +128,16 @@ pub fn strength(i: usize, at: f32) -> f32 {
     1.0 - off * off
 }
 
+/// The printed header's foot: a heavy rule and a hair one on the paper.
+fn double_rule(pen: &Pen, across: egui::Rangef, top: f32, paper: Color32, ink: Color32) {
+    let s = pen.s;
+    let p = crate::stage::ground(&pen.p);
+    let strip = |from: f32, to: f32| Rect::from_x_y_ranges(across, egui::Rangef::new(top + from * s, top + to * s));
+    p.rect_filled(strip(0.0, 7.0), 0.0, paper);
+    p.rect_filled(strip(2.0, 5.0), 0.0, ink);
+    p.rect_filled(strip(6.0, 7.0), 0.0, ink);
+}
+
 /// A plate's corners, leaning as the logo does.
 fn plate(r: Rect) -> Vec<Pos2> {
     let lean = r.height() * LEAN / 2.0;
@@ -173,6 +183,9 @@ fn draw_logo(pen: &Pen, ctx: &egui::Context, s: f32, left: f32, mid: f32, logo: 
 
 /// Draw the header over the top of `full`.
 pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full: Rect, h: &Header) -> Option<Clicked> {
+    let paper = pal().ground;
+    let ink = pal().text;
+    let _band = crate::look::band();
     let ctx = ui.ctx().clone();
     let (now, reduced) = (ctx.input(|i| i.time), motion::reduced(&ctx));
     let (left, right) = grid::frame(full, s);
@@ -236,7 +249,11 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     // The rail, and the lit length of it under the chosen plate.
     let y = band.bottom() - 1.0 * s;
     let across = crate::stage::to_window(&ctx, band).x_range();
-    crate::stage::ground(&pen.p).hline(across, y, Stroke::new(2.0 * s, pal().rail));
+    if printed() {
+        double_rule(&pen, across, band.bottom(), paper, ink);
+    } else {
+        crate::stage::ground(&pen.p).hline(across, y, Stroke::new(2.0 * s, pal().rail));
+    }
     let (to_x, to_w) = (chosen.left() - 4.0 * s, chosen.width() + 8.0 * s);
     if state.sized != (full.width(), full.height()) {
         state.sized = (full.width(), full.height());
@@ -246,7 +263,9 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     state.rail_x.travel(to_x, Pace::Shift, now, reduced);
     state.rail_w.travel(to_w, Pace::Shift, now, reduced);
     let lit = Rect::from_min_size(pos2(state.rail_x.drive(&ctx), y - 2.0 * s), vec2(state.rail_w.drive(&ctx), 4.0 * s));
-    if variants().flat_plate {
+    if printed() {
+        // (No lit piece of rail: the lit plate says it.)
+    } else if variants().flat_plate {
         pen.p.rect_filled(lit.expand2(vec2(0.0, 1.0 * s)), 0.0, pal().rail_lit);
     } else {
         for (grow, alpha) in [(5.0, 30), (2.0, 70)] {
@@ -282,6 +301,9 @@ pub(super) fn crumb(
     back: &Cap,
     title: &str,
 ) -> bool {
+    let paper = pal().ground;
+    let ink = pal().text;
+    let _band = crate::look::band();
     let ctx = ui.ctx().clone();
     let (left, right) = grid::frame(full, s);
     let band = Rect::from_min_size(full.min, vec2(full.width(), HEADER_H * s));
@@ -301,7 +323,12 @@ pub(super) fn crumb(
     let l = look(18.0, Face::Title, pal().text);
     pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
     let across = crate::stage::to_window(&ctx, band).x_range();
-    crate::stage::ground(&pen.p).hline(across, band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
+    if printed() {
+        let across = crate::stage::to_window(&ctx, band).x_range();
+        double_rule(&pen, across, band.bottom(), paper, ink);
+    } else {
+        crate::stage::ground(&pen.p).hline(across, band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
+    }
     ui.interact(hit, Id::unique("marquee-crumb"), Sense::CLICK).clicked()
 }
 

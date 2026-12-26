@@ -6,7 +6,7 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::Tab;
 use super::{Cx, Press, Source};
-use crate::look::{pal, variants};
+use crate::look::{pal, printed, variants};
 use egui::{pos2, vec2, Id, Rect, Sense, Stroke, Ui};
 
 /// A key cap's height.
@@ -170,16 +170,25 @@ pub(super) fn tabs_with(
     x = end_cap(&mut pen, x, prev) + 6.0 * s;
     for (i, tab) in tabs.iter().enumerate() {
         let lit = i == on;
-        let l = look(grid::TEXT, Face::Semi, if lit { pal().text } else { pal().text_dim });
+        // (Printed, the chosen tab is reversed, in the headings' face.)
+        let l = if printed() {
+            look(grid::TEXT, Face::Title, if lit { pal().ground } else { pal().text })
+        } else {
+            look(grid::TEXT, Face::Semi, if lit { pal().text } else { pal().text_dim })
+        };
         let tw = pen.width(&tab.label, l);
         let aw = tab.attention.map_or(0.0, |n| pen.attention_width(n) + 7.0 * s);
         let r = Rect::from_min_size(pos2(x, band.top()), vec2(tw + aw + 2.0 * pad, band.height()));
         let base = pen.centre_baseline(y, grid::TEXT);
+        if printed() && lit {
+            let slip = Rect::from_center_size(r.center(), vec2(r.width(), 30.0 * s));
+            pen.fill(slip, 2.0, pal().text);
+        }
         pen.text(&tab.label, l, At::Left, x + pad, base, None, Role::Value, band);
         if let Some(n) = tab.attention {
             pen.attention(x + pad + tw + 7.0 * s, y, n, band);
         }
-        if lit {
+        if lit && !printed() {
             let line = Rect::from_min_max(pos2(r.left(), band.bottom() - 3.0 * s), r.right_bottom());
             pen.fill(line, 0.0, if sub { pal().text_2 } else { cx.accent.unwrap_or(pal().accent) });
         }
@@ -243,6 +252,7 @@ pub const HINTS: usize = 6;
 /// The hint bar across `r`, its entries from `left` to `right`; `note` at the
 /// right if there is room. Every entry is a click target.
 pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f32), mut hints: Vec<Hint>, note: &str) {
+    let _band = crate::look::band();
     let s = cx.s;
     let narrow = cx.narrow;
     let live = cx.takes(false) || cx.takes(true);

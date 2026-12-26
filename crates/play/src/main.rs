@@ -8010,10 +8010,8 @@ impl Play {
         // Channels and the Wall have the horizon, which follows the games.
         let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
         let flat = look::variants();
-        let paper = self.launcher.selected().filter(|_| flat.paper_sky).and_then(titled::ink_title);
-        let paper = paper.and_then(|t| t.paper).map(look::unit);
         let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
-            paper: paper.or(flat.paper_sky.then(|| look::unit3(look::pal().ground))),
+            paper: flat.paper_sky.then(|| look::unit3(look::pal().ground)),
             setting: self.settings.horizon,
             level,
             kind,
@@ -8022,6 +8020,15 @@ impl Play {
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
         let marquee = f32::from(u8::from(follows.is_some()));
+        // (Behind the other places the printed ground is quiet, and behind a
+        // game's own page it is bare paper.)
+        let quiet = if self.launcher.page_open() {
+            2.0
+        } else if self.launcher.section() == launcher::Section::Channels {
+            0.0
+        } else {
+            1.0
+        };
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         self.launcher.pad_style = self.pad_live().style;
         // (Its floor scrolls with the clock, but not with motion reduced.)
@@ -8051,12 +8058,11 @@ impl Play {
             ink: (flat.floor_dots && follows.is_some()).then(|| {
                 let p = look::pal();
                 backdrop::Ink {
-                    sky: floor.paper,
-                    floor: look::unit3(p.floor),
-                    band: look::unit3(p.floor_2),
-                    lane: look::unit3(p.floor_line),
-                    edge: look::unit3(p.horizon_line),
-                    dots: look::unit3(p.dots),
+                    paper: floor.paper,
+                    navy: look::unit3(p.floor),
+                    red: look::unit3(p.floor_2),
+                    yellow: look::unit3(p.floor_line),
+                    quiet,
                 }
             }),
         };

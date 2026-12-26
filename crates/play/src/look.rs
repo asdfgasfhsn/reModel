@@ -174,6 +174,36 @@ impl Palette {
 
 thread_local! {
     static CURRENT: Cell<Palette> = const { Cell::new(DEFAULT) };
+    /// What the header and the hint bar are drawn in, and what a focused row
+    /// is: the look's `[band]` and `[lit]` over its page colours. In the
+    /// default look they are the page's own.
+    static BAND: Cell<Palette> = const { Cell::new(DEFAULT) };
+    static LIT: Cell<Palette> = const { Cell::new(DEFAULT) };
+}
+
+/// Draws in other colours until dropped.
+#[must_use]
+pub struct Swap(Palette);
+
+impl Drop for Swap {
+    fn drop(&mut self) {
+        CURRENT.set(self.0);
+    }
+}
+
+/// The header's and the hint bar's colours, while the result lives.
+pub fn band() -> Swap {
+    Swap(CURRENT.replace(BAND.get()))
+}
+
+/// A focused row's colours while the result lives, if `on`.
+pub fn lit(on: bool) -> Option<Swap> {
+    on.then(|| Swap(CURRENT.replace(LIT.get())))
+}
+
+/// Whether the look is printed: hard edges, flat fills, its own focus.
+pub fn printed() -> bool {
+    variants().block_focus
 }
 
 /// The current look's colours.
@@ -245,7 +275,14 @@ pub fn chosen() -> Look {
 
 /// Draw in `look` from here on, on this thread.
 pub fn apply(look: Look) {
-    CURRENT.set(look.palette());
+    let page = look.palette();
+    let part = |name: &str| match look {
+        Look::Default => page,
+        Look::ThreeInks => over(page, THREE_INKS, &[name]).0,
+    };
+    CURRENT.set(page);
+    BAND.set(part("[band]"));
+    LIT.set(part("[lit]"));
     STYLES.set(match look {
         Look::Default => Variants::default(),
         Look::ThreeInks => variants_of(THREE_INKS),
@@ -308,12 +345,17 @@ fn colour(value: &str) -> Option<Color32> {
 /// The `[colours]` and `[cabinet]` of a `look.txt` over the default look, and
 /// what of it could not be used (each is left as the default has it).
 pub fn palette_of(text: &str) -> (Palette, Vec<String>) {
-    let mut palette = DEFAULT;
+    over(DEFAULT, text, &["[colours]", "[cabinet]"])
+}
+
+/// `base` with what `text` says in `sections`.
+pub fn over(base: Palette, text: &str, sections: &[&str]) -> (Palette, Vec<String>) {
+    let mut palette = base;
     let mut warnings = Vec::new();
     let mut colours = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
-            colours = line == "[colours]" || line == "[cabinet]";
+            colours = sections.contains(&line);
         } else if colours && !line.is_empty() && !line.starts_with('#') {
             let Some((key, value)) = line.split_once('=') else {
                 warnings.push(format!("not \"name = value\": {line}"));
@@ -360,6 +402,45 @@ mod tests {
     fn three_inks_draws_its_own_way() {
         let v = variants_of(THREE_INKS);
         assert!(v.floor_dots && v.block_focus && v.flat_plate && v.dot_light && v.paper_sky && v.square);
+    }
+
+    /// Three inks: every colour a text is set in, on every ground it is set
+    /// on, at 4.5 to 1 or better.
+    #[test]
+    fn three_inks_text_reads_on_every_ground() {
+        fn light(c: Color32) -> f32 {
+            let f = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+        }
+        let ratio = |a, b| {
+            let (a, b) = (light(a), light(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        let page = palette_of(THREE_INKS).0;
+        let band = over(page, THREE_INKS, &["[band]"]).0;
+        let lit = over(page, THREE_INKS, &["[lit]"]).0;
+        for (part, p) in [("page", page), ("band", band), ("lit", lit)] {
+            let texts = [p.text, p.text_2, p.text_dim, p.text_off, p.red, p.yellow, p.green, p.accent];
+            for under in [p.ground, Color32::from_rgb(p.panel.r(), p.panel.g(), p.panel.b())] {
+                // (A panel is all but opaque: its own colour stands for it.)
+                let under = if part == "page" && under != p.ground { rgb(0xf4, 0xec, 0xd6) } else { under };
+                for text in texts {
+                    assert!(ratio(text, under) >= 4.5, "{part}: {text:?} on {under:?}: {}", ratio(text, under));
+                }
+            }
+            assert!(ratio(p.ink, p.accent) >= 4.5, "{part}: ink on accent");
+        }
+        assert!(ratio(band.on_plate, band.plate_lit) >= 4.5);
+        for cap in [band.cap_a, band.cap_b, band.cap_x, band.cap_y] {
+            assert!(ratio(band.ink, cap) >= 4.5, "a pad letter on its button");
+        }
     }
 
     #[test]

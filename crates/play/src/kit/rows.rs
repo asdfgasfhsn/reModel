@@ -226,6 +226,11 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     } else if resp.hovered() && !info_only {
         pen.fill(rect, grid::RADIUS, pen::white(12));
     }
+    // (Printed: a hairline under each row, and the focused one reversed.)
+    if crate::look::printed() && !focused {
+        pen.p.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, pen::white(70)));
+    }
+    let _lit = crate::look::lit(focused);
     if info_only {
         pen.hline(rect.x_range(), rect.top());
     }

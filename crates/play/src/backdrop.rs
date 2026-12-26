@@ -23,22 +23,21 @@ pub struct Params {
     pub ink: Option<Ink>,
 }
 
-/// The colours of the flat horizon: the sky (the chosen poster's paper), the
-/// floor and its bands, the lanes, the horizon line and the dots over it.
+/// The printed ground's inks, and how quiet it is behind this page.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ink {
-    pub sky: [f32; 3],
-    pub floor: [f32; 3],
-    pub band: [f32; 3],
-    pub lane: [f32; 3],
-    pub edge: [f32; 3],
-    pub dots: [f32; 3],
+    pub paper: [f32; 3],
+    pub navy: [f32; 3],
+    pub red: [f32; 3],
+    pub yellow: [f32; 3],
+    /// 0: the whole scene. 1: the quiet one. 2: bare paper.
+    pub quiet: f32,
 }
 
 /// The grid's own colour, and Classic's always.
 pub const CYAN: [f32; 3] = [0.184, 0.902, 0.937];
 /// The size of `Params` in the shader.
-const PARAMS: usize = 160;
+const PARAMS: usize = 128;
 
 impl Params {
     fn bytes(&self) -> Vec<u8> {
@@ -47,9 +46,9 @@ impl Params {
         let start = [w, h, self.horizon, self.scale, self.phase, self.drift, self.level, self.offset];
         let flat = f32::from(u8::from(self.ink.is_some()));
         let ink = self.ink.unwrap_or_default();
-        let colours = [ink.sky, ink.floor, ink.band, ink.lane, ink.edge, ink.dots];
+        let colours = [ink.paper, ink.navy, ink.red, ink.yellow];
         let colours = colours.into_iter().flat_map(|[r, g, b]| [r, g, b, 0.0]);
-        let head = start.into_iter().chain([r, g, b, self.flash, self.marquee, flat, 0.0, 0.0]);
+        let head = start.into_iter().chain([r, g, b, self.flash, self.marquee, flat, ink.quiet, 0.0]);
         head.chain(colours).flat_map(|f| f.to_le_bytes()).collect()
     }
 }

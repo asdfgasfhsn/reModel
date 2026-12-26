@@ -4,14 +4,15 @@
 
 use super::grid;
 use super::log::{Log, Role, Text};
-use crate::look::{pal, variants};
+use crate::look::{pal, printed, variants};
 use crate::theme;
 use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape, Stroke, StrokeKind};
 use std::sync::Arc;
 
 /// A picture dimmed to `level`, shown at `strength` (0 to 1).
 pub fn shaded(level: u8, strength: f32) -> Color32 {
-    Color32::from_gray(level).gamma_multiply(strength)
+    // (Print does not dim a picture.)
+    Color32::from_gray(if printed() { 255 } else { level }).gamma_multiply(strength)
 }
 
 /// Black over a picture, at `a`.
@@ -141,7 +142,9 @@ impl<'a> Pen<'a> {
     }
 
     pub fn format(&self, l: Look) -> egui::TextFormat {
-        let size = l.size * self.s;
+        // (The printed headings' face is narrow: set a size up.)
+        let up = if printed() && matches!(l.face, Face::Title) { 1.2 } else { 1.0 };
+        let size = l.size * up * self.s;
         egui::TextFormat {
             font_id: FontId::new(size, l.face.family()),
             color: l.colour,
@@ -269,6 +272,14 @@ impl<'a> Pen<'a> {
         if cfg!(test) {
             self.log.focused.push((r, self.p.clip_rect()));
         }
+        if printed() {
+            if fill {
+                self.lit_row(r);
+            } else {
+                self.marked(r);
+            }
+            return;
+        }
         if fill {
             self.fill(r, radius, focus_fill());
         }
@@ -287,6 +298,10 @@ impl<'a> Pen<'a> {
         if cfg!(test) {
             self.log.focused.push((r, self.p.clip_rect()));
         }
+        if printed() {
+            self.lit_row(r);
+            return;
+        }
         self.fill(r, radius, white(16));
         let radius = self.corner(radius.min(grid::RADIUS));
         if !variants().block_focus {
@@ -297,8 +312,47 @@ impl<'a> Pen<'a> {
         self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, edge), StrokeKind::Outside);
     }
 
+    /// The offset block of a printed focus: below and beside `r`.
+    pub fn block(&mut self, r: Rect, by: f32) {
+        let below = Rect::from_min_max(pos2(r.left() + by, r.bottom()), r.max + vec2(by, by));
+        let beside = Rect::from_min_max(pos2(r.right(), r.top() + by), r.max + vec2(by, 0.0));
+        self.p.rect_filled(below, 0.0, pal().block);
+        self.p.rect_filled(beside, 0.0, pal().block);
+    }
+
+    /// A printed focused row: reversed, a red tab at its left, the block
+    /// behind. What is drawn on it takes `look::lit`'s colours.
+    fn lit_row(&mut self, r: Rect) {
+        self.block(r, 6.0 * self.s);
+        self.p.rect_filled(r, 0.0, pal().text);
+        let tab = Rect::from_min_size(r.min, vec2(6.0 * self.s, r.height()));
+        self.p.rect_filled(tab, 0.0, pal().block);
+    }
+
+    /// A printed focused picture: a keyline, the block and crop marks.
+    fn marked(&mut self, r: Rect) {
+        let s = self.s;
+        self.block(r.expand(3.0 * s), 6.0 * s);
+        self.p.rect_stroke(r, 0.0, Stroke::new(3.0 * s, pal().text), StrokeKind::Outside);
+        let (long, gap, line) = (12.0 * s, 7.0 * s, Stroke::new(1.5 * s, pal().text));
+        for (corner, out) in [
+            (r.left_top(), vec2(-1.0, -1.0)),
+            (r.right_top(), vec2(1.0, -1.0)),
+            (r.left_bottom(), vec2(-1.0, 1.0)),
+            (r.right_bottom(), vec2(1.0, 1.0)),
+        ] {
+            let across = [corner.x + out.x * gap, corner.x + out.x * (gap + long)];
+            self.p.line_segment([pos2(across[0], corner.y), pos2(across[1], corner.y)], line);
+            let down = [corner.y + out.y * gap, corner.y + out.y * (gap + long)];
+            self.p.line_segment([pos2(corner.x, down[0]), pos2(corner.x, down[1])], line);
+        }
+    }
+
     /// The bar at a focused row's left.
     pub fn focus_bar(&mut self, r: Rect) {
+        if printed() {
+            return;
+        }
         let bar = Rect::from_min_size(r.min, vec2(self.px(4.0), r.height())).shrink2(vec2(0.0, self.px(8.0)));
         self.fill(bar, 2.0, pal().accent);
     }

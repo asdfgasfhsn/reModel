@@ -304,6 +304,7 @@ fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
+    let _lit = crate::look::lit(hit.focused);
     // The main button is a lit plate: what is on it is that plate's text.
     let lit = first && !a.off;
     let ink = if a.off {
@@ -524,7 +525,7 @@ fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rec
         detail::paragraph(&mut pen, &broken, dim, pos2(x, r.top() + 56.0 * s), width, 4, r, Role::Other);
     }
     if hit.focused {
-        pen.focus(r, grid::RADIUS, true);
+        pen.focus(r, grid::RADIUS, !crate::look::printed());
     }
     if broken.is_empty() && (hit.accepted || hit.clicked.is_some()) {
         cx.out.push(Event::Slot(card.id.clone()));

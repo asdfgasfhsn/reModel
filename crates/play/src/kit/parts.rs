@@ -176,6 +176,8 @@ pub(super) fn button(
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
+    let _lit = crate::look::lit(hit.focused);
+    let l = look(grid::TEXT, Face::Semi, pal().text);
     let base = pen.centre_baseline(r.center().y, grid::TEXT);
     pen.text(label, l, At::Centre, r.center().x, base, None, Role::Value, within.union(r));
     (w, hit.accepted || hit.clicked.is_some())
@@ -259,6 +261,7 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
     } else {
         pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 20 } else { 10 }));
     }
+    let _lit = crate::look::lit(hit.focused);
     let pic = Rect::from_min_size(r.min + vec2(grid::SIDE_NAME_PAD * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
     match picture {
         Some(t) => {

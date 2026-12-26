@@ -49,14 +49,16 @@ pub fn bold() -> FontFamily {
 /// The face of game titles and the header's plates, and of nothing else:
 /// Saira Semi Condensed Bold, upright.
 pub fn title() -> FontFamily {
-    FontFamily::Name("title".into())
+    // (A printed look's headings are its poster titles' cut.)
+    FontFamily::Name(if crate::look::printed() { "title-ink".into() } else { "title".into() })
 }
 
 /// Install the fonts. Inter leads the proportional family (the stock fonts
 /// stay behind it for the symbols Inter lacks).
 fn install_fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
-    let faces: [(&str, &'static [u8]); 5] = [
+    let faces: [(&str, &'static [u8]); 6] = [
+        ("saira-ink", include_bytes!("../../../assets/posters/fonts/Saira-Ink.ttf")),
         ("inter", include_bytes!("../assets/fonts/inter/Inter-Regular.ttf")),
         ("inter-semibold", include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf")),
         ("inter-bold", include_bytes!("../assets/fonts/inter/Inter-Bold.ttf")),
@@ -190,6 +192,17 @@ pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32)
 /// faint cyan fill inside.
 pub fn focus_ring(p: &Painter, r: Rect, s: f32, radius: f32) {
     let p = p.with_clip_rect(p.ctx().content_rect());
+    if crate::look::printed() {
+        // The block behind, then a keyline.
+        let by = 6.0 * s;
+        let below = Rect::from_min_max(pos2(r.left() + by, r.bottom()), r.max + vec2(by, by));
+        let beside = Rect::from_min_max(pos2(r.right(), r.top() + by), r.max + vec2(by, 0.0));
+        p.rect_filled(below, 0.0, pal().block);
+        p.rect_filled(beside, 0.0, pal().block);
+        p.rect_filled(r, 0.0, pal().accent_at(20));
+        p.rect_stroke(r, 0.0, Stroke::new(2.0 * s, pal().accent), StrokeKind::Outside);
+        return;
+    }
     p.rect_filled(r, radius * s, pal().accent_at(31));
     // (A printed look has a hard edge and no glow.)
     if !crate::look::variants().block_focus {
