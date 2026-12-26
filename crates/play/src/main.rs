@@ -3692,51 +3692,18 @@ impl Play {
     /// Start the launcher's preview from what a preview job got ready.
     fn start_preview(&mut self, r: preview::Ready) {
         let t = Instant::now();
-        let game = r.game;
-        let mut machine = model2::Machine::new(&r.roms);
-        let t_new = t.elapsed();
-        let geo = self.values.geo_mode();
+        let preview::Ready { game, machine, live, made, took, built, loaded, .. } = r;
+        let mut machine = machine.take();
         // The i960 as in a game (previews were interpreted: with smooth
         // motion on, that was 2 to 3 times the game's emulation time).
-        self.setup_cpu(&mut machine, game, geo, false);
-        machine.bus.geo.set_mode(geo);
-        // Previews are kept light (the launcher's menus stay quick): no
-        // smooth motion, run-ahead or picture enhancements.
-        machine.bus.geo.set_smooth(false);
-        machine.bus.geo.set_keep_last(true);
-        let live = match model2::load_session_parts(&mut machine, &r.state) {
-            Ok(live) => live,
-            Err(e) => {
-                // Made by another version, say: make it again.
-                let _ = std::fs::remove_file(preview::cache_path(game.id, geo));
-                if r.made {
-                    self.preview.failed.insert(game.id, e, &self.settings.rom);
-                }
-                return;
-            }
-        };
-        let t_machine = t.elapsed();
-        let sound = if self.opts.sound {
+        self.setup_cpu(&mut machine, game, self.values.geo_mode(), false);
+        let sound = live.and_then(|mut live| {
             let mix = (self.values.sfx_db + PREVIEW_DB - 60.0, self.values.music_db + PREVIEW_DB - 60.0);
-            Sound::new(&r.roms, mix).inspect_err(|e| eprintln!("{e}; previews without sound")).ok().and_then(
-                |mut snd| {
-                    snd.load(live, &machine.bus).ok()?;
-                    Some(snd)
-                },
-            )
-        } else {
-            None
-        };
-        println!(
-            "preview       {} ({}): {} in {:.0} ms, started in {:.0} ms (machine {:.0} ms, state {:.0} ms)",
-            game.title,
-            game.id,
-            if r.made { "made the attract state" } else { "loaded" },
-            r.took.as_secs_f64() * 1000.0,
-            t.elapsed().as_secs_f64() * 1000.0,
-            t_new.as_secs_f64() * 1000.0,
-            (t_machine - t_new).as_secs_f64() * 1000.0,
-        );
+            live.set_mix(mix.0, mix.1);
+            let mut snd = Sound::with_boards(live).inspect_err(|e| eprintln!("{e}; previews without sound")).ok()?;
+            snd.at(&machine.bus);
+            Some(snd)
+        });
         if let Some(g) = &mut self.gpu {
             let core = g.drawer.core();
             core.forget_frame();
@@ -3750,6 +3717,17 @@ impl Play {
         self.preview.leaving = None;
         self.sync.reset();
         self.reset_cost();
+        println!(
+            "preview       {} ({}): {} in {:.0} ms off the main thread (machine {:.0} ms, state {:.0} ms), \
+             started in {:.0} ms",
+            game.title,
+            game.id,
+            if made { "made the attract state" } else { "loaded" },
+            took.as_secs_f64() * 1000.0,
+            built.as_secs_f64() * 1000.0,
+            loaded.as_secs_f64() * 1000.0,
+            t.elapsed().as_secs_f64() * 1000.0,
+        );
     }
 
     fn save_slot(&mut self, slot: u8) {
@@ -7050,6 +7028,10 @@ impl Play {
             self.overlay_fed = false;
             return self.launcher_frame(el);
         }
+        // (A game has the window: the launcher's kept backdrop goes.)
+        if let Some(g) = &mut self.gpu {
+            g.drawer.core().backdrop.release();
+        }
         if let Some(gap) = test_redraw_gap() {
             static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
             let mut last = LAST.lock().unwrap();
@@ -7731,7 +7713,7 @@ impl Play {
         let wanted = selected.map(|g| g.id.to_string());
         if wanted != self.preview.wanted {
             self.preview.wanted = wanted.clone();
-            self.previews.cancel_loads();
+            self.previews.select(wanted.as_deref());
         }
         let showing = self.session.as_ref().map(|s| s.game.id);
         if showing.is_some() && showing != wanted.as_deref() {
@@ -7746,21 +7728,22 @@ impl Play {
         let settled = now - self.launcher.selected_at >= launcher::SETTLE;
         if let Some(game) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
             if self.session.is_none() && !self.previews.pending(game.id) {
-                self.previews.request(game, &self.settings.rom, self.values.geo_mode(), self.opts.interp);
+                let setup =
+                    preview::Setup { geo: self.values.geo_mode(), interp: self.opts.interp, sound: self.opts.sound };
+                self.previews.request(game, &self.settings.rom, setup);
             }
         }
         for ev in self.previews.poll() {
             match ev {
                 preview::Event::Ready(r) => {
-                    if self.session.is_none() && wanted.as_deref() == Some(r.game.id) {
+                    // (A machine set up for the other geometrizer is dropped.)
+                    if self.session.is_none() && wanted.as_deref() == Some(r.game.id) && r.geo == self.values.geo_mode()
+                    {
                         self.start_preview(*r);
-                    } else if r.made {
-                        println!(
-                            "preview       {}: made the attract state in {:.0} ms",
-                            r.game.id,
-                            r.took.as_secs_f64() * 1000.0
-                        );
                     }
+                }
+                preview::Event::Made(set, took) => {
+                    println!("preview       {set}: made the attract state in {:.0} ms", took.as_secs_f64() * 1000.0);
                 }
                 preview::Event::Failed(set, e) => {
                     eprintln!("preview       {set}: {e}");
@@ -8102,7 +8085,7 @@ impl Play {
             flash: 0.0,
             marquee,
         };
-        core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
+        core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).

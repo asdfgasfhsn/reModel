@@ -679,6 +679,14 @@ impl Drop for Sound {
 
 impl Sound {
     pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
+        let mut live = model2::audio::Live::new(roms);
+        live.set_mix(mix.0, mix.1);
+        Sound::with_boards(live)
+    }
+
+    /// The device opened for boards made elsewhere (a preview's, already at
+    /// their state: `at` then says where the machine is).
+    pub fn with_boards(mut live: model2::audio::Live) -> Result<Sound, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         crate::log::step("audio");
         let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
@@ -730,9 +738,7 @@ impl Sound {
         stream.play().map_err(|e| format!("audio: {e}"))?;
 
         let (commands, rx) = mpsc::channel::<Command>();
-        let made = Arc::new(AtomicU64::new(0));
-        let mut live = model2::audio::Live::new(roms);
-        live.set_mix(mix.0, mix.1);
+        let made = Arc::new(AtomicU64::new(live.samples()));
         let ratio = Arc::new(AtomicU64::new(1f64.to_bits()));
         let (q, m, r) = (queue.clone(), made.clone(), ratio.clone());
         std::thread::Builder::new()
@@ -957,6 +963,11 @@ impl Sound {
         let (tx, rx) = mpsc::channel();
         let _ = self.commands.send(Command::Save(tx));
         rx.recv().unwrap_or_default()
+    }
+
+    /// The boards are at the state of a machine loaded at `bus`.
+    pub fn at(&mut self, bus: &model2::Model2Bus) {
+        self.asked = (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64;
     }
 
     /// Restore the boards (for a machine just loaded at `bus`).
