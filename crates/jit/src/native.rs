@@ -1,5 +1,6 @@
 //! The Cranelift back end (docs/jit.md).
 
+use crate::copro::OwnedModule;
 use crate::hotlist::{Chip, HotList};
 use crate::pool::{Compiled, Compiler, Job, Ticket, Urgency};
 use cranelift_codegen::ir::{
@@ -7,14 +8,13 @@ use cranelift_codegen::ir::{
     Signature, Type, Value,
 };
 use cranelift_frontend::FunctionBuilder;
-use cranelift_jit::JITModule;
 use cranelift_module::Module;
 use i960::cpu::{Cpu, Host, Stop};
 use i960::lower::{lower, Alu, Op, Src, Width};
 use i960::{decode, Flow, Insn, MemRef};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::marker::PhantomData;
-use std::mem::offset_of;
+use std::mem::{offset_of, ManuallyDrop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -263,7 +263,7 @@ struct Done {
 
 /// The JIT for a machine `H`.
 pub struct Jit<H> {
-    module: JITModule,
+    module: OwnedModule,
     blocks: Vec<Block>,
     /// Block (or state) by instruction address / 4, in pages.
     table: Vec<Option<Box<[Slot; SLOTS_PER_PAGE]>>>,
@@ -310,7 +310,7 @@ impl<H> Drop for Jit<H> {
 
 impl<H: JitHost + 'static> Jit<H> {
     pub fn new(config: Config) -> Result<Self, String> {
-        let module = crate::copro::module(config.optimise)?;
+        let module = OwnedModule(ManuallyDrop::new(crate::copro::module(config.optimise)?));
         let (done_tx, done_rx) = channel();
         Ok(Jit {
             module,
@@ -732,7 +732,7 @@ impl<H: JitHost + 'static> Jit<H> {
         }
         let t = Instant::now();
         let sig = self.block_signature();
-        match c.define(&mut self.module, &sig) {
+        match c.define(&mut self.module.0, &sig) {
             Some(id) => {
                 ready.push(Ready { id, start: d.start, insns: d.insns, ram: p.ram, size: c.bytes.len(), time: c.time })
             }
@@ -751,7 +751,7 @@ impl<H: JitHost + 'static> Jit<H> {
             list.add(Chip::I960, *hash, ready.iter().map(|r| r.start));
         }
         let t = Instant::now();
-        if let Err(e) = self.module.finalize_definitions() {
+        if let Err(e) = self.module.0.finalize_definitions() {
             eprintln!("jit: {e:?}");
             for r in ready {
                 *self.slot(r.start) = Slot::Never;
@@ -759,7 +759,7 @@ impl<H: JitHost + 'static> Jit<H> {
             return;
         }
         for r in ready {
-            let ptr = self.module.get_finalized_function(r.id);
+            let ptr = self.module.0.get_finalized_function(r.id);
             // SAFETY: made with `block_signature`, the C convention of `BlockFn`.
             let code = unsafe { std::mem::transmute::<*const u8, BlockFn>(ptr) };
             let fallbacks = r.insns.iter().filter(|i| lower(i).is_none()).count();
@@ -780,8 +780,8 @@ impl<H: JitHost + 'static> Jit<H> {
     }
 
     fn block_signature(&self) -> Signature {
-        let ptr = self.module.target_config().pointer_type();
-        let mut s = self.module.make_signature();
+        let ptr = self.module.0.target_config().pointer_type();
+        let mut s = self.module.0.make_signature();
         s.params.extend([AbiParam::new(ptr), AbiParam::new(ptr), AbiParam::new(ptr)]);
         s.returns.push(AbiParam::new(types::I32));
         s
