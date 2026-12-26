@@ -30,19 +30,42 @@ impl Launcher {
         if tile.art.is_some() {
             return tile;
         }
-        if self.sheet_cover.as_ref().is_none_or(|c| c.0 != card.id) {
-            let dir = self.covers.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"));
-            let cover = super::covers::own_cover(card, &dir).map(|(image, ours)| {
-                let image = super::covers::shrink(image, 512);
-                let image = if ours { crate::titled::bake(&image, card) } else { image };
-                ctx.load_texture(format!("sheet {}", card.id), image, egui::TextureOptions::LINEAR)
+        if self.sheet_cover.as_ref().is_none_or(|c| c.card != card.id) {
+            let dir = self.covers_dir();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("sheet art".into()).spawn(move || {
+                let cover = crate::own_cover::load(card, &dir).map(|(image, letter)| {
+                    let image = super::covers::shrink(image, 512);
+                    crate::own_cover::lettered(&image, card, letter).unwrap_or(image)
+                });
+                let _ = tx.send(cover);
             });
-            self.sheet_cover = Some((card.id, cover));
+            self.sheet_cover = Some(SheetCover { card: card.id, coming: Some(rx), texture: None });
         }
-        match self.sheet_cover.as_ref().and_then(|c| c.1.as_ref()) {
+        let cover = self.sheet_cover.as_mut().expect("just set");
+        if let Some(rx) = &cover.coming {
+            match rx.try_recv() {
+                Ok(image) => {
+                    cover.texture =
+                        image.map(|i| ctx.load_texture(format!("sheet {}", card.id), i, egui::TextureOptions::LINEAR));
+                    cover.coming = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                    return Tile::default();
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => cover.coming = None,
+            }
+        }
+        match &cover.texture {
             Some(t) => Tile { art: Some(t.id()), ..Tile::default() },
             None => Tile { art: None, title: Some(card.title.to_string()), note: card.year.to_string() },
         }
+    }
+
+    /// Where the player's covers are.
+    pub(super) fn covers_dir(&self) -> std::path::PathBuf {
+        self.covers.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"))
     }
 
     pub(super) fn tile(&self, card: &'static romset::Game) -> Tile {

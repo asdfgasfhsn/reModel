@@ -71,6 +71,7 @@ mod netsim;
 mod netverdict;
 mod operator;
 mod overlay;
+mod own_cover;
 mod pacing;
 mod pack;
 mod pad;
@@ -2760,6 +2761,7 @@ impl Play {
         self.preview_roms = None;
         self.previews.cancel_all();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
+        self.launcher.photo_dir = self.opts.photo_dir.clone();
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
         self.launcher.rescanned();

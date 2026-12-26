@@ -22,6 +22,7 @@ fn scene(name: &str, layout: Layout) -> Scene {
         toasts: Vec::new(),
         figure: None,
         front: None,
+        art: Vec::new(),
     }
 }
 

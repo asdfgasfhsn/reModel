@@ -156,8 +156,22 @@ fn blend(under: Color32, over: [u8; 3], a: f32) -> Color32 {
     Color32::from_rgb(mix(under.r(), over[0]), mix(under.g(), over[1]), mix(under.b(), over[2]))
 }
 
+/// How far a scrim darkens what the title stands on: enough that the title
+/// reads (4.5:1 and more) over white.
+const SCRIM: f32 = 0.65;
+
 /// `poster` with `game`'s title on it.
 pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
+    letter(poster, game, false)
+}
+
+/// The same on a picture that leaves no band for it: the foot is darkened
+/// from over the title down, fading in above.
+pub fn bake_on_scrim(picture: &ColorImage, game: &Game) -> ColorImage {
+    letter(picture, game, true)
+}
+
+fn letter(poster: &ColorImage, game: &Game, scrim: bool) -> ColorImage {
     let mut out = poster.clone();
     let [w, h] = out.size;
     if w < 16 || h < 16 {
@@ -186,6 +200,15 @@ pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
             let at = (f64::from(MARGIN * width + x * size), f64::from(baseline - y * size));
             let settings = DrawSettings::unhinted(Size::new(size), &location);
             let _ = outline.draw(settings, &mut Pen { path: &mut path, at });
+        }
+    }
+    if scrim {
+        // (Full from just over the bar.)
+        let from = (bottom - line * lines - (BAR.2 + BAR.1 + 0.02) * width).max(0.0);
+        let fade = 0.16 * width;
+        for y in (from - fade).max(0.0) as usize..h {
+            let a = SCRIM * ((y as f32 - (from - fade)) / fade).clamp(0.0, 1.0);
+            out.pixels[y * w..(y + 1) * w].iter_mut().for_each(|p| *p = blend(*p, [0, 0, 0], a));
         }
     }
     let mut ctx = vello_cpu::RenderContext::new(w.min(u16::MAX as usize) as u16, h.min(u16::MAX as usize) as u16);
@@ -233,6 +256,40 @@ mod tests {
         for g in romset::games::ALL {
             let s = setting(g);
             assert!(!s.lines.is_empty() && s.lines.len() <= 2, "{}: {s:?}", g.id);
+        }
+    }
+
+    /// Over the worst picture there is for white letters.
+    #[test]
+    fn a_title_on_the_players_picture_reads() {
+        fn luminance(c: Color32) -> f32 {
+            let lin = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+        }
+        let ink = luminance(Color32::from_rgb(INK[0], INK[1], INK[2]));
+        let (w, h) = (600, 900);
+        let white = ColorImage::filled([w, h], Color32::WHITE);
+        for g in romset::games::ALL {
+            let out = bake_on_scrim(&white, g);
+            // Every row with a letter in it is as dark as that beside it.
+            let lettered = (0..h)
+                .filter(|y| (0..w / 2).any(|x| out.pixels[y * w + x] == Color32::from_rgb(INK[0], INK[1], INK[2])));
+            let mut any = false;
+            for y in lettered {
+                any = true;
+                let under = luminance(out.pixels[y * w + w - 1]);
+                let contrast = (ink + 0.05) / (under + 0.05);
+                assert!(contrast >= 4.5, "{}: {contrast} at {y}", g.id);
+            }
+            assert!(any, "{}", g.id);
+            assert_eq!(out.pixels[..w * h / 3], white.pixels[..w * h / 3], "{}: the top is left", g.id);
         }
     }
 

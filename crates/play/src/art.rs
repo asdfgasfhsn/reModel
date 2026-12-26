@@ -17,36 +17,19 @@ pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 pub use bezel::art::header_size;
 pub use bezel::art::{decode_file, Picture, MIN_COVER_SIDE};
 
-/// The player's cover for `game` in `dir` (`<set>.png|webp|jpg|jpeg`, its
-/// parent's if it has none), cropped to the cards' 2:3 and at most 1536
-/// pixels tall.
-pub fn cover(game: &romset::Game, dir: &std::path::Path) -> Option<egui::ColorImage> {
-    for stem in [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))].into_iter().flatten() {
-        for ext in ["png", "webp", "jpg", "jpeg"] {
-            let path = dir.join(format!("{stem}.{ext}"));
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            match decode_file(&bytes).and_then(cover_of) {
-                Ok(c) => return Some(c),
-                Err(e) => eprintln!("cover {}: {e}", path.display()),
-            }
-        }
-    }
-    None
-}
-
-/// `p` as a cover, unless it is too small to crop.
-fn cover_of(p: Picture) -> Result<egui::ColorImage, String> {
+/// An error for a picture too small to make a cover of.
+pub fn big_enough(p: &Picture) -> Result<(), String> {
     if p.size[0].min(p.size[1]) < MIN_COVER_SIDE {
         return Err(format!(
             "{}x{} pixels is too small for a cover (at least {MIN_COVER_SIDE} a side)",
             p.size[0], p.size[1]
         ));
     }
-    Ok(crop_2_3(p))
+    Ok(())
 }
 
 /// `p` cut to 2:3 from the middle, scaled down to at most 1536 tall.
-fn crop_2_3(p: Picture) -> egui::ColorImage {
+pub fn crop_2_3(p: Picture) -> egui::ColorImage {
     let [w, h] = p.size;
     let (cw, ch) = if w * 3 > h * 2 { (h * 2 / 3, h) } else { (w, w * 3 / 2) };
     let (x0, y0) = ((w - cw) / 2, (h - ch) / 2);
@@ -101,7 +84,13 @@ impl Loader {
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new().name("art".into()).spawn(move || {
             for g in &games {
-                if let Some(image) = cover(g, &covers).or_else(|| poster(g).and_then(decode)) {
+                // (A title only where the player asked for one over their own
+                // picture: these cards name their games themselves.)
+                let art = crate::own_cover::load(g, &covers).map(|(image, letter)| match letter {
+                    crate::own_cover::Letter::Scrim => crate::titled::bake_on_scrim(&image, g),
+                    _ => image,
+                });
+                if let Some(image) = art.or_else(|| poster(g).and_then(decode)) {
                     if tx.send((g.id.to_string(), image)).is_err() {
                         return;
                     }
@@ -123,10 +112,10 @@ mod tests {
     fn tiny_and_huge_pictures_are_refused() {
         let tiny = png::encode_rgba(2, 1, &[255; 8]);
         let p = super::decode_file(&tiny).unwrap();
-        assert!(super::cover_of(p).is_err());
+        assert!(super::big_enough(&p).is_err());
         let ok = png::encode_rgba(32, 48, &vec![255; 32 * 48 * 4]);
         assert_eq!(super::header_size(&ok), Some([32, 48]));
-        assert!(super::cover_of(super::decode_file(&ok).unwrap()).is_ok());
+        assert!(super::big_enough(&super::decode_file(&ok).unwrap()).is_ok());
         // A header claiming 20000 x 10: refused before decoding (the data is not there).
         let mut big = png::encode_rgba(32, 48, &vec![255; 32 * 48 * 4]);
         big[16..20].copy_from_slice(&20000u32.to_be_bytes());
@@ -173,15 +162,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let px: Vec<u8> = (0..300 * 200).flat_map(|_| [90u8, 90, 90, 255]).collect();
         std::fs::write(dir.join("daytona.png"), png::encode_rgba(300, 200, &px)).unwrap();
+        let theirs = |g| crate::own_cover::load(g, &dir).filter(|c| c.1 == crate::own_cover::Letter::None);
         let g = romset::games::find("daytona").unwrap();
-        let img = super::cover(g, &dir).expect("found");
+        let (img, _) = theirs(g).expect("found");
         assert!((img.size[0] * 3).abs_diff(img.size[1] * 2) <= 3, "{:?}", img.size);
-        assert!(super::cover(romset::games::find("srallyc").unwrap(), &dir).is_none());
+        assert!(theirs(romset::games::find("srallyc").unwrap()).is_none());
         // A version of a title takes the title's cover.
         let v = romset::variants::all().first().expect("a variant");
         std::fs::copy(dir.join("daytona.png"), dir.join(format!("{}.png", v.parent))).unwrap();
         let c = romset::variants::resolve(v).expect("resolves");
-        assert!(super::cover(c, &dir).is_some(), "{} uses its parent's", c.id);
+        assert!(theirs(c).is_some(), "{} uses its parent's", c.id);
         std::fs::remove_dir_all(&dir).ok();
     }
 

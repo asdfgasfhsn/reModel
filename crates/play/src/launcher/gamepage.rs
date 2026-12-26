@@ -38,6 +38,8 @@ struct Now<'a> {
     no_preview: Option<&'a str>,
     /// What the Bezel row says.
     bezel: &'a str,
+    /// Whose cover the game has: "Ours", "Your picture", "Missing".
+    cover: &'static str,
     played: Option<crate::playtime::Record>,
     /// Where Back goes: "Games", "Together".
     home: &'static str,
@@ -271,7 +273,11 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             Shelf { figure, lines, ..Shelf::default() }
         }
         _ => Shelf {
-            entries: vec![row("picture", "Picture", now.picture), row("bezel", "Bezel", now.bezel)],
+            entries: vec![
+                row("picture", "Picture", now.picture),
+                row("bezel", "Bezel", now.bezel),
+                row("cover", "Cover", now.cover),
+            ],
             ..Shelf::default()
         },
     }
@@ -408,6 +414,22 @@ impl Launcher {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { return };
         self.channel_art(ctx);
         let Some(mut page) = self.page.take() else { return };
+        // Choosing the cover is a page of its own, over this one.
+        if let Some(cover) = &mut page.cover {
+            let pad: Vec<(Nav, bool)> = navs.into_iter().filter(|_| !blocked).map(|n| (n, false)).collect();
+            let hands = if self.pad_used { Source::Pad } else { Source::Keys };
+            let done = cover.frame(ctx, &pad, from_keys, blocked, hands);
+            if done.changed {
+                page.cover_word = None;
+                self.cover_changed();
+            }
+            if done.close {
+                page.cover = None;
+                self.panel.focus("cover");
+            }
+            self.page = Some(page);
+            return;
+        }
         // The second press of a double click that opened the page plays.
         if let Some(t) = page.dbl_until {
             if Instant::now() >= t {
@@ -458,7 +480,14 @@ impl Launcher {
             }
         }
         let hero = self.channel_data(ctx, view);
+        let dir = self.covers_dir();
+        let cover = match page.cover_word {
+            Some((set, word)) if set == game.id => word,
+            _ => super::coverpage::word(game, &dir),
+        };
+        page.cover_word = Some((game.id, cover));
         let now = Now {
+            cover,
             place: self.places.get(game.id).copied(),
             picture: view.picture,
             no_preview: view.no_preview,
@@ -524,6 +553,10 @@ impl Launcher {
                         self.player_name = name;
                         self.name_edited = true;
                     }
+                }
+                Event::Activate(id) if id == "cover" => {
+                    let photos = self.photo_dir.as_deref();
+                    page.cover = Some(Box::new(super::coverpage::CoverPage::new(game, self.covers_dir(), photos)));
                 }
                 Event::Activate(id) => clicks.extend(activated(&id)),
                 _ => {}
@@ -859,6 +892,7 @@ mod tests {
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         let now = Now {
+            cover: "Ours",
             place: Some(saved_place(Start::Resume, None)),
             picture: "Arcade original",
             no_preview: None,
@@ -903,7 +937,15 @@ mod tests {
         let info = r.l.page_info(&ctx, &mut page, card, game);
         for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
         {
-            let now = Now { place: None, picture: "", no_preview: Some(why), bezel: "", played: None, home: "Games" };
+            let now = Now {
+                cover: "Ours",
+                place: None,
+                picture: "",
+                no_preview: Some(why),
+                bezel: "",
+                played: None,
+                home: "Games",
+            };
             let (buttons, reason) = actions(&info, &now);
             assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
             assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
@@ -1032,5 +1074,52 @@ mod tests {
             picture: "",
             bezel: "",
         }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::super::coverpage::drawn;
+    use super::super::tests::{games, Rig, SET};
+    use super::*;
+
+    /// Extras has the game's cover; choosing one there reads the launcher's
+    /// covers again and the row says so.
+    #[test]
+    fn extras_leads_to_the_cover_and_the_choice_reaches_the_launcher() {
+        let (covers, _) = drawn::folders("extras");
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&SET), &["stcc".to_string()]);
+        r.l.covers.dir = Some(covers.clone());
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves).press(3, Nav::NextGroup);
+        assert!(r.l.panel.painted("Cover") && r.l.panel.painted("Ours"), "{:?}", r.texts());
+        for _ in 0..8 {
+            let screen_has = r.l.page.as_ref().unwrap().cover.is_some();
+            if screen_has {
+                break;
+            }
+            r.press(1, Nav::Down).press(1, Nav::Accept);
+            if r.l.page.as_ref().unwrap().cover.is_none() {
+                r.press(1, Nav::Right).press(1, Nav::Accept);
+            }
+        }
+        assert!(r.l.page.as_ref().unwrap().cover.is_some(), "the Cover row opens it: {:?}", r.texts());
+        let before = r.l.covers.changes();
+        // The folder's row, then its first picture, once it is read.
+        r.press(1, Nav::Accept);
+        for _ in 0..2000 {
+            r.frame(&[], Vec::new());
+            if !r.l.page.as_ref().unwrap().cover.as_ref().unwrap().waiting() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        r.press(1, Nav::Accept);
+        assert!(r.l.covers.changes() > before);
+        r.press(1, Nav::Back);
+        assert!(r.l.page.as_ref().unwrap().cover.is_none());
+        assert!(r.l.panel.painted("Your picture"), "{:?}", r.texts());
     }
 }

@@ -35,6 +35,7 @@
 //! window (`layout`), so it reads the same at 1080p, ultrawide and 4K.
 
 mod channels;
+mod coverpage;
 mod covers;
 mod gamepage;
 mod page;
@@ -44,6 +45,8 @@ mod together;
 pub use sections::Section;
 mod wall;
 pub use channels::broken_file;
+#[cfg(test)]
+pub use coverpage::samples as cover_samples;
 #[cfg(test)]
 pub use players::sample as players_sample;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
@@ -336,7 +339,17 @@ pub(crate) enum Click {
     GameSettings,
 }
 
+/// The cover for a game's settings sheet where the launcher holds none.
+struct SheetCover {
+    card: &'static str,
+    /// Still being read.
+    coming: Option<std::sync::mpsc::Receiver<Option<egui::ColorImage>>>,
+    texture: Option<egui::TextureHandle>,
+}
+
 pub struct Launcher {
+    /// Where photo mode keeps its pictures, if the command line says.
+    pub photo_dir: Option<std::path::PathBuf>,
     /// Devices that wait to be set up: the hint to the settings says so.
     pub waiting: Option<u32>,
     pub open: bool,
@@ -426,7 +439,7 @@ pub struct Launcher {
     /// Channels' art ([`covers`]), in place of `art`.
     covers: covers::Covers,
     /// The one poster read for a game's settings, by its set.
-    sheet_cover: Option<(&'static str, Option<egui::TextureHandle>)>,
+    sheet_cover: Option<SheetCover>,
     logo: Option<egui::TextureHandle>,
     /// The logo made to the header's size, for the height in pixels.
     small_logo: Option<(usize, egui::TextureHandle)>,
@@ -521,6 +534,7 @@ impl Default for Launcher {
             art: None,
             covers: covers::Covers::default(),
             sheet_cover: None,
+            photo_dir: None,
             logo: None,
             small_logo: None,
             front: Default::default(),
@@ -714,6 +728,12 @@ impl Launcher {
 
     /// The ROM folder was looked through again: a cover may have changed with
     /// the same games.
+    /// A game's cover was chosen: read them again.
+    fn cover_changed(&mut self) {
+        self.sheet_cover = None;
+        self.rescanned();
+    }
+
     pub fn rescanned(&mut self) {
         match self.style {
             _ if self.all.is_empty() => {}
