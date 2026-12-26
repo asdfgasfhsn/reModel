@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.26.5 (2026-12-27): a hidden window no longer keeps a Mac busy
+
+- **On a Mac, reModel no longer uses a whole processor core while its window is hidden** behind another app or minimised. It affected the launcher, the pause menu and a running game. Measured on an M3 Max: the launcher went from 102% of a core to 0.4%, the pause menu from 103% to 0.7%, and a game from 116% to 17%, with the game's speed and sound unchanged.
+- Known and not fixed: with the Mac's display asleep, a game or the pause menu left open can still use more than a core. Quit reModel before you leave the Mac.
+
 ## 0.26.4 (2026-12-27): a save that can't be loaded no longer costs you your place
 
 - **Starting a game from a save that can't be loaded now starts nothing and changes nothing.** You go back to the launcher with the reason on screen. Before, the game started from the beginning, and leaving it replaced **Continue** with those few seconds, without a backup. It could happen with a Model 2A game's save from before 0.26.0, or a damaged file.
