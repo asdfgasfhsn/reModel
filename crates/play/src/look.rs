@@ -73,6 +73,8 @@ palette! {
     deep, "deep", rgb(6, 9, 16);
     /// Behind a thumbnail that isn't there.
     well, "well", rgb(20, 27, 44);
+    /// A save's card, under its picture.
+    card, "card", rgb(14, 20, 34);
     /// Behind a poster that isn't there.
     blank, "blank", rgb(12, 18, 32);
     text, "text", rgb(255, 255, 255);

@@ -372,6 +372,8 @@ impl Launcher {
     pub(super) fn page_back(&mut self) {
         let Some(page) = &self.page else { return };
         if page.level == Level::Main {
+            // (In Channels its picture goes back where it came from.)
+            self.leaving = (self.style == Style::Channels).then(Instant::now);
             self.page = None;
             self.pending_focus = Some((self.selected_id(), 6));
         } else {
@@ -636,7 +638,7 @@ impl Launcher {
             }
         };
         let status = match (view.progress, view.no_preview) {
-            (Some(f), _) => format!("Preparing the preview… {:.0}%", f * 100.0),
+            (Some(f), _) => format!("Getting the preview ready, {:.0}%", f * 100.0),
             (None, Some(why)) if why.contains(" not in ") => {
                 "No preview: chips missing from the ROM folder".to_string()
             }

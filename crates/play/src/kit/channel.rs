@@ -455,6 +455,38 @@ fn floor(screen: Rect, bottom: f32, s: f32, texture: TextureId, strength: f32) -
     mesh
 }
 
+/// The same light for a picture standing elsewhere (the game's page): beside
+/// it and on the floor down to `foot`. `live`: the light is the running
+/// game's, else its poster's.
+pub(super) fn light(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, live: f32) {
+    let strength = if live > 0.0 { LIT * live } else { LIT_STILL };
+    cast(p, screen, foot, s, texture, strength);
+}
+
+/// The screen's light in `texture`'s colours, round `lit` and on the floor to
+/// `foot`: a soft fall added to the scene, or a dot screen over it.
+fn cast(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, strength: f32) {
+    if variants().dot_light {
+        p.add(Shape::mesh(halo_dots(screen, s, texture, strength)));
+        p.add(Shape::mesh(floor_dots(screen, foot, s, texture, strength * 0.8)));
+    } else {
+        p.add(Shape::mesh(halo(screen, texture, strength)));
+        p.add(Shape::mesh(floor(screen, foot, s, texture, strength * 0.8)));
+    }
+}
+
+/// A poster `height` high turned as a neighbour in the row is, its middle at
+/// `centre`; `strength`: how far it has come.
+pub(super) fn turned(p: &egui::Painter, centre: Pos2, height: f32, s: f32, texture: TextureId, strength: f32) {
+    let size = vec2(height * 2.0 / 3.0, height);
+    let slot = Slot { centre, size, turn: 16f32.to_radians(), bright: PLACES[0].1, alpha: strength };
+    let outline = slot.corners(EYE * s);
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let shade = tone(slot.bright, strength);
+    p.add(Shape::mesh(face(&slot, EYE * s, texture, (0.0, 1.0), (0.0, 1.0), whole, |_, _| shade)));
+    p.add(Shape::closed_line(outline, Stroke::new(1.0 * s, pen::white((60.0 * strength) as u8))));
+}
+
 /// The light's sources now: each texture and how strong.
 fn sources(c: &Channel, chosen: Option<&Item>, liveness: f32) -> Vec<(TextureId, f32)> {
     let mut out = Vec::new();
@@ -540,6 +572,7 @@ pub(super) fn draw(
     let lit_at = slot_at(lag, screen, s, n);
     let lit_rect = Rect::from_center_size(lit_at.centre, lit_at.size);
     for &(texture, strength) in &lights {
+        // (The floor's light stays where the screen rests.)
         if variants().dot_light {
             p.add(Shape::mesh(halo_dots(lit_rect, s, texture, strength)));
             p.add(Shape::mesh(floor_dots(screen, pane.bottom(), s, texture, strength * 0.8)));

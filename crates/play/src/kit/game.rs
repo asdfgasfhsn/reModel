@@ -1,31 +1,39 @@
-//! L6, the game's page (docs/ui-kit.md): the picture at the left, growing
-//! from where the player came from; the game's name, what to do with it and
-//! its version beside it; below, a shelf with tabs.
+//! L6, the game's page (docs/ui-kit.md): the Channels scene with the chosen
+//! game's picture large at the left, grown from where the player came from;
+//! its name, what to do with it, its version and cabinet beside it; below, a
+//! shelf with tabs.
 
 use super::bar::{self, Cap};
+use super::channel;
 use super::front;
 use super::grid::{self, Style};
 use super::log::Role;
 use super::motion::{self, Pace};
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Entry, GameAction, GameView};
+use super::spec::{Entry, GameAction, GameView, Slot};
 use super::state::Hit;
-use super::{detail, hints, parts, rows, Cx, Event, Source};
+use super::{detail, hints, marquee, parts, rows, Cx, Event, Source};
 use crate::look::pal;
-use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Id, Rect, Sense, TextureId, Ui, UiBuilder};
 
-/// The picture's height, design points; less in a narrow window.
-const HERO_H: f32 = 372.0;
-const HERO_H_NARROW: f32 = 300.0;
-const TOP: f32 = 40.0;
+/// The picture: its top and height, design points; less in a narrow window.
+const TOP: f32 = 76.0;
+const HERO_H: f32 = 380.0;
+const HERO_H_NARROW: f32 = 324.0;
 /// Between the picture and the column beside it.
-const BESIDE: f32 = 36.0;
-/// A save's card on the shelf.
-const CARD_W: f32 = 360.0;
-/// A fact's height, and the least a column of them takes.
-const FACT_H: f32 = 46.0;
-const FACT_W: f32 = 180.0;
-const CARD_GAP: f32 = 12.0;
+const BESIDE: f32 = 26.0;
+/// The cabinet drawing's largest side.
+const CABINET: f32 = 258.0;
+/// From this width the poster stands beside the cabinet.
+const WIDE: f32 = 1500.0;
+/// The cabinet draws itself in over this long, this long after opening.
+const DRAW_IN: f64 = 1.5;
+const DRAW_AFTER: f64 = 0.26;
+/// A save's card: the most its height, and the gap between two.
+const CARD_H: f32 = 176.0;
+const CARD_GAP: f32 = 14.0;
+/// Between the picture's foot and the tabs.
+const SHELF_AIR: f32 = 14.0;
 /// A row of the shelf is no wider than this.
 const ROW_W: f32 = 560.0;
 
@@ -45,43 +53,70 @@ fn between(a: Rect, b: Rect, t: f32) -> Rect {
     Rect::from_min_max(a.min + (b.min - a.min) * t, a.max + (b.max - a.max) * t)
 }
 
+/// How far a part that comes in `after` seconds over `over` is, eased.
+fn arrived(since: f64, after: f64, over: f64) -> f32 {
+    let t = ((since - after) / over).clamp(0.0, 1.0) as f32;
+    1.0 - (1.0 - t).powi(3)
+}
+
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
     let ctx = ui.ctx().clone();
     let (now, reduced) = (cx.time, motion::reduced(&ctx));
     // (Under another layer it is simply there.)
+    let still = reduced || page.covered;
     if page.covered {
         cx.st.game_grow.jump(1.0);
     } else {
         cx.st.game_grow.travel(1.0, Pace::Scene, now, reduced);
     }
     let grown = cx.st.game_grow.drive(&ctx);
-    ui.painter().rect_filled(screen, 0.0, pal().ground);
+    let since = now - *cx.st.game_since.get_or_insert(now);
+    let since = if still { 60.0 } else { since };
+    if since < DRAW_AFTER + DRAW_IN {
+        ctx.request_repaint();
+    }
     let (left, right) = grid::frame(screen, s);
     let foot = screen.bottom() - grid::HINT_H * s;
-    // The cover, blurred and faint, behind the lot.
-    if let Some(blur) = page.hero.row.iter().find(|r| r.0 == 0).and_then(|r| r.1.blur) {
-        let k = (screen.width() / 2.0).max(screen.height() / 3.0);
-        let crop = vec2(screen.width() / (2.0 * k), screen.height() / (3.0 * k));
-        let uv = Rect::from_center_size(pos2(0.5, 0.5), crop);
-        ui.painter().image(blur, screen, uv, pen::shaded(46, grown));
-    }
     let at = hero(screen, s);
-    // (The words come in once the picture is most of the way, so that it
-    // never passes over them.)
-    let words = ((grown - 0.5) * 2.0).clamp(0.0, 1.0);
-    ui.scope(|ui| {
-        ui.set_opacity(words);
-        column(cx, ui, page, at, right);
-    });
-    let column_end = cx.st.game_column_end;
     let r = between(page.from.unwrap_or(at), at, grown);
+    light(ui, page, r, foot, s);
+
+    let back = match cx.st.source {
+        Source::Pad => Cap::B,
+        Source::Keys => Cap::Key("Esc"),
+    };
+    if marquee::crumb(cx.log, ui, s, screen, page.logo, &back, &page.title) && !page.covered {
+        cx.out.push(Event::Back);
+    }
+
+    // The column comes in from the right, the words after the buttons.
+    let words = arrived(since, 0.22, 0.3);
+    ui.scope(|ui| {
+        ui.set_opacity(arrived(since, 0.14, 0.3));
+        let dx = (1.0 - arrived(since, 0.14, 0.3)) * 26.0 * s;
+        column(cx, ui, page, at, right, dx, words, since);
+    });
     front::picture(cx, ui, &page.hero, r);
-    let edge = egui::Stroke::new(1.5 * s, pal().accent.gamma_multiply(0.35 * grown));
+    // The preview, being made: a line along the picture's foot.
+    if let Some(done) = page.hero.progress {
+        let line = Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), r.max);
+        let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
+        ui.painter().rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().accent.gamma_multiply(0.25));
+        ui.painter().rect_filled(part, 0.0, pal().accent);
+    }
+    let edge = egui::Stroke::new(1.0 * s, pen::white(60));
     ui.painter().rect_stroke(r, 0.0, edge, egui::StrokeKind::Outside);
     ui.scope(|ui| {
-        ui.set_opacity(words);
-        shelf(cx, ui, page, (left, right), at.bottom().max(column_end) + 18.0 * s, foot);
+        let come = arrived(since, 0.26, 0.34);
+        ui.set_opacity(come);
+        let top = at.bottom() + SHELF_AIR * s + (1.0 - come) * 36.0 * s;
+        // Darker under the shelf, so that its words read over the horizon.
+        let edge = at.bottom() + SHELF_AIR * s / 2.0;
+        let under = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), foot));
+        ui.painter().rect_filled(under, 0.0, pen::veil(190));
+        ui.painter().hline(screen.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
+        shelf(cx, ui, page, (left, right), top, foot);
     });
     if page.covered {
         ui.painter().rect_filled(screen, 0.0, pen::veil(110));
@@ -91,67 +126,159 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     }
 }
 
-/// The name, what to do, and the version.
-fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32) {
+/// The page's picture on its way back to where it came from: over the
+/// launcher, the live preview or the cover.
+pub fn leaving(ctx: &egui::Context, texture: egui::TextureId, uv: Rect, from: Rect, to: Rect, t: f32) {
+    let t = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("game-leaving")));
+    p.image(texture, between(from, to, t), uv, pen::shaded(255, 1.0 - t * t));
+}
+
+/// The picture's light beside it and on the floor, as on its channel.
+fn light(ui: &mut Ui, page: &GameView, r: Rect, foot: f32, s: f32) {
+    let c = &page.hero;
+    let live = c.live.and_then(|l| l.light.map(|t| (t, l.alpha)));
+    let blur = c.row.iter().find(|i| i.0 == 0).and_then(|i| i.1.blur);
+    match (live, blur) {
+        (Some((t, alpha)), _) if alpha > 0.0 => channel::light(ui.painter(), r, foot, s, t, alpha),
+        (_, Some(t)) => channel::light(ui.painter(), r, foot, s, t, 0.0),
+        _ => {}
+    }
+}
+
+/// The name, what to do, the version, where the player stands; the cabinet.
+#[allow(clippy::too_many_arguments)]
+fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx: f32, words: f32, since: f64) {
     let s = cx.s;
-    let x = hero.right() + BESIDE * s;
+    let ctx = ui.ctx().clone();
+    let narrow = ctx.content_rect().width() / s < grid::NARROW;
+    let x = hero.right() + BESIDE * s + dx;
     let room = right - x;
-    let within = Rect::from_min_max(pos2(x, hero.top()), pos2(right, hero.top() + 500.0 * s));
+    let within = Rect::from_min_max(pos2(x, hero.top() - 8.0 * s), pos2(right + 30.0 * s, hero.bottom()));
     let top = hero.top();
     {
         let mut pen = Pen::new(ui, s, cx.log);
-        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-        pen.text(&page.kicker, dim, At::Left, x, top + 14.0 * s, Some(room), Role::Other, within);
-        // A title too long for the line is set smaller before it is cut.
-        let mut title = look(44.0, Face::Title, pal().text);
-        if pen.width(&page.title, title) > room {
-            title = look(30.0, Face::Title, pal().text);
+        let long = page.title.chars().count() > 22;
+        let sizes = match (narrow, long) {
+            (false, false) => [52.0, 43.0, 36.0],
+            (false, true) => [43.0, 36.0, 30.0],
+            (true, false) => [39.0, 31.0, 26.0],
+            (true, true) => [31.0, 26.0, 22.0],
+        };
+        let mut title = look(sizes[0], Face::Title, pal().text);
+        for size in sizes {
+            title.size = size;
+            if pen.width(&page.title, title) <= room {
+                break;
+            }
         }
-        pen.text(&page.title, title, At::Left, x, top + 62.0 * s, Some(room), Role::Other, within);
-        let state = look(18.0, Face::Regular, pal().text_2);
-        pen.text(&page.state, state, At::Left, x, top + 92.0 * s, Some(room), Role::Other, within);
+        pen.text(&page.title, title, At::Left, x, top + 40.0 * s, Some(room), Role::Other, within);
+        let facts = look(18.0, Face::Regular, pal().text_2);
+        pen.text(&page.facts, facts, At::Left, x, top + 70.0 * s, Some(room), Role::Other, within);
     }
-    // The actions, wrapping.
-    let (h, gap) = (grid::BUTTON_H * s, 10.0 * s);
-    let mut at = pos2(x, top + 112.0 * s);
+    // The actions, in one row where the column is wide enough.
+    let (h, gap) = (44.0 * s, 10.0 * s);
+    let mut at = pos2(x, top + 88.0 * s);
     for (i, a) in page.actions.iter().enumerate() {
         let w = action_width(cx, ui, a);
-        if at.x > x && at.x + w > right {
+        if at.x > x && at.x + w > right + 1.0 {
             at = pos2(x, at.y + h + gap);
         }
         action(cx, ui, a, i == 0, Rect::from_min_size(at, vec2(w.min(room), h)), within);
         at.x += w + gap;
     }
-    let mut y = at.y + h + 14.0 * s;
-    if !page.reason.is_empty() {
-        let mut pen = Pen::new(ui, s, cx.log);
-        let l = look(grid::TEXT, Face::Regular, pal().text_dim);
-        pen.text(&page.reason, l, At::Left, x, y + 6.0 * s, Some(room), Role::Other, within);
-        y += 22.0 * s;
+    let under = at.y + h;
+    // The version's row, measured first: it keeps its width, and the cabinet
+    // takes what is left beside it, or stands under it, or goes.
+    let row_w = (room + grid::SIDE_NAME_PAD * s).min(280.0 * s);
+    let (row_h, need) = {
+        let pen = Pen::new(ui, s, cx.log);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        if page.version.is_some() {
+            let note = pen.width(&page.version_note, dim);
+            (Style::Side.height() * s, row_w - grid::SIDE_NAME_PAD * s + 12.0 * s + note)
+        } else {
+            let name = pen.width(&page.version_note, look(17.0, Face::Semi, pal().text));
+            (30.0 * s, pen.width("Version", dim) + 18.0 * s + name)
+        }
+    };
+    // The cabinet at the right, on the picture's foot line; the poster where
+    // there is no drawing, and beside it in a wide window.
+    let floor = hero.bottom() - 30.0 * s;
+    let beside_row = (floor - under - 4.0 * s).min(right - x - need - 16.0 * s);
+    let below_row = floor - (under + 12.0 * s + row_h) - 4.0 * s;
+    let side = beside_row.max(below_row).min(CABINET * s);
+    let mut free = right;
+    if side >= 90.0 * s {
+        let wide = ctx.content_rect().width() / s >= WIDE;
+        if let Some(drawing) = &page.hero.drawing {
+            let r = Rect::from_min_size(pos2(right - side + dx, floor - side), vec2(side, side));
+            let done = ((since - DRAW_AFTER) / DRAW_IN).clamp(0.0, 1.0) as f32;
+            drawing.paint(ui.painter(), r, done, &pal().cabinet(), pal().cab_line);
+            let mut pen = Pen::new(ui, s, cx.log);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            let base = hero.bottom() - 10.0 * s;
+            // (The kind's name may be wider than a small drawing.)
+            let wide_enough = side.max(130.0 * s);
+            pen.text(&page.cabinet, dim, At::Centre, r.center().x, base, Some(wide_enough), Role::Other, within);
+            free = r.left() - 12.0 * s;
+        }
+        let w = side * 2.0 / 3.0;
+        // (Beside the drawing only where it clears the version's row.)
+        let fits = page.hero.drawing.is_none() || (wide && free - w - x >= need + 16.0 * s);
+        if let Some(poster) = page.poster.filter(|_| fits) {
+            let centre = pos2(free - w / 2.0 + dx, floor - side / 2.0);
+            channel::turned(ui.painter(), centre, side, s, poster, words);
+            free = centre.x - w / 2.0 - 16.0 * s - dx;
+        }
     }
+    ui.set_opacity(words);
+    let beside = (free - x).max(240.0 * s);
+    let mut y = under + 12.0 * s;
     // The version: a stepper where there are several, else said.
     if let Some(row) = &page.version {
-        let r = Rect::from_min_size(pos2(x, y), vec2(room.min(ROW_W * s), Style::Page.height() * s));
-        rows::row(cx, ui, row, Style::Page, r);
-        y = r.bottom();
-    }
-    if !page.note.is_empty() {
+        // The side panel's row: a page row's value column is wider than
+        // the room here, and ran into the label.
+        let r = Rect::from_min_size(pos2(x - grid::SIDE_NAME_PAD * s, y), vec2(row_w, row_h));
+        rows::row(cx, ui, row, Style::Side, r);
         let mut pen = Pen::new(ui, s, cx.log);
         let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-        y = detail::paragraph(&mut pen, &page.note, dim, pos2(x, y + 6.0 * s), room, 2, within, Role::Other);
+        let base = pen.centre_baseline(r.center().y, grid::TEXT);
+        pen.text(&page.version_note, dim, At::Left, r.right() + 12.0 * s, base, None, Role::Other, within);
+        y = r.bottom() + 10.0 * s;
+    } else {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        let base = y + 22.0 * s;
+        let (_, end) = pen.text("Version", dim, At::Left, x, base, None, Role::Other, within);
+        let l = look(17.0, Face::Semi, pal().text);
+        let at = end + 18.0 * s;
+        let room = Some((x + beside - at).max(0.0));
+        let (_, end) = pen.text(&page.version_note, l, At::Left, at, base, room, Role::Value, within);
+        // (Said where it fits: the version's name comes first.)
+        if end + 18.0 * s + pen.width("the only one", dim) <= x + beside {
+            pen.text("the only one", dim, At::Left, end + 18.0 * s, base, None, Role::Other, within);
+        }
+        y += 38.0 * s;
     }
-    cx.st.game_column_end = y;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let said = [page.state.as_str(), page.reason.as_str()];
+    let lines = said.iter().filter(|l| !l.is_empty()).map(|l| (*l, false));
+    let played = page.played.iter().enumerate().map(|(i, l)| (l.as_str(), i == 0));
+    for (line, head) in lines.chain(played) {
+        let (size, face, ink) =
+            if head { (18.0, Face::Semi, pal().text) } else { (grid::TEXT, Face::Regular, pal().text_2) };
+        if y + 22.0 * s > hero.bottom() + 6.0 * s {
+            break;
+        }
+        pen.text(line, look(size, face, ink), At::Left, x, y + 16.0 * s, Some(beside), Role::Other, within);
+        y += 23.0 * s;
+    }
 }
 
 fn action_width(cx: &mut Cx, ui: &mut Ui, a: &GameAction) -> f32 {
     let pen = Pen::new(ui, cx.s, cx.log);
-    let label = pen.width(&a.label, look(17.0, Face::Semi, pal().text));
-    let note = if a.note.is_empty() {
-        0.0
-    } else {
-        pen.width(&a.note, look(grid::TEXT, Face::Regular, pal().text_dim)) + 8.0 * cx.s
-    };
-    label + note + 40.0 * cx.s
+    pen.width(&a.label, look(17.0, Face::Title, pal().text)) + 36.0 * cx.s
 }
 
 fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within: Rect) {
@@ -159,8 +286,10 @@ fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within
     let resp = ui.interact(r, action_id(&a.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
-    let fill = if first && !a.off { pal().plate_lit } else { pen::white(if resp.hovered() { 26 } else { 15 }) };
+    let fill = if first && !a.off { pal().plate_lit } else { pen::white(if resp.hovered() { 26 } else { 14 }) };
+    pen.fill(r, grid::RADIUS, pen::veil(150));
     pen.fill(r, grid::RADIUS, fill);
+    pen.outline(r, grid::RADIUS, 1.0, pen::white(36));
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
@@ -174,13 +303,8 @@ fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within
         pal().text
     };
     let base = pen.centre_baseline(r.center().y, 17.0);
-    let room = r.width() - 32.0 * s;
-    let l = look(17.0, Face::Semi, ink);
-    let (_, end) = pen.text(&a.label, l, At::Left, r.left() + 20.0 * s, base, Some(room), Role::Value, within);
-    if !a.note.is_empty() {
-        let l = look(grid::TEXT, Face::Regular, if lit { pal().on_plate } else { pal().text_dim });
-        pen.text(&a.note, l, At::Left, end + 8.0 * s, base, Some(r.right() - end - 16.0 * s), Role::Other, within);
-    }
+    let l = look(17.0, Face::Title, ink);
+    pen.text(&a.label, l, At::Centre, r.center().x, base, Some(r.width() - 16.0 * s), Role::Value, within);
     if !a.off && (hit.accepted || hit.clicked.is_some()) {
         cx.out.push(Event::Activate(a.id.clone()));
     }
@@ -197,94 +321,184 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
     if let Some(i) = chosen {
         cx.out.push(Event::SubTab(i));
     }
-    ui.painter().hline(band.x_range(), band.bottom(), egui::Stroke::new(1.0, pen::line()));
-    let area = Rect::from_min_max(pos2(left - 6.0 * s, band.bottom() + 8.0 * s), pos2(right + 6.0 * s, foot - 4.0 * s));
-    if area.height() < 24.0 * s {
+    let area = Rect::from_min_max(pos2(left, band.bottom() + 6.0 * s), pos2(right, foot - 6.0 * s));
+    if area.height() < 40.0 * s {
         return;
     }
     let shelf = &page.shelf;
+    let cards: Vec<&Slot> = shelf
+        .entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Slot(slot) => Some(slot),
+            _ => None,
+        })
+        .collect();
+    if !cards.is_empty() {
+        row_of_saves(cx, ui, &cards, page.poster, area, band);
+        return;
+    }
+    let mut pen = Pen::new(ui, s, cx.log);
+    let mut y = area.top() + 4.0 * s;
+    if !shelf.heading.is_empty() {
+        let l = look(20.0, Face::Semi, pal().text);
+        pen.text(&shelf.heading, l, At::Left, left, y + 20.0 * s, None, Role::Other, area);
+        y += 30.0 * s;
+    }
+    // About: the time at the left, what is known beside it.
+    let mut x = left;
+    if let Some((figure, last)) = &shelf.figure {
+        let l = look(40.0, Face::Title, pal().text);
+        let (_, end) = pen.text(figure, l, At::Left, left, y + 38.0 * s, Some(280.0 * s), Role::Value, area);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        pen.text("played", dim, At::Left, left, y + 62.0 * s, None, Role::Other, area);
+        let l = look(grid::TEXT, Face::Regular, pal().text_2);
+        let (_, end2) = pen.text(last, l, At::Left, left, y + 92.0 * s, Some(280.0 * s), Role::Other, area);
+        x = end.max(end2).max(left + 180.0 * s) + 36.0 * s;
+    }
+    // Running text, in two columns where there is room.
+    if !shelf.lines.is_empty() {
+        let two = shelf.figure.is_some() && area.width() / s >= 1000.0;
+        let width = if two { (right - x - 32.0 * s) / 2.0 } else { (right - x).min(640.0 * s) };
+        let body = look(17.0, Face::Regular, pal().text_2);
+        let (mut cx_, mut yy) = (x, y);
+        for (i, line) in shelf.lines.iter().enumerate() {
+            if two && i == shelf.lines.len().div_ceil(2) {
+                (cx_, yy) = (x + width + 32.0 * s, y);
+            }
+            let job = pen.job(line, body);
+            if yy + pen.wrapped(job, width, 8).size().y > area.bottom() {
+                break;
+            }
+            yy = detail::paragraph(&mut pen, line, body, pos2(cx_, yy), width, 8, area, Role::Other);
+            yy += 6.0 * s;
+        }
+    }
+    // Controls: what each input does, in two columns; the rest beside.
+    let mut beside = left;
+    if !shelf.binds.is_empty() {
+        let each = shelf.binds.len().div_ceil(2);
+        let line = ((area.bottom() - y) / each.max(1) as f32).min(28.0 * s);
+        for (i, (input, does)) in shelf.binds.iter().enumerate() {
+            let at = pos2(left + (i / each) as f32 * 300.0 * s, y + (i % each) as f32 * line);
+            let l = look(16.0, Face::Semi, pal().text);
+            let base = at.y + 18.0 * s;
+            let (_, end) = pen.text(does, l, At::Left, at.x, base, Some(150.0 * s), Role::Value, area);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            pen.text(input, dim, At::Left, end + 8.0 * s, base, Some(at.x + 290.0 * s - end), Role::Other, area);
+        }
+        beside = left + 620.0 * s;
+        if !shelf.lead.is_empty() {
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            let at = pos2(beside, y);
+            y = detail::paragraph(&mut pen, &shelf.lead, dim, at, right - beside, 2, area, Role::Other) + 10.0 * s;
+        }
+    } else if !shelf.lead.is_empty() {
+        let body = look(18.0, Face::Regular, pal().text_2);
+        let width = (right - left).min(640.0 * s);
+        y = detail::paragraph(&mut pen, &shelf.lead, body, pos2(left, y), width, 4, area, Role::Other) + 8.0 * s;
+    }
+    // Rows: beside the controls, or Extras' in two columns.
+    let rows_ = shelf.entries.iter().filter_map(|e| match e {
+        Entry::Row(row) => Some(row),
+        _ => None,
+    });
+    let h = Style::Page.height() * s;
+    for (i, row) in rows_.enumerate() {
+        let r = if shelf.binds.is_empty() {
+            let w = ((right - left - 24.0 * s) / 2.0).min(ROW_W * s);
+            let min = pos2(left - 6.0 * s + (i % 2) as f32 * (w + 24.0 * s), y + (i / 2) as f32 * (h + 4.0 * s));
+            Rect::from_min_size(min, vec2(w, h))
+        } else {
+            Rect::from_min_size(pos2(beside - 12.0 * s, y), vec2((right - beside).min(380.0 * s), h))
+        };
+        rows::row(cx, ui, row, Style::Page, r);
+    }
+}
+
+/// The saves as pictures, one row, scrolled so that the lit one is near the
+/// middle.
+fn row_of_saves(cx: &mut Cx, ui: &mut Ui, cards: &[&Slot], poster: Option<TextureId>, area: Rect, tabs: Rect) {
+    let s = cx.s;
+    let h = area.height().min(CARD_H * s);
+    let (w, gap) = (h * 4.0 / 3.0, CARD_GAP * s);
+    let total = cards.len() as f32 * (w + gap) - gap;
+    let lit = cards.iter().position(|c| cx.st.focus.focused() == Some(parts::slot_id(&c.id)));
+    if let Some(i) = lit {
+        cx.st.game_card = i;
+    }
+    let at = cx.st.game_card.min(cards.len() - 1);
+    let centre = at as f32 * (w + gap) + w / 2.0;
+    let off = (centre - area.width() / 2.0).clamp(0.0, (total - area.width()).max(0.0));
+    let ctx = ui.ctx().clone();
+    cx.st.game_row.travel(off, Pace::Move, cx.time, motion::reduced(&ctx));
+    let off = cx.st.game_row.drive(&ctx);
+    {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        let count = match cards.len() {
+            1 => "1 save".to_string(),
+            n => format!("{} of {n} saves", at + 1),
+        };
+        let base = pen.centre_baseline(tabs.center().y, grid::TEXT);
+        pen.text(&count, dim, At::Right, tabs.right(), base, None, Role::Other, tabs);
+    }
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-        ui.set_clip_rect(area);
-        cx.st.focus.scroll_area("kit-game").on(pal().ground).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            cx.st.focus.origin = Some(ui.cursor().min);
-            let width = right - left;
-            parts::take(ui, 4.0 * s);
-            if !shelf.lead.is_empty() {
-                text(cx, ui, &shelf.lead, pal().text_dim, width);
-                parts::take(ui, 8.0 * s);
-            }
-            if shelf.entries.iter().any(|e| matches!(e, Entry::Slot(_))) {
-                cards(cx, ui, &shelf.entries, width);
-            }
-            facts(cx, ui, &shelf.facts, width);
-            for line in &shelf.lines {
-                text(cx, ui, line, pal().text_2, width);
-                parts::take(ui, 6.0 * s);
-            }
-            for (i, entry) in shelf.entries.iter().filter(|e| !matches!(e, Entry::Slot(_))).enumerate() {
-                // (Between rows only: a gap after the last would scroll.)
-                if i > 0 {
-                    parts::take(ui, grid::ROW_GAP * s);
-                }
-                let r = parts::take(ui, Style::Page.height() * s);
-                if let Entry::Row(row) = entry {
-                    let r = Rect::from_min_size(pos2(left, r.top()), vec2(width.min(ROW_W * s), r.height()));
-                    rows::row(cx, ui, row, Style::Page, r);
-                }
-            }
-        });
+        ui.set_clip_rect(area.expand(5.0 * s));
+        for (i, card) in cards.iter().enumerate() {
+            let min = pos2(area.left() + i as f32 * (w + gap) - off, area.top());
+            let r = Rect::from_min_size(min, vec2(w, h));
+            save(cx, ui, card, poster, r);
+        }
+        if area.left() + total - off > area.right() + 1.0 {
+            // More follow: the edge fades.
+            let fade = Rect::from_min_max(
+                pos2(area.right() - 48.0 * s, area.top()),
+                pos2(area.right() + 5.0 * s, area.top() + h),
+            );
+            let pen = Pen::new(ui, s, cx.log);
+            pen.fade_right(fade);
+        }
     });
 }
 
-/// A paragraph in the flow, on the shelf's left edge.
-fn text(cx: &mut Cx, ui: &mut Ui, text: &str, colour: Color32, width: f32) {
+fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rect) {
     let s = cx.s;
-    let at = ui.cursor().min + vec2(6.0 * s, 0.0);
-    let within = Rect::from_min_size(at, vec2(width, 600.0 * s));
+    let resp = ui.interact(r, parts::slot_id(&card.id), Sense::CLICK);
+    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
+    let picture = card.picture.and_then(|p| cx.st.pictures.get(&p).map(|p| p.0));
+    let [line, broken] = card.saved.clone().unwrap_or_default();
     let mut pen = Pen::new(ui, s, cx.log);
-    let l = look(grid::TEXT, Face::Regular, colour);
-    let end = detail::paragraph(&mut pen, text, l, at, width.min(820.0 * s), 6, within, Role::Other);
-    parts::take(ui, end - at.y);
-}
-
-/// The saves, side by side.
-fn cards(cx: &mut Cx, ui: &mut Ui, entries: &[Entry], width: f32) {
-    let s = cx.s;
-    let slots = entries.iter().filter(|e| matches!(e, Entry::Slot(_)));
-    let n = slots.clone().count();
-    let across = ((width + CARD_GAP * s) / ((CARD_W + CARD_GAP) * s)).floor().max(1.0) as usize;
-    // A grid: every card is reached with the pad, and the shelf scrolls.
-    let h = 88.0 * s;
-    let lines = n.div_ceil(across);
-    let area = parts::take(ui, lines as f32 * h + lines.saturating_sub(1) as f32 * CARD_GAP * s);
-    let w = (CARD_W * s).min(width);
-    for (i, entry) in slots.enumerate() {
-        let (col, line) = (i % across, i / across);
-        let min = area.min + vec2(6.0 * s + col as f32 * (w + CARD_GAP * s), line as f32 * (h + CARD_GAP * s));
-        let r = Rect::from_min_size(min, vec2(w, h));
-        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| parts::entry(cx, ui, entry, Style::Side));
-    }
-    parts::take(ui, 8.0 * s);
-}
-
-/// Facts in columns: what it is, over what it says.
-fn facts(cx: &mut Cx, ui: &mut Ui, facts: &[(String, String)], width: f32) {
-    if facts.is_empty() {
-        return;
-    }
-    let s = cx.s;
-    let columns = ((width / s / FACT_W) as usize).clamp(3, 6);
-    let each = (width / columns as f32).min(300.0 * s);
-    let lines = facts.len().div_ceil(columns);
-    let area = parts::take(ui, lines as f32 * FACT_H * s);
-    let mut pen = Pen::new(ui, s, cx.log);
-    for (i, (what, says)) in facts.iter().enumerate() {
-        let min = area.min + vec2(6.0 * s + (i % columns) as f32 * each, (i / columns) as f32 * FACT_H * s);
-        let r = Rect::from_min_size(min, vec2(each - 16.0 * s, FACT_H * s));
+    pen.fill(r, grid::RADIUS, pal().card);
+    if broken.is_empty() {
+        if let Some(t) = picture {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            pen.p.image(t, r, uv, pen::shaded(if hit.focused { 255 } else { 184 }, 1.0));
+        } else if let Some(t) = poster {
+            // No picture was kept: the middle of the game's poster, dimmed.
+            let uv = Rect::from_min_max(pos2(0.0, 0.25), pos2(1.0, 0.75));
+            pen.p.image(t, r, uv, pen::shaded(if hit.focused { 150 } else { 110 }, 1.0));
+        }
+        let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 44.0 * s), r.max);
+        pen.fill(band, 0.0, pen::veil(190));
+        let l = look(grid::TEXT, Face::Semi, pal().text);
+        let room = Some(r.width() - 16.0 * s);
+        pen.text(&card.name, l, At::Left, r.left() + 8.0 * s, band.top() + 19.0 * s, room, Role::Name, r);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_2);
+        pen.text(&line, dim, At::Left, r.left() + 8.0 * s, band.top() + 37.0 * s, room, Role::Other, r);
+    } else {
+        let x = r.left() + 10.0 * s;
+        let width = r.width() - 20.0 * s;
+        let l = look(grid::TEXT, Face::Semi, pal().text);
+        pen.text("Can't be loaded", l, At::Left, x, r.top() + 24.0 * s, Some(width), Role::Name, r);
         let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-        pen.text(what, dim, At::Left, r.left(), r.top() + 14.0 * s, Some(r.width()), Role::Other, r);
-        let l = look(17.0, Face::Semi, pal().text);
-        pen.text(says, l, At::Left, r.left(), r.top() + 35.0 * s, Some(r.width()), Role::Value, r);
+        pen.text(&line, dim, At::Left, x, r.top() + 46.0 * s, Some(width), Role::Other, r);
+        detail::paragraph(&mut pen, &broken, dim, pos2(x, r.top() + 56.0 * s), width, 4, r, Role::Other);
+    }
+    if hit.focused {
+        pen.focus(r, grid::RADIUS, true);
+    }
+    if broken.is_empty() && (hit.accepted || hit.clicked.is_some()) {
+        cx.out.push(Event::Slot(card.id.clone()));
     }
 }

@@ -76,7 +76,7 @@ its own. Opacity is part of the value where given.
 The player's table is in `crates/play/src/look.rs`, which also has the names
 for what only the menus use: `accent` and `accent-light` (values, rings, a
 selected segment), `primary` and `primary-hover` (the main button), `ink` (dark
-text on a bright fill), `raised`, `head-top`, `box`, `deep`, `well` and `blank`.
+text on a bright fill), `raised`, `head-top`, `box`, `deep`, `well`, `card` and `blank`.
 The controller's button colours and the status colours (red, yellow, green) are
 the same in every look.
 

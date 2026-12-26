@@ -241,6 +241,21 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// `r` fading to the background at its right: a row that goes on.
+    pub fn fade_right(&self, r: Rect) {
+        let mut mesh = egui::Mesh::default();
+        let dark = pal().ground;
+        for (at, colour) in [(r.left_top(), Color32::TRANSPARENT), (r.right_top(), dark)] {
+            mesh.colored_vertex(at, colour);
+        }
+        for (at, colour) in [(r.left_bottom(), Color32::TRANSPARENT), (r.right_bottom(), dark)] {
+            mesh.colored_vertex(at, colour);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        self.p.add(egui::Shape::mesh(mesh));
+    }
+
     pub fn outline(&mut self, r: Rect, radius: f32, width: f32, colour: Color32) {
         self.painted(r);
         self.p.rect_stroke(r, self.corner(radius), Stroke::new(width * self.s, colour), StrokeKind::Inside);

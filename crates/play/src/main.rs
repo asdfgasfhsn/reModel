@@ -63,6 +63,7 @@ mod live;
 mod log;
 mod look;
 mod menu;
+mod menusound;
 mod netpage;
 mod netplay;
 #[cfg(test)]
@@ -2498,6 +2499,10 @@ struct Play {
     starting: Option<starting::Starting>,
     returning: Option<starting::Returning>,
     shown_at: Option<starting::Shown>,
+    /// The menus' sounds.
+    cues: menusound::Player,
+    /// Whether the menu was open at its last redraw, for its sound.
+    menu_was_open: bool,
     /// Buttons kept from the game for lifting a start, until they are let go.
     skip_kept: Vec<gilrs::Button>,
     /// The game just left kept its place.
@@ -2711,9 +2716,9 @@ impl Play {
             }
             Some(Err(why)) => {
                 match self.games.is_empty() {
-                    true => self.start.why = Some(format!("Failed: {why}")),
+                    true => self.start.why = Some(format!("Couldn't look for games: {why}.")),
                     // (Nothing was lost: it need not stay as an error does.)
-                    false => self.menu.warn(format!("Failed: {why}")),
+                    false => self.menu.warn(format!("Couldn't look for games: {why}")),
                 }
                 self.redraw();
             }
@@ -2930,6 +2935,7 @@ impl Play {
             look: self.settings.look,
             horizon: self.settings.horizon,
             startup: self.settings.startup,
+            menu_sounds: self.settings.menu_sounds,
             motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
@@ -2983,6 +2989,25 @@ impl Play {
 
     fn reduced_motion(&self) -> bool {
         self.settings.motion.reduced(kit::motion::system_reduced)
+    }
+
+    fn sound(&mut self, cue: menusound::Cue) {
+        if self.settings.menu_sounds && self.opts.sound {
+            self.cues.play(cue);
+        }
+    }
+
+    /// The menu's sounds, after a redraw that drew it with `navs` and the
+    /// keys `typed`: opening, closing and moving about. A running game makes
+    /// none: only the menu over it does.
+    fn menu_cue(&mut self, typed: Option<menusound::Cue>) {
+        let open = self.menu.open;
+        if open != std::mem::replace(&mut self.menu_was_open, open) {
+            self.sound(if open { menusound::Cue::Select } else { menusound::Cue::Back });
+        } else if let Some(cue) = typed.filter(|_| open) {
+            self.sound(cue);
+        }
+        self.cues.rest();
     }
 
     /// Where the player's own game is on screen, in points, and its picture
@@ -3487,7 +3512,7 @@ impl Play {
                     library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
                     library::Start::Before => self.load_file(&saves::before_file(&key), "Continued from before that"),
                     library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
-                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded slot {n}")),
+                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded: slot {n}")),
                 }
             }
             Err(e) => {
@@ -3649,7 +3674,7 @@ impl Play {
         if let Some(l) = &mut s.link {
             println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "saved"));
         }
-        let name = if slot == 0 { "Quick saved".to_string() } else { format!("Saved to slot {slot}") };
+        let name = if slot == 0 { "Saved: quick save".to_string() } else { format!("Saved: slot {slot}") };
         match result {
             Ok(()) => {
                 self.rec_event(format!("save slot={slot}"));
@@ -3747,7 +3772,7 @@ impl Play {
         if !path.is_file() {
             return self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
         }
-        let done = if slot == 0 { "Quick save loaded".to_string() } else { format!("Loaded slot {slot}") };
+        let done = if slot == 0 { "Loaded: quick save".to_string() } else { format!("Loaded: slot {slot}") };
         self.load_file(&path, &done);
     }
 
@@ -3762,8 +3787,8 @@ impl Play {
         match scene_state(set, name) {
             Ok(path) => self.load_file(&path, &format!("Scene {name} loaded")),
             Err(e) => {
-                eprintln!("--scene: {e}");
-                self.menu.error(format!("Scene {name} isn't kept: run `remodel scene make {name}`"));
+                eprintln!("--scene: {e} (`remodel scene make {name}` makes it)");
+                self.menu.error(format!("Scene {name} isn't there: the game starts from power-on."));
             }
         }
     }
@@ -3778,7 +3803,10 @@ impl Play {
         let Some(s) = &mut self.session else { return };
         let data = match std::fs::read(path) {
             Ok(d) => d,
-            Err(e) => return self.menu.error(format!("Can't read {}: {e}", path.display())),
+            Err(e) => {
+                eprintln!("can't read {}: {e}", path.display());
+                return self.menu.error("That save can't be read. The log has the details.".to_string());
+            }
         };
         let before = s.machine.frames;
         // The cheats the state was made with on, which a load turns back on.
@@ -6565,10 +6593,10 @@ impl Play {
         self.session = None;
         match preview {
             Some(set) => {
-                self.preview.failed.insert(&set, format!("the game stopped ({e:?})"), &self.settings.rom);
+                self.preview.failed.insert(&set, "the game stopped".to_string(), &self.settings.rom);
             }
             None => {
-                self.menu.error(format!("The game stopped: {e:?}"));
+                self.menu.error("The game stopped and can't go on. The log has the details.".to_string());
                 self.open_launcher();
             }
         }
@@ -6696,7 +6724,8 @@ impl Play {
             // on, and give up cleanly if every draw fails.
             if self.draw_failures == 0 {
                 eprintln!("draw failed: {msg} (the player carries on; please report it)");
-                self.menu.error(format!("A draw failed: {msg}"));
+                eprintln!("draw failed: {msg}");
+                self.menu.error("The picture could not be drawn. The log has the details.".to_string());
             }
             self.draw_failures += 1;
             self.draw_failures_in_row += 1;
@@ -7015,6 +7044,7 @@ impl Play {
             self.game_fade = None;
         }
         let mut overlay = None;
+        let mut cue = None;
         let mut compare = None;
         let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
         let netted = self.session.as_ref().is_some_and(|s| s.net.is_some());
@@ -7114,6 +7144,8 @@ impl Play {
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
             let pad = std::mem::take(&mut self.navs);
+            let pad_cue = menu_cue_of(&presses(&pad));
+            let mut key_cue = None;
             // LT and RT down: the tuning dock tells a tap from a hold.
             let gamepad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
             let held = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
@@ -7235,6 +7267,7 @@ impl Play {
                     kit::cover::paint(ctx, ground, look.veil, *art, Some(words));
                     ctx.request_repaint();
                 }
+                key_cue = typed_cue(ctx);
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(f) = fade {
                     let painter =
@@ -7247,6 +7280,7 @@ impl Play {
                 actions
             });
             overlay = Some(paint);
+            cue = pad_cue.or(key_cue);
             if players_out.is_some() {
                 // From the menu the seats are the point (Done): Done and Back return to it.
                 self.players = None;
@@ -7264,6 +7298,7 @@ impl Play {
                 self.keep_values(set, values);
             }
         }
+        self.menu_cue(cue);
         let overhead = t_capture.elapsed();
         self.stats.capturing += overhead;
         // Draw it: on the draw thread, while the next redraw emulates, or
@@ -7395,6 +7430,7 @@ impl Play {
                 | menu::Action::Horizon(..)
                 | menu::Action::Motion(..)
                 | menu::Action::Startup(..)
+                | menu::Action::MenuSounds(..)
                 | menu::Action::PreviousPlace => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
@@ -7812,6 +7848,7 @@ impl Play {
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
         });
         let marquee = f32::from(u8::from(follows.is_some()));
+        self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
         let floor = match follows {
             Some(to) => {
@@ -8045,9 +8082,11 @@ impl Play {
         let mut look = None;
         let mut floor = None;
         let mut startup = None;
+        let mut menu_sounds = None;
         let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
+        let mut key_cue = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -8075,6 +8114,7 @@ impl Play {
             let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
             launcher.settings_open = menu.open && menu.system && !menu.quitting();
+            key_cue = typed_cue(ctx).or_else(|| menu_cue_of(&navs));
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             // Settings is the fourth place: its page stands under the header
             // and slides in.
@@ -8091,6 +8131,7 @@ impl Play {
                     menu::Action::Look(l) => look = Some(l),
                     menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Startup(s) => startup = Some(s),
+                    menu::Action::MenuSounds(on) => menu_sounds = Some(on),
                     menu::Action::Motion(c) => motion = Some(c),
                     menu::Action::PreviousPlace => {
                         launcher.settings_open = false;
@@ -8147,6 +8188,10 @@ impl Play {
             self.settings.save();
             self.launcher.set_style(style);
         }
+        if let Some(on) = menu_sounds {
+            self.settings.menu_sounds = on;
+            self.settings.save();
+        }
         if let Some(startup) = startup {
             self.settings.startup = startup;
             self.settings.save();
@@ -8189,6 +8234,12 @@ impl Play {
             }
             self.seats.save();
         }
+        // The launcher's own sound; over it, the Settings menu's.
+        match self.launcher.take_cue() {
+            Some(cue) if !self.menu.open => self.sound(cue),
+            _ => {}
+        }
+        self.menu_cue(key_cue);
         if self.launcher.open {
             // What a start would grow from: the preview where it is up, else the cover.
             let live = preview_view.filter(|p| Some(p.set) == selected.map(|g| g.id) && p.alpha > 0.5);
@@ -8878,6 +8929,36 @@ fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
     let t = g.ground.as_ref().unwrap();
     core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
     t.id
+}
+
+/// The menu's sound for a press.
+fn menu_cue_of(navs: &[launcher::Nav]) -> Option<menusound::Cue> {
+    use launcher::Nav;
+    use menusound::Cue;
+    navs.iter().find_map(|n| match n {
+        Nav::Left | Nav::Right | Nav::Up | Nav::Down => Some(Cue::Move),
+        Nav::PrevGroup | Nav::NextGroup | Nav::PrevFilter | Nav::NextFilter => Some(Cue::Section),
+        Nav::Accept => Some(Cue::Select),
+        Nav::Back | Nav::View => Some(Cue::Back),
+        _ => None,
+    })
+}
+
+/// The same for the keys pressed this frame.
+fn typed_cue(ctx: &egui::Context) -> Option<menusound::Cue> {
+    use egui::Key;
+    let keys = [
+        (Key::ArrowUp, launcher::Nav::Up),
+        (Key::ArrowDown, launcher::Nav::Down),
+        (Key::ArrowLeft, launcher::Nav::Left),
+        (Key::ArrowRight, launcher::Nav::Right),
+        (Key::Enter, launcher::Nav::Accept),
+        (Key::Escape, launcher::Nav::Back),
+        (Key::Q, launcher::Nav::PrevGroup),
+        (Key::E, launcher::Nav::NextGroup),
+    ];
+    let navs: Vec<_> = ctx.input(|i| keys.iter().filter(|(k, _)| i.key_pressed(*k)).map(|(_, n)| *n).collect());
+    menu_cue_of(&navs)
 }
 
 const PLACE_KEPT: &str = "Your place is kept";
@@ -9933,6 +10014,8 @@ impl Play {
             shown_at: None,
             place_kept: false,
             skip_kept: Vec::new(),
+            cues: Default::default(),
+            menu_was_open: false,
             launcher_calm: false,
         }
     }

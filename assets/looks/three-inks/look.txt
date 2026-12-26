@@ -32,6 +32,7 @@ head-top = #0b1228
 box = #0b1228
 deep = #0a1024
 well = #16204a
+card = #16204a
 blank = #16204a
 ink = #0e1630
 accent = #f3e6c8

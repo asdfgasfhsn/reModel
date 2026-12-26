@@ -65,6 +65,8 @@ pub enum Action {
     Horizon(crate::horizon::Setting),
     /// System settings: whether a start covers the board's own screens.
     Startup(crate::starting::Setting),
+    /// System settings: whether the menus make sounds.
+    MenuSounds(bool),
     /// LB at the first settings tab: the place before Settings.
     PreviousPlace,
     /// System settings chose how much the menus move.
@@ -1303,6 +1305,7 @@ mod tests {
                 Action::Look(..) => "launcher-look",
                 Action::Horizon(..) => "horizon",
                 Action::Startup(..) => "startup",
+                Action::MenuSounds(..) => "menu-sounds",
                 Action::Motion(..) => "motion",
                 Action::PreviousPlace => "previous-place",
                 Action::ChooseFolder(..) => "choose-folder",

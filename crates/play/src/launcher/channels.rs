@@ -5,7 +5,6 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::Together;
 use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
 use crate::kit::marquee;
 use romset::VariantKind;
@@ -161,6 +160,7 @@ impl Launcher {
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
+                Event::Row(col, row) => clicks.push(Click::TogetherRow((col, row))),
                 Event::Packed { .. } => {}
             }
         }
@@ -173,9 +173,11 @@ impl Launcher {
             Nav::PrevGroup => self.turn(-1, clicks),
             Nav::NextGroup => self.turn(1, clicks),
             Nav::Continue => clicks.push(Click::Continue),
-            // (Together has nothing of its own to press yet: B goes home.)
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
-            _ if self.together => {}
+            _ if self.together => match nav {
+                Nav::Accept => clicks.push(Click::TogetherRow(self.together_cursor())),
+                _ => self.together_move(nav),
+            },
             // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
@@ -283,7 +285,8 @@ impl Launcher {
             },
             (None, Some(t)) => from(t, format!("You left off {}", age(t))),
             _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
-            _ if library::played_rank(&self.recent, card).is_some() => said("Played before"),
+            // (Played, with nothing to say of when: nothing is said.)
+            _ if library::played_rank(&self.recent, card).is_some() => said(""),
             _ => said("Not played yet"),
         }
     }
@@ -341,22 +344,6 @@ impl Launcher {
         }
     }
 
-    fn together_data(&self) -> Together {
-        let mut lines: Vec<String> = self
-            .lan_hosts
-            .iter()
-            .map(|f| {
-                let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
-                format!("{} is hosting {title}.", f.name)
-            })
-            .collect();
-        if lines.is_empty() {
-            lines.push("Nobody is hosting on your network.".into());
-        }
-        lines.push("To host or join, open a game and choose Play together.".into());
-        Together { lines }
-    }
-
     fn hints(&self, view: &View) -> Vec<Entry> {
         let wall = self.mode == ViewMode::Wall;
         let pad = self.pad_used;
@@ -371,6 +358,8 @@ impl Launcher {
             None => "Settings".into(),
         };
         if self.together {
+            out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
+            out.push(entry(either(Cap::A, "Enter"), "Choose", Nav::Accept));
             if let Some(c) = view.cont {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
@@ -678,11 +667,11 @@ mod tests {
             let hero = r.l.hero(&l);
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
-            // The page has it no larger, at the top left.
+            // The page has it at the top left.
             r.l.open_page(page::Level::Main, false);
             let on_page = r.l.hero(&l);
             assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
-            assert!(on_page.area() < hero.area() + 1.0 && l.screen.contains_rect(on_page), "{size:?}");
+            assert!(l.screen.contains_rect(on_page), "{size:?}");
             assert!(on_page.left() < hero.left(), "{size:?}");
             assert!(r.l.wants_preview());
             r.l.page = None;
@@ -798,7 +787,7 @@ mod tests {
             assert_eq!(r.l.section(), to);
         }
         assert!(!r.l.wants_preview());
-        assert!(r.l.front.painted("Play together"));
+        assert!(r.l.front.painted("Host a game"));
         // Settings is asked for, and the place behind it is kept.
         r.press(1, Nav::NextGroup);
         assert!(r.actions.iter().any(|a| matches!(a, Action::Settings)));
