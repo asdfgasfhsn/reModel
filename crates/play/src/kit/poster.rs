@@ -26,6 +26,8 @@ const FOCUS_MORE: f32 = 24.0;
 const NEARLY: f32 = 0.85;
 const SPREAD: f32 = 0.35;
 const RADIUS: f32 = 4.0;
+/// Behind a cover not there yet.
+pub(super) const BLANK: Color32 = Color32::from_rgb(12, 18, 32);
 /// The narrowest tile, in the screen's own pixels, whose lettered title can be
 /// read: the Wall scrolls before it draws one smaller.
 pub const LETTERED_PX: f32 = 110.0;
@@ -124,10 +126,15 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     pen.painted(r);
     let radius = RADIUS * pen.s;
-    pen.p.rect_filled(r, radius, Color32::from_rgb(12, 18, 32));
+    pen.p.rect_filled(r, radius, BLANK);
     if let Some(texture) = tile.art {
         pen.p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
+    lettering(pen, r, tile);
+}
+
+/// The title and note of a tile without a cover of its own.
+pub(super) fn lettering(pen: &mut Pen, r: Rect, tile: &Tile) {
     let Some(title) = &tile.title else { return };
     if r.width() < TEXT_FROM * pen.s - 0.5 {
         return;

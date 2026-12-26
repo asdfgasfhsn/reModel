@@ -44,8 +44,9 @@ const GAP: f32 = 12.0;
 const LIT: f32 = 1.045;
 /// What the lit poster's glow may spill over.
 const SPILL: f32 = 14.0;
-/// The fade where a row goes on.
+/// The fade where a row goes on, and how faint a card wholly past the edge.
 const FADE: f32 = 80.0;
+const PAST: f32 = 0.8;
 /// How much black lies over a poster: of another band, and of this one.
 const DARK_AWAY: u8 = 97;
 const DARK_HERE: u8 = 36;
@@ -355,12 +356,10 @@ fn lobby(
         }
         let mut pen = Pen::new(ui, s, log);
         pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
-        pen.p.multiply_opacity(1.0 - off / SLIDE);
+        // (One that runs past the edge is that much fainter.)
+        let past = ((r.right() - right) / r.width()).clamp(0.0, 1.0);
+        pen.p.multiply_opacity((1.0 - off / SLIDE) * (1.0 - past * PAST));
         card(&mut pen, r, host, t.at == (LOBBY, i));
-    }
-    if end - shift > 1.0 {
-        let fade = Rect::from_min_max(pos2(right + SPILL * s - FADE * s, top), view.max);
-        Pen::new(ui, s, log).fade_right(fade);
     }
     // Room left after them says that more may come.
     let x = left + strip + CARD_GAP * s;
@@ -483,6 +482,11 @@ fn shelf(
     let shift = (at * step - (right - left - w) / 2.0).clamp(0.0, end);
     let rect_of = |i: usize| Rect::from_min_size(pos2(left - shift + i as f32 * step, top + AIR * s), vec2(w, h));
     let view = Rect::from_min_max(pos2(left - SPILL * s, top - 4.0 * s), pos2(right + SPILL * s, band.bottom()));
+    // Where the row goes on, its posters fade into the floor: by their own
+    // alpha, so that no edge of a shade shows against it.
+    let from = right + (SPILL - FADE) * s;
+    let more = ((end - shift) / step).clamp(0.0, 1.0);
+    let alpha = |x: f32| 1.0 - more * ((x - from) / (FADE * s)).clamp(0.0, 1.0);
     // (The lit one last, over its neighbours.)
     let others = (0..shelf.items.len()).filter(|&i| !(here && i == col));
     for i in others.chain((here).then_some(col)) {
@@ -496,8 +500,12 @@ fn shelf(
         if click(ui, (row, i), seen).clicked() {
             out.push(Event::Row(row, i));
         }
+        let fades = !lit && more > 0.0 && r.right() > from;
         let mut pen = Pen::new(ui, s, log);
-        pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
+        let clip = view.intersect(pen.p.clip_rect());
+        let solid =
+            if fades { Rect::from_min_max(clip.min, pos2(from.min(clip.right()), clip.bottom())) } else { clip };
+        pen.p = pen.p.with_clip_rect(solid);
         if lit {
             let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 4.0 * s, pen::CYAN.gamma_multiply(0.45))
                 .with_blur_width(26.0 * s);
@@ -505,18 +513,54 @@ fn shelf(
         }
         // (A small shelf's titles can't be read: its heading names the game.)
         let item = &shelf.items[i];
-        poster::draw(&mut pen, r, if large > 0.5 { &item.titled } else { &item.plain });
+        let tile = if large > 0.5 { &item.titled } else { &item.plain };
+        let dark = if here { DARK_HERE } else { DARK_AWAY };
+        if fades {
+            poster::draw(&mut pen, r, &Tile { title: None, ..tile.clone() });
+        } else {
+            poster::draw(&mut pen, r, tile);
+        }
         if lit {
             pen.outline(r.expand(2.0 * s), 4.0, 2.0, pen::CYAN);
         } else {
-            pen.fill(r, 4.0, pen::veil(if here { DARK_HERE } else { DARK_AWAY }));
+            pen.fill(r, 4.0, pen::veil(dark));
             // Where the band was left, if not at its start.
             let kept = !here && i == col && col > 0;
             pen.outline(r, 4.0, if kept { 1.5 } else { 1.0 }, pen::white(if kept { 115 } else { 36 }));
         }
+        if fades {
+            pen.p = pen.p.with_clip_rect(clip);
+            let part = Rect::from_min_max(pos2(r.left().max(from), r.top()), r.max).intersect(view);
+            if part.is_positive() {
+                pen.p.add(egui::Shape::mesh(faded(tile.art, r, part, dark, alpha)));
+            }
+            pen.p.multiply_opacity(alpha(r.center().x));
+            poster::lettering(&mut pen, r, tile);
+        }
     }
-    if end - shift > 1.0 {
-        let fade = Rect::from_min_max(pos2(right + SPILL * s - FADE * s, view.top()), view.max);
-        Pen::new(ui, s, log).fade_right(fade);
+}
+
+/// `part` of the poster at `r`, its veil in its colour and its alpha by
+/// `alpha` of each side (which runs evenly between them).
+fn faded(art: Option<egui::TextureId>, r: Rect, part: Rect, dark: u8, alpha: impl Fn(f32) -> f32) -> egui::Mesh {
+    let mut mesh = art.map_or_else(egui::Mesh::default, egui::Mesh::with_texture);
+    let base = if art.is_some() { egui::Color32::WHITE } else { poster::BLANK };
+    let lit = 1.0 - f32::from(dark) / 255.0;
+    for x in [part.left(), part.right()] {
+        let a = alpha(x);
+        let of = |v: u8| (f32::from(v) * lit * a).round() as u8;
+        let colour =
+            egui::Color32::from_rgba_premultiplied(of(base.r()), of(base.g()), of(base.b()), (255.0 * a) as u8);
+        for y in [part.top(), part.bottom()] {
+            let uv = if art.is_some() {
+                pos2((x - r.left()) / r.width(), (y - r.top()) / r.height())
+            } else {
+                egui::epaint::WHITE_UV
+            };
+            mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y), uv, color: colour });
+        }
     }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    mesh
 }
