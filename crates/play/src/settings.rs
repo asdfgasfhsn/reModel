@@ -1208,6 +1208,10 @@ static DATA: std::sync::OnceLock<(PathBuf, DataWhy)> = std::sync::OnceLock::new(
 #[cfg(test)]
 fn resolved() -> &'static (PathBuf, DataWhy) {
     DATA.get_or_init(|| {
+        // (A test that runs itself as the player names the folder.)
+        if let Some(named) = std::env::var_os("REMODEL_TEST_DATA") {
+            return (named.into(), DataWhy::Platform);
+        }
         let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch");
         (scratch.join(format!("play-test-data-{}", std::process::id())), DataWhy::Platform)
     })
