@@ -29,6 +29,8 @@ const RADIUS: f32 = 4.0;
 /// The narrowest tile, in the screen's own pixels, whose lettered title can be
 /// read: the Wall scrolls before it draws one smaller.
 pub const LETTERED_PX: f32 = 110.0;
+/// How much of the next row shows where the rows scroll, at the least.
+pub const PEEK: f32 = 0.2;
 
 /// One tile's content.
 #[derive(Clone, Debug, Default)]
@@ -81,8 +83,16 @@ pub fn fit(n: usize, aw: f32, ah: f32, min: f32) -> Fit {
     let most = (1..=n.min(64)).map(width).fold(0.0, f32::max);
     if most < min {
         // As many columns as there is width for, stretched to fill it.
-        let cols = (((aw + GAP) / (min + GAP)) as usize).max(1);
-        let w = ((aw - (cols - 1) as f32 * GAP) / cols as f32).min(MAX_W);
+        let most = (((aw + GAP) / (min + GAP)) as usize).max(1);
+        let wide = |cols: usize| ((aw - (cols - 1) as f32 * GAP) / cols as f32).min(MAX_W);
+        // The height must end part way down a row, so that the next one
+        // shows: where whole rows would fill it, a column or two fewer.
+        let ends_in_a_row = |&cols: &usize| {
+            let h = wide(cols) * 1.5;
+            (PEEK * h..=0.9 * h).contains(&(ah % (h + GAP)))
+        };
+        let cols = (1..=most).rev().take(3).find(ends_in_a_row).unwrap_or(most);
+        let w = wide(cols);
         return Fit { w, gap: spread(cols, w, aw), cols, rows: n.div_ceil(cols), scroll: true };
     }
     // How far a layout is from whole: the last row's empty part, a row that
@@ -228,8 +238,12 @@ mod tests {
                 }
             }
         }
-        // 31 games at 1024x768: eight across, scrolling.
-        let f = fit(31, 920.0, 490.0, LETTERED_PX / (768.0 / 720.0));
-        assert_eq!((f.cols, f.scroll), (8, true), "{f:?}");
+        // 31 games at 1024x768: seven or eight across, scrolling, and the
+        // next row shows.
+        let area = (896.0, 495.0);
+        let f = fit(31, area.0, area.1, LETTERED_PX / (768.0 / 720.0));
+        assert!(f.scroll && (7..=8).contains(&f.cols), "{f:?}");
+        let h = f.w * 1.5;
+        assert!(area.1 % (h + GAP) >= PEEK * h, "{f:?}");
     }
 }

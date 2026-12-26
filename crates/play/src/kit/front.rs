@@ -23,8 +23,6 @@ const FILTER_TOP: f32 = 8.0;
 const FILTER_H: f32 = 43.0;
 /// Above the Wall's tiles and below them.
 const WALL_AIR: f32 = 12.0;
-/// The least of the next row left in view where the Wall scrolls, of a tile.
-const PEEK: f32 = 0.2;
 const LINE_H: f32 = 44.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
@@ -450,7 +448,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     let (tw, th, gap, between) = (f.w * s, f.w * 1.5 * s, poster::GAP * s, f.gap * s);
     // Whole rows, with room left for an edge of the next.
     let shown_rows =
-        if f.scroll { (((area.height() - PEEK * th) / (th + gap)) as usize).clamp(1, f.rows) } else { f.rows };
+        if f.scroll { (((area.height() - poster::PEEK * th) / (th + gap)) as usize).clamp(1, f.rows) } else { f.rows };
     let cursor = w.cursor.min(n.saturating_sub(1));
     let row = cursor / f.cols;
     let first = w.first_row.clamp((row + 1).saturating_sub(shown_rows), row).min(f.rows.saturating_sub(shown_rows));
