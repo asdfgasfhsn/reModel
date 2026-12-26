@@ -2712,6 +2712,7 @@ impl Play {
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.rescanned();
         self.launcher.read_places(saves::dir);
     }
 

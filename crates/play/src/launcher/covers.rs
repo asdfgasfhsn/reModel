@@ -142,6 +142,8 @@ pub struct Covers {
     drawings: HashMap<&'static str, Option<Arc<Drawing>>>,
     /// The last save's picture, by its file.
     picture: Option<(PathBuf, Option<TextureHandle>)>,
+    /// It is to be read again, and shown as it was until then.
+    old_picture: bool,
     /// What the last list sent was for.
     asked: (Vec<&'static str>, usize, Option<PathBuf>),
     /// Counts the changes of the games.
@@ -158,6 +160,19 @@ impl Covers {
         self.bare.clear();
         self.drawings.clear();
         self.picture = None;
+    }
+
+    /// Read the last save's picture again (the file may have been written
+    /// over), and nothing else.
+    pub fn reread_picture(&mut self) {
+        self.old_picture = self.picture.is_some();
+        self.asked.2 = None;
+    }
+
+    /// How often the games have changed.
+    #[cfg(test)]
+    pub fn changes(&self) -> usize {
+        self.games
     }
 
     /// Drop every texture (the other launcher loads its own).
@@ -278,6 +293,7 @@ impl Covers {
                     self.drawings.insert(set, drawing.map(Arc::new));
                 }
                 Done::Picture(path, image) => {
+                    self.old_picture = false;
                     self.picture = Some((path, image.map(|i| load("left off".to_string(), i))));
                 }
             }
@@ -315,7 +331,7 @@ impl Covers {
     /// Whether something wanted is not here yet.
     pub fn waiting(&self, want: Want, posters: &HashMap<String, TextureHandle>) -> bool {
         // The channel's last save and its cabinet drawing are read once too.
-        want.picture.is_some_and(|p| self.picture.as_ref().is_none_or(|x| x.0 != p))
+        want.picture.is_some_and(|p| self.old_picture || self.picture.as_ref().is_none_or(|x| x.0 != p))
             || want.full.first().is_some_and(|g| !self.drawings.contains_key(g.id))
             || want.cards.iter().any(|g| !self.tiles.contains_key(g.id) || self.stale.contains(g.id))
             || want
@@ -420,6 +436,19 @@ mod tests {
         assert!(!c.waiting(want(), &posters));
         c.drawings.clear();
         assert!(c.waiting(want(), &posters));
+    }
+
+    /// Coming back from a game reads the save's picture again and no cover.
+    #[test]
+    fn a_return_reads_only_the_save_picture_again() {
+        let ctx = egui::Context::default();
+        let mut c = Covers { dir: Some(PathBuf::from("no-such-folder")), ..Covers::default() };
+        let cards = games(&["daytona", "hotd"]);
+        let mut posters = HashMap::new();
+        settle(&ctx, &mut c, &cards[..1], &cards, &mut posters);
+        c.reread_picture();
+        assert!(c.stale.is_empty() && c.stale_full.0.is_empty(), "no tile and no cover");
+        assert_eq!(c.games, 0);
     }
 
     /// A rescan reads the covers on screen again, the old ones shown until

@@ -640,6 +640,9 @@ impl Launcher {
     /// there, else selecting the first.
     pub fn set_games(&mut self, games: &[&'static romset::Game], recent: &[String]) {
         let fresh = self.cards.is_empty();
+        // (Every return from a game comes through here: the same games'
+        // covers are not read again. A scan says so itself: `rescanned`.)
+        let changed = !games.iter().map(|g| g.id).eq(self.all.iter().map(|g| g.id));
         self.all = games.to_vec();
         self.cards = library::cards(games);
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
@@ -676,7 +679,22 @@ impl Launcher {
         }
         match self.style {
             _ if games.is_empty() => {}
-            Style::Classic => self.art = Some(crate::art::Loader::start(games.to_vec())),
+            Style::Classic if changed || self.art.is_none() => {
+                self.art = Some(crate::art::Loader::start(games.to_vec()))
+            }
+            Style::Channels if changed => self.covers.reset(),
+            Style::Classic => {}
+            // A game played leaves a new picture of where it was left.
+            Style::Channels => self.covers.reread_picture(),
+        }
+    }
+
+    /// The ROM folder was looked through again: a cover may have changed with
+    /// the same games.
+    pub fn rescanned(&mut self) {
+        match self.style {
+            _ if self.all.is_empty() => {}
+            Style::Classic => self.art = Some(crate::art::Loader::start(self.all.clone())),
             Style::Channels => self.covers.reset(),
         }
     }
@@ -2633,6 +2651,22 @@ mod tests {
             assert!(on, "the focus was lost at {:?}", level(&r));
         }
     }
+    /// Every return from a game sets the same games again: no cover is read
+    /// again for it, only after a change of games or a scan.
+    #[test]
+    fn the_same_games_again_read_no_cover() {
+        let mut r = Rig::new(&SET, &[]);
+        r.l.set_style(Style::Channels);
+        r.frame(&[], Vec::new());
+        let before = r.l.covers.changes();
+        r.l.set_games(&games(&SET), &[]);
+        assert_eq!(r.l.covers.changes(), before);
+        r.l.rescanned();
+        assert_eq!(r.l.covers.changes(), before + 1);
+        r.l.set_games(&games(&["hotd"]), &[]);
+        assert_eq!(r.l.covers.changes(), before + 2);
+    }
+
     #[test]
     fn start_opens_the_settings_and_esc_or_start_close_them() {
         let mut r = Rig::new(&SET, &[]);
