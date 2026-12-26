@@ -1909,8 +1909,8 @@ System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
 
 Channels has four places, named on plates along the top: **Channels**,
 **Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
-does a click on a plate or on the edge of the next place, which shows at the
-side. In Settings LB and RB change its tabs, and LB on the first tab goes
+does a click on a plate; only the place you are in shows, and the next one
+slides in as you go. In Settings LB and RB change its tabs, and LB on the first tab goes
 back to Together; B and Start return to where you came from. Classic has two
 views, switched with LB and RB or a click on the tabs. Which of Channels and
 Wall (or which of Classic's views) you were in is kept (`view = wall`) for
@@ -2014,7 +2014,7 @@ first time, before anything has been played, the launcher opens here.
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
 | The game's page | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
-| Places | LB, RB | LB, RB | Q, E | the plates, the next place's edge |
+| Places | LB, RB | LB, RB | Q, E | the plates |
 | Filter | | LT, RT | [ ] | the sub-tabs |
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: all games, then quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
