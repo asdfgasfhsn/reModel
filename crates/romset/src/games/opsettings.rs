@@ -212,9 +212,9 @@ macro_rules! vf2_level {
 /// Sound and continue are bits of one byte in `vf2`.
 const VF2_SOUND: Values = Values::Writes(&[("Off", &[bits(0x3351, 1, 1)]), ("On", &[bits(0x3351, 1, 0)])]);
 
-/// `vf2`'s free play stops the emulated game (a divide by zero in the game's
-/// own code, which the board shrugs off): offered once the CPU does too.
-const VF2_FREE_PLAY_READY: bool = false;
+/// `vf2` divides by zero on free play and its own handler carries on, which
+/// the CPU does too (`docs/games/vf2.md`, "Free play, and a divide by zero").
+const VF2_FREE_PLAY_READY: bool = true;
 
 static VF2: Table = Table {
     id: "vf2",
