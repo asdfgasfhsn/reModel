@@ -1954,11 +1954,21 @@ say that Continue will come back to it, only when the state was written. With Me
 
 ### Together
 
-Three lists: games hosted on your network (choosing one goes to its panel, on
-Join), your games that link over a network (the game's Play together panel, on
-Host), and your games for two on this screen (one cabinet: the Players screen;
-a linked game: the panel, on 2 players). Arrows move, A chooses; only what the
-panels already do.
+Three bands. **On your network** has a card for each game hosted there: its
+poster, who hosts it and the places left; A joins (the game's Play together
+panel, on Join). A game with every place taken is listed and can't be joined.
+**Host a game** is a row of posters, the games that link over a network (A: the
+panel, on Host). **Two on this screen** is a row of the games for two here (one
+cabinet: the Players screen; a linked game: the panel, on 2 players). Up and
+down go between the bands, left and right along one; each keeps its place. The
+row you are on is large and its heading names the game. The mouse
+wheel goes along the row under the pointer; a click lights a card or poster
+and brings it in, and a second one chooses it.
+
+A host that appears doesn't move the focus (the first time Together opens with
+a game to join, the focus starts on it). If the chosen host goes, the focus
+goes to the nearest card, or to Host a game. With nobody hosting, the top band
+is one line, and Up stops at Host a game.
 
 ### Menu sounds
 
@@ -1966,7 +1976,7 @@ The launcher and the menus answer presses with six short sounds (moving,
 changing place, choosing, going back, a press with nowhere to go, starting a
 game), made in code (`menusound.rs`), on a stream of their own to the default
 output. A running game makes none; its menu does. Settings > Sound > **Menu
-sounds**, from the launcher, turns them off (`menu_sounds = false`);
+sounds**, in the launcher or over a game, turns them off (`menu_sounds = false`);
 `--no-sound` and a machine with no output leave them unheard.
 
 ### Channels

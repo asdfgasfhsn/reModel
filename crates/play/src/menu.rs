@@ -222,6 +222,8 @@ pub struct View<'a> {
     pub inherit: Option<&'a Inherit>,
     /// System settings' scope: what its pages say besides the settings.
     pub system: Option<&'a SystemView>,
+    /// Whether the launcher and menus make their sounds.
+    pub menu_sounds: bool,
     /// Run-ahead was switched off because the machine could not keep up.
     pub run_ahead_dropped: bool,
     /// The frames of run-ahead this computer has time for, once measured
@@ -1059,6 +1061,7 @@ mod tests {
                 shape: Default::default(),
                 inherit: None,
                 system: None,
+                menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
                 pack: None,
@@ -1160,6 +1163,7 @@ mod tests {
                 shape: self.shape,
                 inherit: self.inherit.as_ref(),
                 system: None,
+                menu_sounds: true,
                 run_ahead_dropped: self.dropped,
                 run_ahead_room: None,
                 pack: None,
