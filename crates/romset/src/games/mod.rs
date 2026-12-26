@@ -20,6 +20,7 @@ mod link;
 mod link_variants;
 mod manxtt;
 mod motoraid;
+pub mod opsettings;
 mod overrev;
 mod pltkids;
 mod rchase2;
