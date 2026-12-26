@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Browsing games no longer uses more and more memory**: a preview's memory, its compiled code included, is given back when it goes. On Linux, going through every game four times ended at 2.7 GB in 0.25.0.
 - **Link play on one screen runs smoother on CPUs with performance and efficiency cores**: each machine past the first now keeps one thread for the whole session instead of a new one every frame, which the system mostly put on a slow efficiency core. Two linked machines on a hybrid CPU (6 performance, 8 efficiency cores): `daytona` 1.28 to 0.92 ms a frame for the link step, `srallyc` 0.76 to 0.58, `sgt24h` 1.68 to 1.54; the games play the same, frame for frame (docs/play.md, "What link play costs").
 
 ## 0.26.0 (2026-12-26): a truer speed for the Model 2A games
