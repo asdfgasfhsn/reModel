@@ -13,8 +13,11 @@ use egui::{pos2, vec2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureId,
 pub const HEADER_H: f32 = 64.0;
 /// The logo's height on the header, design points.
 pub const LOGO_H: f32 = 34.0;
+/// The names shown for the two views of the games: here and nowhere else.
+pub const SHOWCASE: &str = "Showcase";
+pub const LIBRARY: &str = "Library";
 /// The places, in order along the header.
-pub const PLACES: [&str; 4] = ["Channels", "Wall", "Together", "Settings"];
+pub const PLACES: [&str; 4] = [SHOWCASE, LIBRARY, "Together", "Settings"];
 /// Between two places side by side.
 const APART: f32 = 14.0;
 

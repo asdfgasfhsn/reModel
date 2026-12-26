@@ -339,7 +339,7 @@ the version line goes. The Players screen draws its own seat cards inside the
 kit's bar, button and hint bar (`kit/bare.rs`).
 
 The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) keeps the
-Channels scene behind it: the horizon, the picture's light beside it and on the
+Showcase scene behind it: the horizon, the picture's light beside it and on the
 floor, and the header band, with "Games › Title" where the plates stand. The
 picture is at the left from 76 points down, 396 high (336 in a narrow window);
 the title, facts, a row of 44-point buttons, the version and where the player
@@ -357,7 +357,7 @@ Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
 on the start page. Group headings are small capitals.
 
-One other face, in two places only: a game's title in the Channels view (and
+One other face, in two places only: a game's title in the Showcase view (and
 where else it names the game large) and the header's plates are Saira Semi
 Condensed Bold (`Face::Title`), upright, in sentence case. Everything else
 stays Inter.
@@ -365,7 +365,7 @@ stays Inter.
 ## The Marquee header
 
 `kit/marquee.rs`, 64 points high: the logo, then a plate for each of
-`marquee::PLACES` (Channels, Wall, Together, Settings) between LB and RB, and
+`marquee::PLACES` (Showcase, Library, Together, Settings) between LB and RB, and
 at the right what is shown ("3 of 96") or who is hosting. The chosen plate is
 lit; the logo's red bar runs along the foot and is bright under it. The
 places stand side by side in `marquee::pane` and slide (`Shift`). At rest
@@ -378,9 +378,9 @@ Settings is the menu's own page, started below the header
 top row, LB and RB walk them and stop at the last, and LB on the first goes
 back to the place before. B and Start close it, to where you came from.
 
-## Channels
+## Showcase
 
-The inside of the Channels place is `kit/channel.rs`: the screen (372 points
+The inside of the Showcase place is `kit/channel.rs`: the screen (372 points
 of the 608 between header and hint bar, 4:3), the posters (260 and 200 points
 high, turned 30 and 38 degrees), the light and the title block. Light is
 added with egui's premultiplied blending (a colour with no alpha adds) from a
@@ -403,7 +403,7 @@ One system, `kit/motion.rs`. A part never times anything itself.
 | Pace | ms | Easing | Used for |
 |---|---|---|---|
 | `Quick` | 90 | linear | focus ring, key caps, colours; every fade under reduced motion |
-| `Flick` | 120 | out | Channels' row under presses closer than 260 ms |
+| `Flick` | 120 | out | Showcase's row under presses closer than 260 ms |
 | `Move` | 160 | out | tile growth, the end of a row's give, a version change, toasts, the pause panel |
 | `Shift` | 240 | in and out | a section's slide, the rail, a wall re-flowing, a step between games, a page's fade |
 | `Scene` | 420 | out | a picture growing into the game page, coming back from a game, start-up steps |

@@ -401,7 +401,7 @@ impl Launcher {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
             out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
-            out.push(entry(either(Cap::B, "Esc"), "Channels", Nav::Back));
+            out.push(entry(either(Cap::B, "Esc"), marquee::SHOWCASE, Nav::Back));
             return out;
         }
         // (With one game there is nowhere to go.)
@@ -409,7 +409,7 @@ impl Launcher {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
         } else if !wall {
             if self.every.len() > 1 {
-                out.push(moving(Cap::Arrows, "Channel"));
+                out.push(moving(Cap::Arrows, "Game"));
             }
             if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });

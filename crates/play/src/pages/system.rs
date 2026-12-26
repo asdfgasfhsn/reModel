@@ -83,9 +83,11 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
         let choices = horizon::Setting::ALL.map(horizon::Setting::label);
         let at = horizon::Setting::ALL.iter().position(|s| *s == v.horizon).unwrap_or(0);
-        let floor = Row::stepper("horizon", "Horizon", &choices, at)
-            .every_game()
-            .help("The lit floor behind Channels and the Wall. It comes to rest when left alone.");
+        let floor = Row::stepper("horizon", "Horizon", &choices, at).every_game().help(&format!(
+            "The lit floor behind {} and {}. It comes to rest when left alone.",
+            crate::kit::marquee::SHOWCASE,
+            crate::kit::marquee::LIBRARY
+        ));
         let floor = out.row(cx, floor, &[], |t, did| {
             if let Did::Set(Value::Index(i)) = did {
                 t.actions.extend(horizon::Setting::ALL.get(*i).map(|s| Action::Horizon(*s)));

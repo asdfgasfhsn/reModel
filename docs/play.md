@@ -1944,21 +1944,21 @@ The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
 aren't there), one card a title. It comes in two styles, chosen in Settings >
 System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
-**Channels**, the default, and **Classic**.
+**Showcase**, the default, and **Classic**.
 
-Channels has four places, named on plates along the top: **Channels**,
-**Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
+Showcase has four places, named on plates along the top: **Showcase**,
+**Library**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
 does a click on a plate; only the place you are in shows, and the next one
 slides in as you go. In Settings LB and RB change its tabs, and LB on the first tab goes
 back to Together; B and Start return to where you came from. Classic has two
-views, switched with LB and RB or a click on the tabs. Which of Channels and
+views, switched with LB and RB or a click on the tabs. Which of Showcase and
 Wall (or which of Classic's views) you were in is kept (`view = wall`) for
 next time.
 
 **Together** says who is hosting on your network. To host or join, open a
 game and choose Play together.
 
-**The horizon.** Channels and the Wall stand on the wireframe floor and hills.
+**The horizon.** Showcase and the Library stand on the wireframe floor and hills.
 It slides a step with each game, takes the colour of the game's kind (racing
 cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
 7 seconds after the last press, eases to a stop, after which it asks for no
@@ -2018,9 +2018,9 @@ output. A running game makes none; its menu does. Settings > Sound > **Menu
 sounds**, in the launcher or over a game, turns them off (`menu_sounds = false`);
 `--no-sound` and a machine with no output leave them unheard.
 
-### Channels
+### Showcase
 
-**A channel** is one game. Its picture is in a screen under the plates, at
+**Showcase** shows one game at a time. Its picture is in a screen under the plates, at
 4:3, with a thin plain edge; no bezel is drawn here. The picture's own edges
 light the space round it, the floor under it and the near sides of the
 posters beside it (the picture itself is never tinted or covered, and the
@@ -2048,19 +2048,19 @@ title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
 (`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
 replaces reModel's. The format is in `crates/play/src/drawing.rs`.
 
-**The Wall** is every game at once, as large as fits, in A to Z order, each
+**The Library** is every game at once, as large as fits, in A to Z order, each
 poster with its title. A tile is never narrower than 110 of the screen's own
-pixels, so that the title can be read: where not every game fits, the Wall
+pixels, so that the title can be read: where not every game fits, the Library
 scrolls by rows, the next row's edge in view. Above are the filters
 (All; Recent, once something was played; Racing, Fighting, Shooting and Sports
 for each kind there is a game of; and the board families, where the games span
 two). Under it, the chosen game's name, board, year, kind and versions. The
 first time, before anything has been played, the launcher opens here.
-The filter is the Wall's alone: Channels always has every game. Going to a
-Wall that leaves out the game you were on, the next one by title is chosen and
-the header says which; go back without moving and Channels has yours again.
+The filter is the Library's alone: Showcase always has every game. Going to a
+Library that leaves out the game you were on, the next one by title is chosen and
+the header says which; go back without moving and Showcase has yours again.
 
-| | Channel | Wall | Keys | Mouse |
+| | Showcase | Library | Keys | Mouse |
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
@@ -2080,7 +2080,7 @@ version cannot load is never started over unasked: A opens the game's page
 with the reason (the hint says **Game page**), on that save. Y continues the last game
 played, from anywhere; its hint is left out when A would do the same.
 
-The page is described below ("The game's page in Channels"); from it, B
+The page is described below ("The game's page in Showcase"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
 network is named at the right of the top bar: click it, or press J, to join.
 
@@ -2116,8 +2116,8 @@ clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
-**The game's page in Channels.** X (S), **Game page** in the hint bar, opens
-it from a channel or the Wall. The picture grows from the channel (or the
+**The game's page in Showcase.** X (S), **Game page** in the hint bar, opens
+it from Showcase or the Library. The picture grows from Showcase (or the
 tile) into the top left without starting the preview over, the horizon and the
 picture's light stay behind it, and B takes it back where it came from. Beside
 it: the title, board, year, kind and controls, then buttons: **Continue** (only
@@ -2249,8 +2249,8 @@ Everything is drawn in the theme's look (`theme.rs`: Inter and Exo 2) on a
 it reads the same at 1080p, a 3440x1440 ultrawide and 4K; no text is under
 14 points at 720p.
 
-**Live previews** (in Channels, a channel is where the preview is, at 4:3,
-and the Wall runs none; what follows of "the carousel" holds for a channel
+**Live previews** (in Showcase the preview is in the screen, at 4:3,
+and the Library runs none; what follows of "the carousel" holds for Showcase
 too). Once a game has been selected in the carousel for half a
 second, it starts in the background and its attract mode plays dimmed behind
 the carousel, in place of the blurred poster, fading in, its sound fading in
@@ -4088,7 +4088,7 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   zone where the platform tells it) and which reModel saved it and whether
   this version loads it (a file that is no save says "Not a reModel save";
   with a card that can't be loaded focused, the panel's foot says why, here
-  and in Channels' Saves). A or a click on a card lists **Load** and **Save
+  and in Showcase's Saves). A or a click on a card lists **Load** and **Save
   over this slot** (saving over a slot does not ask); on an empty one it saves
   at once. Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's
@@ -5237,7 +5237,7 @@ driver, under the user's cache folder).
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
-- `cabinets/`: cabinet drawings for Channels, `<set or kind>.cab.json` (above, "Channels").
+- `cabinets/`: cabinet drawings for Showcase, `<set or kind>.cab.json` (above, "Showcase").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
 - `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Game settings, Cabinet), which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,

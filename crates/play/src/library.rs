@@ -134,8 +134,8 @@ impl ViewMode {
         match self {
             ViewMode::Carousel => "Carousel",
             ViewMode::Grid => "Grid",
-            ViewMode::Channels => "Channels",
-            ViewMode::Wall => "Wall",
+            ViewMode::Channels => crate::kit::marquee::SHOWCASE,
+            ViewMode::Wall => crate::kit::marquee::LIBRARY,
         }
     }
 
