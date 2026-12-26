@@ -1111,7 +1111,7 @@ pub struct Settings {
     /// saves the one that worked (docs/play.md, "Startup crash").
     pub gpu_backend: Option<crate::gpustart::Backend>,
     /// The launcher's view (one game or all of them), kept for next time.
-    pub launcher_view: crate::library::ViewMode,
+    pub launcher_view: Option<crate::library::ViewMode>,
     /// Which launcher (`launcher = channels|classic`): System settings.
     pub launcher: crate::library::Style,
     /// Whether the launcher's horizon moves (`horizon = moving|still|off`):
@@ -1588,7 +1588,7 @@ impl Settings {
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
-                "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
+                "view" => s.launcher_view = crate::library::ViewMode::parse(v),
                 "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
                 "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
@@ -1632,14 +1632,17 @@ impl Settings {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nview = {}\nplayer_name = {}\n",
+            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nplayer_name = {}\n",
             self.rom.display(),
             self.game,
             self.recent.join(","),
             self.fullscreen,
-            self.launcher_view.name(),
             self.player_name,
         );
+        // (Only once there has been a view: a new library opens on all of it.)
+        if let Some(view) = self.launcher_view {
+            text += &format!("view = {}\n", view.name());
+        }
         // Only what is not the default.
         let default = crate::overlay::Setting::default();
         if self.overlay.mode != default.mode {
@@ -3514,13 +3517,14 @@ mod tests {
     fn the_launcher_view_is_kept() {
         use crate::library::ViewMode;
         let mut s = Settings::default();
-        assert_eq!(s.launcher_view, ViewMode::Carousel);
-        s.launcher_view = ViewMode::Grid;
+        assert_eq!(s.launcher_view, None);
+        assert!(!s.text().contains("view = "));
+        s.launcher_view = Some(ViewMode::Grid);
         assert!(s.text().contains("view = grid"));
-        assert_eq!(Settings::parse(&s.text()).launcher_view, ViewMode::Grid);
+        assert_eq!(Settings::parse(&s.text()).launcher_view, Some(ViewMode::Grid));
         // A file without it, or with a name it doesn't know, is the carousel.
-        assert_eq!(Settings::parse("rom = x\n").launcher_view, ViewMode::Carousel);
-        assert_eq!(Settings::parse("view = list\n").launcher_view, ViewMode::Carousel);
+        assert_eq!(Settings::parse("rom = x\n").launcher_view, None);
+        assert_eq!(Settings::parse("view = list\n").launcher_view, None);
     }
 
     #[test]

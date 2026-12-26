@@ -598,6 +598,20 @@ mod tests {
         assert!(r.l.lan_hosts.is_empty(), "our own");
     }
 
+    /// The first time, with nothing played, the Wall opens. A view kept
+    /// from before is opened as it was, played or not.
+    #[test]
+    fn a_kept_view_is_not_overridden_when_nothing_was_played() {
+        for (kept, opens) in [(false, ViewMode::Wall), (true, ViewMode::Channels)] {
+            let mut r = Rig::new(&[], &[]);
+            r.l.set_style(Style::Channels);
+            r.l.mode = ViewMode::Channels;
+            r.l.view_kept = kept;
+            r.l.set_games(&games(&SET), &[]);
+            assert_eq!(r.l.mode, opens, "kept: {kept}");
+        }
+    }
+
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {
         // As the player starts: the style, then what the scan finds.
         let mut r = Rig::new(&[], &[]);

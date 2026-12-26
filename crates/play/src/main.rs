@@ -7921,8 +7921,8 @@ impl Play {
             }
         }
         // The view is kept for next time.
-        if self.settings.launcher_view != self.launcher.mode {
-            self.settings.launcher_view = self.launcher.mode;
+        if self.launcher.has_games() && self.settings.launcher_view != Some(self.launcher.mode) {
+            self.settings.launcher_view = Some(self.launcher.mode);
             self.settings.save();
         }
         self.status();
@@ -10205,7 +10205,8 @@ impl Play {
             launcher: {
                 let mut l = launcher::Launcher::default();
                 l.set_style(launcher_style);
-                l.mode = launcher_view.under(launcher_style);
+                l.mode = launcher_view.unwrap_or_default().under(launcher_style);
+                l.view_kept = launcher_view.is_some();
                 l
             },
             previews: preview::Previews::default(),

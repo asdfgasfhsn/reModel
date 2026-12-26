@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.
 - **A filter now only affects the Library**: Showcase always has every game. If the Library's filter leaves out the game you were on, the header says which one was chosen instead.
 - In the host's lobby the header no longer says who is hosting under the panel, and your own open lobby is not offered back to you.
 - **With a game's files missing or damaged, Continue is greyed** and the focus leaves it; your place is kept for when they are back.

@@ -353,6 +353,8 @@ pub struct Launcher {
     /// Which launcher ([`Launcher::set_style`]), and its view.
     style: Style,
     pub mode: ViewMode,
+    /// `mode` was remembered from a run before: nothing overrides it.
+    pub view_kept: bool,
     pub filter: Filter,
     pub sort: Sort,
     chips: Vec<Filter>,
@@ -484,6 +486,7 @@ impl Default for Launcher {
             chosen: BTreeMap::new(),
             style: Style::default(),
             mode: ViewMode::default().under(Style::default()),
+            view_kept: false,
             filter: Filter::All,
             sort: Sort::default(),
             chips: vec![Filter::All],
@@ -707,7 +710,7 @@ impl Launcher {
         self.slide = 0.0;
         self.pending_focus = Some((self.selected_id(), 6));
         // The first time, with nothing played, the Wall shows what was found.
-        if fresh && self.style == Style::Channels && recent.is_empty() && !games.is_empty() {
+        if fresh && !self.view_kept && self.style == Style::Channels && recent.is_empty() && !games.is_empty() {
             self.mode = ViewMode::Wall;
         }
         match self.style {
@@ -1063,6 +1066,11 @@ impl Launcher {
     #[cfg(test)]
     fn carousel_ids(&self) -> Vec<&'static str> {
         self.carousel.iter().map(|g| g.id).collect()
+    }
+
+    /// There are games to show (the view means something).
+    pub fn has_games(&self) -> bool {
+        !self.all.is_empty()
     }
 
     /// The network panel is open (its lobby talks to the other machines on
