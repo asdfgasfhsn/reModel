@@ -131,8 +131,8 @@ fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launc
             Event::Set(id, Value::Number(v)) if id == "music" => s.music = v,
             Event::Set(id, Value::Index(i)) if id == "mute" => s.mute = i == 1,
             Event::Set(id, Value::Index(i)) if id == "output" => s.output = i,
-            Event::SaveFor(id) => {
-                let toast = Toast { id: "saved".into(), word: "Saved".into(), text: id, button: Some("Undo".into()) };
+            Event::Remove(id) => {
+                let toast = Toast { id: "saved".into(), word: "Removed".into(), text: id, button: Some("Undo".into()) };
                 kit.toast(ctx, toast);
             }
             Event::Back => return false,
@@ -149,6 +149,21 @@ the gallery lacks, look at it, and hold the page to the limits with
 `limits::problems` are checked for names and choices that fit; the settings
 screen's are in `pages/tests.rs`, which also checks that nothing is cut short.
 
+## Shapes
+
+Boxes have corners of 4 (`grid::RADIUS`), small parts under 24 high of 2
+(`grid::SMALL`), and anything slanted or running edge to edge none. Nothing is
+round but the pad's A B X Y, which picture round buttons. `tools/kit-check.sh`
+refuses a larger number.
+
+- **Focus**: a 2 wide outline in the part's own shape, standing outside it,
+  with a glow round it (`Pen::focus`).
+- **Values** end on one edge in every row. The 18 after it (`grid::SLOT`) holds
+  a list's or link's mark and the chosen stepper's right arrow, so nothing
+  moves as the focus does. A stepper shows its arrows only while chosen.
+- **Switch**: a box with 2 padding, the chosen side white with dark text.
+- **Slider**: a track 4 high, filled in white, and an upright bar 6 by 18.
+
 ## Events
 
 The kit changes nothing of yours: a toggled switch shows toggled when your
@@ -163,7 +178,7 @@ next `Screen` says so.
 | `Back` | one level back; on the top page, close |
 | `PreviousStep` | Back on a step whose `back` says so |
 | `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
-| `SaveFor(id)`, `Remove(id)` | X or S on a row whose `scope` is `PerGame`; Del on a marked row (and the pad's X on one that can't be saved) |
+| `Remove(id)` | Del, or X or S, on a marked row: the game's own value is handed back to what it follows |
 | `Undo`, `Find` | View or Ctrl+Z (Cmd+Z on a Mac); "/" |
 | `Slot(id)`, `Device(id, i)` | a save slot; a Device card's button |
 | `Button(i)` | a step's or a Question's button |
@@ -174,7 +189,7 @@ next `Screen` says so.
 
 ## Overlays, toasts, figures
 
-- A List and a Binding open their own overlay. For Save for… and search, set
+- A List and a Binding open their own overlay. For search, set
   `Screen::over` to `Over::List`, or `Over::Question` for a destructive
   action, until you get `Close` or act on a choice. A row inside a list can
   only be a Switch, a Stepper or a Slider (`OverRow`). A list starts on its
@@ -188,7 +203,9 @@ next `Screen` says so.
 - `Page::figure` keeps room at the detail panel's top; what you gave
   `Kit::set_figure` draws there. It is absent at 4:3. `Page::meters_folded`
   leaves the meters out of the panel, `Page::meters_folded_narrow` out of the
-  foot at 4:3 (set it for a whole tab, or the list moves with the focus).
+  foot at 4:3 (set it for a whole tab, or the list moves with the focus). On a
+  window too short to show four rows above them they give way by themselves,
+  unless `Page::meters_needed` says the player is waiting on them.
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
   names by number.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
@@ -354,10 +371,10 @@ stays Inter.
 `marquee::PLACES` (Channels, Wall, Together, Settings) between LB and RB, and
 at the right what is shown ("3 of 96") or who is hosting. The chosen plate is
 lit; the logo's red bar runs along the foot and is bright under it. The
-places stand side by side in `marquee::pane`, with the edge of the next one
-in view, and slide (`Shift`); the ones beside are faint, take no input and a
-click on their edge goes there. LB and RB go one place along and stop at the
-ends.
+places stand side by side in `marquee::pane` and slide (`Shift`). At rest
+only the chosen one is drawn: the ones beside show, taking no input, while a
+slide is under way, and fade in and out with it. LB and RB go one place along
+and stop at the ends.
 
 Settings is the menu's own page, started below the header
 (`Kit::set_below_header`): it has no heading of its own, its tabs are its
@@ -373,6 +390,14 @@ added with egui's premultiplied blending (a colour with no alpha adds) from a
 small eased copy of the picture (`glow.rs`), and lies beside the picture,
 never over it. Text stands on the shade `pen::POOL`, which keeps the dimmest
 text at 4.5:1 over white (tested). Every colour is named in `kit/pen.rs`.
+
+## Together
+
+`kit/together.rs` draws the Together place from `Together` (hosts, two
+shelves, the focus): three parts of its own besides posters, the shelf's
+heading line, the host card and the quiet line with its light. Sizes and the
+rules are at the top of that file; the focus is the launcher's
+(`launcher/together.rs`).
 
 ## Motion
 

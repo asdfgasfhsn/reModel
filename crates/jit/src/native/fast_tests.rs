@@ -39,10 +39,18 @@ struct Mapped {
     dirty: [u8; 32],
     gens: Vec<u32>,
     fast: Vec<FastPage>,
-    /// Retires so far, and every one at an event (each `EVERY`th), with
-    /// the CPU's instruction count then.
+    /// Clocks so far, and those of each retire that passed an event (one
+    /// every `EVERY` clocks), with the CPU's instruction count then.
     now: u64,
     events: Vec<(u64, u64)>,
+    /// Clocks an I/O read holds the CPU up, and what it owes for them.
+    io_wait: u32,
+    owed: u32,
+    /// Post interrupts at some of the events.
+    irqs: bool,
+    /// Interrupts taken from the program, taken in another's handler, and
+    /// returned from.
+    irq_count: [u64; 3],
     io_reads: u32,
     io: Vec<(u64, u32, u32, u32)>,
     /// A deliberate error, to see that the tests catch it.
@@ -51,7 +59,7 @@ struct Mapped {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Bug {
-    /// A quiet stretch one retire too long.
+    /// A quiet stretch one clock too long.
     QuietOverrun,
     /// The inline write counts only once in the code RAM's counters.
     GenAdd,
@@ -61,7 +69,7 @@ enum Bug {
     NoGen,
 }
 
-const EVERY: u64 = 37;
+const EVERY: u64 = 113;
 
 impl Mapped {
     fn new(code: &[(u32, u32)], bug: Option<Bug>) -> Box<Self> {
@@ -73,6 +81,10 @@ impl Mapped {
             fast: vec![FastPage::NONE; FAST_PAGES],
             now: 0,
             events: Vec::new(),
+            io_wait: 0,
+            owed: 0,
+            irqs: false,
+            irq_count: [0; 3],
             io_reads: 0,
             io: Vec::new(),
             bug,
@@ -111,6 +123,7 @@ impl Mapped {
     fn read(&mut self, a: u32, n: u32) -> u32 {
         if a & !(FAST_PAGE - 1) == IO {
             self.io_reads += 1;
+            self.owed += self.io_wait;
             self.io.push((self.now, a, n, u32::MAX));
             return self.io_reads.wrapping_mul(0x9e37_79b9);
         }
@@ -142,6 +155,14 @@ impl Mapped {
 }
 
 impl Bus for Mapped {
+    fn interrupt_taken(&mut self, nested: bool) {
+        self.owed += 85 + 14 * nested as u32;
+        self.irq_count[nested as usize] += 1;
+    }
+    fn interrupt_returned(&mut self) {
+        self.owed += 71;
+        self.irq_count[2] += 1;
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.read(a, 1) as u8
     }
@@ -170,12 +191,26 @@ impl Bus for Mapped {
 }
 
 impl Host for Mapped {
-    fn retire(&mut self, cpu: &mut Cpu) -> bool {
-        self.now += 1;
-        if self.now.is_multiple_of(EVERY) {
+    fn retire(&mut self, cpu: &mut Cpu, clocks: u32) -> bool {
+        let before = self.now / EVERY;
+        self.now += u64::from(clocks + std::mem::take(&mut self.owed));
+        if self.now / EVERY != before {
             self.events.push((self.now, cpu.icount));
+            if self.irqs {
+                let n = self.events.len();
+                if n.is_multiple_of(2) {
+                    cpu.post_interrupt(0x52);
+                }
+                if n % 5 < 2 {
+                    cpu.post_interrupt(0x92);
+                }
+                if n.is_multiple_of(11) {
+                    cpu.post_interrupt(0xf9);
+                }
+            }
         }
-        true
+        // (A stop at some of the events, as a frame's end is.)
+        self.events.len() % 16 != 15 || self.now / EVERY == before
     }
 }
 
@@ -190,12 +225,18 @@ impl JitHost for Mapped {
         self.fast.as_ptr()
     }
     fn quiet(&mut self) -> u64 {
-        // The retires before the next event's.
+        // The clocks before the next event's.
+        if self.owed != 0 {
+            return 0;
+        }
         let q = EVERY - 1 - self.now % EVERY;
         q + (self.bug == Some(Bug::QuietOverrun)) as u64
     }
-    fn retire_quiet(&mut self, _cpu: &mut Cpu, n: u64) {
-        self.now += n;
+    fn retire_quiet(&mut self, _cpu: &mut Cpu, clocks: u64, _n: u64) {
+        self.now += clocks;
+    }
+    fn take_waits(&mut self) -> u32 {
+        std::mem::take(&mut self.owed)
     }
 }
 
@@ -312,7 +353,8 @@ fn cpu_for(r: &mut Rng, ip: u32) -> Cpu {
 /// Run `steps` instructions of a random program on the JIT and the
 /// interpreter, comparing the CPUs after every block, then memory, the
 /// counters, the I/O and the events. `Err` on the first difference.
-fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<Stats, String> {
+/// Else the JIT's counts, and the interrupts (`Mapped::irq_count`).
+fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<(Stats, [u64; 3]), String> {
     let mut r = Rng(seed);
     let (code, start) = program(&mut r);
     let mut r2 = Rng(seed ^ 0x5555);
@@ -323,29 +365,73 @@ fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<
     // Blocks run on from one to the next (compared after each chain), or
     // one by one.
     let chain = r.below(2) == 1;
-    let mut jit = Jit::<Mapped>::new(Config { hot, background, ..Config::default() }).unwrap();
-    while b.icount < steps {
+    // Flat costs, or each instruction's own with cache misses and I/O waits.
+    let costs = match r.below(3) {
+        0 => Costs::FLAT,
+        _ => Costs { flat: 0, rom_miss: 1 + r.below(30), ram_miss: 1 + r.below(30), load: r.below(9) },
+    };
+    a.set_costs(costs);
+    b.set_costs(costs);
+    if costs.flat == 0 {
+        (ha.io_wait, hb.io_wait) = (4, 4);
+    }
+    let mut jit = Jit::<Mapped>::new(Config { hot, background, costs, ..Config::default() }).unwrap();
+    // Two programs in three take interrupts: three handlers of plain work, a
+    // call and a return, the last at priority 31.
+    if r.below(3) != 0 {
+        for (c, h) in [(&mut a, &mut ha), (&mut b, &mut hb)] {
+            h.irqs = true;
+            c.pc = 2; // supervisor, priority 0
+            (c.int_table, c.int_stack) = (0x200, DATA + 0xc000);
+            let mut put = |a: u32, w: u32| h.mem[a as usize..a as usize + 4].copy_from_slice(&w.to_le_bytes());
+            for (v, at) in [(0x52u32, 0x1000u32), (0x92, 0x1100), (0xf9, 0x1204)] {
+                put(0x200 + 36 + (v - 8) * 4, at);
+                for k in 0..6 {
+                    put(at + 4 * k, reg(0x590, G + 8, false, G + 9, G + 9));
+                }
+                put(at + 24, 0x0900_0000 | (0x1300u32.wrapping_sub(at + 24) & 0xff_fffc)); // call
+                for k in 7..9 {
+                    put(at + 4 * k, reg(0x589, G + 10, false, G + 9, G + 10));
+                }
+                put(at + 36, 0x0a00_0000);
+            }
+            put(0x1300, reg(0x590, G + 8, false, G + 9, G + 9));
+            put(0x1304, 0x0a00_0000);
+        }
+    }
+    let mut stopped = false;
+    while !stopped && b.icount < steps {
+        b.take_interrupts(&mut *hb);
         match jit.run(&mut b, &mut hb, chain) {
-            Some(Err(_)) => break,
+            Some(Err(_)) => stopped = true,
             Some(Ok(())) => {}
             None => {
                 if b.step_insn(&mut *hb).is_err() {
-                    break;
+                    stopped = true;
+                } else {
+                    let clocks = b.last_cost;
+                    hb.retire(&mut b, clocks);
                 }
-                hb.retire(&mut b);
             }
         }
         while a.icount < b.icount {
             if a.step(&mut *ha).is_err() {
                 return Err(format!("the interpreter faulted at {:#x}, the JIT didn't", a.ip));
             }
-            ha.retire(&mut a);
+            let clocks = a.last_cost;
+            ha.retire(&mut a, clocks);
+        }
+        if stopped {
+            break;
         }
         if a.arch_state() != b.arch_state() {
             return Err(format!("registers differ after {} instructions", b.icount));
         }
         if ha.now != hb.now {
-            return Err(format!("retires differ after {} instructions: {} {}", b.icount, ha.now, hb.now));
+            return Err(format!("clocks differ after {} instructions: {} {}", b.icount, ha.now, hb.now));
+        }
+        if a.tags != b.tags {
+            return Err(format!("cached lines differ after {} instructions", b.icount));
         }
     }
     if ha.mem != hb.mem {
@@ -354,26 +440,31 @@ fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<
     if (ha.writes, &ha.gens) != (hb.writes, &hb.gens) {
         return Err(format!("write counts differ: {:?} {:?}", ha.writes, hb.writes));
     }
+    if ha.irq_count != hb.irq_count {
+        return Err("interrupts differ".into());
+    }
     if ha.io != hb.io {
         return Err("I/O differs".into());
     }
     if ha.events != hb.events {
         return Err("events differ".into());
     }
-    Ok(jit.stats())
+    Ok((jit.stats(), hb.irq_count))
 }
 
 #[test]
 fn random_memory_programs_match_the_interpreter() {
-    let mut total = Stats::default();
+    let (mut total, mut irqs) = (Stats::default(), [0; 3]);
     for seed in 1..=300u64 {
-        let s = compare(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 3000, None, false)
+        let (s, n) = compare(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15), 3000, None, false)
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         total.blocks += s.blocks;
         total.runs += s.runs;
         total.dropped += s.dropped;
+        irqs.iter_mut().zip(n).for_each(|(sum, n)| *sum += n);
     }
     assert!(total.runs > 10_000 && total.dropped > 0, "{total:?}");
+    assert!(irqs.iter().all(|&n| n > 1000), "taken, nested, returned: {irqs:?}");
 }
 
 #[test]
@@ -414,4 +505,13 @@ fn the_helpers_plain_bus_matches_the_machine() {
         }
     }
     assert!(x.mem == y.mem && x.writes == y.writes && x.gens == y.gens && x.io == y.io);
+    // An interrupt a fallback lets in (`modpc`), and a return from one, are
+    // the board's to charge there too.
+    let fast = y.fast.as_ptr();
+    y.owed = 0;
+    let mut p = Plain { h: &mut *y, fast };
+    p.interrupt_taken(false);
+    p.interrupt_taken(true);
+    p.interrupt_returned();
+    assert_eq!(y.owed, 85 + 99 + 71);
 }

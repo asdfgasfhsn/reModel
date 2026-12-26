@@ -803,7 +803,7 @@ fn title_block(
                     pen.p.rect_filled(beside, 0.0, pal().block);
                     pen.p.rect_stroke(r, 0.0, Stroke::new(1.5 * s, pal().screen_edge), egui::StrokeKind::Outside);
                 } else {
-                    pen.p.rect_stroke(r, 3.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
+                    pen.p.rect_stroke(r, 4.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
                 }
                 right_x = r.left() - 12.0 * s;
             }

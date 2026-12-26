@@ -8,11 +8,12 @@ const G4: u32 = 20;
 const G5: u32 = 21;
 const R4: u32 = 4;
 
-struct Ram(Vec<u8>);
+/// Memory, and the interrupts taken and returned from.
+struct Ram(Vec<u8>, Vec<&'static str>);
 
 impl Ram {
     fn new() -> Self {
-        Ram(vec![0; 0x10_0000])
+        Ram(vec![0; 0x10_0000], Vec::new())
     }
     fn at(&self, a: u32) -> usize {
         a as usize & (self.0.len() - 1)
@@ -25,6 +26,12 @@ impl Ram {
 }
 
 impl Bus for Ram {
+    fn interrupt_taken(&mut self, nested: bool) {
+        self.1.push(if nested { "nested" } else { "taken" });
+    }
+    fn interrupt_returned(&mut self) {
+        self.1.push("returned");
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.0[self.at(a)]
     }
@@ -434,6 +441,32 @@ fn interrupt_enters_and_returns() {
     assert_eq!((cpu.r[G0 as usize], cpu.r[G1 as usize], cpu.r[G2 as usize]), (1, 2, 9));
 }
 
+/// The board is told of every interrupt taken, whether already interrupted,
+/// and every return from one, but not of plain calls and returns.
+#[test]
+fn the_board_hears_of_interrupts_and_their_returns() {
+    let (mut cpu, mut ram) = setup(&[mov_lit(1, G0), mov_lit(2, G1)]);
+    let table = 0x7000;
+    cpu.prcb = 0x6000;
+    (cpu.int_table, cpu.int_stack) = (table, 0xa000);
+    for (vector, handler) in [(0x52u32, 0x3000), (0x92, 0x3100)] {
+        ram.write32(table + 36 + (vector - 8) * 4, handler);
+        ram.load(handler, &[mov_lit(9, G2), RET]);
+    }
+    cpu.pc = PC_SUPERVISOR;
+    cpu.step(&mut ram).unwrap();
+    assert!(ram.1.is_empty());
+    cpu.post_interrupt(0x52);
+    cpu.step(&mut ram).unwrap(); // the first handler's mov
+    cpu.post_interrupt(0x92);
+    cpu.step(&mut ram).unwrap(); // the second's
+    assert_eq!(ram.1, ["taken", "nested"]);
+    cpu.step(&mut ram).unwrap(); // its ret
+    cpu.step(&mut ram).unwrap(); // the first's
+    assert_eq!(cpu.ip, 0x1004);
+    assert_eq!(ram.1, ["taken", "nested", "returned", "returned"]);
+}
+
 #[test]
 fn masked_interrupt_waits() {
     let (mut cpu, mut ram) = setup(&[mov_lit(1, G0)]);
@@ -474,4 +507,160 @@ fn icr_routes_external_lines() {
     assert!(!cpu.has_pending(), "line 0 unprogrammed");
     cpu.raise_line(1);
     assert_eq!(cpu.highest_pending(), Some(0x5a));
+}
+
+/// Where the zero-divide tests put their PRCB, fault table and handler.
+const PRCB: u32 = 0x6000;
+const TABLE: u32 = 0x6100;
+const HANDLER: u32 = 0x2000;
+
+/// `prog` with a fault table whose arithmetic entry is `entry`, the code at
+/// [`HANDLER`] being `handler`.
+fn faulting(prog: &[u32], entry: u32, handler: &[u32]) -> (Cpu, Ram) {
+    let (mut cpu, mut ram) = setup(prog);
+    cpu.prcb = PRCB;
+    ram.write32(PRCB + 40, TABLE);
+    ram.write32(TABLE + 24, entry);
+    ram.load(HANDLER, handler);
+    (cpu, ram)
+}
+
+#[test]
+fn a_divide_by_zero_calls_the_games_handler_and_goes_on() {
+    // mov 7, g1; divo 0, g1, g2; mov 1, g3. The handler sets the
+    // condition code (modac 7, 5, g4) and returns.
+    let prog = [mov_lit(7, G1), lit(0x70b, 0, G1, G2), mov_lit(1, G3)];
+    let modac = reg(0x645, 7, 5, G4, true) | 1 << 12;
+    let (mut cpu, mut ram) = faulting(&prog, HANDLER, &[modac, RET]);
+    cpu.r[G2 as usize] = 0x1234;
+    cpu.r[R4 as usize] = 44;
+    cpu.ac = 2;
+    let pc = cpu.pc;
+    run(&mut cpu, &mut ram, 2);
+    // A frame above the 48-byte record on the stack in use.
+    let fp = 0x8080;
+    assert_eq!((cpu.ip, cpu.r[FP], cpu.r[SP], cpu.r[PFP]), (HANDLER, fp, fp + 64, 0x8000 | 1));
+    assert_eq!([ram.read32(fp - 16), ram.read32(fp - 12)], [pc, 2], "the controls");
+    assert_eq!([ram.read32(fp - 8), ram.read32(fp - 4)], [0x0003_0002, 0x1004], "kind and address");
+    run(&mut cpu, &mut ram, 1);
+    assert_eq!(cpu.ac & 7, 5);
+    run(&mut cpu, &mut ram, 1);
+    assert_eq!((cpu.ip, cpu.r[FP], cpu.r[SP]), (0x1008, 0x8000, 0x8040), "back after the divide");
+    assert_eq!((cpu.ac, cpu.r[R4 as usize], cpu.pc), (2, 44, pc), "controls and locals as they were");
+    run(&mut cpu, &mut ram, 1);
+    assert_eq!((cpu.r[G2 as usize], cpu.r[G3 as usize]), (0x1234, 1), "the destination is untouched");
+    assert_eq!(cpu.faults, [Handled { ip: 0x1004, handler: HANDLER, restarted: false }]);
+}
+
+#[test]
+fn a_handler_that_restarts_the_game_is_noted_once() {
+    // synmovq g4 (the IAC port), g5 (a reinitialise back to the divide);
+    // ret, never reached.
+    let handler = [reg(0x602, G4, G5, 0, false), RET];
+    let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &handler);
+    ram.load(0x5000, &[0x9300_0000, 0, PRCB, 0x1000]);
+    (cpu.r[G4 as usize], cpu.r[G5 as usize]) = (IAC_PORT, 0x5000);
+    for _ in 0..2 {
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.ip, HANDLER);
+        (cpu.r[G4 as usize], cpu.r[G5 as usize]) = (IAC_PORT, 0x5000);
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.ip, 0x1000, "started over");
+    }
+    assert_eq!(cpu.faults, [Handled { ip: 0x1000, handler: HANDLER, restarted: true }]);
+}
+
+#[test]
+fn every_integer_divide_takes_the_handler() {
+    // ediv, remo, divo, remi, modi, divi.
+    for op in [0x671, 0x708, 0x70b, 0x748, 0x749, 0x74b] {
+        let (mut cpu, mut ram) = faulting(&[lit(op, 0, G1, G2)], HANDLER, &[RET]);
+        (cpu.r[G2 as usize], cpu.r[G3 as usize]) = (5, 6);
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.ip, HANDLER, "{op:#x}");
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!((cpu.ip, cpu.r[G2 as usize], cpu.r[G3 as usize]), (0x1004, 5, 6), "{op:#x}");
+    }
+}
+
+#[test]
+fn a_divide_by_zero_stops_without_a_handler_that_comes_back() {
+    let stop = Stop::Fault { kind: FaultKind::ZeroDivide, ip: 0x1000 };
+    let halt = ctrl(0x08, HANDLER, HANDLER);
+    let says_and_halts = [ctrl(0x09, HANDLER, HANDLER + 0x100), ctrl(0x08, HANDLER + 4, HANDLER + 4), RET];
+    for (name, entry, handler) in [
+        ("no entry", 0, &[RET][..]),
+        ("a system-procedure entry", HANDLER | 2, &[RET]),
+        ("halts", HANDLER, &[halt, RET]),
+        ("says what happened, then halts", HANDLER, &says_and_halts),
+    ] {
+        let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], entry, handler);
+        assert_eq!(cpu.step(&mut ram), Err(stop), "{name}");
+        assert_eq!(cpu.r[FP], 0x8000, "{name}: no frame");
+    }
+    let (mut cpu, mut ram) = setup(&[lit(0x70b, 0, G1, G2)]);
+    assert_eq!(cpu.step(&mut ram), Err(stop), "no table");
+}
+
+#[test]
+fn a_handler_that_may_halt_counts_as_halting() {
+    // be HANDLER+8; b . ; ret
+    let handler = [ctrl(0x12, HANDLER, HANDLER + 8), ctrl(0x08, HANDLER + 4, HANDLER + 4), RET];
+    let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &handler);
+    assert!(cpu.step(&mut ram).is_err());
+}
+
+#[test]
+fn a_loop_nothing_moves_on_counts_as_halting_and_a_counted_one_does_not() {
+    // ld 0x5000, g4; cmpobne 0, g4, .-8; ret -- and the same with the
+    // count taken down in the loop (subo 1, g4, g4).
+    let [load, addr] = mem_abs(0x90, G4, 0x5000);
+    let waits = [load, addr, cobr_lit(0x35, 0, G4, HANDLER + 8, HANDLER), RET];
+    let counts = [lit(0x592, 1, G4, G4), cobr_lit(0x35, 0, G4, HANDLER + 4, HANDLER), RET];
+    for (handler, entered) in [(&waits[..], false), (&counts[..], true)] {
+        let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, handler);
+        assert_eq!(cpu.step(&mut ram).is_ok(), entered);
+    }
+}
+
+#[test]
+fn a_cpu_told_not_to_enter_handlers_stops() {
+    let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &[RET]);
+    cpu.enter_faults = false;
+    assert!(cpu.step(&mut ram).is_err());
+}
+
+#[test]
+fn a_string_written_after_a_bal_is_stepped_over() {
+    // bal HANDLER+0x100, the text "IP:%x\0", then ret, or `b .`.
+    let bal = ctrl(0x0b, HANDLER, HANDLER + 0x100);
+    let text = [u32::from_le_bytes(*b"IP:%"), u32::from_le_bytes(*b"x\0\0\0")];
+    let returns = [bal, text[0], text[1], RET];
+    let halts = [bal, text[0], text[1], ctrl(0x08, HANDLER + 12, HANDLER + 12)];
+    for (handler, entered) in [(&returns, true), (&halts, false)] {
+        let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, handler);
+        assert_eq!(cpu.step(&mut ram).is_ok(), entered);
+    }
+}
+
+#[test]
+fn a_handler_that_halts_in_a_procedure_it_calls_stops() {
+    // call HANDLER+0x100; ret -- where HANDLER+0x100 is `b .`, then `ret`.
+    let handler = [ctrl(0x09, HANDLER, HANDLER + 0x100), RET];
+    for (callee, entered) in [(ctrl(0x08, HANDLER + 0x100, HANDLER + 0x100), false), (RET, true)] {
+        let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &handler);
+        ram.write32(HANDLER + 0x100, callee);
+        assert_eq!(cpu.step(&mut ram).is_ok(), entered);
+    }
+}
+
+#[test]
+fn dmovt_moves_and_says_when_it_is_no_digit() {
+    for (v, cc) in [(u32::from(b'0'), 0), (0x1234_5639, 0), (u32::from(b'/'), 2), (u32::from(b':'), 2), (0, 2)] {
+        let (mut cpu, mut ram) = setup(&[reg(0x644, G1, 0, G2, false)]);
+        cpu.r[G1 as usize] = v;
+        cpu.set_cc(7);
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!((cpu.r[G2 as usize], cpu.cc()), (v, cc), "{v:#x}");
+    }
 }

@@ -46,6 +46,7 @@ mod parts;
 mod pen;
 pub mod poster;
 mod rows;
+mod sheet;
 mod side;
 pub mod spec;
 mod start;
@@ -53,6 +54,7 @@ mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
+pub mod together;
 
 pub use bar::Cap;
 pub use event::{Event, Input, Press, Value};
@@ -116,6 +118,8 @@ struct Cx<'a> {
     inert: bool,
     /// Under the launcher's Marquee header: a page has no heading of its own.
     under_header: bool,
+    /// A game's sheet is up: its colour, for the focus and the marks.
+    accent: Option<egui::Color32>,
 }
 
 impl Cx<'_> {
@@ -342,6 +346,13 @@ impl Kit {
         self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
     }
 
+    /// Where the last frame's painted text holding `part` is, and whether it
+    /// was cut short.
+    #[cfg(test)]
+    pub fn drawn(&self, part: &str) -> Option<(Rect, bool)> {
+        self.log.texts.iter().find(|t| t.text.contains(part)).map(|t| (t.ink, t.elided))
+    }
+
     /// The texts the last frame cut short: names, values, reasons, help and
     /// headings, for the tests of the pages.
     #[cfg(test)]
@@ -389,6 +400,11 @@ impl Kit {
     /// Where the row of places under the header is, as a place's number.
     pub fn marquee_at(&self, ctx: &Context) -> f32 {
         self.st.marquee.at(ctx.input(|i| i.time))
+    }
+
+    /// Whether the places stand still at `place`: none beside it is drawn.
+    pub fn marquee_rests_at(&self, ctx: &Context, place: usize) -> bool {
+        self.st.marquee.rests_at(ctx.input(|i| i.time), place)
     }
 
     /// The focused save slot's id.
@@ -451,6 +467,20 @@ impl Kit {
         self.st.toasts.push((toast, now));
         let extra = self.st.toasts.len().saturating_sub(3);
         self.st.toasts.drain(..extra);
+    }
+
+    /// The labelled drawing of a pad that the next screens may show (None:
+    /// no drawing). Its art is loaded once.
+    pub fn pad_drawing(&mut self, ctx: &egui::Context, figure: Option<crate::figure::Figure>) {
+        let Some(figure) = figure else { return self.set_figure(None) };
+        let art = figure.art.and_then(|a| {
+            if self.st.pad_art.as_ref().is_none_or(|p| p.0 != a) {
+                let image = crate::figure::load(a)?;
+                self.st.pad_art = Some((a, ctx.load_texture("game-pad", image, Default::default())));
+            }
+            self.st.pad_art.as_ref().map(|p| p.1.id())
+        });
+        self.set_figure(Some(Box::new(move |p, r, s| figure.draw(p, r, s, art))));
     }
 
     /// What draws the page's figure ([`spec::Page::figure`]) from now on.
@@ -578,6 +608,7 @@ impl Kit {
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
             inert: false,
+            accent: None,
             under_header,
         };
         let over = shown.as_deref();
@@ -683,7 +714,10 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Under => {}
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
-        Layout::Page(p) => page::show(cx, ui, p, row, under, full),
+        Layout::Page(p) => match &p.sheet {
+            Some(game) => sheet::show(cx, ui, p, game, row, under, full),
+            None => page::show(cx, ui, p, row, under, full),
+        },
         Layout::Game(g) => game::show(cx, ui, g, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
@@ -711,7 +745,8 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
             if matches!(layout, Layout::Under) {
                 // (The caller's own bar would show through this one.)
-                ui.painter().rect_filled(foot, 0.0, pal().ground);
+                let under = crate::stage::to_window(ui.ctx(), foot);
+                crate::stage::ground(ui.painter()).rect_filled(under, 0.0, pal().ground);
             }
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
@@ -823,6 +858,14 @@ fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Pres
 fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, input: &Input, fresh: bool) {
     cx.st.focus.begin(&[]);
     cx.st.over.begin(&[]);
+    if input.deaf {
+        cx.st.queued.clear();
+        cx.st.armed = None;
+        if let Some((id, _)) = cx.st.typing.take() {
+            ctx.memory_mut(|m| m.surrender_focus(field::field_id(&id)));
+        }
+        return;
+    }
     let query = matches!(over, Some(Over::List(l)) if l.query.is_some());
     // A click elsewhere ends typing into a row, and disarms one; so does the
     // row becoming unavailable.
@@ -1078,14 +1121,9 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             }
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
-        // X or S: "Save for…", whose last line removes. On a row that can't
-        // be saved, the pad's X takes a changed value back, as Del does.
+        // X or S: a game's own value is handed back to what it follows.
         (Press::SaveFor, _) => {
-            if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
-                cx.out.push(Event::SaveFor(r.id.clone()));
-            } else if let Some(r) =
-                row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad && !matches!(layout, Layout::Dock(_)))
-            {
+            if let Some(r) = row.filter(|r| r.changed.is_some()) {
                 cx.out.push(Event::Remove(r.id.clone()));
             }
         }

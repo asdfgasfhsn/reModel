@@ -14,9 +14,12 @@
 //! - fp0-fp3 hold `f64` rather than 80-bit extended values.
 //! - A NaN an operation gives is made here ([`Cpu::nan_result`]), not left to
 //!   the host's processor or its maths library, which differ in it.
-//! - Faults stop execution with `Stop::Fault` instead of entering the fault
-//!   table; the handlers in this ROM only print a message and halt.
+//! - One fault is delivered to the game: the arithmetic zero-divide
+//!   ([`Cpu::zero_divide`]), when the game's fault table gives it a handler
+//!   that returns. Every other fault stops execution with `Stop::Fault`, as
+//!   does a zero-divide the game could not go on from.
 
+use crate::cost::{Costs, Meter, LINES};
 use crate::{decode, Flow, Insn, InsnRef, MemRef, Operand};
 use std::rc::Rc;
 
@@ -28,6 +31,11 @@ pub trait Bus {
     fn write8(&mut self, addr: u32, v: u8);
     fn write16(&mut self, addr: u32, v: u16);
     fn write32(&mut self, addr: u32, v: u32);
+    /// An interrupt was taken (`interrupted`: in that state already). The
+    /// board charges it with the next instruction.
+    fn interrupt_taken(&mut self, _interrupted: bool) {}
+    /// The `ret` running returns from an interrupt, which takes longer.
+    fn interrupt_returned(&mut self) {}
     /// Side-effect-free instruction fetch. `None` for unmapped/non-code.
     fn fetch(&self, addr: u32) -> Option<u32>;
     /// True if `addr` is read-only memory, so decoded instructions there
@@ -44,8 +52,10 @@ pub trait Host: Bus {
     fn at(&mut self, _ip: u32) {}
     /// Called after each instruction retires (everything that happens
     /// between instructions: timers, other processors, interrupt lines).
-    /// False makes recompiled code return to its caller.
-    fn retire(&mut self, cpu: &mut Cpu) -> bool;
+    /// The instruction took `clocks` ([`crate::cost`]), besides what the
+    /// machine itself held it up. False makes recompiled code return to its
+    /// caller.
+    fn retire(&mut self, cpu: &mut Cpu, clocks: u32) -> bool;
 }
 
 /// Decoded-instruction cache covers the low 2 MB (Model 2 program ROM).
@@ -77,6 +87,102 @@ const CC_GREATER: u32 = 0b001;
 const CC_EQUAL: u32 = 0b010;
 const CC_LESS: u32 = 0b100;
 
+/// Whether the procedure at `start` can reach a `ret` of its own: a handler
+/// that says what happened and then stays there, itself or in a procedure
+/// it calls (`dynabb97`'s), can not. Nor can one with a loop that moves
+/// nothing on ([`waits`]). `known` holds the procedures already
+/// looked at (one being looked at counts as returning); calls by address
+/// only are followed. A `bal` comes back to the next word or past a string
+/// written after it (`vf2`'s handlers print that way: the routine returns
+/// to the word after the string's NUL).
+fn returns(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32, bool>) -> bool {
+    if let Some(&r) = known.get(&start) {
+        return r;
+    }
+    if known.len() >= 64 {
+        return true;
+    }
+    known.insert(start, true);
+    let r = reaches_ret(bus, start, known);
+    known.insert(start, r);
+    r
+}
+
+fn reaches_ret(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32, bool>) -> bool {
+    let mut found = false;
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![start];
+    while let Some(a) = todo.pop() {
+        if seen.len() >= 1024 || !seen.insert(a) || bus.fetch(a).is_none() {
+            continue;
+        }
+        let insn = decode(a, |x| bus.fetch(x));
+        if let Flow::Jump(t) | Flow::Branch(t) = insn.flow {
+            if t <= a && waits(bus, t, a) {
+                return false;
+            }
+        }
+        match insn.flow {
+            Flow::Return => found = true,
+            Flow::Jump(t) => todo.push(t),
+            Flow::Branch(t) => todo.extend([t, insn.next()]),
+            Flow::IndirectJump | Flow::Invalid => {}
+            Flow::Next | Flow::CondFault | Flow::SysCall | Flow::IndirectCall => todo.push(insn.next()),
+            Flow::Call(t) => {
+                if returns(bus, t, known) {
+                    todo.push(insn.next());
+                }
+            }
+            Flow::Link(_) | Flow::IndirectLink => {
+                todo.push(insn.next());
+                todo.extend(past_string(bus, insn.next()));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the loop from `top` back to the branch at `end` can not be seen
+/// to end: none of its instructions moves a register on from its own value
+/// (a count, a pointer), so it waits for something else to change what it
+/// reads, as `srallyc`'s handler does for a word nothing counts down.
+fn waits(bus: &impl Bus, top: u32, end: u32) -> bool {
+    // (A body too long to look through can not be seen to end.)
+    let mut a = top;
+    while a <= end && end - top < 0x4000 {
+        let insn = decode(a, |x| bus.fetch(x));
+        if let Some((&Operand::Reg(to), from)) = insn.operands.split_last() {
+            let reads = from.iter().any(|o| match *o {
+                Operand::Reg(r) => r == to,
+                Operand::Mem(MemRef::Base { abase, .. }) => abase == to,
+                Operand::Mem(MemRef::Index { index, .. }) => index == to,
+                Operand::Mem(MemRef::BaseIndex { abase, index, .. }) => abase == to || index == to,
+                _ => false,
+            });
+            if reads {
+                return false;
+            }
+        }
+        a = insn.next();
+    }
+    true
+}
+
+/// The word after the text at `at`, if there is text there: printable
+/// characters ending in a NUL.
+fn past_string(bus: &impl Bus, at: u32) -> Option<u32> {
+    for i in 0..128 {
+        let a = at.wrapping_add(i);
+        let c = (bus.fetch(a & !3)? >> (8 * (a & 3))) as u8;
+        match c {
+            0 if i > 0 => return Some((a | 3).wrapping_add(1)),
+            b' '..=b'~' | b'\n' | b'\r' | b'\t' => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaultKind {
     Operation,
@@ -87,6 +193,38 @@ pub enum FaultKind {
     Conditional,
     /// `ret` with a return type this model doesn't handle.
     BadReturn(u32),
+}
+
+/// A fault the game's own handler took ([`Cpu::zero_divide`]), once it is
+/// known what the handler did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handled {
+    /// The faulting instruction, and the handler.
+    pub ip: u32,
+    pub handler: u32,
+    /// The handler reinitialised the processor (the game starts over)
+    /// instead of returning.
+    pub restarted: bool,
+}
+
+impl Handled {
+    /// The line for the logs, `set` being the game's.
+    fn line(&self, set: &str) -> String {
+        let did = if self.restarted { "restarted the game" } else { "returned, and the game goes on" };
+        format!("fault         {set}: zero-divide at {:#x}; the game's handler at {:#x} {did}", self.ip, self.handler)
+    }
+}
+
+/// Say `fault` once a site in this process: a second machine on the same
+/// game (run-ahead's, a linked one) meets it too.
+fn say_once(set: &'static str, fault: Handled) {
+    static SAID: std::sync::Mutex<Vec<(&str, u32)>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&(set, fault.ip)) {
+        said.push((set, fault.ip));
+        // (The player copies this into play.log.)
+        eprintln!("{}", fault.line(set));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,12 +265,32 @@ pub struct Cpu {
     pub locals: LocalCache,
     /// IAC messages other than the ones handled here, for diagnostics.
     pub unhandled_iac: Vec<[u32; 4]>,
+    /// The game's set id, for the lines about its faults.
+    pub set: &'static str,
+    /// Whether the game's fault handler may be entered at all. On for a CPU
+    /// on its own; a machine turns it off for a game whose handler no run
+    /// has shown to come back.
+    pub enter_faults: bool,
+    /// The faults its handlers took, a site once. (Neither this nor
+    /// `in_fault` is saved: they are for the logs only.)
+    pub faults: Vec<Handled>,
+    /// The fault whose handler is running: its instruction and the handler.
+    in_fault: Option<(u32, u32)>,
     icache: Vec<Option<Rc<Insn>>>,
     /// Decoded instructions in writable memory (code the game copied to
     /// RAM, as `srallyc` runs), in pages of [`RAM_PAGE_SLOTS`] slots. An
     /// entry keeps the words it was decoded from and is used only while
     /// memory still holds them.
     ram_cache: Vec<Option<Box<[RamSlot]>>>,
+    /// How instructions are charged ([`Cpu::set_costs`]), what charging them
+    /// keeps, and the clocks of the instruction last interpreted.
+    costs: Costs,
+    meter: Option<Meter>,
+    pub last_cost: u32,
+    /// The lines the chip's instruction cache holds, by slot (unused with
+    /// flat costs). Not in [`State`](state::State), which every board's save
+    /// files share: the machine saves them where they count.
+    pub tags: [u32; LINES],
 }
 
 /// A decoded instruction from writable memory, with its second word.
@@ -166,9 +324,34 @@ impl Cpu {
             icount: 0,
             locals: LocalCache::default(),
             unhandled_iac: Vec::new(),
+            set: "",
+            enter_faults: true,
+            faults: Vec::new(),
+            in_fault: None,
             icache: Vec::new(),
             ram_cache: Vec::new(),
+            costs: Costs::FLAT,
+            meter: None,
+            last_cost: Costs::FLAT.flat,
+            tags: [u32::MAX; LINES],
         }
+    }
+
+    /// Charge instructions as `costs` says (from power-on: three clocks each).
+    pub fn set_costs(&mut self, costs: Costs) {
+        self.costs = costs;
+        self.meter = (costs.flat == 0).then(|| Meter::new(costs));
+        self.last_cost = costs.flat;
+    }
+
+    pub fn costs(&self) -> Costs {
+        self.costs
+    }
+
+    /// For recompiled code: [`crate::cost::touch`].
+    #[inline(always)]
+    pub fn touch(&mut self, line: u32, miss: u32) -> u32 {
+        crate::cost::touch(&mut self.tags, line, miss)
     }
 
     /// Hardware reset: SAT at 0, PRCB pointer at 4, first IP at 12.
@@ -176,12 +359,15 @@ impl Cpu {
         let sat = 0;
         let prcb = bus.read32(4);
         let ip = bus.read32(12);
+        self.in_fault = None;
         self.reinit(bus, sat, prcb, ip);
     }
 
     /// Initialise from a SAT/PRCB pair, as on reset or an IAC reinit.
     /// The first frame sits at the interrupt stack (PRCB+24).
     fn reinit(&mut self, bus: &mut impl Bus, sat: u32, prcb: u32, ip: u32) {
+        // (A fault handler that ends here has restarted the game.)
+        self.fault_done(true);
         self.sat = sat;
         self.prcb = prcb;
         self.int_table = bus.read32(prcb + 20);
@@ -266,6 +452,7 @@ impl Cpu {
             if self.pending[w] == 0 {
                 self.pending_words &= !(1 << w);
             }
+            bus.interrupt_taken(self.pc & PC_INTERRUPTED != 0);
             self.take_interrupt(bus, v, level);
         }
     }
@@ -283,6 +470,64 @@ impl Cpu {
         self.pc =
             (self.pc & !(PC_PRIORITY_MASK | PC_TRACE)) | (level << PC_PRIORITY_SHIFT) | PC_INTERRUPTED | PC_SUPERVISOR;
         self.ip = handler;
+    }
+
+    /// The divide at `at` has a zero divisor: the arithmetic zero-divide
+    /// fault (80960KB Programmer's Reference Manual, 270567-001, ch. 9).
+    /// The divide is not executed, so its destination is as it was, and the
+    /// handler's `ret` goes on at `next`. The implicit call of a
+    /// local-procedure entry: a 48-byte fault record on the current stack
+    /// (process controls at +32, arithmetic controls at +36, type and
+    /// subtype at +40, the divide's address at +44), then a frame above it
+    /// with return status 001, from which `ret` restores the arithmetic
+    /// controls.
+    ///
+    /// A handler that restarts the game (a reinitialise IAC) would be noted
+    /// as that; no game entered has been seen to. Either way the logs get a
+    /// line ([`Handled`]).
+    ///
+    /// An error, stopping as before, unless the game's handler is one to
+    /// enter ([`Cpu::enter_faults`]) and could come back: not with no table,
+    /// no entry, one of the system-procedure kind (none seen), no `ret` to
+    /// reach, or a loop on the way that nothing is seen to end.
+    ///
+    /// The chip reads the table's address from the PRCB when it initialises
+    /// and keeps it; here it is read when needed, so that save states keep
+    /// their form.
+    #[cold]
+    fn zero_divide(&mut self, bus: &mut impl Bus, at: u32, next: u32) -> Result<(), FaultKind> {
+        /// The arithmetic faults' entry: type 3, two words an entry.
+        const ENTRY: u32 = 3 * 8;
+        /// Type 3 (arithmetic), subtype 2 (zero-divide), no flags.
+        const KIND: u32 = 0x0003_0002;
+        let table = bus.read32(self.prcb.wrapping_add(40));
+        let handler = if table == 0 { 0 } else { bus.read32(table.wrapping_add(ENTRY)) };
+        let enter = self.enter_faults && handler != 0 && handler & 3 == 0;
+        if !enter || !returns(bus, handler, &mut Default::default()) {
+            return Err(FaultKind::ZeroDivide);
+        }
+        let fp = (self.r[SP].wrapping_add(48 + 63)) & !63;
+        let (pc, ac) = (self.pc, self.ac);
+        self.push_frame(bus, next, fp, 1);
+        bus.write32(fp - 16, pc);
+        bus.write32(fp - 12, ac);
+        bus.write32(fp - 8, KIND);
+        bus.write32(fp - 4, at);
+        self.ip = handler;
+        self.in_fault = Some((at, handler));
+        Ok(())
+    }
+
+    /// The handler of the fault being handled, if any, has returned or
+    /// restarted the game: note it and say so.
+    #[cold]
+    fn fault_done(&mut self, restarted: bool) {
+        let Some((ip, handler)) = self.in_fault.take() else { return };
+        if self.faults.iter().all(|f| f.ip != ip) {
+            let fault = Handled { ip, handler, restarted };
+            self.faults.push(fault);
+            say_once(self.set, fault);
+        }
     }
 
     /// Save the current frame's locals in the cache and open a new frame
@@ -357,6 +602,11 @@ impl Cpu {
             1 | 7 => {
                 let pc = bus.read32(frame - 16);
                 let ac = bus.read32(frame - 12);
+                if ret_type == 7 {
+                    bus.interrupt_returned();
+                } else {
+                    self.fault_done(false);
+                }
                 restore(self, bus);
                 self.ac = ac;
                 // Only supervisor code may restore the full process controls.
@@ -493,6 +743,16 @@ impl Cpu {
         }
     }
 
+    /// Global or local register `n` (0 to 31: r0-r15, then g0-g15).
+    pub fn reg(&self, n: u8) -> u32 {
+        self.r[usize::from(n & 31)]
+    }
+
+    /// The address a memory operand names now.
+    pub fn effective_address(&self, m: &MemRef) -> u32 {
+        self.ea(m)
+    }
+
     pub fn decode_at(&self, bus: &impl Bus) -> Insn {
         decode(self.ip, |a| bus.fetch(a))
     }
@@ -554,6 +814,9 @@ impl Cpu {
     pub fn step_insn(&mut self, bus: &mut impl Bus) -> Result<(u32, Flow), Stop> {
         let insn = self.fetch_insn(bus);
         let ip = self.ip;
+        if let Some(m) = &mut self.meter {
+            self.last_cost = m.charge(&insn, &mut self.tags);
+        }
         self.exec(bus, &insn.view()).map_err(|kind| Stop::Fault { kind, ip })?;
         self.icount += 1;
         Ok((ip, insn.flow))
@@ -791,6 +1054,16 @@ impl Cpu {
                     self.set_cc(CC_EQUAL);
                 }
             }
+            // dmovt: move, and test the low byte for an ASCII digit. The
+            // instruction's page (270567-001, p. 11-56) gives 000 for a
+            // digit and 010 otherwise, chapter 6's overview the reverse;
+            // `vf2` reads numbers with `dmovt; bo`, leaving on a
+            // non-digit, as the page has it.
+            0x644 => {
+                let v = s1();
+                self.set(&ops[1], v);
+                self.set_cc(if (v as u8).is_ascii_digit() { 0 } else { CC_EQUAL });
+            }
             0x645 => {
                 let (mask, src) = (s1(), s2());
                 let old = self.ac;
@@ -842,7 +1115,7 @@ impl Cpu {
             0x671 => {
                 let divisor = s1() as u64;
                 if divisor == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 let lo = match ops[1] {
                     Operand::Reg(r) => r as usize,
@@ -857,14 +1130,14 @@ impl Cpu {
             0x708 | 0x70b => {
                 let (a, b) = (s1(), s2());
                 if a == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 dst3!(if full == 0x70b { b / a } else { b % a })
             }
             0x748 | 0x749 | 0x74b => {
                 let (a, b) = (s1() as i32, s2() as i32);
                 if a == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 let v = match full {
                     0x74b => b.wrapping_div(a),

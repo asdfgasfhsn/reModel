@@ -46,14 +46,17 @@ pub(super) const UNDER_TABS: f32 = grid::BAR_H + 18.0 + grid::SUB_H + 8.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pal().ground);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pal().ground);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
     let (list, panel) = columns(screen, s, page.stage);
-    let body_bottom = if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, foot) } else { foot };
-    cx.foot = body_bottom;
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
+    let under_tabs = page.sub_page.is_some() || !page.sub_tabs.is_empty();
+    let list_top = y + if under_tabs { (grid::SUB_H + 8.0) * s } else { 0.0 };
+    let body_bottom =
+        if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, (list_top, foot)) } else { foot };
+    cx.foot = body_bottom;
     let x = list.x_range();
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
         let line = Rect::from_x_y_ranges(x, y..=y + grid::SUB_H * s);
@@ -114,7 +117,7 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
 }
 
 /// A sub-page's line: where Back goes, and the sub-tabs.
-fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
+pub(super) fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
     // The rows' column, and on their names' edge.
     let pad = (LIST_PAD * s).round();

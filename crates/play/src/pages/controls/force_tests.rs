@@ -6,7 +6,7 @@ use super::force_scenes::G29;
 use super::scenes::{Desk, WHEEL};
 use super::*;
 use crate::kit::limits::problems;
-use crate::kit::Value;
+use crate::kit::{Input, Kit, Value};
 use crate::wheel_force::{Cause, Push, Saved, Stage, Stop};
 use romset::bindings::joy::Element;
 use romset::bindings::Capture as Pressed;
@@ -106,7 +106,7 @@ fn n1_on_windows_a_turn_of_the_wheel_is_not_an_answer() {
     d.force_run(1300);
     assert!(asking(&d));
     let step = format!("{:?}", d.screen().layout);
-    assert!(!step.contains("Turn the wheel") && step.contains("use the buttons below"), "{step}");
+    assert!(!step.contains("Turn the wheel") && step.contains("choose I felt nothing"), "{step}");
     for right in [false, true] {
         d.turn_and_hold(right);
         assert!(asking(&d) && d.force.run().unwrap().test().first().is_none(), "{right}");
@@ -182,18 +182,23 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 }
 
 #[test]
-fn f4_on_windows_the_settings_start_low_and_the_first_centring_is_told() {
+fn on_windows_the_settings_start_at_30_and_little_centring() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(5), Some(0)));
-    d.act(Event::Button(1));
-    assert!(saved(&d).on, "{:?}", saved(&d));
-    d.said.clear();
-    d.act(Event::Set("wheel-centring".into(), Value::Number(5.0)));
-    assert!(words(&d).contains("did not try centring"), "{}", words(&d));
-    d.said.clear();
-    d.act(Event::Set("wheel-centring".into(), Value::Number(10.0)));
-    assert!(!words(&d).contains("did not try"), "once: {}", words(&d));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
+    assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
+}
+
+#[test]
+fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
+    let mut d = windows();
+    let mut old = saved(&d);
+    (old.strength, old.centring) = (Some(5), Some(0));
+    let key = d.force.here().expect("a wheel").key;
+    d.rig.j.set_wheel(key, old).unwrap();
+    d.reach_strength_step();
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
 }
 
 #[test]
@@ -205,7 +210,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may pull as well") && help.contains("30% limit is of what reModel sends"), "{help}");
+    assert!(help.contains("may centre by itself too, past the 60% limit"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -228,10 +233,11 @@ fn windows_says_it_is_untried_and_sends_half() {
     d.open_force();
     let help = |r: &Row| format!("{} {}", r.help, r.scope_line.as_deref().unwrap_or(""));
     let page: String = rows(&mut d).iter().map(help).collect();
-    assert!(page.contains("never tried on a real wheel"), "{page}");
+    assert!(page.contains("barely tried on real wheels"), "{page}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
-    assert!(step.contains("30% of its strength"), "{step}");
+    assert!(step.contains("60% of its strength"), "{step}");
+    assert!(step.contains("stay on until the wheel's power is cut"), "{step}");
 }
 
 #[test]
@@ -259,7 +265,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.force_run(400);
     assert_eq!(d.rests(), 0, "let go once chosen");
     assert_eq!(saved(&d).stop, Stop::Button(B(7)));
-    assert!(!saved(&d).on && !saved(&d).tested);
+    assert!(saved(&d).on && saved(&d).tested, "passed here");
     // Another button tries it; the stop button stops the try.
     d.wheel_button(2);
     d.force_run(3100);
@@ -299,16 +305,18 @@ fn nothing_felt_and_answers_that_disagree() {
     d.start_test();
     d.act(Event::Button(0));
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
-    assert_eq!(d.force.run().unwrap().test().level(), 0.15);
+    d.act(Event::Button(2));
+    assert_eq!(d.force.run().unwrap().test().level(), 0.25);
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
+    d.act(Event::Button(2));
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
+    d.act(Event::Button(2));
     assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
     // Start again, and both pushes the same way.
     d.act(Event::Button(0));
     assert_eq!(stage(&d), Stage::Before);
+    // (Go on waits for the wheel to be open again.)
+    d.force_run(20);
     d.act(Event::Button(0));
     d.after_push();
     d.act(Event::Button(0));
@@ -320,8 +328,8 @@ fn nothing_felt_and_answers_that_disagree() {
 }
 
 #[test]
-fn leaving_at_any_step_leaves_it_off_and_untested() {
-    for at in STEPS {
+fn leaving_before_it_is_passed_leaves_it_off_and_untested() {
+    for at in STEPS.into_iter().filter(|at| !["strength", "trying"].contains(at)) {
         let mut d = reach(at);
         assert_eq!(d.act(Event::Back), [Outcome::Focus("wheel-force".into())], "{at}");
         left_off(&mut d, at);
@@ -339,8 +347,8 @@ fn leaving_at_any_step_leaves_it_off_and_untested() {
 }
 
 #[test]
-fn unplugging_at_any_step_ends_it() {
-    for at in STEPS {
+fn unplugging_before_it_is_passed_ends_it_off() {
+    for at in STEPS.into_iter().filter(|at| !["strength", "trying"].contains(at)) {
         let mut d = reach(at);
         d.rig.unplug(WHEEL);
         d.force_run(50);
@@ -460,7 +468,11 @@ fn testing_again_turns_it_off_until_it_passes() {
     d.act(Event::Button(1));
     d.open_force();
     d.act(Event::Activate("wheel-test".into()));
+    d.force_run(20);
     assert_eq!(stage(&d), Stage::Before);
+    assert!(saved(&d).on && saved(&d).tested, "nothing has pushed yet");
+    d.act(Event::Button(0));
+    d.run(20);
     assert!(!saved(&d).on && !saved(&d).tested);
 }
 
@@ -474,6 +486,7 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
         let Control::Info { value } = r.control else { panic!() };
         value
     };
+    d.running = true;
     assert_eq!(status(&mut d), "On · paused with the game");
     d.force.stop_key();
     assert_eq!(status(&mut d), "Stopped with Button 8");
@@ -645,18 +658,24 @@ fn w7_opening_the_page_looks_at_the_wheel_again() {
     assert_eq!(status_row(&mut d).0, "Not tested yet");
 }
 
-/// Where there is no wheel force (macOS), the page says so and nothing arms.
+/// Where there is no wheel force (macOS) there is no row.
 #[test]
-#[cfg_attr(force_feedback, ignore = "this system has wheel force")]
-fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
+fn where_there_is_no_wheel_force_there_is_no_row() {
     let mut d = desk();
     d.force.on_system("macos");
-    d.open_force();
-    assert!(format!("{:?}", d.screen().layout).contains("Not on macOS yet"));
-    d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
-    d.force_run(100);
-    assert!(d.force.run().is_none(), "no test to run");
-    // Even with settings brought over from another system.
+    d.game = None;
+    d.run(20);
+    assert!(super::force::row(&d.view()).is_none());
+}
+
+/// Nor does anything arm there, even with settings brought over from another
+/// system.
+#[test]
+#[cfg_attr(force_feedback, ignore = "this system has wheel force")]
+fn where_there_is_no_wheel_force_nothing_arms() {
+    let mut d = desk();
+    d.force.on_system("macos");
+    d.run(20);
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
@@ -665,4 +684,449 @@ fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
+}
+
+/// The force is the wheel's: a game's own settings only say where it is, in
+/// the words of where the player is.
+#[test]
+fn game_settings_point_to_settings_for_the_wheel_s_force() {
+    let mut d = desk();
+    d.run(20);
+    for (running, place) in [(false, "In Settings"), (true, "In reModel settings")] {
+        d.running = running;
+        let row = super::force::row(&d.view()).expect("a row");
+        assert!(matches!(&row.control, Control::Info { value } if value == place), "{:?}", row.control);
+        assert_ne!(row.id, super::force::ROW, "nothing to follow from here");
+    }
+}
+
+/// The sizes the kit is drawn at.
+const SIZES: [(f32, f32); 6] =
+    [(1024.0, 768.0), (1280.0, 720.0), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1080.0), (3440.0, 1440.0)];
+
+fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
+    let screen = d.screen();
+    // (Long enough for a scroll to the focus to have run.)
+    for n in 0..60 {
+        let input = egui::RawInput {
+            time: Some(f64::from(n) * 0.05),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            kit.show(ui.ctx(), &screen, &Input::default());
+        });
+        out.textures_delta.clear();
+    }
+}
+
+/// Before the first push the safety rules are all there to read, whole,
+/// without scrolling, at every size.
+#[test]
+fn the_safety_rules_are_all_on_screen_before_the_first_push() {
+    for os in ["linux", "windows"] {
+        for size in SIZES.into_iter().chain([(852.0, 480.0)]) {
+            let mut d = desk();
+            d.force.on_system(os);
+            d.start_test();
+            assert_eq!(stage(&d), Stage::Before);
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut kit = Kit::default();
+            draw(&mut d, &ctx, &mut kit, size);
+            // (The hint bar is 48 design points high.)
+            let foot = size.1 - 48.0 * crate::theme::scale_for(size.1);
+            // (The bar is 60: what has scrolled is under it.)
+            let head = 60.0 * crate::theme::scale_for(size.1);
+            let plug = (os == "windows").then_some("plug");
+            let words = [
+                "will move",
+                "after a warning",
+                "Both hands",
+                "thumbs outside",
+                "children and pets",
+                "F10 stops it",
+                "Go on",
+                "Leaving now",
+            ];
+            let crash = (os == "windows").then_some("power is cut");
+            for word in words.into_iter().chain(plug).chain(crash) {
+                let at = format!("{os} at {size:?}: {word}");
+                let (ink, cut) = kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
+                assert!(!cut, "{at}: cut short");
+                assert!(ink.top() >= head && ink.bottom() <= foot, "{at}: {ink:?} outside {head}..{foot}");
+                assert!(ink.left() >= 0.0 && ink.right() <= size.0, "{at}: {ink:?}");
+            }
+            assert_eq!(kit.cut_short(), Vec::<String>::new(), "{os} at {size:?}");
+        }
+    }
+}
+
+/// Every row of the page, in every state of the wheel, has its help whole.
+#[test]
+fn the_force_page_s_help_is_whole_at_every_size() {
+    type Make = fn(&mut Desk);
+    let states: [(&str, Make); 6] = [
+        ("new", |_| {}),
+        ("passed", |d| {
+            d.reach_strength_step();
+            d.act(Event::Button(1));
+        }),
+        ("windows", |d| d.force.on_system("windows")),
+        ("off for the run", |d| d.force.cli = Some(false)),
+        ("switch at PS4", |d| {
+            d.force_wheel((0x046d, 0xc260), "Logitech G29");
+        }),
+        ("direct drive", |d| {
+            d.force_wheel((0x0eb7, 0x0001), "A base");
+        }),
+    ];
+    let mut cut = std::collections::BTreeSet::new();
+    for (name, make) in states {
+        let mut d = desk();
+        make(&mut d);
+        d.open_force();
+        let ids: Vec<String> = rows(&mut d).into_iter().map(|r| r.id).collect();
+        assert!(!ids.is_empty(), "{name}");
+        for size in SIZES {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut kit = Kit::default();
+            for id in &ids {
+                kit.focus(id);
+                draw(&mut d, &ctx, &mut kit, size);
+                cut.extend(kit.cut_short().into_iter().map(|t| format!("{name} {size:?} {id}: {t}")));
+                if id == super::force::ROW {
+                    let line = kit.drawn("Experimental");
+                    assert!(line.is_some_and(|l| !l.1), "{name} {size:?}: no experimental line, {line:?}");
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} cut short:\n{}", cut.len(), cut.into_iter().collect::<Vec<_>>().join("\n"));
+}
+
+/// The direction step's level, and whether the screen says `text`.
+fn at_level(d: &mut Desk, text: &str) -> (f32, bool) {
+    let level = d.force.run().expect("a run").test().level();
+    (level, format!("{:?}", d.screen().layout).contains(text))
+}
+
+#[test]
+fn a_wheel_that_takes_every_push_and_never_moves_ends_at_35_with_what_to_check() {
+    for (os, switch) in [("linux", "the switch at PS3"), ("windows", "the switch at PS4")] {
+        let mut d = desk();
+        d.force.on_system(os);
+        d.start_test();
+        d.act(Event::Button(0));
+        for level in [0.15, 0.25, 0.35] {
+            d.after_push();
+            assert_eq!(at_level(&mut d, "reModel saw no movement"), (level, true), "{os}");
+            d.act(Event::Button(2));
+        }
+        assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")), "{os}");
+        assert_eq!(at_level(&mut d, switch), (0.35, true));
+        assert!(at_level(&mut d, "What to check").1);
+    }
+}
+
+#[test]
+fn the_wheel_s_buttons_alone_never_push_at_one_level_for_ever() {
+    let mut d = desk();
+    d.start_test();
+    d.wheel_button(1);
+    let mut levels = Vec::new();
+    for _ in 0..10 {
+        d.after_push();
+        if matches!(stage(&d), Stage::Failed(_)) {
+            break;
+        }
+        levels.push(d.force.run().unwrap().test().level());
+        d.wheel_button(1);
+        assert!(!asking(&d), "warned before anything more is sent, or failed");
+    }
+    assert_eq!(levels, [0.15, 0.15, 0.25, 0.25, 0.35, 0.35]);
+    assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
+}
+
+#[test]
+fn a_wheel_that_moves_is_asked_about_as_before() {
+    let mut d = desk();
+    pushing(&mut d);
+    d.rig.set(WHEEL, Element::axis(0), -0.1);
+    d.force_run(1300);
+    assert!(asking(&d));
+    assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
+    assert!(at_level(&mut d, "Which way did the wheel push?").1);
+    // A wheel button asks for the same push, however often.
+    for _ in 0..3 {
+        d.wheel_button(1);
+        d.rig.set(WHEEL, Element::axis(0), 0.0);
+        d.force_run(3100);
+        d.rig.set(WHEEL, Element::axis(0), -0.1);
+        d.force_run(1300);
+        assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
+    }
+}
+
+#[test]
+fn every_push_and_answer_is_in_the_log() {
+    crate::wheel_force::run::LOGGED.with_borrow_mut(Vec::clear);
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    d.act(Event::Button(2));
+    d.after_push();
+    d.force.end_run();
+    let log = crate::wheel_force::run::LOGGED.with_borrow(|l| l.join("\n"));
+    for wanted in [
+        "on Logitech G29 046d:c24f: constant yes",
+        "input: go on",
+        "push 1 left 15%: sent peak 15.0%",
+        "axis moved 0.0 degrees",
+        "answered: nothing",
+        "push 2 left 25%: sent peak 25.0%",
+        "left at step 2 of 4",
+    ] {
+        assert!(log.contains(wanted), "{wanted:?} in {log}");
+    }
+}
+
+#[test]
+fn go_on_waits_until_the_wheel_is_open() {
+    let mut d = desk();
+    d.open_force();
+    d.device.set_slow();
+    d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
+    d.force_run(20);
+    assert!(format!("{:?}", d.screen().layout).contains("Opening the wheel"));
+    d.act(Event::Button(0));
+    d.wheel_button(1);
+    assert_eq!(stage(&d), Stage::Before);
+}
+
+/// Whether the wheel's saved settings have force on and passed.
+fn kept_on(d: &Desk) -> (bool, bool) {
+    (saved(d).on, saved(d).tested)
+}
+
+#[test]
+fn a_passed_test_left_any_way_has_force_on() {
+    type Way = (&'static str, fn(&mut Desk));
+    let ways: [Way; 8] = [
+        ("B or Esc", |d| {
+            d.act(Event::Back);
+        }),
+        ("the screens put away", |d| d.force.end_run()),
+        ("Keep it on", |d| {
+            d.act(Event::Button(1));
+        }),
+        ("after a try", |d| {
+            d.act(Event::Button(0));
+            d.force_run(10_000);
+            d.act(Event::Back);
+        }),
+        ("the wheel's own buttons", |d| {
+            d.wheel_button(2);
+            d.force.end_run();
+        }),
+        ("unplugged", |d| {
+            d.rig.unplug(WHEEL);
+            d.run(40);
+        }),
+        ("the stop button, then leaving", |d| {
+            d.wheel_button(7);
+            d.act(Event::Back);
+        }),
+        ("a second wheel alike", |d| {
+            d.rig.plug_usb(77, G29, "Logitech G29", &[(Element::axis(0), 0.0)]);
+            d.run(40);
+        }),
+    ];
+    for (way, leave) in ways {
+        let mut d = desk();
+        d.reach_strength_step();
+        assert_eq!(kept_on(&d), (true, true), "{way}: on once passed");
+        leave(&mut d);
+        d.run(20);
+        assert_eq!(kept_on(&d), (true, true), "{way}");
+    }
+}
+
+#[test]
+fn the_player_may_still_leave_it_off_and_is_told() {
+    // "Turn it off": the pass is kept.
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Button(2));
+    assert!(d.force.run().is_none());
+    assert_eq!(kept_on(&d), (false, true));
+    d.run(20);
+    assert!(format!("{:?}", d.screen().layout).contains("Off: turned off here"));
+
+    // The stop key: on, and stopped until turned on again.
+    let mut d = desk();
+    d.reach_strength_step();
+    d.force.stop_pressed(Stop::F10);
+    d.run(20);
+    assert!(d.force.run().is_none() && d.force.stopped());
+    assert_eq!(kept_on(&d), (true, true));
+    assert!(format!("{:?}", d.screen().layout).contains("Stopped with F10"));
+}
+
+#[test]
+fn a_strength_chosen_on_the_last_step_is_kept_however_it_is_left() {
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Set("wheel-strength".into(), Value::Number(45.0)));
+    d.act(Event::Back);
+    assert_eq!(saved(&d).strength, Some(45));
+}
+
+#[test]
+fn a_test_left_on_its_first_screen_changes_nothing() {
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+    d.force_run(20);
+    let before = saved(&d);
+    d.act(Event::Activate("wheel-test".into()));
+    d.force_run(20);
+    d.act(Event::Button(1));
+    assert!(d.force.run().is_none());
+    assert_eq!(saved(&d), before);
+    // Past it, the old pass is gone until this one passes.
+    d.act(Event::Activate("wheel-test".into()));
+    d.force_run(20);
+    d.act(Event::Button(0));
+    d.run(20);
+    assert_eq!(kept_on(&d), (false, false));
+}
+
+#[test]
+fn the_pause_menu_says_what_force_is_doing() {
+    use super::force::paused;
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+    let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
+    let play = |d: &mut Desk, wheel: &crate::wheel_force::Steering| {
+        d.force.start();
+        d.force.frame(1, &[], true, Some(wheel));
+        paused(&d.force)
+    };
+    // (No wheel force on macOS: the row says so.)
+    let on = if crate::wheel_force::supported() { "On" } else { "Not available" };
+    assert_eq!(play(&mut d, &wheel).as_deref(), Some(on));
+    d.force.stop_pressed(Stop::F10);
+    assert!(d.force.stopped(), "the menu's row turns it on again");
+    d.force.resume();
+    for (on, tested, says) in [(false, true, "Off: turned off"), (false, false, "Off: not tested")] {
+        (wheel.saved.on, wheel.saved.tested) = (on, tested);
+        d.force.kept(wheel.saved);
+        assert_eq!(play(&mut d, &wheel).as_deref(), Some(says));
+    }
+}
+
+/// `indy500` started on `d`'s devices: whether the wheel gets force.
+fn force_in_a_game(d: &mut Desk) -> bool {
+    d.force.leave();
+    d.force.start();
+    let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
+    d.force.frame(1, &[], true, Some(&wheel));
+    d.force.live()
+}
+
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_test_from_the_launcher_reaches_the_game_in_that_run_and_the_next() {
+    let dir = std::env::temp_dir().join(format!("remodel-wheel-launcher-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fresh = || {
+        let mut d = Desk::new("indy500");
+        d.rig.j = crate::joy::Joy::load(dir.clone());
+        // (The launcher's settings: no game.)
+        d.game = None;
+        d
+    };
+    let mut d = fresh();
+    d.force_wheel(G29, "Logitech G29");
+    d.reach_strength_step();
+    d.act(Event::Back);
+    d.run(20);
+    assert!(force_in_a_game(&mut d), "the same run");
+    d.rig.j.save().unwrap();
+
+    let mut d = fresh();
+    // (As a game is started: its bindings over the profile just read.)
+    let profile = d.rig.j.profile(romset::Cabinet::Driving);
+    d.rig.b = romset::bindings::Bindings::with_profile(&romset::games::INDY500.controls, profile, "", &[]);
+    let values = [(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::axis(2), 1.0)];
+    d.rig.plug_usb(WHEEL, G29, "Logitech G29", &values);
+    d.run(40);
+    d.rig.set(WHEEL, Element::axis(0), 0.1);
+    d.run(40);
+    assert_eq!(kept_on(&d), (true, true), "read back");
+    assert!(force_in_a_game(&mut d), "a new run");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn go_on_pressed_while_the_wheel_opens_goes_on_once_it_is_open() {
+    for wheel_button in [false, true] {
+        let mut d = desk();
+        d.open_force();
+        d.device.set_delay(1500);
+        d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
+        d.run(20);
+        assert!(!d.force.run().unwrap().ready(), "still opening");
+        if wheel_button {
+            d.wheel_button(1);
+        } else {
+            d.act(Event::Button(0));
+        }
+        assert_eq!(stage(&d), Stage::Before);
+        let step = format!("{:?}", d.screen().layout);
+        assert!(step.contains("goes on by itself") && step.contains("\"Opening the wheel\""), "{step}");
+        d.force_run(20);
+        d.run(20);
+        assert_eq!(stage(&d), Stage::Direction, "no second press");
+    }
+}
+
+/// The screen's clock, past the push now playing, without the device's.
+fn screen_only(d: &mut Desk, ms: u64) {
+    let now = d.rig.now + std::time::Duration::from_millis(ms);
+    d.force.run_mut().unwrap().poll(now, Default::default(), true).unwrap();
+}
+
+#[test]
+fn a_push_still_on_its_way_is_not_asked_about() {
+    // The device's thread stops mid-push: no question while it has not ended.
+    let mut d = desk();
+    pushing(&mut d);
+    d.force.run().unwrap().freeze();
+    screen_only(&mut d, 1500);
+    assert!(!asking(&d), "not ended");
+    d.force.run_mut().unwrap().answer(Some(crate::wheel_force::Side::Right), d.rig.now);
+    assert!(d.force.run().unwrap().test().first().is_none());
+    // Given up on: repeated, not asked about.
+    screen_only(&mut d, 3000);
+    let run = d.force.run().unwrap();
+    assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{:?}", run.push);
+}
+
+#[test]
+fn a_push_that_never_reached_the_wheel_is_not_asked_about() {
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.force.run().unwrap().freeze();
+    screen_only(&mut d, 3100);
+    screen_only(&mut d, 3100 + 1500);
+    assert!(!asking(&d), "still waited for");
+    screen_only(&mut d, 3100 + 3000);
+    let run = d.force.run().unwrap();
+    assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{:?}", run.push);
 }

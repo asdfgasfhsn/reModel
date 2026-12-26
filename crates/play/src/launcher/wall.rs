@@ -22,7 +22,33 @@ impl Launcher {
         self.select(game);
     }
 
-    fn tile(&self, card: &'static romset::Game) -> Tile {
+    /// `game`'s title's poster, for its settings. Where the launcher has not
+    /// read it (a game started from the command line), it is read here, once.
+    pub fn game_poster(&mut self, ctx: &egui::Context, game: &'static romset::Game) -> Tile {
+        let card = romset::games::find(romset::variants::title_of(game.id)).unwrap_or(game);
+        let tile = self.tile(card);
+        if tile.art.is_some() {
+            return tile;
+        }
+        if self.sheet_cover.as_ref().is_none_or(|c| c.0 != card.id) {
+            let dir = self.covers.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"));
+            let cover = super::covers::own_cover(card, &dir, self.covers.look()).map(|(image, of)| {
+                let image = super::covers::shrink(image, 512);
+                let image = match of {
+                    Some(of) => crate::titled::bake(&image, card, of),
+                    None => image,
+                };
+                ctx.load_texture(format!("sheet {}", card.id), image, egui::TextureOptions::LINEAR)
+            });
+            self.sheet_cover = Some((card.id, cover));
+        }
+        match self.sheet_cover.as_ref().and_then(|c| c.1.as_ref()) {
+            Some(t) => Tile { art: Some(t.id()), ..Tile::default() },
+            None => Tile { art: None, title: Some(card.title.to_string()), note: card.year.to_string() },
+        }
+    }
+
+    pub(super) fn tile(&self, card: &'static romset::Game) -> Tile {
         let titled = |art| Tile { art, title: Some(card.title.to_string()), note: card.year.to_string() };
         match self.covers.tile(card.id) {
             Some(Some(_)) => Tile { art: self.covers.tile_titled(card.id).map(|t| t.id()), ..Tile::default() },

@@ -91,6 +91,12 @@ fn setting(game: &Game) -> Setting {
     Setting { lines, kind: game.kind, tracking, accent: accent.unwrap_or(INK) }
 }
 
+/// The game's own colour: the bar over its title.
+pub fn accent(game: &Game) -> egui::Color32 {
+    let [r, g, b] = setting(game).accent;
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// The cut a kind of game is lettered in.
 fn cut(kind: Kind) -> &'static [u8] {
     match kind {

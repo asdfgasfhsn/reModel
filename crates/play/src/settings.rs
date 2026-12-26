@@ -1165,6 +1165,8 @@ pub struct Settings {
     kept: keep::Kept,
     /// The folder the files are in, for tests; None: the data folder.
     root: Option<PathBuf>,
+    /// There was no settings file: this is a first start.
+    pub fresh: bool,
 }
 
 impl Default for Settings {
@@ -1173,7 +1175,8 @@ impl Default for Settings {
             rom: default_rom(),
             game: "topskatr".into(),
             recent: Vec::new(),
-            fullscreen: false,
+            fullscreen: true,
+            fresh: false,
             overlay: Default::default(),
             vrr: false,
             gpu_backend: None,
@@ -1236,6 +1239,10 @@ static DATA: std::sync::OnceLock<(PathBuf, DataWhy)> = std::sync::OnceLock::new(
 #[cfg(test)]
 fn resolved() -> &'static (PathBuf, DataWhy) {
     DATA.get_or_init(|| {
+        // (A test that runs itself as the player names the folder.)
+        if let Some(named) = std::env::var_os("REMODEL_TEST_DATA") {
+            return (named.into(), DataWhy::Platform);
+        }
         let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch");
         (scratch.join(format!("play-test-data-{}", std::process::id())), DataWhy::Platform)
     })
@@ -1557,8 +1564,11 @@ impl Settings {
 
     /// Saved settings, or the defaults.
     pub fn load() -> Settings {
-        let text = std::fs::read_to_string(path()).unwrap_or_default();
-        let s = Settings::parse(&text);
+        let read = std::fs::read_to_string(path());
+        let fresh = read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let text = read.unwrap_or_default();
+        let mut s = Settings::parse(&text);
+        s.fresh = fresh;
         s.kept.read(&path(), s.held(&text));
         s.use_folders();
         s
@@ -2723,8 +2733,9 @@ mod tests {
         {
             assert_eq!(Settings::parse(&format!("fullscreen={v}")).fullscreen, want, "{v:?}");
         }
-        assert!(!Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
-        assert!(!Settings::parse("").fullscreen && !Settings::parse("\r\n\r\n=\n==\n").fullscreen);
+        // With no such line a player starts full screen (a new install).
+        assert!(Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
+        assert!(Settings::parse("").fullscreen && Settings::parse("\r\n\r\n=\n==\n").fullscreen);
     }
 
     /// Variable refresh is player-wide and off by default: old files load

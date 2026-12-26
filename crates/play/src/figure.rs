@@ -652,9 +652,9 @@ pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> 
         } else {
             (Color32::from_rgb(34, 42, 64), pal().text_dim, Stroke::NONE)
         };
-        p.rect_filled(rect, 7.0 * s, fill);
+        p.rect_filled(rect, 4.0 * s, fill);
         if stroke != Stroke::NONE {
-            p.rect_stroke(rect, 7.0 * s, stroke, egui::StrokeKind::Inside);
+            p.rect_stroke(rect, 4.0 * s, stroke, egui::StrokeKind::Inside);
         }
         let font = semibold(s, TEXT_SIZE);
         let text = cap_text(cap.code);

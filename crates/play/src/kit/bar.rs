@@ -90,7 +90,7 @@ impl Pen<'_> {
             self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             return w;
         }
-        self.outline(r, 6.0, 1.0, pen::white(102));
+        self.outline(r, grid::SMALL, 1.0, pen::white(102));
         let c_ = r.center();
         let tri = |a: egui::Vec2, b: egui::Vec2, d: egui::Vec2| {
             egui::Shape::convex_polygon(
@@ -181,7 +181,7 @@ pub(super) fn tabs_with(
         }
         if lit {
             let line = Rect::from_min_max(pos2(r.left(), band.bottom() - 3.0 * s), r.right_bottom());
-            pen.fill(line, 0.0, if sub { pal().text_2 } else { pal().accent });
+            pen.fill(line, 0.0, if sub { pal().text_2 } else { cx.accent.unwrap_or(pal().accent) });
         }
         if ui.interact(r, Id::unique(("kit-tab", id, i)), Sense::CLICK).clicked() && live {
             chosen = Some(i);
@@ -248,11 +248,14 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f
     let live = cx.takes(false) || cx.takes(true);
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.p.rect_filled(r, 0.0, pal().panel);
+    // (Its fill and rule run on past the stage.)
+    let under = crate::stage::to_window(pen.p.ctx(), r);
+    let beyond = crate::stage::ground(&pen.p);
+    beyond.rect_filled(under, 0.0, pal().panel);
     if variants().flat_plate {
-        pen.p.hline(r.x_range(), r.top() + pen.s, egui::Stroke::new(2.0 * pen.s, pal().panel_edge));
+        beyond.hline(under.x_range(), r.top() + pen.s, egui::Stroke::new(2.0 * pen.s, pal().panel_edge));
     } else {
-        pen.hline(r.x_range(), r.top() + 0.5);
+        beyond.hline(under.x_range(), r.top() + 0.5, egui::Stroke::new(1.0, pen::line()));
     }
     let l = look(grid::TEXT, Face::Regular, pal().text_2);
     let gap = if r.width() < 500.0 * s { 16.0 } else { 20.0 } * s;

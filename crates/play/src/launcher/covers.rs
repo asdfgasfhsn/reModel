@@ -51,13 +51,13 @@ enum Done {
 /// The player's cover in `dir` (and no title for it), else reModel's poster
 /// in `look` (and the look whose title is to be lettered on it); None for
 /// neither.
-fn own_cover(game: &Game, dir: &Path, look: Look) -> Option<(ColorImage, Option<Look>)> {
+pub(super) fn own_cover(game: &Game, dir: &Path, look: Look) -> Option<(ColorImage, Option<Look>)> {
     let theirs = art::cover(game, dir).map(|i| (i, None));
     theirs.or_else(|| art::poster_in(look, game).and_then(|(bytes, of)| art::decode(bytes).map(|i| (i, Some(of)))))
 }
 
 /// `image` (2:3) at `w` pixels wide, if it is wider.
-fn shrink(image: ColorImage, w: usize) -> ColorImage {
+pub(super) fn shrink(image: ColorImage, w: usize) -> ColorImage {
     let [from_w, from_h] = image.size;
     if from_w <= w {
         return image;
@@ -144,6 +144,8 @@ pub struct Covers {
     drawings: HashMap<&'static str, Option<Arc<Drawing>>>,
     /// The last save's picture, by its file.
     picture: Option<(PathBuf, Option<TextureHandle>)>,
+    /// It is to be read again, and shown as it was until then.
+    old_picture: bool,
     /// What the last list sent was for.
     asked: (Vec<&'static str>, usize, Option<PathBuf>),
     /// Counts the changes of the games.
@@ -162,6 +164,24 @@ impl Covers {
         self.bare.clear();
         self.drawings.clear();
         self.picture = None;
+    }
+
+    /// Read the last save's picture again (the file may have been written
+    /// over), and nothing else.
+    pub fn reread_picture(&mut self) {
+        self.old_picture = self.picture.is_some();
+        self.asked.2 = None;
+    }
+
+    /// How often the games have changed.
+    #[cfg(test)]
+    pub fn changes(&self) -> usize {
+        self.games
+    }
+
+    #[cfg(test)]
+    pub fn untitle(&mut self, set: &str) {
+        self.titled.remove(set);
     }
 
     /// Drop every texture (the other launcher loads its own).
@@ -293,6 +313,7 @@ impl Covers {
                     self.drawings.insert(set, drawing.map(Arc::new));
                 }
                 Done::Picture(path, image) => {
+                    self.old_picture = false;
                     self.picture = Some((path, image.map(|i| load("left off".to_string(), i))));
                 }
             }
@@ -329,7 +350,10 @@ impl Covers {
 
     /// Whether something wanted is not here yet.
     pub fn waiting(&self, want: Want, posters: &HashMap<String, TextureHandle>) -> bool {
-        want.cards.iter().any(|g| !self.tiles.contains_key(g.id) || self.stale.contains(g.id))
+        // The channel's last save and its cabinet drawing are read once too.
+        want.picture.is_some_and(|p| self.old_picture || self.picture.as_ref().is_none_or(|x| x.0 != p))
+            || want.full.first().is_some_and(|g| !self.drawings.contains_key(g.id))
+            || want.cards.iter().any(|g| !self.tiles.contains_key(g.id) || self.stale.contains(g.id))
             || want
                 .full
                 .iter()
@@ -406,6 +430,45 @@ mod tests {
         let mut posters = HashMap::new();
         settle(&ctx, &mut c, &cards[..1], &cards, &mut posters);
         assert_eq!(c.tile("daytona").flatten().unwrap().size(), [TILE_W_FEW, TILE_W_FEW * 3 / 2]);
+    }
+
+    /// Frames go on until the save's picture and the drawing are read, or
+    /// they would wait for the next press to show.
+    #[test]
+    fn the_save_picture_and_the_drawing_are_waited_for() {
+        let ctx = egui::Context::default();
+        let mut c = Covers { dir: Some(PathBuf::from("no-such-folder")), ..Covers::default() };
+        let cards = games(&["daytona"]);
+        let mut posters = HashMap::new();
+        settle(&ctx, &mut c, &cards, &cards, &mut posters);
+        assert!(c.drawings.contains_key("daytona"));
+        let save = PathBuf::from("no-such-save.png");
+        let want = || Want { full: &cards, cards: &cards, picture: Some(&save) };
+        assert!(c.waiting(want(), &posters));
+        let mut blurs = HashMap::new();
+        for _ in 0..1000 {
+            c.frame(&ctx, want(), &mut posters, &mut blurs);
+            if !c.waiting(want(), &posters) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!c.waiting(want(), &posters));
+        c.drawings.clear();
+        assert!(c.waiting(want(), &posters));
+    }
+
+    /// Coming back from a game reads the save's picture again and no cover.
+    #[test]
+    fn a_return_reads_only_the_save_picture_again() {
+        let ctx = egui::Context::default();
+        let mut c = Covers { dir: Some(PathBuf::from("no-such-folder")), ..Covers::default() };
+        let cards = games(&["daytona", "hotd"]);
+        let mut posters = HashMap::new();
+        settle(&ctx, &mut c, &cards[..1], &cards, &mut posters);
+        c.reread_picture();
+        assert!(c.stale.is_empty() && c.stale_full.0.is_empty(), "no tile and no cover");
+        assert_eq!(c.games, 0);
     }
 
     /// A rescan reads the covers on screen again, the old ones shown until

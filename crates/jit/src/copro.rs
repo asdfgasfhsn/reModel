@@ -35,9 +35,9 @@ pub(crate) fn module(optimise: bool) -> Result<JITModule, String> {
     )))
 }
 
-/// A module whose code is freed with it. A copro JIT is made per uploaded
-/// program and dropped with its machine (run-ahead's and the launcher's
-/// machines come and go), so unlike the i960's it gives its memory back.
+/// A module whose code is freed with it. JITs are dropped with their
+/// machines (run-ahead's and the launcher's previews come and go), so each
+/// gives its memory back.
 pub(crate) struct OwnedModule(pub ManuallyDrop<JITModule>);
 
 impl Drop for OwnedModule {

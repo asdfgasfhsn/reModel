@@ -289,6 +289,10 @@ pub(crate) enum Click {
     LanJoin,
     /// A row of Together: its list and place in it.
     TogetherRow((usize, usize)),
+    /// The wheel over a row of Together: the band, and the notches.
+    TogetherScroll(usize, i32),
+    /// A on Together's focus.
+    TogetherChoose((usize, usize)),
     /// On the page: back a level, or to the games.
     PageBack,
     /// Go down to a level of the page.
@@ -358,12 +362,20 @@ pub struct Launcher {
     wheel: f32,
     /// Play together is the place shown.
     together: bool,
-    /// The focus in Together's lists ([`together`]).
-    together_at: (usize, usize),
+    /// The focus in Together ([`together`]): its band, and each band's place.
+    together_row: usize,
+    together_cols: [usize; 3],
+    /// The host the focus is on, and whether Together has opened on one.
+    together_host: Option<std::net::SocketAddr>,
+    /// When the focus last moved by itself, its host having gone.
+    together_moved: Option<Instant>,
+    together_entered: bool,
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
     places: HashMap<&'static str, Place>,
+    /// When each set's resume state was saved, read with them.
+    resumes: HashMap<&'static str, SystemTime>,
     /// The picture of that place, where there is one.
     pictures: HashMap<&'static str, std::path::PathBuf>,
     /// The steps made along Channels' row, one a step, back or on.
@@ -389,6 +401,8 @@ pub struct Launcher {
     lan: Option<linknet::Browser>,
     lan_off: bool,
     lan_hosts: Vec<linknet::Found>,
+    /// Those with every place taken: Together lists them, nothing joins them.
+    lan_full: Vec<linknet::Found>,
     lan_next: Option<std::time::Instant>,
     posters: HashMap<String, egui::TextureHandle>,
     /// Each poster blurred (a small copy, stretched), the carousel's
@@ -397,6 +411,8 @@ pub struct Launcher {
     art: Option<crate::art::Loader>,
     /// Channels' art ([`covers`]), in place of `art`.
     covers: covers::Covers,
+    /// The one poster read for a game's settings, by its set.
+    sheet_cover: Option<(&'static str, Option<egui::TextureHandle>)>,
     logo: Option<egui::TextureHandle>,
     /// The logo made to the header's size, for the height in pixels.
     small_logo: Option<(usize, egui::TextureHandle)>,
@@ -404,7 +420,7 @@ pub struct Launcher {
     front: crate::kit::Kit,
     cue: Option<Cue>,
     /// What the header has to say, and since when.
-    note: Option<(&'static str, Instant)>,
+    note: Option<(String, Instant)>,
     /// What draws the game's panel over them ([`panel`]).
     panel: crate::kit::Kit,
     /// The page under the layer `panel` shows over it.
@@ -413,6 +429,8 @@ pub struct Launcher {
     leaving: Option<Instant>,
     /// The chosen version's play record.
     pub(crate) played: Option<crate::playtime::Record>,
+    /// How the connected pad looks, for its drawing on a game's page.
+    pub(crate) pad_style: crate::controls::PadStyle,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
     /// When something was last pressed or the pointer moved (a channel's
@@ -460,9 +478,14 @@ impl Default for Launcher {
             last_frame: None,
             wheel: 0.0,
             together: false,
-            together_at: (0, 0),
+            together_row: 1,
+            together_cols: [0; 3],
+            together_host: None,
+            together_moved: None,
+            together_entered: false,
             settings_open: false,
             places: HashMap::new(),
+            resumes: HashMap::new(),
             pictures: HashMap::new(),
             turned: 0,
             pad_used: true,
@@ -476,11 +499,13 @@ impl Default for Launcher {
             lan: None,
             lan_off: false,
             lan_hosts: Vec::new(),
+            lan_full: Vec::new(),
             lan_next: None,
             posters: HashMap::new(),
             blurs: HashMap::new(),
             art: None,
             covers: covers::Covers::default(),
+            sheet_cover: None,
             logo: None,
             small_logo: None,
             front: Default::default(),
@@ -490,11 +515,19 @@ impl Default for Launcher {
             backing: Default::default(),
             leaving: None,
             played: None,
+            pad_style: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
             player_name: String::new(),
         }
     }
+}
+
+/// The logo, decoded the first time it is asked for: a window being dragged
+/// asks for it at every height on the way.
+fn logo_image() -> Option<&'static png::Image> {
+    static LOGO: std::sync::OnceLock<Option<png::Image>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| png::decode(crate::splash::LOGO).ok()).as_ref()
 }
 
 /// "2 hours ago" and so on.
@@ -580,6 +613,8 @@ struct Heard {
     filter: Filter,
     page: bool,
     row: (usize, usize),
+    /// A would do nothing here.
+    refused: bool,
 }
 
 /// The sound for a frame that went from `was` to `is` with `navs` pressed.
@@ -595,6 +630,8 @@ fn cue_of(was: Heard, is: Heard, navs: &[Nav], actions: &[Action]) -> Option<Cue
         Some(Cue::Move)
     } else if pressed(&[Nav::Back]) {
         Some(Cue::Back)
+    } else if pressed(&[Nav::Accept]) && is.refused {
+        Some(Cue::End)
     } else if pressed(&[Nav::Accept]) {
         Some(Cue::Select)
     } else if pressed(&[Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::PrevGroup, Nav::NextGroup]) {
@@ -611,6 +648,9 @@ impl Launcher {
     /// there, else selecting the first.
     pub fn set_games(&mut self, games: &[&'static romset::Game], recent: &[String]) {
         let fresh = self.cards.is_empty();
+        // (Every return from a game comes through here: the same games'
+        // covers are not read again. A scan says so itself: `rescanned`.)
+        let changed = !games.iter().map(|g| g.id).eq(self.all.iter().map(|g| g.id));
         self.all = games.to_vec();
         self.cards = library::cards(games);
         self.versions_n = self.cards.iter().map(|c| (c.id, library::versions(c, games).len())).collect();
@@ -647,7 +687,22 @@ impl Launcher {
         }
         match self.style {
             _ if games.is_empty() => {}
-            Style::Classic => self.art = Some(crate::art::Loader::start(games.to_vec())),
+            Style::Classic if changed || self.art.is_none() => {
+                self.art = Some(crate::art::Loader::start(games.to_vec()))
+            }
+            Style::Channels if changed => self.covers.reset(),
+            Style::Classic => {}
+            // A game played leaves a new picture of where it was left.
+            Style::Channels => self.covers.reread_picture(),
+        }
+    }
+
+    /// The ROM folder was looked through again: a cover may have changed with
+    /// the same games.
+    pub fn rescanned(&mut self) {
+        match self.style {
+            _ if self.all.is_empty() => {}
+            Style::Classic => self.art = Some(crate::art::Loader::start(self.all.clone())),
             Style::Channels => self.covers.reset(),
         }
     }
@@ -664,6 +719,7 @@ impl Launcher {
             self.covers.set_look(look);
             self.posters.clear();
             self.blurs.clear();
+            self.sheet_cover = None;
         }
     }
 
@@ -731,6 +787,8 @@ impl Launcher {
     /// so that flicking through them reads nothing.
     pub fn read_places(&mut self, dir: impl Fn(&str) -> std::path::PathBuf) {
         self.places = self.all.iter().filter_map(|g| Some((g.id, crate::saves::place(&dir(g.id))?))).collect();
+        let resumed = |set: &str| std::fs::metadata(dir(set).join("resume.save")).and_then(|m| m.modified()).ok();
+        self.resumes = self.all.iter().filter_map(|g| Some((g.id, resumed(g.id)?))).collect();
         self.pictures = self
             .places
             .iter()
@@ -739,6 +797,16 @@ impl Launcher {
                 picture.is_file().then_some((set, picture))
             })
             .collect();
+    }
+
+    /// When `set`'s resume state was saved, as last read (no file is read).
+    pub fn resumed_at(&self, set: &str) -> Option<SystemTime> {
+        self.resumes.get(set).copied()
+    }
+
+    /// The state Continue goes back to for `set`, as last read.
+    pub fn saved(&self, set: &str) -> Vec<(Start, SystemTime)> {
+        self.places.get(set).map(|p| (p.from, p.at)).into_iter().collect()
     }
 
     /// The selected game's chosen version's place.
@@ -784,7 +852,9 @@ impl Launcher {
             self.choose_version(v, actions);
         }
         self.open_page(page::Level::Together, false);
+        let set = self.version().map(|v| v.id);
         if let Some(page) = &mut self.page {
+            page.host = set.filter(|s| *s == f.game).map(|s| (s, f.addr, f.name.clone()));
             page.want(page::Level::Together, "join hosted");
         }
     }
@@ -1036,7 +1106,7 @@ impl Launcher {
     /// the big one shrunk on screen comes out jagged.
     fn logo_at(&mut self, ctx: &egui::Context, tall: usize) -> Option<egui::TextureHandle> {
         if self.small_logo.as_ref().is_none_or(|(h, _)| *h != tall) {
-            let image = png::decode(crate::splash::LOGO).ok()?;
+            let image = logo_image()?;
             let to = [(image.width * tall + image.height / 2) / image.height.max(1), tall];
             let rgba = crate::bezel_frame::resample(&image.rgba, [image.width, image.height], to);
             let small = egui::ColorImage::from_rgba_unmultiplied(to, &rgba);
@@ -1049,7 +1119,7 @@ impl Launcher {
     /// The logo, loaded the first time: the top bar's, and the start page's.
     pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if self.logo.is_none() {
-            if let Ok(image) = png::decode(crate::splash::LOGO) {
+            if let Some(image) = logo_image() {
                 let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
                 self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
             }
@@ -1150,7 +1220,11 @@ impl Launcher {
                 }
             }
 
-            // Animation.
+            // Animation: none with motion reduced, things are where they go.
+            let still = crate::kit::motion::reduced(ctx);
+            if still {
+                self.slide = 0.0;
+            }
             self.slide -= self.slide * ease(dt, 14.0);
             if self.slide.abs() < 0.01 {
                 self.slide = 0.0;
@@ -1264,7 +1338,9 @@ impl Launcher {
                 }
             }
             Click::LanJoin => self.join_found(0, actions),
-            Click::TogetherRow(at) => self.together_choose(at, view, actions),
+            Click::TogetherRow(at) => self.together_click(at, view, actions),
+            Click::TogetherScroll(row, turned) => self.together_scroll(row, turned),
+            Click::TogetherChoose(at) => self.together_choose(at, view, actions),
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
@@ -1307,9 +1383,12 @@ impl Launcher {
             Click::NetHost => actions.extend(set.map(|set| Action::NetHost { set })),
             Click::NetJoin => actions.extend(set.map(|set| Action::NetJoin { set })),
             Click::NetJoinHosted => {
-                let host = set.and_then(|set| self.lan_hosts.iter().find(|f| f.game == set).cloned());
-                if let Some(f) = host {
-                    actions.push(Action::NetJoinAt { set: f.game.clone(), addr: f.addr.to_string() });
+                if let Some((set, addr, name)) = self.page.as_ref().and_then(|p| p.host.clone()) {
+                    if self.lan_hosts.iter().any(|f| f.addr == addr && f.game == set) {
+                        actions.push(Action::NetJoinAt { set: set.to_string(), addr: addr.to_string() });
+                    } else {
+                        self.say(format!("{name}'s game is no longer open"));
+                    }
                 }
             }
             Click::Load(from) => actions.extend(set.map(|set| Action::Play { set, from })),
@@ -1329,13 +1408,14 @@ impl Launcher {
             game: self.selected().map(|g| g.id),
             filter: self.filter,
             page: self.page.is_some(),
-            row: self.together_at,
+            row: (self.together_row, self.together_cols[self.together_row]),
+            refused: self.together && self.together_full(),
         }
     }
 
     /// Say `text` in the header for a few seconds.
-    pub fn say(&mut self, text: &'static str) {
-        self.note = Some((text, Instant::now()));
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), Instant::now()));
     }
 
     /// Where the chosen game's picture is, or its tile: what a start grows
@@ -1361,13 +1441,16 @@ impl Launcher {
             });
         growing
             || (self.mode == ViewMode::Carousel && self.slide != 0.0)
-            || self.pending_focus.is_some()
+            // (The tiles under an open page are not drawn: it waits for them.)
+            || (self.pending_focus.is_some() && self.page.is_none())
             || self.fading()
             || self.page.as_ref().is_some_and(|p| p.animating())
     }
 
     fn paint_background(&self, p: &Painter, l: &Layout, view: &View) {
-        let s = l.screen;
+        // (A background: it runs on past the stage.)
+        let s = crate::stage::to_window(p.ctx(), l.screen);
+        let p = &crate::stage::ground(p);
         match self.mode {
             ViewMode::Carousel | ViewMode::Channels => {
                 let cover = |tex: egui::TextureId, uv: Rect, alpha: u8| {
@@ -1414,6 +1497,30 @@ impl Launcher {
     /// carousel's is bigger, under it) and the view switch.
     /// Look for games hosted on this network about once a second: the ones
     /// this player could join (a game they have, the same reModel, a free seat).
+    /// The games heard hosted now: those that can be joined, and the full.
+    fn hear(&mut self, heard: Vec<linknet::Found>, ctx: &egui::Context) {
+        let open = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
+        let (open, full): (Vec<_>, Vec<_>) = heard.into_iter().partition(open);
+        let told = |v: &[linknet::Found]| v.iter().map(|f| (f.addr, f.players)).collect::<Vec<_>>();
+        if told(&open) != told(&self.lan_hosts) || told(&full) != told(&self.lan_full) {
+            ctx.request_repaint();
+        }
+        let new = open.iter().find(|f| !self.lan_hosts.iter().chain(&self.lan_full).any(|h| h.addr == f.addr));
+        // (Elsewhere the header's banner says it.)
+        if let Some(f) = new.filter(|_| self.together) {
+            let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
+            self.say(format!("{} is hosting {title}", f.name));
+        }
+        let lit = self.together.then(|| self.together_lit()).flatten();
+        (self.lan_hosts, self.lan_full) = (open, full);
+        if self.together {
+            self.together_settle();
+            if lit.is_some() && lit != self.together_lit() {
+                self.together_moved = Some(Instant::now());
+            }
+        }
+    }
+
     fn poll_lan(&mut self, ctx: &egui::Context) {
         if self.lan_off {
             return;
@@ -1435,20 +1542,9 @@ impl Launcher {
         }
         let Some(b) = self.lan.as_mut() else { return };
         let all = &self.all;
-        let before = self.lan_hosts.len();
-        self.lan_hosts = b
-            .poll()
-            .into_iter()
-            .filter(|f| {
-                f.version == env!("CARGO_PKG_VERSION")
-                    && f.lobby == linknet::Lobby::Open
-                    && f.players < f.max
-                    && all.iter().any(|g| g.id == f.game)
-            })
-            .collect();
-        if self.lan_hosts.len() != before {
-            ctx.request_repaint();
-        }
+        let ours = |f: &linknet::Found| f.version == env!("CARGO_PKG_VERSION") && all.iter().any(|g| g.id == f.game);
+        let heard = b.poll().into_iter().filter(|f| ours(f) && f.lobby != linknet::Lobby::Starting).collect();
+        self.hear(heard, ctx);
     }
 
     /// The banner for a game hosted on this network: who, what, and Join.
@@ -1778,10 +1874,15 @@ impl Launcher {
         let first = if n > count && n >= 2 { -1 } else { 0 };
         let order: Vec<(i32, &'static romset::Game)> =
             (first..count as i32).map(|k| (k, self.carousel[(at as i32 + k).rem_euclid(n as i32) as usize])).collect();
+        let still = crate::kit::motion::reduced(ui.ctx());
         let sizes: Vec<Vec2> = order
             .iter()
             .map(|(_, g)| {
-                let t = self.grow.entry(g.id).or_insert(if self.cur.map(|c| c.id) == Some(g.id) { 1.0 } else { 0.0 });
+                let target = if self.cur.map(|c| c.id) == Some(g.id) { 1.0 } else { 0.0 };
+                let t = self.grow.entry(g.id).or_insert(target);
+                if still {
+                    *t = target;
+                }
                 small + (big - small) * *t
             })
             .collect();
@@ -1972,6 +2073,9 @@ impl Launcher {
         let genre_font = FontId::new(18.0 * u, FontFamily::Proportional);
         let (posters, focus) = (&self.posters, &mut self.focus);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            if crate::kit::motion::reduced(ui.ctx()) {
+                ui.style_mut().scroll_animation = egui::style::ScrollAnimation::none();
+            }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let (_, space) = ui.allocate_space(vec2(area.width(), total));
                 let origin = space.min + vec2(10.0 * u, 8.0 * u);
@@ -2101,8 +2205,7 @@ impl Launcher {
         clicks: &mut Vec<Click>,
     ) {
         let u = l.u;
-        p.rect_filled(l.bar, 0.0, pal().ground_at(230));
-        p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
+        crate::stage::classic_bar(p, l.bar, u);
         let font = FontId::new(16.0 * u, FontFamily::Proportional);
         let d = theme::CHIP_LARGE;
         let mut x = l.top.left();
@@ -2243,11 +2346,13 @@ mod tests {
             self.time += 0.1;
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                // (As the player: the launcher is on its stage.)
+                safe_area_insets: Some(crate::stage::insets(self.size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
             };
-            theme::sync(&self.ctx, self.size.y);
+            theme::sync(&self.ctx, crate::stage::of(self.size).height());
             self.l.last_frame = Some(Instant::now() - Duration::from_millis(100));
             let Rig { ctx, l, actions, .. } = self;
             let mut out = ctx.run_ui(input, |ui| {
@@ -2588,6 +2693,50 @@ mod tests {
             assert!(on, "the focus was lost at {:?}", level(&r));
         }
     }
+    /// Every return from a game sets the same games again: no cover is read
+    /// again for it, only after a change of games or a scan.
+    #[test]
+    fn the_same_games_again_read_no_cover() {
+        let mut r = Rig::new(&SET, &[]);
+        r.l.set_style(Style::Channels);
+        r.frame(&[], Vec::new());
+        let before = r.l.covers.changes();
+        r.l.set_games(&games(&SET), &[]);
+        assert_eq!(r.l.covers.changes(), before);
+        r.l.rescanned();
+        assert_eq!(r.l.covers.changes(), before + 1);
+        r.l.set_games(&games(&["hotd"]), &[]);
+        assert_eq!(r.l.covers.changes(), before + 2);
+    }
+
+    #[test]
+    fn the_carousel_neither_slides_nor_grows_with_motion_reduced() {
+        let mut r = Rig::new(&SET, &[]);
+        r.frame(&[], Vec::new());
+        crate::kit::motion::set_reduced(&r.ctx, true);
+        r.frame(&[Nav::Right], Vec::new());
+        r.frame(&[], Vec::new());
+        let on = r.l.cur.unwrap().id;
+        assert_eq!(r.l.slide, 0.0);
+        assert!(r.l.grow.iter().all(|(id, t)| *t == f32::from(*id == on)), "{:?}", r.l.grow);
+        assert!(!r.l.animating());
+    }
+
+    /// Nothing under a game's page can take the focus kept for the home
+    /// screen, so it must not keep the frames coming.
+    #[test]
+    fn an_open_page_at_rest_asks_for_no_frames() {
+        for style in [Style::Classic, Style::Channels] {
+            let mut r = Rig::new(&SET, &[]);
+            r.l.set_style(style);
+            r.l.open_page(page::Level::Main, false);
+            r.l.set_games(&games(&SET), &[]);
+            r.l.open_page(page::Level::Main, false);
+            r.press(1, Nav::Down);
+            assert!(!r.l.animating(), "{style:?}");
+        }
+    }
+
     #[test]
     fn start_opens_the_settings_and_esc_or_start_close_them() {
         let mut r = Rig::new(&SET, &[]);
@@ -3343,7 +3492,14 @@ mod cue_tests {
 
     #[test]
     fn a_press_sounds_by_what_it_did() {
-        let at = |place, game| Heard { place, game: Some(game), filter: Filter::All, page: false, row: (0, 0) };
+        let at = |place, game| Heard {
+            place,
+            game: Some(game),
+            filter: Filter::All,
+            page: false,
+            row: (0, 0),
+            refused: false,
+        };
         let here = at(Section::Channels, "vf2");
         let cue = |is, navs: &[Nav]| cue_of(here, is, navs, &[]);
         assert_eq!(cue(here, &[]), None, "nothing pressed, nothing heard");

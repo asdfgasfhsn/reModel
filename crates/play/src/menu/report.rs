@@ -138,10 +138,11 @@ fn switch(p: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
     } else {
         Color32::from_white_alpha(40)
     };
-    p.rect_filled(rect, rect.height() / 2.0, fill);
+    p.rect_filled(rect, theme::ROW_RADIUS * s, fill);
     let knob = if on { rect.right() - 10.0 * s } else { rect.left() + 10.0 * s };
     let c = if on { pal().ink } else { pal().text_dim };
-    p.circle_filled(pos2(knob, rect.center().y), 7.0 * s, c);
+    let knob = Rect::from_center_size(pos2(knob, rect.center().y), vec2(14.0 * s, 14.0 * s));
+    p.rect_filled(knob, 2.0 * s, c);
 }
 
 /// A section's text with `~` marked, for the View pages.
@@ -352,13 +353,11 @@ impl Menu {
                         let r = theme::menu_row2_inset(ui, id, k.label, k.sub, focus.is_on(id), 36.0);
                         let c = pos2(r.rect.right() - 26.0 * s, r.rect.center().y);
                         let p = ui.painter();
-                        p.circle_stroke(
-                            c,
-                            8.0 * s,
-                            Stroke::new(2.0, if kind == i { pal().accent } else { pal().text_dim }),
-                        );
+                        let mark = Rect::from_center_size(c, vec2(16.0 * s, 16.0 * s));
+                        let colour = if kind == i { pal().accent } else { pal().text_dim };
+                        p.rect_stroke(mark, 2.0 * s, Stroke::new(2.0, colour), egui::StrokeKind::Inside);
                         if kind == i {
-                            p.circle_filled(c, 4.0 * s, pal().accent);
+                            p.rect_filled(mark.shrink(4.0 * s), 2.0 * s, pal().accent);
                         }
                         if focus.register(ui, &r) {
                             kind = i;
@@ -924,9 +923,9 @@ fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
     let p = ui.painter();
     p.rect_filled(rect, theme::ROW_RADIUS * s, pal().raised);
     let lit = d.last.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
-    p.circle_filled(
-        pos2(rect.right() - 18.0 * s, rect.top() + 18.0 * s),
-        5.0 * s,
+    p.rect_filled(
+        Rect::from_center_size(pos2(rect.right() - 18.0 * s, rect.top() + 18.0 * s), vec2(10.0 * s, 10.0 * s)),
+        2.0 * s,
         if lit { theme::GREEN } else { Color32::from_white_alpha(40) },
     );
     let mut job = egui::text::LayoutJob::single_section(

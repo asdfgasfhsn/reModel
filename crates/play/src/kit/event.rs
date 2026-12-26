@@ -107,6 +107,9 @@ pub struct Input<'a> {
     pub back_held: f32,
     /// LT and RT are down.
     pub triggers: [bool; 2],
+    /// The screen is seen under something else and takes nothing: no key,
+    /// no press, and typing into a row ends. Its focus stays where it is.
+    pub deaf: bool,
 }
 
 /// What a row was set to.
@@ -139,7 +142,6 @@ pub enum Event {
     /// A section or a sub-tab chosen.
     Section(usize),
     SubTab(usize),
-    SaveFor(String),
     /// Remove this game's own value.
     Remove(String),
     Undo,

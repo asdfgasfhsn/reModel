@@ -97,12 +97,10 @@ crates/play/src/launcher.rs	p.galley(pos2(tx, ty), cg.clone(), pal().accent_ligh
 crates/play/src/launcher.rs	p.galley(pos2(tx, y - cg.size().y / 2.0), cg.clone(), pal().accent_light);
 crates/play/src/launcher.rs	p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), pal().text);
 crates/play/src/launcher.rs	p.galley(pos2(x, rect.center().y - join.size().y / 2.0), join, pal().accent);
-crates/play/src/launcher.rs	p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
 crates/play/src/launcher.rs	p.image(logo.id(), r, full_uv(), Color32::WHITE);
 crates/play/src/launcher.rs	p.image(tex, s, uv, Color32::from_white_alpha(alpha));
 crates/play/src/launcher.rs	p.layout(extra.join(" · "), FontId::new(18.0 * u, FontFamily::Proportional), pal().text_dim, info_w);
 crates/play/src/launcher.rs	p.rect_filled(capsule, 999.0, Color32::from_white_alpha(20));
-crates/play/src/launcher.rs	p.rect_filled(l.bar, 0.0, pal().ground_at(230));
 crates/play/src/launcher.rs	p.rect_filled(pr, 12.0 * u, pal().panel_at(255));
 crates/play/src/launcher.rs	p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
 crates/play/src/launcher.rs	p.rect_filled(r, 999.0, Color32::from_white_alpha(if resp.hovered() { 28 } else { 15 }));
@@ -221,7 +219,7 @@ crates/play/src/menu.rs	let p = ui.painter().clone();
 crates/play/src/menu.rs	let p = ui.painter();
 crates/play/src/menu.rs	let rule = Stroke::new(1.0, Color32::from_white_alpha(20));
 crates/play/src/menu.rs	p.galley(tag.min + vec2(6.0 * s, 2.0 * s), galley, theme::YELLOW);
-crates/play/src/menu.rs	p.rect_filled(pic, 8.0 * s, pal().well);
+crates/play/src/menu.rs	p.rect_filled(pic, 4.0 * s, pal().well);
 crates/play/src/menu.rs	p.rect_filled(rect, radius, Color32::from_white_alpha(18));
 crates/play/src/menu.rs	p.rect_filled(rect, radius, Color32::from_white_alpha(white));
 crates/play/src/menu.rs	p.rect_filled(rect, radius, pal().accent_at(26));
@@ -272,7 +270,6 @@ crates/play/src/menu/report.rs	FontId::new(14.0 * s, theme::semibold()),
 crates/play/src/menu/report.rs	FontId::new(16.0 * s, theme::semibold()),
 crates/play/src/menu/report.rs	None => (String::new(), pal().text),
 crates/play/src/menu/report.rs	Some(Err(e)) => (e.clone(), theme::RED),
-crates/play/src/menu/report.rs	Stroke::new(2.0, if kind == i { pal().accent } else { pal().text_dim }),
 crates/play/src/menu/report.rs	egui::RichText::new(
 crates/play/src/menu/report.rs	egui::RichText::new(file).font(FontId::new(15.0 * s, theme::semibold())).color(pal().accent_light),
 crates/play/src/menu/report.rs	egui::RichText::new(format!("! {text}"))
@@ -298,6 +295,7 @@ crates/play/src/menu/report.rs	let (rect, _) = ui.allocate_exact_size(vec2(ui.av
 crates/play/src/menu/report.rs	let c = if k < n { pal().accent } else { Color32::from_white_alpha(40) };
 crates/play/src/menu/report.rs	let c = if on { pal().ink } else { pal().text_dim };
 crates/play/src/menu/report.rs	let col = if vresp.hovered() { pal().accent_light } else { pal().accent };
+crates/play/src/menu/report.rs	let colour = if kind == i { pal().accent } else { pal().text_dim };
 crates/play/src/menu/report.rs	let font = FontId::new(12.0 * s, FontFamily::Monospace);
 crates/play/src/menu/report.rs	let galley = ui.painter().layout(
 crates/play/src/menu/report.rs	let galley = ui.painter().layout(
@@ -309,10 +307,11 @@ crates/play/src/menu/report.rs	let p = ui.painter();
 crates/play/src/menu/report.rs	let r = theme::menu_row2_inset(ui, id, k.label, k.sub, focus.is_on(id), 36.0);
 crates/play/src/menu/report.rs	let short = if a.short > 0 { theme::YELLOW } else { pal().text_dim };
 crates/play/src/menu/report.rs	let short = if d.short() > 0 { theme::YELLOW } else { pal().text_dim };
-crates/play/src/menu/report.rs	p.circle_filled(c, 4.0 * s, pal().accent);
 crates/play/src/menu/report.rs	p.galley(rect.left_top() + vec2(16.0 * s, 8.0 * s), g, pal().text);
+crates/play/src/menu/report.rs	p.rect_filled(mark.shrink(4.0 * s), 2.0 * s, pal().accent);
 crates/play/src/menu/report.rs	p.rect_filled(rect, theme::ROW_RADIUS * s, if lit { pal().accent_at(40) } else { pal().raised });
 crates/play/src/menu/report.rs	p.rect_filled(rect, theme::ROW_RADIUS * s, pal().raised);
+crates/play/src/menu/report.rs	p.rect_stroke(mark, 2.0 * s, Stroke::new(2.0, colour), egui::StrokeKind::Inside);
 crates/play/src/menu/report.rs	p.rect_stroke(rect, theme::ROW_RADIUS * s, Stroke::new(1.0, pal().accent), egui::StrokeKind::Inside);
 crates/play/src/menu/report.rs	pal().accent
 crates/play/src/menu/report.rs	pal().accent.gamma_multiply(0.45)

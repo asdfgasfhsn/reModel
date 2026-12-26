@@ -19,6 +19,11 @@ pub struct Splash {
 }
 
 impl Splash {
+    /// Whether it has gone.
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
     pub fn new(enabled: bool) -> Self {
         Splash { start: None, done: !enabled, texture: None }
     }

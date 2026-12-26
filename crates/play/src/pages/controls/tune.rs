@@ -170,6 +170,17 @@ impl Controls {
         if *key == "steer_feel" {
             keys.extend(["steer_turn", "steer_back"].into_iter().filter(|k| same(k)));
         }
+        if self.of_game {
+            use Scope::{BoardFamily, BoardRevision, Cabinet};
+            match place.scope {
+                Scope::Game(_) => {}
+                Cabinet(_) | BoardRevision(_) | BoardFamily(_) => {
+                    let what = "Settings' value, for this game only";
+                    return vec![Outcome::Own(keys), toast("own", "Saved:", what)];
+                }
+                _ => return Vec::new(),
+            }
+        }
         let what = match place.scope {
             Scope::Game(_) => "this game's own setting".into(),
             Scope::Cabinet(kind) => format!("the setting for {}", super::binds::games(Some(kind))),
@@ -181,7 +192,13 @@ impl Controls {
     /// A row marked as set for this game, or its kind, and one that can be.
     fn kept(&self, r: Row) -> Row {
         match self.places.get(r.id.as_str()) {
-            Some(place) => r.changed(&place.label),
+            Some(place) => {
+                let mut r = r.changed(&place.label);
+                if self.of_game && !matches!(place.scope, Scope::Game(_)) {
+                    r.takes = Some("Use Settings' value here".into());
+                }
+                r
+            }
             None => r.saved_per_game(),
         }
     }

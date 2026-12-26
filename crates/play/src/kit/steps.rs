@@ -23,7 +23,7 @@ pub fn text_id(id: &str) -> Id {
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pal().ground);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pal().ground);
     let narrow = cx.narrow;
     let (left, right) = grid::frame(screen, s);
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), grid::BAR_H * s));
@@ -163,8 +163,10 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     let line = grid::TEXT * grid::LINE;
     let r = parts::take(ui, (12.0 + line + 8.0 + shown as f32 * line + 12.0) * s);
     let resp = ui.interact(r, text_id(&t.id), Sense::CLICK);
-    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };
     let max = t.lines.len().saturating_sub(shown);
+    // (Text that is all there has nothing to page: it takes no focus, and the
+    // step's button keeps it.)
+    let hit = if max > 0 && cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };
     let mut at = cx.st.scrolled.get(&t.id).copied().unwrap_or(0) as i64;
     at += (hit.steps * shown as i32) as i64;
     if resp.hovered() {
@@ -183,6 +185,9 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     }
     let x = r.left() + grid::NAME_PAD * s;
     let head = look(grid::TEXT, Face::Semi, pal().text_dim);
+    // (The column's edge, where the block stands without rows.)
+    #[cfg(test)]
+    pen.log.headings.push(x);
     pen.text(&t.title.to_uppercase(), head, At::Left, x, r.top() + 28.0 * s, None, Role::Heading, r);
     let top = r.top() + (12.0 + line + 8.0) * s;
     let body = look(grid::TEXT, Face::Regular, pal().text_2);

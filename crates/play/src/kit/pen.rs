@@ -265,7 +265,8 @@ impl<'a> Pen<'a> {
         self.p.hline(x, y, Stroke::new(1.0, line()));
     }
 
-    /// The focus drawing: 10% cyan fill and a 3 point ring outside `r`.
+    /// The focus drawing: 10% cyan fill, a 2 point outline round `r` in its
+    /// own shape and a glow outside it.
     pub fn focus(&mut self, r: Rect, radius: f32, fill: bool) {
         if cfg!(test) {
             self.log.focused.push((r, self.p.clip_rect()));
@@ -273,12 +274,29 @@ impl<'a> Pen<'a> {
         if fill {
             self.fill(r, radius, focus_fill());
         }
-        self.p.rect_stroke(
-            r.expand(self.px(1.0)),
-            self.corner(radius + 1.0),
-            Stroke::new(3.0 * self.s, pal().accent),
-            StrokeKind::Outside,
-        );
+        let radius = self.corner(radius.min(grid::RADIUS));
+        // (A printed look has a hard edge and no glow.)
+        if !variants().block_focus {
+            let glow = Stroke::new(4.0 * self.s, pal().accent.gamma_multiply(0.35));
+            let glow = egui::epaint::RectShape::stroke(r, radius, glow, StrokeKind::Outside);
+            self.p.add(glow.with_blur_width(8.0 * self.s));
+        }
+        self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, pal().accent), StrokeKind::Outside);
+    }
+
+    /// The focus in a game's sheet: a white edge, the glow in its colour.
+    pub fn focus_in(&mut self, r: Rect, radius: f32, edge: Color32, glow: Color32) {
+        if cfg!(test) {
+            self.log.focused.push((r, self.p.clip_rect()));
+        }
+        self.fill(r, radius, white(16));
+        let radius = self.corner(radius.min(grid::RADIUS));
+        if !variants().block_focus {
+            let halo = Stroke::new(4.0 * self.s, glow.gamma_multiply(0.45));
+            let halo = egui::epaint::RectShape::stroke(r, radius, halo, StrokeKind::Outside);
+            self.p.add(halo.with_blur_width(8.0 * self.s));
+        }
+        self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, edge), StrokeKind::Outside);
     }
 
     /// The bar at a focused row's left.
@@ -337,8 +355,8 @@ impl<'a> Pen<'a> {
         let text = if count == 0 { "!".to_string() } else { count.to_string() };
         let l = look(grid::TEXT, Face::Bold, YELLOW);
         let w = self.attention_width(count);
-        let r = Rect::from_min_size(pos2(x, y - self.px(12.0)), vec2(w, self.px(24.0)));
-        self.outline(r, 12.0, 2.0, YELLOW);
+        let r = Rect::from_min_size(pos2(x, y - self.px(10.0)), vec2(w, self.px(20.0)));
+        self.outline(r, grid::SMALL, 2.0, YELLOW);
         // On the row's baseline, like all of its text.
         let base = y + grid::BASELINE * self.s;
         self.text(&text, l, At::Centre, r.center().x, base, None, Role::Value, within);
@@ -347,7 +365,7 @@ impl<'a> Pen<'a> {
 
     pub fn attention_width(&self, count: u32) -> f32 {
         let text = if count == 0 { "!".to_string() } else { count.to_string() };
-        (self.width(&text, look(grid::TEXT, Face::Bold, YELLOW)) + self.px(12.0)).max(self.px(24.0))
+        (self.width(&text, look(grid::TEXT, Face::Bold, YELLOW)) + self.px(8.0)).max(self.px(20.0))
     }
 }
 

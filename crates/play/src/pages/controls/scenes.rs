@@ -49,6 +49,8 @@ pub struct Desk {
     pub settings: GameSettings,
     pub pad: PadLive,
     pub game: Option<&'static str>,
+    /// A game runs under the screen.
+    pub running: bool,
     pub rumble: Rumble,
     pub focused: Option<String>,
     pub said: Vec<Outcome>,
@@ -64,6 +66,7 @@ macro_rules! view {
             b: &mut $d.rig.b,
             settings: &mut $d.settings,
             game: $d.game,
+            running: $d.running,
             pad: $d.pad,
             rumble: $d.rumble.clone(),
             force: &mut $d.force,
@@ -88,6 +91,7 @@ impl Desk {
             settings: GameSettings::default(),
             pad: PadLive { connected: true, ..PadLive::default() },
             game: Some(g.title),
+            running: false,
             rumble: Rumble { pad: Some("Sample pad".into()), ..Default::default() },
             focused: None,
             said: Vec::new(),
@@ -130,6 +134,12 @@ impl Desk {
     /// Let `ms` pass, a frame every 10.
     pub fn run(&mut self, ms: u64) {
         for _ in 0..=ms / 10 {
+            // (A push the screen's clock is past has ended on the device too.)
+            if let Some(run) = self.force.run() {
+                if matches!(run.push, crate::wheel_force::Push::Pushing { until, .. } if self.rig.now >= until) {
+                    run.keep_up(self.rig.now, false);
+                }
+            }
             let mut v = view!(self);
             let out = self.page.poll(&mut v);
             self.said.extend(out);

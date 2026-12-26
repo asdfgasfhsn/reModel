@@ -94,6 +94,7 @@ impl Previews {
         let (cancel, frames, tx, rom) = (job.cancel.clone(), job.frames.clone(), self.tx.clone(), rom.to_path_buf());
         let spawned =
             std::thread::Builder::new().name(format!("preview {}", game.id)).spawn(move || {
+                give_back();
                 let start = Instant::now();
                 let result = prepare(game, &rom, geo, interp, &path, &cancel, &frames)
                     .map(|(roms, state, made)| Ready { game, roms, state, made, took: start.elapsed() });
@@ -146,6 +147,33 @@ impl Previews {
             });
         }
         out
+    }
+}
+
+/// Make the allocator give a preview's memory back when it is dropped. A
+/// preview takes and frees hundreds of megabytes, and glibc keeps much of
+/// it: once a big block has been freed it raises the size it maps on its own,
+/// and browsing the launcher grew without end. Fixed, blocks this big (chip
+/// data) are mapped and returned whole, while smaller ones, such as a frame's,
+/// stay in the heap. Call once, at start, before other threads.
+pub fn keep_memory_down() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: sets two of the allocator's sizes; no memory is touched.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 8 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 16 << 20);
+    }
+}
+
+/// Hand the allocator's free pages back to the system, before the next
+/// preview is loaded (the last one has been dropped by then): what
+/// [`keep_memory_down`] leaves in the heap. A few milliseconds, off the main
+/// thread.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: no arguments but the slack to keep; it frees nothing in use.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -221,7 +249,11 @@ fn make_state(
 /// The games whose preview failed: why, and their files as they were then,
 /// so that one that has been repaired is tried again.
 #[derive(Default)]
-pub struct Failed(std::collections::HashMap<String, (String, Files)>);
+pub struct Failed(std::collections::HashMap<String, (String, Files, Instant)>);
+
+/// How often a failed game's files are looked at again (it is asked about at
+/// every redraw).
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// The size and time of each file `set` may be loaded from: its own and its
 /// title's, as archives or a folder.
@@ -237,7 +269,7 @@ fn files(rom: &std::path::Path, set: &str) -> Files {
 
 impl Failed {
     pub fn insert(&mut self, set: &str, why: String, rom: &std::path::Path) {
-        self.0.insert(set.to_string(), (why, files(rom, set)));
+        self.0.insert(set.to_string(), (why, files(rom, set), Instant::now()));
     }
 
     pub fn why(&self, set: &str) -> Option<&str> {
@@ -247,7 +279,16 @@ impl Failed {
     /// Whether `set` still can't be previewed: forgotten once its files in
     /// `rom` are not what they were.
     pub fn still(&mut self, set: &str, rom: &std::path::Path) -> bool {
-        if self.0.get(set).is_some_and(|f| f.1 != files(rom, set)) {
+        self.still_at(set, rom, Instant::now())
+    }
+
+    fn still_at(&mut self, set: &str, rom: &std::path::Path, now: Instant) -> bool {
+        let Some(f) = self.0.get_mut(set) else { return false };
+        if now.saturating_duration_since(f.2) < LOOK_AGAIN {
+            return true;
+        }
+        f.2 = now;
+        if f.1 != files(rom, set) {
             self.0.remove(set);
         }
         self.0.contains_key(set)
@@ -275,13 +316,17 @@ mod failed_tests {
         std::fs::write(rom.join("stcc.zip"), b"junk").unwrap();
         let mut failed = Failed::default();
         failed.insert("stcc", "not a zip archive".into(), &rom);
-        assert!(failed.still("stcc", &rom));
+        let later = Instant::now() + 2 * LOOK_AGAIN;
+        assert!(failed.still_at("stcc", &rom, later));
         std::fs::write(rom.join("stcc.zip"), b"another file").unwrap();
-        assert!(!failed.still("stcc", &rom) && failed.why("stcc").is_none());
+        // Asked again at once, the files are not read.
+        assert!(failed.still_at("stcc", &rom, later));
+        let later = later + 2 * LOOK_AGAIN;
+        assert!(!failed.still_at("stcc", &rom, later) && failed.why("stcc").is_none());
         // A variant's title's file counts too.
         failed.insert("stcca", "chips missing".into(), &rom);
         std::fs::remove_file(rom.join("stcc.zip")).unwrap();
-        assert!(!failed.still("stcca", &rom));
+        assert!(!failed.still_at("stcca", &rom, later + 2 * LOOK_AGAIN));
         failed.insert("stcc", "why".into(), &rom);
         failed.clear();
         assert!(!failed.still("stcc", &rom));

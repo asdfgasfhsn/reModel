@@ -19,6 +19,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     if cx.live {
         out.page.preview = Some(Preview { picture: Some(super::LIVE), caption: "The game as it is now".into() });
     }
+    // (A game's chapter has no link to Fine tuning; the dock takes its rows.)
     match cx.fine {
         None => top(cx, out),
         Some(tab) => {
@@ -26,16 +27,20 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
             // The comic look's values are a running game's.
             let values = cx.view.playing.is_some() || cx.view.look.is_some();
             let names: &[&str] = if values {
-                &["Rendering", "Texture pack", "Comic lines", "Comic shading"]
+                &["Rendering", "Screen", "Materials", "Comic lines", "Comic shading"]
             } else {
-                &["Rendering", "Texture pack", "Comic look"]
+                &["Rendering", "Screen", "Materials", "Comic look"]
             };
             out.page.sub_tabs = names.iter().map(|n| Tab::new(n)).collect();
             out.page.sub_tab = tab.min(names.len() - 1);
             match tab {
                 0 => rendering(cx, out),
-                1 => pack(cx, out),
-                2 => comic_lines(cx, out),
+                1 => {
+                    filter_controls(cx, out);
+                    super::screen::fine(cx, out);
+                }
+                2 => materials(cx, out),
+                3 => comic_lines(cx, out),
                 _ => comic_shading(cx, out),
             }
         }
@@ -97,9 +102,22 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
             }
         }
     })];
+    rows.extend(controls(cx, out));
+    out.group("Filter", rows);
+}
+
+/// Fine tuning's part of the filter: a CRT's controls.
+fn filter_controls(cx: &Cx, out: &mut Out) {
+    let rows = controls(cx, out);
+    out.group("Filter", rows);
+}
+
+/// The controls of the filter in use; none for one that has none.
+fn controls(cx: &Cx, out: &mut Out) -> Vec<Entry> {
+    let s = cx.s;
+    let mut rows = Vec::new();
     let Some(n) = TUNED_FILTERS.iter().position(|t| t.0 == s.shader) else {
-        out.group("Filter", rows);
-        return;
+        return rows;
     };
     let now = s.screen_filter();
     let own = gpu::ScreenFilter::of(s.shader);
@@ -149,7 +167,7 @@ pub(super) fn filter_cells(cx: &Cx, out: &mut Out) {
         "Light spread in the glass.",
         move |t, v| tune(t, &|f| f[3] = changed(v, own.glow)),
     ));
-    out.group("Filter", rows);
+    rows
 }
 
 /// The settings a style card sets: what dropping the game's own style
@@ -169,8 +187,13 @@ fn first_sentence(help: &str) -> String {
 fn top(cx: &Cx, out: &mut Out) {
     let (s, game) = (cx.s, cx.view.game);
     let at = Preset::ALL.iter().position(|p| *p == s.preset).unwrap_or(0);
-    let mut row = Row::new("preset", "Picture style", Control::Presets { cards: style_cards(), at })
-        .help(&style_line(s.preset, game));
+    // (A game's sheet has no room for the cards: a list of their names.)
+    let control = if cx.game() && !cx.docked {
+        Control::List { choices: style_cards().into_iter().map(|c| c.title).collect(), at }
+    } else {
+        Control::Presets { cards: style_cards(), at }
+    };
+    let mut row = Row::new("preset", "Picture style", control).help(&style_line(s.preset, game));
     if cx.view.inherit.is_some() {
         row.scope_line = Some(format!("Other games use {}.", cx.view.keeps.all_games.label()));
     }
@@ -189,34 +212,28 @@ fn top(cx: &Cx, out: &mut Out) {
     });
     // Over a game, the dock is the first thing here.
     let over = cx.view.playing.is_some() && cx.view.picture.is_some();
-    if over {
-        let value = match s.shader {
-            gpu::Filter::Off => s.preset.label().to_string(),
-            f => format!("{}, {}", s.preset.label(), f.label()),
-        };
-        let row = Row::link(super::tune::OVER, "Tune over the game", &value)
+    // (The dock is the game's, from the pause menu; Fine tuning is Settings'.)
+    let mut above = Vec::new();
+    if over && cx.game() {
+        let row = Row::link(super::tune::OVER, "Tune the picture", "")
             .help("Picture style, screen filter, light, shape, frame and rendering, set on the game's own picture.");
         let dock = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.tune = Some((0, "preset".into(), super::tune::OVER.into()));
             }
         });
-        // (Fine tuning with it: at the foot of the page it was out of sight.)
-        let fine = fine_link(cx, out);
-        out.group("", vec![dock, fine]);
+        above.push(dock);
     }
-    // Beside the picture as the arcade had it.
-    let mut style = vec![cards, filter];
-    if cx.view.playing.is_some() && cx.view.link.is_none() && cx.view.picture.is_some() {
-        let row = Row::link(super::tune::COMPARE, "Compare", "")
-            .help("The picture as the arcade had it, beside yours, over the game.");
-        style.push(out.row(cx, row, &[], |t, did| {
-            if matches!(did, Did::Activate) {
-                t.tune = Some((0, "preset".into(), super::tune::COMPARE.into()));
-            }
-        }));
+    let mut style = above;
+    style.extend([cards, filter]);
+    if cx.game() {
+        style.push(pack_row(cx, out));
     }
     out.group("Style", style);
+    if over && !cx.game() {
+        let fine = fine_link(cx, out);
+        out.group("", vec![fine]);
+    }
     let light = |value: f32, min: f32, max: f32, step: f32, decimals: usize| Slider {
         min,
         max,
@@ -256,11 +273,36 @@ fn top(cx: &Cx, out: &mut Out) {
          shades black, Deepest more of them.",
         |t, v| t.s.black_level = v,
     ));
+    // In a game's sheet with its picture at hand, the three are one row that
+    // opens the dock over it.
+    if over && cx.game() && !cx.docked {
+        rows = vec![light_link(cx, out)];
+    }
     out.group("Light", rows);
-    if !over {
+    super::screen::main(cx, out);
+    if cx.game() {
+        super::sound::build(cx, out);
+    } else if !over {
         let fine = fine_link(cx, out);
         out.group("", vec![fine]);
     }
+}
+
+/// A game's light: what it is, and the way to set it on the picture.
+fn light_link(cx: &Cx, out: &mut Out) -> Entry {
+    let s = cx.s;
+    let mut value = format!("Brightness {} · Gamma {:.2}", s.brightness, f32::from(s.gamma) / 100.0);
+    if s.black_level != 0 {
+        value += &format!(" · Black {}", s.black_level);
+    }
+    let row = Row::link("light", "Light", &value)
+        .help("Brightness, gamma and black level for this game, set on the game itself: the tuning dock opens.");
+    out.row(cx, row, &["brightness", "gamma", "black_level"], |t, did| {
+        if matches!(did, Did::Activate) {
+            let tab = super::tune::tab_of("brightness").unwrap_or(0);
+            t.tune = Some((tab, "brightness".into(), "light".into()));
+        }
+    })
 }
 
 /// The row that opens Fine tuning.
@@ -391,7 +433,7 @@ fn rendering(cx: &Cx, out: &mut Out) {
 
 /// A row waiting on a setting the dock holds leads there; Back returns.
 fn waiting(cx: &Cx, out: &mut Out, id: (&str, &str), why: &str, help: &str, on: (&'static str, &'static str)) -> Entry {
-    let help = format!("{help} {} is set in Tune over the game, on Rendering.", on.1);
+    let help = format!("{help} {} is set in Tune the picture, on Rendering.", on.1);
     let mut row = Row::link(id.0, id.1, why).help(&help);
     row.accept_hint = Some(format!("Go to {}", on.1));
     let from = id.0.to_string();
@@ -402,7 +444,8 @@ fn waiting(cx: &Cx, out: &mut Out, id: (&str, &str), why: &str, help: &str, on: 
     })
 }
 
-fn pack(cx: &Cx, out: &mut Out) {
+/// A game's own row: its texture pack.
+fn pack_row(cx: &Cx, out: &mut Out) -> Entry {
     let (s, view) = (cx.s, cx.view);
     let list = vec![(false, "None".to_string()), (true, "On".to_string())];
     let help = "Replacement textures from this game's texpack folder, if it has one.";
@@ -410,23 +453,14 @@ fn pack(cx: &Cx, out: &mut Out) {
     if let (Entry::Row(row), true, Some(text)) = (&mut row, s.pack, view.pack) {
         row.scope_line = Some(text.into());
     }
-    let mut rows = vec![row];
+    row
+}
+
+/// The pack's images and material maps, in Settings' Fine tuning.
+fn materials(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let mut rows = Vec::new();
     let off = "Texture pack is off";
-    if cx.can_link() && !cx.playing_alone() {
-        let (id, help) = (
-            ("link_pack", "Pack in link play"),
-            "Which of the split screen's views draw the pack. The game is the same either way.",
-        );
-        rows.push(if !s.pack {
-            out.unavailable(cx, id, &["link_pack"], off, help)
-        } else {
-            let mut list = crate::link::PackViews::choices(view.link.unwrap_or(4));
-            if !list.iter().any(|o| o.0 == s.link_pack) {
-                list.push((s.link_pack, format!("Views {}", s.link_pack.name())));
-            }
-            out.pick(cx, id, &["link_pack"], list, &s.link_pack, help, |t, v| t.s.link_pack = v)
-        });
-    }
     let (id, help) = (
         ("tex_filter", "Texture filtering"),
         "Of the pack's images: mipmaps stop shimmer far away, anisotropic adds sharpness.",
@@ -469,7 +503,7 @@ fn pack(cx: &Cx, out: &mut Out) {
     } else {
         out.unavailable(cx, id, &["materials_relief"], "Material maps is off", help)
     });
-    out.group("Texture pack", rows);
+    out.group("Materials", rows);
 }
 
 const LOOK_OFF: &str = "Comic look is off";

@@ -15,9 +15,21 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Wheel force is set in Settings only**: it belongs to the wheel, so Indianapolis 500's Game settings just say where it is. The safety rules are all on screen before the first push, at every window shape.
+- **Cabinet settings in Game settings**: difficulty, race length or rounds, lives, attract mode sound, country and free play, for 31 games, without the arcade's test menu. They are written to the game's own record and used when it starts.
+- **The pause menu is in three groups**: play, this game, and reModel. "Picture" is "Tune the picture".
+- **Controls is a chapter of the Game settings sheet**, not a page of its own.
+- **What you change in Game settings is that game's alone**, controls included: a new binding, a wheel or stick set-up, Back to default and Reset bindings leave the other games of its kind as they were. The first set-up of a wheel, pedals or stick is still for every game of the kind. Settings > Controls has **Controls for**, to set any kind of cabinet you have games of. X on a row set for the kind gives the game Settings' value, or reModel's default binding, as its own.
+- **Settings and Game settings are two places.** Settings is reModel and this machine, on five pages (Picture, Display, Controls, Sound, System), and names no game. Game settings is one game, from its page or the pause menu (Cabinet, Picture and sound, Controls, Cheats, Players), and what you change there is that game's alone. The pause menu has **Game settings** and **reModel settings** in place of Settings and Cheats.
+- **Game settings has its own look**: the game's poster, a sheet with its title and colour, and beside each row whether it follows Settings or is the game's own.
+- **"Save for…" is gone.** A game's row follows Settings until you change it; X (S or Del) hands it back.
+- **One family of shapes**: the same small corner on every card, row and dialog, and values on one right edge.
+- **Full screen by default**: a new install starts full screen, and says once that F11 leaves it. `--windowed` joins `--fullscreen`; an existing settings file keeps what it says.
+- **Kept places**: a full disk no longer costs the older saved place, and the place kept when the system closes reModel has its picture.
+- **Any window shape**: the launcher and Settings keep between 4:3 and 2.4, centred, with the background running on to the edges, so a tall or very wide window no longer breaks the game page. The window has a smallest size, 854x480.
 - **New posters.** Every game has a new poster, a scene from the game drawn afresh, and the launcher letters its title onto it. A cover of your own is shown as it is.
 - **Starting and coming back**: a game's picture grows to the screen and stays there, under its name, while the board starts up, instead of blue screens and settings text (Settings > System > Games > Start-up screens: Covered or Shown). A, Start or a click goes straight to the game. Leaving, the game shrinks back and a line says your place is kept.
-- **Together** lists what you can do with someone else: join a game hosted on your network, host one, or play two on this screen.
+- **Together** shows what you can do with someone else: the games hosted on your network, each with who hosts it and the places left, then posters of the games you can host and of those two can play on this screen.
 - **Menu sounds**: the launcher and the menus answer presses with short, quiet sounds (Settings > Sound > Menu sounds to turn them off). A game itself makes none but its own.
 - Messages are in plain words (what went wrong, with the details in the log), saving and loading say it one way ("Saved: slot 2", "Loaded: quick save"), and the pause panel names the release, not the whole build string.
 - **Play times**: reModel now notes when you last played each game and for how long, in `play-times.txt` in the data folder. It never leaves your computer and is not part of a problem report.
@@ -29,9 +41,31 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
-## 0.25.0-rc1 (2026-12-26): picture settings over the game
+## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
 
-A release candidate, for trying out before 0.25.0. These are the changes since 0.24.0. They were tried by hand on Linux; the Windows and Mac files are built and pass the automatic tests, but nobody has used the new picture settings there yet. Two sticks and wheel force have not been tried on real hardware: if you have either, a report helps (#42, #25).
+- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. This covers all four versions of the game. Fighting Vipers, Sonic Championship, Sonic the Fighters and Sega Touring Car Championship also carry on if they ever divide by zero, and `play.log` says when a game does; any other game stops with the fault, as before.
+
+## 0.26.1 (2026-12-26): stronger wheel force, and less memory
+
+**Tried on one real wheel so far:** a Logitech G29 on Windows 10 moved in the earlier, weaker test. The new strengths, and force in a race, have not been tried on any wheel. Keep your thumbs outside the spokes and a hand near the plug: if reModel crashes while the wheel is pushing, the push may stay on until the power is cut (#25).
+
+- **Wheel force: the test no longer stays too weak to feel.** "I felt nothing" is one of the answer buttons; reModel says when it saw the wheel not move, the wheel's own buttons step up after one repeat, and a wheel that never moves ends with what to check. A push that could not be sent is repeated instead of asked about, and Go on waits for the wheel to open (#25).
+- **A passed wheel force test now leaves force on**, however its last step is left, unless you choose "Turn it off" or stop it. The pause menu shows whether the wheel has force and why not (#25).
+- **Wheel force is stronger**: the test pushes at 15, 25 and 35% (was 10, 15 and 20), "Try it" at the chosen strength up to 35%, and Windows now starts at 30% strength (60% at most, was 30%) with 15% centring. A wheel that passed the test on an earlier release keeps its strength: raise it on the Wheel force page (#25).
+- `play.log` now has the whole wheel test: each push, what was sent and seen to move, each answer and the result (#25).
+- Wheel force test: "Go on" pressed while the wheel is still opening is no longer lost, and which way the wheel went is asked only once the push has ended (#25).
+- **Browsing games no longer uses more and more memory**: a preview's memory, its compiled code included, is given back when it goes. On Linux, going through every game four times ended at 2.7 GB in 0.25.0.
+- **Link play on one screen runs smoother on CPUs with performance and efficiency cores**: each machine past the first now keeps one thread for the whole session instead of a new one every frame, which the system mostly put on a slow efficiency core. Two linked machines on a hybrid CPU (6 performance, 8 efficiency cores): `daytona` 1.28 to 0.92 ms a frame for the link step, `srallyc` 0.76 to 0.58, `sgt24h` 1.68 to 1.54; the games play the same, frame for frame (docs/play.md, "What link play costs").
+
+## 0.26.0 (2026-12-26): a truer speed for the Model 2A games
+
+- **The Model 2A games run at a slower, truer speed.** The main processor used to be too fast in these games: Sega Rally Championship, Virtua Fighter 2, Virtua Cop 2, Manx TT, Motor Raid, Sky Target, Dynamite Cop / Dynamite Deka 2, and the Model 2A versions of Dead or Alive, Zero Gunner and Pilot Kids. In Sega Rally you now catch the second opponent at about 16 to 18 seconds instead of 8, closer to the arcade (#36). Busy scenes may slow down, and the timing of sounds can differ slightly.
+- **Save states made in those games before this version no longer load**, and neither do recordings of them. reModel says so; start the game again and make a new save. Every other game's saves and recordings work as before.
+- Known: in Sega Rally you still catch the first opponent too early, at about 5 seconds instead of 8 to 9.
+
+## 0.25.0 (2026-12-26): picture settings over the game
+
+**Not tried yet:** the new picture settings on a real Windows PC, two arcade sticks, and wheel force on a real wheel. The automatic tests pass. If you have any of these, a report helps (#42, #25).
 
 - **Picture settings over the game**: the pause menu's **Picture** row (in place of Picture style) and **Tune over the game**, first on Settings > Picture, open a dock along the bottom with tabs Look, Light, Shape, Frame and Rendering. Left and right go from setting to setting and up and down change it (up for more), stopping at the ends; a hint bar says what every button does. Pressing Y on a single settings row no longer opens it; the search does, on the setting found.
 - **Compare from anywhere in the dock**: tap LT or RT (PageUp, PageDown) to turn it on or off, hold to move the divider. View (Ctrl+Z) takes the last change back, and after several changes **Save for…** can save them all at once.
@@ -40,6 +74,10 @@ A release candidate, for trying out before 0.25.0. These are the changes since 0
 - **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
 - **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, the Steam Deck and Windows. You feel the walls and the centring. Turn it on in Settings > Controls > **Wheel force**: a short test (answered by keys, mouse or gamepad, and by turning the wheel except on Windows) finds the direction, lets you choose a stop key or wheel button, and sets the strength. F10 and your stop button stop it at once; the pause menu turns it on again. It is off unless you turn it on; only the G29, G27, G25, DFGT, DFP and older Logitech wheels get force (not the G920 or G923 yet, nor direct drive or unknown wheels); F10 is no longer a key a game can be given, and **nobody has tried it on a real wheel**. **The Windows side has never even run**: it is built and tested only against a stand-in, sends at most 30% of the wheel's strength (60% on Linux), starts at 5% strength with centring off, and wants a G29's switch at PS4 (PS3 on Linux). Not on macOS. See docs/play.md, "Wheel force".
 - **Fewer pauses and jumps while tuning**: Smooth modern no longer freezes the picture, turning the frame back on no longer flashes the built-in art, the screen filters are ready before you pick one, and with Shimmer reduction on a paused picture now settles instead of shimmering.
+
+## 0.25.0-rc1 (2026-12-26)
+
+The release candidate of 0.25.0, with the same program: only the version and these notes changed.
 
 ## 0.24.0 (2026-12-25): screen filters
 

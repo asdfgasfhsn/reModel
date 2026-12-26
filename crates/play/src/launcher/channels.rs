@@ -129,6 +129,9 @@ impl Launcher {
         }
         // (Again, for what the presses moved to: its cover, this frame.)
         self.channel_art(ctx);
+        if self.together {
+            self.together_settle();
+        }
         let front = self.front_data(ctx, view);
         let events = self.front.front(ctx, &front, self.pad_used);
         for event in events {
@@ -160,7 +163,8 @@ impl Launcher {
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
-                Event::Row(col, row) => clicks.push(Click::TogetherRow((col, row))),
+                Event::Row(row, col) => clicks.push(Click::TogetherRow((row, col))),
+                Event::Scroll(row, turned) => clicks.push(Click::TogetherScroll(row, turned)),
                 Event::Packed { .. } => {}
             }
         }
@@ -175,7 +179,7 @@ impl Launcher {
             Nav::Continue => clicks.push(Click::Continue),
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
             _ if self.together => match nav {
-                Nav::Accept => clicks.push(Click::TogetherRow(self.together_cursor())),
+                Nav::Accept => clicks.push(Click::TogetherChoose(self.together_cursor())),
                 _ => self.together_move(nav),
             },
             // A plays and X opens the game's page, in both views.
@@ -240,7 +244,10 @@ impl Launcher {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
         let cover = self.poster_of(card, game);
         let stand_in = cover.is_none() && self.covers.bare(game.id);
-        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile_titled(card.id));
+        // (A version's own cover is shown as it is: the lettered poster of
+        // its title must not stand in for it.)
+        let titled = self.covers.titled(game.id).or_else(|| self.posters.get(game.id));
+        let titled = titled.or_else(|| self.covers.tile_titled(card.id));
         Item {
             titled: titled.or(cover).map(|t| t.id()),
             set: game.id,
@@ -359,7 +366,19 @@ impl Launcher {
         };
         if self.together {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
-            out.push(entry(either(Cap::A, "Enter"), "Choose", Nav::Accept));
+            let (row, col) = self.together_cursor();
+            let what = match row {
+                0 => self.lan_hosts.get(col).map(|f| format!("Join {}", f.name)),
+
+                1 => Some("Host".to_string()),
+                _ => self.together_data().shelves[1]
+                    .items
+                    .get(col)
+                    .map(|i| if i.detail == "Split screen" { "Play split" } else { "Play" }.to_string()),
+            };
+            if let Some(what) = what {
+                out.push(entry(either(Cap::A, "Enter"), &what, Nav::Accept));
+            }
             if let Some(c) = view.cont {
                 out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
             }
@@ -411,9 +430,11 @@ impl Launcher {
             Section::Together => Body::Together(launcher.together_data()),
             Section::Settings => Body::Settings,
         };
-        // (Under Settings nothing of them is seen.)
+        // (The places beside are only seen while one slides to another; under
+        // Settings, not at all.)
+        let still = self.front.marquee_rests_at(ctx, place);
         let beside = (0..Section::ALL.len())
-            .filter(|&i| i != place && place != Section::Settings.index())
+            .filter(|&i| !still && i != place && place != Section::Settings.index())
             .map(|i| {
                 let mut body = body_of(self, ctx, i);
                 // (A channel seen at the side has no title to read.)
@@ -433,17 +454,19 @@ impl Launcher {
             (Section::Channels, false) => format!("{} · {at} of {shown}", self.filter.label()),
         };
         let pad = self.pad_used;
-        let banner = self.lan_hosts.first().map(|f| {
+        // (Together shows its hosts itself.)
+        let banner = self.lan_hosts.first().filter(|_| !self.together).map(|f| {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });
         // What has just been said stands in the header's right for a while.
-        let note = self.note.filter(|(_, at)| at.elapsed() < NOTE);
-        if let Some((_, at)) = note {
+        let note = self.note.clone().filter(|(_, at)| at.elapsed() < NOTE);
+        if let Some((_, at)) = &note {
             ctx.request_repaint_after(NOTE.saturating_sub(at.elapsed()));
         }
+        let noted = note.is_some();
         let (who, banner) = match note {
-            Some((text, _)) => (text.to_string(), None),
+            Some((text, _)) => (text, None),
             None => (who, banner),
         };
         Front {
@@ -452,7 +475,7 @@ impl Launcher {
             who,
             banner,
             hints: self.hints(view),
-            filtered: shown != of || note.is_some(),
+            filtered: shown != of || noted,
             covered: view.menu_open,
             dim: false,
             body,
@@ -500,6 +523,45 @@ mod tests {
     /// The selected game is one the view lists.
     fn focused(r: &Rig) -> bool {
         r.l.index().is_some()
+    }
+
+    #[test]
+    fn a_version_s_own_cover_stands_in_place_of_the_lettered_poster() {
+        let mut r = rig(&["daytona", "daytonase"], &["daytona"]);
+        let version = romset::games::find("daytonase").unwrap();
+        let view = tests_view(&r);
+        r.l.apply(Click::SetVersion(version), &view, &mut r.actions);
+        settle(&mut r);
+        let card = r.l.cur.unwrap();
+        // (The covers are decoded on a thread of their own.)
+        for _ in 0..3000 {
+            if r.l.covers.tile_titled(card.id).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            r.frame(&[], Vec::new());
+        }
+        assert!(r.l.covers.tile_titled(card.id).is_some(), "the premise: the title has a lettered poster");
+        // As a cover of the player's own comes: no title baked for it.
+        let theirs = r.ctx.load_texture("theirs", egui::ColorImage::example(), egui::TextureOptions::LINEAR);
+        r.l.posters.insert(version.id.to_string(), theirs.clone());
+        r.l.covers.untitle(version.id);
+        assert_eq!(r.l.item(card).titled, Some(theirs.id()));
+    }
+
+    #[test]
+    fn the_places_beside_are_built_only_during_a_slide() {
+        let mut r = rig(&SET, &["stcc"]);
+        let view = tests_view(&r);
+        let ctx = r.ctx.clone();
+        assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "at rest");
+        r.l.set_mode(ViewMode::Wall);
+        assert!(!r.l.front_data(&ctx, &view).beside.is_empty(), "the first frame of a slide");
+        settle(&mut r);
+        for _ in 0..20 {
+            r.frame(&[], Vec::new());
+        }
+        assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "arrived");
     }
 
     #[test]
@@ -800,13 +862,13 @@ mod tests {
     }
 
     #[test]
-    fn a_plate_and_the_edge_beside_are_clicked_to() {
+    fn a_plate_is_clicked_to_and_the_empty_edge_beside_is_not() {
         let mut r = rig(&SET, &["stcc"]);
         let full = Rect::from_min_size(egui::Pos2::ZERO, r.size);
         let s = crate::theme::scale(&r.ctx);
         let pane = crate::kit::marquee::pane(full, s);
         click(&mut r, egui::pos2((pane.right() + full.right()) / 2.0, pane.center().y));
-        assert_eq!(r.l.section(), Section::Wall);
+        assert_eq!(r.l.section(), Section::Channels, "nothing is drawn there at rest");
         settle(&mut r);
         let plate = r.l.front.text_at("Together").expect("its plate").center();
         click(&mut r, plate);
@@ -939,8 +1001,8 @@ mod tests {
         assert_eq!(r.l.index().unwrap(), (was + 1) % SET.len(), "not yet a notch back");
         let ids = all_games();
         let mut r = wall(&ids, &[]);
-        // (Narrow, so that there are rows to scroll.)
-        r.size = egui::vec2(240.0, 720.0);
+        // (Small, so that there are rows to scroll.)
+        r.size = egui::vec2(640.0, 480.0);
         r.press(1, Nav::Up);
         let was = r.l.index().unwrap();
         turn(&mut r, 5, -8.0);

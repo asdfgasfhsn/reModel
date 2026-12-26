@@ -11,7 +11,7 @@ use crate::focus::LIST_PAD;
 use crate::look::pal;
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
 
-const RADIUS: f32 = 14.0;
+const RADIUS: f32 = grid::RADIUS;
 
 /// The egui id of an Overlay list's item.
 pub fn item_id(i: usize) -> Id {
@@ -24,7 +24,8 @@ pub fn answer_id(i: usize) -> Id {
 }
 
 fn dim(ui: &Ui, screen: Rect) {
-    ui.painter().rect_filled(screen, 0.0, pal().ground_at(153));
+    let dark = pal().ground_at(153);
+    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, dark);
 }
 
 fn boxed(pen: &mut Pen, r: Rect) {

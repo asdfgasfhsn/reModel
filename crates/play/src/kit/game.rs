@@ -20,6 +20,8 @@ use egui::{pos2, vec2, Id, Rect, Sense, TextureId, Ui, UiBuilder};
 const TOP: f32 = 76.0;
 const HERO_H: f32 = 380.0;
 const HERO_H_NARROW: f32 = 324.0;
+/// What a short window keeps under the picture for the shelf and the hint bar.
+const UNDER_HERO: f32 = SHELF_AIR + 46.0 + 150.0 + grid::HINT_H;
 /// Between the picture and the column beside it.
 const BESIDE: f32 = 26.0;
 /// The cabinet drawing's largest side.
@@ -34,6 +36,12 @@ const CARD_H: f32 = 176.0;
 const CARD_GAP: f32 = 14.0;
 /// Between the picture's foot and the tabs.
 const SHELF_AIR: f32 = 14.0;
+/// The pad's drawing: the least and most its height, the room for its
+/// labels each side, and what is left for the words beside it.
+const PAD_H: f32 = 130.0;
+const PAD_MOST: f32 = 230.0;
+const PAD_LABELS: f32 = 150.0;
+const PAD_BESIDE: f32 = 340.0;
 /// A row of the shelf is no wider than this.
 const ROW_W: f32 = 560.0;
 
@@ -45,7 +53,8 @@ pub fn action_id(id: &str) -> Id {
 /// Where the picture stands once the page is up.
 pub fn hero(screen: Rect, s: f32) -> Rect {
     let (left, _) = grid::frame(screen, s);
-    let h = if screen.width() / s < grid::NARROW { HERO_H_NARROW } else { HERO_H } * s;
+    let most = if screen.width() / s < grid::NARROW { HERO_H_NARROW } else { HERO_H } * s;
+    let h = most.min(screen.height() - (TOP + UNDER_HERO) * s);
     Rect::from_min_size(pos2(left, screen.top() + TOP * s), vec2(h * 4.0 / 3.0, h))
 }
 
@@ -114,12 +123,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         // Darker under the shelf, so that its words read over the horizon.
         let edge = at.bottom() + SHELF_AIR * s / 2.0;
         let under = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), foot));
-        ui.painter().rect_filled(under, 0.0, pen::veil(190));
-        ui.painter().hline(screen.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
+        let beyond = crate::stage::ground(ui.painter());
+        let under = crate::stage::to_window(ui.ctx(), under);
+        beyond.rect_filled(under, 0.0, pen::veil(190));
+        beyond.hline(under.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
         shelf(cx, ui, page, (left, right), top, foot);
     });
     if page.covered {
-        ui.painter().rect_filled(screen, 0.0, pen::veil(110));
+        crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pen::veil(110));
     } else {
         let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
         bar::hint_bar(cx, ui, r, (left, right), hint.hints, &hint.note);
@@ -376,7 +387,24 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
     }
     // Controls: what each input does, in two columns; the rest beside.
     let mut beside = left;
-    if !shelf.binds.is_empty() {
+    let narrow = ui.ctx().content_rect().width() / s < grid::NARROW;
+    let drawn = shelf.drawn && !narrow && area.height() >= PAD_H * s && cx.st.figure.is_some();
+    if drawn {
+        // The pad with a line from each part to what it does.
+        let wide = (area.height() * 1.5 + 2.0 * PAD_LABELS * s).min(right - left - PAD_BESIDE * s);
+        let r = Rect::from_min_size(pos2(left, area.top()), vec2(wide, area.height().min(PAD_MOST * s)));
+        if let Some(draw) = &cx.st.figure {
+            draw(ui.painter(), r, s);
+        }
+        beside = r.right() + 32.0 * s;
+        let mut pen = Pen::new(ui, s, cx.log);
+        if !shelf.lead.is_empty() {
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            let at = pos2(beside, y);
+            y = detail::paragraph(&mut pen, &shelf.lead, dim, at, right - beside, 2, area, Role::Other) + 10.0 * s;
+        }
+    } else if !shelf.binds.is_empty() {
+        let mut pen = Pen::new(ui, s, cx.log);
         let each = shelf.binds.len().div_ceil(2);
         let line = ((area.bottom() - y) / each.max(1) as f32).min(28.0 * s);
         for (i, (input, does)) in shelf.binds.iter().enumerate() {

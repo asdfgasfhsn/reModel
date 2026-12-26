@@ -35,7 +35,7 @@ impl Launcher {
     pub(super) fn go(&mut self, to: Section, clicks: &mut Vec<Click>) {
         match to {
             Section::Settings => clicks.push(Click::Settings),
-            Section::Together => self.together = true,
+            Section::Together => self.open_together(),
             Section::Channels => self.set_mode(ViewMode::Channels),
             Section::Wall => self.set_mode(ViewMode::Wall),
         }
@@ -53,6 +53,7 @@ impl Launcher {
     /// here).
     pub fn open_together(&mut self) {
         self.together = true;
+        self.together_enter();
     }
 
     /// How far across the window the settings page still is from its place:

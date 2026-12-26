@@ -18,8 +18,6 @@ pub const LOGO_H: f32 = 34.0;
 pub const PLACES: [&str; 4] = ["Channels", "Wall", "Together", "Settings"];
 /// Between two places side by side.
 const APART: f32 = 14.0;
-/// How faint a place beside the chosen one is.
-const BESIDE: f32 = 0.32;
 
 const PLATE_H: f32 = 38.0;
 const PLATE_TOP: f32 = 13.0;
@@ -102,6 +100,11 @@ impl State {
         self.at.get(now)
     }
 
+    /// Whether the row stands at `place`, nothing sliding.
+    pub fn rests_at(&self, now: f64, place: usize) -> bool {
+        self.started && (self.at.get(now) - place as f32).abs() < 1e-3
+    }
+
     /// The chosen plate's brightness while it comes on.
     fn flicker(&self, ctx: &egui::Context) -> f32 {
         let t = (ctx.input(|i| i.time) - self.since) / FLICKER;
@@ -118,9 +121,11 @@ impl State {
     }
 }
 
-/// How strongly the place `i` shows while the row is at `at`.
+/// How strongly the place `i` shows while the row is at `at`. A place beside
+/// the chosen one is drawn only while a slide is under way, and fades with it.
 pub fn strength(i: usize, at: f32) -> f32 {
-    1.0 - (1.0 - BESIDE) * (i as f32 - at).abs().min(1.0)
+    let off = (i as f32 - at).abs().min(1.0);
+    1.0 - off * off
 }
 
 /// A plate's corners, leaning as the logo does.
@@ -135,6 +140,14 @@ fn plate(r: Rect) -> Vec<Pos2> {
 }
 
 fn band_fill(pen: &Pen, band: Rect) {
+    // (Across the window, and up to its top, past the stage.)
+    let ctx = pen.p.ctx();
+    let p = crate::stage::ground(&pen.p);
+    let wide = crate::stage::to_window(ctx, band);
+    if wide.top() < band.top() {
+        p.rect_filled(Rect::from_min_max(wide.min, pos2(wide.right(), band.top())), 0.0, pal().head_top);
+    }
+    let band = Rect::from_min_max(pos2(wide.left(), band.top()), pos2(wide.right(), band.bottom()));
     let mut fill = egui::Mesh::default();
     fill.colored_vertex(band.left_top(), pal().head_top);
     fill.colored_vertex(band.right_top(), pal().head_top);
@@ -142,7 +155,7 @@ fn band_fill(pen: &Pen, band: Rect) {
     fill.colored_vertex(band.right_bottom(), pal().ground);
     fill.add_triangle(0, 1, 2);
     fill.add_triangle(1, 3, 2);
-    pen.p.add(Shape::mesh(fill));
+    p.add(Shape::mesh(fill));
 }
 
 /// The logo at `left`, around `mid`: where what follows it starts.
@@ -222,7 +235,8 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     }
     // The rail, and the lit length of it under the chosen plate.
     let y = band.bottom() - 1.0 * s;
-    pen.p.hline(band.x_range(), y, Stroke::new(2.0 * s, pal().rail));
+    let across = crate::stage::to_window(&ctx, band).x_range();
+    crate::stage::ground(&pen.p).hline(across, y, Stroke::new(2.0 * s, pal().rail));
     let (to_x, to_w) = (chosen.left() - 4.0 * s, chosen.width() + 8.0 * s);
     if state.sized != (full.width(), full.height()) {
         state.sized = (full.width(), full.height());
@@ -286,7 +300,8 @@ pub(super) fn crumb(
     x += 20.0 * s;
     let l = look(18.0, Face::Title, pal().text);
     pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
-    pen.p.hline(band.x_range(), band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
+    let across = crate::stage::to_window(&ctx, band).x_range();
+    crate::stage::ground(&pen.p).hline(across, band.bottom() - 1.0 * s, Stroke::new(2.0 * s, pen::red(140)));
     ui.interact(hit, Id::unique("marquee-crumb"), Sense::CLICK).clicked()
 }
 
@@ -308,20 +323,19 @@ mod tests {
     }
 
     #[test]
-    fn places_stand_side_by_side_with_the_next_ones_edge_in_view() {
+    fn places_stand_side_by_side_and_show_only_while_sliding() {
         for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
             let full = Rect::from_min_size(Pos2::ZERO, size);
             let s = theme::scale_for(size.y);
             let p = pane(full, s);
             assert!(p.left() >= 18.0 * s - 0.01 && (p.left() - (full.right() - p.right())).abs() < 0.01, "{size:?}");
-            let next = p.translate(vec2(step(full, s), 0.0));
-            assert!(next.left() < full.right() - 3.0 * s, "{size:?}: the next one's edge shows");
             assert!((p.top() - HEADER_H * s).abs() < 0.01);
             // The frame's text edge is inside the pane.
             assert!(grid::frame(full, s).0 >= p.left());
         }
         assert_eq!(strength(1, 1.0), 1.0);
-        assert!((strength(2, 1.0) - BESIDE).abs() < 1e-6 && strength(2, 1.5) > BESIDE);
+        assert_eq!((strength(0, 1.0), strength(2, 1.0)), (0.0, 0.0));
+        assert!(strength(1, 1.5) > 0.5 && strength(2, 1.5) > 0.5);
     }
 
     #[test]

@@ -60,8 +60,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect, on: Opti
     cx.dock = Some(panel);
     {
         let mut pen = Pen::new(ui, s, cx.log);
-        pen.fill(panel, 16.0, pal().deep_at(226));
-        pen.outline(panel, 16.0, 1.0, pen::white(31));
+        pen.fill(panel, grid::RADIUS, pal().deep_at(226));
+        pen.outline(panel, grid::RADIUS, 1.0, pen::white(31));
     }
     let top = panel.top() + 8.0 * s;
     tab_line(cx, ui, dock, Rect::from_min_max(pos2(left, top), pos2(right, top + TABS_H * s)));

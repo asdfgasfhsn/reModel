@@ -80,6 +80,8 @@ pub enum Action {
     /// Factory settings: delete the game's own settings and resume state,
     /// and start it again if it's running (`factory`).
     Factory,
+    /// Choice `n` of the cabinet's own setting with this row id (`cabset`).
+    Cabinet(&'static str, usize),
     /// Open photo mode.
     Photo,
     /// Open the Players screen: who plays which seat.
@@ -120,6 +122,8 @@ pub struct Menu {
     pub page: Page,
     /// The menu is the launcher's System settings, not one game's.
     pub system: bool,
+    /// Settings was opened from the pause menu, over a game.
+    over_game: bool,
     /// The last input came from a gamepad: its focus ring shows, hints show.
     pub pad_used: bool,
     /// The last input came from the keyboard's navigation keys: the focus
@@ -155,6 +159,9 @@ pub struct Prefs<'a> {
 pub struct Inherit {
     /// The settings the game would play with if it had none of its own.
     pub system: GameSettings,
+    /// What Settings itself says, without the kind of cabinet's or the
+    /// board's: what X gives a game where one of those is in the way.
+    pub plain: GameSettings,
     /// Each setting (`KEYS` order) the game has its own value for.
     pub own: [bool; KEYS.len()],
     /// Where each setting's value comes from (`KEYS` order).
@@ -224,6 +231,8 @@ pub struct View<'a> {
     pub inherit: Option<&'a Inherit>,
     /// System settings' scope: what its pages say besides the settings.
     pub system: Option<&'a SystemView>,
+    /// Whether the launcher and menus make their sounds.
+    pub menu_sounds: bool,
     /// Run-ahead was switched off because the machine could not keep up.
     pub run_ahead_dropped: bool,
     /// The frames of run-ahead this computer has time for, once measured
@@ -506,6 +515,10 @@ impl Menu {
             self.direct = false;
             self.close_asked = false;
             self.from_pages = false;
+            // (The launcher's Settings stay the launcher's to close.)
+            if std::mem::take(&mut self.over_game) {
+                self.system = false;
+            }
             self.pages.hide();
             return actions;
         }
@@ -525,9 +538,18 @@ impl Menu {
             let mut prefs = prefs;
             let devices = joy.map(|joy| crate::pages::Devices { joy, bindings });
             match self.pages.show(ctx, settings, &mut prefs, view, devices, &mut actions, &mut self.picture) {
+                // (Settings opened from the pause menu goes back to it.)
+                Some(Leave::Back) if std::mem::take(&mut self.over_game) => {
+                    self.system = false;
+                    self.back_to_pause();
+                }
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
                 Some(Leave::Back) if self.page == Page::Pause => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
+                Some(Leave::System) => {
+                    (self.system, self.over_game) = (true, true);
+                    self.go_to(Page::Pages);
+                }
                 Some(Leave::Report) => self.go_to(Page::Report),
                 Some(Leave::Settings) => {
                     self.go_to(Page::Pages);
@@ -768,7 +790,7 @@ pub(crate) fn side_panel(
                 );
                 let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
                 let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { pal().raised };
-                p.circle_filled(r.center(), r.width() / 2.0, fill);
+                p.rect_filled(r, theme::ROW_RADIUS * s, fill);
                 p.text(
                     r.center() - vec2(1.0, 2.0 * s),
                     Align2::CENTER_CENTER,
@@ -860,9 +882,9 @@ pub(crate) fn slot_card(
     }
     let pic = Rect::from_min_size(rect.min + vec2(8.0 * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
     match thumb {
-        Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(8.0 * s).paint_at(ui, pic),
+        Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(4.0 * s).paint_at(ui, pic),
         None => {
-            p.rect_filled(pic, 8.0 * s, pal().well);
+            p.rect_filled(pic, 4.0 * s, pal().well);
             let text = if info.is_some() { "No preview" } else { "Empty" };
             p.text(
                 pic.center(),
@@ -1061,6 +1083,7 @@ mod tests {
                 shape: Default::default(),
                 inherit: None,
                 system: None,
+                menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
                 pack: None,
@@ -1144,6 +1167,7 @@ mod tests {
                 cheats: Vec::new(),
             };
             let saves = [Some(saved), None, None, None, None];
+            let system = self.menu.system.then(crate::menu::SystemView::default);
             let view = View {
                 playing: Some(self.game.title),
                 game: Some(self.game),
@@ -1160,8 +1184,9 @@ mod tests {
                 fill_hint: self.fill_hint,
                 has_wings: self.has_wings,
                 shape: self.shape,
-                inherit: self.inherit.as_ref(),
-                system: None,
+                inherit: self.inherit.as_ref().filter(|_| system.is_none()),
+                system: system.as_ref(),
+                menu_sounds: true,
                 run_ahead_dropped: self.dropped,
                 run_ahead_room: None,
                 pack: None,
@@ -1312,6 +1337,7 @@ mod tests {
                 Action::Reset => "reset",
                 Action::Operator => "operator",
                 Action::Factory => "factory",
+                Action::Cabinet(..) => "cabinet",
                 Action::Photo => "photo",
                 Action::Players => "players",
                 Action::Cheat(_) => "cheat",
@@ -1328,8 +1354,19 @@ mod tests {
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
         let rows = [
-            "resume", "qsave", "qload", "slots", "photo", "cheats", "picture", "sfx_db", "settings", "reset", "report",
-            "games", "quit",
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "picture",
+            "sfx_db",
+            "settings",
+            "reset",
+            "games",
+            "remodel-settings",
+            "report",
+            "quit",
         ];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
@@ -1353,7 +1390,7 @@ mod tests {
             by_mouse.run(&[&[]]).click_row(id);
             assert_eq!(by_mouse.names(), [action], "{id} by a click");
         }
-        for (id, panel) in [("slots", Panel::Slots), ("cheats", Panel::Cheats)] {
+        for (id, panel) in [("slots", Panel::Slots)] {
             for how in 0..3 {
                 let mut r = Rig::with_cheats("topskatr");
                 r.run(&[&[]]);
@@ -1430,12 +1467,12 @@ mod tests {
     /// A game with two seats has Players on Controls' This device, and search
     /// finds it; a game of one has none.
     #[test]
-    fn players_is_on_controls_for_a_game_with_seats() {
+    fn players_has_a_row_for_a_game_with_seats() {
         use crate::pages::Section;
         for (id, seats) in [("vf2", true), ("topskatr", false)] {
             let mut r = Rig::new(id);
             r.run(&[&[]]).take("settings");
-            r.menu.pages.open(Section::Controls, true);
+            r.menu.pages.open(Section::Players, true);
             r.run(&[&[], &[]]);
             assert_eq!(r.shows("Players"), seats, "{id}: {:?}", r.texts);
             if seats {
@@ -1476,17 +1513,26 @@ mod tests {
         r
     }
 
+    /// [`at_row`] in Settings, opened from the pause menu.
+    fn at_system_row(section: crate::pages::Section, id: &str) -> Rig {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("remodel-settings");
+        r.menu.pages.open(section, true);
+        r.run(&[&[], &[]]).go(id);
+        r
+    }
+
     /// The Picture page's first row and the Esc panel's Picture are the ways
     /// in; B returns to them. Y on a settings row is no way in.
     #[test]
     fn the_dock_is_opened_from_one_row_and_returns_to_it() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "brightness");
+        let mut r = at_row(Section::Picture, "light");
         r.key(egui::Key::T).run(&[&[Nav::Continue], &[], &[]]);
         assert!(!r.shows("Rendering"), "{:?}", r.texts);
         let mut r = at_row(Section::Picture, "tune-over");
         r.run(&[&[Nav::Accept], &[], &[]]);
-        assert!(r.shows("Rendering") && r.shows("Save for…"), "{:?}", r.texts);
+        assert!(r.shows("Rendering"), "{:?}", r.texts);
         assert_eq!(r.on(), "preset");
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "tune-over"));
@@ -1522,7 +1568,7 @@ mod tests {
     #[test]
     fn a_waiting_fine_tuning_row_leads_to_the_cell_it_waits_on() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "fine");
+        let mut r = at_system_row(Section::Picture, "fine");
         r.s.shading = gpu::Shading::Flat;
         r.run(&[&[Nav::Accept], &[], &[]]).go("crease");
         assert!(r.shows("Shading is Flat") && r.shows("Go to Shading"), "{:?}", r.texts);
@@ -1534,21 +1580,15 @@ mod tests {
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "crease"));
     }
 
-    /// View takes the last value changed in the dock back; "Save for…" takes
-    /// in everything changed in the visit.
+    /// View takes the last value changed in the dock back.
     #[test]
-    fn the_dock_takes_back_a_change_and_saves_the_visits() {
+    fn the_dock_takes_back_a_change() {
         let mut r = Rig::new("daytona");
         r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
         let was = (r.s.brightness, r.s.gamma);
         r.run(&[&[Nav::Up], &[], &[Nav::Right], &[], &[Nav::Up], &[], &[]]);
         assert!(r.s.brightness != was.0 && r.s.gamma != was.1);
         assert!(r.shows("Undo Gamma"), "{:?}", r.texts);
-        r.key(egui::Key::S).run(&[&[], &[]]);
-        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
-        r.run(&[&[], &[]]);
-        assert!(r.shows("All 2 settings changed this visit"), "{:?}", r.texts);
-        r.run(&[&[Nav::Back], &[], &[]]);
         r.run(&[&[Nav::View], &[], &[]]);
         assert_eq!(r.s.gamma, was.1, "{:?}", r.texts);
         assert_ne!(r.s.brightness, was.0, "one step only");
@@ -1583,7 +1623,7 @@ mod tests {
     #[test]
     fn the_dock_from_fine_tuning_has_the_picture_style() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "fine");
+        let mut r = at_system_row(Section::Picture, "fine");
         r.s.shading = gpu::Shading::Flat;
         r.button(gilrs::Button::South).go("crease");
         r.button(gilrs::Button::South);
@@ -1621,29 +1661,15 @@ mod tests {
         assert_eq!((r.on(), r.s.gamma), ("gamma", 105));
     }
 
-    /// Fine tuning is in sight on the Picture page over a game.
+    /// Compare, in the dock: a trigger turns it off and on, from any cell, and
+    /// it ends with the dock.
     #[test]
-    fn fine_tuning_is_in_sight_over_a_game() {
+    fn compare_in_the_dock_turns_off_and_on_with_a_trigger() {
         use crate::pages::Section;
-        for size in [egui::vec2(1920.0, 1080.0), egui::vec2(3440.0, 1440.0), egui::vec2(1024.0, 768.0)] {
-            let mut r = Rig::new("daytona");
-            r.size = size;
-            r.run(&[&[]]).take("settings");
-            r.menu.pages.open(Section::Picture, true);
-            r.run(&[&[], &[], &[]]);
-            let row = r.menu.pages.row_rect("fine").expect("the row");
-            assert!(row.bottom() < size.y * 0.8, "{size}: {row}");
-        }
-    }
-
-    /// Compare: the Picture page's row opens the dock with it on; a trigger
-    /// turns it off and on, from any cell, and it ends with the dock.
-    #[test]
-    fn compare_from_the_picture_page_turns_off_with_a_trigger() {
-        use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "compare");
+        let mut r = at_row(Section::Picture, "tune-over");
         assert_eq!(r.menu.wipe_rect(), None);
         r.run(&[&[Nav::Accept], &[], &[], &[]]);
+        r.run(&[&[Nav::NextFilter], &[], &[]]);
         assert!(r.shows("Compare: on") && r.menu.wipe_rect().is_some(), "{:?}", r.texts);
         r.run(&[&[Nav::Down], &[Nav::NextGroup], &[], &[]]);
         assert!(r.menu.wipe_rect().is_some(), "it stays across cells and tabs");
@@ -1652,7 +1678,7 @@ mod tests {
         r.run(&[&[Nav::PrevFilter], &[], &[]]);
         assert!(r.menu.wipe_rect().is_some());
         r.run(&[&[Nav::Back], &[], &[]]);
-        assert_eq!((r.menu.wipe_rect(), r.on()), (None, "compare"));
+        assert_eq!((r.menu.wipe_rect(), r.on()), (None, "tune-over"));
     }
 
     /// A trigger held moves Compare's divider its own way, whether Compare
@@ -1676,19 +1702,6 @@ mod tests {
         assert_eq!(r.menu.wipe_rect().map(|w| w.2), Some(rest), "let go, it rests");
     }
 
-    #[test]
-    fn save_for_opens_over_the_dock() {
-        let mut r = Rig::new("daytona");
-        r.run(&[&[]]).take("picture").run(&[&[Nav::NextGroup], &[], &[]]);
-        r.key(egui::Key::S).run(&[&[], &[]]);
-        // (As the player does between frames: the places are looked up.)
-        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
-        r.run(&[&[], &[]]);
-        assert!(r.shows("Every game"), "{:?}", r.texts);
-        r.run(&[&[Nav::Back], &[], &[]]);
-        assert!(r.shows("Shape"), "the dock stays: {:?}", r.texts);
-    }
-
     /// The dock by mouse, in a network game (which runs on under it, and is
     /// sent nothing), and nothing of it is left once the menu closes.
     #[test]
@@ -1698,7 +1711,8 @@ mod tests {
         r.running = true;
         r.run(&[&[]]).take("settings");
         r.menu.pages.open(Section::Picture, true);
-        r.run(&[&[], &[]]).click_row("compare").run(&[&[], &[], &[]]);
+        r.run(&[&[], &[]]).click_row("tune-over").run(&[&[], &[], &[]]);
+        r.run(&[&[Nav::NextFilter], &[], &[]]);
         assert!(r.shows("Compare: on") && r.menu.wipe_rect().is_some(), "{:?}", r.texts);
         assert!(r.actions.is_empty(), "{:?}", r.names());
         r.menu.open = false;
@@ -1711,12 +1725,13 @@ mod tests {
     }
 
     /// Compare's divider is not moved by a click on the dock, between its
-    /// cells, nor by left and right under the list of "Save for…".
+    /// cells.
     #[test]
-    fn the_divider_stays_put_under_the_dock_and_its_list() {
+    fn the_divider_stays_put_under_the_dock() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "compare");
+        let mut r = at_row(Section::Picture, "tune-over");
         r.run(&[&[Nav::Accept], &[], &[], &[]]);
+        r.run(&[&[Nav::NextFilter], &[], &[]]);
         let was = r.menu.wipe_rect().expect("the before picture");
         let dock = r.menu.picture.over.expect("the dock");
         let at = dock.min + egui::vec2(4.0, 4.0);
@@ -1746,40 +1761,15 @@ mod tests {
         r.frame(&[], vec![press(false)]);
         r.run(&[&[]]);
         assert_ne!(r.menu.wipe_rect(), Some(was), "dragged on the picture");
-        let was = r.menu.wipe_rect().unwrap();
-        r.key(egui::Key::S).run(&[&[], &[]]);
-        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
-        r.run(&[&[], &[]]);
-        assert!(r.shows("Every game"), "{:?}", r.texts);
-        r.run(&[&[Nav::Left], &[], &[Nav::Right, Nav::Right], &[]]);
-        r.key(egui::Key::ArrowLeft).run(&[&[]]);
-        assert_eq!(r.menu.wipe_rect(), Some(was));
-        // Nor by the mouse on the dimmed picture beside it, held and dragged
-        // on after the list has gone.
-        let at = egui::pos2(1500.0, 200.0);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
-        r.frame(&[], vec![button(true)]);
-        r.run(&[&[], &[]]);
-        r.frame(&[], vec![egui::Event::PointerMoved(at + egui::vec2(300.0, 0.0))]);
-        r.run(&[&[], &[]]);
-        assert_eq!(r.menu.wipe_rect(), Some(was), "{:?}", r.texts);
-        r.frame(&[], vec![button(false)]);
-        r.run(&[&[]]);
-        assert_eq!(r.menu.wipe_rect(), Some(was));
     }
 
     /// A game that ends takes the dock and Compare with it.
     #[test]
     fn a_game_ending_with_compare_on_leaves_no_dock() {
         use crate::pages::Section;
-        let mut r = at_row(Section::Picture, "compare");
+        let mut r = at_row(Section::Picture, "tune-over");
         r.run(&[&[Nav::Accept], &[], &[]]);
+        r.run(&[&[Nav::NextFilter], &[], &[]]);
         assert!(r.menu.wipe_rect().is_some());
         r.no_picture = true;
         r.run(&[&[], &[]]);
@@ -1796,7 +1786,7 @@ mod tests {
             r.has_bezel = true;
             set(&mut r);
             r.run(&[&[]]).take("settings");
-            r.menu.pages.open(Section::Screen, true);
+            r.menu.pages.open(Section::Picture, true);
             r.run(&[&[], &[]]).go(row).run(&[&[]]);
             r.texts.clone()
         };
@@ -1827,8 +1817,8 @@ mod tests {
         let t = shown(&|_| {}, "lighting");
         assert!(has(&t, "Auto: Subtle"), "{t:?}");
         // No way to light it: no row.
-        let t = shown(&|r| r.no_surface_copy = true, "edge_glow");
-        assert!(!has(&t, "Frame lighting"), "{t:?}");
+        let t = shown(&|r| r.no_surface_copy = true, "frame");
+        assert!(!has(&t, "Bezel lighting"), "{t:?}");
     }
 
     /// With no game's picture there is nothing to tune over.
@@ -1892,26 +1882,15 @@ mod tests {
     }
 
     #[test]
-    fn the_cheats_row_and_its_page() {
-        let r = Rig::new("topskatr");
-        assert!(!r.shows("Cheats"), "{:?}", r.texts);
+    fn cheats_are_a_chapter_of_game_settings() {
+        use crate::pages::Section;
         let mut r = Rig::with_cheats("topskatr");
-        r.run(&[&[]]);
-        assert!(r.shows("Cheats") && r.shows("off"), "{:?}", r.texts);
-        r.take("cheats");
+        r.run(&[&[]]).take("settings");
+        r.menu.pages.open(Section::Cheats, true);
+        r.run(&[&[], &[]]);
         assert!(r.shows("Time never runs out") && r.shows("off each time a game starts"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(r.actions[..], [Action::Cheat(0)]), "{:?}", r.names());
-        r.cheats[0].on = true;
-        r.run(&[&[], &[Nav::Back], &[], &[]]);
-        assert!(r.shows("1 on"), "{:?}", r.texts);
-        // Greyed in a network game.
-        let mut r = Rig::with_cheats("topskatr");
-        r.running = true;
-        r.run(&[&[]]);
-        assert!(r.shows("Not in a network game"), "{:?}", r.texts);
-        r.take("cheats");
-        assert_eq!(r.menu.pages.panel(), Some(crate::pages::Panel::Esc));
     }
 
     /// A network game runs on under the menu: it is not said to be paused,
@@ -1995,8 +1974,19 @@ mod tests {
         r.size = egui::vec2(1280.0, 720.0);
         r.run(&[&[], &[]]);
         for id in [
-            "resume", "qsave", "qload", "slots", "photo", "cheats", "picture", "sfx_db", "settings", "reset", "report",
-            "games", "quit",
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "picture",
+            "sfx_db",
+            "settings",
+            "reset",
+            "games",
+            "remodel-settings",
+            "report",
+            "quit",
         ] {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");

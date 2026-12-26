@@ -61,7 +61,7 @@ every game.
 | Remap | the menu's **Controls** page, per game |
 | Photo mode | hold **View** (the Deck's Select) and press **Y** |
 | Quick save, quick load | hold **View** and press **R1** (save) or **L1** (load) |
-| Operator (test) menu | hold **View** and press **X** twice (it ends the game in progress), or **Operator menu** in the Select menu. d-pad down is next, A is choose, B is done; see [play.md](play.md), "Operator (test) menu" |
+| Operator (test) menu | hold **View** and press **X** twice (it ends the game in progress), or **Test menu** under Game settings, Cabinet. d-pad down is next, A is choose, B is done; see [play.md](play.md), "Operator (test) menu" |
 | Factory settings | the menu's **Settings**, More page, **Factory settings** (twice) |
 
 View alone is still the game's (the coin on most games), when you let go of

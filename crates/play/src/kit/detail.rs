@@ -18,6 +18,9 @@ pub fn meters_h(n: usize) -> f32 {
 /// How many meters stand in one column at 4:3, before they go two abreast so
 /// as to leave the list its room.
 const NARROW_METERS: usize = 3;
+/// What the list keeps at the least, design points: four rows and a group's
+/// heading. Meters nobody is waiting on give way to it.
+const LIST_LEAST: f32 = 4.0 * grid::ROW_H + 34.0;
 
 /// Live meters in a box across `width` from `at`, in `columns` filled row by
 /// row; returns the box.
@@ -225,8 +228,8 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
     y
 }
 
-/// At 4:3: the meters, then two lines of help, above `bottom`. Returns
-/// where it starts.
+/// At 4:3: the meters, then two lines of help, above `bottom`, under a list
+/// that starts at `list_top`. Returns where it starts.
 pub(super) fn narrow_foot(
     cx: &mut Cx,
     ui: &mut Ui,
@@ -234,18 +237,22 @@ pub(super) fn narrow_foot(
     row: Option<&Row>,
     list: Rect,
     screen: Rect,
-    bottom: f32,
+    (list_top, bottom): (f32, f32),
 ) -> f32 {
     let s = cx.s;
     let help = row.filter(|r| !r.help.is_empty());
     let shown = page.meters.as_ref().filter(|_| !page.meters_folded_narrow);
     let columns = shown.map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
-    let meters_h = shown.map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
+    let tall = |m: &Meters| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s;
     // Always three lines, whatever has focus: the list above must not move
     // as the focus does. Two of help, and what a marked row's square says.
     let line_h = grid::TEXT * grid::LINE * s;
     let help_h = 3.0 * line_h;
-    let top = bottom - meters_h - help_h - 20.0 * s;
+    // (By the window's size alone, not by the row with focus: the list must
+    // not move as that does.)
+    let left = |m: &Meters| bottom - tall(m) - help_h - 24.0 * s - list_top;
+    let shown = shown.filter(|m| page.meters_needed || left(m) >= LIST_LEAST * s);
+    let top = bottom - shown.map_or(0.0, tall) - help_h - 20.0 * s;
     // On the list's column: the rows' edges, and their names' for the text.
     let edge = LIST_PAD * s;
     let inner = Rect::from_min_max(pos2(list.left() + edge, top), pos2(list.right() - edge, bottom));
@@ -264,11 +271,20 @@ pub(super) fn narrow_foot(
         let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
         let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
-        if let Some(line) = row.scope_line.as_ref().filter(|_| row.changed.is_some()) {
-            let x = pen.square(inner.left() + (grid::NAME_PAD + grid::SQUARE) * s, under + line_h / 2.0).right();
-            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-            let to = inner.right() - grid::VALUE_PAD * s;
-            paragraph(&mut pen, line, dim, pos2(x + 8.0 * s, under), to - x - 8.0 * s, 1, inner, Role::Other);
+        if let Some(line) = &row.scope_line {
+            let mut x = inner.left() + grid::NAME_PAD * s;
+            let marked = row.changed.is_some();
+            // (A row changed here has its square before the line.)
+            if marked {
+                x = pen.square(x + grid::SQUARE * s, under + line_h / 2.0).right() + 8.0 * s;
+            }
+            let width = inner.right() - grid::VALUE_PAD * s - x;
+            let g = pen.wrapped(pen.job(line, look(grid::TEXT, Face::Regular, pal().text_dim)), width, 1);
+            // There is one line for it here: a changed row's is always said,
+            // another's only if it is whole, not as a stump.
+            if marked || !g.elided {
+                pen.put(g, pos2(x, under), Role::Other, grid::TEXT, inner);
+            }
         }
     }
     top

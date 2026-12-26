@@ -502,6 +502,8 @@ pub(crate) struct Device {
     pull: AtomicBool,
     /// Opening it hangs.
     slow: AtomicBool,
+    /// Opening it takes this long, milliseconds.
+    delay: AtomicUsize,
 }
 
 struct Fake {
@@ -514,6 +516,7 @@ impl Fake {
         if device.slow.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_secs(10));
         }
+        std::thread::sleep(Duration::from_millis(device.delay.load(Ordering::SeqCst) as u64));
         if device.away.load(Ordering::SeqCst) {
             return Err("no such device".into());
         }
@@ -570,6 +573,14 @@ impl Device {
         self.slow.store(true, Ordering::SeqCst);
     }
 
+    pub(crate) fn is_slow(&self) -> bool {
+        self.slow.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_delay(&self, ms: usize) {
+        self.delay.store(ms, Ordering::SeqCst);
+    }
+
     pub(crate) fn set_pull(&self) {
         self.pull.store(true, Ordering::SeqCst);
     }
@@ -609,6 +620,15 @@ pub(crate) fn made_up() -> (Force, Arc<Device>) {
     (force, device)
 }
 
+/// Wait until the device's thread has opened the wheel, or given up on it.
+fn opened(out: &Output) {
+    let from = Instant::now();
+    while out.report().caps.is_none() && out.report().failed.is_none() {
+        assert!(from.elapsed() < Duration::from_secs(60), "the wheel did not open in a minute");
+        std::thread::sleep(2 * MS);
+    }
+}
+
 /// A `Force` on a made-up device, a game started.
 struct Game {
     force: Force,
@@ -636,12 +656,21 @@ impl Game {
     /// Game frames for `ms`, the kick byte and the wheel at `at`.
     fn play(&mut self, byte: u8, at: f32, ms: u64) {
         self.wheel.position = Some(at);
+        // (The first frame opens a wheel; `ms` count from it being open.)
+        self.frame(byte);
+        if let Some((_, out)) = self.force.playing.as_ref().and_then(|p| p.out.as_ref()) {
+            opened(out);
+        }
         let end = Instant::now() + ms as u32 * MS;
         while Instant::now() < end {
-            self.number += 1;
-            self.force.frame(self.number, &[byte], true, Some(&self.wheel));
+            self.frame(byte);
             std::thread::sleep(17 * MS);
         }
+    }
+
+    fn frame(&mut self, byte: u8) {
+        self.number += 1;
+        self.force.frame(self.number, &[byte], true, Some(&self.wheel));
     }
 
     /// Turned and ramped in.
@@ -809,6 +838,7 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
         out.tell(|i| i.frame = Some(f));
         std::thread::sleep(15 * MS);
     };
+    opened(&out);
     frame(0.0);
     (0..20).for_each(|_| frame(10.0));
     assert_eq!(out.report().state, State::Ramping);
@@ -839,7 +869,8 @@ fn after_an_internal_error_nothing_is_turned_on_again() {
     game.on();
     assert!(!game.device.pushed());
     assert_eq!(game.force.offer(), Offer::Not(Why::Broken));
-    assert_eq!(game.force.begin(), None, "no test either");
+    game.force.begin();
+    assert!(game.force.run().is_none(), "no test either");
 }
 
 #[test]
@@ -852,7 +883,7 @@ fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
     assert_eq!(game.force.status().failed.as_deref(), Some("no such device"));
     assert_eq!(
         game.force.take_notice().as_deref(),
-        Some("Wheel force is off: no such device. See Settings > Controls.")
+        Some("Wheel force is off: no such device. See reModel settings > Controls.")
     );
     game.device.away.store(false, Ordering::SeqCst);
     game.on();
@@ -1141,8 +1172,8 @@ fn the_push_test_refuses() {
     assert!(matches!(run(&[(9.0, Some(Right)), (9.0, Some(Right))]), Step::Failed(w) if w.contains("same way")));
     assert!(matches!(run(&[(9.0, Some(Left))]), Step::Failed(w) if w.contains("disagree")));
     assert!(matches!(run(&[(1.0, None); 3]), Step::Failed(w) if w.contains("not move")));
-    assert_eq!(run(&[(0.0, None)]), Step::Pulse { side: Left, level: 0.15 });
-    assert_eq!(run(&[(0.0, None), (-3.0, Some(Left))]), Step::Pulse { side: Right, level: 0.15 });
+    assert_eq!(run(&[(0.0, None)]), Step::Pulse { side: Left, level: 0.25 });
+    assert_eq!(run(&[(0.0, None), (-3.0, Some(Left))]), Step::Pulse { side: Right, level: 0.25 });
 }
 
 #[test]
@@ -1315,7 +1346,10 @@ fn t19_the_machine_is_the_same_with_and_without() {
 #[test]
 fn a_failed_open_s_notice_is_the_reason_s_first_sentence() {
     let why = "No permission to write to the wheel. Log in at the computer itself (/dev/input/event5)";
-    assert_eq!(open_notice(why), "Wheel force is off: no permission to write to the wheel. See Settings > Controls.");
+    assert_eq!(
+        open_notice(why),
+        "Wheel force is off: no permission to write to the wheel. See reModel settings > Controls."
+    );
 }
 
 #[test]

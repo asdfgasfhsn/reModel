@@ -25,6 +25,7 @@ mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
+pub use force::paused as force_paused;
 #[cfg(test)]
 pub use force::ROW as FORCE_ROW;
 pub use tune::{lend, KEYS as TUNED};
@@ -39,6 +40,7 @@ use crate::kit::{Event, Screen, Toast};
 use crate::settings::scoped::Place;
 use crate::settings::GameSettings;
 use crate::steer::SteerFilter;
+pub use binds::kind_line;
 use binds::{Bind, Opt};
 use romset::bindings::joy::DeviceKey;
 use romset::bindings::Capture as Pressed;
@@ -56,6 +58,9 @@ pub struct View<'a> {
     pub settings: &'a mut GameSettings,
     /// The game's name; None: the page is about every game.
     pub game: Option<&'a str>,
+    /// A game is running under the screen. Settings names no game
+    /// (`game` is None there) but may be open over one.
+    pub running: bool,
     pub pad: PadLive,
     pub rumble: Rumble,
     /// The wheel's force feedback.
@@ -91,6 +96,11 @@ pub enum Outcome {
     Keep(Vec<&'static str>),
     /// Say nothing of these settings any more where they are set.
     Drop(Scope, Vec<&'static str>),
+    /// Give the game Settings' values for these as its own: the kind's or
+    /// board's line they come from stays.
+    Own(Vec<&'static str>),
+    /// Show the page for this kind of cabinet.
+    Kind(Cabinet),
     /// What is known of the devices was changed: save it (once a slider is let
     /// go).
     SaveDevices,
@@ -111,10 +121,47 @@ pub const STAND_IN: Cabinet = Cabinet::Driving;
 
 /// The bindings the page shows with no game: a driving game's, as set up for
 /// all of them.
+#[cfg(test)]
 pub fn stand_in(joy: &Joy) -> Bindings {
-    let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
-    b.set_profile(joy.profile(STAND_IN), romset::bindings::RESERVED_KEYS);
+    stand_in_for(joy, &romset::games::DAYTONA)
+}
+
+/// [`stand_in`] for the kind of `game`, which stands for it.
+pub fn stand_in_for(joy: &Joy, game: &'static romset::Game) -> Bindings {
+    let mut b = Bindings::defaults(&game.controls);
+    b.set_profile(joy.profile(game.cabinet), romset::bindings::RESERVED_KEYS);
     b
+}
+
+/// The id of the row that chooses the kind of cabinet, with no game.
+pub const KIND_ROW: &str = "controls-kind";
+
+/// The kinds, in the order offered, each as the chooser names it.
+const KINDS: [(Cabinet, &str); 8] = [
+    (Cabinet::Driving, "Driving games"),
+    (Cabinet::Handlebar, "Handlebar games"),
+    (Cabinet::RideOn, "Ride-on games"),
+    (Cabinet::Gun, "Gun games"),
+    (Cabinet::TwinStick, "Twin stick games"),
+    (Cabinet::StickAndButtons, "Arcade stick games"),
+    (Cabinet::FlightStick, "Flight games"),
+    (Cabinet::Special, "Other games"),
+];
+
+/// For each kind of cabinet among `games`, the game whose inputs stand for it
+/// (the one with most of the kind's: the first of equals), in the order the
+/// chooser has them.
+pub fn kinds_of(games: &[&'static romset::Game]) -> Vec<&'static romset::Game> {
+    let inputs = |g: &&'static romset::Game| {
+        let b = Bindings::defaults(&g.controls);
+        b.slots().iter().filter(|s| b.role_slot(s.0).is_some()).count()
+    };
+    let of = |kind: Cabinet| {
+        let all = games.iter().copied().filter(|g| g.cabinet == kind);
+        // (`max_by_key` takes the last of equals.)
+        all.rev().max_by_key(inputs)
+    };
+    KINDS.iter().filter_map(|k| of(k.0)).collect()
 }
 
 /// The id of the toast about a device ([`Controls::notice`]).
@@ -197,12 +244,18 @@ pub struct Controls {
     /// Wheel force's stop row waits for a key or button, or its step does.
     stop_listen: bool,
     stop_step: bool,
-    /// The first run is at its direction step.
-    direction: bool,
+    /// The first run is at its direction step, and what was seen of the push
+    /// asked about.
+    direction: Option<Option<crate::wheel_force::Saw>>,
     /// What the wheel can do, as of the last poll.
     offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
     places: BTreeMap<&'static str, Place>,
+    /// The page is one game's ([`Controls::refresh`]): X changes only it.
+    of_game: bool,
+    /// With no game: the kinds of cabinet to choose from, and the one shown.
+    pub(super) kinds: Vec<Cabinet>,
+    pub(super) kind: Option<Cabinet>,
     /// The screen was opened: which tab is not chosen yet.
     choose: bool,
     /// A notice was given and not looked at; the device it named, if one.
@@ -216,6 +269,15 @@ pub struct Controls {
 
 fn toast(id: &str, word: &str, text: impl Into<String>) -> Outcome {
     Outcome::Toast(Toast { id: format!("controls-{id}"), word: word.into(), text: text.into(), button: None })
+}
+
+/// Where a set-up's bindings go: over a game, to that game alone.
+fn writes(game: Option<&str>) -> crate::joy::Scope {
+    if game.is_some() {
+        crate::joy::Scope::Game
+    } else {
+        crate::joy::Scope::Kind
+    }
 }
 
 /// Keep what is set for every game of the kind; the caller keeps the game's.
@@ -234,12 +296,25 @@ impl Controls {
         (n > 0).then_some(n)
     }
 
+    /// With no game: which kind of cabinet the page is about.
+    fn kind_row(&self, v: &View) -> Row {
+        let name = |k: &Cabinet| KINDS.iter().find(|n| n.0 == *k).map_or("", |n| n.1);
+        let choices = self.kinds.iter().map(|k| name(k).to_string()).collect();
+        let at = self.kinds.iter().position(|k| Some(*k) == v.b.kind()).unwrap_or(0);
+        // (A list: the kinds are those of the games found.)
+        Row::new(KIND_ROW, "Controls for", Control::List { choices, at }).help(
+            "Which kind of cabinet this page sets. What is set here is for every game of the kind that has \
+             nothing of its own.",
+        )
+    }
+
     /// The page was opened, or a setting saved: look up where each is set.
     /// (It goes through every game: not for every frame.)
     pub fn refresh(&mut self, settings: &mut crate::settings::Settings, set: Option<&str>) {
         self.places.clear();
+        self.of_game = set.is_some();
         for key in tune::KEYS {
-            if let Some(place) = settings.winner(set, STAND_IN, key) {
+            if let Some(place) = settings.winner(set, self.kind.unwrap_or(STAND_IN), key) {
                 self.places.insert(key, place);
             }
         }
@@ -568,6 +643,23 @@ impl Controls {
                     p.meters = self.device_meters(v);
                 }
             }
+            p.meters_needed = self.listen.is_some() || self.trying.is_some();
+            if v.game.is_none() && self.tab != SHORTCUTS && self.kinds.len() > 1 {
+                let row = Entry::Row(self.kind_row(v));
+                // With what stands untitled at the top, if something does (the
+                // devices that wait): a group more is one too many.
+                let open = |g: &&mut Group| {
+                    let binding =
+                        |e: &Entry| matches!(e, Entry::Row(r) if matches!(r.control, Control::Binding { .. }));
+                    g.title.is_none()
+                        && g.entries.len() < crate::kit::limits::GROUP_ROWS
+                        && !g.entries.iter().all(binding)
+                };
+                match p.groups.first_mut().filter(open) {
+                    Some(g) => g.entries.insert(0, row),
+                    None => p.groups.insert(0, Group::new("", vec![row])),
+                }
+            }
             // By how often each is used: to start over is the last.
             if let Some(class) = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab) {
                 p.groups.push(binds::reset_group(*class, v));
@@ -679,7 +771,7 @@ impl Controls {
             Event::Close if self.ask.is_some() => return self.answer(false, v),
             Event::Button(i) if v.force.run().is_some() => return self.run_button(i, v),
             Event::Back if v.force.run().is_some() => return self.leave_run(v),
-            Event::Activate(ref id) if self.felt_nothing(id, v) => {}
+            Event::Activate(ref id) if self.push_again(id, v) => {}
             Event::Set(ref id, ref value) if v.force.run().is_some() => {
                 return self.set_force(id, value, v).unwrap_or_default();
             }
@@ -739,15 +831,26 @@ impl Controls {
             Event::Remove(id) if self.row(&id, v).is_some() => {
                 if let Some(r) = self.row(&id, v).filter(Bind::changed) {
                     self.quiet(v.joy);
+                    // (Over a game, a line of the kind's stays: this game gets
+                    // the default as its own.)
+                    let kinds = v.game.is_some() && !r.mine();
                     r.act(Opt::Default, v);
                     let mut out = save(v);
-                    out.push(toast("removed", "Removed:", r.where_set(v.b.kind())));
+                    out.push(match kinds {
+                        true => toast("removed", "Saved:", "the default, for this game only"),
+                        false => toast("removed", "Removed:", r.where_set(v.b.kind())),
+                    });
                     return out;
                 }
             }
             Event::Remove(id) if self.places.contains_key(id.as_str()) => return self.unset(&id),
             Event::Device(id, i) => return self.device_button(&id, i, v),
             Event::Activate(id) => return self.activate(&id, v),
+            Event::Set(ref id, crate::kit::Value::Index(i)) if id == KIND_ROW => {
+                let Some(&kind) = self.kinds.get(i) else { return Vec::new() };
+                self.quiet(v.joy);
+                return vec![Outcome::Kind(kind)];
+            }
             Event::Set(id, value) => {
                 return match self.set_force(&id, &value, v) {
                     Some(out) => out,

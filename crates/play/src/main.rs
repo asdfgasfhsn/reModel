@@ -37,6 +37,7 @@ mod bezel;
 mod bezel_frame;
 mod bezel_light;
 mod cabinet;
+mod cabset;
 mod cheats;
 mod controls;
 mod draw;
@@ -90,6 +91,7 @@ mod seats;
 mod settings;
 mod sound;
 mod splash;
+mod stage;
 mod starting;
 mod steer;
 mod sticklog;
@@ -423,7 +425,8 @@ usage: remodel-play [options]
   --exact            run at the arcade's exact 57.524 frames per second
                      (default: one frame per display refresh when the
                      refresh is 60 or 120 Hz, which is 4.3% fast but smooth)
-  --fullscreen       start fullscreen
+  --fullscreen       start full screen (a new install does)
+  --windowed         start in a window
   --vrr [on|off]     variable refresh (G-Sync, FreeSync): present each game
                      frame once, as it is made, at the exact speed, so the
                      display follows the game; for this run, and the
@@ -529,7 +532,7 @@ shading, crease, finer levels and brightness balance, texture pack and
 filtering, material maps and their rule, bloom, geometrizer) given here are for this run only, over the
 defaults for all games and the game's own, which the menu (from the launcher
 too) keeps.
---rom and --fullscreen are remembered.
+--rom, --fullscreen and --windowed are remembered.
 
 keys: Esc menu (pause), F5 quick save, F9 quick load, F8 photo mode, F11
 fullscreen. The
@@ -963,12 +966,23 @@ fn default_options() -> Options {
     }
 }
 
+/// Whether `o` is a run no player sits at.
+fn unattended(o: &Options) -> bool {
+    o.shot.is_some()
+        || o.shot_frames.is_some()
+        || o.seconds.is_some()
+        || o.frames.is_some()
+        || o.replay.is_some()
+        || o.joy_replay.is_some()
+        || o.stress.is_some()
+}
+
 fn options(s: &mut Settings) -> Result<Options, String> {
     let mut o = default_options();
     let mut args = std::env::args().skip(1).peekable();
     let mut cli = |k: &str, v: &str| s.cli.insert(k.to_string(), v.to_string());
     let mut rom = None;
-    let mut fullscreen = false;
+    let mut fullscreen = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
         let frame = |v: String, what: &str| v.parse::<u64>().map_err(|_| format!("{what} wants a frame's number"));
@@ -1338,7 +1352,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     .filter(|s| (0.0..=120.0).contains(s))
                     .ok_or("--photo-history wants seconds, 0 to 120")?
             }
-            "--fullscreen" => fullscreen = true,
+            "--fullscreen" => fullscreen = Some(true),
+            "--windowed" => fullscreen = Some(false),
             "--vrr" => {
                 o.vrr = Some(match args.next_if(|v| !v.starts_with("--")).as_deref() {
                     None | Some("on") => true,
@@ -1426,7 +1441,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     if let Some(rom) = rom {
         s.rom = rom;
     }
-    s.fullscreen |= fullscreen;
+    match fullscreen {
+        Some(asked) => s.fullscreen = asked,
+        // A run nobody sits at (a picture, a replay, a measurement) keeps the
+        // window it asks for: a new data folder's full screen is for players.
+        None if s.fresh && unattended(&o) => s.fullscreen = false,
+        None => {}
+    }
     if s.cli.get("smooth").is_some_and(|v| v == "true") && s.cli.get("geo").is_some_and(|v| v == "chip") {
         eprintln!("--smooth: off with --geo chip (in-betweens come from the native geometrizer)");
     }
@@ -1769,6 +1790,15 @@ impl Session {
         }
     }
 
+    /// `save_resume`, with the picture beside it; whether it was kept.
+    fn save_resume_with(&mut self, picture: Option<(u32, u32, Vec<u8>)>) -> bool {
+        let kept = self.save_resume();
+        if let (Some(path), Some((w, h, rgba))) = (&kept, picture) {
+            saves::write_thumb_now(&saves::thumb_path(path), w, h, &rgba);
+        }
+        kept.is_some()
+    }
+
     /// Keep the place for Continue, unless it's the launcher's preview, a
     /// scripted run or network play.
     /// Returns where it was written; its picture is the caller's to add.
@@ -1943,6 +1973,9 @@ struct Overlay {
     /// When the last pass asked to be run again (egui's repaint delay:
     /// zero for at once, an animation or a hover; long for never).
     repaint: Duration,
+    /// The launcher is up: it is laid out on the stage (`stage`), not the
+    /// whole window.
+    stage: bool,
 }
 
 /// What the launcher's preview draws with: the attract loop at the board's
@@ -2507,6 +2540,10 @@ struct Play {
     skip_kept: Vec<gilrs::Button>,
     /// The game just left kept its place.
     place_kept: bool,
+    /// A first start opened full screen: the launcher is to say the way out.
+    tell_fullscreen: bool,
+    /// The window has been a window: its size and place are the player's.
+    was_windowed: bool,
     /// When each game was last played, and for how long.
     playtime: playtime::Records,
 }
@@ -2704,6 +2741,7 @@ impl Play {
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
+        self.launcher.rescanned();
         self.launcher.read_places(saves::dir);
     }
 
@@ -2777,6 +2815,7 @@ impl Play {
     /// on the menus' ways to Controls. Not over a game being played
     /// (`away`: it is not): then at the next pause.
     fn tell_devices(&mut self, away: bool) {
+        self.offer_kinds();
         (self.menu.waiting, self.launcher.waiting) = (None, None);
         let named = |d: &joy::DeviceInfo| d.connected && d.likely && d.class == joy::Class::Named;
         if !away || !self.joy.devices(None).iter().any(named) {
@@ -2793,7 +2832,7 @@ impl Play {
         let b = match own {
             Some(b) => b,
             None => {
-                stand_in = pages::controls::stand_in(&self.joy);
+                stand_in = pages::controls::stand_in_for(&self.joy, self.menu.pages.controls_game());
                 &stand_in
             }
         };
@@ -2813,9 +2852,18 @@ impl Play {
         }
     }
 
+    /// Tell the pages what Settings > Controls chooses from: the games found,
+    /// starting on the kind of the one running, else the last one played.
+    fn offer_kinds(&mut self) {
+        let running = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game);
+        let recent = self.settings.recent.first().and_then(|id| romset::games::playable(id));
+        let last = running.or(recent).map(|g| g.cabinet);
+        self.menu.pages.offer_kinds(&self.games, last);
+    }
+
     /// Keep what the launcher's Settings changed from `before`, the defaults
     /// for all games. What Controls changed is for the kind its page is
-    /// about ([`pages::controls::STAND_IN`]), and its other values, which are
+    /// about ([`pages::Pages::controls_kind`]), and its other values, which are
     /// that kind's too, are no change to the defaults.
     fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
         self.settings.hold_writes(self.menu.pages.dragging());
@@ -2826,7 +2874,7 @@ impl Play {
         }
         let keys = std::mem::take(&mut self.menu.pages.kept);
         if !keys.is_empty() {
-            let kind = romset::scopes::Scope::Cabinet(pages::controls::STAND_IN);
+            let kind = romset::scopes::Scope::Cabinet(self.menu.pages.controls_kind());
             match self.settings.save_at(None, kind, &keys, &values, false) {
                 Ok(saved) => {
                     println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
@@ -2909,7 +2957,8 @@ impl Play {
             })?;
             self.settings.says_at(at, KEYS[i]).then_some(at)
         });
-        menu::Inherit { system, own, origins: self.sources, wider }
+        let plain = self.settings.system_for("");
+        menu::Inherit { system, plain, own, origins: self.sources, wider }
     }
 
     /// What System settings' pages say besides the settings: the folders,
@@ -2935,7 +2984,6 @@ impl Play {
             look: self.settings.look,
             horizon: self.settings.horizon,
             startup: self.settings.startup,
-            menu_sounds: self.settings.menu_sounds,
             motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
@@ -3007,7 +3055,6 @@ impl Play {
         } else if let Some(cue) = typed.filter(|_| open) {
             self.sound(cue);
         }
-        self.cues.rest();
     }
 
     /// Where the player's own game is on screen, in points, and its picture
@@ -3036,10 +3083,7 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
-        // The picture of the place about to be kept, while the game can
-        // still be drawn.
-        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
-        let picture = if keeps && !self.kept { self.thumbnail() } else { None };
+        let picture = self.place_picture();
         self.playtime.stop();
         self.place_kept = false;
         self.starting = None;
@@ -3087,11 +3131,53 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            let kept = s.save_resume();
-            self.place_kept = kept.is_some();
-            if let (Some(path), Some((w, h, rgba))) = (kept, picture) {
-                saves::write_thumb_now(&saves::thumb_path(&path), w, h, &rgba);
+            self.place_kept = s.save_resume_with(picture);
+        }
+        // (Now the game has written what it had, and nothing writes after.)
+        drop(s);
+        if self.write_cabinet() {
+            self.place_kept = false;
+        }
+    }
+
+    /// Write the cabinet settings chosen while a game ran, now that it does
+    /// not. True if any waited and was written.
+    fn write_cabinet(&mut self) -> bool {
+        if !self.menu.pages.cabinet.waits() {
+            return false;
+        }
+        match self.menu.pages.cabinet.write(&settings::data_dir()) {
+            Ok(()) => true,
+            Err(e) => {
+                self.menu.error(format!("Cabinet settings: {e}"));
+                false
             }
+        }
+    }
+
+    /// A choice made on one of the cabinet's own rows: kept for the next
+    /// start while the game runs, written at once otherwise.
+    fn cabinet_setting(&mut self, id: &'static str, n: usize) {
+        let set = self.menu.pages.cabinet.set();
+        let playing = self.session.as_ref().is_some_and(|s| !s.preview && Some(s.game.id) == set);
+        if playing && !self.launcher.open {
+            self.menu.pages.cabinet.keep(id, n);
+        } else if let Err(e) = self.menu.pages.cabinet.set_now(&settings::data_dir(), id, n) {
+            self.menu.error(format!("Cabinet settings: {e}"));
+        } else {
+            // (Continue may have gone.)
+            self.launcher.read_places(saves::dir);
+        }
+    }
+
+    /// The picture of the place about to be kept, while the game can still be
+    /// drawn: none if it has been kept already or this run keeps none.
+    fn place_picture(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
+        if keeps && !self.kept {
+            self.thumbnail()
+        } else {
+            None
         }
     }
 
@@ -3808,7 +3894,7 @@ impl Play {
                 return self.menu.error("That save can't be read. The log has the details.".to_string());
             }
         };
-        let before = s.machine.frames;
+        let (before, loads) = (s.machine.frames, s.machine.loads());
         // The cheats the state was made with on, which a load turns back on.
         let cheats = model2::save_info(&data[..data.len().min(512)]).map(|i| i.cheats).unwrap_or_default();
         let result = model2::load_session_parts(&mut s.machine, &data).and_then(|live| {
@@ -3855,6 +3941,8 @@ impl Play {
                 }
                 self.menu.notify(if marked { format!("{done}, cheats on") } else { done.to_string() });
             }
+            // Refused before anything was loaded: play on.
+            Err(e) if s.machine.loads() == loads => self.menu.error(format!("Not loaded: {e}")),
             Err(e) => {
                 // The machine may be half loaded: start the game afresh.
                 let set = s.game.id.to_string();
@@ -4211,6 +4299,7 @@ impl Play {
                 shape,
                 inherit: inherit.as_ref(),
                 system: None,
+                menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: s.run_ahead_dropped,
                 run_ahead_room: room,
                 max_anisotropy: self.max_anisotropy,
@@ -7089,9 +7178,34 @@ impl Play {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
                 None => menu::Keeps::default(),
             };
-            let inherit = of_menu.map(|id| self.inherit_for(id));
+            let playing = self.session.as_ref().map(|s| s.game);
+            match self.session.as_ref().filter(|s| !s.preview) {
+                Some(s) if self.menu.open && !self.menu.system => {
+                    if !self.menu.pages.cabinet.looked(s.game.id) {
+                        // (What the game has saved since it started: a first
+                        // run's record is not on disk yet.)
+                        if s.script.is_none() && self.live.is_none() && romset::opsettings::table(s.game.id).is_some() {
+                            s.save_eeprom();
+                        }
+                        self.menu.pages.cabinet.open(&settings::data_dir(), s.game.id);
+                    }
+                }
+                _ if !self.menu.open => self.menu.pages.cabinet.close(),
+                _ => {}
+            }
+            self.menu.pages.sheet_art = match (&self.gpu, playing.filter(|_| self.menu.open && !self.menu.system)) {
+                (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+                _ => None,
+            };
+            // (Settings, opened from the pause menu, are the system's.)
+            let system_mode = self.menu.system;
+            let inherit = of_menu.filter(|_| !system_mode).map(|id| self.inherit_for(id));
+            let system_view = (system_mode && self.menu.open).then(|| self.system_view());
+            let system_values = system_mode.then(|| self.settings.system_for(""));
+            self.offer_kinds();
             if self.menu.on_pages() {
-                self.menu.pages.refresh(&mut self.settings, self.session.as_ref().map(|s| s.game.id));
+                let set = self.session.as_ref().filter(|_| !system_mode).map(|s| s.game.id);
+                self.menu.pages.refresh(&mut self.settings, set);
             }
             let cheats = self.session.as_ref().map(|s| s.cheat_rows()).unwrap_or_default();
             let g = self.gpu.as_mut().unwrap();
@@ -7117,7 +7231,8 @@ impl Play {
                 has_wings,
                 shape,
                 inherit: inherit.as_ref(),
-                system: None,
+                system: system_view.as_ref(),
+                menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
                 run_ahead_room: room,
                 max_anisotropy: self.max_anisotropy,
@@ -7211,7 +7326,12 @@ impl Play {
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
-            let mut values = self.values.clone();
+            let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
+            if system_mode {
+                // (Controls is about a kind of game there.)
+                let kind = menu.pages.controls_kind();
+                pages::controls::lend(&self.settings.kind_values(kind), &mut values);
+            }
             let mut fullscreen = self.settings.fullscreen;
             let mut overlay_pref = self.overlay_set;
             let mut vrr_pref = vrr_now;
@@ -7219,7 +7339,7 @@ impl Play {
             let no_game = self.session.is_none();
             let alone =
                 game.as_ref().is_some_and(|j| j.link.is_none()) && self.session.as_ref().is_some_and(|s| !s.preview);
-            let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
+            let mut bindings = self.session.as_mut().filter(|_| !system_mode).map(|s| &mut s.bindings);
             let scale = g.window.scale_factor() as f32;
             let size = [g.config.width, g.config.height];
             menu.pages.has_game = menu.on_pages() && alone;
@@ -7295,7 +7415,13 @@ impl Play {
             self.set_overlay(overlay_pref);
             self.set_vrr(vrr_pref);
             if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
-                self.keep_values(set, values);
+                match &system_values {
+                    Some(before) => {
+                        self.keep_system_values(values, before);
+                        self.use_values(set);
+                    }
+                    None => self.keep_values(set, values),
+                }
             }
         }
         self.menu_cue(cue);
@@ -7396,6 +7522,7 @@ impl Play {
                     }
                 }
                 menu::Action::Factory => self.factory_settings(),
+                menu::Action::Cabinet(id, n) => self.cabinet_setting(id, n),
                 menu::Action::Photo => {
                     // (Its hints name what opened it.)
                     let pad = self.menu.pad_used;
@@ -7408,7 +7535,11 @@ impl Play {
                     }
                 }
                 menu::Action::Bindings => {
-                    if let Some(s) = &self.session {
+                    if let Some(s) = &mut self.session {
+                        // (What Settings set for its kind of cabinet is under
+                        // its own lines from now.)
+                        let profile = self.joy.profile(s.game.cabinet);
+                        s.bindings.set_profile(profile, romset::bindings::RESERVED_KEYS);
                         self.joy.save_game(s.game, &s.bindings);
                     }
                 }
@@ -7423,15 +7554,40 @@ impl Play {
                     }
                 }
                 menu::Action::Quit => self.quit(el),
-                // System settings are the launcher's.
-                menu::Action::ChooseFolder(..)
-                | menu::Action::Launcher(..)
-                | menu::Action::Look(..)
-                | menu::Action::Horizon(..)
-                | menu::Action::Motion(..)
-                | menu::Action::Startup(..)
-                | menu::Action::MenuSounds(..)
-                | menu::Action::PreviousPlace => {}
+                // The folders and the place before are the launcher's.
+                menu::Action::ChooseFolder(..) | menu::Action::PreviousPlace => {}
+                menu::Action::Look(look) => {
+                    self.settings.look = look;
+                    self.settings.save();
+                    if let Some(g) = &self.gpu {
+                        theme::set_look(&g.overlay.ctx, look);
+                    }
+                    self.launcher.set_look(look);
+                }
+                menu::Action::Launcher(style) => {
+                    self.settings.launcher = style;
+                    self.settings.save();
+                    self.launcher.set_style(style);
+                }
+                menu::Action::Horizon(floor) => {
+                    self.settings.horizon = floor;
+                    self.settings.save();
+                }
+                menu::Action::Motion(c) => {
+                    self.settings.motion = c;
+                    self.settings.save();
+                    if let Some(g) = &self.gpu {
+                        kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
+                    }
+                }
+                menu::Action::Startup(startup) => {
+                    self.settings.startup = startup;
+                    self.settings.save();
+                }
+                menu::Action::MenuSounds(on) => {
+                    self.settings.menu_sounds = on;
+                    self.settings.save();
+                }
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -7461,6 +7617,7 @@ impl Play {
         let players = s.link.as_ref().map_or(0, |l| l.n());
         self.rec_event("reset".to_string());
         self.session = None;
+        self.write_cabinet();
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
         self.menu.notify("Game reset");
@@ -7494,6 +7651,7 @@ impl Play {
             Err(e) => return self.menu.error(format!("Factory settings: {e}")),
         }
         self.playtime.forget(&set);
+        self.menu.pages.cabinet.forget();
         if !was_playing {
             self.launcher.read_places(saves::dir);
             self.menu.notify("Factory settings restored");
@@ -7528,6 +7686,21 @@ impl Play {
         self.rec_event(format!("fullscreen {}", if fullscreen { "on" } else { "off" }));
         if let Some(g) = &self.gpu {
             g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
+            // Out of the full screen it started in, there is no earlier
+            // window to go back to: 1280x720 in the screen's middle. (Where
+            // the system places windows itself, only the size is taken.)
+            if !fullscreen && !self.was_windowed {
+                self.was_windowed = true;
+                let size = winit::dpi::LogicalSize::new(1280.0, 720.0);
+                let _ = g.window.request_inner_size(size);
+                if let Some(monitor) = g.window.current_monitor() {
+                    let (at, room) = (monitor.position(), monitor.size());
+                    let size: winit::dpi::PhysicalSize<u32> = size.to_physical(monitor.scale_factor());
+                    let x = at.x + (room.width.saturating_sub(size.width) / 2) as i32;
+                    let y = at.y + (room.height.saturating_sub(size.height) / 2) as i32;
+                    g.window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+                }
+            }
         }
         self.settings.fullscreen = fullscreen;
         self.settings.save();
@@ -7830,7 +8003,8 @@ impl Play {
     ) -> Vec<launcher::Action> {
         let now = Instant::now();
         let secs = (now - self.started).as_secs_f64();
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
+        let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+        let screen = stage::of(window);
         let l = launcher::layout(screen);
         // The carousel's floor lies under the posters; the grid's is faint.
         // Channels and the Wall have the horizon, which follows the games.
@@ -7849,7 +8023,10 @@ impl Play {
         });
         let marquee = f32::from(u8::from(follows.is_some()));
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
-        let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
+        self.launcher.pad_style = self.pad_live().style;
+        // (Its floor scrolls with the clock, but not with motion reduced.)
+        let moved = if self.reduced_motion() { 0.0 } else { secs };
+        let classic = horizon::Horizon::classic((moved * 0.18).fract() as f32, (moved * 0.004 % 1000.0) as f32, level);
         let floor = match follows {
             Some(to) => {
                 self.horizon.step(secs, &to);
@@ -7861,7 +8038,8 @@ impl Play {
         let core = g.drawer.core();
         let params = backdrop::Params {
             size: [size[0] as f32, size[1] as f32],
-            horizon,
+            // (On the stage; the floor and sky run on to the window's edges.)
+            horizon: (screen.top() + horizon * screen.height()) / window.y,
             scale: ppp * l.u,
             phase: floor.phase,
             drift: floor.drift,
@@ -7969,11 +8147,12 @@ impl Play {
             });
         }
         let selected = self.launcher.selected();
-        let resume = selected.and_then(|g| std::fs::metadata(resume_path(g.id)).and_then(|m| m.modified()).ok());
+        // (From what was read when the saves last changed: no file per redraw.)
+        let resume = selected.and_then(|g| self.launcher.resumed_at(g.id));
         let progress = selected.and_then(|g| self.previews.progress(g.id));
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
-        let cont = library::quick_resume(&self.games, &self.settings.recent, |set| library::saved_in(&saves::dir(set)));
+        let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
         let view = launcher::View {
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
@@ -7999,6 +8178,7 @@ impl Play {
         // The launcher's Settings are the system's; a game's own come from
         // its page (`GameSettings`).
         let system_mode = self.menu.system;
+        self.offer_kinds();
         if on_pages {
             self.menu.pages.refresh(&mut self.settings, selected.filter(|_| !system_mode).map(|g| g.id));
         }
@@ -8029,6 +8209,7 @@ impl Play {
             shape: Default::default(),
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
+            menu_sounds: self.settings.menu_sounds,
             run_ahead_dropped: game
                 .is_some_and(|g| self.session.as_ref().is_some_and(|s| s.game.id == g.id && s.run_ahead_dropped)),
             run_ahead_room: game.and_then(|g| self.run_ahead_room(g.id)),
@@ -8045,13 +8226,22 @@ impl Play {
             rumble,
         };
         let vrr_now = self.vrr_on();
+        match game.filter(|_| self.menu.open) {
+            Some(g) => self.menu.pages.cabinet.open(&settings::data_dir(), g.id),
+            None => self.menu.pages.cabinet.close(),
+        }
+        self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
+            (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+            _ => None,
+        };
         let pad = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
         let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };
         let mut values = before.clone();
         if system_mode {
             // Controls is about a kind of game there, as its bindings are.
-            pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
+            let kind = self.menu.pages.controls_kind();
+            pages::controls::lend(&self.settings.kind_values(kind), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
         let reduced = self.reduced_motion();
@@ -8064,6 +8254,11 @@ impl Play {
             self.returning = None;
         }
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        // Once, on a first start: the way out of full screen, in the header.
+        if self.tell_fullscreen && !covered && self.splash.done() {
+            self.tell_fullscreen = false;
+            self.launcher.say("Full screen. F11 leaves it.");
+        }
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
@@ -8086,7 +8281,9 @@ impl Play {
         let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
+        let mut cabinet = None;
         let mut key_cue = None;
+        g.overlay.stage = true;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -8143,6 +8340,7 @@ impl Play {
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
                     menu::Action::TestRumble(gain) => rumble_test = Some(gain),
+                    menu::Action::Cabinet(id, n) => cabinet = Some((id, n)),
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
@@ -8159,6 +8357,9 @@ impl Play {
         });
         if let Some(gain) = rumble_test {
             self.ff_test_start(gain);
+        }
+        if let Some((id, n)) = cabinet {
+            self.cabinet_setting(id, n);
         }
         if changed {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
@@ -8666,7 +8867,7 @@ impl Play {
                 if l.steps > 0 {
                     let ms = |d: Duration| d.as_secs_f64() * 1e3 / l.steps as f64;
                     println!(
-                        "link step     {:.2} ms a frame (the machines {:.2} ms at the slowest, the rest thread starts, the hub and waiting), {} frames",
+                        "link step     {:.2} ms a frame (the machines {:.2} ms at the slowest, the rest the hand-over to their threads, the hub and waiting), {} frames",
                         ms(l.step_total),
                         ms(l.busiest_total),
                         l.steps
@@ -9001,10 +9202,11 @@ fn run_overlay<T: Default>(
     let mut raw = o.state.take_egui_input(&g.window);
     let ppp = ppp.unwrap_or(g.window.scale_factor() as f32);
     raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-    raw.screen_rect =
-        Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp));
+    let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+    raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, window));
+    raw.safe_area_insets = Some(if o.stage { stage::insets(window) } else { Default::default() });
     let mut result = T::default();
-    theme::sync(&o.ctx, size[1] as f32 / ppp);
+    theme::sync(&o.ctx, if o.stage { stage::of(window).height() } else { window.y });
     let out = o.ctx.run_ui(raw, |ui_root| result = ui(ui_root.ctx()));
     o.repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
     o.state.handle_platform_output(&g.window, out.platform_output);
@@ -9393,10 +9595,11 @@ impl ApplicationHandler<Wake> for Play {
             return;
         }
         log::reason("ended by the system");
+        let picture = self.place_picture();
         self.playtime.stop();
         if let Some(s) = &mut self.session {
             s.save_eeprom();
-            s.save_resume();
+            self.place_kept = s.save_resume_with(picture);
             self.kept = true;
         }
         self.quit(el);
@@ -9417,6 +9620,7 @@ impl ApplicationHandler<Wake> for Play {
         let attrs = Window::default_attributes()
             .with_title("reModel")
             .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(stage::SMALLEST.0, stage::SMALLEST.1))
             .with_fullscreen(self.settings.fullscreen.then_some(Fullscreen::Borderless(None)));
         // The app id (Wayland) and class (X11) the desktop entry names
         // (`make install-desktop`), so the window gets its icon.
@@ -9575,7 +9779,7 @@ impl ApplicationHandler<Wake> for Play {
                 if window.fullscreen().is_some() { ", fullscreen" } else { "" }
             );
         }
-        let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
+        let overlay = Overlay { ctx, state, repaint: Duration::ZERO, stage: false };
         let gpu_timer = gputime::GpuTimer::new(renderer.device(), renderer.queue());
         self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
@@ -9879,6 +10083,8 @@ impl Play {
         let joy_replay = opts.joy_replay.take();
         // (Nor are a replay's devices.)
         joy.no_write |= stress.is_some() || joy_replay.is_some();
+        let tell_fullscreen = settings.fresh && settings.fullscreen;
+        let was_windowed = !settings.fullscreen;
         Play {
             opts,
             settings,
@@ -10013,6 +10219,8 @@ impl Play {
             returning: None,
             shown_at: None,
             place_kept: false,
+            tell_fullscreen,
+            was_windowed,
             skip_kept: Vec::new(),
             cues: Default::default(),
             menu_was_open: false,
@@ -10062,6 +10270,7 @@ fn start_joy(dir: std::path::PathBuf) -> joy::Joy {
 }
 
 fn main() {
+    preview::keep_memory_down();
     // Hidden: a graphics probe in a child process (`gpustart`).
     {
         let mut a = std::env::args().skip(1);
@@ -10655,7 +10864,9 @@ mod menu_close_tests {
         fn events(&mut self, events: Vec<egui::Event>) {
             // (As the player does before each frame.)
             self.play.menu.pages.refresh(&mut self.play.settings, self.game.map(|g| g.id));
-            let system = self.play.system_view();
+            // A game's settings or Settings, as the player lends them.
+            let system = self.game.is_none().then(|| self.play.system_view());
+            let inherit = self.game.map(|g| self.play.inherit_for(g.id));
             let view = menu::View {
                 playing: None,
                 game: self.game,
@@ -10672,8 +10883,9 @@ mod menu_close_tests {
                 fill_hint: None,
                 has_wings: false,
                 shape: Default::default(),
-                inherit: None,
-                system: Some(&system),
+                inherit: inherit.as_ref(),
+                system: system.as_ref(),
+                menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
                 picture: None,
@@ -11209,23 +11421,22 @@ mod menu_close_tests {
                     None => r.play.keep_system_values(v, &before),
                 }
             };
-            // Del; or on a pad X, and the list's last line.
+            // Del; or on a pad X.
             if pad {
-                use launcher::Nav::{Accept, Down, Saves};
-                for nav in [Saves, Down, Down, Accept] {
-                    r.play.navs = vec![(nav, false)];
-                    r.frame(None);
-                    keep(&mut r);
-                    r.frame(None);
-                    keep(&mut r);
-                }
+                r.play.navs = vec![(launcher::Nav::Saves, false)];
+                r.frame(None);
             } else {
                 r.frame(Some(egui::Key::Delete));
-                keep(&mut r);
             }
+            keep(&mut r);
+            // In Settings the kind's value goes. Over a game only that game
+            // changes: it gets Settings' value as its own, and the other
+            // driving games keep the kind's.
+            let at = format!("with a game: {}, by pad: {pad}", game.is_some());
             let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
-            assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());
-            assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
+            assert_eq!(left.is_some(), game.is_some(), "{at}");
+            assert_eq!(r.play.settings.resolve("daytona").0.wheel.dead, 0, "{at}");
+            assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead != 0, game.is_some(), "{at}");
         }
     }
 

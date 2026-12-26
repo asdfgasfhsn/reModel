@@ -18,7 +18,7 @@ mod evdev;
 mod mapping;
 mod output;
 mod push_test;
-mod run;
+pub mod run;
 mod screens;
 mod sender;
 #[cfg(test)]
@@ -31,10 +31,10 @@ mod virtual_tests;
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
 pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
-pub use engine::{Cause, Limits, State, PULSE_MAX};
+pub use engine::{Cause, Limits, State, PULSE_FIRST, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
-pub use run::{Push, Stage, WARNING};
+pub use run::{Push, Seen as Saw, Stage, WARNING};
 pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
@@ -496,6 +496,11 @@ impl Force {
         }
     }
 
+    /// An error holds the force off until reModel is restarted.
+    pub fn held_off(&self) -> bool {
+        self.held == Some(Cause::Error) || self.broken()
+    }
+
     /// After an internal error nothing can be turned on again in this run.
     pub fn broken(&self) -> bool {
         self.broken || output::panicked()
@@ -741,7 +746,8 @@ fn open_notice(why: &str) -> String {
     let first = why.split(". ").next().unwrap_or(why).trim_end_matches('.');
     let mut rest = first.chars();
     let first: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
-    format!("Wheel force is off: {first}. See Settings > Controls.")
+    // (Said while playing: the pause menu's name for the place.)
+    format!("Wheel force is off: {first}. See reModel settings > Controls.")
 }
 
 /// Whether `indy500` is being driven, as its ground table says: the drive

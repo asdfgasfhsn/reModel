@@ -6,12 +6,14 @@
 use super::channels::CHANNEL_SHAPE;
 use super::page::{Info, Level};
 use super::*;
+use crate::controls::PadStyle;
+use crate::figure::{Art, Figure, Mark, Part};
 use crate::kit::front::Channel;
 use crate::kit::marquee;
 use crate::kit::motion::Pace;
 use crate::kit::spec::{Entry, GameAction, GameView, Row, Screen, Shelf, SidePanel, Slot, Tab};
 use crate::kit::{Event, Input, Layout as Screens, Source, Value};
-use romset::VariantKind;
+use romset::{PadButton, VariantKind};
 
 /// The kit's picture handles for the slots' thumbnails start here.
 const PICTURE: u64 = 100;
@@ -19,6 +21,7 @@ const PICTURE: u64 = 100;
 /// The shelf's tabs, in order.
 const TABS: [&str; 4] = ["Saves", "Controls", "About", "Extras"];
 const SAVES: usize = 0;
+const CONTROLS: usize = 1;
 const ABOUT: usize = 2;
 
 const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
@@ -177,6 +180,32 @@ fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
     out
 }
 
+/// The same, on a drawing of a pad of this style.
+fn pad_figure(game: &romset::Game, style: PadStyle) -> Figure {
+    let c = &game.controls;
+    let first = |name: &str| c.role_of(name).is_none_or(|r| r.player == 1);
+    let mut marks: Vec<Mark> = Vec::new();
+    let mut add = |part: PadButton, text: String| match marks.iter_mut().find(|m| m.part == Part::Pad(part)) {
+        Some(m) if m.text.split(" / ").all(|t| t != text) => m.text = format!("{} / {text}", m.text),
+        Some(_) => {}
+        None => marks.push(Mark { part: Part::Pad(part), text, lit: false, set: true }),
+    };
+    if !c.guns.is_empty() {
+        add(PadButton::LeftStick, "Aim".into());
+    }
+    for a in c.analogs.iter().filter(|a| first(a.name)) {
+        for b in crate::figure::axis_buttons(a.axis) {
+            add(*b, a.label());
+        }
+    }
+    for b in c.buttons.iter().filter(|b| first(b.name)) {
+        if let Some(pad) = b.pad.first() {
+            add(*pad, b.label());
+        }
+    }
+    Figure { art: Some(Art::pad(style)), marks, ..Figure::default() }
+}
+
 /// The saves as cards: when and which version; for one that can't be loaded,
 /// why.
 fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry> {
@@ -218,6 +247,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
         Some("Controls") => Shelf {
             lead: "On a gamepad, as the game comes.".into(),
             binds: pad_controls(info.game),
+            drawn: true,
             entries: vec![row("controls", "Change controls", "")],
             ..Shelf::default()
         },
@@ -283,9 +313,9 @@ fn together(info: &Info, name: &str) -> Screen {
         .map(|n| named(act(&format!("players{n}"), &format!("{n} players on this screen"))))
         .collect();
     let mut net = Vec::new();
-    if let Some((host, players, max)) = &info.hosted {
-        let value = format!("{players} of {max}");
-        net.push(named(Row::link("join hosted", &format!("Join {host}'s game"), &value)));
+    if let Some(h) = &info.hosted {
+        let value = if h.open { format!("{} of {}", h.players, h.max) } else { super::page::Hosted::GONE.into() };
+        net.push(named(Row::link("join hosted", &format!("Join {}'s game", h.name), &value)));
     }
     net.push(named(Row::link("host", "Host a network game", "")));
     net.push(named(Row::link("join", "Join a network game", "")));
@@ -427,16 +457,21 @@ impl Launcher {
         };
         let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
-        let poster = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
+        // (The same order as the channel's: a version's own cover first.)
+        let poster = self.covers.titled(game.id).or_else(|| self.posters.get(game.id));
+        let poster = poster.or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
         let look = Look { logo, poster };
         let mut screen = screen(page.tab, &info, &now, &page.saves, hero, look, page.from);
+        let pad = (page.tab == CONTROLS).then(|| pad_figure(info.game, self.pad_style));
+        self.panel.pad_drawing(ctx, pad.clone());
+        self.backing.pad_drawing(ctx, pad);
         // Playing together lies over the page, which stays as it was.
         if page.level == Level::Together {
             if let Screens::Game(g) = &mut screen.layout {
                 g.covered = true;
             }
             self.backing.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
-            self.backing.show(ctx, &screen, &Input::default());
+            self.backing.show(ctx, &screen, &Input { deaf: true, ..Input::default() });
             screen = together(&info, &self.player_name);
             // (A pad is told why A does nothing on the name.)
             let on_name = self.pad_used && self.panel.focused_row(&screen) == Some("name");
@@ -458,7 +493,7 @@ impl Launcher {
         }
         self.panel.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
         // (Under the menu it is seen and takes nothing.)
-        let input = Input { pad: &pad, from_keys, ..Input::default() };
+        let input = Input { pad: &pad, from_keys, deaf: blocked, ..Input::default() };
         let events = self.panel.show(ctx, &screen, &input).events;
         for event in events.into_iter().filter(|_| !blocked) {
             match event {
@@ -689,18 +724,24 @@ mod tests {
     }
 
     #[test]
-    fn the_page_fits_at_three_window_shapes() {
-        for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
+    fn the_page_fits_at_every_window_shape() {
+        for (w, h) in crate::stage::SHAPES {
+            let size = vec2(w, h);
             let mut r = rig("stcc");
             r.size = size;
             r.l.places.insert("stcc", saved_place(Start::Resume, None));
             r.press(1, Nav::Saves);
             r.press(6, Nav::Right);
-            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let stage = crate::stage::of(size);
             for text in ["Continue", "Play from the start", "Play together", "Game settings", "Extras"] {
                 let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text} at {size:?}"));
-                assert!(screen.contains_rect(at), "{text} {at:?} {size:?}");
+                assert!(stage.contains_rect(at), "{text} {at:?} {size:?}");
             }
+            // The shelf is there under the picture, with room for its cards.
+            let s = crate::theme::scale(&r.ctx);
+            let hero = crate::kit::game::hero(stage, s);
+            let room = stage.bottom() - (48.0 + 6.0) * s - (hero.bottom() + (14.0 + 46.0) * s);
+            assert!(room >= 120.0 * s, "{size:?}: {room}");
         }
     }
 
@@ -778,7 +819,8 @@ mod tests {
         let ctx = r.ctx.clone();
         let mut page = r.l.page.take().unwrap();
         let mut info = r.l.page_info(&ctx, &mut page, card, game);
-        info.hosted = Some(("W".repeat(linknet::MAX_NAME), 1, 8));
+        let name = "W".repeat(linknet::MAX_NAME);
+        info.hosted = Some(super::super::page::Hosted { name, players: 1, max: 8, open: true });
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         let now = Now {
@@ -831,6 +873,24 @@ mod tests {
             mdns: true,
             broadcast: false,
         }
+    }
+
+    #[test]
+    fn a_page_under_the_menu_takes_no_key_and_no_typing() {
+        let mut r = rig("stcc");
+        r.l.open_page(Level::Together, false);
+        r.l.page.as_mut().unwrap().want(Level::Together, "name");
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        let at = r.l.panel.on();
+        r.menu_open = true;
+        r.key(egui::Key::ArrowUp);
+        r.key(egui::Key::Enter);
+        r.frame(&[], vec![egui::Event::Text("x".into())]);
+        r.menu_open = false;
+        r.frame(&[], Vec::new());
+        assert_eq!(r.l.panel.on(), at);
+        assert!(!r.ctx.egui_wants_keyboard_input() && r.l.player_name.is_empty());
     }
 
     #[test]

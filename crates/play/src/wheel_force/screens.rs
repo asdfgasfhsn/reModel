@@ -75,6 +75,8 @@ pub struct Screens {
     pressed: Option<Element>,
     /// The page waits for a wheel button for the stop input.
     listening: bool,
+    /// The run has not yet written over the settings.
+    wipe: bool,
     /// The system, as `std::env::consts::OS` names it.
     os: &'static str,
 }
@@ -89,6 +91,7 @@ impl Default for Screens {
             ended: None,
             pressed: None,
             listening: false,
+            wipe: false,
             // (The shared tests see Linux's pages on every system, and ask
             // for another's where they mean it.)
             os: if cfg!(test) { "linux" } else { std::env::consts::OS },
@@ -166,6 +169,14 @@ impl Force {
         }
         let Some((_, rx, got)) = &mut self.screens.probe else { return Offer::Ready(None) };
         if let Some(found) = rx.as_ref().and_then(|r| r.try_recv().ok()) {
+            match &found {
+                Ok(c) => println!(
+                    "wheel force   looked at the wheel: constant force {}, {} effects",
+                    if c.constant { "yes" } else { "no" },
+                    c.effects
+                ),
+                Err(e) => println!("wheel force   looked at the wheel: {e}"),
+            }
             (*got, *rx) = (Some(found), None);
         }
         match got {
@@ -179,6 +190,12 @@ impl Force {
     /// What the wheel was found to offer, once looked.
     pub fn probed(&self) -> Option<Caps> {
         self.screens.probe.as_ref().and_then(|p| p.2.as_ref()?.as_ref().ok().copied())
+    }
+
+    /// Tests: the wheel is still being asked what it offers.
+    #[cfg(test)]
+    pub fn probing(&self) -> bool {
+        self.screens.probe.as_ref().is_some_and(|p| p.2.is_none())
     }
 
     /// The page waits (or no longer) for a wheel button.
@@ -223,13 +240,17 @@ impl Force {
         self.screens.run.as_mut()
     }
 
-    /// Start the first run on the wheel found. Returns what to keep of it at
-    /// once: off and untested, however the run ends.
-    pub fn begin(&mut self) -> Option<Saved> {
+    /// Start the first run on the wheel found. What it wipes is kept only
+    /// once it goes past its first screen: [`Force::take_wipe`].
+    pub fn begin(&mut self) {
         if self.broken() {
-            return None;
+            return;
         }
-        let Offer::Ready(_) = self.offer() else { return None };
+        let Offer::Ready(_) = self.offer() else { return };
+        let _ = self.begin_on();
+    }
+
+    fn begin_on(&mut self) -> Option<()> {
         let s = self.screens.here.as_ref()?.wheel.clone()?;
         let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
         let mut saved = s.saved;
@@ -239,6 +260,11 @@ impl Force {
             (p.out, p.on) = (None, None);
         }
         let limits = self.limits();
+        // (A wheel never passed: the settings in its file were not chosen,
+        // and an older release's lower ones must not stay.)
+        if !saved.tested {
+            (saved.strength, saved.centring) = (None, None);
+        }
         // (Where the defaults are lower they are written down, so that the
         // screens and the engine agree whatever read the file.)
         if limits != Limits::of(false) {
@@ -262,8 +288,16 @@ impl Force {
         let mut run = FirstRun::new(out, usb, path, s.name, saved);
         run.turns = self.screens.os != "windows";
         self.screens.run = Some(run);
-        self.kept(saved);
-        Some(saved)
+        self.screens.wipe = true;
+        Some(())
+    }
+
+    /// Once the test is under way: the wheel's settings, off and untested, to
+    /// keep in place of an earlier pass. (A test left on its first screen
+    /// changes nothing.)
+    pub fn take_wipe(&mut self) -> Option<Saved> {
+        let run = self.screens.run.as_ref().filter(|r| r.stage != Stage::Before)?;
+        std::mem::take(&mut self.screens.wipe).then_some(run.saved)
     }
 
     /// Leave the first run; its push stops.
@@ -336,23 +370,24 @@ impl Force {
         match run.poll(now, at, self.focused) {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),
-            Err(Failed::Open(e)) => run.stage = Stage::Failed(format!("The wheel could not be opened: {e}.")),
+            Err(Failed::Open(e)) => run.fail(format!("The wheel could not be opened: {e}.")),
             Err(Failed::Panic) => {
                 (self.held, self.broken) = (Some(Cause::Error), true);
                 self.ended(Ended::Broken);
             }
             Err(Failed::Unsafe(why)) => {
-                run.stage = Stage::Failed(format!("Wheel force is off: {why}."));
+                run.fail(format!("Wheel force is off: {why}."));
                 self.held = Some(Cause::Error);
             }
             Err(Failed::Upload(e)) => {
-                run.stage = Stage::Failed(format!("The wheel refused a command: {e}."));
+                run.fail(format!("The wheel refused a command: {e}."));
                 self.held = Some(Cause::Error);
             }
         }
     }
 
     fn ended(&mut self, why: Ended) {
+        println!("wheel force   test ended: {why:?}");
         self.end_run();
         self.screens.ended = Some(why);
     }
@@ -397,8 +432,15 @@ impl Force {
     /// F10 or the player's stop key went down, with [`Force::live`] or a run:
     /// stop at once.
     pub fn stop_pressed(&mut self, by: Stop) {
-        if self.screens.run.is_some() {
+        if let Some(run) = &self.screens.run {
+            // (Past the test the force is on: it is stopped as in a game.)
+            let passed = run.saved.tested;
             self.ended(Ended::Stopped);
+            if passed {
+                self.stop_by(by);
+                // (The screens say it: no second notice.)
+                let _ = self.take_notice();
+            }
         } else {
             self.stop_by(by);
         }
@@ -430,7 +472,7 @@ impl Force {
         match run.stage {
             Stage::Before => run.go_on(now),
             Stage::Direction if stops => self.ended(Ended::Stopped),
-            Stage::Direction => run.again(now),
+            Stage::Direction => run.wheel_pressed(now),
             // (Not before the push is on, as for a key.)
             Stage::StopKey if matches!(run.push, Push::Holding(_) | Push::Rested) => self.screens.pressed = Some(e),
             Stage::StopKey => {}

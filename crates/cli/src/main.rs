@@ -132,6 +132,13 @@ options:
   --no-idle-skip       run the game's idle loops instruction by instruction
                        instead of skipping through them (same results;
                        docs/idle-skip.md)
+  --i960-timing low|mid|high
+                       measure with a model of the i960's own time (clocks,
+                       cache, bus, TGP waits) instead of 3 cycles an
+                       instruction; interpreter only, slow
+                       (docs/hw/i960-timing.md)
+  --i960-timing-probe HEX, --i960-timing-log FILE
+                       with it: log each frame, and each pass of an address
   --single-thread      run the geometrizer inline instead of on a second
                        thread (as a browser build must); same results
   --audio WAV          `run`: play the sound and music boards live, fed as
@@ -1286,6 +1293,32 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         eprintln!("error: --capture-seq needs --geo native (motion data comes from the native geometrizer)");
         return Err(ExitCode::FAILURE);
     }
+    let (Ok(timing), Ok(timing_probe), Ok(timing_log)) =
+        (opt("--i960-timing"), opt("--i960-timing-probe"), opt("--i960-timing-log"))
+    else {
+        eprint!("{USAGE}");
+        return Err(ExitCode::FAILURE);
+    };
+    if let Some(v) = timing {
+        use model2::timing::Level;
+        let level = match v.as_str() {
+            "low" => Level::Low,
+            "mid" => Level::Mid,
+            "high" => Level::High,
+            _ => {
+                eprintln!("error: --i960-timing wants low, mid or high");
+                return Err(ExitCode::FAILURE);
+            }
+        };
+        let probe = match timing_probe.map(|a| u32::from_str_radix(a.trim_start_matches("0x"), 16)) {
+            Some(Err(_)) => {
+                eprintln!("error: --i960-timing-probe wants a hex address");
+                return Err(ExitCode::FAILURE);
+            }
+            a => a.map(Result::unwrap),
+        };
+        model2::timing::set_default(model2::timing::Config { level, probe, log: timing_log.map(Into::into) });
+    }
     let Ok(soundtrack) = opt("--soundtrack") else {
         eprint!("{USAGE}");
         return Err(ExitCode::FAILURE);
@@ -2168,7 +2201,7 @@ fn cmd_recomp(_o: &Opts, roms: &RomSet) -> ExitCode {
         entries.extend(trace.indirect.iter().map(|&(_, t)| t).filter(|&t| img.contains(t)));
         entries.extend(seeds);
         let hash = model2::program_hash(roms);
-        let code = i960::codegen::program_module(&insns, &entries, hash);
+        let code = i960::codegen::program_module(&insns, &entries, hash, model2::bus::costs_of(roms.game.board));
         let path = match recomp_crates::write_program(&out, &format!("i960_{hash:016x}"), &code) {
             Ok(p) => p,
             Err(e) => {
@@ -2897,6 +2930,7 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             || n.ac != r.ac
             || n.pc != r.pc
             || n.locals != r.locals
+            || native.clocks() != reference.clocks()
         {
             println!("diverged after {} instructions, in the {how} from {ip:#x}:", r.icount);
             if how == "block" {
@@ -2909,6 +2943,10 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             }
             println!("  results: recompiled {a:?}, interpreter {b:?}");
             println!("  ip {:#x} / {:#x}  ac {:#x} / {:#x}  pc {:#x} / {:#x}", n.ip, r.ip, n.ac, r.ac, n.pc, r.pc);
+            if native.clocks() != reference.clocks() {
+                let ((t, tags, busy), (u, want, done)) = (native.clocks(), reference.clocks());
+                println!("  clocks {t} / {u}  tgp done {busy:?} / {done:?}  cached lines equal: {}", tags == want);
+            }
             if n.locals != r.locals {
                 println!("  cached frames: recompiled {:x?}", n.locals.sets());
                 println!("               interpreter {:x?}", r.locals.sets());

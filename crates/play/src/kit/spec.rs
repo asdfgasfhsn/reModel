@@ -30,6 +30,9 @@ pub struct Shelf {
     pub entries: Vec<Entry>,
     /// About: the time played, large, and when it was last played.
     pub figure: Option<(String, String)>,
+    /// `binds` have a drawing of the pad ([`super::Kit::pad_drawing`]),
+    /// shown in their place where the window is wide.
+    pub drawn: bool,
     /// (An input, what it does), in two columns.
     pub binds: Vec<(String, String)>,
     pub lines: Vec<String>,
@@ -149,10 +152,31 @@ pub struct Page {
     /// They are left out at 4:3, for a longer list. The same for every row of
     /// a tab: the list must not move as the focus does.
     pub meters_folded_narrow: bool,
+    /// The meters are what the player is doing now (trying a device, a wait
+    /// for an input): they stay on a short window too.
+    pub meters_needed: bool,
     /// What the page itself does besides its rows, each with its press (X or
     /// S, Y or T): listed in the hint bar, reported as
     /// [`Event::PageAction`](super::Event::PageAction).
     pub actions: Vec<(super::Press, String)>,
+    /// Set for one game's settings: its poster and title, and the page in a
+    /// sheet over what is behind.
+    pub sheet: Option<Box<Sheet>>,
+}
+
+/// Whose settings a page's sheet holds.
+#[derive(Clone, Debug, Default)]
+pub struct Sheet {
+    pub title: String,
+    /// The line under the title.
+    pub facts: String,
+    /// The game's own colour.
+    pub accent: egui::Color32,
+    pub poster: super::poster::Tile,
+    /// Under the poster.
+    pub note: String,
+    /// Over the rows, set off with the game's colour.
+    pub banner: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -169,6 +193,8 @@ impl Group {
 
 /// What a list of rows holds.
 #[derive(Clone, Debug)]
+// (A page holds a few dozen: a box for each row would save nothing.)
+#[allow(clippy::large_enum_variant)]
 pub enum Entry {
     Row(Row),
     Device(Device),
@@ -181,7 +207,7 @@ pub enum Scope {
     /// Nothing to save (a link, a fact).
     #[default]
     None,
-    /// Can be saved per game: Save for… applies.
+    /// Can be a game's own.
     PerGame,
     /// Player-wide: drawn "Same for every game".
     EveryGame,
@@ -196,6 +222,11 @@ pub struct Row {
     pub scope: Scope,
     /// Changed here: the place being edited ("This game").
     pub changed: Option<String>,
+    /// In a game's sheet, beside the name: whether the value is the game's
+    /// (marked), and where it comes from.
+    pub beside: Option<(bool, String)>,
+    /// What X does here, where it is not "Follow Settings".
+    pub takes: Option<String>,
     /// Why it can't be changed now; shown in place of the value.
     pub unavailable: Option<String>,
     /// The detail panel's help for this row.
@@ -609,7 +640,7 @@ pub enum Over {
     Question(Question),
 }
 
-/// The Overlay list: Save for…, a List's choices, a Binding's options, search.
+/// The Overlay list: a List's choices, a Binding's options, search.
 #[derive(Clone, Debug, Default)]
 pub struct List {
     pub title: String,
@@ -632,7 +663,7 @@ pub enum ListItem {
         value: String,
         tick: bool,
     },
-    /// A row in the list (Save for…'s "All changed rows" switch).
+    /// A row in the list.
     Row(OverRow),
     Rule,
 }

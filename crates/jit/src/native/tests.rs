@@ -57,7 +57,7 @@ impl Bus for Flat {
 }
 
 impl Host for Flat {
-    fn retire(&mut self, _cpu: &mut Cpu) -> bool {
+    fn retire(&mut self, _cpu: &mut Cpu, _clocks: u32) -> bool {
         self.retired += 1;
         true
     }
@@ -293,4 +293,31 @@ fn a_block_that_overwrites_its_own_code_leaves_after_the_store() {
     assert_eq!(a.arch_state(), b.arch_state());
     assert_eq!(b.r[G as usize], 2, "the store's own block ran the new instruction");
     assert!(jit.stats().ram_blocks >= 2, "{:?}", jit.stats());
+}
+
+/// The fault handler is entered from a translated block as from the
+/// interpreter, and returns into the middle of it.
+#[test]
+fn a_divide_by_zero_in_a_block_takes_the_handler() {
+    let mut w = vec![0u32; 0x100];
+    for (a, v) in [
+        // (With no PRCB of its own, the table's address is at 40.)
+        (0x28, 0x80),
+        (0x98, 0x200),
+        (0x100, reg(0x5cc, 3, true, 0, G + 2)),            // mov 3, g2
+        (0x104, reg(0x70b, 0, true, G + 1, G + 2)),        // divo 0, g1, g2
+        (0x108, reg(0x590, 1, true, G + 3, G + 3)),        // addo 1, g3, g3
+        (0x10c, cobr(0x35, 8, true, G + 3, 0x10c, 0x100)), // cmpobne 8, g3, 0x100
+        (0x110, ctrl(0x08, 0x110, 0x110)),                 // b .
+        (0x200, reg(0x590, 1, true, G + 4, G + 4)),        // addo 1, g4, g4
+        (0x204, reg(0x592, 4, true, 31, G + 5)),           // subo 4, fp, g5
+        (0x208, mem(0x90, G + 6, G + 5, 0)),               // ld (g5), g6
+        (0x20c, 0x0a00_0000),                              // ret
+    ] {
+        w[a / 4] = v;
+    }
+    let (c, _, stats) = same_as_interpreter(&w, &[], 0x100, 200);
+    let g = |n: u32| c.r[(G + n) as usize];
+    assert_eq!((g(2), g(3), g(4), g(6)), (3, 8, 8, 0x104));
+    assert!(stats.blocks >= 3 && stats.fallbacks >= 1, "{stats:?}");
 }

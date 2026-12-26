@@ -47,6 +47,8 @@ pub struct State {
     pub tile: Option<egui::Rect>,
     /// Draws the page's device figure where the panel keeps room, at a scale.
     pub figure: Option<super::DrawFigure>,
+    /// The art of [`super::Kit::pad_drawing`].
+    pub pad_art: Option<(crate::figure::Art, egui::TextureHandle)>,
     pub focus: Focus,
     /// The overlay's own focus, so the page keeps its place beneath.
     pub over: Focus,
@@ -102,6 +104,7 @@ pub struct State {
     pub game_card: usize,
     /// The launcher's header and the places under it.
     pub marquee: super::marquee::State,
+    pub together: super::together::State,
     /// A row, device or slot the caller asked to focus.
     pub seek: Option<String>,
     /// Search's field: what the caller last said, and what it holds.
