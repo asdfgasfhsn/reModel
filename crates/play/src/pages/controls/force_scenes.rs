@@ -157,6 +157,8 @@ fn row(id: &str) -> On {
 fn desk() -> Desk {
     let mut d = Desk::new("indy500");
     d.force_wheel(G29, "Logitech G29");
+    // (Its page is in Settings, which names no game.)
+    d.game = None;
     d
 }
 

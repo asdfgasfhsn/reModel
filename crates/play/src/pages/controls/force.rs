@@ -722,22 +722,13 @@ impl Controls {
                     title: "Before you go on".into(),
                     lines: rules.map(String::from).into(),
                 };
-                let offers = match v.force.probed() {
-                    Some(c) if c.spring => "Constant force, spring",
-                    Some(c) if c.autocentre => "Constant force, autocentre",
-                    Some(_) => "Constant force",
-                    None => "",
-                };
-                let mut wheel = vec![
-                    info("name", "Name", &run.name),
-                    info("kind", "Kind", "Gear or belt drive"),
-                    info("offers", "Offers", offers),
-                    info(
-                        "most",
-                        "Most reModel will send",
-                        &format!("{} of its strength", percent(v.force.limits().total)),
-                    ),
-                ];
+                // (Only what bears on safety: the whole step, its button too,
+                // has to be on a small window without scrolling.)
+                let mut wheel = vec![info(
+                    "most",
+                    "Most reModel will send",
+                    &format!("{} of its strength", percent(v.force.limits().total)),
+                )];
                 if v.force.own_pull() {
                     wheel.push(info("own", "Its own centring", "May still pull"));
                 }

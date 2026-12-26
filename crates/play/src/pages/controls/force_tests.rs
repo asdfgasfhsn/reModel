@@ -706,8 +706,10 @@ const SIZES: [(f32, f32); 6] =
 
 fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
     let screen = d.screen();
-    for _ in 0..3 {
+    // (Long enough for a scroll to the focus to have run.)
+    for n in 0..60 {
         let input = egui::RawInput {
+            time: Some(f64::from(n) * 0.05),
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
             ..Default::default()
         };
@@ -723,7 +725,7 @@ fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
 #[test]
 fn the_safety_rules_are_all_on_screen_before_the_first_push() {
     for os in ["linux", "windows"] {
-        for size in SIZES {
+        for size in SIZES.into_iter().chain([(852.0, 480.0)]) {
             let mut d = desk();
             d.force.on_system(os);
             d.start_test();
@@ -734,14 +736,25 @@ fn the_safety_rules_are_all_on_screen_before_the_first_push() {
             draw(&mut d, &ctx, &mut kit, size);
             // (The hint bar is 48 design points high.)
             let foot = size.1 - 48.0 * crate::theme::scale_for(size.1);
+            // (The bar is 60: what has scrolled is under it.)
+            let head = 60.0 * crate::theme::scale_for(size.1);
             let plug = (os == "windows").then_some("plug");
-            let words = ["Both hands", "thumbs outside the spokes", "children and pets", "F10 stops it"];
+            let words = [
+                "will move",
+                "after a warning",
+                "Both hands",
+                "thumbs outside",
+                "children and pets",
+                "F10 stops it",
+                "Go on",
+                "Leaving now",
+            ];
             let crash = (os == "windows").then_some("power is cut");
             for word in words.into_iter().chain(plug).chain(crash) {
                 let at = format!("{os} at {size:?}: {word}");
                 let (ink, cut) = kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
                 assert!(!cut, "{at}: cut short");
-                assert!(ink.top() >= 0.0 && ink.bottom() <= foot, "{at}: {ink:?} past {foot}");
+                assert!(ink.top() >= head && ink.bottom() <= foot, "{at}: {ink:?} outside {head}..{foot}");
                 assert!(ink.left() >= 0.0 && ink.right() <= size.0, "{at}: {ink:?}");
             }
             assert_eq!(kit.cut_short(), Vec::<String>::new(), "{os} at {size:?}");
