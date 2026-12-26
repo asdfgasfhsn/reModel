@@ -95,7 +95,7 @@ pub fn px(ctx: &Context, v: f32) -> f32 {
 }
 
 fn shadow(offset_y: i8, blur: u8, alpha: u8) -> egui::Shadow {
-    egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: pal().shade_at(alpha) }
+    egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: crate::look::soft(pal().shade_at(alpha)) }
 }
 
 /// egui's style at scale `s`: the palette, the type scale (body 16, small

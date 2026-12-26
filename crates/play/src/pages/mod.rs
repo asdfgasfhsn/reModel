@@ -585,7 +585,8 @@ pub struct Pages {
     chosen: Section,
     toasts: Vec<Toast>,
     /// The device pictures drawn so far (None: it would not load).
-    art: std::collections::HashMap<crate::figure::Art, Option<egui::TextureHandle>>,
+    /// (By art, and by whether it was inked for a printed look.)
+    art: std::collections::HashMap<(crate::figure::Art, bool), Option<egui::TextureHandle>>,
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.
     pub kept: Vec<&'static str>,
@@ -733,7 +734,7 @@ impl Pages {
 
     #[cfg(test)]
     pub fn texture(&self, art: crate::figure::Art) -> Option<egui::TextureId> {
-        self.art.get(&art)?.as_ref().map(|t| t.id())
+        self.art.get(&(art, crate::look::printed()))?.as_ref().map(|t| t.id())
     }
 
     #[cfg(test)]
@@ -1275,7 +1276,7 @@ impl Pages {
             let art = f.art.and_then(|a| {
                 let new =
                     || Some(ctx.load_texture(format!("figure-{a:?}"), crate::figure::load(a)?, Default::default()));
-                self.art.entry(a).or_insert_with(new).as_ref().map(|t| t.id())
+                self.art.entry((a, crate::look::printed())).or_insert_with(new).as_ref().map(|t| t.id())
             });
             Box::new(move |p: &egui::Painter, r, s| f.draw(p, r, s, art)) as crate::kit::DrawFigure
         }));

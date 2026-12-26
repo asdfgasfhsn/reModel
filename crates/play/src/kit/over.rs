@@ -30,7 +30,8 @@ fn dim(ui: &Ui, screen: Rect) {
 
 fn boxed(pen: &mut Pen, r: Rect) {
     pen.p.add(
-        egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: pal().shade_at(150) }.as_shape(r, RADIUS * pen.s),
+        egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: crate::look::soft(pal().shade_at(150)) }
+            .as_shape(r, RADIUS * pen.s),
     );
     pen.fill(r, RADIUS, pal().boxed);
     pen.outline(r, RADIUS, 1.0, pal().panel_edge);

@@ -758,7 +758,7 @@ pub(crate) fn side_panel(
             ui.allocate_rect(reg.panel, Sense::click_and_drag());
             let p = ui.painter().clone();
             p.add(
-                egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: pal().shade_at(140) }
+                egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: crate::look::soft(pal().shade_at(140)) }
                     .as_shape(reg.panel, 0.0),
             );
             p.rect_filled(reg.panel, 0.0, pal().panel);
@@ -846,7 +846,10 @@ fn pill_sized(
                 p.rect_stroke(rect, radius, Stroke::new(1.0, pal().light(51)), egui::StrokeKind::Inside);
             }
         }
+        // (Print's primary button is a navy block: its words are cut out.)
+        let cut = crate::look::lit(fill.is_some() && crate::look::printed());
         let ink = if enabled { pal().text } else { pal().text_dim };
+        drop(cut);
         p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
         if focus.is_on(id) {
             theme::focus_ring(p, rect, s, theme::ROW_RADIUS);

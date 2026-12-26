@@ -219,6 +219,15 @@ pub fn printed() -> bool {
     variants().block_focus
 }
 
+/// A soft shadow's or a glow's colour: none in print, which has hard edges.
+pub fn soft(c: Color32) -> Color32 {
+    if printed() {
+        Color32::TRANSPARENT
+    } else {
+        c
+    }
+}
+
 /// The current look's colours.
 pub fn pal() -> Palette {
     CURRENT.get()

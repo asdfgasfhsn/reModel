@@ -501,7 +501,10 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
         if variants().block_focus {
             pen.p.rect_filled(r.translate(vec2(9.0, 9.0) * s), 0.0, pal().block);
         }
-        pen.p.add(egui::epaint::RectShape::filled(r, 4.0 * s, pal().shade_at(180)).with_blur_width(24.0 * s));
+        pen.p.add(
+            egui::epaint::RectShape::filled(r, 4.0 * s, crate::look::soft(pal().shade_at(180)))
+                .with_blur_width(24.0 * s),
+        );
         poster::draw(&mut pen, r, &w.tiles[cursor]);
         pen.focus(r, 4.0, false);
         if !cx.inert {

@@ -236,6 +236,8 @@ fn one_size(
     dir: &Path,
     size: (u32, u32),
 ) -> Result<usize, String> {
+    // (A look is the drawing thread's own.)
+    crate::look::apply(crate::look::chosen());
     let folder = dir.join(format!("{}x{}", size.0, size.1));
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let scenes = scenes();
@@ -258,7 +260,7 @@ fn write_gallery() {
     let only = std::env::var("KIT_SCENE").ok().filter(|n| !n.is_empty());
     // (The other look, when asked: KIT_LOOK=three-inks.)
     if std::env::var("KIT_LOOK").is_ok_and(|v| v == "three-inks") {
-        crate::look::apply(crate::look::Look::ThreeInks);
+        crate::look::choose(crate::look::Look::ThreeInks);
     }
     let n = render(Path::new(&dir), only.as_deref()).expect("the gallery");
     println!("kit gallery: {n} pictures and a sheet per size in {dir}");

@@ -86,6 +86,15 @@ distance from the header. Sentence case.
 
 Print casts no light and dims nothing: no glow, no blur, no faded neighbours.
 
+In code: a shadow or glow takes its colour through `look::soft`, which is
+nothing in print. The device drawings (wheel, pad, sticks, gun) are one set
+of pictures, inked from their brightness when a printed look loads them
+(`figure::load`). The performance figures over a game keep the default
+colours in every look.
+
+`KIT_LOOK=three-inks make kit-gallery` draws every part of the kit in the
+look; go through it before calling a look done.
+
 ## 6. Ground
 
 `printed()` in `backdrop.wgsl` draws it from the inks: thirteen flat rays and a

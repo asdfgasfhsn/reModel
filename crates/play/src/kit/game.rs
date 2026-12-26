@@ -284,6 +284,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     // Printed, the facts stand in a spec box, drawn behind them once their
     // end is known.
     let spec = printed().then(|| ui.painter().add(egui::Shape::Noop));
+    let mut said_to = 0.0;
     // The version: a stepper where there are several, else said.
     if let Some(row) = &page.version {
         // The side panel's row: a page row's value column is wider than
@@ -293,7 +294,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         let mut pen = Pen::new(ui, s, cx.log);
         let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         let base = pen.centre_baseline(r.center().y, grid::TEXT);
-        pen.text(&page.version_note, dim, At::Left, r.right() + 12.0 * s, base, None, Role::Other, within);
+        said_to = pen.text(&page.version_note, dim, At::Left, r.right() + 12.0 * s, base, None, Role::Other, within).1;
         y = r.bottom() + 10.0 * s;
     } else {
         let mut pen = Pen::new(ui, s, cx.log);
@@ -326,7 +327,11 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     if let Some(spec) = spec {
         let box_ = Rect::from_min_max(
             pos2(x - 12.0 * s, under + 8.0 * s),
-            pos2(x + beside.min(row_w + 40.0 * s), (y + 8.0 * s).min(hero.bottom() + 6.0 * s)),
+            pos2(
+                // (Round the "1 of 6" too.)
+                (x + beside.min(row_w + 40.0 * s)).max(said_to + 14.0 * s),
+                (y + 8.0 * s).min(hero.bottom() + 6.0 * s),
+            ),
         );
         let edge = egui::Stroke::new(1.5 * s, pal().panel_edge);
         let mut parts = vec![egui::Shape::Rect(egui::epaint::RectShape::new(

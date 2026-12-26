@@ -50,7 +50,10 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     // (The panel's ground goes on to the window's edges beside it.)
     let p = crate::stage::ground(ui.painter());
     let under = crate::stage::to_window(ui.ctx(), panel);
-    p.add(egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: pal().shade_at(140) }.as_shape(panel, 0.0));
+    p.add(
+        egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: crate::look::soft(pal().shade_at(140)) }
+            .as_shape(panel, 0.0),
+    );
     p.rect_filled(under, 0.0, pal().panel);
     let p = ui.painter();
     // (A printed slip has a heavy edge.)

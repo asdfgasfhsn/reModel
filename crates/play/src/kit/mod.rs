@@ -474,9 +474,10 @@ impl Kit {
     pub fn pad_drawing(&mut self, ctx: &egui::Context, figure: Option<crate::figure::Figure>) {
         let Some(figure) = figure else { return self.set_figure(None) };
         let art = figure.art.and_then(|a| {
-            if self.st.pad_art.as_ref().is_none_or(|p| p.0 != a) {
+            let key = (a, crate::look::printed());
+            if self.st.pad_art.as_ref().is_none_or(|p| p.0 != key) {
                 let image = crate::figure::load(a)?;
-                self.st.pad_art = Some((a, ctx.load_texture("game-pad", image, Default::default())));
+                self.st.pad_art = Some((key, ctx.load_texture("game-pad", image, Default::default())));
             }
             self.st.pad_art.as_ref().map(|p| p.1.id())
         });

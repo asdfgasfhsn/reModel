@@ -102,15 +102,20 @@ impl Art {
 /// The art as an image for a texture. The originals are drawn on pure
 /// black: that becomes see-through (a pixel's brightness is its opacity,
 /// its colour premultiplied), so the picture sits on the card, glow and
-/// all.
+/// all. A printed look takes the same picture as one ink: the lit lines
+/// come out dark and the body a tint.
 pub fn load(art: Art) -> Option<egui::ColorImage> {
     let img = crate::art::decode(art.bytes())?;
+    let ink = crate::look::printed().then(|| crate::look::pal().text);
     let pixels = img
         .pixels
         .iter()
         .map(|p| {
             let a = p.r().max(p.g()).max(p.b());
-            egui::Color32::from_rgba_premultiplied(p.r(), p.g(), p.b(), a)
+            match ink {
+                Some(ink) => ink.gamma_multiply(f32::from(a) / 255.0),
+                None => egui::Color32::from_rgba_premultiplied(p.r(), p.g(), p.b(), a),
+            }
         })
         .collect();
     Some(egui::ColorImage { size: img.size, source_size: img.source_size, pixels })
@@ -650,7 +655,9 @@ pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> 
         } else if bound {
             (pal().accent_at(60), pal().text, Stroke::new(1.5 * s, pal().accent_at(150)))
         } else {
-            (Color32::from_rgb(34, 42, 64), pal().text_dim, Stroke::NONE)
+            // (An unused key is nearly the paper in print.)
+            let bare = if crate::look::printed() { pal().well } else { Color32::from_rgb(34, 42, 64) };
+            (bare, pal().text_dim, Stroke::NONE)
         };
         p.rect_filled(rect, 4.0 * s, fill);
         if stroke != Stroke::NONE {
