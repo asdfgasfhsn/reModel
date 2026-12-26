@@ -542,7 +542,7 @@ impl Menu {
             .map(|(i, a)| {
                 let value = match a.down {
                     Some(_) => "Down".to_string(),
-                    None => format!("{} presses, {} held, {} short", a.presses, a.reached, a.short),
+                    None => format!("{}, {} held, {} short", presses(a.presses), a.reached, a.short),
                 };
                 Entry::Row(Row::new(&format!("act{i}"), &a.name, Control::Info { value }))
             })
@@ -565,7 +565,7 @@ impl Menu {
             }
             let dev = |d: &Dev| {
                 let name: String = d.name.chars().take(24).collect();
-                format!("{name}: {} presses, {} short", d.presses(), d.short())
+                format!("{name}: {}, {} short", presses(d.presses()), d.short())
             };
             let said: Vec<String> = match devs.is_empty() {
                 true => vec!["No device has answered yet.".to_string()],
@@ -594,6 +594,11 @@ impl Menu {
             _ => {}
         }
     }
+}
+
+fn presses<T: std::fmt::Display + PartialEq + From<u8>>(n: T) -> String {
+    let s = if n == T::from(1) { "" } else { "es" };
+    format!("{n} press{s}")
 }
 
 /// The kinds' rows, in `KINDS`' order.
