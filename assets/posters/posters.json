@@ -1,0 +1,772 @@
+{
+ "note": "One entry per game. Each look's slots go into that look's fixed style text (tools/poster-gen.py; POSTERS.md explains them). `idea` is the picture in one line: a new game's idea must not repeat one. `tries` is how many pictures were made before one was kept.",
+ "games": {
+  "daytona": {
+   "title": "Daytona USA",
+   "kind": "racing",
+   "lines": [
+    "Daytona USA"
+   ],
+   "accent": "#ff2a2a",
+   "default": {
+    "idea": "Three stock cars nose to tail at the wall, sparks and tyre smoke, low chase camera",
+    "subject": "A pack of three boxy stock racing cars nose to tail and door to door at full speed, seen from a very low chase camera just behind the rear bumper of the nearest one, which is large and fills the lower middle of the frame, all tilted on the steep grey banking of an oval speedway that climbs to the right; sparks fly where the nearest car's side scrapes the white concrete wall, tyre smoke streams from the car ahead, the track surface and the catch fence blur past in speed streaks, a packed grandstand behind the fence and dark pines above it, under a deep saturated cloudless blue midday sky. Bright hard daylight. The cars are invented simple shapes in plain solid colours, the nearest red, the others blue and yellow, with no stripes, numbers or decals, not resembling any real car.",
+    "edge": "tyre smoke and sparks trail down off the track",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "The banking as one red wedge",
+    "subject": "The steep banked turn of an oval speedway seen from low on the track, as one huge diagonal wedge of red sweeping from the bottom left to the top right and filling the lower two thirds of the frame. One boxy stock car, a silhouette in the bare paper colour about a third of the frame wide, rides high on the banking just right of centre, tilted with the banking, one long tapering cream speed streak behind it reaching the left edge. A row of evenly spaced cream catch-fence posts with curved tops along the top edge of the wedge.",
+    "paper": "deep navy blue",
+    "a": "signal red",
+    "b": "pale cream",
+    "behind": "a tiered grandstand whose crowd is a field of halftone dots, a line of pines, the wire mesh of the catch fence, hatched tyre marks sweeping round the banking, and one more small car far ahead up the track",
+    "where": "top",
+    "tries": 2
+   }
+  },
+  "indy500": {
+   "title": "Indianapolis 500",
+   "kind": "racing",
+   "lines": [
+    "Indianapolis",
+    "500"
+   ],
+   "accent": "#ffd21a",
+   "default": {
+    "idea": "Slipstreaming at full speed under the start gantry, an open-wheeler filling the road",
+    "subject": "Two low open-wheel single-seater racing cars at full speed, seen from a very low chase camera right behind the rear wing and fat rear tyres of the nearer one, which is large and fills the lower middle of the frame as it pulls out of the slipstream to pass the other; the grey track, a green catch fence, a row of trees and a long grandstand blur past in speed streaks, an overhead start gantry with blank panels ahead, city blocks beyond under a bright hazy sky. The cars are invented simple shapes, the nearer plain solid yellow and the other plain solid red, with no stripes, numbers or decals, not resembling any real car; each driver wears a plain helmet.",
+    "edge": "the asphalt streaks away in speed lines",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "The banked corner as one sweeping band, two cars side by side",
+    "subject": "The banked corner of an oval speedway as one great sweeping band of yellow track curving from the bottom right corner up and round to the top left, the largest shape in the picture, seen from high above the outside wall; on it two low open-wheel racing cars in cream, the nearer one large enough to read clearly, side by side at full speed with long speed streaks trailing behind them along the band and a puff of tyre smoke.",
+    "paper": "very dark warm brown",
+    "a": "golden yellow",
+    "b": "pale cream",
+    "behind": "outside the curve the grandstand as rows of halftone dots with flag poles, inside it the infield with a pit lane and a pagoda-like timing tower in thin line, and rubber marks hatched along the track",
+    "where": "bottom",
+    "tries": 2
+   }
+  },
+  "srallyc": {
+   "title": "Sega Rally Championship",
+   "kind": "racing",
+   "lines": [
+    "Sega Rally",
+    "Championship"
+   ],
+   "accent": "#d9a05c",
+   "default": {
+    "idea": "One rally car sideways and close, the dust as the big shape",
+    "subject": "A chunky invented three-door rally car with boxy flared wheel arches, a roof scoop and a row of four round rally lamps on its bonnet, caught sideways in a drift on a brown gravel road, seen from a low front three-quarter angle, front wheels turned into the slide, a huge billowing plume of tan dust behind it filling a third of the frame, the road curving away between green grassy hills dotted with round dark green bushes, under a pale blue sky with white clouds. Bright midday daylight. The car is an invented simple shape in plain solid white with no stripes, numbers or decals, not resembling any real car.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A road ribbon up a hill and a dust cloud",
+    "subject": "A dirt road as one bold ochre ribbon that enters at the bottom edge and winds up a hillside in two hairpin bends to a crest. At the lower bend a small boxy hatchback in cream silhouette slides sideways, and from its rear wheels rises one big cream cloud of dust with a scalloped edge, the largest shape in the picture, drifting to the right edge.",
+    "paper": "very dark forest green",
+    "a": "warm ochre",
+    "b": "pale cream",
+    "behind": "hills in overlapping layers, round trees, a few small spectators standing on the bank above the bend, stones thrown up by the wheels, and hatched tyre tracks along the road",
+    "where": "top",
+    "tries": 2
+   }
+  },
+  "stcc": {
+   "title": "Sega Touring Car Championship",
+   "kind": "racing",
+   "lines": [
+    "Sega Touring Car",
+    "Championship"
+   ],
+   "accent": "#4fa8ff",
+   "default": {
+    "idea": "A saloon on two wheels over a chicane's kerb, harbour circuit, evening",
+    "subject": "A touring saloon racing car bouncing over the red and white kerb of a tight chicane toward the viewer, seen from kerb level at a front three-quarter angle, its two inside wheels lifted clear of the ground and a puff of tyre smoke behind, the car filling most of the frame's width; a second car close behind it, tyre barriers, a long grandstand, harbour cranes and city blocks in warm low evening light with long shadows. The cars are invented shapes, a wedge-nosed three-box saloon with a deep front air dam and a tall rear wing, the nearer plain solid silver and the other plain solid orange, with no stripes, numbers or decals, not resembling any real car model.",
+    "edge": "the kerb's stripes break up into loose blocks",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "Kerb stripes as one diagonal band, a saloon bouncing off it",
+    "subject": "The red and white striped kerb of a race circuit as one broad diagonal band of bold stripes crossing the poster from the lower left to the upper right, the largest shape in the picture. A racing saloon in the bare paper colour with cream keylines, a third of the frame wide, seen from the front three-quarter, bounces over the band with two wheels lifted off it: an invented plain boxy four-door three-box saloon, with a long flat bonnet at the front, an upright square cabin with four side windows, and a long flat boot at the back carrying a tall rear wing; flat slab sides, square corners, a smooth blank nose with no grille and two small square lamps; it does not resemble any real car model.",
+    "paper": "deep blue-black",
+    "a": "signal red",
+    "b": "pale cream",
+    "behind": "tyre barriers as rows of small circles, a marshal's post, a grandstand in halftone and rubber marks hatched along the kerb",
+    "where": "top",
+    "tries": 3
+   }
+  },
+  "sgt24h": {
+   "title": "Super GT 24h",
+   "kind": "racing",
+   "lines": [
+    "Super GT 24h"
+   ],
+   "accent": "#ffb020",
+   "default": {
+    "idea": "An endurance prototype at dusk on a mountain circuit, lamps at you, brake discs glowing",
+    "subject": "A closed-cockpit endurance prototype racing car at dusk braking hard toward the viewer into a downhill corner of a mountain circuit, seen from low on the outside of the bend, large, its lamps blazing with long beams, front brake discs glowing orange through the wheels, the lights of two more cars strung out behind it up the hill, a steep forested mountainside and a guard rail close behind, the sky going from orange at the ridge to deep blue above with the first stars. The car is an invented shape in plain solid teal with no stripes, numbers or decals: a narrow teardrop cabin with a bubble canopy between two separate long pontoon front wings, each wing ending in one vertical strip lamp, a low pointed central nose with a single round intake, a tall shark fin behind the cabin and a wide rear wing on end plates; it does not resemble any real car model.",
+    "edge": "the wet road's reflections of the headlights run down",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "Two headlight beams cutting the night on a mountain circuit",
+    "subject": "Two long headlight beams as one pair of pale wedges spreading from a small low racing car silhouette near the top right down to the bottom left corner, the largest shape in the picture, crossing a dark road.",
+    "paper": "near-black blue",
+    "a": "pale yellow",
+    "b": "burnt orange",
+    "behind": "the mountain circuit at night: a forested slope in halftone, a guard rail, the dashed centre line of the road inside the beams, two more pairs of headlights far up the hill, and a dawn glow of orange halftone on the ridge",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "overrev": {
+   "title": "Over Rev",
+   "kind": "racing",
+   "lines": [
+    "Over Rev"
+   ],
+   "accent": "#ff4fa0",
+   "default": {
+    "idea": "A coupe drifting on an expressway in bright daylight, seen from above the bend",
+    "subject": "A two-door coupe drifting through a long curve of an elevated expressway in bright daylight, seen from high outside the bend looking down, the car large and angled across its lane, white tyre smoke curling off the rear wheels, a ribbed grey concrete sound wall and curved street lamps along the barrier, a second car ahead, green wooded hills and a blue sky with white clouds. The car is an invented shape in plain solid magenta with no stripes, numbers or decals: a short fastback with a glass roof that runs in one curve from the windscreen to the tail, a blunt rounded nose with one full-width lamp strip and no grille, wide flared rear arches, a ducktail lip and one full-width tail lamp strip; it does not resemble any real car model.",
+    "edge": "tyre smoke curls down off the road",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "A rev counter's needle past the red",
+    "subject": "The dial of a rev counter as one huge arc of thick tick marks sweeping across the poster, cropped by the edges, with no numerals at all; the last quarter of the arc is solid pink; one long needle in cream points deep into the pink zone.",
+    "paper": "near-black violet",
+    "a": "hot pink",
+    "b": "pale cream",
+    "behind": "seen through the dial like a windscreen: an expressway's lamps and sound wall converging in halftone, hills and clouds in thin line, and a faint steering wheel rim at the bottom",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "manxtt": {
+   "title": "Manx TT Superbike",
+   "kind": "racing",
+   "lines": [
+    "Manx TT",
+    "Superbike"
+   ],
+   "accent": "#7fd45a",
+   "default": {
+    "idea": "A superbike leaned through a seafront corner past terraced houses",
+    "subject": "A racing superbike and rider leaned hard over in a fast corner on a closed public road along a town's seafront, seen from low on the inside of the bend at a front three-quarter angle, the rider's knee almost on the road, a terrace of tall pastel-painted houses close on one side and a sea wall with blue railings on the other, blank advertising boards along the kerb, bright sun, blue sky with white clouds. The rider wears plain leathers and a plain helmet with a dark visor. The bike is an invented simple shape in plain solid green with no stripes, numbers or decals, not resembling any real bike.",
+    "edge": "the road's stone wall crumbles into loose stones",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "Bike and rider as one leaning diagonal",
+    "subject": "A racing motorbike and its rider leaned over at a steep angle, as one bold diagonal silhouette in the bare paper colour crossing the middle of the poster, the knee almost touching a road drawn as one sweeping green band; behind it a long dry-stone wall in cream runs the width of the poster.",
+    "paper": "very dark green-black",
+    "a": "leaf green",
+    "b": "pale cream",
+    "behind": "a terrace of tall houses with bay windows and chimneys, a sea wall with railings, hills and clouds in halftone, and a few spectators leaning on the wall",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "motoraid": {
+   "title": "Motor Raid",
+   "kind": "racing",
+   "lines": [
+    "Motor Raid"
+   ],
+   "accent": "#ff7a1c",
+   "default": {
+    "idea": "A future bike rider thrusting a lance at you on a track under a red sky",
+    "subject": "A rider in plain dark armour on a futuristic racing bike, seen from the front and slightly below, very close and large, leaning out of the saddle and thrusting a long glowing green lance toward the viewer, on an elevated metal race track that curves away behind over an orange desert, a rival bike close behind, under a heavy blood-red sky with dark towers on the horizon. The rider has a plain helmet with a dark visor. The bike is an invented simple shape in plain solid blue with no stripes, numbers or decals, not resembling any real bike.",
+    "edge": "the tunnel's light rings stretch into streaks",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A light trail S down an elevated track, the bike at its tip",
+    "subject": "One long S-shaped light trail in orange, thick at the bottom edge and tapering to a small futuristic motorbike and rider in cream silhouette near the top, the largest shape in the picture, running along an elevated track seen from behind.",
+    "paper": "near-black teal",
+    "a": "hot orange",
+    "b": "pale cream",
+    "behind": "the track's pylons and guard rails in thin line, dark towers on the horizon under a sky of red halftone, a second rider far ahead, and sparks along the trail",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "waverunr": {
+   "title": "Wave Runner",
+   "kind": "racing",
+   "lines": [
+    "Wave Runner"
+   ],
+   "accent": "#28d7e6",
+   "default": {
+    "idea": "A watercraft in mid-air off a wave by a chevron barrier, a rival in its spray, green headlands",
+    "subject": "A sit-down personal watercraft and its rider leaping clear of the crest of a wave, large in the upper middle of the picture, nose high and hull dripping, a wall of white spray thrown out behind it and a rival craft bursting through that spray close at its side. Seen from very low on the water just ahead of it, at a front three-quarter angle. A tropical bay of bright turquoise water, a long floating barrier of red and blue arrow chevrons curving round the course, yellow floating pontoons, steep green headlands with rocky shores, a few palm trees and a pier with tiny faceless spectators. Hard midday sun, a deep blue sky with white clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The rider wears a plain orange life vest, plain black shorts and a plain white helmet with a dark visor. The watercraft is an invented simple shape, a broad flat wedge hull with a blunt nose, a single raised saddle and a straight handlebar pod, in plain solid yellow with no stripes, numbers or decals, not resembling any real watercraft.",
+    "edge": "the water breaks up into spray and falling droplets",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A floating barrier of arrow chevrons as one curving band round a bay",
+    "subject": "A floating course barrier of arrow chevrons as one thick curving band of turquoise chevron marks, wide at the bottom left edge and sweeping up and round to the right across the poster to a far headland, the largest shape in the picture; hard against the inside of the bend, one personal watercraft and its crouched rider as a flat solid cream silhouette with no inner detail, large enough to read, the craft an invented blunt wedge shape not resembling any real watercraft, with a short plume of spray behind it.",
+    "paper": "very dark teal blue",
+    "a": "bright turquoise",
+    "b": "pale cream",
+    "behind": "two steep headlands with their rocky shores in hatched lines, wave ripples in halftone dots, three palm trees in thin line, a bare wooden pier on stilts in thin line, and tall cumulus clouds in thin line",
+    "where": "top",
+    "tries": 2
+   }
+  },
+  "vf2": {
+   "title": "Virtua Fighter 2",
+   "kind": "fighting",
+   "lines": [
+    "Virtua",
+    "Fighter 2"
+   ],
+   "accent": "#ff7a1c",
+   "default": {
+    "idea": "A flying side kick straight at you, the opponent knocked off the stone ring",
+    "subject": "One martial artist in a flying side kick coming straight toward the viewer, the body stretched out horizontal in mid-air and the sole of the kicking foot very large in the foreground, seen from a low camera on a wide square ring of grey stone tiles; behind, at the ring's far edge, a second fighter knocked backwards off balance with one foot over the edge. Behind the ring a courtyard wall with a long roof of orange clay tiles on red pillars, under a deep flat cloudless blue sky. Clear daylight. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The kicker wears white, the other dark blue.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "The ring as a diamond, two fighters and one long shadow",
+    "subject": "A square stone fighting ring seen from high above at an angle, as one big cream diamond cropped by the left and right edges. Two fighter silhouettes in vermilion, each about a fifth of the poster's height, stand at opposite corners in low guard stances, each casting one very long thin shadow in the bare paper colour across the ring toward the other. The nearer fighter's back foot is on the very edge of the ring. Plain silhouettes, no faces, no hair detail.",
+    "paper": "deep indigo blue",
+    "a": "pale stone cream",
+    "b": "vermilion red",
+    "behind": "the courtyard round the ring: long tiled roofs on pillars, a stone stair, drifting cloud, and the joints of the ring's stone tiles as thin lines",
+    "where": "bottom",
+    "tries": 3
+   }
+  },
+  "fvipers": {
+   "title": "Fighting Vipers",
+   "kind": "fighting",
+   "lines": [
+    "Fighting",
+    "Vipers"
+   ],
+   "accent": "#f2c21a",
+   "default": {
+    "idea": "Thrown through the cage wall on a roof at night",
+    "subject": "A square fighting ring on a city rooftop at night, fenced by a cage of red steel rails with hexagonal wire mesh panels, seen from a low camera just outside one corner. One panel of the cage is bursting outward toward the viewer: bent red rails, torn mesh and flat angular plates of body armour flying, and in the gap a fighter in plain padded armour of one solid yellow colour, thrown backwards through it, large. Behind, the dark blocks of towers with small lit windows under a deep blue night sky, cold white floodlight from above, long hard shadows. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A body-shaped hole torn in the mesh",
+    "subject": "A fence of hexagonal wire mesh in steel blue fills the frame from the top edge down to a single thick orange rail four fifths of the way down. Torn through the middle of the mesh is one big ragged hole in the shape of a body thrown backwards with arms and legs flung wide, showing bare paper, the cut wire ends curling outward round it, and a few small angular orange plates of armour flying off round the hole.",
+    "paper": "near-black blue",
+    "a": "steel blue",
+    "b": "hot orange",
+    "behind": "seen through the mesh and the hole, a night city of tower blocks with small lit windows in halftone and two crossing floodlight beams",
+    "where": "bottom",
+    "tries": 2
+   }
+  },
+  "lastbrnx": {
+   "title": "Last Bronx",
+   "kind": "fighting",
+   "lines": [
+    "Last Bronx"
+   ],
+   "accent": "#ff4040",
+   "default": {
+    "idea": "A staff swung at you on a rainy city crossing, barriers and blank billboards",
+    "subject": "One street fighter swinging a long wooden staff in a wide arc straight toward the viewer, the staff's end huge in the foreground with a motion blur arc, seen from low, on the grey asphalt of a closed-off city crossing in flat bright daylight, ringed by yellow and black striped road barriers, tall office blocks and shop buildings with blank billboards and blank vertical banners on every side, a pale sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The fighter wears a plain red jacket, loose trousers and trainers.",
+    "edge": "the wet street dissolves into puddle reflections and rain",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "A staff as one diagonal bar with its swing",
+    "subject": "One long fighting staff as a thick diagonal bar in red crossing the whole poster from the top left to the bottom right, with three broad curved swing arcs fanning from it; at its near end a small crouching fighter silhouette in cream gripping it with both hands.",
+    "paper": "near-black warm grey",
+    "a": "signal red",
+    "b": "pale cream",
+    "behind": "a city crossing: office blocks with blank billboards and blank banners, striped road barriers, a pedestrian bridge, and hard shadows hatched on the asphalt",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "doa": {
+   "title": "Dead or Alive",
+   "kind": "fighting",
+   "lines": [
+    "Dead or Alive"
+   ],
+   "accent": "#ff5a3c",
+   "default": {
+    "idea": "Thrown off a red stage by a temple gate as its edge explodes beneath",
+    "subject": "One martial artist caught in mid-air, hurled backwards off their feet by a throw, the body large, arched and almost upside down with arms and legs flung wide, sailing over the border of a square open-air stage of dark red tiles; the border is a band of yellow and black warning-striped tiles, and right under the falling body it is erupting in a burst of orange fire, smoke and flying tile fragments. Seen from floor level just outside the stage. At the far side the thrower, small, still in the follow-through. Behind, a wide stone gate with a red tiled roof, palms and a bright blue sky with heaped white clouds. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The thrown fighter wears a plain white sleeveless jacket and loose blue trousers, the thrower plain red.",
+    "edge": "the floor's tiles blow apart into fragments and embers",
+    "tries": 3
+   },
+   "ink": {
+    "idea": "A square ring with one corner blown out",
+    "subject": "A square arena floor seen straight from above as one thick square outline band in orange filling the poster, with one corner blown apart into a jagged burst of cream fragments flying outward; inside the square, small, one fighter silhouette in a low sweep.",
+    "paper": "near-black red-brown",
+    "a": "hot orange",
+    "b": "pale cream",
+    "behind": "the floor's tiles in thin line, concentric shock rings in halftone round the burst, and spotlights' pools of light on the floor",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "schamp": {
+   "title": "Sonic Championship",
+   "kind": "fighting",
+   "lines": [
+    "Sonic",
+    "Championship"
+   ],
+   "accent": "#ffd21a",
+   "default": {
+    "idea": "A cartoon brawl cloud in a carpet ring among gold pyramids",
+    "subject": "A bright cartoon fighting ring seen from a low wide-angle camera: a square crimson carpet with golden swirl patterns, thick twisted red and white ropes strung between fat ornate golden posts, golden desert pyramids behind under a rich blue sky. In the middle of the ring one big whirling cartoon brawl cloud of white puffs with curled motion swirls and yellow five-pointed stars popping out of it, and sticking out of the cloud at odd angles one plain round-toed green boot and one plain orange mitten fist, squashed and stretched like rubber. Candy-bright saturated colours, sunny. No animals, no animal ears, tails, spikes or quills, no faces.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "The brawl cloud, a boot and a fist",
+    "subject": "One big cartoon brawl cloud with a scalloped edge in sunny yellow fills the upper middle of the frame, cropped by the left and right edges, with curled motion swirls cut out of it in the bare paper colour. Popping out of the cloud: a few crimson five-pointed stars, and sticking out at odd angles one plain round-toed boot and one plain mitten fist in crimson, squashed and stretched like rubber. No animals, no animal ears, tails, spikes or quills, no faces.",
+    "paper": "deep royal blue",
+    "a": "sunny yellow",
+    "b": "crimson",
+    "behind": "the ring round the cloud: thick twisted ropes on fat ornate posts at the left and right edges, and pyramids and sun rays far behind in the top of the picture",
+    "where": "bottom",
+    "tries": 3
+   },
+   "ink_title": "#ffe01a"
+  },
+  "dynamcop": {
+   "title": "Dynamite Cop",
+   "kind": "fighting",
+   "lines": [
+    "Dynamite Cop"
+   ],
+   "accent": "#ffe04a",
+   "default": {
+    "idea": "A deck chair swung at you by a liner's pool, grey sea daylight",
+    "subject": "One agent in a torn white shirt and dark trousers swinging a folding wooden deck chair over the shoulder straight toward the viewer, the chair large and splintering in the foreground, on the open pool deck of a huge ocean liner in pale daylight, steel railings, a green swimming pool, hanging chains and a funnel behind, a grey sea and overcast sky beyond. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours.",
+    "edge": "the deck's planks splinter and fall away",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A liner's hull and a porthole with a fist through it",
+    "subject": "The side of an ocean liner as one great dark-yellow hull shape filling the lower two thirds, cropped by the edges, with a single big round porthole in the middle; bursting out through the porthole's glass toward the viewer, one clenched fist and forearm in cream with shards flying.",
+    "paper": "deep navy blue",
+    "a": "mustard yellow",
+    "b": "pale cream",
+    "behind": "rows of rivets and smaller portholes in line, two funnels with halftone smoke, a string of deck lamps, a moon and waves along the bottom",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "von": {
+   "title": "Cyber Troopers Virtual-On",
+   "kind": "fighting",
+   "lines": [
+    "Cyber Troopers",
+    "Virtual-On"
+   ],
+   "accent": "#8f7bff",
+   "default": {
+    "idea": "A stocky robot skating across a platform on water, shoulder missiles away",
+    "subject": "One giant battle robot caught in a fast sideways dash, skating low across a floating platform of grey concrete slabs on bright turquoise water, spray and chips flying from its feet, leaning into the dash while two box launchers on its shoulders fire a spread of small missiles on white smoke trails toward the right edge, seen from low and close so it towers, large, against a bright blue sky with white clouds, concrete ramps and pylons far behind. The robot is an invented stocky design in plain solid orange and charcoal grey: a low rounded dome head with one wide dark visor band and no horns, crests or antennae, broad square shoulders, thick forearms with plain fists, no hand-held weapon; it does not resemble any robot from an existing game, show, film or toy.",
+    "edge": "turf and clods of earth fly up and scatter",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "A braced robot and a fan of six missile trails across the poster",
+    "subject": "One giant stocky battle robot braced in a firing stance at the lower left, drawn in orange with charcoal overprint shadows, and from the two box launchers on its shoulders a fan of six missile smoke trails in cream sweeping across the whole poster to the top right corner, widening as they go, the largest shape in the picture. An invented design: a low rounded dome head with one wide visor band and no horns, crests or antennae, broad square shoulders, thick forearms with plain fists, no hand-held weapon; it does not resemble any robot from an existing game, show, film or toy.",
+    "paper": "very dark teal",
+    "a": "bright orange",
+    "b": "pale cream",
+    "behind": "a floating platform of concrete slabs on water with ripples in halftone, ramps and pylons in thin line, heaped clouds, and panel lines on the robot's armour",
+    "where": "bottom",
+    "tries": 2
+   }
+  },
+  "hotd": {
+   "title": "The House of the Dead",
+   "kind": "shooting",
+   "lines": [
+    "The House",
+    "of the Dead"
+   ],
+   "accent": "#e0482e",
+   "default": {
+    "idea": "A gaunt figure lunging at you in the mansion's courtyard",
+    "subject": "Seen through the player's own eyes in the stone courtyard of an old mansion: a gaunt hunched figure in a torn grey lab coat lunging straight at the viewer with both arms reaching, very close and large, its head bowed so that the face is lost in shadow, one small red circular gun-sight ring on its chest. Behind it a two-storey arcade of round arches with stone balustrades and a dark doorway, thin bare trees with a few rust-red leaves. Grey-green weathered stone, pale flat overcast daylight, cold. No blood, no face.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A door ajar and the shadow of a hand in its light",
+    "subject": "A tall panelled door standing slightly ajar, seen straight on from low down. Through the narrow gap a wedge of bone-white light falls across the floor toward the viewer, widening as it comes, and inside the light lies the long shadow of a reaching hand with spread fingers, in the bare paper colour. The door's panels are picked out by a few thin shapes of pale green.",
+    "paper": "very dark aubergine purple",
+    "a": "pale sickly green",
+    "b": "bone white",
+    "behind": "the hall round the door: a chequered tile floor in perspective, patterned wallpaper, a staircase with turned balusters going up into darkness, and a hanging lamp",
+    "where": "top",
+    "tries": 2
+   }
+  },
+  "vcop": {
+   "title": "Virtua Cop",
+   "kind": "shooting",
+   "lines": [
+    "Virtua Cop"
+   ],
+   "accent": "#5cc8ff",
+   "default": {
+    "idea": "A gunman pops from behind a crate, the lock-on ring closing",
+    "subject": "Seen through the player's own eyes on a sunny container dock: a man in a plain dark suit and sunglasses leaning out from behind a stack of orange cargo crates and aiming a pistol at the viewer, large, with one big bright green circular lock-on ring closing round him, made of four curved segments. Behind, a warehouse wall, a forklift, cranes and a bright blue sky. Hard midday sun, clean saturated colours. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. (The sunglasses are a plain dark band.)",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "The lock-on ring round a man in a doorway",
+    "subject": "One big target ring made of four thick curved segments in bright blue fills the middle of the poster, and inside it, small and centred, the silhouette in cream of a man in a suit stepping out of a doorway with a pistol raised.",
+    "paper": "near-black blue",
+    "a": "sky blue",
+    "b": "pale cream",
+    "behind": "a dockside in halftone: stacked cargo crates, a crane, a warehouse wall with a roller door, and hard noon shadows hatched on the ground",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "vcop2": {
+   "title": "Virtua Cop 2",
+   "kind": "shooting",
+   "lines": [
+    "Virtua Cop 2"
+   ],
+   "accent": "#ff8a3c",
+   "default": {
+    "idea": "Chasing a van down an avenue, a gunman at its back doors",
+    "subject": "Seen from the front seat of a speeding car on a wide city avenue in bright daylight: just ahead, large, a plain white delivery van swerving with its rear doors flung open and a man in a plain dark suit braced inside aiming a pistol back at the viewer; the edge of the car's bonnet at the bottom, shop awnings, parked cars and tall buildings streaking past, a bank of glass skyscrapers ahead. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The van has no markings and resembles no real van.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A windscreen with one bullet star, the van ahead through it",
+    "subject": "A car windscreen filling the poster as one big rounded shape in pale cream line, with a single bullet hole in its upper right and a star of long cracks spreading from it across the glass, the largest shape in the picture; seen small through the glass, a van in orange silhouette with its rear doors open.",
+    "paper": "near-black brown",
+    "a": "warm orange",
+    "b": "pale cream",
+    "behind": "through the glass a city avenue in perspective in halftone, awnings and street lamps, and at the bottom the top of a steering wheel in line",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "gunblade": {
+   "title": "Gunblade NY",
+   "kind": "shooting",
+   "lines": [
+    "Gunblade NY"
+   ],
+   "accent": "#ff5347",
+   "default": {
+    "idea": "From the helicopter, the gun raking a city street in daylight",
+    "subject": "Seen from the open side door of a helicopter banking low over a wide city street in flat grey daylight: in the foreground, large, a door-mounted rotary machine gun firing a line of yellow tracer down at the street, where a container truck is blowing apart in a yellow fireball and debris; grey office blocks with blank billboards on both sides, the helicopter's skid at the frame's edge, a white overcast sky.",
+    "edge": "the towers' lit windows scatter into points of light far below",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "A street canyon and one searchlight beam",
+    "subject": "A canyon between two walls of skyscrapers seen from above, the towers as tall red wedges converging toward the bottom of the poster, and down the middle one broad searchlight beam in cream from a small helicopter silhouette at the top, the largest shape in the picture.",
+    "paper": "near-black blue",
+    "a": "brick red",
+    "b": "pale cream",
+    "behind": "windows as grids of halftone dots, water tanks on roofs, a bridge far below in thin line, and tracer dashes inside the beam",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "bel": {
+   "title": "Behind Enemy Lines",
+   "kind": "shooting",
+   "lines": [
+    "Behind",
+    "Enemy Lines"
+   ],
+   "accent": "#9fd24a",
+   "default": {
+    "idea": "Through the gun's sight, a helicopter swooping over a jungle hill camp",
+    "subject": "Seen through the player's own eyes over the twin grips and barrel of a mounted heavy machine gun, large at the bottom of the scene: a military helicopter swooping low over the treetops straight at the viewer, large, tracer rising to meet it, above a green jungle hillside with a dirt track, a wooden fence and thatched huts, tall dark trees, a bright blue sky with white clouds. Hot clear daylight. The helicopter is an invented simple design in plain olive with no markings, not resembling any real aircraft.",
+    "edge": "the river breaks into ripples, reeds and falling water",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "Palm fronds parted on a hill camp and a helicopter",
+    "subject": "Two huge jungle palm fronds in green, one from each side, as the largest shapes in the picture, parted in the middle to show a small helicopter in cream silhouette hovering over thatched huts on a hill.",
+    "paper": "very dark olive green",
+    "a": "jungle green",
+    "b": "pale cream",
+    "behind": "a dirt track and a fence winding up the hill in thin line, tall trees in halftone, vines and smaller leaves, and a column of smoke",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "desert": {
+   "title": "Desert Tank",
+   "kind": "shooting",
+   "lines": [
+    "Desert Tank"
+   ],
+   "accent": "#e8b45a",
+   "default": {
+    "idea": "A tank nose-up over a dune crest, gun firing",
+    "subject": "A battle tank bursting over the crest of a sand dune, its nose in the air and tracks throwing sand, the main gun firing with a flash and ring of smoke toward the upper right, seen from low below the crest so the tank is large against a white-hot desert sky; rocky outcrops and a line of oil derricks far off. The tank is an invented simple angular design in plain sand colour with no markings, not resembling any real tank.",
+    "edge": "the dune's sand pours away in streams and grains",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "Two tread tracks over the dunes to a tank",
+    "subject": "Two parallel tank tread tracks as one bold winding band of sand-yellow chevron marks, wide at the bottom edge and narrowing over three dune crests to a small tank in cream silhouette on the top crest, its gun raised.",
+    "paper": "very dark brown",
+    "a": "sand yellow",
+    "b": "pale cream",
+    "behind": "the dunes' shadow sides in hatched lines, wind ripples in halftone, a low sun, and distant derricks in thin line",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "rchase2": {
+   "title": "Rail Chase 2",
+   "kind": "shooting",
+   "lines": [
+    "Rail Chase 2"
+   ],
+   "accent": "#ffa02a",
+   "default": {
+    "idea": "A mine cart leaping a gap in the rails inside a stone ruin, blasts either side",
+    "subject": "A small open mine cart with two riders in mid-air leaping a gap in a broken railway inside a vast hall of sandstone ruins, seen from below and to the side so the cart is large overhead, twisted rails curling at the gap's edges, two star-shaped yellow blasts bursting on the carved stone walls beside it, steel pipes and wooden scaffolds, shafts of daylight through the broken roof. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours.",
+    "edge": "broken sleepers and sparks fall toward the lava glow",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "The track's plunge as one swooping line",
+    "subject": "A mine railway as one bold pair of rails with sleepers in orange, swooping down from the top left, round a loop-like plunge and off the bottom right, the largest shape in the picture, with a small open mine cart and two riders in cream silhouette at the steepest point.",
+    "paper": "near-black red-brown",
+    "a": "lava orange",
+    "b": "pale cream",
+    "behind": "carved stone blocks and pillars of a ruin in thin line, wooden scaffolds, hanging vines, and a starburst of halftone where a shot strikes the wall",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "skytargt": {
+   "title": "Sky Target",
+   "kind": "shooting",
+   "lines": [
+    "Sky Target"
+   ],
+   "accent": "#6fb8ff",
+   "default": {
+    "idea": "A jet rolling through a missile's corkscrew trail over a blue sea",
+    "subject": "A jet fighter seen from behind and slightly above, close and large, rolled onto its side with afterburners lit, threading through the corkscrew smoke trail of a missile it has just fired at a distant enemy aircraft, low over a bright blue sea with a few rocky islands, big white clouds on the horizon, a clear blue sky. The jet is an invented simple angular twin-tail design in plain grey with no insignia, markings or numbers, not resembling any real aircraft.",
+    "edge": "the clouds break up into wisps",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A contrail loop with the jet at its tip",
+    "subject": "One long white contrail as a single looping ribbon in cream, rising from the bottom, turning a full loop in the middle of the poster and ending at a small delta-wing jet silhouette near the top right, the largest shape in the picture; round the jet, a thin diamond lock-on marker in blue.",
+    "paper": "deep sky blue-black",
+    "a": "pale cream",
+    "b": "bright blue",
+    "behind": "a sea with small rocky islands far below in thin line, cloud tops in halftone, a sun with line rays, and two distant jets as small darts",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "zerogun": {
+   "title": "Zero Gunner",
+   "kind": "shooting",
+   "lines": [
+    "Zero Gunner"
+   ],
+   "accent": "#ff6a4a",
+   "default": {
+    "idea": "Seen from above, a gunship banking down an avenue between towers, rockets away",
+    "subject": "An attack helicopter banking hard to one side as it dives along a city avenue between skyscrapers, large in the upper middle of the picture, its rotor a blurred disc, two rockets just leaving its stub wings on trails of white smoke toward a small enemy aircraft further down the street, an invented flat dark grey disc-shaped drone with four small ducted fans at its corners. Seen from high above and behind it, looking steeply down into the street canyon. A wide grey avenue with white lane dashes and a crossroads far below, tall tan stone towers and dark glass towers with grids of windows close on both sides, street lamps and a few tiny plain cars. Flat bright daylight with hard shadows across the road; the sky is not in view. The helicopter is an invented simple shape, a blunt box-nosed body with twin tail booms, a ducted fan between them and short stub wings, in plain solid orange with no insignia, stripes, numbers or decals, not resembling any real helicopter.",
+    "edge": "the towers' lower floors come apart into falling window panels and blocks",
+    "tries": 2
+   },
+   "ink": {
+    "idea": "A rotor disc from above as one great ring over the street grid",
+    "subject": "A helicopter's spinning rotor seen from straight above as one great ring of orange with four blurred blade strokes inside it, filling the width of the middle of the poster, the largest shape in the picture; under its centre the helicopter's body as a cream silhouette with twin tail booms, and its dark shadow thrown on the street below.",
+    "paper": "very dark slate grey",
+    "a": "warm orange",
+    "b": "pale cream",
+    "behind": "the avenue's lane dashes in thin line running from top to bottom, a crossroads in thin line, flat tower roofs as blocks of halftone dots on both sides, rows of windows down the towers' sides in hatched lines, and street lamps as small ticks",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "pltkids": {
+   "title": "Pilot Kids",
+   "kind": "shooting",
+   "lines": [
+    "Pilot Kids"
+   ],
+   "accent": "#ffb43c",
+   "default": {
+    "idea": "A toy biplane banking round a table leg in a sunny playroom",
+    "subject": "A chunky toy propeller biplane, rounded like a wind-up tin toy, banking hard round the leg of a giant kitchen table in a sunny room, seen from floor level so the furniture towers like buildings, the plane large and close, firing a stream of little corks; plain wooden building blocks, a ball and a toy train on the floorboards, sunlight in dusty beams through a window. The plane is plain solid orange with no markings; its pilot is a small plain figure in a round helmet and goggles with no face.",
+    "edge": "the floorboards end in a scatter of toy blocks and corks",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A toy plane through an arch of building blocks",
+    "subject": "A great arch built of plain wooden building blocks in orange, with no letters or pictures on them, filling the poster and cropped by the edges, the largest shape in the picture; flying through the arch toward the viewer, a small chunky toy biplane in cream silhouette.",
+    "paper": "deep warm teal",
+    "a": "toy orange",
+    "b": "pale cream",
+    "behind": "floorboards in perspective in thin line, a ball and a toy train, and window light falling in halftone bars",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "topskatr": {
+   "title": "Top Skater",
+   "kind": "sports",
+   "lines": [
+    "Top Skater"
+   ],
+   "accent": "#b6f03c",
+   "default": {
+    "idea": "A skater in mid-air off a giant ramp, board grabbed, evening city",
+    "subject": "A skateboarder in mid-air high off the lip of a giant downhill ramp, crouched and grabbing the board with one hand, seen from below and in front so skater and board are large against the sky, the underside of the board toward the viewer, a long descending course of ramps and rails with a crowd in a grandstand below, city hills with lit windows beyond under a deep blue evening sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The skater wears a plain T-shirt, shorts and a plain helmet; the board is plain with no graphics.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A skateboard from underneath, filling the sky",
+    "subject": "The underside of a skateboard seen from directly below, as one big rounded deck shape in lime green crossing the poster on a diagonal, cropped by the edges, with its two trucks and four wheels in cream, and the small silhouette of the skater's hand gripping its edge. The deck is plain, with no graphics.",
+    "paper": "deep blue-violet",
+    "a": "lime green",
+    "b": "pale cream",
+    "behind": "far below, a ramp course and grandstand in halftone, city hills with lit windows, and speed lines hatched past the board",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "skisuprg": {
+   "title": "Sega Ski Super G",
+   "kind": "sports",
+   "lines": [
+    "Sega Ski",
+    "Super G"
+   ],
+   "accent": "#58c8ff",
+   "default": {
+    "idea": "A ski racer in a tuck bursting past a gate at you",
+    "subject": "A downhill ski racer in a deep tuck bursting past a red gate flag straight toward the viewer, very close and large, skis on edge throwing a sheet of snow, seen from low on the piste, a steep white mountain face with a line of gates above, dark pines and jagged peaks under a brilliant blue alpine sky, hard sun and blue shadows. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The racer wears a plain one-colour race suit, plain helmet and goggles, with no bib number.",
+    "edge": "its ground breaks apart into loose facets",
+    "wording": "first",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A mountain face with one S of ski track",
+    "subject": "A steep mountain face as one big wedge of cream snow filling the poster from the top right down to the bottom left, with a single S-shaped ski track cut into it in the bare paper colour, a row of small blue gate flags along the track, and a tiny racer silhouette at its lower end throwing a fan of spray.",
+    "paper": "deep blue-black",
+    "a": "pale cream",
+    "b": "bright ice blue",
+    "behind": "pines along the piste's edge, rock bands and ridges in hatched line, safety netting, and blue halftone shadow across the snow",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "segawski": {
+   "title": "Sega Water Ski",
+   "kind": "sports",
+   "lines": [
+    "Sega",
+    "Water Ski"
+   ],
+   "accent": "#ffb02a",
+   "default": {
+    "idea": "A water skier cutting hard off a tropical beach, a wall of spray, a dolphin, seen from the boat",
+    "subject": "Seen from the stern of the tow boat, the tow rope running from the bottom of the frame out to a water skier cutting hard across the wake, leaning almost flat with one hand on the handle, throwing up a tall curved wall of white spray that fills a third of the frame, large; beside the skier a dolphin leaping clear of the water in an arc; orange marker buoys on a clear turquoise tropical sea, a white beach with palm trees, parasols and a tiny faceless crowd, heaped white clouds in a deep blue sky. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The skier wears a plain yellow life vest and shorts.",
+    "edge": "the lake breaks into spray and ripples",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A fan of spray and the tow rope",
+    "subject": "One tall curved fan of spray in cream sweeping up from the lower left to the top of the poster, the largest shape in the picture, and at its base a small water skier in orange silhouette leaning hard, with the tow rope as one straight thin line running to the bottom right corner.",
+    "paper": "deep sea blue",
+    "a": "pale cream",
+    "b": "warm orange",
+    "behind": "the wake as two diverging lines of halftone foam, marker buoys, a leaping dolphin, and a beach with palms and parasols in thin line under heaped clouds",
+    "where": "top",
+    "tries": 1
+   }
+  },
+  "vstriker": {
+   "title": "Virtua Striker",
+   "kind": "sports",
+   "lines": [
+    "Virtua Striker"
+   ],
+   "accent": "#5fe08a",
+   "default": {
+    "idea": "An overhead kick, the ball coming at you, a full stadium",
+    "subject": "A footballer upside-down in mid-air at the moment of an overhead bicycle kick, seen from low in front of goal so the player is large, the plain white ball just struck and flying toward the viewer, large in the foreground, a packed stadium of tiny faceless spectators behind, a striped green pitch in bright afternoon daylight, a defender in blue reaching in from the side. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The player wears a plain red shirt and white shorts with no number, crest or sponsor.",
+    "edge": "the pitch's turf tears away in divots",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "A goal net bulging round the ball",
+    "subject": "A football goal net seen from behind the goal, its mesh as a grid of cream lines filling the poster, bulging outward toward the viewer in the middle where a plain ball in green has just struck it, the largest shape in the picture; through the mesh, small, a player silhouette with arms raised.",
+    "paper": "very dark pitch green",
+    "a": "pale cream",
+    "b": "bright green",
+    "behind": "the stadium through the net: stands as bands of halftone dots, floodlight pylons, the goalposts and the pitch's stripes in thin line",
+    "where": "bottom",
+    "tries": 1
+   }
+  },
+  "dynabb97": {
+   "title": "Dynamite Baseball '97",
+   "kind": "sports",
+   "lines": [
+    "Dynamite",
+    "Baseball ’97"
+   ],
+   "accent": "#ff5a5a",
+   "default": {
+    "idea": "A batter's full swing, the ball leaving the bat at you, night game",
+    "subject": "A baseball batter at the end of a full swing, seen from low in front and to the side, large, the bat wrapped round and the plain white ball leaving it straight toward the viewer with a streak, large in the foreground, dirt flying from the back foot; a floodlit stadium at night with a packed faceless crowd, the catcher and umpire crouched small behind. Every person is a plain low-polygon training mannequin with a smooth blank head, no face and no hair, in plain clothes of solid colours. The batter wears a plain white uniform and a plain blue helmet with no number, letters or crest.",
+    "edge": "the infield dirt scatters in clods and dust",
+    "tries": 1
+   },
+   "ink": {
+    "idea": "The ball huge over the floodlights",
+    "subject": "A baseball as one big cream disc with two curved rows of red stitches, filling the upper middle of the poster and cropped by the right edge, flying over a stadium; far below it, small, a batter silhouette in the follow-through of a swing.",
+    "paper": "deep night blue",
+    "a": "pale cream",
+    "b": "signal red",
+    "behind": "floodlight towers with halftone glare, the stands as bands of dots, the infield's base paths in thin line, and a motion streak behind the ball",
+    "where": "bottom",
+    "tries": 1
+   }
+  }
+ }
+}

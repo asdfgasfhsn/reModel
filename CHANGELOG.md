@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **New posters.** Every game has a new poster, a scene from the game drawn afresh, and the launcher letters its title onto it. A cover of your own is shown as it is.
 - **Starting and coming back**: a game's picture grows to the screen and stays there, under its name, while the board starts up, instead of blue screens and settings text (Settings > System > Games > Start-up screens: Covered or Shown). A, Start or a click goes straight to the game. Leaving, the game shrinks back and a line says your place is kept.
 - **Play times**: reModel now notes when you last played each game and for how long, in `play-times.txt` in the data folder. It never leaves your computer and is not part of a problem report.
 - **The horizon is back** under Channels and the Wall: it slides with the game you choose, takes the colour of its kind and comes to rest when left alone. Settings > System > Games > Horizon: Moving, Still or Off.

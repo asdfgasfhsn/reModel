@@ -38,7 +38,8 @@ enum Job {
 
 /// A decoded picture. None: the game has none of its own.
 enum Done {
-    Tile(&'static str, Option<ColorImage>),
+    /// A tile, and it with the title on (none: the player's own).
+    Tile(&'static str, Option<(ColorImage, Option<ColorImage>)>),
     /// The cover, and it with the title on (none: the player's own).
     Full(&'static str, Option<(ColorImage, Option<ColorImage>)>),
     Drawing(&'static str, Option<Drawing>),
@@ -70,11 +71,8 @@ fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
             g.id,
             own_cover(g, dir).map(|(i, ours)| {
                 let i = shrink(i, w);
-                if ours {
-                    titled::bake(&i, g)
-                } else {
-                    i
-                }
+                let titled = ours.then(|| titled::bake(&i, g));
+                (i, titled)
             }),
         ),
         Job::Full(g) => Done::Full(
@@ -136,6 +134,8 @@ pub struct Covers {
     /// Sets known to have no art of their own.
     bare: HashSet<&'static str>,
     placeholder: Option<TextureHandle>,
+    /// The tiles with their titles on, by set.
+    lettered: HashMap<&'static str, TextureHandle>,
     /// The full covers with their titles on, by set.
     titled: HashMap<&'static str, TextureHandle>,
     /// The drawings read so far; None: the game has none.
@@ -165,7 +165,13 @@ impl Covers {
         *self = Covers { dir: self.dir.take(), ..Covers::default() };
     }
 
-    /// The card's small copy; `Some(None)`: it has no art.
+    /// The card's small copy with its title on (a player's own cover: as it
+    /// is), if it has art.
+    pub fn tile_titled(&self, card: &str) -> Option<&TextureHandle> {
+        self.lettered.get(card).or_else(|| self.tile(card).flatten())
+    }
+
+    /// `card`'s tile without a title (`Some(None)`: it has no cover).
     pub fn tile(&self, card: &str) -> Option<Option<&TextureHandle>> {
         self.tiles.get(card).map(|t| t.as_ref())
     }
@@ -232,11 +238,16 @@ impl Covers {
             match done {
                 Done::Tile(set, image) => {
                     self.stale.remove(set);
-                    let tile = image.map(|i| {
+                    let tile = image.map(|(i, titled)| {
                         blurs.insert(set.to_string(), blur(set, &i));
+                        match titled {
+                            Some(t) => self.lettered.insert(set, load(format!("titled tile {set}"), t)),
+                            None => self.lettered.remove(set),
+                        };
                         load(format!("tile {set}"), i)
                     });
                     if tile.is_none() {
+                        self.lettered.remove(set);
                         self.bare.insert(set);
                     }
                     self.tiles.insert(set, tile);
@@ -367,7 +378,7 @@ mod tests {
         // What a library this size holds: the copies, three covers, one save picture.
         let used = bytes(&ctx);
         let each = TILE_W * TILE_W * 3 / 2 * 4;
-        let most = (cards.len() + 1) * each + 6 * 600 * 900 * 4 + 640 * 480 * 4 + (4 << 20);
+        let most = (2 * cards.len() + 1) * each + 6 * 600 * 900 * 4 + 640 * 480 * 4 + (4 << 20);
         println!("covers: {} cards, {:.1} MB of textures", cards.len(), used as f64 / 1e6);
         assert!(used < most, "{used} of at most {most}");
     }

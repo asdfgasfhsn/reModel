@@ -1,0 +1,37 @@
+# The Three inks look (docs/launcher-looks.md). Not read by the player yet.
+name = Three inks
+horizon = floor-dots
+focus = keyline-block
+plate = flat-block
+edge-light = dots
+sky = paper
+corner = 0
+
+[colours]
+ground = #0e1630
+panel = #0b1228
+panel-edge = #f3e6c8, 2 px
+text = #f3e6c8
+text-2 = #f3e6c8
+text-dim = #b9b094
+text-off = #7d7a6c
+plate-lit = #f3e6c8
+mark = #e5261f
+rail = #f3e6c8
+rail-lit = #e5261f
+block = #e5261f
+on-plate = #0e1630
+plate-edge = #f3e6c8 at 55%
+floor = #16204a
+floor-2 = #1d2a5e
+floor-line = #2a3a78
+horizon-line = #f3e6c8, 2.5 px
+dots = #e5261f
+screen-edge = #f3e6c8, 2 px
+
+[cabinet]
+cab-top` (tone 0) = #2a3a78
+cab-front` (tone 1) = #16204a
+cab-side` (tone 2) = #0e1630
+cab-glass` (tone 3) = #0a1024
+cab-line = #f3e6c8
