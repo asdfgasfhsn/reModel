@@ -85,11 +85,11 @@ fn halftone(at: vec2f, tone: f32, angle: f32, pitch: f32) -> f32 {
 fn printed(at: vec2f) -> vec3f {
     let cy = pr.horizon * pr.size.y;
     let u = pr.scale;
-    let from = at - vec2f(pr.size.x * 0.5, cy);
+    let out_ = at - vec2f(pr.size.x * 0.5, cy);
     var c = pr.paper.rgb;
     let above = at.y < cy;
     // (Screens are computed for every pixel, then picked.)
-    let far = length(from);
+    let far = length(out_);
     let r = 330.0 * u;
     let sun = halftone(at, 0.1 + 0.75 * pow(min(far / r, 1.0), 2.2), 1.309, 9.0);
     let top = 71.0 * u;
@@ -99,7 +99,7 @@ fn printed(at: vec2f) -> vec3f {
     }
     if above && pr.quiet < 0.5 {
         // Twenty-six sectors over the half turn, every other one yellow.
-        let turn = atan2(-from.y, -from.x) / 3.14159265 * 26.0;
+        let turn = atan2(-out_.y, -out_.x) / 3.14159265 * 26.0;
         let edge = abs(fract(turn * 0.5) - 0.25) - 0.25;
         let soft = clamp(0.5 - edge * 2.0 * 3.14159265 / 26.0 * far, 0.0, 1.0);
         c = mix(c, pr.yellow.rgb, soft);
