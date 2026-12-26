@@ -9,7 +9,7 @@ use super::state::Hit;
 use super::{detail, parts, rows, Cx, Event};
 use crate::focus::LIST_PAD;
 use crate::look::pal;
-use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
 
 const RADIUS: f32 = grid::RADIUS;
 

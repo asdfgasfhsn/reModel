@@ -446,10 +446,10 @@ impl<'a> Pen<'a> {
     /// edge at `x`; returns its width.
     pub fn attention(&mut self, x: f32, y: f32, count: u32, within: Rect) -> f32 {
         let text = if count == 0 { "!".to_string() } else { count.to_string() };
-        let l = look(grid::TEXT, Face::Bold, YELLOW);
+        let l = look(grid::TEXT, Face::Bold, pal().yellow);
         let w = self.attention_width(count);
         let r = Rect::from_min_size(pos2(x, y - self.px(10.0)), vec2(w, self.px(20.0)));
-        self.outline(r, grid::SMALL, 2.0, YELLOW);
+        self.outline(r, grid::SMALL, 2.0, pal().yellow);
         // On the row's baseline, like all of its text.
         let base = y + grid::BASELINE * self.s;
         self.text(&text, l, At::Centre, r.center().x, base, None, Role::Value, within);
@@ -458,7 +458,7 @@ impl<'a> Pen<'a> {
 
     pub fn attention_width(&self, count: u32) -> f32 {
         let text = if count == 0 { "!".to_string() } else { count.to_string() };
-        (self.width(&text, look(grid::TEXT, Face::Bold, YELLOW)) + self.px(8.0)).max(self.px(20.0))
+        (self.width(&text, look(grid::TEXT, Face::Bold, pal().yellow)) + self.px(8.0)).max(self.px(20.0))
     }
 }
 

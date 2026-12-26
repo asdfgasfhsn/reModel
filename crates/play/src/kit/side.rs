@@ -8,7 +8,7 @@ use super::spec::{Entry, SidePanel};
 use super::{bar, detail, hints, parts, Cx};
 use crate::focus::LIST_PAD;
 use crate::look::pal;
-use egui::{pos2, Color32, Rect, Ui, UiBuilder};
+use egui::{pos2, Rect, Ui, UiBuilder};
 
 /// The room the version line takes at the foot.
 const VERSION_H: f32 = 36.0;

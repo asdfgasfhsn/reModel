@@ -11,7 +11,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{self, Page, Row};
 use super::{bar, detail, hints, page as settings, parts, poster, Cx, Event};
 use crate::look::pal;
-use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
+use egui::{pos2, vec2, Rect, Ui, UiBuilder};
 
 /// The poster's width and the sheet's, design points.
 const POSTER_W: f32 = 230.0;

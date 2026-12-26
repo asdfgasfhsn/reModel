@@ -10,7 +10,7 @@ use crate::kit::spec::{self, Control, Layout, Screen};
 use crate::kit::{Event, Input, Kit, Press, Source, Value};
 use crate::launcher::Nav;
 use crate::look::pal;
-use egui::{vec2, Color32, Id, Order, Rect, Stroke};
+use egui::{vec2, Id, Order, Rect, Stroke};
 use std::time::Instant;
 
 /// The ids of the cells that are buttons, of the grid's and of the time strip.
