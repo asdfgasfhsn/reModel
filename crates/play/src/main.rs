@@ -7003,6 +7003,10 @@ impl Play {
             self.overlay_fed = false;
             return self.launcher_frame(el);
         }
+        // (A game has the window: the launcher's kept backdrop goes.)
+        if let Some(g) = &mut self.gpu {
+            g.drawer.core().backdrop.release();
+        }
         if let Some(gap) = test_redraw_gap() {
             static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
             let mut last = LAST.lock().unwrap();
@@ -8014,7 +8018,7 @@ impl Play {
             flash: 0.0,
             marquee,
         };
-        core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
+        core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).
