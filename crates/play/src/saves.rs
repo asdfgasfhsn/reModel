@@ -134,17 +134,6 @@ pub fn read_info(save: &Path) -> Option<SlotInfo> {
     })
 }
 
-/// Write `data` to `path`: beside it first, so a write that is cut short
-/// leaves the file that was there.
-pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let part = path.with_extension("part");
-    let done = std::fs::write(&part, data).and_then(|_| std::fs::rename(&part, path));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done
-}
-
 /// Write the thumbnail `rgba` (`w` x `h`, alpha ignored) to `path` on its
 /// own thread: encoding it isn't the game's business. Written beside its
 /// name first so a reader never sees half a file.
@@ -419,24 +408,5 @@ mod tests {
     fn thumbnails_sit_beside_their_state() {
         assert_eq!(thumb_path(Path::new("a/saves/quick.save")), Path::new("a/saves/quick.png"));
         assert_eq!(thumb_path(Path::new("a/saves/slot3.save")), Path::new("a/saves/slot3.png"));
-    }
-}
-
-#[cfg(test)]
-mod replace_tests {
-    /// A failed write leaves the earlier file, and nothing beside it.
-    #[test]
-    fn a_failed_write_keeps_the_old_file() {
-        let dir = std::env::temp_dir().join(format!("remodel-replace-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("resume.save");
-        super::replace(&path, b"one").unwrap();
-        super::replace(&path, b"two").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"two");
-        // The side file can't be written: a folder has its name.
-        std::fs::create_dir(dir.join("resume.part")).unwrap();
-        assert!(super::replace(&path, b"three").is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"two");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
