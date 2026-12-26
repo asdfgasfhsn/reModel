@@ -787,6 +787,30 @@ pack-resolve: release ## Which of several stacked packs wins each asset and the 
 	$(if $(PACKS),,$(error pack-resolve needs PACKS="TOP BELOW"))
 	$(CAP) $(REMODEL) pack resolve $(PACKS) $(PROJECT_ARGS)
 
+POSTERS = assets/posters
+LOOK ?= default
+.PHONY: poster-print poster-gen poster-keep ink-bezel-gen poster-titles poster-webp poster-sheets poster-record posters
+poster-print: ## Print the prompt of LOOK=default|ink|bezel ID=GAME (or a bezel's kind) and make nothing (assets/posters/POSTERS.md)
+	@python3 $(POSTERS)/tools/poster-gen.py --print $(LOOK) $(ID)
+poster-gen: ## One try each for LOOK=default|ink IDS="GAME ..." with the Codex CLI (one image call each), into out/posters/gen/
+	python3 $(POSTERS)/tools/poster-gen.py $(LOOK) $(IDS)
+poster-keep: ## Keep try N of LOOK= ID= as out/posters/keep/LOOK/ID.png and note the number of tries
+	python3 $(POSTERS)/tools/poster-gen.py --keep $(LOOK) $(ID) $(N)
+ink-bezel-gen: ## One try each of the Three inks frames IDS="KIND ..."; cut with tools/bezel-cut.sh, feather with tools/bezel-feather.sh
+	python3 $(POSTERS)/tools/poster-gen.py bezel $(IDS)
+poster-titles: ## Write titles.json (and the ink look's titles.txt) from posters.json, checking the titles' contrast
+	python3 $(POSTERS)/tools/titles.py
+poster-webp: ## Convert every kept poster to 600x900 WebP, into assets/posters and the Three inks look
+	@for f in out/posters/keep/default/*.png; do [ -e "$$f" ] || continue; $(POSTERS)/tools/poster-webp.sh "$$f" "$(POSTERS)/$$(basename $$f .png).webp"; done
+	@for f in out/posters/keep/ink/*.png; do [ -e "$$f" ] || continue; $(POSTERS)/tools/poster-webp.sh "$$f" "assets/looks/three-inks/posters/$$(basename $$f .png).webp"; done
+poster-sheets: poster-titles ## Every poster with its title at tile sizes and large: out/posters/sheet-default.html and sheet-ink.html
+	@mkdir -p out/posters
+	python3 $(POSTERS)/tools/poster-sheet.py default $(POSTERS) out/posters/sheet-default.html
+	python3 $(POSTERS)/tools/poster-sheet.py ink assets/looks/three-inks/posters out/posters/sheet-ink.html
+poster-record: ## Write PROMPTS.md (every picture's prompt) and POSTERS.md's table of ideas
+	python3 $(POSTERS)/tools/poster-record.py
+posters: poster-webp poster-sheets poster-record ## Everything after a poster is kept: WebP, titles, sheets, record
+
 .PHONY: cabinets
 cabinets: ## Redraw the launcher's cabinet drawings into assets/cabinets (tools/cabinets/CABINETS.md)
 	python3 tools/cabinets/cabs.py assets/cabinets

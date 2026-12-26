@@ -798,7 +798,12 @@ fn front(tab: usize, who: String, body: Body) -> Front {
 /// Every third game has no cover.
 fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
     let tile = |i: usize| match i % 3 {
-        2 => Tile { art: Some(picture), title: Some(format!("Sample Speedway Championship {i}")), note: "1996".into() },
+        2 => Tile {
+            art: Some(picture),
+            small: None,
+            title: Some(format!("Sample Speedway Championship {i}")),
+            note: "1996".into(),
+        },
         _ => Tile { art: Some(picture), ..Tile::default() },
     };
     let who = match shown == of {

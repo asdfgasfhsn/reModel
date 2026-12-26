@@ -1,0 +1,55 @@
+{
+ "note": "The Three inks theme's frames, one per kind of game. Each entry's slots go into the bezel style text (tools/poster-gen.py; POSTERS.md, 'Ink bezels'). `window` is the opening as measured in the finished art (x,y,w,h), `feather` the width in pixels blended into the paper at each side; the sidecars are bezels/ink-KIND.txt.",
+ "kinds": {
+  "racing": {
+   "scene": "a race-control gantry over a pit lane at night, built around a giant screen",
+   "round": "A steel gantry beam frames the opening, with one narrow band of small chequer squares directly under it. Left and right of the screen one tall lattice tower each, carrying a column of three large round lamps; behind the towers, faint in halftone, grandstand roofs, a catch fence and pines. Across the bottom band a low console: in the exact centre one large round button, to the left of it a row of four identical rounded-rectangle buttons side by side; kerb stripes along the console's top edge.",
+   "paper": "deep navy blue",
+   "a": "signal red",
+   "b": "pale cream",
+   "tries": 1,
+   "window": "384,47,903,677",
+   "feather": 134
+  },
+  "fighting": {
+   "scene": "a martial arts courtyard at night, built around a giant hanging screen",
+   "round": "The opening hangs from two cords. Left and right of the screen the end of a tiled roof with upturned eaves on a pillar, and under each eave two round paper lanterns hanging on cords, one above the other; behind them, faint in halftone, more roofs, a stair and drifting cloud. Across the bottom band the front edge of a raised stone stage with a simple geometric border, and in its exact centre one round gong disc.",
+   "paper": "deep indigo blue",
+   "a": "vermilion red",
+   "b": "pale stone cream",
+   "tries": 1,
+   "window": "384,47,903,677",
+   "feather": 134
+  },
+  "shooting": {
+   "scene": "a shooting gallery booth in the hall of an old house, built around a giant screen",
+   "round": "Along the top beam above the opening a row of ten small round bulbs. Left and right of the screen one tall arched window each, with bare tree branches outside it in line and halftone; round them faint patterned wallpaper and wood panelling. Across the bottom band a counter with two stations mirrored left and right: each a pistol-shaped toy light gun lying flat in a cradle, with one large round lens beside it; in the exact centre two small round buttons side by side.",
+   "paper": "very dark aubergine purple",
+   "a": "pale sickly green",
+   "b": "bone white",
+   "tries": 1,
+   "window": "384,47,903,677",
+   "feather": 134
+  },
+  "plain": {
+   "scene": "a plain print border for any picture, built around a giant screen",
+   "round": "Round the opening a moulded picture frame drawn with thin keylines and hatched shading, a small quarter-circle ornament at each corner; round it, faint in halftone, a pattern of plain concentric arcs like sound waves spreading from the frame and fading out. Across the bottom band, centred, a row of three round buttons, the middle one larger.",
+   "paper": "very dark blue-grey charcoal",
+   "a": "pale cream",
+   "b": "muted cyan",
+   "tries": 1,
+   "window": "384,47,903,677",
+   "feather": 134
+  },
+  "sports": {
+   "scene": "a stadium at night, built around a giant scoreboard screen",
+   "round": "A plain steel scoreboard frame surrounds the opening. Left and right of the screen one tall floodlight pylon each, carrying a block of four large round lamps, two above two; behind the pylons, faint in halftone, curved tiers of stands filled with a crowd of dots, and flags without emblems. Across the bottom band the edge of a pitch with mown stripes and one white touchline, and on it, in the exact centre, one large round button with one smaller round button on each side.",
+   "paper": "very dark pine green",
+   "a": "pale cream",
+   "b": "bright grass green",
+   "tries": 1,
+   "window": "385,47,903,677",
+   "feather": 230
+  }
+ }
+}

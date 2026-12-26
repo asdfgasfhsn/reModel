@@ -235,7 +235,7 @@ impl Launcher {
         let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
         let cover = self.poster_of(card, game);
         let stand_in = cover.is_none() && self.covers.bare(game.id);
-        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten());
+        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile_titled(card.id));
         Item {
             titled: titled.or(cover).map(|t| t.id()),
             set: game.id,

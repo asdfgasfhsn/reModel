@@ -1,8 +1,9 @@
 //! A poster with its game's title lettered on it: real text in Saira, set
 //! into the picture once as it is loaded (off the drawing thread), so that
-//! it turns and shrinks with the poster. A dark band at the foot, a short bar
-//! in the game's colour, the title in lines over it. How each game is set is
-//! `assets/posters-titles.json`. A player's own cover is left as it is.
+//! it turns and shrinks with the poster. In the black band the picture leaves
+//! at its foot: a short bar in the game's colour, the title in lines under it.
+//! How each game is set is `assets/posters/titles.json` (made by
+//! `make poster-titles`). A player's own cover is left as it is.
 
 use std::sync::OnceLock;
 
@@ -12,13 +13,13 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{instance::Size, MetadataProvider};
 use vello_cpu::{color, kurbo};
 
-const FONT: &[u8] = include_bytes!("../assets/fonts/saira-variable/Saira-Variable.ttf");
-const TABLE: &str = include_str!("../assets/posters-titles.json");
+/// The fixed cuts of Saira, one a kind of game.
+const RACING: &[u8] = include_bytes!("../../../assets/posters/fonts/Saira-Racing.ttf");
+const FIGHTING: &[u8] = include_bytes!("../../../assets/posters/fonts/Saira-Fighting.ttf");
+const SHOOTING: &[u8] = include_bytes!("../../../assets/posters/fonts/Saira-Shooting.ttf");
+const SPORTS: &[u8] = include_bytes!("../../../assets/posters/fonts/Saira-Sports.ttf");
+const TABLE: &str = include_str!("../../../assets/posters/titles.json");
 
-/// The band at the foot, of the poster's height, and its darkness at the
-/// bottom.
-const BAND: f32 = 0.27;
-const SHADE: f32 = 0.9;
 /// The title, of the poster's width: the widest line, the whole block's
 /// height at most, and the margin at the side and the foot.
 const WIDEST: f32 = 0.86;
@@ -33,8 +34,7 @@ const INK: [u8; 3] = [0xf4, 0xf6, 0xfa];
 #[derive(Debug, PartialEq)]
 struct Setting {
     lines: Vec<String>,
-    wdth: f32,
-    wght: f32,
+    kind: Kind,
     /// Between letters, of the size.
     tracking: f32,
     accent: [u8; 3],
@@ -76,20 +76,24 @@ fn setting(game: &Game) -> Setting {
         .into_iter()
         .flatten()
         .find_map(|set| table["games"].get(set));
-    let kind = &table["kinds"][kind_name(game.kind)];
-    let number = |name: &str, or: f64| kind[name].as_f64().unwrap_or(or) as f32;
     let lines = of
         .and_then(|g| g["lines"].as_array())
         .map(|l| l.iter().filter_map(|l| l.as_str().map(String::from)).collect::<Vec<_>>())
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| broken(title));
-    let accent = of.and_then(|g| g["accent"].as_str()).or(kind["accent"].as_str()).and_then(colour);
-    Setting {
-        lines,
-        wdth: number("wdth", 87.0),
-        wght: number("wght", 700.0),
-        tracking: number("tracking", 0.0),
-        accent: accent.unwrap_or(INK),
+    let tracking = table["cuts"][kind_name(game.kind)]["tracking"].as_str();
+    let tracking = tracking.and_then(|t| t.trim_end_matches("em").parse().ok()).unwrap_or(0.0);
+    let accent = of.and_then(|g| g["accent"].as_str()).and_then(colour);
+    Setting { lines, kind: game.kind, tracking, accent: accent.unwrap_or(INK) }
+}
+
+/// The cut a kind of game is lettered in.
+fn cut(kind: Kind) -> &'static [u8] {
+    match kind {
+        Kind::Racing => RACING,
+        Kind::Fighting => FIGHTING,
+        Kind::Shooting => SHOOTING,
+        Kind::Sports => SPORTS,
     }
 }
 
@@ -125,10 +129,7 @@ impl OutlinePen for Pen<'_> {
 /// A line shaped: each glyph, where it starts, and the line's width, all in
 /// ems (tracking in).
 fn shape(font: &skrifa::FontRef, data: &harfrust::ShaperData, text: &str, s: &Setting) -> (Vec<(u32, f32, f32)>, f32) {
-    let variations = [(*b"wdth", s.wdth), (*b"wght", s.wght)]
-        .map(|(tag, value)| harfrust::Variation { tag: harfrust::Tag::new(&tag), value });
-    let instance = harfrust::ShaperInstance::from_variations(font, variations);
-    let shaper = data.shaper(font).instance(Some(&instance)).build();
+    let shaper = data.shaper(font).build();
     let mut buffer = harfrust::UnicodeBuffer::new();
     buffer.push_str(text);
     buffer.guess_segment_properties();
@@ -153,25 +154,18 @@ fn blend(under: Color32, over: [u8; 3], a: f32) -> Color32 {
 pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
     let mut out = poster.clone();
     let [w, h] = out.size;
-    let Ok(font) = skrifa::FontRef::new(FONT) else { return out };
     if w < 16 || h < 16 {
         return out;
     }
     let s = setting(game);
+    let Ok(font) = skrifa::FontRef::new(cut(s.kind)) else { return out };
     let data = harfrust::ShaperData::new(&font);
-    // The band: clear at its top, most of its darkness a third of the way down.
-    let top = (h as f32 * (1.0 - BAND)) as usize;
-    for y in top..h {
-        let t = (y - top) as f32 / (h - top) as f32;
-        let a = if t < 0.3 { 0.78 * t / 0.3 } else { 0.78 + (SHADE - 0.78) * (t - 0.3) / 0.7 };
-        out.pixels[y * w..(y + 1) * w].iter_mut().for_each(|p| *p = blend(*p, [0; 3], a));
-    }
     let shaped: Vec<_> = s.lines.iter().map(|l| shape(&font, &data, l, &s)).collect();
     let widest = shaped.iter().map(|l| l.1).fold(0.01, f32::max);
     let width = w as f32;
     let lines = shaped.len() as f32;
     let size = (WIDEST * width / widest).min(TALLEST * width / (lines * LINE));
-    let location = font.axes().location([("wdth", s.wdth), ("wght", s.wght)]);
+    let location = skrifa::instance::Location::default();
     let metrics = font.metrics(Size::new(size), &location);
     let line = size * LINE;
     let bottom = h as f32 - MARGIN * width;
@@ -212,6 +206,9 @@ pub fn bake(poster: &ColorImage, game: &Game) -> ColorImage {
 mod tests {
     use super::*;
 
+    /// The band a poster leaves at its foot, of its height.
+    const BAND: f32 = 0.27;
+
     fn game(id: &str) -> &'static Game {
         romset::games::find(id).unwrap()
     }
@@ -229,14 +226,14 @@ mod tests {
         assert_eq!(setting(game("srallyc")).accent, [0xd9, 0xa0, 0x5c]);
         for g in romset::games::ALL {
             let s = setting(g);
-            assert!(!s.lines.is_empty() && s.lines.len() <= 2 && s.wght >= 600.0, "{}: {s:?}", g.id);
+            assert!(!s.lines.is_empty() && s.lines.len() <= 2, "{}: {s:?}", g.id);
         }
     }
 
     #[test]
-    fn the_title_is_lettered_in_the_band_and_nowhere_else_is_touched() {
+    fn the_title_is_lettered_at_the_foot_and_nowhere_else_is_touched() {
         let red = Color32::from_rgb(200, 30, 30);
-        for (w, h) in [(200, 300), (1024, 1536)] {
+        for (w, h) in [(200, 300), (600, 900)] {
             let plain = ColorImage::filled([w, h], red);
             for g in romset::games::ALL {
                 let out = bake(&plain, g);
@@ -247,6 +244,15 @@ mod tests {
                 // Nothing against the right edge.
                 assert!((above / w..h).all(|y| !inked(&&out.pixels[y * w + w - 1])), "{}: cut off", g.id);
             }
+        }
+    }
+
+    #[test]
+    fn every_built_in_poster_has_its_lines_and_colour_listed() {
+        let table: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+        for g in romset::games::ALL.iter().filter(|g| crate::art::own_poster(g).is_some()) {
+            let listed = [Some(g.id), g.parent, Some(romset::variants::title_of(g.id))];
+            assert!(listed.into_iter().flatten().any(|s| table["games"].get(s).is_some()), "{}", g.id);
         }
     }
 }

@@ -26,12 +26,17 @@ const FOCUS_MORE: f32 = 24.0;
 const NEARLY: f32 = 0.85;
 const SPREAD: f32 = 0.35;
 const RADIUS: f32 = 4.0;
+/// The narrowest tile, in pixels, whose lettered title can be read.
+const LETTERED_FROM: f32 = 110.0;
 
 /// One tile's content.
 #[derive(Clone, Debug, Default)]
 pub struct Tile {
     /// The cover, or the placeholder poster; None until it is decoded.
     pub art: Option<TextureId>,
+    /// The same without the title lettered on it, drawn where the tile is too
+    /// small for that to be read (the Wall's line names the focused game).
+    pub small: Option<TextureId>,
     /// Set where the game has no cover of its own.
     pub title: Option<String>,
     /// A line at the foot under a title (the year).
@@ -109,7 +114,8 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     pen.painted(r);
     let radius = RADIUS * pen.s;
     pen.p.rect_filled(r, radius, Color32::from_rgb(12, 18, 32));
-    if let Some(texture) = tile.art {
+    let narrow = r.width() * pen.p.ctx().pixels_per_point() < LETTERED_FROM;
+    if let Some(texture) = tile.small.filter(|_| narrow).or(tile.art) {
         pen.p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
     let Some(title) = &tile.title else { return };
