@@ -1479,8 +1479,10 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
-- If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
-  the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
+- If reModel crashes or is ended while the wheel is pushing, the push should end within
+  about a third of a second: each force is started for 300 ms only, and Microsoft documents
+  that such a force stops when its time is up. **This has not been tried on a real wheel**,
+  so keep a hand near the plug.
 - Send a report afterwards (Settings > System > Report a problem), whether it worked or
   not. The test is in `play.log` even with force left off: what each push sent, how far
   the wheel was seen to move and what you answered.

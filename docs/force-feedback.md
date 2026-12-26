@@ -881,9 +881,12 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   there, only the arrows and the buttons. Lost (input lost, not acquired, another program has it):
   stop, release, arm and fade in again. Refused for 2 s: off with the code on screen,
   tried again after a pause.
-- **Unconfirmed for a kill or a hard crash:** Microsoft does not say that an effect's
-  duration still ends when the process dies, and a wheel maker's effect driver may run
-  inside it. The 300 ms covers a hung player, not necessarily a dead one.
+- **A crash or a kill:** every effect (the force and the spring) is started once for a
+  finite 300 ms and started again while wanted, and Microsoft documents that such an effect
+  "stops playing when the time has elapsed" ([Effect
+  Playback](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee417540(v=vs.85))).
+  So a push should end within about a third of a second. **Not tried on a real wheel**, and
+  a wheel maker's driver could behave otherwise.
 - COM is initialised (multithreaded) on each thread that opens the wheel, before
   DirectInput and until its last interface is let go. `DirectInput8Create` does not ask
   for it; the effect driver it loads is a COM object, our threads are our own (no other
@@ -938,6 +941,22 @@ switch:
    within a moment? Is autocentre on after the next start?
 9. Unplug while pushed, plug in again.
 10. Spring: centres towards the middle and never away from it.
+
+### Public guidance on minimum force and centring (read 2026-12-26)
+
+No maker publishes values. The minimum force figures are **guide writers' opinions, not
+measurements**, for the G29 and G920:
+
+- 12%: [Coach Dave Academy, ACC](https://coachdaveacademy.com/tutorials/how-to-set-up-your-logitech-g29-for-acc/)
+  (8 to 12%, the wheel is "dead" in the centre without it); [Brian Koponen,
+  iRacing](https://www.briankoponen.com/iracing-logitech-g29-g920-settings/).
+- 5 to 20% for entry-level wheels: [Driver61,
+  iRacing](https://driver61.com/sim-racing/iracing-force-feedback-setup/).
+
+The one G29 reported to us felt nothing at 15%. Centring: Logitech says a game with force
+feedback "takes full control of the wheel" and G HUB's centring spring then has no effect
+([support](https://support.logi.com/hc/en-ca/articles/15583220063255-The-force-feedback-on-my-wheel-has-changed-and-I-can-no-longer-use-the-center-spring-force-setting-in-G-HUB-to-adjust-the-strength)),
+so ours has to be felt by itself. **About 15% of full at most is our own choice.**
 
 ## Sources
 

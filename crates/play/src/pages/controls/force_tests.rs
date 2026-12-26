@@ -237,7 +237,7 @@ fn windows_says_it_is_untried_and_sends_half() {
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("60% of its strength"), "{step}");
-    assert!(step.contains("stay on until the wheel's power is cut"), "{step}");
+    assert!(step.contains("keep a hand near the plug"), "{step}");
 }
 
 #[test]

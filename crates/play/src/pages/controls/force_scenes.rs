@@ -276,10 +276,14 @@ pub fn scenes() -> Vec<PageScene> {
         if os == "linux" {
             out.push(d.shot("08d-run-2-no-movement", On::Button(2)));
             d.wheel_button(1);
-            d.after_push();
+            d.force_run(500);
+            out.push(d.shot("08f-run-2-stronger-warning", On::Button(2)));
+            d.force_run(2600);
+            d.force_run(1300);
             out.push(d.shot("08e-run-2-no-movement-again", On::Button(2)));
         }
-        for _ in 0..3 {
+        // (The wheel's button has already stepped it up once.)
+        for _ in 0..if os == "linux" { 2 } else { 3 } {
             d.act(Event::Button(2));
             d.after_push();
         }

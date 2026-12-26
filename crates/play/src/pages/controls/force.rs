@@ -27,8 +27,10 @@ const STATUS: &str = "wheel-status";
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
-/// Nothing documented ends a push when the program dies on Windows.
-const CRASH: &str = " If reModel crashes mid-push, the push may stay on until the wheel's power is cut.";
+/// Our effects are finite, so Windows should end one the program left; no
+/// wheel has shown it.
+const CRASH: &str = " If reModel crashes mid-push, the push should end within a third of a second; that is \
+    untried on a real wheel, so keep a hand near the plug.";
 const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 fn title() -> &'static str {

@@ -18,6 +18,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Wheel force test: finding the two directions now passes it**, with force on and F10 to stop it. Choosing another stop key or button comes after, and is optional. A push that hardly moved the wheel is followed by a stronger one, and the stop-key step pushes at the strength that moved it (it was 15%, under one G29's friction) for ten seconds at most (#25).
 - **Wheel force: weak kicks start where your wheel begins to move.** The test notes the strongest push that left the wheel still and the weakest that moved it, and the game's kicks then run from the still one (20% at most) up to your Strength, never over it. A wheel that moved at the first push is unchanged. Run the test again to get it (#25).
 - **Wheel force on Windows: centring starts stronger**, up to 15% of the wheel's full strength (it was under 4%). Run the test again to get it, or raise **Centring** on the Wheel force page (#25).
+- **If reModel crashes mid-push on Windows**, the push should end within a third of a second: every force is started for 300 ms only, and Microsoft documents that it then stops. Not tried on a real wheel, so keep a hand near the plug. We had said the push might stay on until the power was cut (#25).
 - `play.log` says in each game whether wheel force is on, what it waits for, and when the first force was sent (#25).
 
 ## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
