@@ -442,10 +442,10 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
     for (i, row) in rows_.enumerate() {
         let r = if shelf.binds.is_empty() {
             let w = ((right - left - 24.0 * s) / 2.0).min(ROW_W * s);
-            let min = pos2(left - 6.0 * s + (i % 2) as f32 * (w + 24.0 * s), y + (i / 2) as f32 * (h + 4.0 * s));
+            let min = pos2(left - grid::NAME_PAD * s + (i % 2) as f32 * (w + 24.0 * s), y + (i / 2) as f32 * (h + 4.0 * s));
             Rect::from_min_size(min, vec2(w, h))
         } else {
-            Rect::from_min_size(pos2(beside - 12.0 * s, y), vec2((right - beside).min(380.0 * s), h))
+            Rect::from_min_size(pos2(beside - grid::NAME_PAD * s, y), vec2((right - beside).min(380.0 * s), h))
         };
         rows::row(cx, ui, row, Style::Page, r);
     }
