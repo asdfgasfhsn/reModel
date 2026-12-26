@@ -26,6 +26,7 @@ pub enum Cue {
 }
 
 impl Cue {
+    #[cfg(test)]
     pub const ALL: [Cue; 6] = [Cue::Move, Cue::Section, Cue::Select, Cue::Back, Cue::End, Cue::Start];
 }
 
