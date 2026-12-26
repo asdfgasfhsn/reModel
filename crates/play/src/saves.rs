@@ -285,7 +285,8 @@ pub fn cannot_load(info: &SlotInfo) -> Option<&'static str> {
 pub fn cannot_load_at(path: &Path) -> Option<&'static str> {
     match read_info(path) {
         _ if !path.exists() => Some("That save is no longer there."),
-        info => info.as_ref().and_then(cannot_load),
+        Some(info) => cannot_load(&info),
+        None => Some("That save can't be read."),
     }
 }
 
