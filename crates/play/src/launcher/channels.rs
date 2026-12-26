@@ -179,7 +179,7 @@ impl Launcher {
             Nav::Continue => clicks.push(Click::Continue),
             Nav::Back if self.together => self.set_mode(ViewMode::Channels),
             _ if self.together => match nav {
-                Nav::Accept => clicks.push(Click::TogetherChoose),
+                Nav::Accept => clicks.push(Click::TogetherChoose(self.together_cursor())),
                 _ => self.together_move(nav),
             },
             // A plays and X opens the game's page, in both views.

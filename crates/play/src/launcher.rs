@@ -297,7 +297,7 @@ pub(crate) enum Click {
     /// The wheel over a row of Together: the band, and the notches.
     TogetherScroll(usize, i32),
     /// A on Together's focus.
-    TogetherChoose,
+    TogetherChoose((usize, usize)),
     /// On the page: back a level, or to the games.
     PageBack,
     /// Go down to a level of the page.
@@ -372,6 +372,8 @@ pub struct Launcher {
     together_cols: [usize; 3],
     /// The host the focus is on, and whether Together has opened on one.
     together_host: Option<std::net::SocketAddr>,
+    /// When the focus last moved by itself, its host having gone.
+    together_moved: Option<Instant>,
     together_entered: bool,
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
@@ -480,6 +482,7 @@ impl Default for Launcher {
             together_row: 1,
             together_cols: [0; 3],
             together_host: None,
+            together_moved: None,
             together_entered: false,
             settings_open: false,
             places: HashMap::new(),
@@ -1285,7 +1288,7 @@ impl Launcher {
             Click::LanJoin => self.join_found(0, actions),
             Click::TogetherRow(at) => self.together_click(at, view, actions),
             Click::TogetherScroll(row, turned) => self.together_scroll(row, turned),
-            Click::TogetherChoose => self.together_choose(view, actions),
+            Click::TogetherChoose(at) => self.together_choose(at, view, actions),
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
@@ -1453,9 +1456,13 @@ impl Launcher {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             self.say(format!("{} is hosting {title}", f.name));
         }
+        let lit = self.together.then(|| self.together_lit()).flatten();
         (self.lan_hosts, self.lan_full) = (open, full);
         if self.together {
             self.together_settle();
+            if lit.is_some() && lit != self.together_lit() {
+                self.together_moved = Some(Instant::now());
+            }
         }
     }
 

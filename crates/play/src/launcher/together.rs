@@ -28,7 +28,16 @@ impl Target {
     }
 }
 
+/// How long A does nothing after the focus was moved for the player.
+const MOVED: std::time::Duration = std::time::Duration::from_millis(700);
+
 impl Launcher {
+    /// The lit host's address, the focus being on one.
+    pub(super) fn together_lit(&self) -> Option<std::net::SocketAddr> {
+        let (row, col) = self.together_cursor();
+        (row == LOBBY).then(|| self.hosts().nth(col).map(|f| f.addr)).flatten()
+    }
+
     /// The games that can be hosted and those for two on this screen, each
     /// with what you get, by title.
     fn together_shelves(&self) -> [Vec<(Target, String)>; 2] {
@@ -123,7 +132,7 @@ impl Launcher {
     /// A click: the focused one is chosen, another takes the focus.
     pub(super) fn together_click(&mut self, at: (usize, usize), view: &View, actions: &mut Vec<Action>) {
         if at == self.together_cursor() {
-            self.together_choose(view, actions);
+            self.together_choose(at, view, actions);
         } else {
             self.together_row = at.0.min(2);
             self.together_cols[self.together_row] = at.1;
@@ -144,11 +153,14 @@ impl Launcher {
         self.together_settle();
     }
 
-    /// Choose what has the focus: a join, a game's panel, or the Players
-    /// screen.
-    pub(super) fn together_choose(&mut self, view: &View, actions: &mut Vec<Action>) {
-        self.together_settle();
-        let (row, col) = self.together_cursor();
+    /// Choose what had the focus at the press, `at` (band and place): a
+    /// join, a game's panel, or the Players screen.
+    pub(super) fn together_choose(&mut self, at: (usize, usize), view: &View, actions: &mut Vec<Action>) {
+        // (Meant for the host that was there a moment ago.)
+        if self.together_moved.is_some_and(|t| t.elapsed() < MOVED) {
+            return;
+        }
+        let (row, col) = at;
         let target = if row == LOBBY {
             (col < self.lan_hosts.len()).then_some(Target::Join(col))
         } else {
@@ -362,6 +374,34 @@ mod tests {
         assert!(r.shows("Join host2's game") && r.shows("No longer open"), "{:?}", r.texts());
         r.press(1, Nav::Accept);
         assert!(joins(&r).is_empty(), "{:?}", joins(&r));
+    }
+
+    #[test]
+    fn a_direction_after_a_in_one_frame_does_not_change_what_a_chose() {
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 2, 8), host(2, "daytona", 1, 8)]);
+        r.press(1, Nav::Up);
+        r.frame(&[Nav::Accept, Nav::Right], Vec::new());
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Accept);
+        assert!(
+            r.actions.iter().any(|a| matches!(a, Action::NetJoinAt { addr, .. } if addr == "192.168.1.1:47890")),
+            "the first host's"
+        );
+    }
+
+    #[test]
+    fn a_host_leaving_under_the_focus_does_not_hand_its_press_on() {
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 2, 8), host(2, "daytona", 1, 8)]);
+        r.press(1, Nav::Up);
+        hear(&mut r, vec![host(2, "daytona", 1, 8)]);
+        r.press(1, Nav::Accept);
+        assert!(r.l.page.is_none(), "not the host that took its place");
+        // A moment later it is a press like any other.
+        r.l.together_moved = None;
+        r.press(1, Nav::Accept);
+        assert!(r.l.page.is_some());
     }
 
     #[test]
