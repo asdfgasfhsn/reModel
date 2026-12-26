@@ -43,6 +43,10 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
+## 0.26.4 (2026-12-27): a save that can't be loaded no longer costs you your place
+
+- **Starting a game from a save that can't be loaded now starts nothing and changes nothing.** You go back to the launcher with the reason on screen. Before, the game started from the beginning, and leaving it replaced **Continue** with those few seconds, without a backup. It could happen with a Model 2A game's save from before 0.26.0, or a damaged file.
+
 ## 0.26.3 (2026-12-27): a wheel test that ends with force on
 
 - **Wheel force test: finding the two directions now passes it**, with force on and F10 to stop it. Choosing another stop key or button comes after, and is optional. A push that hardly moved the wheel is followed by a stronger one, and the stop-key step pushes at the strength that moved it (it was 15%, under one G29's friction) for ten seconds at most (#25).

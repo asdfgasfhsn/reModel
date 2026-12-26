@@ -35,7 +35,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "adsp2106x"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
@@ -1342,7 +1342,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "i960"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
@@ -1747,7 +1747,7 @@ checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "m68k"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
@@ -1769,14 +1769,14 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "mb86234"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
 
 [[package]]
 name = "mb86235"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
@@ -2767,7 +2767,7 @@ dependencies = [
 
 [[package]]
 name = "remodel"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "adsp2106x",
  "i960",
@@ -2793,14 +2793,14 @@ dependencies = [
 
 [[package]]
 name = "remodel-analyze"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "i960",
 ]
 
 [[package]]
 name = "remodel-bezel"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "image-webp",
  "remodel-png",
@@ -2811,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-dsb"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "m68k",
  "remodel-mpeg",
@@ -2821,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-gpu"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "naga",
  "pollster",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-jit"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "adsp2106x",
  "cranelift-codegen",
@@ -2849,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-linknet"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "mdns-sd",
  "remodel-model2",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-model2"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "adsp2106x",
  "i960",
@@ -2876,14 +2876,14 @@ dependencies = [
 
 [[package]]
 name = "remodel-mpeg"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
 
 [[package]]
 name = "remodel-play"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "cpal",
  "ctrlc",
@@ -2919,15 +2919,15 @@ dependencies = [
 
 [[package]]
 name = "remodel-png"
-version = "0.26.3"
+version = "0.26.4"
 
 [[package]]
 name = "remodel-recomp"
-version = "0.26.3"
+version = "0.26.4"
 
 [[package]]
 name = "remodel-romset"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "dirs",
  "remodel-png",
@@ -2936,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-sound"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "m68k",
  "remodel-state",
@@ -2944,15 +2944,15 @@ dependencies = [
 
 [[package]]
 name = "remodel-state"
-version = "0.26.3"
+version = "0.26.4"
 
 [[package]]
 name = "remodel-version"
-version = "0.26.3"
+version = "0.26.4"
 
 [[package]]
 name = "remodel-web"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "remodel-z80"
-version = "0.26.3"
+version = "0.26.4"
 dependencies = [
  "remodel-state",
 ]
