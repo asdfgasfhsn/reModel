@@ -373,4 +373,21 @@ mod tests {
         hear(&mut r, vec![all[0].clone()]);
         assert_eq!(r.l.together_cursor().0, 1, "and it is not moved back");
     }
+
+    /// Where the heading `name` was painted.
+    fn tall(r: &Rig, name: &str) -> f32 {
+        r.l.front.text_at(name).expect("a heading").top()
+    }
+
+    #[test]
+    fn the_shelf_with_the_focus_grows_and_the_other_shrinks() {
+        let mut r = rig(&["daytona", "vf2"]);
+        let at_rest = |r: &mut Rig| (tall(r, "Host a game"), tall(r, "Two on this screen"));
+        r.press(4, Nav::Left);
+        let (host, here) = at_rest(&mut r);
+        r.press(1, Nav::Down).press(4, Nav::Left);
+        let (host_after, here_after) = at_rest(&mut r);
+        assert!((host - host_after).abs() < 1.0, "the first heading stays");
+        assert!(here_after < here - 40.0, "the second starts higher: it is the large one now: {here} {here_after}");
+    }
 }

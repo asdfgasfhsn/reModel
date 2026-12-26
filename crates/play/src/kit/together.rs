@@ -29,6 +29,11 @@ const FULL_DARK: u8 = 97;
 /// Under the network's band, and between the shelves.
 const UNDER_LOBBY: f32 = 16.0;
 const BETWEEN: f32 = 12.0;
+/// The focused shelf's share is the rest of the height, the other's this
+/// part of it at the most, and neither taller than these.
+const SMALL_PART: f32 = 0.36;
+const SMALL_MAX: f32 = 190.0;
+const LARGE_MAX: f32 = 330.0;
 /// A band's heading line, and where its content starts.
 const HEAD_BASE: f32 = 22.0;
 const CONTENT: f32 = 34.0;
@@ -98,18 +103,25 @@ pub struct State {
     at: [Value; 2],
     /// The lit host's place, on its way.
     host: Value,
+    /// The network's band's height, and how large the second shelf is
+    /// against the first (0 the first, 1 the second), on their way.
+    lobby: Value,
+    grown: Value,
     started: bool,
 }
 
 /// Where the content's parts are in `pane`: the network's band and the two
 /// shelves.
-fn bands(pane: Rect, s: f32, lobby: f32) -> [Rect; 3] {
+fn bands(pane: Rect, s: f32, lobby: f32, grown: f32) -> [Rect; 3] {
     let top = pane.top() + TOP * s;
     let rest = (pane.bottom() - FOOT * s - top) / s - lobby - UNDER_LOBBY - BETWEEN;
-    let shelf = rest / 2.0;
+    let small = (rest * SMALL_PART).min(SMALL_MAX);
+    let large = (rest - small).min(LARGE_MAX);
+    let first_h = large + (small - large) * grown;
+    let second_h = small + (large - small) * grown;
     let band = |y: f32, h: f32| Rect::from_min_size(pos2(pane.left(), top + y * s), vec2(pane.width(), h * s));
     let first = lobby + UNDER_LOBBY;
-    [band(0.0, lobby), band(first, shelf), band(first + shelf + BETWEEN, shelf)]
+    [band(0.0, lobby), band(first, first_h), band(first + first_h + BETWEEN, second_h)]
 }
 
 /// A band's heading: its name, and what follows it on the same line.
@@ -172,21 +184,30 @@ pub(super) fn draw(
 ) {
     let ctx = ui.ctx().clone();
     let (now, reduced) = (ctx.input(|i| i.time), motion::reduced(&ctx));
+    let lobby_h = if t.hosts.is_empty() { QUIET_H } else { HOSTS_H };
+    // The second shelf is the large one only while the focus is on it.
+    let grown = if t.at.0 == SHELVES[1] { 1.0 } else { 0.0 };
     if !state.started {
         for (at, row) in state.at.iter_mut().zip(SHELVES) {
             at.jump(t.cols[row] as f32);
         }
         state.host.jump(t.cols[LOBBY] as f32);
+        state.lobby.jump(lobby_h);
+        state.grown.jump(grown);
         state.started = true;
     }
-    let areas = bands(pane, s, if t.hosts.is_empty() { QUIET_H } else { HOSTS_H });
+    state.lobby.travel(lobby_h, Pace::Shift, now, reduced);
+    state.grown.travel(grown, Pace::Shift, now, reduced);
+    let grown = state.grown.drive(&ctx);
+    let areas = bands(pane, s, state.lobby.drive(&ctx), grown);
     state.host.travel(t.cols[LOBBY] as f32, Pace::Move, now, reduced);
     let host = state.host.drive(&ctx);
     lobby(log, ui, s, t, areas[LOBBY], edges, host, out);
     for (i, row) in SHELVES.into_iter().enumerate() {
         state.at[i].travel(t.cols[row] as f32, Pace::Move, now, reduced);
         let at = state.at[i].drive(&ctx);
-        shelf(log, ui, s, t, row, areas[row], edges, at, out);
+        let large = if i == 0 { 1.0 - grown } else { grown };
+        shelf(log, ui, s, t, row, areas[row], edges, at, large, out);
     }
 }
 
@@ -351,6 +372,7 @@ fn shelf(
     band: Rect,
     (left, right): (f32, f32),
     at: f32,
+    large: f32,
     out: &mut Vec<Event>,
 ) {
     let shelf = &t.shelves[row - 1];
@@ -400,7 +422,9 @@ fn shelf(
                 .with_blur_width(26.0 * s);
             pen.p.add(glow);
         }
-        poster::draw(&mut pen, r, &shelf.items[i].titled);
+        // (A small shelf's titles can't be read: its heading names the game.)
+        let item = &shelf.items[i];
+        poster::draw(&mut pen, r, if large > 0.5 { &item.titled } else { &item.plain });
         if lit {
             pen.outline(r.expand(2.0 * s), 4.0, 2.0, pen::CYAN);
         } else {
