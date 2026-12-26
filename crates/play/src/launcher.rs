@@ -525,6 +525,13 @@ impl Default for Launcher {
     }
 }
 
+/// The logo, decoded the first time it is asked for: a window being dragged
+/// asks for it at every height on the way.
+fn logo_image() -> Option<&'static png::Image> {
+    static LOGO: std::sync::OnceLock<Option<png::Image>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| png::decode(crate::splash::LOGO).ok()).as_ref()
+}
+
 /// "2 hours ago" and so on.
 pub fn age(t: SystemTime) -> String {
     let s = t.elapsed().unwrap_or_default().as_secs();
@@ -1091,7 +1098,7 @@ impl Launcher {
     /// the big one shrunk on screen comes out jagged.
     fn logo_at(&mut self, ctx: &egui::Context, tall: usize) -> Option<egui::TextureHandle> {
         if self.small_logo.as_ref().is_none_or(|(h, _)| *h != tall) {
-            let image = png::decode(crate::splash::LOGO).ok()?;
+            let image = logo_image()?;
             let to = [(image.width * tall + image.height / 2) / image.height.max(1), tall];
             let rgba = crate::bezel_frame::resample(&image.rgba, [image.width, image.height], to);
             let small = egui::ColorImage::from_rgba_unmultiplied(to, &rgba);
@@ -1104,7 +1111,7 @@ impl Launcher {
     /// The logo, loaded the first time: the top bar's, and the start page's.
     pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if self.logo.is_none() {
-            if let Ok(image) = png::decode(crate::splash::LOGO) {
+            if let Some(image) = logo_image() {
                 let image = egui::ColorImage::from_rgba_unmultiplied([image.width, image.height], &image.rgba);
                 self.logo = Some(ctx.load_texture("launcher logo", image, egui::TextureOptions::LINEAR));
             }
