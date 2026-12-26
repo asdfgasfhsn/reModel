@@ -182,15 +182,17 @@ struct Head<'a> {
 fn heading(pen: &mut Pen, band: Rect, (left, right): (f32, f32), head: &Head) {
     let s = pen.s;
     let base = band.top() + HEAD_BASE * s;
-    // (The floor runs behind: the words keep their ground.)
-    let shade = pen.p.add(egui::Shape::Noop);
+    // (The floor runs behind: the words keep their ground, under a shade
+    // soft enough to have no edge of its own.)
+    let shades = [pen.p.add(egui::Shape::Noop), pen.p.add(egui::Shape::Noop)];
     let colour = if head.here { pen::TEXT } else { pen::TEXT_2 };
     let name = look(22.0, Face::Title, colour);
     let mut end = pen.text(head.name, name, At::Left, left, base, Some(right - left), Role::Heading, band).1;
-    let count = head.count.as_deref().map_or(right, |count| {
+    let counted = head.count.as_deref().map(|count| {
         let l = look(16.0, Face::Regular, pen::TEXT_DIM);
-        pen.text(count, l, At::Right, right, base, None, Role::Value, band).0 - 14.0 * s
+        pen.text(count, l, At::Right, right, base, None, Role::Value, band).0
     });
+    let count = counted.map_or(right, |x| x - 14.0 * s);
     let mut say = |pen: &mut Pen, text: &str, l, gap: f32| {
         let x = end + gap * s;
         if count - x > 40.0 * s {
@@ -205,9 +207,15 @@ fn heading(pen: &mut Pen, band: Rect, (left, right): (f32, f32), head: &Head) {
         }
         None => say(pen, head.summary, look(17.0, Face::Regular, pen::TEXT_DIM), 14.0),
     }
-    let behind = Rect::from_min_max(pos2(left - 16.0 * s, band.top()), pos2(end + 24.0 * s, band.top() + 30.0 * s));
-    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, super::front::LINE_SHADE).with_blur_width(8.0 * s);
-    pen.p.set(shade, soft);
+    let soft = |from: f32, to: f32| {
+        let behind =
+            Rect::from_min_max(pos2(from - 28.0 * s, band.top() - 8.0 * s), pos2(to + 36.0 * s, band.top() + 38.0 * s));
+        egui::epaint::RectShape::filled(behind, 16.0 * s, super::front::LINE_SHADE).with_blur_width(22.0 * s)
+    };
+    pen.p.set(shades[0], soft(left, end));
+    if let Some(x) = counted {
+        pen.p.set(shades[1], soft(x, right));
+    }
 }
 
 fn click(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, r: Rect) -> egui::Response {
