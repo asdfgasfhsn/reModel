@@ -210,9 +210,9 @@ pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     // A frame file of the player's is in use (System settings has none to ask).
     let file = view.has_frame || view.system.is_some();
     let wide = if !on {
-        Some("Frame is off")
+        Some("Bezel is off")
     } else if !file {
-        Some("No frame file")
+        Some("No bezel file")
     } else {
         None
     };
@@ -223,12 +223,12 @@ pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
         if !art {
             Some("No art found")
         } else if !on {
-            Some("Frame is off")
+            Some("Bezel is off")
         } else {
             view.no_surface_copy.then_some(LIGHT_UNAVAILABLE)
         },
         wide,
-        wide.or(hidden.then_some("No frame when wide")),
+        wide.or(hidden.then_some("No bezel when wide")),
     ]
 }
 

@@ -250,7 +250,7 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
                     }
                 }
             }
-            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot,
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot { empty: s.saved.is_none() },
             _ => {}
         }
     }

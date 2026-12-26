@@ -8184,6 +8184,9 @@ impl Play {
         let pad_live = self.pad_live();
         let rumble = self.rumble_view(selected);
         let game = selected.filter(|_| !system_mode);
+        // (The frames the game would take, so its settings name the same one.)
+        let shown = self.menu.visible();
+        let bezel_files = self.surround.files(game.map(romset::scopes::GameKey::of), shown);
         let menu_view = menu::View {
             playing: None,
             game,
@@ -8191,7 +8194,7 @@ impl Play {
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
-            bezel_files: &[],
+            bezel_files: &bezel_files,
             frame_name: None,
             frame_loading: false,
             light_hint: None,

@@ -344,17 +344,17 @@ pub enum ShapeNote {
 impl ShapeNote {
     pub fn text(self) -> String {
         match self {
-            ShapeNote::NoSpans => "This frame is made for 4:3, so the picture stays 4:3. Frame fit (Advanced) can \
+            ShapeNote::NoSpans => "This bezel is made for 4:3, so the picture stays 4:3. Bezel fit (Advanced) can \
                                    give it a plain frame."
                 .to_string(),
-            ShapeNote::Smaller => "The frame is drawn smaller here to go round a 16:9 picture. 4:3 gives a taller \
+            ShapeNote::Smaller => "The bezel is drawn smaller here to go round a 16:9 picture. 4:3 gives a taller \
                                    picture on this display."
                 .to_string(),
-            ShapeNote::FillIsFourThree => "With this frame, a 4:3 picture fills this display.".to_string(),
-            ShapeNote::AsMade => "Frame fit is As made, so the picture stays in the frame's 4:3 window. Change it in \
+            ShapeNote::FillIsFourThree => "With this bezel, a 4:3 picture fills this display.".to_string(),
+            ShapeNote::AsMade => "Bezel fit is As made, so the picture stays in the bezel's 4:3 window. Change it in \
                                   Advanced."
                 .to_string(),
-            ShapeNote::Limit(a) => format!("This frame widens to {a:.2}:1; the sides beyond are filled."),
+            ShapeNote::Limit(a) => format!("This bezel widens to {a:.2}:1; the sides beyond are filled."),
         }
     }
 }
@@ -606,7 +606,10 @@ impl Menu {
         if self.pages.has_noticed() {
             return crate::pages::Section::Controls;
         }
-        Default::default()
+        match self.system {
+            true => Default::default(),
+            false => self.pages.chapter(),
+        }
     }
 
     /// The settings screen or the Esc panel is up: keys and presses are its
@@ -669,7 +672,8 @@ impl Menu {
         self.page = page;
         if page == Page::Pages {
             // (Controls has a row of its own beside it.)
-            self.pages.open(self.pages.chosen(), self.pad_used);
+            let on = if self.system { self.pages.chosen() } else { self.pages.chapter() };
+            self.pages.open(on, self.pad_used);
         }
         self.reset_picture();
         if page == Page::Report {
@@ -1046,6 +1050,8 @@ mod tests {
         no_picture: bool,
         /// Nothing has been quick saved.
         no_quick: bool,
+        /// The menu is over the launcher: no game on screen.
+        over_launcher: bool,
         /// What the Steering and rumble page's rumble rows are told.
         rumble: RumbleView,
         /// What the pad reads.
@@ -1132,6 +1138,7 @@ mod tests {
                 cheats: Vec::new(),
                 no_picture: false,
                 no_quick: false,
+                over_launcher: false,
                 look: None,
                 has_bezel: false,
                 bezel_files: Vec::new(),
@@ -1175,7 +1182,7 @@ mod tests {
             let saves = [(!self.no_quick).then_some(saved), None, None, None, None];
             let system = self.menu.system.then(crate::menu::SystemView::default);
             let view = View {
-                playing: Some(self.game.title),
+                playing: (!self.over_launcher).then_some(self.game.title),
                 game: Some(self.game),
                 saves: &saves,
                 max_anisotropy: 16,
@@ -1818,7 +1825,17 @@ mod tests {
         assert!(has(&t, "Auto: daytona.png"), "{t:?}");
         // Done, with none usable or the frame hidden: the built-in strips.
         let t = shown(&files, "frame");
-        assert!(has(&t, "Auto: strips") && !has(&t, "daytona.png"), "{t:?}");
+        assert!(has(&t, "Auto: side art") && !has(&t, "daytona.png"), "{t:?}");
+        // With no game on screen: what the game would take.
+        let t = shown(
+            &|r| {
+                files(r);
+                r.has_bezel = true;
+                r.over_launcher = true;
+            },
+            "frame",
+        );
+        assert!(has(&t, "Auto: daytona.png"), "{t:?}");
         let t = shown(&|_| {}, "lighting");
         assert!(has(&t, "Auto: Subtle"), "{t:?}");
         // No way to light it: no row.
@@ -1868,6 +1885,15 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_names_keys_only_to_someone_using_them() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]);
+        assert!(r.shows("F5") && r.shows("F9"), "{:?}", r.texts);
+        r.run(&[&[Nav::Down], &[], &[]]);
+        assert!(!r.shows("F5") && !r.shows("F9"), "{:?}", r.texts);
+    }
+
+    #[test]
     fn the_save_slots_page_loads_and_saves_from_a_list() {
         // The quick slot is saved: its list starts on Load.
         let mut r = Rig::new("topskatr");
@@ -1877,13 +1903,11 @@ mod tests {
         assert!(r.shows("Load") && r.shows("Save over this slot"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(&r.actions[..], [Action::Load(0)]), "{:?}", r.names());
-        // Slot 1 is empty: Save here is all there is, and B closes the list.
+        // Slot 1 is empty: A saves there at once, with no list of one line.
         let mut r = Rig::new("topskatr");
-        r.run(&[&[]]).take("slots").run(&[&[Nav::Down], &[], &[Nav::Accept], &[], &[]]);
-        assert!(r.shows("Save here") && !r.shows("Load"), "{:?}", r.texts);
-        r.run(&[&[Nav::Back], &[], &[]]);
-        assert!(!r.shows("Save here") && r.actions.is_empty(), "{:?}", r.texts);
-        r.run(&[&[Nav::Accept], &[], &[], &[Nav::Accept], &[]]);
+        r.run(&[&[]]).take("slots").run(&[&[Nav::Down], &[]]);
+        assert!(r.shows("Save here"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(&r.actions[..], [Action::Save(1)]), "{:?}", r.names());
         // B goes back to the panel, which B then closes; Start resumes from
         // here too.
@@ -2044,9 +2068,28 @@ mod tests {
     fn the_panels_hints_agree_with_its_keys() {
         let mut r = Rig::new("topskatr");
         r.run(&[&[], &[Nav::Down], &[]]);
-        assert!(r.shows("Resume") && r.shows("Select"), "{:?}", r.texts);
+        assert!(r.shows("Resume") && r.shows("Choose"), "{:?}", r.texts);
         r.take("slots");
         assert!(r.shows("Back"), "{:?}", r.texts);
+    }
+
+    /// A game's settings open on the chapter last shown, not on the tab
+    /// Settings was on.
+    #[test]
+    fn a_games_settings_keep_their_chapter_apart_from_settings_tab() {
+        use crate::pages::Section;
+        let mut r = Rig::new("srallyc");
+        r.run(&[&[]]).take("settings");
+        assert_eq!(r.menu.pages.on().0, Section::Cabinet);
+        r.run(&[&[Nav::NextGroup], &[], &[]]);
+        let chapter = r.menu.pages.on().0;
+        assert_ne!(chapter, Section::Cabinet);
+        r.menu.open = false;
+        r.run(&[&[], &[]]);
+        r.menu.open = true;
+        r.run(&[&[], &[]]).take("settings");
+        assert_eq!(r.menu.pages.on().0, chapter);
+        assert_eq!(r.menu.pages.chosen(), Section::default());
     }
 
     #[test]
@@ -2184,21 +2227,21 @@ mod tests {
         };
         // [Frame, Edge glow, Frame lighting, Frame fit, Side fill]
         // Strips only: wide and fill have no file of the player's to apply to.
-        assert_eq!(dims(&s, true, false), [None, None, None, Some("No frame file"), Some("No frame file")]);
+        assert_eq!(dims(&s, true, false), [None, None, None, Some("No bezel file"), Some("No bezel file")]);
         // A frame file: everything applies.
         assert_eq!(dims(&s, true, true), [None; 5]);
         // No art at all: Frame and Frame lighting say so; Edge glow never dims.
         assert_eq!(
             dims(&s, false, false),
-            [Some("No art found"), None, Some("No art found"), Some("No frame file"), Some("No frame file")]
+            [Some("No art found"), None, Some("No art found"), Some("No bezel file"), Some("No bezel file")]
         );
         // No frame when wide: Side fill only.
         s.bezel_wide = Wide::Hide;
-        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No frame when wide")]);
+        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No bezel when wide")]);
         // Frame off: the three that belong to it; the stored values are kept.
         s.bezel = false;
         s.edge_glow = crate::surround::Glow::On;
-        let off = Some("Frame is off");
+        let off = Some("Bezel is off");
         assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
         assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, crate::surround::Glow::On));
         // System settings has no game to ask: only Frame decides.

@@ -53,13 +53,13 @@ fn two_boards() -> String {
 /// Settings' Sound page: the levels and the menus' own sounds.
 pub(super) fn page(cx: &Cx, out: &mut Out) {
     build(cx, out);
-    let at = usize::from(!cx.view.menu_sounds);
-    let row = Row::switch("menu_sounds", "Menu sounds", ["On", "Off"], at)
+    let at = usize::from(cx.view.menu_sounds);
+    let row = Row::switch("menu_sounds", "Menu sounds", ["Off", "On"], at)
         .every_game()
         .help("The launcher and the menus answer presses with a short sound. Never during a game.");
     let row = out.row(cx, row, &[], |t, did| {
         if let Did::Set(Value::Index(i)) = did {
-            t.actions.push(Action::MenuSounds(*i == 0));
+            t.actions.push(Action::MenuSounds(*i == 1));
         }
     });
     out.group("Menus", vec![row]);

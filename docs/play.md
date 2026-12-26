@@ -4206,7 +4206,9 @@ the game has a use for it:
   which saves it only from its test menu, shows the settings it starts from
   straight away. Cabinet type
   and the link settings are not offered (nor Sega Touring Car's country, whose
-  effect on its coin settings is unchecked), and a version whose record hasn't
+  effect on its coin settings is unchecked, nor Difficulty in Virtua Fighter 2
+  and Fighting Vipers, where every level gave identical fights and the cause is
+  not known), and a version whose record hasn't
   been measured has the Test menu only. **Factory settings** puts everything
   back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
   reader and writer changes only a setting's bytes and the checksums
@@ -4234,7 +4236,7 @@ the game has a use for it:
   | Look | Picture style, Screen filter, and the filter's Scanlines, Mask, Curve and CRT glow |
   | Light | Brightness, Gamma, Black level, over a strip of 16 grey steps |
   | Shape | Screen shape, HUD position |
-  | Frame | Frame, Frame lighting, Edge glow, Frame fit, Side fill (on a screen wider than the frame) |
+  | Bezel | Bezel, Bezel lighting, Edge glow, Bezel fit, Side fill (on a screen wider than the bezel) |
   | Rendering | Render resolution, Edge smoothing (Shimmer reduction is one of its choices), Shading, Bloom, Depth buffer |
 
   | what | gamepad | keyboard | mouse |
@@ -5297,7 +5299,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, Frame fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Bezel fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

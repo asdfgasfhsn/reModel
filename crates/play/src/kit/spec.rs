@@ -209,7 +209,7 @@ pub enum Scope {
     None,
     /// Can be a game's own.
     PerGame,
-    /// Player-wide: drawn "Same for every game".
+    /// Player-wide: a game has no value of its own for it.
     EveryGame,
 }
 
