@@ -1,5 +1,5 @@
-//! The Esc menu on the kit's side panel, and its two short pages: Save slots
-//! and Cheats.
+//! The Esc menu on the kit's side panel, and its short page, Save slots
+//! (and the rows of Game settings' Cheats chapter).
 
 use super::{sound, tune, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
@@ -12,6 +12,8 @@ pub(super) const SLOT_PICTURE: u64 = 10;
 /// The rows the panel's focus is put on.
 pub(super) const RESUME: &str = "resume";
 const QUIT: &str = "quit";
+/// The row to Settings.
+pub(super) const SYSTEM: &str = "remodel-settings";
 
 /// "Quit reModel?" and what becomes of a game by leaving it (`lead`, empty
 /// with none). Focus starts on Stay, so B twice never quits.
@@ -36,7 +38,6 @@ pub enum Panel {
     #[default]
     Esc,
     Slots,
-    Cheats,
 }
 
 /// What the panel says besides what the view does.
@@ -55,8 +56,6 @@ pub(super) const WHEEL: &str = crate::kit::limits::SIDE_EXTRA;
 /// What the cheats' page says about their lifetime.
 pub(super) const CHEATS_LEAD: &str = "Cheats are off each time a game starts. Saves made with one on are \
      marked. A cheat never changes the game's own settings or EEPROM.";
-/// What the Cheats row says in a network game.
-const NET: &str = "Not in a network game";
 
 fn slot_id(slot: u8) -> String {
     format!("slot{slot}")
@@ -141,14 +140,6 @@ fn borrowed(cx: &Cx, out: &mut Out, build: fn(&Cx, &mut Out), ids: &[&str]) -> V
     vec![Entry::Row(row)]
 }
 
-/// What the Cheats row says.
-pub(super) fn cheats_value(cx: &Cx) -> String {
-    match cx.view.cheats.iter().filter(|c| c.on).count() {
-        0 => "off".into(),
-        n => format!("{n} on"),
-    }
-}
-
 fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
@@ -162,14 +153,6 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     // would wait).
     if view.link.is_none() && !view.running {
         top.push(act(out, Row::action("photo", "Photo mode", "F8", false), || Action::Photo));
-    }
-    // Not in link play, whose machines are one window's.
-    if !view.cheats.is_empty() && view.link.is_none() {
-        top.push(if view.running {
-            Entry::Row(Row::link("cheats", "Cheats", "").unavailable(NET))
-        } else {
-            to(out, Row::link("cheats", "Cheats", &cheats_value(cx)), Panel::Cheats)
-        });
     }
     let mut middle = Vec::new();
     if facts.stopped {
@@ -188,15 +171,22 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     middle.push(Entry::Row(picture));
     // (A game with a music board has the effects' level here.)
     middle.extend(borrowed(cx, out, sound::build, &["sfx_db"]));
-    let mut settings = Row::link("settings", "Settings", "");
+    let game = Row::link("settings", "Game settings", "");
+    out.wired.push(Wired {
+        id: "settings".into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
+    });
+    middle.push(Entry::Row(game));
+    let mut settings = Row::link(SYSTEM, "reModel settings", "");
     if let Some(n) = facts.waiting.filter(|n| *n > 0) {
         settings.control =
             Control::Link { value: "to set up".into(), chevron: true, confirm: false, attention: Some(n) };
     }
     out.wired.push(Wired {
-        id: "settings".into(),
+        id: SYSTEM.into(),
         keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
+        act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
     middle.push(Entry::Row(settings));
     let mut last = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
@@ -247,6 +237,18 @@ fn cheats(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
     vec![rows.collect()]
 }
 
+/// Game settings' Cheats chapter: the panel's rows as a page.
+pub(super) fn cheat_page(cx: &Cx, out: &mut Out) {
+    let mut rows: Vec<Entry> = cheats(cx, out).into_iter().flatten().collect();
+    for entry in &mut rows {
+        if let Entry::Row(r) = entry {
+            r.help = "On until the game is started again.".into();
+        }
+    }
+    out.group("", rows);
+    out.note(CHEATS_LEAD);
+}
+
 /// The panel's page `panel`, its rows wired into `out`.
 pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> SidePanel {
     let view = cx.view;
@@ -254,7 +256,6 @@ pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> Side
         // (A network game runs on underneath.)
         Panel::Esc => (if view.running { "Menu" } else { "Paused" }, main_blocks(cx, facts, out), ""),
         Panel::Slots => ("Save slots", slots(cx, facts), ""),
-        Panel::Cheats => ("Cheats", cheats(cx, out), CHEATS_LEAD),
     };
     SidePanel {
         game: super::title(view).unwrap_or("reModel").into(),

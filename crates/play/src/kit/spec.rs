@@ -184,7 +184,7 @@ pub enum Scope {
     /// Nothing to save (a link, a fact).
     #[default]
     None,
-    /// Can be saved per game: Save for… applies.
+    /// Can be a game's own.
     PerGame,
     /// Player-wide: drawn "Same for every game".
     EveryGame,
@@ -612,7 +612,7 @@ pub enum Over {
     Question(Question),
 }
 
-/// The Overlay list: Save for…, a List's choices, a Binding's options, search.
+/// The Overlay list: a List's choices, a Binding's options, search.
 #[derive(Clone, Debug, Default)]
 pub struct List {
     pub title: String,
@@ -635,7 +635,7 @@ pub enum ListItem {
         value: String,
         tick: bool,
     },
-    /// A row in the list (Save for…'s "All changed rows" switch).
+    /// A row in the list.
     Row(OverRow),
     Rule,
 }

@@ -1,12 +1,11 @@
 //! Tuning over the game: the kit's live dock with the settings that are judged
 //! on the picture. A cell is the settings screen's own row (same id), so
-//! changing, marking and "Save for…" work as they do there; Edge smoothing is
+//! changing, marking and "Undo" work as they do there; Edge smoothing is
 //! one cell for the two keys only one of which can be on.
 
 use super::{picture, screen, Cx, Did, Keys, Out};
 use crate::kit::spec::{self, Control, Entry, Row};
 use crate::kit::Value;
-use crate::settings::GameSettings;
 
 /// Each tab and its cells.
 const TABS: [(&str, &[&str]); 5] = [
@@ -26,7 +25,6 @@ const SMOOTHING_KEYS: Keys = &["aa", "temporal"];
 pub(super) const OVER: &str = "tune-over";
 /// The Rendering tab's place.
 pub(super) const RENDERING: usize = 4;
-pub(super) const COMPARE: &str = "compare";
 pub(super) const PANEL: &str = "picture";
 
 /// A change the dock made, for View to take back.
@@ -40,13 +38,6 @@ pub(super) struct Undo {
     pub open: bool,
 }
 
-/// A setting changed since the dock was opened.
-pub(super) struct Changed {
-    pub id: String,
-    pub name: String,
-    pub keys: Vec<&'static str>,
-}
-
 /// The dock while it is up.
 pub(super) struct Tune {
     pub tab: usize,
@@ -56,43 +47,12 @@ pub(super) struct Tune {
     /// on the Esc panel).
     pub from: String,
     pub from_page: bool,
-    /// The cells changed since the dock opened. Which of them still differ
-    /// is for [`Tune::differing`].
-    pub visit: Vec<Changed>,
     pub undo: Option<Undo>,
-    /// The settings as the dock opened, but for what was saved since.
-    pub start: Option<Box<GameSettings>>,
-    /// `start` as it was before the last save, for its Undo.
-    pub before_save: Option<Box<GameSettings>>,
 }
 
 impl Tune {
     pub fn new(tab: usize, from: &str, from_page: bool) -> Tune {
-        Tune {
-            tab,
-            hidden: false,
-            compare: false,
-            from: from.into(),
-            from_page,
-            visit: Vec::new(),
-            undo: None,
-            start: None,
-            before_save: None,
-        }
-    }
-
-    /// The keys and names of the visit's cells that are not as they were: a
-    /// change taken back is none.
-    pub fn differing(&self, now: &GameSettings) -> (Vec<&'static str>, Vec<String>) {
-        let (mut keys, mut names) = (Vec::new(), Vec::new());
-        let Some(start) = &self.start else { return (keys, names) };
-        for c in &self.visit {
-            if c.keys.iter().any(|k| now.get(k) != start.get(k)) {
-                keys.extend(c.keys.iter().copied());
-                names.push(c.name.clone());
-            }
-        }
-        (keys, names)
+        Tune { tab, hidden: false, compare: false, from: from.into(), from_page, undo: None }
     }
 }
 
@@ -229,7 +189,7 @@ pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
             rows
         }
         _ => {
-            screen::build(cx, out);
+            screen::dock(cx, out);
             take_rows(out)
         }
     };

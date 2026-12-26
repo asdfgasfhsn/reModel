@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
+use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, StepBack, Steps};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -175,10 +175,8 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),
                 Control::Info { .. } | Control::Nothing => {}
             }
-            if row.scope == Scope::PerGame {
-                h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
-            } else if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, "Follow Settings", Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
                 out.note = remove_note(place);
@@ -186,8 +184,8 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         }
         // (One that can't be changed now can still be taken back.)
         Focused::Row(row) => {
-            if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, "Follow Settings", Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
                 out.note = remove_note(place);
@@ -284,8 +282,8 @@ fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
         }
         _ => {}
     }
-    if row.is_some_and(|r| r.scope == Scope::PerGame) {
-        h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+    if row.is_some_and(|r| r.changed.is_some()) {
+        h.push(one(Press::SaveFor, "Follow Settings", Rank::Normal));
     }
     if let Some(what) = &d.triggers {
         let caps = vec![cap(Press::SubPrev, source), cap(Press::SubNext, source)];

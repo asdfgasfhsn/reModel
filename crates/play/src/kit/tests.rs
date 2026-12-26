@@ -711,7 +711,7 @@ fn every_pad_action_has_a_key() {
     let mut r = Rig::page(vec![changed]);
     let shift = egui::Modifiers::SHIFT;
     let ctrl = egui::Modifiers::COMMAND;
-    let save = vec![Event::SaveFor("s".into())];
+    let save = vec![Event::Remove("s".into())];
     assert_eq!(r.pad(Nav::Saves), save);
     assert_eq!(r.press(egui::Key::S), save);
     assert_eq!(r.pad(Nav::NextGroup), vec![Event::Section(1)]);
@@ -728,32 +728,17 @@ fn every_pad_action_has_a_key() {
 }
 
 #[test]
-fn a_pads_x_opens_save_for_or_takes_back_what_cant_be_saved() {
-    let mut binding = Row::switch("d", "Bound", ["Off", "On"], 0).changed("This game");
-    binding.scope = super::spec::Scope::None;
+fn x_hands_back_a_games_own_value_and_is_named_only_then() {
     let mut r = Rig::page(vec![
         Row::switch("a", "Every", ["Off", "On"], 0).every_game(),
-        Row::switch("b", "Off", ["Off", "On"], 0).saved_per_game().unavailable("No"),
-        Row::switch("c", "Changed", ["Off", "On"], 0).changed("Driving games"),
-        binding,
+        Row::switch("c", "Changed", ["Off", "On"], 0).changed("This game"),
     ]);
-    let hinted = |r: &Rig, what: &str| r.kit.log.texts.iter().any(|t| t.text == what);
-    let neither = |r: &Rig| !hinted(r, "Remove") && !hinted(r, "Save for…");
+    let hinted = |r: &Rig| r.kit.log.texts.iter().any(|t| t.text == "Follow Settings");
     assert_eq!(r.pad(Nav::Saves), vec![]);
-    assert!(neither(&r));
+    assert!(!hinted(&r));
     r.pad(Nav::Down);
-    assert_eq!(r.pad(Nav::Saves), vec![]);
-    assert_eq!(r.pad(Nav::Right), vec![]);
-    assert!(neither(&r));
-    r.pad(Nav::Down);
-    assert!(hinted(&r, "Save for…"));
-    assert_eq!(r.pad(Nav::Saves), vec![Event::SaveFor("c".into())]);
-    // The keyboard's note names where the value is set.
-    r.press(egui::Key::ArrowLeft);
-    assert!(hinted(&r, "Del: remove driving games' setting"));
-    r.pad(Nav::Down);
-    assert!(hinted(&r, "Remove") && !hinted(&r, "Save for…"));
-    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("d".into())]);
+    assert!(hinted(&r));
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("c".into())]);
 }
 
 #[test]
@@ -1149,7 +1134,7 @@ fn several_presses_in_a_frame_act_in_order() {
     let mut r = Rig::page(kinds_rows());
     assert_eq!(r.frame(&[Nav::Down, Nav::Accept], Vec::new()), set("switch", 1));
     r.idle();
-    assert_eq!(r.frame(&[Nav::Up, Nav::Saves], Vec::new()), vec![Event::SaveFor("stepper".into())]);
+    assert_eq!(r.frame(&[Nav::Up, Nav::Accept], Vec::new()), set("stepper", 0));
 }
 
 #[test]
@@ -1478,19 +1463,6 @@ fn a_opens_a_long_list_in_the_dock() {
     assert!(!r.kit.holds_keys(), "B closes the list, not the dock");
 }
 
-/// N7: "Save for…" is about the focused cell, from the pad and keys alike.
-#[test]
-fn x_in_the_dock_is_about_the_focused_cell() {
-    let mut r = dock_rig();
-    r.pad(Nav::Right);
-    let save = vec![Event::SaveFor("b".into())];
-    assert_eq!(r.pad(Nav::Saves), save);
-    assert_eq!(r.press(egui::Key::S), save);
-    let hint = r.find("Save for…");
-    assert_eq!(r.click(hint), save);
-    assert_eq!(r.on(), "b");
-}
-
 /// N8: a tap on a trigger is Compare on or off, a hold sweeps the divider,
 /// from any cell.
 #[test]
@@ -1624,10 +1596,11 @@ fn a_cell_that_cant_change_takes_the_focus_and_does_nothing() {
     let off = Row::stepper("o", "Off cell", &["a", "b"], 0).saved_per_game().unavailable("Frame is off");
     let mut r = Rig::new(dock_screen(dock_of(vec![off.changed("This game")])));
     assert_eq!(r.on(), "o");
-    for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::Accept, Nav::Saves] {
+    for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::Accept] {
         assert_eq!(r.pad(nav), vec![], "{nav:?}");
     }
-    assert!(!r.kit.painted("Save for…"));
+    // (X still hands back the game's own value.)
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("o".into())]);
     assert!(r.kit.painted_part("Frame is off."), "the help says why");
 }
 

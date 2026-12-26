@@ -1,52 +1,44 @@
-//! Game: the machine's own menus, what a link game starts with and the rows
-//! for testing reModel.
+//! A game's Cabinet and Players chapters, and the rows for testing reModel.
 
-use super::{Cx, Did, Out};
+use super::{seated, Cx, Did, Out, PLAYERS, PLAYERS_HELP};
 use crate::kit::spec::Row;
 use crate::menu::{Action, View};
 
-/// The section has more than the rows for testing, or a game to test.
-pub(super) fn has_own_rows(view: &View) -> bool {
-    view.playing.is_some() || view.game.and_then(|g| crate::link::play_for(g.id)).is_some()
+/// Its free play setting is one reModel knows.
+fn coins(view: &View) -> bool {
+    view.game.and_then(|g| crate::link::play_for(g.id)).is_some_and(|p| p.free_play.is_some())
 }
 
-pub(super) fn build(cx: &Cx, out: &mut Out) {
+/// The Cabinet chapter has a row.
+pub(super) fn has_cabinet(view: &View) -> bool {
+    view.playing.is_some() || coins(view)
+}
+
+/// The Players chapter has a row.
+pub(super) fn has_players(view: &View) -> bool {
+    view.game.and_then(|g| crate::link::play_for(g.id)).is_some() || seated(view)
+}
+
+/// What the cabinet's operator would set.
+pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
     let playing = view.playing.is_some();
     let alone = !view.running && view.link.is_none();
-    let link = view.game.and_then(|g| crate::link::play_for(g.id));
     let mut rows = Vec::new();
+    if coins(view) {
+        let list = crate::link::FreePlay::ALL.iter().map(|f| (*f, f.label().to_string())).collect();
+        let help = "Free play starts without coins, from the next start. In a network game the host's counts.";
+        rows.push(
+            out.pick(cx, ("free_play", "Coins"), &["free_play"], list, &s.free_play, help, |t, v| t.s.free_play = v),
+        );
+    }
     if playing && alone {
-        let (id, help) = (("operator", "Operator menu"), "The arcade's own test menu. It ends the game in progress.");
+        let (id, help) = (("operator", "Test menu"), "The arcade's own test menu. It ends the game in progress.");
         rows.push(out.row(cx, Row::action(id.0, id.1, "", true).help(help), &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.actions.push(Action::Operator);
             }
         }));
-    }
-    if link.is_some_and(|p| p.free_play.is_some()) {
-        let list = crate::link::FreePlay::ALL.iter().map(|f| (*f, f.label().to_string())).collect();
-        let help = "Start without coins, from the next start. In a network game the host's counts.";
-        rows.push(
-            out.pick(cx, ("free_play", "Free play"), &["free_play"], list, &s.free_play, help, |t, v| {
-                t.s.free_play = v
-            }),
-        );
-    }
-    if link.is_some() {
-        let list = (0..=6u32)
-            .map(|n| {
-                let name = match n {
-                    0 => "Automatic".to_string(),
-                    1 => "1 frame".to_string(),
-                    n => format!("{n} frames"),
-                };
-                (n, name)
-            })
-            .collect::<Vec<_>>();
-        let help = "For games you host. More frames mean fewer holds and later controls.";
-        let id = ("net_delay", "Input delay when hosting");
-        rows.push(out.pick(cx, id, &["net_delay"], list, &(s.net_delay as u32), help, |t, v| t.s.net_delay = v as _));
     }
     if playing && !view.running {
         let (id, help) =
@@ -55,12 +47,63 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
             t.ask_factory |= matches!(did, Did::Activate);
         }));
     }
-    out.group("Machine", rows);
-    testing(cx, out);
+    out.group("", rows);
 }
 
-/// The rows for testing reModel: at the foot of Game, or of System where
-/// there is no Game.
+/// Who plays, and what a game for two or more machines takes.
+pub(super) fn players(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    if seated(view) {
+        let row = Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP);
+        let row = out.row(cx, row, &[], |_, _| {});
+        out.group("This cabinet", vec![row]);
+    }
+    if view.game.and_then(|g| crate::link::play_for(g.id)).is_none() {
+        return;
+    }
+    let mut here = Vec::new();
+    // Two machines share a window: over a game, only when two are linked.
+    if cx.can_link() && (view.playing.is_none() || view.link == Some(2)) {
+        let (id, help) = (("link_layout", "Layout for two"), "How two players share the window.");
+        let list = crate::link::Layout::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
+        here.push(out.pick(cx, id, &["link_layout"], list, &s.link_layout, help, |t, v| t.s.link_layout = v));
+    }
+    if cx.can_link() && !cx.playing_alone() {
+        let (id, help) = (("link_audio", "Sound in link play"), "Which of the linked machines you hear.");
+        let list = crate::link::Audio::ALL.iter().map(|a| (*a, a.label().to_string())).collect();
+        here.push(out.pick(cx, id, &["link_audio"], list, &s.link_audio, help, |t, v| t.s.link_audio = v));
+        let (id, help) = (
+            ("link_pack", "Texture pack in link play"),
+            "Which of the split screen's views draw the pack. The game is the same either way.",
+        );
+        here.push(if !s.pack {
+            out.unavailable(cx, id, &["link_pack"], "Texture pack is off", help)
+        } else {
+            let mut list = crate::link::PackViews::choices(view.link.unwrap_or(4));
+            if !list.iter().any(|o| o.0 == s.link_pack) {
+                list.push((s.link_pack, format!("Views {}", s.link_pack.name())));
+            }
+            out.pick(cx, id, &["link_pack"], list, &s.link_pack, help, |t, v| t.s.link_pack = v)
+        });
+    }
+    out.group("On this screen", here);
+    let list = (0..=6u32)
+        .map(|n| {
+            let name = match n {
+                0 => "Automatic".to_string(),
+                1 => "1 frame".to_string(),
+                n => format!("{n} frames"),
+            };
+            (n, name)
+        })
+        .collect::<Vec<_>>();
+    let help = "For games you host. More frames mean fewer holds and later controls.";
+    let id = ("net_delay", "Input delay when hosting");
+    let delay = out.pick(cx, id, &["net_delay"], list, &(s.net_delay as u32), help, |t, v| t.s.net_delay = v as _);
+    out.group("Over a network", vec![delay]);
+}
+
+/// The rows for testing reModel, at the foot of System.
 pub(super) fn testing(cx: &Cx, out: &mut Out) {
     let s = cx.s;
     let list = vec![(false, "Native".to_string()), (true, "Game's chip".to_string())];

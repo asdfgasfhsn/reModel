@@ -142,7 +142,6 @@ pub enum Event {
     /// A section or a sub-tab chosen.
     Section(usize),
     SubTab(usize),
-    SaveFor(String),
     /// Remove this game's own value.
     Remove(String),
     Undo,

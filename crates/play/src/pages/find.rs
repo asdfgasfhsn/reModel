@@ -5,7 +5,7 @@ use super::Section;
 use crate::kit::spec::{List, ListItem};
 
 /// The names rows had, for those who know them.
-const OLD_NAMES: [(&str, &str); 10] = [
+const OLD_NAMES: [(&str, &str); 18] = [
     ("temporal", "temporal smoothing"),
     ("shading", "lighting"),
     ("bloom", "glow"),
@@ -15,7 +15,15 @@ const OLD_NAMES: [(&str, &str); 10] = [
     ("hud_edges", "wide screens"),
     ("steer_smooth", "smoothing"),
     ("net_delay", "input delay (hosting)"),
+    ("link_pack", "pack in link play"),
     ("fine", "advanced"),
+    ("frame", "frame"),
+    ("lighting", "frame lighting"),
+    ("bezel_wide", "frame fit"),
+    ("free_play", "free play"),
+    ("operator", "operator menu"),
+    ("link_layout", "link play layout"),
+    ("link_audio", "link play sound"),
 ];
 
 /// The most rows listed.

@@ -7129,9 +7129,14 @@ impl Play {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
                 None => menu::Keeps::default(),
             };
-            let inherit = of_menu.map(|id| self.inherit_for(id));
+            // (Settings, opened from the pause menu, are the system's.)
+            let system_mode = self.menu.system;
+            let inherit = of_menu.filter(|_| !system_mode).map(|id| self.inherit_for(id));
+            let system_view = (system_mode && self.menu.open).then(|| self.system_view());
+            let system_values = system_mode.then(|| self.settings.system_for(""));
             if self.menu.on_pages() {
-                self.menu.pages.refresh(&mut self.settings, self.session.as_ref().map(|s| s.game.id));
+                let set = self.session.as_ref().filter(|_| !system_mode).map(|s| s.game.id);
+                self.menu.pages.refresh(&mut self.settings, set);
             }
             let cheats = self.session.as_ref().map(|s| s.cheat_rows()).unwrap_or_default();
             let g = self.gpu.as_mut().unwrap();
@@ -7157,7 +7162,7 @@ impl Play {
                 has_wings,
                 shape,
                 inherit: inherit.as_ref(),
-                system: None,
+                system: system_view.as_ref(),
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
                 run_ahead_room: room,
@@ -7252,7 +7257,7 @@ impl Play {
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
-            let mut values = self.values.clone();
+            let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
             let mut fullscreen = self.settings.fullscreen;
             let mut overlay_pref = self.overlay_set;
             let mut vrr_pref = vrr_now;
@@ -7260,7 +7265,7 @@ impl Play {
             let no_game = self.session.is_none();
             let alone =
                 game.as_ref().is_some_and(|j| j.link.is_none()) && self.session.as_ref().is_some_and(|s| !s.preview);
-            let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
+            let mut bindings = self.session.as_mut().filter(|_| !system_mode).map(|s| &mut s.bindings);
             let scale = g.window.scale_factor() as f32;
             let size = [g.config.width, g.config.height];
             menu.pages.has_game = menu.on_pages() && alone;
@@ -7336,7 +7341,13 @@ impl Play {
             self.set_overlay(overlay_pref);
             self.set_vrr(vrr_pref);
             if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
-                self.keep_values(set, values);
+                match &system_values {
+                    Some(before) => {
+                        self.keep_system_values(values, before);
+                        self.use_values(set);
+                    }
+                    None => self.keep_values(set, values),
+                }
             }
         }
         self.menu_cue(cue);
@@ -7464,13 +7475,28 @@ impl Play {
                     }
                 }
                 menu::Action::Quit => self.quit(el),
-                // System settings are the launcher's.
-                menu::Action::ChooseFolder(..)
-                | menu::Action::Launcher(..)
-                | menu::Action::Horizon(..)
-                | menu::Action::Motion(..)
-                | menu::Action::Startup(..)
-                | menu::Action::PreviousPlace => {}
+                // The folders and the place before are the launcher's.
+                menu::Action::ChooseFolder(..) | menu::Action::PreviousPlace => {}
+                menu::Action::Launcher(style) => {
+                    self.settings.launcher = style;
+                    self.settings.save();
+                    self.launcher.set_style(style);
+                }
+                menu::Action::Horizon(floor) => {
+                    self.settings.horizon = floor;
+                    self.settings.save();
+                }
+                menu::Action::Motion(c) => {
+                    self.settings.motion = c;
+                    self.settings.save();
+                    if let Some(g) = &self.gpu {
+                        kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
+                    }
+                }
+                menu::Action::Startup(startup) => {
+                    self.settings.startup = startup;
+                    self.settings.save();
+                }
                 menu::Action::MenuSounds(on) => {
                     self.settings.menu_sounds = on;
                     self.settings.save();
@@ -11262,20 +11288,14 @@ mod menu_close_tests {
                     None => r.play.keep_system_values(v, &before),
                 }
             };
-            // Del; or on a pad X, and the list's last line.
+            // Del; or on a pad X.
             if pad {
-                use launcher::Nav::{Accept, Down, Saves};
-                for nav in [Saves, Down, Down, Accept] {
-                    r.play.navs = vec![(nav, false)];
-                    r.frame(None);
-                    keep(&mut r);
-                    r.frame(None);
-                    keep(&mut r);
-                }
+                r.play.navs = vec![(launcher::Nav::Saves, false)];
+                r.frame(None);
             } else {
                 r.frame(Some(egui::Key::Delete));
-                keep(&mut r);
             }
+            keep(&mut r);
             let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
             assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());
             assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
