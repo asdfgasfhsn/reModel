@@ -8288,6 +8288,19 @@ impl Play {
             ink: (flat.floor_dots && follows.is_some()).then_some(backdrop::Ink { colours: floor.roles, shift }),
         };
         core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
+        // Print's Settings stands on the quiet ground, as the other places do.
+        let scene = (self.menu.open && flat.floor_dots).then(|| {
+            let kind = self.launcher.selected().map(|g| g.kind);
+            let colours = horizon::roles(&look::pal(), kind, true);
+            let ink = Some(backdrop::Ink { colours, shift: 0.0 });
+            scene_ground(g, &backdrop::Params { ink, ..params })
+        });
+        if scene.is_none() {
+            if let Some((t, _)) = g.scene.take() {
+                g.drawer.core().egui.free_texture(&t.id);
+            }
+        }
+        look::set_scene(scene);
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).
