@@ -413,6 +413,11 @@ impl Menu {
         self.toast(Level::Warn, text);
     }
 
+    /// Errors said of what has since left the screen go with it.
+    pub fn dismiss_errors(&mut self) {
+        self.toasts.dismiss_errors();
+    }
+
     /// Like `notify`, as an error: it stays until dismissed (a click, or
     /// opening the menu).
     pub fn error(&mut self, text: impl Into<String>) {

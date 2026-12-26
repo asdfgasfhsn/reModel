@@ -18,8 +18,9 @@ pub enum Focused<'a> {
     Row(&'a Row),
     /// A Device card's button, by its words.
     Device(&'static str),
-    /// A save slot's card, with or without a save in it.
-    Slot { empty: bool },
+    /// A save slot's card: with or without a save in it, and what the page
+    /// says A does with it.
+    Slot { empty: bool, verb: Option<&'static str> },
     Button(&'a str),
     Text,
     Nothing,
@@ -204,12 +205,12 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Focused::Nothing => {}
         Focused::Device(_) => h.push(one(Press::Accept, "Choose", Rank::Normal)),
         // (An empty slot of the panel is saved to at once.)
-        Focused::Slot { empty } => {
+        Focused::Slot { empty, verb } => {
             let what = match layout {
                 Layout::Side(_) if empty => "Save here",
                 _ => "Open",
             };
-            h.push(one(Press::Accept, what, Rank::Normal));
+            h.push(one(Press::Accept, verb.unwrap_or(what), Rank::Normal));
         }
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)

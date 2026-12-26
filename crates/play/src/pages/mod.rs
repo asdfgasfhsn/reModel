@@ -545,6 +545,10 @@ enum Quitting {
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
+    /// The page stands under the launcher's header, and the last one drawn
+    /// there, to be seen leaving.
+    below: bool,
+    ghost: Option<Screen>,
     kit: Kit,
     /// The player's wheel force: the screens show it and the game drives it.
     pub wheel: crate::wheel_force::Force,
@@ -788,13 +792,34 @@ impl Pages {
     /// The launcher's header stands over the page: see
     /// [`crate::kit::Kit::set_below_header`].
     pub fn set_below_header(&mut self, at: Option<f32>) {
+        self.below = at.is_some();
         self.kit.set_below_header(at);
+    }
+
+    /// Draw the page that was left, `at` across, on its way out.
+    pub fn show_leaving(&mut self, ctx: &egui::Context, at: f32) {
+        let Some(screen) = &self.ghost else { return };
+        self.kit.set_below_header(Some(at));
+        self.kit.set_leaving(true);
+        self.kit.show(ctx, screen, &Input::default());
+        self.kit.set_leaving(false);
+        ctx.request_repaint();
+    }
+
+    /// The page that was left is gone from the window.
+    pub fn drop_leaving(&mut self) {
+        if self.ghost.take().is_some() {
+            self.kit.hide();
+        }
     }
 
     /// The screen is put away (and [`Pages::show`] not run again until it is
     /// opened).
     pub fn hide(&mut self) {
-        self.kit.hide();
+        // (A page still to be seen leaving keeps its focus and scroll.)
+        if self.ghost.is_none() {
+            self.kit.hide();
+        }
         self.wheel.listen(false);
         (self.panel, self.slot) = (None, None);
         self.tune = None;
@@ -1381,6 +1406,7 @@ impl Pages {
                 }
             }
         }
+        self.ghost = self.below.then(|| screen.clone());
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown =
             self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers, ..Input::default() });

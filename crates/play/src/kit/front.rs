@@ -86,6 +86,8 @@ pub struct Wall {
     pub line: (String, String),
     /// The first row shown, when they scroll.
     pub first_row: usize,
+    /// The chosen tile's picture is on its way here: its place stands empty.
+    pub away: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +174,13 @@ impl Kit {
             accent: None,
             under_header: false,
         };
+        // A layer egui has not seen is only measured on its first frame, and
+        // shows nothing: the pages' is made ready here, under the front.
+        let pages = Id::unique("kit");
+        if egui::AreaState::load(ctx, pages).is_none() {
+            let empty = egui::Area::new(pages).order(egui::Order::Middle).fixed_pos(full.min);
+            empty.show(ctx, |_| {});
+        }
         let mut out = Vec::new();
         let at = cx.st.marquee.go(ctx, front.place);
         cx.st.together.shown(matches!(front.body, Body::Together(_)), time);
@@ -183,9 +192,10 @@ impl Kit {
             // The chosen one last, over the others' edges.
             let others = front.beside.iter().map(|(i, b)| (*i, b));
             for (i, body) in others.chain([(front.place, &front.body)]) {
-                let dx = (i as f32 - at) * step;
+                let Some(slot) = cx.st.marquee.slot(i) else { continue };
+                let dx = (slot - at) * step;
                 let r = pane.translate(vec2(dx, 0.0));
-                let shown = marquee::strength(i, at);
+                let shown = marquee::strength(slot, at);
                 let current = i == front.place;
                 if r.right() <= full.left() || r.left() >= full.right() || (!current && shown <= 0.0) {
                     continue;
@@ -282,12 +292,8 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
                 }
             }
         }
-        Body::Settings => {
-            let s = cx.s;
-            let pen = Pen::new(ui, s, cx.log);
-            pen.p.rect_filled(pane.shrink(1.0), 0.0, pen::PANEL);
-            pen.p.rect_stroke(pane.shrink(1.0), 0.0, egui::Stroke::new(1.0, pen::EDGE), egui::StrokeKind::Inside);
-        }
+        // (The menu's own page, drawn over this as it comes and goes.)
+        Body::Settings => {}
     }
 }
 
@@ -298,10 +304,11 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
     let text = |t: &str| pen.width(t, look(grid::TEXT, Face::Regular, pen::TEXT_2));
     // The kit's own measure of an entry, and its gap between two.
     let wide = |h: &Hint| pen.cap_width(&h.cap) + 7.0 * s + text(&h.what) + 20.0 * s;
-    // Too many, or too wide: what only says how to move goes, the first first.
+    // Too many, or too wide: what only says how to move goes, the last first
+    // (Version has its arrows beside it; Channel is what a stranger needs).
     let mut shown: Vec<&Hint> = front.hints.iter().collect();
     while shown.len() > HINTS || shown.iter().map(|h| wide(h)).sum::<f32>() - 20.0 * s > right - left {
-        let Some(at) = shown.iter().position(|h| h.spare) else { break };
+        let Some(at) = shown.iter().rposition(|h| h.spare) else { break };
         shown.remove(at);
     }
     let hints = shown
@@ -439,8 +446,9 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     // The first column on the frame's left edge, whatever the count.
     // Where rows scroll, the whole height is used: from the top, or at the
     // end from the bottom, so that the row left behind shows its edge.
+    // (From the top, however few: the rows do not move as a filter does.)
     let y = if !f.scroll {
-        area.top() + ((area.height() - block) / 2.0).max(0.0)
+        area.top()
     } else if first + shown_rows >= f.rows && first > 0 {
         area.bottom() - block
     } else {
@@ -461,14 +469,18 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     let mut pen = Pen::new(ui, s, cx.log);
     let whole = pen.p.clone();
     // (A row cut off at an edge; the focus ring has its little room.)
-    pen.p = whole.with_clip_rect(area.expand(4.0 * s).intersect(whole.clip_rect()));
+    // (At the sides the chosen tile's growth goes into the frame's margin.)
+    let margin = poster::FOCUS_MORE / 2.0 * s;
+    pen.p = whole.with_clip_rect(area.expand2(vec2(margin + 4.0 * s, 4.0 * s)).intersect(whole.clip_rect()));
     // The focused one is drawn last, over its neighbours, inside the area.
     let big = (n > 0).then(|| {
         let r = rect_of(cursor);
-        let size = r.size() * poster::focus_scale(f.w);
+        // Grown about its own middle, so that it covers its neighbours
+        // evenly; never taller than there is room for.
+        let size = r.size() * poster::focus_scale(f.w).min(area.height() / r.height()).max(1.0);
         let inside = |c: f32, half: f32, lo: f32, hi: f32| c.clamp(lo + half, (hi - half).max(lo + half));
         let c = pos2(
-            inside(r.center().x, size.x / 2.0, area.left(), area.right()),
+            inside(r.center().x, size.x / 2.0, area.left() - margin, area.right() + margin),
             inside(r.center().y, size.y / 2.0, area.top(), area.bottom()),
         );
         Rect::from_center_size(c, size)
@@ -490,7 +502,11 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     if let Some(r) = big {
         pen.p
             .add(egui::epaint::RectShape::filled(r, 4.0 * s, Color32::from_black_alpha(180)).with_blur_width(24.0 * s));
-        poster::draw(&mut pen, r, &w.tiles[cursor]);
+        if w.away {
+            pen.fill(r, 4.0, pen::SCREEN_BEHIND);
+        } else {
+            poster::draw(&mut pen, r, &w.tiles[cursor]);
+        }
         pen.focus(r, 4.0, false);
         if !cx.inert {
             cx.st.tile = Some(r);

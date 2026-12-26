@@ -68,7 +68,7 @@ pub struct GamePage {
     pub(super) host: Option<(&'static str, std::net::SocketAddr, String)>,
     /// How many of the game's save files there are, for `used_for`.
     used: usize,
-    used_for: Option<&'static str>,
+    pub(super) used_for: Option<&'static str>,
 }
 
 impl GamePage {

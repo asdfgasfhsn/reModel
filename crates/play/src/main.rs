@@ -2529,6 +2529,12 @@ struct Play {
     /// A start from the launcher under way, a return to it, and where the
     /// launcher last showed its chosen game.
     starting: Option<starting::Starting>,
+    /// Asked for in the launcher, to be loaded once its picture is up.
+    pending: Option<(String, library::Start, usize)>,
+    /// What the launcher showed last ([`launcher::Launcher::in_front`]).
+    in_front: Option<(launcher::Section, bool, Option<&'static str>)>,
+    /// The frame just drawn showed its picture whole: load after presenting.
+    load_now: bool,
     returning: Option<starting::Returning>,
     shown_at: Option<starting::Shown>,
     /// The menus' sounds.
@@ -3612,6 +3618,9 @@ impl Play {
                 let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
                 let why = e.to_string().replace(&folder, "");
                 self.menu.error(match launcher::broken_file(&why) {
+                    Some(broken) if broken.ends_with("missing files") => {
+                        format!("{title} can't start: {broken}. Get the complete set.")
+                    }
                     Some(broken) => format!("Can't start {title}. {broken}."),
                     None => format!("Can't start {title}: {why}"),
                 });
@@ -7823,6 +7832,13 @@ impl Play {
         let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
         self.stats.note_acquire(acquire, refresh);
         self.note_cost(ran, emulate_time, Duration::ZERO, draw_time);
+        let in_front = Some(self.launcher.in_front());
+        if self.launcher.open && std::mem::replace(&mut self.in_front, in_front).is_some_and(|w| Some(w) != in_front) {
+            self.menu.dismiss_errors();
+        }
+        if std::mem::take(&mut self.load_now) {
+            self.start_pending();
+        }
         for action in actions {
             match action {
                 launcher::Action::Play { set, from } => self.play_from_launcher(&set, from, 0),
@@ -7966,32 +7982,62 @@ impl Play {
         self.launcher_seen = true;
     }
 
+    /// Why the save `from` would not load, if one was asked for.
+    fn cannot_start(&self, set: &str, from: library::Start) -> Option<String> {
+        let path = match from {
+            library::Start::New => return None,
+            library::Start::Resume => resume_path(set),
+            library::Start::Before => saves::before_file(set),
+            library::Start::Slot(n) => saves::slot_file(set, n),
+        };
+        saves::cannot_load_at(&path).map(String::from)
+    }
+
     /// Start `set` from the launcher (`players` machines linked on one
     /// screen, or 0 for a single game).
     fn play_from_launcher(&mut self, set: &str, from: library::Start, players: usize) {
+        // A place that can't be loaded is never started over unasked: stay,
+        // and say why.
+        if let Some(why) = self.cannot_start(set, from) {
+            self.launcher.read_places(saves::dir);
+            return self.menu.error(why);
+        }
+        // The press is answered at once: the picture grows under the game's
+        // name, and the load, which holds the screen still, comes after.
+        let Ok(game) = romset::games::find(set) else { return };
+        let shown = self.shown_at.take().filter(|w| w.set == set);
+        let now = self.started.elapsed().as_secs_f64();
+        self.returning = None;
+        self.starting = Some(starting::Starting {
+            cover: starting::Cover::press(now, self.reduced_motion()),
+            words: format!("Starting {}", game.title),
+            kind: game.kind,
+            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
+            picture: shown.and_then(|w| w.picture),
+        });
+        self.pending = Some((set.to_string(), from, players));
+    }
+
+    /// Load what [`Self::play_from_launcher`] was asked for.
+    fn start_pending(&mut self) {
+        let Some((set, from, players)) = self.pending.take() else { return };
+        // (Leaving the launcher's preview would take the cover with it.)
+        let cover = self.starting.take();
         self.launcher.open = false;
         self.launcher_bindings = None;
         self.set_menu(false);
         self.session = None;
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
-        let shown = self.shown_at.take();
-        self.returning = None;
-        self.start_game_n(set, from, players);
+        self.start_game_n(&set, from, players);
         let Some(s) = &self.session else { return };
-        self.preview.failed.remove(set);
+        self.preview.failed.remove(&set);
         // (A state loaded has no start-up to cover; Continue with nothing
         // saved starts from power-on, and has.)
         let first = romset::games::first_picture::first_picture(s.game.id, s.game.parent);
         let wait = first.filter(|_| s.machine.frames == 0 && self.settings.startup == starting::Setting::Covered);
-        let words = format!("Starting {}", s.game.title);
-        let shown = shown.filter(|w| w.set == set);
-        let now = self.started.elapsed().as_secs_f64();
-        self.starting = Some(starting::Starting {
-            cover: starting::Cover::new(now, wait, self.reduced_motion()),
-            words,
-            kind: s.game.kind,
-            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
-            picture: shown.and_then(|w| w.picture),
+        self.starting = cover.map(|mut w| {
+            w.cover.loaded(wait);
+            w
         });
     }
 
@@ -8152,7 +8198,7 @@ impl Play {
             no_preview: failed.as_deref(),
             resume,
             cont,
-            menu_open: self.menu.open,
+            menu_open: self.menu.open || self.pending.is_some(),
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
@@ -8230,7 +8276,11 @@ impl Play {
             (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
             _ => None,
         };
-        let pad = std::mem::take(&mut self.navs);
+        let mut pad = std::mem::take(&mut self.navs);
+        // (A start on its way takes no second press.)
+        if self.pending.is_some() {
+            pad.clear();
+        }
         // System settings edit the system's values, a game's page the game's.
         let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };
         let mut values = before.clone();
@@ -8249,6 +8299,20 @@ impl Play {
         if back.is_none() {
             self.returning = None;
         }
+        // A start not yet loaded: its cover over the launcher.
+        let mut load_now = false;
+        let screen_now = l.screen;
+        let opening = self.starting.as_mut().filter(|_| self.pending.is_some()).and_then(|w| {
+            let look = w.cover.at(secs, 0, reduced)?;
+            load_now = w.cover.grown(secs);
+            let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
+            let to = kit::cover::rest(screen_now, aspect);
+            let from = if w.from == egui::Rect::ZERO { to } else { w.from };
+            let at = kit::cover::between(from, to, look.grow);
+            let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
+            Some((look, art, w.words.clone()))
+        });
+        self.load_now = load_now;
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
         // Once, on a first start: the way out of full screen, in the header.
         if self.tell_fullscreen && !covered && self.splash.done() {
@@ -8339,8 +8403,20 @@ impl Play {
                     _ => {}
                 }
             }
+            if under || !launcher.settings_leaving(ctx) {
+                if !under {
+                    menu.pages.drop_leaving();
+                }
+            } else if launcher.style() == library::Style::Channels {
+                menu.pages.show_leaving(ctx, launcher.settings_offset(ctx));
+            }
             if let Some((art, at, strength, dark)) = back {
                 kit::cover::paint(ctx, None, dark, Some((art, at, strength)), None);
+                ctx.request_repaint();
+            }
+            if let Some((look, art, words)) = &opening {
+                let words = kit::cover::Words { text: words, strength: look.words, line: None };
+                kit::cover::paint(ctx, None, look.veil, *art, Some(words));
                 ctx.request_repaint();
             }
             splash.ui(ctx);
@@ -8530,12 +8606,18 @@ impl Play {
             Some((None, true)) => " · run-ahead off (too slow)".to_string(),
             _ => String::new(),
         };
+        // The title is the game's name; the run's figures go with the overlay,
+        // for those who ask to see them.
+        let figures = self.overlay_set.mode != overlay::Mode::Off;
         if let Some(g) = &self.gpu {
             let title = match &self.session {
-                Some(s) if s.preview => format!("reModel · preview: {} · {status}", s.game.title),
-                Some(s) => format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height),
-                None if self.launcher.open => "reModel".to_string(),
-                None => format!("reModel: no game · {status}"),
+                Some(s) if !figures && !s.preview => format!("{} - reModel", s.game.title),
+                Some(s) if figures && s.preview => format!("reModel · preview: {} · {status}", s.game.title),
+                Some(s) if figures => {
+                    format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height)
+                }
+                None if figures && !self.launcher.open => format!("reModel: no game · {status}"),
+                _ => "reModel".to_string(),
             };
             g.window.set_title(&title);
         }
@@ -10206,6 +10288,9 @@ impl Play {
             playtime: playtime::Records::load(&settings::data_dir()),
             starting: None,
             returning: None,
+            pending: None,
+            in_front: None,
+            load_now: false,
             shown_at: None,
             place_kept: false,
             tell_fullscreen,

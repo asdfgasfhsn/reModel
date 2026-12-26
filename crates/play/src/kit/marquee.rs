@@ -35,6 +35,9 @@ pub struct State {
     rail_x: Value,
     rail_w: Value,
     chosen: usize,
+    /// In a jump past other places: the place left, and where in the row it
+    /// stands meanwhile, beside the new one.
+    stand: Option<(usize, usize)>,
     since: f64,
     /// The window the rail was placed in: in another it is put, not run.
     sized: (f32, f32),
@@ -88,10 +91,29 @@ impl State {
             (self.chosen, self.since, self.started) = (place, f64::NEG_INFINITY, true);
         }
         if place != self.chosen {
+            // Straight from one to the other: none between flies past.
+            self.stand = None;
+            if place.abs_diff(self.chosen) > 1 && !reduced {
+                let beside = if place > self.chosen { place - 1 } else { place + 1 };
+                self.stand = Some((self.chosen, beside));
+                self.at.jump(beside as f32);
+            }
             (self.chosen, self.since) = (place, now);
         }
         self.at.travel(place as f32, Pace::Shift, now, reduced);
+        if !self.at.moving(now) {
+            self.stand = None;
+        }
         self.at.drive(ctx)
+    }
+
+    /// Where the place `i` stands in the row, if it is in it just now.
+    pub fn slot(&self, i: usize) -> Option<f32> {
+        match self.stand {
+            Some((place, slot)) if place == i => Some(slot as f32),
+            Some((_, slot)) if slot == i => None,
+            _ => Some(i as f32),
+        }
     }
 
     /// Where the row is, as a place's number.
@@ -122,8 +144,8 @@ impl State {
 
 /// How strongly the place `i` shows while the row is at `at`. A place beside
 /// the chosen one is drawn only while a slide is under way, and fades with it.
-pub fn strength(i: usize, at: f32) -> f32 {
-    let off = (i as f32 - at).abs().min(1.0);
+pub fn strength(slot: f32, at: f32) -> f32 {
+    let off = (slot - at).abs().min(1.0);
     1.0 - off * off
 }
 
@@ -320,9 +342,9 @@ mod tests {
             // The frame's text edge is inside the pane.
             assert!(grid::frame(full, s).0 >= p.left());
         }
-        assert_eq!(strength(1, 1.0), 1.0);
-        assert_eq!((strength(0, 1.0), strength(2, 1.0)), (0.0, 0.0));
-        assert!(strength(1, 1.5) > 0.5 && strength(2, 1.5) > 0.5);
+        assert_eq!(strength(1.0, 1.0), 1.0);
+        assert_eq!((strength(0.0, 1.0), strength(2.0, 1.0)), (0.0, 0.0));
+        assert!(strength(1.0, 1.5) > 0.5 && strength(2.0, 1.5) > 0.5);
     }
 
     #[test]
@@ -365,7 +387,14 @@ mod tests {
         let mid = frame(&ctx, &mut state, 2.12, 2);
         assert!(mid > 1.0 && mid < 2.0, "{mid}");
         assert_eq!(frame(&ctx, &mut state, 2.5, 2), 2.0);
+        // Past other places, straight: the one left stands beside the new
+        // one, and none between is in the row.
+        assert_eq!(frame(&ctx, &mut state, 3.0, 0), 1.0);
+        assert_eq!([0, 1, 2, 3].map(|i| state.slot(i)), [Some(0.0), None, Some(1.0), Some(3.0)]);
+        assert_eq!(frame(&ctx, &mut state, 3.5, 0), 0.0);
+        assert_eq!(state.slot(2), Some(2.0));
         motion::set_reduced(&ctx, true);
-        assert_eq!(frame(&ctx, &mut state, 3.0, 0), 0.0);
+        assert_eq!(frame(&ctx, &mut state, 4.0, 3), 3.0);
+        assert_eq!(state.slot(2), Some(2.0));
     }
 }

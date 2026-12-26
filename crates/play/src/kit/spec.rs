@@ -490,6 +490,8 @@ pub struct Slot {
     pub saved: Option<[String; 2]>,
     /// The picture's handle ([`super::Kit::set_picture`]).
     pub picture: Option<u64>,
+    /// What A does with it, for the hint bar; None: the kit's own word.
+    pub accept: Option<&'static str>,
 }
 
 /// The detail panel's picture of the game.

@@ -22,6 +22,13 @@ const FADE: f32 = 0.3;
 /// What to say of a ROM file that cannot be read, from the loader's own
 /// words (`path: what`); None for any other trouble.
 pub fn broken_file(why: &str) -> Option<String> {
+    // "CHIP: not in DIR/SET/, DIR/SET.zip, …": the set, not the chip (the
+    // log has that).
+    if let Some((_, places)) = why.split_once(": not in ") {
+        let zip = places.split(", ").find(|p| p.ends_with(".zip"))?;
+        let name = std::path::Path::new(zip).file_name()?.to_string_lossy();
+        return Some(format!("{name} is missing files"));
+    }
     let mut parts = why.split(": ");
     let file = parts.find(|p| p.ends_with(".zip") || p.ends_with(".7z"))?;
     let broken = ["not a zip archive", "not a 7z archive", "damaged", "truncated", "bad central directory"];
@@ -273,7 +280,7 @@ impl Launcher {
     }
 
     /// Right of the title: where the chosen version was left.
-    fn left_off(&self, view: &View, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
+    fn left_off(&self, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
         let versions = self.versions_of(card);
         let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
         let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
@@ -285,7 +292,8 @@ impl Launcher {
             LeftOff { head, line, picture }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
-        match (self.place(), view.resume) {
+        // (`view.resume` is the game before's for a frame after a step.)
+        match (self.place(), self.resumed_at(game.id)) {
             (Some(p), _) => match p.why_not {
                 Some(why) => from(p.at, why.to_string()),
                 None => from(p.at, format!("You left off {}", age(p.at))),
@@ -301,12 +309,15 @@ impl Launcher {
     pub(super) fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
-        // Only this game's preview: the last one is still fading out.
-        let live = view.preview.filter(|p| p.set == game.id).map(|p| {
+        // Only this game's preview is its live one: the last one is still
+        // fading out, on the screen it has turned away into.
+        let shown_live = view.preview.map(|p| {
             let [x, y, w, h] = p.picture;
             let uv = Rect::from_min_size(pos2(x, y), vec2(w, h));
             Live { set: p.set, texture: p.texture, uv, alpha: p.alpha, light: p.light }
         });
+        let live = shown_live.filter(|p| p.set == game.id);
+        let gone = shown_live.filter(|p| p.set != game.id);
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
         // (Left alone, the title stays while something is being waited for.)
         if busy.is_some() {
@@ -338,16 +349,18 @@ impl Launcher {
         Channel {
             aspect: CHANNEL_SHAPE,
             live,
+            gone,
             row: self.row(),
             turn: self.turned,
             progress: busy,
             title: card.title.to_string(),
             facts,
             state,
-            left_off: Some(self.left_off(view, card, game)),
+            left_off: Some(self.left_off(card, game)),
             version,
             drawing: self.covers.drawing(game.id),
             shown,
+            away: self.picture_away(ctx),
         }
     }
 
@@ -386,10 +399,13 @@ impl Launcher {
             out.push(entry(either(Cap::B, "Esc"), "Channels", Nav::Back));
             return out;
         }
-        if wall {
+        // (With one game there is nowhere to go.)
+        if wall && self.grid.len() > 1 {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
-        } else {
-            out.push(moving(Cap::Arrows, "Channel"));
+        } else if !wall {
+            if self.grid.len() > 1 {
+                out.push(moving(Cap::Arrows, "Channel"));
+            }
             if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
             }
@@ -410,7 +426,11 @@ impl Launcher {
         // (Not "Continue" twice.)
         let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
         if let Some(c) = view.cont.filter(|c| !twice(c)) {
-            out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
+            // (Another version of this title: by its own name.)
+            let here = self.cur.is_some_and(|card| library::is_version_of(c.game.id, card));
+            let other = here && self.version().is_some_and(|g| g.id != c.game.id);
+            let name = if other { library::version_label(c.game) } else { c.game.title.to_string() };
+            out.push(entry(either(Cap::Y, "C"), &format!("Continue {name}"), Nav::Continue));
         }
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
         let back = if self.filter != Filter::All { "All games" } else { "Quit" };
@@ -426,15 +446,14 @@ impl Launcher {
         let place = self.section().index();
         let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
             Section::Channels => Body::Channel(launcher.channel_data(ctx, view)),
-            Section::Wall => Body::Wall(launcher.wall_data()),
+            Section::Wall => Body::Wall(launcher.wall_data(ctx)),
             Section::Together => Body::Together(launcher.together_data()),
             Section::Settings => Body::Settings,
         };
-        // (The places beside are only seen while one slides to another; under
-        // Settings, not at all.)
+        // (The places beside are only seen while one slides to another.)
         let still = self.front.marquee_rests_at(ctx, place);
         let beside = (0..Section::ALL.len())
-            .filter(|&i| !still && i != place && place != Section::Settings.index())
+            .filter(|&i| !still && i != place)
             .map(|i| {
                 let mut body = body_of(self, ctx, i);
                 // (A channel seen at the side has no title to read.)
@@ -565,6 +584,78 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_front_changes_with_the_game_and_its_page() {
+        let mut r = rig(&SET, &["stcc"]);
+        let first = r.l.in_front();
+        r.press(1, Nav::Saves);
+        let page = r.l.in_front();
+        r.press(1, Nav::Back).press(1, Nav::Right);
+        assert!(first != page && first != r.l.in_front());
+    }
+
+    #[test]
+    fn the_title_block_keeps_the_frame_s_edges() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.press(1, Nav::Right);
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(3440.0, 1440.0)] {
+            r.size = size;
+            settle(&mut r);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let (_, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
+            let said = r.l.front.inked("You left off").or_else(|| r.l.front.inked("Not played yet"));
+            let end = said.unwrap().right();
+            assert!((end - right).abs() < 3.0, "{size:?}: {end} for {right}");
+        }
+    }
+
+    #[test]
+    fn host_in_together_goes_straight_to_the_lobby() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.open_together();
+        settle(&mut r);
+        let view = tests_view(&r);
+        let mut actions = Vec::new();
+        // (The host shelf: the second band.)
+        r.l.together_choose((1, 0), &view, &mut actions);
+        assert!(matches!(actions.first(), Some(Action::NetHost { .. })), "{}", actions.len());
+        assert!(r.l.page.is_none() && r.l.section() == Section::Together);
+    }
+
+    #[test]
+    fn a_step_says_nothing_of_the_game_before() {
+        let mut r = rig(&SET, &["stcc"]);
+        let ctx = r.ctx.clone();
+        r.press(1, Nav::Right);
+        // As the player has it the frame of a step: the last game's time.
+        let mut view = tests_view(&r);
+        view.resume = Some(SystemTime::now());
+        let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
+        assert_eq!(said.head, "Not played yet");
+        // And the kit's layer for pages is ready before one is opened.
+        assert!(egui::AreaState::load(&ctx, egui::Id::unique("kit")).is_some());
+    }
+
+    #[test]
+    fn going_to_settings_keeps_the_place_left_in_view() {
+        let mut r = rig(&SET, &["stcc"]);
+        let (view, ctx) = (tests_view(&r), r.ctx.clone());
+        r.l.settings_open = true;
+        let beside: Vec<usize> = r.l.front_data(&ctx, &view).beside.iter().map(|b| b.0).collect();
+        assert!(beside.contains(&Section::Channels.index()), "{beside:?}");
+    }
+
+    #[test]
+    fn back_from_the_page_the_picture_is_in_one_place() {
+        let mut r = rig(&SET, &["stcc"]);
+        let (view, ctx) = (tests_view(&r), r.ctx.clone());
+        r.press(1, Nav::Saves).press(1, Nav::Back);
+        assert!(r.l.channel_data(&ctx, &view).away, "on its way back: the channel's screen is empty");
+        assert!(r.l.wall_data(&ctx).away);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!r.l.channel_data(&ctx, &view).away, "landed");
+    }
+
+    #[test]
     fn channels_is_the_first_view_on_the_last_game_played_and_a_to_z() {
         let r = rig(&SET, &["stcc", "hotd"]);
         assert_eq!((r.l.mode, r.selected()), (ViewMode::Channels, "stcc"));
@@ -684,6 +775,8 @@ mod tests {
             Some("vf2.7z is damaged or is not a 7z file")
         );
         assert_eq!(broken_file("vf2.zip: chips missing"), None);
+        let missing = "opr-14747.63: not in daytona/, daytona.zip, daytona.7z or ";
+        assert_eq!(broken_file(missing).as_deref(), Some("daytona.zip is missing files"));
     }
 
     #[test]
@@ -696,12 +789,17 @@ mod tests {
                 r.press(1, Nav::Up);
                 let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
                 let (left, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
-                // (The focused tile is grown, and kept inside the frame.)
+                // (The chosen tile grows about its middle, into the margin.)
+                let margin = crate::kit::poster::FOCUS_MORE / 2.0 * theme::scale_for(size.y);
                 let all = r.l.front.tiles();
-                let resting = &all[..all.len() - 1];
-                let first = all.iter().map(|t| t.left()).fold(f32::MAX, f32::min);
-                assert!((first - left).abs() < 0.5, "{size:?} {n}: {first} for {left}");
-                assert!(all.iter().all(|t| t.right() <= right + 0.5), "{size:?} {n}");
+                let (chosen, resting) = all.split_last().unwrap();
+                assert!(chosen.left() >= left - margin - 0.5, "{size:?} {n}");
+                assert!(chosen.right() <= right + margin + 0.5, "{size:?} {n}");
+                if let Some(rest) = resting.first() {
+                    let own = chosen.center().x - rest.width() / 2.0;
+                    let first = resting.iter().map(|t| t.left()).fold(own, f32::min);
+                    assert!((first - left).abs() < 0.5, "{size:?} {n}: {first} for {left}");
+                }
                 if n == ids.len() {
                     let end = resting.iter().map(|t| t.right()).fold(0.0, f32::max);
                     assert!((end - right).abs() < 1.0, "{size:?} {n}: {end} for {right}");

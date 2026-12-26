@@ -20,7 +20,7 @@ const FOCUS: f32 = 1.3;
 const FOCUS_W: f32 = 80.0;
 const FOCUS_MOST: f32 = 1.6;
 /// The most width it gains, design points.
-const FOCUS_MORE: f32 = 24.0;
+pub const FOCUS_MORE: f32 = 24.0;
 /// Tiles this near the largest size may be taken for a fuller layout, and
 /// the gap between columns may grow to this part of a tile to fill the width.
 const NEARLY: f32 = 0.85;

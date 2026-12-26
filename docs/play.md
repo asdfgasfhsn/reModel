@@ -1079,7 +1079,9 @@ An optional readout over the game, for seeing how it runs without reading
 `--perf-log`. **Off** (the default), **Compact** or **Full**: Esc menu >
 Display > Performance overlay (with **Overlay corner**, top left or top
 right), F7 while playing (Off, Compact, Full, Off; a notice says which),
-or `--overlay off|compact|full` for one run. The menu and F7 save the
+or `--overlay off|compact|full` for one run. While it is on, the window's
+title carries the run's figures too (else the title is the game's name;
+elsewhere here, "the title bar" means this). The menu and F7 save the
 choice (`overlay`, `overlay_corner` in the settings file; an older file
 without them is Off); `--overlay` is not saved. It is player-wide, not a
 game's setting. It is drawn with the menu's look, translucent, in a top

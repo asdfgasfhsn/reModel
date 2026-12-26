@@ -64,13 +64,14 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     }
     out.push(play);
     if info.cabinet > 1 {
-        out.push(one("players", "Players"));
+        // (The words a game that links has for the same thing.)
+        out.push(one("players", if info.links { "Players" } else { "Play together" }));
     }
     if info.links {
         let mut a = one("together", "Play together");
         a.off = !info.link_ok;
         if a.off && reason.is_empty() {
-            reason = "Link play is not for this version.".into();
+            reason = "This version can't be linked.".into();
         }
         out.push(a);
     }
@@ -228,6 +229,7 @@ fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry>
             name: item.name.clone(),
             saved: Some([line, broken]),
             picture: item.thumb.as_ref().map(|_| PICTURE + i as u64),
+            accept: Some(if item.from == Start::Resume { "Continue" } else { "Load" }),
         }))
     });
     used.collect()
@@ -297,9 +299,6 @@ fn differs(info: &Info) -> Vec<String> {
             .to_string(),
         );
     }
-    if info.links && !info.link_ok {
-        out.push("Link play is not available in this version.".into());
-    }
     out
 }
 
@@ -353,9 +352,12 @@ fn screen(
         romset::Cabinet::Special => String::new(),
         c => format!("{} cabinet", c.name()),
     };
+    // (A preview being made has its line along the picture; words here would
+    // push the rest down and let it back.)
     let mut state = hero.state.clone();
-    if let Some(done) = hero.progress {
-        state = format!("Getting the preview ready, {:.0}%", done.clamp(0.0, 1.0) * 100.0);
+    // Said once: a start that can't be made has its reason by the buttons.
+    if reason.starts_with("Can't start") {
+        state.clear();
     }
     if reason == state || hero.left_off.as_ref().is_some_and(|l| l.head == reason) {
         reason.clear();
@@ -445,6 +447,8 @@ impl Launcher {
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
                 self.panel.set_picture(PICTURE + i as u64, thumb.id());
+                // (The page behind a side panel is drawn by this one.)
+                self.backing.set_picture(PICTURE + i as u64, thumb.id());
             }
         }
         let hero = self.channel_data(ctx, view);
@@ -521,6 +525,14 @@ impl Launcher {
         self.page = Some(page);
     }
 
+    /// Whether the page's picture is still on its way back.
+    pub(super) fn picture_away(&self, ctx: &egui::Context) -> bool {
+        let travel = Pace::Shift.secs();
+        self.page.is_none()
+            && self.leaving.is_some_and(|since| since.elapsed().as_secs_f64() < travel)
+            && !crate::kit::motion::reduced(ctx)
+    }
+
     /// The page has closed: its picture goes back over what is there now.
     pub(super) fn draw_leaving(&mut self, ctx: &egui::Context, l: &Layout, view: &View) {
         let Some(since) = self.leaving else { return };
@@ -535,12 +547,16 @@ impl Launcher {
         let art = match live {
             Some(p) => {
                 let [x, y, w, h] = p.picture;
-                Some((p.texture, Rect::from_min_size(pos2(x, y), vec2(w, h))))
+                Some((p.texture, Rect::from_min_size(pos2(x, y), vec2(w, h)), None))
             }
-            None => self.cover_art().map(|t| (t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)))),
+            None => self.cover_art().map(|t| {
+                let [w, h] = t.size();
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                (t.id(), whole, Some(w as f32 / h.max(1) as f32))
+            }),
         };
-        if let Some((texture, uv)) = art {
-            crate::kit::game::leaving(ctx, texture, uv, from, self.picture_at(l), t);
+        if let Some((texture, uv, aspect)) = art {
+            crate::kit::game::leaving(ctx, texture, uv, aspect, (from, self.picture_at(l)), t);
         }
         ctx.request_repaint();
     }
@@ -808,6 +824,18 @@ mod tests {
         r.press(1, Nav::Down).press(1, Nav::Up);
         assert!(r.l.panel.painted("2 saves") || r.l.panel.painted_part("of 2 saves"), "{:?}", r.texts());
         std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
+    }
+
+    /// A change of the cabinet's settings drops the place to Continue from:
+    /// the page under the menu is read again, its card gone with the file.
+    #[test]
+    fn a_dropped_place_leaves_the_open_page() {
+        let mut r = rig("stcc");
+        r.press(1, Nav::Saves);
+        assert!(r.l.page.as_ref().is_some_and(|p| p.saves_for.is_some()));
+        r.l.read_places(|g| saves::dir(&format!("none-{g}")));
+        let page = r.l.page.as_ref().unwrap();
+        assert_eq!((page.saves_for, page.used_for), (None, None));
     }
 
     #[test]
