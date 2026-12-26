@@ -575,7 +575,8 @@ pub(super) fn draw(
     // Where the screen is now: its light goes with it.
     let lit_at = slot_at(lag, screen, s, n);
     let lit_rect = Rect::from_center_size(lit_at.centre, lit_at.size);
-    for &(texture, strength) in &lights {
+    // (Print has no glow.)
+    for &(texture, strength) in lights.iter().filter(|_| !crate::look::printed()) {
         // (The floor's light stays where the screen rests.)
         if variants().dot_light {
             p.add(Shape::mesh(halo_dots(lit_rect, s, texture, strength)));
