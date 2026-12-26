@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::inputcheck::{self, Act, Dev};
-use crate::kit::spec::{Entry, Group, Layout, Row, Screen, StepBack, StepBlock, Steps, TextBlock};
+use crate::kit::spec::{Control, Entry, Group, Layout, Row, Screen, StepBack, StepBlock, Steps, TextBlock};
 use crate::kit::{Event, Input, Kit, Source};
 use crate::report::{self, Gather, Item, Redactor, KINDS};
 use std::path::PathBuf;
@@ -428,7 +428,8 @@ impl Menu {
     /// The exact text that goes in (or the check's raw events).
     fn view_screen(&self, view: &View) -> Screen {
         let (note, lines, to) = self.report.view.clone().unwrap_or_else(|| (String::new(), Arc::from([]), Step::Items));
-        let block = TextBlock { id: "report".into(), title: "Exactly this text".into(), lines };
+        let title = if to == Step::Check { "Raw events" } else { "In the report" };
+        let block = TextBlock { id: "report".into(), title: title.into(), lines };
         let at = if to == Step::Check { 0 } else { 1 };
         let mut screen = steps(view, at, "Exactly this text", &note, vec![vec![StepBlock::Text(block)]]);
         if let Layout::Steps(s) = &mut screen.layout {
@@ -529,50 +530,49 @@ impl Menu {
         }
     }
 
-    /// The controller check: what was pressed, and on what.
+    /// The controller check: what was pressed, and on what. Only what has
+    /// answered has a row (the page takes no focus, so it can't be scrolled
+    /// by the buttons under check); the rest are named above.
     fn check_screen(&self, view: &View) -> Screen {
         let (acts, devs, dups) = inputcheck::with(|l| (l.acts.clone(), l.devices.clone(), l.duplicates()));
-        let act = |(i, a): (usize, &Act)| {
-            let value = match a.down {
-                Some(_) => "Down".to_string(),
-                None => format!("{} presses, {} held, {} short", a.presses, a.reached, a.short),
-            };
-            Entry::Row(Row::action(&format!("act{i}"), &a.name, &value, false))
+        let (pressed, waiting): (Vec<&Act>, Vec<&Act>) = acts.iter().partition(|a| a.presses > 0 || a.down.is_some());
+        let rows: Vec<Entry> = pressed
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let value = match a.down {
+                    Some(_) => "Down".to_string(),
+                    None => format!("{} presses, {} held, {} short", a.presses, a.reached, a.short),
+                };
+                Entry::Row(Row::new(&format!("act{i}"), &a.name, Control::Info { value }))
+            })
+            .collect();
+        let lead = match () {
+            () if acts.is_empty() => "No game is running: only the devices are counted.".to_string(),
+            () if waiting.is_empty() => "Every button has answered.".to_string(),
+            () => {
+                let names: Vec<&str> = waiting.iter().map(|a| a.name.as_str()).collect();
+                format!("Not pressed yet: {}.", names.join(", "))
+            }
         };
-        let dev = |(i, d): (usize, &Dev)| {
-            let value = format!("{} presses, {} short, {:.0}/s", d.presses(), d.short(), d.rate());
-            let name: String = d.name.chars().take(24).collect();
-            Entry::Row(Row::action(&format!("dev{i}"), &name, &value, false))
-        };
-        let acts: Vec<Entry> = acts.iter().enumerate().map(act).collect();
-        let devs: Vec<Entry> = devs.iter().enumerate().map(dev).collect();
-        let devices = |rows: Vec<Entry>| -> Vec<StepBlock> {
-            chunks(rows).into_iter().map(|g| StepBlock::Rows(Group::new("Devices", g))).collect()
-        };
-        let buttons = |rows: Vec<Entry>| -> Vec<StepBlock> {
-            chunks(rows).into_iter().map(|g| StepBlock::Rows(Group::new("", g))).collect()
-        };
-        let mut left = acts;
-        let right = if left.len() > 6 {
-            let rest = left.split_off(left.len().div_ceil(2));
-            buttons(rest).into_iter().chain(devices(devs)).collect()
-        } else {
-            devices(devs)
-        };
-        let mut lead = "Quick taps and firm presses. One shorter than a game frame (17 ms) can be missed: \
-                        it counts as short."
-            .to_string();
-        if left.is_empty() {
-            lead = "No game is running: only the devices are counted.".into();
-        }
-        let mut screen = steps(view, 0, "Press each button a few times", &lead, vec![buttons(left), right]);
+        let mut screen = steps(view, 0, "Press each button a few times", &lead, columns(rows));
         if let Layout::Steps(s) = &mut screen.layout {
             (s.heading, s.steps) = ("Controller check".into(), Vec::new());
+            s.pointer_only = true;
             s.buttons = vec!["Clear counters".into(), "Raw events".into()];
             if !self.report.from_controls {
                 s.buttons.push("Add to report".into());
             }
-            s.note = dups.join(" ");
+            let dev = |d: &Dev| {
+                let name: String = d.name.chars().take(24).collect();
+                format!("{name}: {} presses, {} short", d.presses(), d.short())
+            };
+            let said: Vec<String> = match devs.is_empty() {
+                true => vec!["No device has answered yet.".to_string()],
+                false => devs.iter().map(dev).collect(),
+            };
+            let short = "A press shorter than a game frame (17 ms) can be missed.";
+            s.note = said.into_iter().chain(dups).chain([short.to_string()]).collect::<Vec<_>>().join(" · ");
         }
         screen
     }
