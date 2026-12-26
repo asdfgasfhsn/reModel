@@ -213,7 +213,7 @@ impl Chooser {
             let at = id.get(1..)?.parse::<usize>().ok()?;
             match id.get(..1)? {
                 "d" => Some(self.listing.as_ref()?.dirs.get(at)?.0.clone()),
-                "p" => Some(self.places.get(at)?.name.clone()),
+                "p" => self.places.get(at).map(|p| place_words(p).0.to_string()),
                 _ => None,
             }
         });
@@ -276,11 +276,10 @@ impl Chooser {
         if !roms {
             rows.push(Entry::Row(Row::link("default", "Use the default", "").help("Back to reModel's own folder.")));
         }
-        let places = self
-            .places
-            .iter()
-            .enumerate()
-            .map(|(i, p)| folder(format!("p{i}"), &p.name, &cut(&p.value, 24), "Open it to look inside.".into()));
+        let places = self.places.iter().enumerate().map(|(i, p)| {
+            let (name, value) = place_words(p);
+            folder(format!("p{i}"), &cut(name, 24), value, "Open it to look inside.".into())
+        });
         let heading = match self.purpose {
             Folder::Roms => "Choose your games folder",
             Folder::Packs => "Choose your texture packs folder",
@@ -289,7 +288,11 @@ impl Chooser {
         let page = Page {
             heading: heading.into(),
             // (The path as typed: a group's heading is set in capitals.)
-            who: shown(&self.dir, 40),
+            // (Home in full: "~" says nothing here.)
+            who: match shown(&self.dir, 40) {
+                home if home == "~" => self.dir.display().to_string(),
+                path => path,
+            },
             groups: vec![Group::new("In this folder", rows), Group::new("Places", places.collect())],
             actions: vec![
                 (Press::SaveFor, format!("Use {}", self.target_name())),
@@ -326,6 +329,18 @@ pub struct Start {
     /// "Which games work?" is open.
     which: bool,
     quitting: bool,
+    /// When "Look again" was last pressed.
+    looked: Option<std::time::SystemTime>,
+}
+
+/// What a place is called, and the small word beside it: a drive goes by its
+/// own name.
+fn place_words(p: &Place) -> (&str, &str) {
+    if p.value.is_empty() {
+        (&p.name, "")
+    } else {
+        (&p.value, &p.name)
+    }
 }
 
 impl Start {
@@ -435,7 +450,14 @@ impl Start {
         let choose = if asked { "Choose a folder" } else { "Choose another folder" };
         let mut rows = vec![
             Row::link("choose", choose, ""),
-            Row::link("again", "Look again", &shown(facts.rom, 28)),
+            match self.looked {
+                // (That it did look, where it would else seem to do nothing.)
+                Some(at) => {
+                    let said = format!("Still nothing, {}", crate::saves::day_and_time(at));
+                    Row::action("again", "Look again", &said, false)
+                }
+                None => Row::action("again", "Look again", &shown(facts.rom, 28), false),
+            },
             Row::action("quit", "Quit", "", false),
         ];
         if !asked {
@@ -502,7 +524,10 @@ impl Start {
                         self.choose(Folder::Roms, now, pad);
                         ctx.request_repaint();
                     }
-                    "again" => out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf()))),
+                    "again" => {
+                        self.looked = Some(std::time::SystemTime::now());
+                        out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf())));
+                    }
                     "which" => self.which = true,
                     "quit" => self.quitting = true,
                     _ => {}

@@ -290,7 +290,7 @@ pub(super) fn crumb(
     s: f32,
     full: Rect,
     logo: Option<(TextureId, f32)>,
-    back: &Cap,
+    (back, home): (&Cap, &str),
     title: &str,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -304,7 +304,7 @@ pub(super) fn crumb(
     x += pen.cap(back, x, mid, band) + 10.0 * s;
     let base = pen.centre_baseline(mid, 18.0);
     let dim = look(18.0, Face::Title, pen::TEXT_DIM);
-    let (_, end) = pen.text("Games", dim, At::Left, x, base, None, Role::Other, band);
+    let (_, end) = pen.text(home, dim, At::Left, x, base, None, Role::Other, band);
     let hit = Rect::from_min_max(pos2(from, band.top()), pos2(end, band.bottom()));
     x = end + 10.0 * s;
     pen.arrow(x, mid, 1.0, pen::TEXT_DIM);

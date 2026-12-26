@@ -539,13 +539,15 @@ pub(super) fn draw(
         }
         // Behind it all, black, with a soft fall of shadow.
         let outline = slot.corners(eye);
-        p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        // (A picture on its way here has only its place's edge: a black
+        // screen would read as one that failed.)
         if c.away && k == 0 {
             let edge = pen::white((60.0 * slot.alpha) as u8);
             p.add(Shape::closed_line(outline, Stroke::new(1.0 * s, edge)));
             continue;
         }
+        p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
             let shade = tone(0.45, slot.alpha * closeness);
             let mesh = face(&slot, eye, blur, (0.0, 1.0), (0.0, 1.0), crop(2.0 / 3.0, aspect), |_, _| shade);

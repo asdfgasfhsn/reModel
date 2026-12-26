@@ -1260,6 +1260,8 @@ impl Launcher {
         }
         if let Some(page) = &mut self.net_page {
             let show = self.pad_used || self.keys_used;
+            page.pad_used = self.pad_used;
+            page.from_keys = navs.is_empty() && !keys.is_empty();
             if page.paint(ctx, &all, show, &mut actions) {
                 self.hosted = page.hosted().map(|port| (port, Instant::now())).or(self.hosted);
                 self.net_page = None;

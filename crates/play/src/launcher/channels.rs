@@ -294,9 +294,13 @@ impl Launcher {
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
         // (`view.resume` is the game before's for a frame after a step.)
         match (self.place(), self.resumed_at(game.id)) {
-            (Some(p), _) => match p.why_not {
-                Some(why) => from(p.at, why.to_string()),
-                None => from(p.at, format!("You left off {}", age(p.at))),
+            (Some(p), _) => match (p.why_not, p.from) {
+                (Some(why), _) => from(p.at, why.to_string()),
+                (None, Start::Resume) => from(p.at, format!("You left off {}", age(p.at))),
+                // (A save was made then; the player did not leave then.)
+                (None, Start::Slot(0)) => from(p.at, format!("Quick save, {}", age(p.at))),
+                (None, Start::Slot(n)) => from(p.at, format!("Slot {n} saved {}", age(p.at))),
+                (None, _) => from(p.at, format!("Saved {}", age(p.at))),
             },
             (None, Some(t)) => from(t, format!("You left off {}", age(t))),
             _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
@@ -619,6 +623,33 @@ mod tests {
         r.l.together_choose((1, 0), &view, &mut actions);
         assert!(matches!(actions.first(), Some(Action::NetHost { .. })), "{}", actions.len());
         assert!(r.l.page.is_none() && r.l.section() == Section::Together);
+    }
+
+    #[test]
+    fn a_save_is_not_called_where_you_left_off() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.places.insert("stcc", crate::launcher::tests::saved_place(Start::Slot(0), None));
+        settle(&mut r);
+        assert!(r.l.front.painted_part("Quick save, "), "{:?}", r.texts());
+        assert!(!r.l.front.painted_part("You left off"));
+    }
+
+    #[test]
+    fn one_game_asks_for_no_moves_and_no_filters() {
+        let ids = all_games();
+        let r = wall(&ids[..1], &[]);
+        assert!(!r.l.front.painted("Move") && !r.l.front.painted("All"), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn a_wall_of_a_few_starts_where_a_full_one_does() {
+        let ids = all_games();
+        let top = |n: usize| {
+            let r = wall(&ids[..n], &[]);
+            let all = r.l.front.tiles();
+            all[..all.len() - 1].iter().map(|t| t.top()).fold(f32::MAX, f32::min)
+        };
+        assert!((top(3) - top(ids.len())).abs() < 0.5, "{} {}", top(3), top(ids.len()));
     }
 
     #[test]

@@ -39,6 +39,8 @@ struct Now<'a> {
     /// What the Bezel row says.
     bezel: &'a str,
     played: Option<crate::playtime::Record>,
+    /// Where Back goes: "Games", "Together".
+    home: &'static str,
 }
 
 fn act(id: &str, name: &str) -> Row {
@@ -365,6 +367,7 @@ fn screen(
     let played = played(now, hero.left_off.as_ref().map(|l| l.head.as_str()));
     let facts = std::mem::take(&mut hero.facts);
     let view = GameView {
+        home: now.home,
         logo: look.logo,
         title: g.title.to_string(),
         facts,
@@ -458,6 +461,7 @@ impl Launcher {
             no_preview: view.no_preview,
             bezel: if crate::bezel::art_set(game).is_some() { "Has its own art" } else { "Plain" },
             played: self.played,
+            home: if self.section() == super::Section::Together { "Together" } else { "Games" },
         };
         let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
@@ -857,6 +861,7 @@ mod tests {
             no_preview: None,
             bezel: "Has its own art",
             played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
+            home: "Games",
         };
         let view = tests_view();
         let mut screens = Vec::new();
@@ -869,6 +874,30 @@ mod tests {
     }
 
     /// Together's two ways in, and the banner's, each on its own row.
+    #[test]
+    fn back_names_the_place_it_goes_to() {
+        let mut r = rig("stcc");
+        r.press(1, Nav::Saves);
+        assert!(r.l.panel.painted("Back to games"), "{:?}", r.texts());
+        r.press(1, Nav::Back);
+        r.l.open_together();
+        r.frame(&[], Vec::new());
+        r.l.open_page(Level::Main, false);
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        assert!(r.l.panel.painted("Back to Together") && r.l.panel.painted("Together"), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn every_game_for_two_calls_it_playing_together() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&["vf2"]), &[]);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves);
+        assert!(r.l.panel.painted("Play together") && !r.l.panel.painted("Players"), "{:?}", r.texts());
+    }
+
     #[test]
     fn a_way_into_playing_together_stands_on_its_row() {
         for row in ["host", "players2", "join hosted"] {

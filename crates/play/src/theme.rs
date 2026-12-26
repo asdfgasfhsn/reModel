@@ -100,11 +100,6 @@ pub fn scale(ctx: &Context) -> f32 {
     scale_for(ctx.content_rect().height())
 }
 
-/// `v` design points in this window's.
-pub fn px(ctx: &Context, v: f32) -> f32 {
-    v * scale(ctx)
-}
-
 fn shadow(offset_y: i8, blur: u8, alpha: u8) -> egui::Shadow {
     egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: Color32::from_black_alpha(alpha) }
 }
@@ -171,11 +166,6 @@ pub fn sync(ctx: &Context, height: f32) {
         style_at(ctx, s);
         ctx.data_mut(|d| d.insert_temp(Id::unique("theme-scale"), s));
     }
-}
-
-/// A heading's text: Inter Bold, `size` points at 720p.
-pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
-    RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(TEXT)
 }
 
 /// A seat's number on the Players screen, `size` points.

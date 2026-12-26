@@ -94,7 +94,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         Source::Pad => Cap::B,
         Source::Keys => Cap::Key("Esc"),
     };
-    if marquee::crumb(cx.log, ui, s, screen, page.logo, &back, &page.title) && !page.covered {
+    if marquee::crumb(cx.log, ui, s, screen, page.logo, (&back, page.home), &page.title) && !page.covered {
         cx.out.push(Event::Back);
     }
 
@@ -125,6 +125,13 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         let beyond = crate::stage::ground(ui.painter());
         let under = crate::stage::to_window(ui.ctx(), under);
         beyond.rect_filled(under, 0.0, pen::veil(190));
+        // (The tabs stand on a plain row: the hill line runs just there.)
+        let tabs = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), top + 44.0 * s));
+        beyond.rect_filled(
+            crate::stage::to_window(ui.ctx(), tabs.intersect(Rect::everything_above(foot))),
+            0.0,
+            pen::veil(235),
+        );
         beyond.hline(under.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
         shelf(cx, ui, page, (left, right), top, foot);
     });
