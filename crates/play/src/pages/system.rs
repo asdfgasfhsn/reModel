@@ -1,5 +1,4 @@
-//! System: folders and help; the rows for testing where there is no
-//! Game.
+//! System: folders, the launcher, help, and the rows for testing.
 
 use super::{Cx, Did, Out};
 use crate::folders::shown;
@@ -68,7 +67,10 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 "Each game's photos go in its own folder here.",
             ),
         ];
-        out.group("Folders", rows);
+        // (The chooser and the scan are the launcher's.)
+        if view.playing.is_none() {
+            out.group("Folders", rows);
+        }
         let styles = Style::ALL.map(Style::label);
         let at = Style::ALL.iter().position(|s| *s == v.launcher).unwrap_or(0);
         let row = Row::switch("launcher", "Launcher", styles, at)
@@ -108,23 +110,12 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
             }
         });
-        out.group("Games", vec![row, floor, motion, startup]);
+        out.group("Launcher", vec![row, floor, motion, startup]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];
     let version = Row::info("version", "Version", remodel_version::VERSION).help("The version of reModel running.");
     rows.push(out.row(cx, version, &[], |_, _| {}));
     out.group("Help", rows);
-    if !super::game::has_own_rows(view) {
-        let from = out.page.groups.len();
-        super::game::testing(cx, out);
-        if let Some(v) = view.system {
-            let note = v.keepers_note(4);
-            for entry in out.page.groups[from..].iter_mut().flat_map(|g| &mut g.entries) {
-                if let Entry::Row(row) = entry {
-                    row.scope_line = Some(note.clone());
-                }
-            }
-        }
-    }
+    super::game::testing(cx, out);
 }

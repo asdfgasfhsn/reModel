@@ -45,6 +45,7 @@ mod parts;
 mod pen;
 pub mod poster;
 mod rows;
+mod sheet;
 mod side;
 pub mod spec;
 mod start;
@@ -116,6 +117,8 @@ struct Cx<'a> {
     inert: bool,
     /// Under the launcher's Marquee header: a page has no heading of its own.
     under_header: bool,
+    /// A game's sheet is up: its colour, for the focus and the marks.
+    accent: Option<egui::Color32>,
 }
 
 impl Cx<'_> {
@@ -597,6 +600,7 @@ impl Kit {
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
             inert: false,
+            accent: None,
             under_header,
         };
         let over = shown.as_deref();
@@ -702,7 +706,10 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         Layout::Under => {}
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
-        Layout::Page(p) => page::show(cx, ui, p, row, under, full),
+        Layout::Page(p) => match &p.sheet {
+            Some(game) => sheet::show(cx, ui, p, game, row, under, full),
+            None => page::show(cx, ui, p, row, under, full),
+        },
         Layout::Game(g) => game::show(cx, ui, g, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
@@ -1106,14 +1113,9 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             }
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
-        // X or S: "Save for…", whose last line removes. On a row that can't
-        // be saved, the pad's X takes a changed value back, as Del does.
+        // X or S: a game's own value is handed back to what it follows.
         (Press::SaveFor, _) => {
-            if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
-                cx.out.push(Event::SaveFor(r.id.clone()));
-            } else if let Some(r) =
-                row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad && !matches!(layout, Layout::Dock(_)))
-            {
+            if let Some(r) = row.filter(|r| r.changed.is_some()) {
                 cx.out.push(Event::Remove(r.id.clone()));
             }
         }

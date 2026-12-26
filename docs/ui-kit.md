@@ -131,8 +131,8 @@ fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launc
             Event::Set(id, Value::Number(v)) if id == "music" => s.music = v,
             Event::Set(id, Value::Index(i)) if id == "mute" => s.mute = i == 1,
             Event::Set(id, Value::Index(i)) if id == "output" => s.output = i,
-            Event::SaveFor(id) => {
-                let toast = Toast { id: "saved".into(), word: "Saved".into(), text: id, button: Some("Undo".into()) };
+            Event::Remove(id) => {
+                let toast = Toast { id: "saved".into(), word: "Removed".into(), text: id, button: Some("Undo".into()) };
                 kit.toast(ctx, toast);
             }
             Event::Back => return false,
@@ -149,6 +149,21 @@ the gallery lacks, look at it, and hold the page to the limits with
 `limits::problems` are checked for names and choices that fit; the settings
 screen's are in `pages/tests.rs`, which also checks that nothing is cut short.
 
+## Shapes
+
+Boxes have corners of 4 (`grid::RADIUS`), small parts under 24 high of 2
+(`grid::SMALL`), and anything slanted or running edge to edge none. Nothing is
+round but the pad's A B X Y, which picture round buttons. `tools/kit-check.sh`
+refuses a larger number.
+
+- **Focus**: a 2 wide outline in the part's own shape, standing outside it,
+  with a glow round it (`Pen::focus`).
+- **Values** end on one edge in every row. The 18 after it (`grid::SLOT`) holds
+  a list's or link's mark and the chosen stepper's right arrow, so nothing
+  moves as the focus does. A stepper shows its arrows only while chosen.
+- **Switch**: a box with 2 padding, the chosen side white with dark text.
+- **Slider**: a track 4 high, filled in white, and an upright bar 6 by 18.
+
 ## Events
 
 The kit changes nothing of yours: a toggled switch shows toggled when your
@@ -163,7 +178,7 @@ next `Screen` says so.
 | `Back` | one level back; on the top page, close |
 | `PreviousStep` | Back on a step whose `back` says so |
 | `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
-| `SaveFor(id)`, `Remove(id)` | X or S on a row whose `scope` is `PerGame`; Del on a marked row (and the pad's X on one that can't be saved) |
+| `Remove(id)` | Del, or X or S, on a marked row: the game's own value is handed back to what it follows |
 | `Undo`, `Find` | View or Ctrl+Z (Cmd+Z on a Mac); "/" |
 | `Slot(id)`, `Device(id, i)` | a save slot; a Device card's button |
 | `Button(i)` | a step's or a Question's button |
@@ -174,7 +189,7 @@ next `Screen` says so.
 
 ## Overlays, toasts, figures
 
-- A List and a Binding open their own overlay. For Save for… and search, set
+- A List and a Binding open their own overlay. For search, set
   `Screen::over` to `Over::List`, or `Over::Question` for a destructive
   action, until you get `Close` or act on a choice. A row inside a list can
   only be a Switch, a Stepper or a Slider (`OverRow`). A list starts on its

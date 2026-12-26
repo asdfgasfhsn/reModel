@@ -44,8 +44,8 @@ fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launc
             Event::Set(id, Value::Number(v)) if id == "music" => s.music = v,
             Event::Set(id, Value::Index(i)) if id == "mute" => s.mute = i == 1,
             Event::Set(id, Value::Index(i)) if id == "output" => s.output = i,
-            Event::SaveFor(id) => {
-                let toast = Toast { id: "saved".into(), word: "Saved".into(), text: id, button: Some("Undo".into()) };
+            Event::Remove(id) => {
+                let toast = Toast { id: "saved".into(), word: "Removed".into(), text: id, button: Some("Undo".into()) };
                 kit.toast(ctx, toast);
             }
             Event::Back => return false,

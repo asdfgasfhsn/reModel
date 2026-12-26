@@ -233,7 +233,7 @@ fn the_hint_bar_says_what_photo_mode_has() {
     for what in ["Setting", "Change", "Take photo", "Zoom", "Hide", "Back"] {
         assert!(r.shows(what), "{what}: {:?}", r.texts());
     }
-    assert!(!r.shows("Compare") && !r.shows("Save for…"));
+    assert!(!r.shows("Compare") && !r.shows("Follow Settings"));
     // The keyboard's own keys, where the arrows move the camera: from the
     // first key on, also one that moves the dock or changes its tab.
     for code in [KeyCode::Period, KeyCode::BracketRight] {

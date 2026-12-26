@@ -20,7 +20,13 @@ pub const STEP_INFO_H: f32 = 42.0;
 /// Over a group that has no heading.
 pub const GROUP_GAP: f32 = 24.0;
 pub const ROW_GAP: f32 = 6.0;
-pub const RADIUS: f32 = 12.0;
+/// The corners (docs/ui-kit.md, "Shapes"): boxes, and the small parts under
+/// 24 high. Slanted and edge-to-edge parts have none.
+pub const RADIUS: f32 = 4.0;
+pub const SMALL: f32 = 2.0;
+/// Past a value's right end: the chosen row's right arrow, or a link's mark,
+/// in a place of its own, so that no value moves.
+pub const SLOT: f32 = 18.0;
 
 /// From a row's left edge to its name, a group heading, a card's title.
 pub const NAME_PAD: f32 = 18.0;
@@ -160,7 +166,9 @@ pub struct Slots {
     pub mark_x: f32,
     /// The value column.
     pub value_left: f32,
+    /// Where values end, and the slot after it ends.
     pub value_right: f32,
+    pub slot_right: f32,
     /// The baseline of every text in the row.
     pub baseline: f32,
 }
@@ -175,13 +183,15 @@ pub fn slots(rect: Rect, s: f32, style: Style, narrow: bool) -> Slots {
         // Flat, but on the same edges as the rows beside and below.
         Style::StepInfo => (NAME_PAD, VALUE_PAD, VALUE_W),
     };
-    let value_right = rect.right() - r * s;
+    let slot_right = rect.right() - r * s;
+    let value_right = slot_right - SLOT * s;
     let value_left = value_right - w * s;
     Slots {
         name_x: rect.left() + l * s,
         mark_x: value_left - GAP * s,
         value_left,
         value_right,
+        slot_right,
         baseline: rect.center().y + BASELINE * s,
     }
 }

@@ -181,7 +181,7 @@ fn a_new_wheel_is_set_up_step_by_step_and_drives() {
         ("Measured and set", &["Done".to_string(), "Start again".into()][..])
     );
     assert!(d.said.contains(&Outcome::KeepBindings));
-    assert_eq!(s.lead, "Paddles and buttons: set them in the rows below.");
+    assert_eq!(s.lead, "Saved for every driving game. Paddles and buttons: set them in the rows below.");
     // And there the first of them has focus.
     assert_eq!(d.act(Event::Button(0)), [Outcome::Focus("device.shiftup".into())]);
     // Measured again, it is back where it was started.
@@ -310,7 +310,7 @@ fn a_row_listens_binds_asks_and_flips() {
     d.go(WHEEL, 1, 1.0, -1.0);
     d.run(900);
     d.act(Event::Button(1));
-    assert_eq!((input(&mut d, brake), input(&mut d, gas)), ("Axis 2 · Sample wheel".into(), "Not set".into()));
+    assert_eq!((input(&mut d, brake), input(&mut d, gas)), ("Axis 2 · Sample wheel".into(), "No device".into()));
     // Only what has two ways can be flipped.
     assert!(!options(&mut d, brake).iter().any(|o| o.contains("Flip")));
     let was = d.rig.b.joy_for(d.rig.b.slot_named("wheel.axis").unwrap()).to_vec();
@@ -361,7 +361,8 @@ fn keys_and_pad_buttons_are_set_for_the_kind_and_go_back() {
     d.press(None, Pressed::Key("KeyP".into()));
     assert!(!d.page.listens());
     assert_eq!(input(&mut d, id), "P");
-    assert_eq!(find(&mut d, id).changed.as_deref(), Some("Driving games"), "for the kind, not this game");
+    assert_eq!(find(&mut d, id).changed, Some(format!("Only for {}", d.game.unwrap())));
+    assert!(d.rig.j.profile(Cabinet::Driving).slots().is_empty(), "not for the kind");
     // The pad's half of the same input was not changed.
     d.act(Event::SubTab(PAD));
     assert!(find(&mut d, "pad.shiftup").changed.is_none());
@@ -401,7 +402,8 @@ fn a_games_own_binding_is_changed_for_that_game() {
     d.rig.b.set(slot, romset::bindings::Value::Inputs(vec![romset::bindings::Input::Key("KeyU".into())]));
     let id = "key.shiftup";
     let r = find(&mut d, id);
-    assert_eq!((input(&mut d, id).as_str(), r.changed.as_deref()), ("U", Some("This game")));
+    let own = format!("Only for {}", d.game.unwrap());
+    assert_eq!((input(&mut d, id).as_str(), r.changed), ("U", Some(own)));
     d.act(Event::Listen(id.into()));
     d.press(None, Pressed::Key("KeyI".into()));
     assert_eq!(input(&mut d, id), "I");
@@ -537,8 +539,8 @@ fn the_pads_meters_show_what_the_game_gets() {
     assert_eq!(GAMES.len(), 5);
 }
 
-/// Reset is for its own tab: the other two, what was measured and the other
-/// games' own lines stay.
+/// Reset in Settings is for its own tab: the other two, what was measured and
+/// the other games' own lines stay.
 #[test]
 fn a_tabs_reset_leaves_the_others_alone() {
     use romset::bindings::{Input, Value};
@@ -557,6 +559,7 @@ fn a_tabs_reset_leaves_the_others_alone() {
         // Set for the kind, and for this game itself.
         for own in [false, true] {
             let mut d = Desk::new("daytona");
+            d.game = None;
             let reset = format!("reset-bindings-{name}");
             d.act(Event::SubTab(*tab));
             assert_eq!(find(&mut d, &reset).unavailable.as_deref(), Some("Nothing to reset"));
@@ -580,7 +583,6 @@ fn a_tabs_reset_leaves_the_others_alone() {
             d.act(Event::SubTab(*tab));
             let row = find(&mut d, &reset);
             assert!(row.unavailable.is_none() && row.help.contains("all driving games"), "{}", row.help);
-            assert_eq!(row.help.contains("of its own"), own && i > 0, "{}", row.help);
             let out = d.act(Event::Activate(reset.clone()));
             assert!(out.contains(&Outcome::KeepBindings) && words(&out).contains("for all driving games"), "{out:?}");
             assert_eq!(find(&mut d, &reset).unavailable.as_deref(), Some("Nothing to reset"));
@@ -597,6 +599,7 @@ fn a_tabs_reset_leaves_the_others_alone() {
 fn a_reset_is_for_the_whole_kind() {
     let kind = |d: &Desk| d.rig.j.profile(Cabinet::Driving).slots().iter().filter(|s| s.1.keys.is_some()).count();
     let mut d = Desk::new("daytona");
+    d.game = None;
     d.act(Event::SubTab(KEYS));
     d.act(Event::Listen("key.gear4".into()));
     d.press(None, Pressed::Key("KeyU".into()));
@@ -747,11 +750,11 @@ fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
     d.act(Event::SubTab(KEYS));
     let id = "key.shiftup";
     let was = input(&mut d, id);
-    d.act(Event::Listen(id.into()));
-    d.press(None, Pressed::Key("KeyU".into()));
+    set_for_the_kind(&mut d, id, "KeyU");
     let out = d.act(Event::Remove(id.into()));
-    assert!(words(&out).contains("Removed: the binding for driving games"), "{out:?}");
-    assert_eq!((input(&mut d, id), find(&mut d, id).changed), (was, None));
+    assert!(words(&out).contains("for this game only"), "{out:?}");
+    assert_eq!(input(&mut d, id), was);
+    assert_eq!(keys_of_another(&d), "U", "the other driving games keep theirs");
     // The tuning.
     let mut s = crate::settings::Settings::default();
     s.no_write = true;
@@ -760,12 +763,177 @@ fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
     s.save_at(Some("daytona"), Scope::Game("daytona"), &["wheel_dead"], &GameSettings::default(), false).unwrap();
     d.page.refresh(&mut s, Some("daytona"));
     let out = d.act(Event::Remove("steer_feel".into()));
-    assert_eq!(out[0], Outcome::Drop(kind, vec!["steer_feel", "steer_turn"]));
-    assert!(words(&out).contains("the setting for driving games"), "{out:?}");
+    // Over a game the kind's line stays, for the other driving games.
+    assert_eq!(out[0], Outcome::Own(vec!["steer_feel", "steer_turn"]));
+    assert!(words(&out).contains("for this game only"), "{out:?}");
     let out = d.act(Event::Remove("wheel_dead".into()));
     assert_eq!(out[0], Outcome::Drop(Scope::Game("daytona"), vec!["wheel_dead"]));
     assert!(words(&out).contains("this game's own setting"), "{out:?}");
     assert!(d.act(Event::Remove("steer_lock".into())).iter().all(|o| !matches!(o, Outcome::Drop(..))));
+}
+
+/// Bound in Settings, for every game of the kind, then back over the game.
+fn set_for_the_kind(d: &mut Desk, id: &str, key: &str) {
+    let game = d.game.take();
+    d.act(Event::Listen(id.into()));
+    d.press(None, Pressed::Key(key.into()));
+    d.game = game;
+}
+
+/// What is bound over a game is that game's: another of its kind keeps its
+/// own.
+#[test]
+fn a_new_binding_in_a_game_is_for_that_game_alone() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    let id = "key.shiftup";
+    // The kind's binding applies until the game has its own.
+    set_for_the_kind(&mut d, id, "KeyK");
+    assert_eq!(input(&mut d, id), "K");
+    let note = find(&mut d, id).scope_line;
+    assert_eq!(note.as_deref(), Some("Only for this game."));
+    d.act(Event::Listen(id.into()));
+    d.press(None, Pressed::Key("KeyU".into()));
+    assert_eq!(input(&mut d, id), "U");
+    assert_eq!(find(&mut d, id).changed, Some(format!("Only for {}", d.game.unwrap())));
+    assert_eq!(keys_of_another(&d), "K");
+    option(&mut d, id, "Clear");
+    assert_eq!(keys_of_another(&d), "K");
+}
+
+/// A wheel is part of the machine: its first set-up is for the kind, though
+/// made over a game, and the next driving game does not ask again. The one
+/// after that is the game's own.
+#[test]
+fn a_first_set_up_over_a_game_is_for_the_kind_and_the_next_is_the_games() {
+    let mut d = Desk::new("daytona");
+    let key = d.set_up();
+    let kind = |d: &Desk| d.rig.j.profile(Cabinet::Driving).slots().to_vec();
+    let first = kind(&d);
+    assert!(!first.is_empty());
+    let gas = d.rig.b.slot_named("gas.axis").unwrap();
+    assert!(d.rig.b.joy(gas).is_none(), "no line of the game's own");
+    let mut other = Bindings::defaults(&romset::games::find("srallyc").unwrap().controls);
+    other.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    let gas_there = other.slot_named("gas.axis").unwrap();
+    assert!(!other.joy_for(gas_there).is_empty());
+    assert_eq!(Controls::attention(&d.rig.j, &other), None, "not asked again");
+    // Measured again over the game: the kind's stays as it was.
+    d.act(Event::Activate(format!("calibrate-{}", devices::id(key))));
+    d.turn();
+    d.gas();
+    d.brake();
+    d.gears();
+    d.run(1200);
+    let s = steps(&mut d);
+    assert!(s.lead.starts_with(&format!("Saved for {}.", d.game.unwrap())), "{}", s.lead);
+    assert_eq!(kind(&d), first);
+    assert!(d.rig.b.joy(gas).is_some());
+}
+
+/// With the chooser on top, every kind's page is still within the kit's
+/// limits, with devices plugged in and set up.
+#[test]
+fn every_kinds_page_in_settings_keeps_the_kits_limits_with_the_chooser() {
+    let kinds = super::kinds_of(romset::games::ALL);
+    let offered: Vec<Cabinet> = kinds.iter().map(|g| g.cabinet).collect();
+    for g in kinds {
+        let mut d = Desk::new(g.id);
+        d.game = None;
+        d.page.kinds = offered.clone();
+        d.wheel();
+        d.rig.pad(1, XBOX, STICKS);
+        d.rig.pad(2, XBOX, STICKS);
+        assert!(find(&mut d, "controls-kind").unavailable.is_none());
+        // (The chooser stands on each of the tabs it is for.)
+        assert_eq!(problems(&all(&mut d), &["controls-kind"]), Vec::<String>::new(), "{}", g.id);
+    }
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    d.page.kinds = offered;
+    d.set_up();
+    assert_eq!(problems(&all(&mut d), &["controls-kind"]), Vec::<String>::new(), "a wheel set up");
+}
+
+/// Settings > Controls chooses the kind of cabinet, among those there are.
+#[test]
+fn settings_controls_chooses_the_kind() {
+    let games: Vec<_> = ["daytona", "srallyc", "hotd"].iter().map(|id| romset::games::find(id).unwrap()).collect();
+    let kinds: Vec<Cabinet> = super::kinds_of(&games).iter().map(|g| g.cabinet).collect();
+    assert_eq!(kinds, [Cabinet::Driving, Cabinet::Gun]);
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    d.page.kinds = kinds;
+    let row = find(&mut d, "controls-kind");
+    assert!(matches!(&row.control, Control::List { .. }), "{row:?}");
+    let out = d.act(Event::Set("controls-kind".into(), crate::kit::Value::Index(1)));
+    assert_eq!(out, [Outcome::Kind(Cabinet::Gun)]);
+    // Over a game there is nothing to choose.
+    d.game = Some("Daytona USA");
+    assert!(page(&mut d)
+        .groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .all(|e| { !matches!(e, Entry::Row(r) if r.id == "controls-kind") }));
+}
+
+/// Reset over a game: that game alone, and the other games keep theirs.
+#[test]
+fn reset_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    let (id, reset) = ("key.shiftup", "reset-bindings-key");
+    let was = input(&mut d, id);
+    assert_eq!(find(&mut d, reset).unavailable.as_deref(), Some("Nothing to reset"));
+    set_for_the_kind(&mut d, id, "KeyK");
+    let out = d.act(Event::Activate(reset.into()));
+    assert!(words(&out).contains(&format!("only for {}", d.game.unwrap())), "{out:?}");
+    assert_eq!(input(&mut d, id), was);
+    assert_eq!(find(&mut d, id).changed, Some(format!("Only for {}", d.game.unwrap())));
+    assert_eq!(keys_of_another(&d), "K");
+}
+
+#[test]
+fn two_sticks_first_set_up_over_a_game_are_for_the_kind() {
+    let mut d = sticks(XBOX);
+    d.game = Some(romset::games::find("von").unwrap().title);
+    set_up_sticks(&mut d, false);
+    // The first time: for every twin stick game.
+    let kind = d.rig.b.kind().unwrap();
+    let first = lines(d.rig.j.profile(kind));
+    assert!(!first.is_empty());
+    assert!(steps(&mut d).lead.starts_with("Saved for every twin stick game."));
+    d.act(Event::Button(0));
+    // And then: the game's own.
+    set_up_sticks(&mut d, true);
+    assert_eq!(lines(d.rig.j.profile(kind)), first);
+    assert!(steps(&mut d).lead.starts_with(&format!("Saved for {}.", d.game.unwrap())));
+}
+
+/// What another driving game has for Gear up on the keyboard.
+fn keys_of_another(d: &Desk) -> String {
+    let mut b = Bindings::defaults(&romset::games::find("srallyc").unwrap().controls);
+    b.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    let slot = b.slot_named("shiftup").expect("a gear lever");
+    let keys = b.get(slot).map_or(Vec::new(), |v| v.inputs().to_vec());
+    keys.iter().filter(|i| matches!(i, romset::bindings::Input::Key(_))).map(|i| i.text()).collect()
+}
+
+/// "Back to default" in a game's controls follows X's rule.
+#[test]
+fn back_to_default_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    let id = "key.shiftup";
+    let was = input(&mut d, id);
+    set_for_the_kind(&mut d, id, "KeyU");
+    option(&mut d, id, "Back to default");
+    assert_eq!(input(&mut d, id), was);
+    assert_eq!(keys_of_another(&d), "U");
+    // The game's own line goes back to the kind's: theirs stays.
+    option(&mut d, id, "Back to default");
+    assert_eq!(input(&mut d, id), "U");
+    assert_eq!(keys_of_another(&d), "U");
 }
 
 /// A game's keys and pad buttons are one line: one half goes back to what the
@@ -778,21 +946,24 @@ fn back_to_default_is_for_the_keys_or_the_pad_alone() {
     {
         let mut d = Desk::new("daytona");
         // What the kind has is not the manifest's.
+        let game = d.game.take();
         d.act(Event::SubTab(KEYS));
         d.act(Event::Listen("key.shiftup".into()));
         d.press(None, Pressed::Key("KeyK".into()));
         d.act(Event::SubTab(PAD));
         d.act(Event::Listen("pad.shiftup".into()));
         d.press(Some(0), Pressed::Button(PadButton::West));
+        d.game = game;
         let slot = d.rig.b.slot_named("shiftup").unwrap();
         d.rig.b.set(slot, Value::Inputs(vec![Input::Key("KeyU".into()), Input::Pad(PadButton::North)]));
         d.act(Event::SubTab(tab));
         option(&mut d, id, "Back to default");
         assert_eq!(input(&mut d, id), if key { "K" } else { "X" }, "{id}: the kind's");
-        assert_ne!(find(&mut d, id).changed.as_deref(), Some("This game"));
+        let own = format!("Only for {}", d.game.unwrap());
+        assert_ne!(find(&mut d, id).changed.as_ref(), Some(&own));
         d.act(Event::SubTab(other_tab));
         assert_eq!(input(&mut d, other), if key { "Y" } else { "U" }, "{other} stays");
-        assert_eq!(find(&mut d, other).changed.as_deref(), Some("This game"));
+        assert_eq!(find(&mut d, other).changed, Some(own));
         option(&mut d, other, "Back to default");
         assert_eq!(d.rig.b.source(slot), romset::bindings::profile::Source::Profile, "nothing is left of the line");
     }
@@ -1725,6 +1896,8 @@ fn sticks(other: (u16, u16)) -> Desk {
     let mut d = Desk::new("von");
     d.rig.pad(0, XBOX, STICKS);
     d.rig.pad(1, other, STICKS);
+    // In Settings, where a kind of cabinet is set.
+    d.game = None;
     d
 }
 
@@ -2124,6 +2297,8 @@ fn a_wrong_pad_taken_as_the_left_keeps_nothing_after_start_again() {
 #[test]
 fn the_last_page_stays_true_after_a_swap() {
     let mut d = sticks(OTHER);
+    // Over the game, for its own names of the inputs.
+    d.game = Some(romset::games::find("von").unwrap().title);
     begin(&mut d);
     // The left trigger skipped.
     tap(&mut d, 0, PadButton::DPadUp);

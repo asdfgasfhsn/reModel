@@ -47,6 +47,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
     let cheats = [CheatRow { label: "Infinite time".into(), on: true }];
     let inherit = Inherit {
         system: GameSettings::default(),
+        plain: GameSettings::default(),
         own: scene.own,
         origins: [crate::settings::Source::Default; KEYS.len()],
         wider: [None; KEYS.len()],
@@ -118,8 +119,9 @@ fn scenes() -> Vec<Scene> {
 
 /// Each section, and each tab of Fine tuning.
 fn places() -> Vec<(Section, Option<usize>)> {
-    let mut out: Vec<_> = Section::ALL.iter().map(|s| (*s, None)).collect();
-    out.extend((0..4).map(|t| (Section::Picture, Some(t))));
+    let mut out: Vec<_> = Section::SETTINGS.iter().map(|s| (*s, None)).collect();
+    out.extend([Section::Cabinet, Section::Cheats, Section::Players].map(|s| (s, None)));
+    out.extend((0..5).map(|t| (Section::Picture, Some(t))));
     out
 }
 
@@ -129,7 +131,8 @@ fn build(pages: &mut Pages, scene: &Scene, place: (Section, Option<usize>)) -> (
     let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
     with_view(scene, |view| {
         // (A section not shown here has no page: nor has a tab past the last.)
-        if !Section::shown(view).contains(&place.0) {
+        // (Fine tuning is Settings'.)
+        if !Section::shown(view).contains(&place.0) || view.system.is_none() && place.1.is_some() {
             let layout = Layout::Page(Page::default());
             return (Screen { layout, over: None }, Vec::new());
         }
@@ -147,65 +150,13 @@ fn a_section_shows_only_where_it_has_a_job() {
             Section::shown,
         )
     };
-    let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
-    for from in [From::Game, From::Link(2), From::Network] {
-        assert_eq!(tried(from, "daytona"), but(System), "{from:?}");
+    for from in [From::Game, From::Link(2), From::GamePage] {
+        let shown = tried(from, "daytona");
+        assert!(shown.iter().all(|s| Section::GAME.contains(s)), "a game's chapters: {from:?} {shown:?}");
+        assert!(shown.contains(&Picture) && shown.contains(&Players), "{from:?} {shown:?}");
     }
-    assert_eq!(tried(From::Launcher, "daytona"), but(Game));
-    // A game's page in the launcher: Game for what a link game starts with.
-    assert_eq!(tried(From::GamePage, "daytona"), Section::ALL);
-    assert_eq!(tried(From::GamePage, "hotd"), but(Game));
-}
-
-/// On every row of every section, the pad's X does what the hint bar says:
-/// "Save for…" where the row can be saved, and nothing anywhere else.
-#[test]
-fn what_x_is_said_to_do_is_what_it_does() {
-    let ctx = egui::Context::default();
-    crate::theme::install(&ctx);
-    let mut pages = Pages::default();
-    let mut kit = Kit::default();
-    let mut tried = [0, 0];
-    let game = romset::games::playable("daytona").unwrap();
-    let own = std::array::from_fn(|i| ["brightness", "hud_edges", "free_play", "exact", "sfx_db"].contains(&KEYS[i]));
-    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
-    for place in places() {
-        let screen = build(&mut pages, &scene, place).0;
-        let Layout::Page(page) = &screen.layout else { continue };
-        let rows: Vec<(String, bool)> = page
-            .groups
-            .iter()
-            .flat_map(|g| &g.entries)
-            .filter_map(|e| match e {
-                Entry::Row(r) => {
-                    Some((r.id.clone(), r.scope == crate::kit::spec::Scope::PerGame && r.unavailable.is_none()))
-                }
-                _ => None,
-            })
-            .collect();
-        for (id, saved) in rows {
-            kit.focus(&id);
-            let mut got = Vec::new();
-            for (i, pad) in [None, Some(Nav::Saves), None].into_iter().enumerate() {
-                let raw = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                    time: Some((tried[0] + tried[1]) as f64 + i as f64 * 0.1),
-                    ..Default::default()
-                };
-                let pad: Vec<(Nav, bool)> = pad.into_iter().map(|n| (n, false)).collect();
-                let mut out = ctx.run_ui(raw, |ui| {
-                    got.extend(kit.show(ui.ctx(), &screen, &Input { pad: &pad, ..Input::default() }).events);
-                });
-                out.textures_delta.clear();
-            }
-            let hinted = kit.painted("Save for…");
-            let opens = got.contains(&Event::SaveFor(id.clone()));
-            assert_eq!((hinted, opens), (saved, saved), "{place:?} {id}: {got:?}");
-            assert!(!kit.painted("Remove") && !got.contains(&Event::Remove(id.clone())), "{place:?} {id}");
-            tried[saved as usize] += 1;
-        }
-    }
-    assert!(tried[0] >= 4 && tried[1] > 20, "{tried:?}");
+    assert_eq!(tried(From::Launcher, "daytona"), Section::SETTINGS, "Settings has no chapter and no Game");
+    assert!(!tried(From::GamePage, "hotd").contains(&Players), "nobody to share with");
 }
 
 #[test]
@@ -291,27 +242,31 @@ const ELSEWHERE: &[(&str, &str)] = &[
 /// and Advanced pages are not counted: they go with the live dock.
 #[test]
 fn every_setting_has_exactly_one_home() {
-    let mut homes: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut homes: BTreeMap<(bool, &str), BTreeSet<String>> = BTreeMap::new();
     let mut pages = Pages::default();
     for scene in scenes() {
         for place in places() {
             for w in build(&mut pages, &scene, place).1 {
                 // The style cards set every picture row, and are only the
                 // home of the style itself.
-                let keys = if w.id == "preset" { &w.keys[..1] } else { w.keys };
+                // ("Light" is the three rows it stands for, in a sheet.)
+                let keys = match w.id.as_str() {
+                    "preset" => &w.keys[..1],
+                    "light" => &[][..],
+                    _ => w.keys,
+                };
                 for key in keys {
-                    let comic = matches!(place.1, Some(2 | 3));
-                    let tab = if comic { Some(2) } else { place.1 };
-                    // (The rows for testing stand at the foot of Game, or of
-                    // System where there is no Game: one home.)
-                    let testing = ["geo", "catalogue"].contains(&w.id.as_str());
-                    let section = if testing { Section::Game } else { place.0 };
-                    homes.entry(key).or_default().insert(format!("{section:?} {tab:?} {}", w.id));
+                    let comic = matches!(place.1, Some(3 | 4));
+                    let tab = if comic { Some(3) } else { place.1 };
+                    // (A game's row and the Settings one it follows are one
+                    // home each.)
+                    let game = scene.from != From::Launcher;
+                    homes.entry((game, key)).or_default().insert(format!("{:?} {tab:?} {}", place.0, w.id));
                 }
             }
         }
     }
-    for (key, at) in &homes {
+    for ((_, key), at) in &homes {
         // The look's values are a row each.
         assert!(at.len() == 1 || *key == "look_tuning", "{key} is on {at:?}");
     }
@@ -319,7 +274,7 @@ fn every_setting_has_exactly_one_home() {
     for key in KEYS {
         // (A filter's controls are cells of the dock, kept with the row.)
         let listed = elsewhere.contains(key) || key.starts_with("shader.");
-        assert!(homes.contains_key(key) != listed, "{key}: on a page or on the list, not both");
+        assert!(homes.keys().any(|k| k.1 == key) != listed, "{key}: on a page or on the list, not both");
     }
 }
 
@@ -363,38 +318,22 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     }
     pages.asking = true;
     let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
-    let mut screen = build(&mut pages, &scene, (Section::Game, None)).0;
+    let mut screen = build(&mut pages, &scene, (Section::Cabinet, None)).0;
     if let Layout::Page(p) = &mut screen.layout {
-        with_view(&scene, |view| dress(Section::Game, p, view, None));
+        with_view(&scene, |view| dress(Section::Cabinet, p, view, None));
     }
     out.push(("real-game-factory".into(), screen));
     pages.asking = false;
-    // "Save for…" over Picture, and the search with what it found.
+    // The search with what it found.
     let mut screen = build(&mut pages, &scene, (Section::Picture, None)).0;
     if let Layout::Page(p) = &mut screen.layout {
         with_view(&scene, |view| dress(Section::Picture, p, view, None));
     }
-    let mut settings = Settings::for_test();
-    let places = save::places(&mut settings, Some("daytona"), &["brightness"], None);
-    let worded = Some(vec!["2".to_string(), "Not set".into(), "Not set".into()]);
-    let list = SaveList {
-        row: "brightness".into(),
-        name: "Brightness".into(),
-        keys: vec!["brightness"],
-        changed: (vec!["brightness", "hud_edges"], 2),
-        all: false,
-        visit: Vec::new(),
-        marked: Some("This game".into()),
-        places: Some(places),
-        worded,
-    };
-    let (list, _) = list.list().expect("looked up and worded");
-    out.push(("real-save-for".into(), Screen { over: Some(Over::List(list)), ..screen.clone() }));
     let found = |id: &str, name: &str, place: &str| Found {
         id: id.into(),
         name: name.into(),
         help: String::new(),
-        section: Section::Speed,
+        section: Section::Display,
         fine: None,
         controls: None,
         place: place.into(),
@@ -414,7 +353,6 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         ("real-esc-network", From::Network, Panel::Esc, None),
         ("real-slots", From::Game, Panel::Slots, None),
         ("real-slot-list", From::Game, Panel::Slots, Some(0)),
-        ("real-cheats", From::Game, Panel::Cheats, None),
     ];
     for (name, from, panel, slot) in panels {
         (pages.panel, pages.slot) = (Some(panel), slot);
@@ -484,6 +422,7 @@ fn all_of_its_own() -> Settings {
 
 pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
     let system = s.system_for("daytona");
+    let plain = s.system_for("");
     let origins = s.resolve("daytona").1;
     let own =
         std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes("daytona", KEYS[i]));
@@ -494,7 +433,7 @@ pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
         let at = *scopes.iter().find(|x| matches!(x, Scope::Cabinet(_)) && origins[i] == Source::Cabinet)?;
         s.says_at(at, KEYS[i]).then_some(at)
     });
-    Inherit { system, own, origins, wider }
+    Inherit { system, plain, own, origins, wider }
 }
 
 /// `key` pressed and let go (egui takes a second press for a repeat else).
@@ -586,12 +525,13 @@ fn remove_takes_back_one_rows_value() {
                     assert_eq!(after.look_tuning, rest, "{at}");
                 }
                 "frame" => assert!(diff.iter().all(|k| matches!(*k, "bezel" | "bezel_frame")), "{at}"),
+                "light" => assert!(diff.iter().all(|k| matches!(*k, "brightness" | "gamma" | "black_level")), "{at}"),
                 _ => assert_eq!(diff.len(), 1, "{at}"),
             }
             tried += 1;
         }
     }
-    assert!(tried > 20, "{tried}");
+    assert!(tried >= 8, "{tried}");
 }
 
 /// A value the game's style gives has no line of its own to take out.
@@ -641,7 +581,7 @@ fn back_closes_the_factory_question_and_a_quiet_page_rests() {
     let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
-    let mut pages = Pages { section: Section::Game, asking: true, ..Pages::default() };
+    let mut pages = Pages { section: Section::Cabinet, asking: true, ..Pages::default() };
     one_frame(&ctx, &mut pages, &scene, 1.0, None);
     one_frame(&ctx, &mut pages, &scene, 1.1, None);
     let (left, _) = one_frame(&ctx, &mut pages, &scene, 1.2, Some(egui::Key::Escape));
@@ -666,14 +606,15 @@ fn a_sections_note_names_its_own_keepers() {
     let game = romset::games::playable("daytona").unwrap();
     let scene =
         Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
-    // (Game is no section of the system's settings.)
-    let sections = [(Section::Picture, 0), (Section::Screen, 1), (Section::Speed, 2), (Section::Sound, 3)];
-    for (section, page) in sections {
+    // (The shape and the bezel are on Picture, with its own.)
+    let sections: [(Section, &[usize]); 3] =
+        [(Section::Picture, &[0, 1]), (Section::Display, &[2]), (Section::Sound, &[3])];
+    for (section, theirs) in sections {
         let mut pages = Pages { section, ..Pages::default() };
         let (screen, _) = build(&mut pages, &scene, (section, None));
         let said = format!("{screen:?}");
         for other in 0..5 {
-            assert_eq!(said.contains(&format!("Keeper{other} keeps")), other == page, "{section:?} {other}");
+            assert_eq!(said.contains(&format!("Keeper{other} keeps")), theirs.contains(&other), "{section:?} {other}");
         }
     }
 }
@@ -686,7 +627,7 @@ fn a_quiet_section_asks_for_no_frames() {
     let game = romset::games::playable("daytona").unwrap();
     let scene =
         Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
-    for section in [Section::Picture, Section::Screen, Section::Speed, Section::Sound, Section::Game, Section::System] {
+    for section in [Section::Picture, Section::Display, Section::Sound, Section::System] {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let mut pages = Pages { section, ..Pages::default() };
@@ -702,7 +643,8 @@ fn a_quiet_section_asks_for_no_frames() {
 #[test]
 fn a_closed_page_wants_no_picture() {
     let game = romset::games::playable("daytona").unwrap();
-    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let scene =
+        Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     let mut pages = Pages { section: Section::Picture, ..Pages::default() };
@@ -727,6 +669,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
     let preset = KEYS.iter().position(|k| *k == "preset").unwrap();
     let mut inherit = Inherit {
         system: GameSettings::default(),
+        plain: GameSettings::default(),
         own: [false; KEYS.len()],
         origins: [crate::settings::Source::Default; KEYS.len()],
         wider: [None; KEYS.len()],
@@ -739,7 +682,12 @@ fn a_styles_value_is_said_to_be_the_styles() {
     }
     let s = GameSettings { preset: Preset::Comic, ..GameSettings::default() };
     let scene = Scene { from: From::Game, game, s, own: inherit.own, inherit: Some(inherit) };
-    let (screen, _) = build(&mut Pages::default(), &scene, (Section::Picture, Some(0)));
+    // (The dock's cells are these rows: a game's chapter has no Fine tuning.)
+    let mut pages = Pages::default();
+    (pages.section, pages.fine) = (Section::Picture, Some(0));
+    let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+    let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+    let screen = with_view(&scene, |view| pages.build(&scene.s, &prefs, view).0);
     assert!(format!("{screen:?}").contains("From the picture style."));
 }
 
@@ -939,7 +887,7 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     s.click_at(at);
     // The switch's right half is On.
     let r = s.row(controls::FORCE_ROW);
-    s.click_at(egui::pos2(r.right() - 32.0, r.center().y));
+    s.click_at(egui::pos2(r.right() - 48.0, r.center().y));
     assert_eq!(s.at(), 0, "On starts the test");
     s.button(0);
     // (Kept, if the wheel is still opening.)
@@ -1199,4 +1147,44 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
     s.pass(1400);
     // (This wheel never moves: the focus goes to "I felt nothing".)
     assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)));
+}
+
+/// Every row of the old seven pages that is kept is in Settings, in a game's
+/// settings or in both (settings-notes' table). Dropped: "Compare" (the
+/// tuning dock has it), "Save for…" (a row follows, is the game's own, or is
+/// handed back), and "Pack in link play" from Fine tuning (a game's Players
+/// chapter has it). Controls' own pages are as they were.
+#[test]
+fn every_old_row_is_in_one_of_the_two_places() {
+    const SETTINGS: &str = "aa bezel_fill bezel_wide bloom catalogue corner crease depth edge_glow exact fine \
+        fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges launcher look \
+        look_reset materials materials_relief menu_sounds motion music_db overlay packs photos render report \
+        roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
+        tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";
+    const BOTH: &str = "black_level brightness frame gamma lighting preset sfx_db shader wide";
+    const GAME: &str =
+        "factory free_play link_audio link_layout link_pack net_delay light operator pack players tune-over";
+    let mut pages = Pages::default();
+    let (mut settings, mut game) = (BTreeSet::new(), BTreeSet::new());
+    for scene in scenes() {
+        for place in places() {
+            for w in build(&mut pages, &scene, place).1 {
+                let ids = if scene.from == From::Launcher { &mut settings } else { &mut game };
+                ids.insert(w.id.clone());
+            }
+        }
+    }
+    let words = |s: &str| s.split_whitespace().map(String::from).collect::<BTreeSet<_>>();
+    for id in words(SETTINGS).union(&words(BOTH)) {
+        assert!(settings.contains(id), "{id} is not in Settings");
+    }
+    for id in words(GAME).union(&words(BOTH)) {
+        assert!(game.contains(id), "{id} is not in Game settings");
+    }
+    for id in words(SETTINGS) {
+        assert!(!game.contains(&id), "{id} is Settings' alone");
+    }
+    for id in words(GAME) {
+        assert!(!settings.contains(&id), "{id} is a game's alone");
+    }
 }

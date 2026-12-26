@@ -5,6 +5,7 @@
 //! ([`Together`]); this draws it and reports the mouse.
 
 use super::front::Event;
+use super::grid;
 use super::log::{Log, Role};
 use super::motion::{self, Pace, Value};
 use super::pen::{self, look, At, Face, Pen};
@@ -386,16 +387,16 @@ fn lobby(
 fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
     let s = pen.s;
     if lit {
-        let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 6.0 * s, pen::CYAN.gamma_multiply(0.42))
+        let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), grid::RADIUS * s, pen::CYAN.gamma_multiply(0.42))
             .with_blur_width(22.0 * s);
         pen.p.add(glow);
     }
-    pen.fill(r, 6.0, pen::PANEL);
+    pen.fill(r, grid::RADIUS, pen::PANEL);
     if lit {
-        pen.fill(r, 6.0, pen::focus_fill());
-        pen.focus(r, 6.0, false);
+        pen.fill(r, grid::RADIUS, pen::focus_fill());
+        pen.focus(r, grid::RADIUS, false);
     } else {
-        pen.outline(r, 6.0, 1.5, pen::white(40));
+        pen.outline(r, grid::RADIUS, 1.5, pen::white(40));
     }
     let h = r.height() - 20.0 * s;
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0) * s, vec2(h / 1.5, h));
@@ -436,7 +437,7 @@ fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
     let (at, base) = if beside { (x + marks + 8.0 * s, y + 13.0 * s) } else { (x, y + mh * s + 20.0 * s) };
     pen.text(&said, l, At::Left, at, base, Some(r.right() - 8.0 * s - at), Role::Value, r);
     if left == 0 {
-        pen.fill(r, 6.0, pen::veil(FULL_DARK));
+        pen.fill(r, grid::RADIUS, pen::veil(FULL_DARK));
     }
 }
 

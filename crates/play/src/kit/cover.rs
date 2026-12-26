@@ -70,9 +70,9 @@ pub fn paint(ctx: &Context, ground: Option<TextureId>, dark: f32, art: Option<(A
         }
         if let Some(part) = words.line {
             let track = Rect::from_center_size(at + vec2(0.0, 30.0 * s), vec2(240.0 * s, 3.0 * s));
-            p.rect_filled(track, 1.5 * s, white(said * 0.18));
+            p.rect_filled(track, 2.0 * s, white(said * 0.18));
             let done = track.with_max_x(track.left() + track.width() * part.clamp(0.0, 1.0));
-            p.rect_filled(done, 1.5 * s, super::pen::CYAN.gamma_multiply(said));
+            p.rect_filled(done, 2.0 * s, super::pen::CYAN.gamma_multiply(said));
         }
     }
 }

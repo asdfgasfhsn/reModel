@@ -611,9 +611,17 @@ impl Joy {
     }
 
     /// Set a role's tokens for every game of `b`'s kind, and drop what the
-    /// game says of it for itself.
-    fn put(&mut self, role: RoleKind, tokens: Option<Vec<JoyToken>>, b: &mut Bindings) {
+    /// game says of it for itself. For the game alone: its own line, and none
+    /// is unbound there.
+    fn put(&mut self, scope: Scope, role: RoleKind, tokens: Option<Vec<JoyToken>>, b: &mut Bindings) {
         let role = RoleRef::Role(role);
+        if scope == Scope::Game {
+            if let Some(s) = Joy::slot(b, role) {
+                b.set_joy(s, Some(tokens.unwrap_or_default()));
+                self.changed(Scope::Game, b);
+            }
+            return;
+        }
         if let Some(s) = Joy::slot(b, role) {
             b.set_joy(s, None);
         }
@@ -658,6 +666,11 @@ impl Joy {
     /// connected in: at the next start the left one is asked for, and alone
     /// it is taken as the left.
     pub fn set_sticks(&mut self, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
+        self.set_sticks_at(Scope::Kind, list, b)
+    }
+
+    /// [`set_sticks`](Self::set_sticks), for the kind or for `b`'s game alone.
+    pub fn set_sticks_at(&mut self, scope: Scope, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
         let mut list = list.to_vec();
         let now = self.stick_sides(b);
         // Each side's stick: the one in `list`, else the one there already.
@@ -677,7 +690,7 @@ impl Joy {
             }
         }
         for (role, tokens) in &list {
-            self.put(*role, (!tokens.is_empty()).then(|| tokens.clone()), b);
+            self.put(scope, *role, (!tokens.is_empty()).then(|| tokens.clone()), b);
         }
         for (id, model) in sides.into_iter().flatten() {
             self.all_known(model);
@@ -690,11 +703,17 @@ impl Joy {
 
     /// The left stick becomes the right one, and the right the left.
     pub fn swap_sticks(&mut self, b: &mut Bindings) -> Result<(), JoyError> {
+        self.swap_sticks_at(Scope::Kind, b)
+    }
+
+    /// [`swap_sticks`](Self::swap_sticks), for the kind or for `b`'s game alone.
+    pub fn swap_sticks_at(&mut self, scope: Scope, b: &mut Bindings) -> Result<(), JoyError> {
         let [Some(l), Some(r)] = self.stick_sides(b) else { return Err(JoyError("There are no two sticks".into())) };
-        if l.model == r.model {
-            if self.dev(l).is_none() || self.dev(r).is_none() {
-                return Err(JoyError("Connect both sticks".into()));
-            }
+        if l.model == r.model && (self.dev(l).is_none() || self.dev(r).is_none()) {
+            return Err(JoyError("Connect both sticks".into()));
+        }
+        // (The numbers are every game's: one game alone exchanges its lines.)
+        if l.model == r.model && scope == Scope::Kind {
             // They go by their numbers: exchange those.
             self.exchange(l.model, l.unit, r.unit);
             self.who_cancel(l.model);
@@ -721,7 +740,7 @@ impl Joy {
         }
         // (All read before any is changed.)
         for (role, tokens) in now {
-            self.put(role, tokens, b);
+            self.put(scope, role, tokens, b);
         }
         for model in [l.model, r.model] {
             self.all_known(model);

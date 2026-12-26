@@ -1588,6 +1588,10 @@ impl Joy {
         rest: Vec<Input>,
         b: &mut Bindings,
     ) {
+        // A game's line holds the slot's keys and pad buttons together, so
+        // one set for a game keeps the other as it is now: a later change to
+        // the kind's does not reach it. To carry one alone the file would
+        // need a new form of line, which older releases would not read.
         match (scope, role, slot) {
             (Scope::Kind, Some(r), _) => {
                 let keys = same.iter().filter_map(|i| if let Input::Key(k) = i { Some(k.clone()) } else { None });
@@ -1759,6 +1763,24 @@ impl Joy {
         b.set(s, Value::Inputs(all));
     }
 
+    /// A game's own line for a slot, set to what `plain` (reModel's own
+    /// defaults) has there for this class.
+    pub fn own_default(&mut self, class: ClassSel, s: Slot, b: &mut Bindings, plain: &Bindings) {
+        let value = match plain.get(s) {
+            Some(Value::Inputs(d)) => {
+                let now = b.get(s).map_or(Vec::new(), |v| v.inputs().to_vec());
+                let key = class == ClassSel::Keyboard;
+                let other: Vec<Input> = now.into_iter().filter(|i| matches!(i, Input::Key(_)) != key).collect();
+                let mine = Joy::of_class(class, d);
+                Value::Inputs(if key { [mine, other].concat() } else { [other, mine].concat() })
+            }
+            Some(v) => v.clone(),
+            None => return,
+        };
+        b.set(s, value);
+        self.changed(Scope::Game, b);
+    }
+
     /// [`Joy::reset_own`] for a slot that has no role.
     pub fn reset_slot(&mut self, class: ClassSel, s: Slot, b: &mut Bindings) {
         Joy::reset_own(class, b, s);
@@ -1796,6 +1818,12 @@ impl Joy {
             }
             self.changed(Scope::Kind, b);
         }
+        self.reset_game(class, b);
+    }
+
+    /// [`reset_class`](Self::reset_class) for this game alone: its own lines
+    /// go, and the kind's stay.
+    pub fn reset_game(&mut self, class: ClassSel, b: &mut Bindings) {
         let own: Vec<Slot> = b.slots().iter().map(|s| s.0).filter(|s| Joy::own_of(class, b, *s)).collect();
         for s in own {
             Joy::reset_own(class, b, s);
@@ -1990,6 +2018,18 @@ impl Joy {
         self.changed(at.scope, b);
     }
 
+    /// Whether the profile of `b`'s kind binds anything to this device.
+    pub fn kind_uses(&self, key: DeviceKey, b: &Bindings) -> bool {
+        let slots = self.under(b).into_iter().flat_map(Profile::slots);
+        slots.flat_map(|(_, e)| e.joy.iter().flatten()).any(|t| t.device == key)
+    }
+
+    /// Whether the profile of `b`'s kind has a named device for a role.
+    pub fn kind_drives(&self, role: RoleKind, b: &Bindings) -> bool {
+        let entry = self.role_in(b, RoleRef::Role(role)).and_then(|r| self.under(b)?.get(r));
+        entry.and_then(|e| e.joy.as_ref()).is_some_and(|j| !j.is_empty())
+    }
+
     /// Whether a role is one of its cabinet's kind, so that it can be set for
     /// every game of the kind.
     pub fn shared(&self, b: &Bindings, role: RoleRef) -> bool {
@@ -2152,12 +2192,24 @@ impl Joy {
     /// looked at once, so a set is never left half bound by it. Another
     /// refusal does not stop the rest: the first is returned.
     pub fn bind_found(&mut self, key: DeviceKey, s: &cal::Summary, b: &mut Bindings) -> Result<(), JoyError> {
+        self.bind_found_at(Scope::Kind, key, s, b)
+    }
+
+    /// [`bind_found`](Self::bind_found), for the kind or for `b`'s game alone.
+    pub fn bind_found_at(
+        &mut self,
+        scope: Scope,
+        key: DeviceKey,
+        s: &cal::Summary,
+        b: &mut Bindings,
+    ) -> Result<(), JoyError> {
         self.order_open(key.model, b)?;
         let mut result = Ok(());
         for &(found, element, part) in &s.found {
             let cal::Found::Role(role) = found else { continue };
-            let at = Target { role: RoleRef::Role(role), scope: Scope::Kind };
-            if self.role_in(b, at.role).is_none() {
+            let at = Target { role: RoleRef::Role(role), scope };
+            let lacks = scope == Scope::Game && Joy::slot(b, at.role).is_none();
+            if self.role_in(b, at.role).is_none() || lacks {
                 continue;
             }
             let token = Token::Joy(JoyToken { device: key, element, part });

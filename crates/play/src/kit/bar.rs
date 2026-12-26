@@ -89,7 +89,7 @@ impl Pen<'_> {
             self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             return w;
         }
-        self.outline(r, 6.0, 1.0, pen::white(102));
+        self.outline(r, grid::SMALL, 1.0, pen::white(102));
         let c_ = r.center();
         let tri = |a: egui::Vec2, b: egui::Vec2, d: egui::Vec2| {
             egui::Shape::convex_polygon(
@@ -180,7 +180,7 @@ pub(super) fn tabs_with(
         }
         if lit {
             let line = Rect::from_min_max(pos2(r.left(), band.bottom() - 3.0 * s), r.right_bottom());
-            pen.fill(line, 0.0, if sub { pen::TEXT_2 } else { pen::CYAN });
+            pen.fill(line, 0.0, if sub { pen::TEXT_2 } else { cx.accent.unwrap_or(pen::CYAN) });
         }
         if ui.interact(r, Id::unique(("kit-tab", id, i)), Sense::CLICK).clicked() && live {
             chosen = Some(i);

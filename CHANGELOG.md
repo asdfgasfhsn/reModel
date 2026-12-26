@@ -15,6 +15,14 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Cabinet settings in Game settings**: difficulty, race length or rounds, lives, attract mode sound, country and free play, for 31 games, without the arcade's test menu. They are written to the game's own record and used when it starts.
+- **The pause menu is in three groups**: play, this game, and reModel. "Picture" is "Tune the picture".
+- **Controls is a chapter of the Game settings sheet**, not a page of its own.
+- **What you change in Game settings is that game's alone**, controls included: a new binding, a wheel or stick set-up, Back to default and Reset bindings leave the other games of its kind as they were. The first set-up of a wheel, pedals or stick is still for every game of the kind. Settings > Controls has **Controls for**, to set any kind of cabinet you have games of. X on a row set for the kind gives the game Settings' value, or reModel's default binding, as its own.
+- **Settings and Game settings are two places.** Settings is reModel and this machine, on five pages (Picture, Display, Controls, Sound, System), and names no game. Game settings is one game, from its page or the pause menu (Cabinet, Picture and sound, Controls, Cheats, Players), and what you change there is that game's alone. The pause menu has **Game settings** and **reModel settings** in place of Settings and Cheats.
+- **Game settings has its own look**: the game's poster, a sheet with its title and colour, and beside each row whether it follows Settings or is the game's own.
+- **"Save for…" is gone.** A game's row follows Settings until you change it; X (S or Del) hands it back.
+- **One family of shapes**: the same small corner on every card, row and dialog, and values on one right edge.
 - **Full screen by default**: a new install starts full screen, and says once that F11 leaves it. `--windowed` joins `--fullscreen`; an existing settings file keeps what it says.
 - **Kept places**: a full disk no longer costs the older saved place, and the place kept when the system closes reModel has its picture.
 - **Any window shape**: the launcher and Settings keep between 4:3 and 2.4, centred, with the background running on to the edges, so a tall or very wide window no longer breaks the game page. The window has a smallest size, 854x480.

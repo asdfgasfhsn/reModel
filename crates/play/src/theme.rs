@@ -43,11 +43,11 @@ pub const TAG_FILL: Color32 = Color32::from_black_alpha(178);
 const FOCUS_FILL: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
 
 /// Radii in points at scale 1.
-pub const ROW_RADIUS: f32 = 12.0;
+pub const ROW_RADIUS: f32 = 4.0;
 /// A menu row's height in design points.
 pub const ROW_H: f32 = 40.0;
 /// The Esc menu's rows: a little closer, so all of them fit at 720 high.
-pub const CARD_RADIUS: f32 = 16.0;
+pub const CARD_RADIUS: f32 = 4.0;
 
 /// The old heading family (Exo 2 Black Italic), for what is not moved to the kit; semibold and bold Inter.
 pub fn display() -> FontFamily {
@@ -197,7 +197,15 @@ pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32)
 pub fn focus_ring(p: &Painter, r: Rect, s: f32, radius: f32) {
     let p = p.with_clip_rect(p.ctx().content_rect());
     p.rect_filled(r, radius * s, FOCUS_FILL);
-    p.rect_stroke(r.expand(2.0 * s), (radius + 2.0) * s, Stroke::new(4.0 * s, CYAN), StrokeKind::Outside);
+    let glow = egui::epaint::RectShape::stroke(
+        r,
+        radius * s,
+        Stroke::new(4.0 * s, CYAN.gamma_multiply(0.35)),
+        StrokeKind::Outside,
+    )
+    .with_blur_width(8.0 * s);
+    p.add(glow);
+    p.rect_stroke(r, radius * s, Stroke::new(2.0 * s, CYAN), StrokeKind::Outside);
 }
 
 /// A menu row's focus: the ring, with a 4 point cyan bar down its left.
@@ -381,7 +389,7 @@ pub fn paint_chip_at(p: &Painter, chip: Chip, at: egui::Pos2, s: f32, d: f32) {
     } else {
         (Color32::from_white_alpha(36), TEXT)
     };
-    p.rect_filled(r, 6.0 * s, fill);
+    p.rect_filled(r, 2.0 * s, fill);
     if chip == Chip::LeftRight {
         // Two painted arrows: the bundled fonts may lack the glyphs.
         let (h, w) = (0.24 * d, 0.2 * d);
@@ -544,7 +552,7 @@ impl Toasts {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 12.0 * s;
                             let (dot, _) = ui.allocate_exact_size(vec2(10.0 * s, 10.0 * s), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 5.0 * s, t.level.colour());
+                            ui.painter().rect_filled(dot, 2.0 * s, t.level.colour());
                             // (A long notice takes two lines, not the edge.)
                             let room = (ui.ctx().content_rect().width() - 140.0 * s).max(100.0);
                             let text = RichText::new(&t.text).font(FontId::new(18.0 * s, FontFamily::Proportional));

@@ -1,4 +1,5 @@
-//! Screen: the picture's shape in the window, and the frame around it.
+//! The picture's shape in the window and the bezel around it, on Picture and
+//! in its Fine tuning.
 
 use super::{Cx, Did, Out};
 use crate::bezel_frame::{Fill, Lighting, Wide};
@@ -26,12 +27,34 @@ fn frame_name(file: &str) -> String {
 /// [`bezel_dims`]'s reason that no setting changes.
 const NO_ART: &str = "No art found";
 
-pub(super) fn build(cx: &Cx, out: &mut Out) {
-    shape(cx, out);
-    frame(cx, out);
+/// The picture's shape and the bezel, with its light. A game's chapter has
+/// no HUD position.
+pub(super) fn main(cx: &Cx, out: &mut Out) {
+    let mut rows = shape(cx, out, !cx.game());
+    rows.extend(bezel(cx, out));
+    out.group("Shape and bezel", rows);
 }
 
-fn shape(cx: &Cx, out: &mut Out) {
+/// Every row of both, for the dock.
+pub(super) fn dock(cx: &Cx, out: &mut Out) {
+    let mut rows = shape(cx, out, true);
+    rows.extend(bezel(cx, out));
+    out.group("Shape and bezel", rows);
+    fine(cx, out);
+}
+
+/// Fullscreen, on Display.
+pub(super) fn fullscreen(cx: &Cx, out: &mut Out) -> Entry {
+    let help = "Fills the screen. F11 does the same at any time.";
+    let mut full =
+        out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
+    if let Entry::Row(row) = &mut full {
+        *row = row.clone().every_game();
+    }
+    full
+}
+
+fn shape(cx: &Cx, out: &mut Out, hud: bool) -> Vec<Entry> {
     let (s, view) = (cx.s, cx.view);
     let shapes = [(Aspect::Four3, "4:3"), (Aspect::Wide169, "16:9"), (Aspect::Fit, "Fill the screen")];
     let shapes = shapes.iter().map(|(v, n)| (*v, n.to_string())).collect();
@@ -49,29 +72,19 @@ fn shape(cx: &Cx, out: &mut Out) {
     }
     let mut rows = vec![row];
     let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
+    if !hud {
+        return rows;
+    }
     rows.push(if s.aspect.wide() {
         let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
         out.pick(cx, id, &["hud_edges"], list, &s.hud_edges, help, |t, v| t.s.hud_edges = v)
     } else {
         out.unavailable(cx, id, &["hud_edges"], "The picture is 4:3", help)
     });
-    let help = "Fills the screen. F11 does the same at any time.";
-    let mut full =
-        out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
-    if let Entry::Row(row) = &mut full {
-        *row = row.clone().every_game();
-    }
-    rows.push(full);
-    // Two machines share a window: over a game, only when two are linked.
-    if cx.can_link() && (view.playing.is_none() || view.link == Some(2)) {
-        let (id, help) = (("link_layout", "Link play layout"), "How two players share the window.");
-        let list = crate::link::Layout::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
-        rows.push(out.pick(cx, id, &["link_layout"], list, &s.link_layout, help, |t, v| t.s.link_layout = v));
-    }
-    out.group("Shape", rows);
+    rows
 }
 
-fn frame(cx: &Cx, out: &mut Out) {
+fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     let (s, view) = (cx.s, cx.view);
     let dims = bezel_dims(s, view);
     // A file named by --bezel or a settings file shows as itself even when
@@ -97,7 +110,7 @@ fn frame(cx: &Cx, out: &mut Out) {
     // nothing on this screen would change that.)
     let mut rows = Vec::new();
     if dims[0].is_none() {
-        let row = Row::new("frame", "Frame", Control::List { choices: names, at }).help(help);
+        let row = Row::new("frame", "Bezel", Control::List { choices: names, at }).help(help);
         rows.push(out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
             if let Did::Set(Value::Index(i)) = did {
                 t.s.bezel = *i != 0;
@@ -105,7 +118,7 @@ fn frame(cx: &Cx, out: &mut Out) {
             }
         }));
     }
-    let (id, help) = (("lighting", "Frame lighting"), "Lights the frame from the picture.");
+    let (id, help) = (("lighting", "Bezel lighting"), "Lights the bezel from the picture.");
     match dims[2] {
         Some(why) if why != LIGHT_UNAVAILABLE && why != NO_ART => {
             rows.push(out.unavailable(cx, id, &["lighting"], why, help));
@@ -118,13 +131,22 @@ fn frame(cx: &Cx, out: &mut Out) {
             rows.push(out.pick(cx, id, &["lighting"], list, &s.lighting, help, |t, v| t.s.lighting = v));
         }
     }
+    rows
+}
+
+/// The light round the bezel and how it fits a wide screen: Settings' Fine
+/// tuning.
+pub(super) fn fine(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let dims = bezel_dims(s, view);
+    let mut rows = Vec::new();
     let glows = crate::surround::Glow::ALL.iter().map(|g| (*g, g.label().to_string())).collect();
-    let help = "The picture carried outwards as light, behind any frame.";
+    let help = "The picture carried outwards as light, behind any bezel.";
     rows.push(
         out.pick(cx, ("edge_glow", "Edge glow"), &["edge_glow"], glows, &s.edge_glow, help, |t, v| t.s.edge_glow = v),
     );
     let (id, help) =
-        (("bezel_wide", "Frame fit"), "For a wider picture: widen the frame, keep its window, or draw a plain one.");
+        (("bezel_wide", "Bezel fit"), "For a wider picture: widen the bezel, keep its window, or draw a plain one.");
     rows.push(match dims[3] {
         Some(why) => out.unavailable(cx, id, &["bezel_wide"], why, help),
         None => {
@@ -156,5 +178,5 @@ fn frame(cx: &Cx, out: &mut Out) {
             out.pick(cx, id, &["bezel_fill"], list, &s.bezel_fill, help, |t, v| t.s.bezel_fill = v)
         }
     });
-    out.group("Frame", rows);
+    out.group("Bezel", rows);
 }

@@ -416,6 +416,8 @@ pub struct Launcher {
     art: Option<crate::art::Loader>,
     /// Channels' art ([`covers`]), in place of `art`.
     covers: covers::Covers,
+    /// The one poster read for a game's settings, by its set.
+    sheet_cover: Option<(&'static str, Option<egui::TextureHandle>)>,
     logo: Option<egui::TextureHandle>,
     /// The logo made to the header's size, for the height in pixels.
     small_logo: Option<(usize, egui::TextureHandle)>,
@@ -508,6 +510,7 @@ impl Default for Launcher {
             blurs: HashMap::new(),
             art: None,
             covers: covers::Covers::default(),
+            sheet_cover: None,
             logo: None,
             small_logo: None,
             front: Default::default(),

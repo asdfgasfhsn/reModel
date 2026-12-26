@@ -95,8 +95,8 @@ fn chip(pen: &mut Pen, at: &Place, text: &str, colour: egui::Color32, edge: egui
         pos2(right - w, at.rect.center().y - pen.px(h) / 2.0),
         pos2(right, at.rect.center().y + pen.px(h) / 2.0),
     );
-    pen.fill(r, 8.0, pen::white(15));
-    pen.outline(r, 8.0, 1.0, edge);
+    pen.fill(r, grid::RADIUS, pen::white(15));
+    pen.outline(r, grid::RADIUS, 1.0, edge);
     let top = at.slots.baseline - pen::first_baseline(&g);
     pen.put(g, pos2(r.left() + pad, top), Role::Value, l.size, at.rect);
     Drawn { start: r.left(), end: r.right(), baseline: Some(at.slots.baseline) }
@@ -116,28 +116,29 @@ struct SwitchParts {
 
 fn switch(pen: &mut Pen, at: &Place, names: &[String; 2], on: usize) -> (Drawn, SwitchParts) {
     let l = |c| look(grid::TEXT, Face::Semi, c);
-    let pad = pen.px(12.0);
+    let (pad, edge) = (pen.px(12.0), pen.px(2.0));
     let w = [0, 1].map(|i| pen.width(&names[i], l(pen::TEXT)) + 2.0 * pad);
-    let (h, right, cy) = (pen.px(30.0), at.slots.value_right, at.rect.center().y);
+    let (h, right, cy) = (pen.px(26.0), at.slots.value_right - edge, at.rect.center().y);
     let second = Rect::from_min_max(pos2(right - w[1], cy - h / 2.0), pos2(right, cy + h / 2.0));
     let first = Rect::from_min_max(pos2(second.left() - w[0], second.top()), pos2(second.left(), second.bottom()));
     for (i, half) in [first, second].into_iter().enumerate() {
         let lit = i == on;
         if lit {
-            pen.fill(half, 7.0, pen::TEXT_2);
+            pen.fill(half, grid::SMALL, pen::TEXT);
         }
         let colour = if lit { pen::INK } else { pen::TEXT_DIM };
         pen.text(&names[i], l(colour), At::Centre, half.center().x, at.slots.baseline, None, Role::Value, at.rect);
     }
-    pen.outline(first.union(second), 8.0, 1.0, pen::white(72));
+    let whole = first.union(second).expand(edge);
+    pen.outline(whole, grid::RADIUS, 1.0, pen::white(72));
     (
-        Drawn { start: first.left(), end: second.right(), baseline: Some(at.slots.baseline) },
+        Drawn { start: whole.left(), end: whole.right(), baseline: Some(at.slots.baseline) },
         SwitchParts { first, second },
     )
 }
 
 /// The slider's track; returns what was drawn and the track.
-fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::Color32) -> (Drawn, Rect) {
+fn slider(pen: &mut Pen, at: &Place, sl: &Slider, colour: egui::Color32) -> (Drawn, Rect) {
     let s = &at.slots;
     // Room for the longest the text can be, the track keeping some.
     let l = look(grid::TEXT, Face::Regular, colour);
@@ -147,16 +148,15 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::C
     let number_w = longest.min(s.value_right - s.value_left - pen.px(12.0 + grid::TRACK_MIN));
     let cy = at.rect.center().y;
     let track = Rect::from_min_max(
-        pos2(s.value_left, cy - pen.px(3.0)),
-        pos2(s.value_right - number_w - pen.px(12.0), cy + pen.px(3.0)),
+        pos2(s.value_left, cy - pen.px(2.0)),
+        pos2(s.value_right - number_w - pen.px(12.0), cy + pen.px(2.0)),
     );
     let at_stop = sl.named_stop.is_some() && sl.value <= sl.min;
     let t = ((sl.value - sl.min) / (sl.max - sl.min).max(f32::EPSILON)).clamp(0.0, 1.0);
     let x = track.left() + t * track.width();
-    pen.fill(track, 3.0, pen::white(41));
+    pen.fill(track, grid::SMALL, pen::white(41));
     if !at_stop {
-        let fill = if focused { pen::CYAN } else { pen::TEXT_2 };
-        pen.fill(Rect::from_min_max(track.min, pos2(x, track.bottom())), 3.0, fill);
+        pen.fill(Rect::from_min_max(track.min, pos2(x, track.bottom())), grid::SMALL, pen::TEXT);
     }
     if sl.named_stop.is_some() {
         let tick =
@@ -164,7 +164,7 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::C
         pen.fill(tick, 0.0, pen::TEXT_DIM);
     }
     let thumb = Rect::from_center_size(pos2(x, cy), vec2(pen.px(6.0), pen.px(18.0)));
-    pen.fill(thumb, 2.0, pen::TEXT);
+    pen.fill(thumb, grid::SMALL, pen::TEXT);
     let text = match &sl.named_stop {
         Some(name) if at_stop => name.clone(),
         _ => number(sl.value, sl),
@@ -173,24 +173,21 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::C
     (Drawn { start: track.left(), end: s.value_right, baseline: Some(s.baseline) }, track)
 }
 
+/// The value, ending on the edge. The chosen row has an arrow on each side
+/// of it, the right one in the slot.
 fn stepper(pen: &mut Pen, at: &Place, text: &str, focused: bool, colour: egui::Color32) -> Drawn {
     let s = &at.slots;
-    let arrow = if focused { pen::CYAN } else { pen::TEXT_DIM };
     let (cy, w) = (at.rect.center().y, pen.px(10.0));
-    pen.arrow(s.value_left, cy, -1.0, arrow);
-    pen.arrow(s.value_right - w, cy, 1.0, arrow);
-    let room = s.value_right - s.value_left - 2.0 * w - pen.px(8.0);
-    pen.text(
-        text,
-        look(grid::TEXT, Face::Regular, colour),
-        At::Centre,
-        (s.value_left + s.value_right) / 2.0,
-        s.baseline,
-        Some(room),
-        Role::Value,
-        at.rect,
-    );
-    Drawn { start: s.value_left, end: s.value_right, baseline: Some(s.baseline) }
+    let room = s.value_right - s.value_left - w - pen.px(8.0);
+    let l = look(grid::TEXT, Face::Regular, colour);
+    let (start, _) = pen.text(text, l, At::Right, s.value_right, s.baseline, Some(room), Role::Value, at.rect);
+    let left = start - pen.px(8.0) - w;
+    if focused {
+        pen.arrow(left, cy, -1.0, pen::TEXT);
+        pen.arrow(s.slot_right - w, cy, 1.0, pen::TEXT);
+    }
+    // (Where the left arrow is, drawn or not, for the pointer.)
+    Drawn { start: left, end: s.value_right, baseline: Some(s.baseline) }
 }
 
 /// One row in `rect`.
@@ -218,8 +215,13 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
 
     let mut pen = Pen::new(ui, cx.s, cx.log);
     if focused {
-        pen.focus(rect, grid::RADIUS, true);
-        pen.focus_bar(rect);
+        match cx.accent {
+            Some(glow) => pen.focus_in(rect, grid::RADIUS, pen::TEXT, glow),
+            None => {
+                pen.focus(rect, grid::RADIUS, true);
+                pen.focus_bar(rect);
+            }
+        }
     } else if resp.hovered() && !info_only {
         pen.fill(rect, grid::RADIUS, pen::white(12));
     }
@@ -242,7 +244,18 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     // The mark column. The side panel and overlays have none.
     let gap = pen.px(grid::GAP);
     let mut mark: Option<(f32, f32)> = None;
-    if style == Style::Page && !unavailable {
+    if let (Some(accent), Some((own, words))) = (cx.accent, &row.beside) {
+        let mut x = name_right + gap;
+        if *own {
+            let side = pen.px(grid::SQUARE);
+            let dot = Rect::from_center_size(pos2(x + side / 2.0, rect.center().y), vec2(side, side));
+            pen.fill(dot, grid::SMALL, accent);
+            x = dot.right() + pen.px(8.0);
+        }
+        let l = look(grid::TEXT, Face::Regular, if *own { pen::TEXT } else { pen::TEXT_DIM });
+        let end = pen.text(words, l, At::Left, x, slots.baseline, None, Role::Mark, rect).1;
+        mark = Some((name_right + gap, end));
+    } else if style == Style::Page && !unavailable && cx.accent.is_none() {
         let words = match (&row.changed, row.scope) {
             (Some(place), _) => Some((place.as_str(), pen::TEXT_DIM)),
             (None, Scope::EveryGame) => Some(("Same for every game", pen::OFF)),
@@ -268,7 +281,11 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
         }
     }
 
-    let free_left = if mark.is_some() { slots.value_left } else { name_right + gap };
+    let free_left = match mark {
+        _ if cx.accent.is_some() => mark.map_or(name_right, |m| m.1) + gap,
+        Some(_) => slots.value_left,
+        None => name_right + gap,
+    };
     let at = Place { slots, rect, free_left };
     let colour = pen::TEXT;
     let mut halves = None;
@@ -290,15 +307,14 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (d, "switch")
             }
             Control::Slider(sl) => {
-                let (d, t) = slider(&mut pen, &at, sl, focused, colour);
+                let (d, t) = slider(&mut pen, &at, sl, colour);
                 track = Some(t);
                 (d, "slider")
             }
             Control::List { choices, at: i } => {
-                let chevron = pen.chevron(slots.value_right, rect.center().y, pen::TEXT_DIM);
+                pen.chevron(slots.slot_right, rect.center().y, pen::TEXT_DIM);
                 let text = choices.get(*i).map_or("", String::as_str);
-                let end = chevron - pen.px(10.0);
-                let mut d = plain(&mut pen, &at, text, pen::TEXT, end, Role::Value);
+                let mut d = plain(&mut pen, &at, text, pen::TEXT, slots.value_right, Role::Value);
                 d.end = slots.value_right;
                 (d, "list")
             }
@@ -306,9 +322,9 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (chip(&mut pen, &at, "Press again to confirm", pen::YELLOW, pen::YELLOW, 30.0), "link")
             }
             Control::Link { value, chevron, attention, .. } => {
-                let mut end = slots.value_right;
+                let end = slots.value_right;
                 if *chevron {
-                    end = pen.chevron(end, rect.center().y, pen::TEXT_DIM) - pen.px(10.0);
+                    pen.chevron(slots.slot_right, rect.center().y, pen::TEXT_DIM);
                 }
                 let mut d = plain(&mut pen, &at, value, pen::TEXT_DIM, end, Role::Value);
                 if let Some(n) = attention {
@@ -343,8 +359,8 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                         pos2(left, rect.center().y - h / 2.0),
                         pos2(slots.value_right, rect.center().y + h / 2.0),
                     );
-                    pen.fill(r, 8.0, pen::white(15));
-                    pen.outline(r, 8.0, 1.0, pen::YELLOW);
+                    pen.fill(r, grid::RADIUS, pen::white(15));
+                    pen.outline(r, grid::RADIUS, 1.0, pen::YELLOW);
                     typed_in = Some(r);
                     Drawn { start: r.left(), end: r.right(), baseline: Some(slots.baseline) }
                 } else {
@@ -374,7 +390,8 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             name_right,
             name_baseline: slots.baseline,
             value_start: parts.map_or(slots.value_right, |r| r.left()),
-            value_end: parts.map_or(slots.value_right, |r| r.right()),
+            // (What stands in the slot after the edge isn't the value.)
+            value_end: parts.map_or(slots.value_right, |r| r.right().min(slots.value_right)),
             value_baseline: drawn.baseline,
             mark_start: mark.map(|m| m.0),
             mark_end: mark.map(|m| m.1),
@@ -421,8 +438,8 @@ fn act(
         Control::Stepper { choices, at } => {
             let mut d = hit.steps + hit.accepted as i32;
             if let Some(p) = control {
-                // The left arrow steps back; the rest is the next.
-                d += if p.x < slots.value_left + 34.0 * cx.s { -1 } else { 1 };
+                // The left half (its arrow) steps back; the right is the next.
+                d += if p.x < (start + slots.value_right) / 2.0 { -1 } else { 1 };
             }
             let to = step(*at, d, choices.len(), hit.held);
             if d != 0 && to != *at {

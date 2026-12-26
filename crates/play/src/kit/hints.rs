@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
+use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, StepBack, Steps};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -36,8 +36,17 @@ fn hint(caps: Vec<Cap>, what: &str, press: Option<Press>, rank: Rank) -> Hint {
     Hint { caps, what: what.into(), press, rank }
 }
 
+/// What X does to a changed row.
+fn taking(row: &Row) -> &str {
+    row.takes.as_deref().unwrap_or("Follow Settings")
+}
+
 /// What Del does to a row set at `place` ("This game", "Driving games").
-fn remove_note(place: &str) -> String {
+fn remove_note(row: &Row, place: &str) -> String {
+    if let Some(what) = &row.takes {
+        let mut c = what.chars();
+        return format!("Del: {}{}", c.next().map(|x| x.to_ascii_lowercase()).unwrap_or_default(), c.as_str());
+    }
     let p = place.to_lowercase();
     match p.as_str() {
         "this game" => "Del: remove this game's setting".into(),
@@ -175,22 +184,20 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),
                 Control::Info { .. } | Control::Nothing => {}
             }
-            if row.scope == Scope::PerGame {
-                h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
-            } else if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, taking(row), Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
-                out.note = remove_note(place);
+                out.note = remove_note(row, place);
             }
         }
         // (One that can't be changed now can still be taken back.)
         Focused::Row(row) => {
-            if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, taking(row), Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
-                out.note = remove_note(place);
+                out.note = remove_note(row, place);
             }
         }
         Focused::Nothing => {}
@@ -284,8 +291,8 @@ fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
         }
         _ => {}
     }
-    if row.is_some_and(|r| r.scope == Scope::PerGame) {
-        h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+    if let Some(row) = row.filter(|r| r.changed.is_some()) {
+        h.push(one(Press::SaveFor, taking(row), Rank::Normal));
     }
     if let Some(what) = &d.triggers {
         let caps = vec![cap(Press::SubPrev, source), cap(Press::SubNext, source)];

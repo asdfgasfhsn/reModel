@@ -647,7 +647,7 @@ fn samples_of_everything() -> Vec<Scene> {
             "Longest names",
             vec![
                 Row::switch("a", "Reduce flashing in bright scenes", ["Off", "On"], 0)
-                    .unavailable("Only when the game is run at the arcade's own speed"),
+                    .unavailable("Only at the arcade's own speed"),
                 Row::switch("b", "Variable refresh rate (VRR)", ["Off", "On"], 1).every_game(),
                 Row::list("c", "Cabinet frame for wide screens", &["A frame with a very long name from the folder"], 0)
                     .changed("This game"),

@@ -70,6 +70,8 @@ pub struct Setup {
     /// Passed over by the player, not because nothing moved.
     by_hand: Vec<CalPart>,
     end: Option<End>,
+    /// Where it is saved, decided as it began ([`saved_at`]).
+    scope: Scope,
 }
 
 fn role_of(p: CalPart) -> Option<K> {
@@ -162,6 +164,20 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     let pedal = |p: &CalPart| matches!(p, CalPart::Pedal(_));
     let pedals = open.iter().any(pedal);
     all.filter(|p| open.contains(p) || pedals && pedal(p)).collect()
+}
+
+/// Where a set-up is saved. A wheel, pedals or a stick is part of this
+/// machine: while the kind of cabinet has nothing for the device, or for any
+/// part asked for, it is saved for the kind wherever it was started. After
+/// that, one over a game is that game's own.
+fn saved_at(key: DeviceKey, parts: &[CalPart], v: &View) -> Scope {
+    let missing = |p: &CalPart| role_of(*p).is_none_or(|k| !v.joy.kind_drives(k, v.b));
+    let first = !v.joy.kind_uses(key, v.b) || parts.iter().all(missing);
+    if first {
+        Scope::Kind
+    } else {
+        super::writes(v.game)
+    }
 }
 
 /// "Wheel, Gas and Brake".
@@ -283,6 +299,7 @@ impl Controls {
         };
         let names = CalPart::ALL.iter().filter_map(named).collect();
         let kind = v.b.kind();
+        let scope = saved_at(key, &parts, v);
         if let Err(e) = v.joy.calibrate_start(key, &parts, v.now) {
             return vec![toast("device", "Failed:", e.to_string())];
         }
@@ -301,6 +318,7 @@ impl Controls {
             rest: BTreeMap::new(),
             by_hand: Vec::new(),
             end: None,
+            scope,
         });
         Vec::new()
     }
@@ -349,10 +367,15 @@ impl Controls {
                 s.done(found, v)
             }
             (Some("Start again"), _) => {
-                let (task, parts, again) = (s.task, s.parts.clone(), s.again);
+                let (task, parts, again, scope) = (s.task, s.parts.clone(), s.again, s.scope);
                 self.setup = None;
                 v.joy.calibrate_cancel();
-                self.begin(key, task, parts, again, v)
+                let out = self.begin(key, task, parts, again, v);
+                // (What the first go saved for the kind is put right there.)
+                if let Some(s) = &mut self.setup {
+                    s.scope = scope;
+                }
+                out
             }
             (Some("Stop here"), end) => {
                 s.end = end;
@@ -455,7 +478,7 @@ impl Setup {
         }
     }
 
-    /// Everything asked for was measured: set it for every game of the kind.
+    /// Everything asked for was measured: set it, for the game alone over one.
     fn done(&mut self, mut found: Summary, v: &mut View) -> Vec<Outcome> {
         if self.task == Task::Stick {
             let axis = found.found.first().map(|f| f.1);
@@ -468,7 +491,20 @@ impl Setup {
                 f.0 = Found::Role(if self.second { K::StickY } else { K::StickX });
             }
         }
-        if let Err(e) = v.joy.bind_found(self.key, &found, v.b) {
+        // For the kind from over a game: the game's own lines for what was
+        // found would hide it.
+        if self.scope == Scope::Kind && v.game.is_some() && v.joy.order_open(self.key.model, v.b).is_ok() {
+            for &(f, ..) in &found.found {
+                let slot = match f {
+                    Found::Role(k) => crate::joy::Joy::slot(v.b, RoleRef::Role(k)),
+                    Found::Lever => None,
+                };
+                if let Some(s) = slot {
+                    v.b.set_joy(s, None);
+                }
+            }
+        }
+        if let Err(e) = v.joy.bind_found_at(self.scope, self.key, &found, v.b) {
             self.end = Some(match v.joy.order_open(self.key.model, v.b) {
                 Err(_) => End::Which(found, e.to_string()),
                 Ok(()) => End::Failed(e.to_string()),
@@ -479,7 +515,7 @@ impl Setup {
         for (k, _) in devices::missing(v.joy, v.b) {
             let part = if k == K::Steer { CalPart::Wheel } else { CalPart::Pedal(k) };
             if self.by_hand.contains(&part) {
-                v.joy.clear(&Target { role: RoleRef::Role(k), scope: Scope::Kind }, ClassSel::Named, v.b);
+                v.joy.clear(&Target { role: RoleRef::Role(k), scope: self.scope }, ClassSel::Named, v.b);
             }
         }
         self.end = Some(End::Kept);
@@ -548,7 +584,12 @@ impl Setup {
                 };
                 let skipped = self.step.as_ref().map(|s| s.skipped.clone()).unwrap_or_default();
                 let skipped: Vec<&CalPart> = skipped.iter().filter(unset).collect();
-                let mut lead = Vec::new();
+                let every = binds::games(self.kind).strip_suffix('s');
+                let saved = match (self.scope, v.game) {
+                    (Scope::Game, Some(game)) => format!("Saved for {game}."),
+                    _ => format!("Saved for every {}.", every.unwrap_or("game like this")),
+                };
+                let mut lead = vec![saved];
                 if !skipped.is_empty() {
                     lead.push(format!("Not set: {}.", self.words(skipped)));
                 }
