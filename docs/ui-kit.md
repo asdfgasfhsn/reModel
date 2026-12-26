@@ -223,7 +223,9 @@ next `Screen` says so.
   window too short to show four rows above them they give way by themselves,
   unless `Page::meters_needed` says the player is waiting on them.
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
-  names by number.
+  names by number. A preview given as taller than wide
+  (`Kit::set_picture_part`, a cover) is drawn tall, and at 4:3, where there is
+  no detail panel, stands beside the rows.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
   shown, across a change of page.
 

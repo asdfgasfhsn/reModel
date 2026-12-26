@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Your own covers**: on a game's page, Extras > Cover picks a picture from the covers folder or from your photos of the game, or goes back to ours, with Title and Fit (Fill, or Show whole over a blur) and the cover as it will be beside the rows. No file names to learn; a picture named after the game still works without choosing. If your picture goes missing our poster shows and the page says so.
 - **The Players screen is laid out like the seats**: one large card for one player, two side by side, three or four two by two where their pictures are. Each card has the controller's name in large letters and rows to move it, leave the seat or take it with the keyboard; one press still starts. Its hint bar lists only A and B; LB RB, X and J still work.
 - **Choosing which controller rumbles** in a one-player game: with two or more pads connected, Game settings > Players over the paused game.
 - **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
