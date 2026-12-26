@@ -50,6 +50,11 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
+## 0.26.5 (2026-12-27): a hidden window no longer keeps a Mac busy
+
+- **On a Mac, reModel no longer uses a whole processor core while its window is hidden** behind another app or minimised. It affected the launcher, the pause menu and a running game. Measured on an M3 Max, of one core: the launcher and the pause menu went from over 100% to about 2%, and a game from about 115% to about 30% behind another app and about 60% minimised. The game keeps its speed.
+- Known and not fixed: with the Mac's display asleep, a game or the pause menu left open can still use more than a core. Quit reModel before you leave the Mac.
+
 ## 0.26.4 (2026-12-27): a save that can't be loaded no longer costs you your place
 
 - **Starting a game from a save that can't be loaded now starts nothing and changes nothing.** You go back to the launcher with the reason on screen. Before, the game started from the beginning, and leaving it replaced **Continue** with those few seconds, without a backup. It could happen with a Model 2A game's save from before 0.26.0, or a damaged file.
