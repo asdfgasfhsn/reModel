@@ -26,6 +26,8 @@ pub struct Sender<B: Backend> {
     pub backend: B,
     /// [`super::engine::Limits::total`], again: room for the centring.
     pub total: f32,
+    /// Constant levels written to the device so far.
+    pub uploads: u32,
     caps: Caps,
     driver: Driver,
     /// The constant level playing, and when it was uploaded and renewed.
@@ -48,6 +50,7 @@ impl<B: Backend> Sender<B> {
         Sender {
             backend,
             total: TOTAL_MAX,
+            uploads: 0,
             caps,
             driver,
             level: None,
@@ -117,6 +120,7 @@ impl<B: Backend> Sender<B> {
             let level = if change || self.level.is_none() { level } else { self.level.unwrap_or(0) };
             self.backend.upload(Params::Constant { direction: DIRECTION, level })?;
             (self.level, self.uploaded) = (Some(level), Some(now));
+            self.uploads += 1;
         }
         if renew {
             self.backend.play(Effect::Constant)?;

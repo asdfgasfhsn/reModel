@@ -1015,7 +1015,8 @@ impl Pages {
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
             let stopped = self.wheel.stopped();
-            let facts = esc::Facts { waiting: self.waiting, pictures, stopped };
+            let wheel = controls::force_paused(&self.wheel);
+            let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel };
             let side = esc::build(&cx, panel, &facts, &mut out);
             let over = match self.quitting {
                 Some(_) => Some(esc::quit_list(esc::leaving(view))),

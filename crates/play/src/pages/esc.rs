@@ -47,6 +47,8 @@ pub(super) struct Facts {
     pub pictures: [bool; SLOTS as usize],
     /// The stop key holds the wheel's force off.
     pub stopped: bool,
+    /// What the game's wheel force is doing otherwise.
+    pub wheel: Option<String>,
 }
 
 /// The row that turns a stopped wheel force on again; there only then.
@@ -174,6 +176,8 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let mut middle = Vec::new();
     if facts.stopped {
         middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
+    } else if let Some(state) = &facts.wheel {
+        middle.push(Entry::Row(Row::info(WHEEL, "Wheel force", state)));
     }
     let picture = Row::link(tune::PANEL, "Picture", cx.s.preset.label());
     out.wired.push(Wired {

@@ -1418,28 +1418,34 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 ### Wheel force
 
 Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
-Steam Deck) and Windows, not on macOS. **Nobody has tried it on a real wheel, and the
-Windows side has never run on Windows at all.** A powered wheel moves hard enough to hurt: keep
+Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
+Windows, and nobody on Linux.** A powered wheel moves hard enough to hurt: keep
 your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first; leaving it at any point leaves force off. On Linux the wheel
-   alone can answer the test's questions, but it cannot open the page or press **Turn wheel force
-   on**: for those use a gamepad, the keyboard or the mouse.
-   - **Before you start**: what to check.
+   in four steps runs first. Leaving it before the last step leaves force off. **Once you
+   reach the last step the test is passed and force is on**, however you leave it, unless
+   you choose **Turn it off** or stop it with F10 or your stop key. On Linux the wheel
+   alone can answer the test's questions, but it cannot open the page or press the last
+   step's buttons: for those use a gamepad, the keyboard or the mouse.
+   - **Before you start**: what to check. **Go on** works once the wheel is open.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
      which way it went: press the left or right arrow or use the on-screen buttons, or (not
      on Windows) turn the wheel that way and hold it: a turn made after the question, from
-     near the middle. A turn against what the wheel was seen to do pushes again. Any
-     button on the wheel pushes again.
+     near the middle. A turn against what the wheel was seen to do pushes again.
+     **If you felt nothing, choose I felt nothing**: the next push is stronger (15, 25,
+     then 35%). reModel says when it saw the wheel not move. A button on the wheel pushes
+     again; pressed a second time with the wheel still not seen to move, it counts as
+     "I felt nothing". A push that could not be sent is repeated, not asked about. If the
+     wheel never moves, the test ends and says what to check.
    - **Stop key**: the wheel pushes gently until you press the key or wheel button you
      want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
      already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
      the arrows work the menus and are not taken.
-   - **Strength**: 30% to start, 60% at most (on Windows 5% and 30%). **Try it** pushes
-     each way, at 20% at most.
-3. Play.
+   - **Strength**: 30% to start, 60% at most. **Try it** pushes each way at the strength
+     chosen, but never over 35%, the test's strongest push. **Keep it on** closes the test.
+3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
 
 | Press | What it does |
 |---|---|
@@ -1453,7 +1459,8 @@ of the way), and neither do direct drive wheels or wheels reModel does not know 
 other makes, for now). Two connected wheels of the same model get none: unplug one.
 
 **A G29's switch** (behind its lights): **PS3 on Linux and the Steam Deck, PS4 on
-Windows**. Set it before plugging the wheel in.
+Windows**. Set it before plugging the wheel in. (With the switch at PS4 one Windows PC
+shows the wheel as 046d:c24f, not c260: both are accepted there.)
 
 The wheel stays free until you have turned it by a few degrees and a race is running:
 nothing happens in the attract mode or the menus. In `indy500` you feel the walls (a kick
@@ -1462,22 +1469,26 @@ contact the wheel only centres. A wheel without a spring effect (a G29 on the st
 kernel driver) centres with its own autocentre; if reModel is killed outright it stays
 on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
 
-**Before you try it on Windows** (you may be the first):
+**Before you try it on Windows** (hardly anyone has):
 
-- This has never run on Windows. Keep a hand on the wheel's power switch or plug.
-- The test pushes at 10 to 20% of the wheel's strength, whatever strength is set.
+- Keep a hand near the wheel's power plug or switch.
+- The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
+  may not move at 15%: choose **I felt nothing** for a stronger push.
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
 - If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
   the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
-- Send `play.log` afterwards, whether it worked or not.
+- Send a report afterwards (Settings > System > Report a problem), whether it worked or
+  not. The test is in `play.log` even with force left off: what each push sent, how far
+  the wheel was seen to move and what you answered.
 
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
-switch away. It sends at most 30% of the wheel's strength, force and centring together,
-and starts at **Strength 5% and Centring 0**: raise them in small steps, hands on the
-wheel. Centring is a force the test does not try. It needs a spring effect from the
+switch away. It sends at most 60% of the wheel's strength, force and centring together,
+and starts at **Strength 30% and Centring 15%** (of a quarter of the wheel's strength at
+most): raise them in small steps, hands on the wheel. Centring is a force the test does
+not try. It needs a spring effect from the
 driver; without one there is none. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
@@ -2647,6 +2658,36 @@ four boards (0.3 core) and Player 1 only costs one. At 4 players
 the whole player is about 1.3 cores of the 16 (emulation 0.6, the four
 sound boards 0.3, drawing 0.3, the rest). Audio ran with four streams
 without an underrun.
+
+**The machines' threads.** Seat 0's machine runs on the main thread; each
+other machine runs its frames on a thread of its own, kept for the session
+(`link::Runner`: the machine is lent to it each frame and given back when
+the frame is done, the frame a barrier). Up to 0.26.0 those threads were
+made afresh every frame, and on a hybrid CPU (performance and efficiency
+cores) the scheduler put most of them on an efficiency core: on a laptop
+CPU with 6 performance cores and 8 efficiency cores, two machines, coin-start into the race,
+4,400 frames at the arcade's pace on a headless sway (`tools/headless-sway`,
+sound off, load average 0.7 to 1.8), 3 runs each alternating, the second
+machine ended 71 to 88% of its frames on an efficiency core, and with its
+kept thread 3 to 15% (counted by a measuring build, `sched_getcpu` after
+each machine's frame). The end-of-session `link step` line (ms a frame, the
+machines' slowest share in brackets) and the frame times, means of the 3:
+
+| Game | Link step before → after (ms) | Slowest machine (ms) | Median frame (ms) | Second machine's frames on an efficiency core |
+|---|---|---|---|---|
+| `srallyc` | 0.76 → 0.58 | 0.60 → 0.53 | 0.80 → 0.63 | 88% → 9% |
+| `daytona` | 1.28 → 0.92 | 1.10 → 0.88 | 1.31 → 0.97 | 82% → 7% |
+| `sgt24h` | 1.68 → 1.54 | 1.56 → 1.52 | 1.67 → 1.51 | 74% → 4% |
+
+The rest of the step, mostly the thread starts before, went from 0.10 to
+0.18 ms a frame to 0.02 to 0.06. A Model 2 frame is short, so either way the
+step is far inside the 17.4 ms frame. The longest frame of a run: `daytona`
+5.8 to 8.5 ms before, 5.2 to 5.4 after; `sgt24h` 6.3 to 8.0 before, 6.3 to
+7.4 after (no frame over 8 ms after in either). `srallyc` has one long frame
+in every run, 10.6 to 14.5 ms before and 17.2 to 19.9 after, which with the
+kept threads is frame 9 of the boot (the JIT's first blocks, under the
+fade-in); none of its other frames went over 8 ms. Every run's combined
+hash was the same before and after.
 
 **GPU.** All the views share one device and queue; each machine has its
 renderer (`gpu::Renderer::from_device`), its frame copy and its own

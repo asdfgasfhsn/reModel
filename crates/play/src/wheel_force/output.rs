@@ -4,7 +4,7 @@
 
 use super::backend::{is_lost, is_unplugged, Backend, Caps};
 use super::device::Driver;
-use super::engine::{Engine, Frame, State, Tune};
+use super::engine::{Engine, Frame, State, Tune, PULSE_HOLD, PULSE_RAMP};
 use super::sender::Sender;
 use super::Cause;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -76,6 +76,20 @@ pub enum Failed {
     Panic,
 }
 
+/// What became of the test's latest pulse.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pushed {
+    /// [`Inbox::pulse`]'s number.
+    pub number: u32,
+    /// The strongest level written while it ran, of full, and the writes.
+    pub peak: f32,
+    pub uploads: u32,
+    /// Why it did not run whole, if it did not.
+    pub cut: Option<String>,
+    /// Its time is over: the thread pushes no more of it.
+    pub done: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Report {
     /// Set once the device is open.
@@ -88,6 +102,28 @@ pub struct Report {
     /// What the last tick's writes took.
     pub upload_us: u64,
     pub failed: Option<Failed>,
+    pub push: Option<Pushed>,
+    /// Test hook: the thread's ticks so far.
+    #[cfg(test)]
+    pub ticks: u64,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failed::Open(e) => write!(f, "could not be opened: {e}"),
+            Failed::Gone => f.write_str("unplugged"),
+            Failed::Upload(e) => write!(f, "the wheel refused a command: {e}"),
+            Failed::Unsafe(why) => write!(f, "off: {why}"),
+            Failed::Panic => f.write_str("off: an internal error"),
+        }
+    }
+}
+
+/// The device's thread ends without force, and why: into the log.
+fn give_up(report: &Mutex<Report>, why: Failed) {
+    println!("wheel force   {why}");
+    locked(report).failed = Some(why);
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -117,8 +153,8 @@ impl Output {
         let thread = std::thread::Builder::new().name("wheel force".into()).spawn(move || {
             match open() {
                 Ok(b) if b.caps().constant && b.caps().effects > 0 => serve(Sender::new(b, driver), &i, &r, marker),
-                Ok(_) => locked(&r).failed = Some(Failed::Open("this wheel offers no constant force".into())),
-                Err(e) => locked(&r).failed = Some(Failed::Open(e)),
+                Ok(_) => give_up(&r, Failed::Open("this wheel offers no constant force".into())),
+                Err(e) => give_up(&r, Failed::Open(e)),
             }
             RUNNING.fetch_sub(1, Ordering::SeqCst);
         });
@@ -126,7 +162,7 @@ impl Output {
             Ok(t) => Some(t),
             Err(e) => {
                 RUNNING.fetch_sub(1, Ordering::SeqCst);
-                locked(&report).failed = Some(Failed::Open(format!("no thread: {e}")));
+                give_up(&report, Failed::Open(format!("no thread: {e}")));
                 None
             }
         };
@@ -267,7 +303,7 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
     if let Some((path, text)) = &marker {
         // (Before autocentre is first written.)
         if let Err(e) = std::fs::write(path, text) {
-            locked(report).failed = Some(Failed::Open(format!("{}: {e}", path.display())));
+            give_up(report, Failed::Open(format!("{}: {e}", path.display())));
             return;
         }
     }
@@ -279,6 +315,9 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
         Ok(Some(f)) => Some(f),
         _ => Some(Failed::Panic),
     };
+    if let Some(why) = &failed {
+        println!("wheel force   {why}");
+    }
     {
         // (Both at once: a failed output is never seen as on.)
         let mut r = locked(report);
@@ -297,6 +336,8 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
     let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<Drift>);
+    // (The pulse being followed, from when, and the writes before it.)
+    let mut pushing = None::<(Pushed, Instant, u32)>;
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
@@ -323,6 +364,10 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         engine.hold = i.hold;
         if std::mem::replace(&mut pulses, i.pulse.0) != i.pulse.0 {
             engine.pulse(i.pulse.1, now);
+            // (One of nothing ends a push; what was seen of it stays.)
+            if i.pulse.1 != 0.0 {
+                pushing = Some((Pushed { number: i.pulse.0, ..Pushed::default() }, now, sender.uploads));
+            }
         }
         let command = engine.tick(now);
         // (A wheel is taken once something is to play. In a game it is then
@@ -331,6 +376,10 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         let let_go = matches!(command.state, State::Stopped(c) if c != Cause::Silence);
         let want = command.on || (!i.unfocused && (i.keep || (taken && !let_go)));
         let mut wrong = None;
+        let mut cut = match command.state {
+            State::Stopped(c) => Some(c.text().to_string()),
+            _ => None,
+        };
         let done = if want {
             match sender.backend.acquire() {
                 Ok(()) => {
@@ -369,6 +418,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                     }
                 }
                 Err(e) if is_lost(&e) => {
+                    cut = Some(e.to_string());
                     // (Not taken yet: fade in once it is.)
                     engine.restart();
                     (watch, drift) = (Watch::default(), None);
@@ -389,6 +439,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         let done = match done {
             // (Taken from us: stop, and arm and fade in again.)
             Err(e) if is_lost(&e) => {
+                cut = Some(e.to_string());
                 // (The writes fail as well: what was playing is forgotten.)
                 let _ = sender.stop();
                 let _ = sender.backend.release();
@@ -403,10 +454,24 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             return Some(Failed::Unsafe(why));
         }
         let upload_us = now.elapsed().as_micros() as u64;
+        if let Some((p, since, before)) = &mut pushing {
+            if now.duration_since(*since) < PULSE_RAMP * 2 + PULSE_HOLD {
+                p.cut = p.cut.take().or(cut);
+                p.peak = p.peak.max(sender.sent().abs());
+                p.uploads = sender.uploads - *before;
+            } else {
+                p.done = true;
+            }
+        }
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
             r.halved = engine.halved;
+            r.push = pushing.as_ref().map(|p| p.0.clone());
+            #[cfg(test)]
+            {
+                r.ticks += 1;
+            }
             // (Taking it may have told more of it.)
             r.caps = Some(sender.backend.caps());
         }

@@ -716,9 +716,9 @@ fn v21_the_push_test_from_a_terminal() {
     let saved = ask("yes\nl\nr\ny\n").unwrap();
     assert_eq!(saved, Saved { on: true, tested: true, ..Saved::default() });
     let levels = w.levels();
-    // 10% each way, left first (a positive level), and nothing left on.
-    assert_eq!(levels.iter().map(|l| l.1).max(), Some(3277));
-    assert_eq!(levels.iter().map(|l| l.1).min(), Some(-3277));
+    // 15% each way, left first (a positive level), and nothing left on.
+    assert_eq!(levels.iter().map(|l| l.1).max(), Some(4915));
+    assert_eq!(levels.iter().map(|l| l.1).min(), Some(-4915));
     assert!(levels.iter().position(|l| l.1 > 0) < levels.iter().position(|l| l.1 < 0));
     assert!(wait(Duration::from_secs(1), || w.playing(Instant::now(), true).is_empty()));
     assert!(ask("yes\nl\nl\n").is_err(), "both ways the same");
@@ -782,6 +782,7 @@ fn v22_the_command_finds_a_wheel_already_there_and_tests_it() {
     command
         .args(["--bind", "/", "/", "--dev", "/dev", "--dev-bind", &node, &node, "--die-with-parent", "--"])
         .env("RECOMPLAUNCHER_DATA", &data)
+        .env("REMODEL_TEST_DATA", &data)
         .env("REMODEL_WHEEL_CLI", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

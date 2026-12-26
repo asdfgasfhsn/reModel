@@ -38,11 +38,23 @@ impl Desk {
         key
     }
 
-    /// Time passing with the wheel force thread running.
+    /// Time passing with the wheel force thread running: on return it has
+    /// caught up with the screen (a slow opening excepted).
     pub fn force_run(&mut self, ms: u64) {
         self.run(ms);
-        // (The output thread keeps its own time.)
-        std::thread::sleep(Duration::from_millis(40));
+        match self.force.run() {
+            Some(run) => run.keep_up(self.rig.now, !self.device.is_slow()),
+            None => {
+                // (The page asks the wheel what it offers on a thread of its own.)
+                let from = std::time::Instant::now();
+                while self.force.probing() && !self.device.is_slow() {
+                    assert!(from.elapsed() < Duration::from_secs(60), "the wheel was not asked in a minute");
+                    std::thread::sleep(Duration::from_millis(2));
+                    self.run(0);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
     }
 
     /// The wheel's level once a push that should be playing is there. (On a
@@ -253,6 +265,26 @@ pub fn scenes() -> Vec<PageScene> {
     d.act(Event::Button(1));
     d.after_push();
     out.push(d.shot("09b-run-test-failed", On::Button(0)));
+
+    // A wheel that takes every push and never moves.
+    for (os, name) in [("linux", "09c-run-never-moved"), ("windows", "09d-run-never-moved-windows")] {
+        let mut d = desk();
+        d.force.on_system(os);
+        d.start_test();
+        d.act(Event::Button(0));
+        d.after_push();
+        if os == "linux" {
+            out.push(d.shot("08d-run-2-no-movement", On::Button(2)));
+            d.wheel_button(1);
+            d.after_push();
+            out.push(d.shot("08e-run-2-no-movement-again", On::Button(2)));
+        }
+        for _ in 0..3 {
+            d.act(Event::Button(2));
+            d.after_push();
+        }
+        out.push(d.shot(name, On::Button(0)));
+    }
 
     let mut d = desk();
     d.reach_stop_step();

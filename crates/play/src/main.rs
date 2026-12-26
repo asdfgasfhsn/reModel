@@ -8712,7 +8712,7 @@ impl Play {
                 if l.steps > 0 {
                     let ms = |d: Duration| d.as_secs_f64() * 1e3 / l.steps as f64;
                     println!(
-                        "link step     {:.2} ms a frame (the machines {:.2} ms at the slowest, the rest thread starts, the hub and waiting), {} frames",
+                        "link step     {:.2} ms a frame (the machines {:.2} ms at the slowest, the rest the hand-over to their threads, the hub and waiting), {} frames",
                         ms(l.step_total),
                         ms(l.busiest_total),
                         l.steps

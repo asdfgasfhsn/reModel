@@ -4,10 +4,10 @@
 //!
 //! Machine 0 is the session's own (`Session::machine`: its sound, saves,
 //! catalogue and so on work as in single play); the others are kept here.
-//! Each frame the machines run alongside each other, one thread each (the
-//! frame is a barrier), then the hub carries their link blocks across
-//! (`model2::link::LinkHub::exchange`); the hub's frame-boundary exchange is
-//! the only thing the machines share, so the whole set stays deterministic
+//! Each frame the machines run alongside each other, one thread each, kept
+//! for the session (the frame is a barrier), then the hub carries their
+//! link blocks across (`model2::link::LinkHub::exchange`); the hub's
+//! frame-boundary exchange is the only thing the machines share, so the whole set stays deterministic
 //! (the same inputs give the same states: `remodel link-run`'s combined
 //! hash, which the player's `--frames` run prints too).
 //!
@@ -19,7 +19,9 @@ use crate::pad;
 use model2::link::LinkHub;
 use model2::Machine;
 use romset::link_port::LinkPort;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// A machine of a link session as the session runs it (`LinkSet` on one
 /// screen, `netplay::NetPlay` over a network): its frames, its link board,
@@ -28,7 +30,7 @@ use std::path::PathBuf;
 /// # Safety
 ///
 /// Implementing it says a machine may be handed to another thread for one
-/// frame and back ([`Hand`]), used by one thread at a time.
+/// frame and back ([`Lent`]), used by one thread at a time.
 pub unsafe trait Board {
     /// The game's frames a second: what the link's pacing counts.
     const FPS: f64;
@@ -76,8 +78,8 @@ pub unsafe trait Board {
 // compiler, is for jobs run where they were asked for and is made by the
 // thread that runs them) and nothing is shared between machines but the
 // compile pool's locked queue, so a machine used by one thread at a time,
-// handed over and back by the scope's spawn and join, is as safe as it is
-// on the thread that made it.
+// lent to its runner and given back each frame (`Runner`), is as safe as it
+// is on the thread that made it.
 unsafe impl Board for Machine {
     const FPS: f64 = model2::pacing::FPS;
     type Stop = i960::cpu::Stop;
@@ -488,6 +490,9 @@ pub struct LinkSet<B: Board = Machine> {
     pub steps: u64,
     /// The slowest of the machines' own time in the last frames, summed.
     pub busiest_total: std::time::Duration,
+    /// The threads the other machines run on (`step`), made as they are
+    /// wanted.
+    runners: Vec<Runner<B>>,
 }
 
 impl<B: Board> LinkSet<B> {
@@ -508,6 +513,7 @@ impl<B: Board> LinkSet<B> {
             step_total: Default::default(),
             steps: 0,
             busiest_total: Default::default(),
+            runners: Vec::new(),
         }
     }
 
@@ -549,39 +555,38 @@ impl<B: Board> LinkSet<B> {
     }
 
     /// Run one frame of every machine (`m0` is seat 0's) and carry the link
-    /// blocks across: each machine on its own thread, the frame a barrier.
-    pub fn step(&mut self, m0: &mut B) -> Result<(), B::Stop> {
+    /// blocks across: each machine on its own thread (the others on the
+    /// set's [`Runner`]s), the frame a barrier.
+    pub fn step(&mut self, m0: &mut B) -> Result<(), B::Stop>
+    where
+        B: 'static,
+    {
         let t = std::time::Instant::now();
         let mut busiest = std::time::Duration::ZERO;
-        let result = std::thread::scope(|sc| {
-            let handles: Vec<_> = self
-                .machines
-                .iter_mut()
-                .enumerate()
-                .map(|(i, m)| {
-                    let hand = Hand(m);
-                    std::thread::Builder::new()
-                        .name(format!("link machine {}", i + 2))
-                        .spawn_scoped(sc, move || {
-                            let m = hand.into_inner();
-                            let t = std::time::Instant::now();
-                            m.run_frame().map(|_| t.elapsed())
-                        })
-                        .expect("link machine thread")
-                })
-                .collect();
-            let t0 = std::time::Instant::now();
-            let first = m0.run_frame().map(|_| t0.elapsed());
-            let mut r = first.map(|d| busiest = busiest.max(d));
-            for h in handles {
-                match h.join().expect("a machine's thread panicked") {
-                    Ok(d) => busiest = busiest.max(d),
-                    Err(e) => r = r.and(Err(e)),
-                }
+        while self.runners.len() < self.machines.len() {
+            let n = self.runners.len() + 2;
+            self.runners.push(Runner::new(n));
+        }
+        let lent: Vec<bool> = self.machines.iter_mut().zip(&self.runners).map(|(m, r)| r.lend(m)).collect();
+        // Seat 0's frame here, unless a runner is gone. A panic waits for
+        // the lent machines' frames to end before it goes on, as no machine
+        // is to be touched or dropped while a runner has it.
+        let t0 = std::time::Instant::now();
+        let first = if lent.iter().all(|&l| l) {
+            catch_unwind(AssertUnwindSafe(|| m0.run_frame().map(|_| t0.elapsed())))
+        } else {
+            Err(Box::new("a link machine's thread ended") as Box<dyn std::any::Any + Send>)
+        };
+        let others: Vec<_> = self.runners.iter().zip(&lent).filter(|(_, &l)| l).map(|(r, _)| r.back()).collect();
+        let mut r = Ok(());
+        for frame in std::iter::once(first).chain(others) {
+            match frame {
+                Ok(Ok(d)) => busiest = busiest.max(d),
+                Ok(Err(e)) => r = r.and(Err(e)),
+                Err(panic) => resume_unwind(panic),
             }
-            r
-        });
-        result?;
+        }
+        r?;
         let frame = m0.frames();
         let mut buses = ports(m0, &mut self.machines);
         for line in self.hub.exchange(frame, &mut buses) {
@@ -668,15 +673,66 @@ fn ports<'a, B: Board>(m0: &'a mut B, others: &'a mut [B]) -> Vec<&'a mut dyn Li
     std::iter::once(m0.link_port()).chain(others.iter_mut().map(|m| m.link_port())).collect()
 }
 
-/// A machine handed to a thread for one frame (see [`Board`]'s safety).
-struct Hand<'a, B>(&'a mut B);
+/// A machine lent to its [`Runner`] for one frame (see [`Board`]'s safety).
+struct Lent<B>(*mut B);
 
-// SAFETY: a `Board` may be used from another thread, one at a time.
-unsafe impl<B: Board> Send for Hand<'_, B> {}
+// SAFETY: a `Board` may be used from another thread, one at a time; the
+// lender waits for the frame (`Runner::back`) before it touches the machine
+// again.
+unsafe impl<B: Board> Send for Lent<B> {}
 
-impl<'a, B> Hand<'a, B> {
-    fn into_inner(self) -> &'a mut B {
-        self.0
+/// What a runner's frame came to: its time, the machine's stop, or the
+/// panic it ended in.
+type Ran<B> = std::thread::Result<Result<std::time::Duration, <B as Board>::Stop>>;
+
+/// The thread a machine other than seat 0's runs its frames on, kept for
+/// the session (the machine is lent to it and given back each frame). A
+/// thread made afresh each frame, as these were before, was put on a hybrid
+/// CPU's efficiency cores more often than not (likely as the scheduler
+/// knows nothing yet of a new thread's load), so the other machines' frames
+/// ran longer than seat 0's and the barrier waited for them (docs/play.md,
+/// "What link play costs").
+struct Runner<B: Board> {
+    to: Sender<Lent<B>>,
+    from: Receiver<Ran<B>>,
+}
+
+impl<B: Board + 'static> Runner<B> {
+    /// Machine `n`'s (seat 0's is 1) thread, waiting for its first frame.
+    fn new(n: usize) -> Self {
+        let (to, frames) = channel::<Lent<B>>();
+        let (done, from) = channel::<Ran<B>>();
+        std::thread::Builder::new()
+            .name(format!("link machine {n}"))
+            .spawn(move || {
+                // Until the set is dropped.
+                while let Ok(lent) = frames.recv() {
+                    let ran = catch_unwind(AssertUnwindSafe(|| {
+                        // SAFETY: lent for this frame only (`Lent`).
+                        let m = unsafe { &mut *lent.0 };
+                        let t = std::time::Instant::now();
+                        m.run_frame().map(|_| t.elapsed())
+                    }));
+                    if done.send(ran).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("link machine thread");
+        Runner { to, from }
+    }
+}
+
+impl<B: Board> Runner<B> {
+    /// Run a frame of `m`, which is not to be touched until [`Runner::back`]
+    /// if this says it was lent (false: the thread is gone).
+    fn lend(&self, m: &mut B) -> bool {
+        self.to.send(Lent(m)).is_ok()
+    }
+
+    /// The frame lent, when it has run.
+    fn back(&self) -> Ran<B> {
+        self.from.recv().unwrap_or_else(|_| Err(Box::new("a link machine's thread ended")))
     }
 }
 
@@ -897,5 +953,95 @@ mod tests {
             assert_eq!((h.tx, h.rx, h.id_base, h.layout), (want.tx, want.rx, want.id_base, want.layout), "{id}");
             assert_eq!((h.ghost, &h.ghost_keep, h.ghost_sum), (want.ghost, &want.ghost_keep, want.ghost_sum), "{id}");
         }
+    }
+
+    /// A machine that counts its frames and notes the thread each ran on;
+    /// it stops, or panics, at a frame if told to.
+    #[derive(Default)]
+    struct Counted {
+        bare: Bare,
+        frames: u64,
+        threads: Vec<std::thread::ThreadId>,
+        stop_at: Option<u64>,
+        panic_at: Option<u64>,
+    }
+
+    // SAFETY: plain data, used by one thread at a time.
+    unsafe impl Board for Counted {
+        const FPS: f64 = 60.0;
+        type Stop = u64;
+        type Sound = ();
+        type Script = ();
+        fn frames(&self) -> u64 {
+            self.frames
+        }
+        fn loads(&self) -> u64 {
+            0
+        }
+        fn signal_port(&self) -> &dyn romset::signal_port::SignalPort {
+            unreachable!("no bezel surround reads this machine")
+        }
+        fn run_frame(&mut self) -> Result<(), u64> {
+            self.frames += 1;
+            self.threads.push(std::thread::current().id());
+            assert_ne!(self.panic_at, Some(self.frames), "the machine's own panic");
+            match self.stop_at {
+                Some(f) if f == self.frames => Err(f),
+                _ => Ok(()),
+            }
+        }
+        fn link_port(&mut self) -> &mut dyn LinkPort {
+            &mut self.bare
+        }
+        fn join_link(&mut self, _: romset::SettingsStore, _: &[u8]) {}
+        fn save_state(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_state(&mut self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn state_hash(&mut self) -> u64 {
+            0
+        }
+        fn send_sound(&mut self, _: Option<&mut ()>) {}
+        fn save_sound(_: &()) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_sound(&self, _: &mut (), _: Vec<u8>) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_gain(_: &(), _: f32, _: f32) {}
+    }
+
+    /// The other machines run each frame on a thread of their own, the same
+    /// one every frame (a thread made each frame ran on a hybrid CPU's
+    /// efficiency cores more often than not); a stop comes back after
+    /// every machine's frame, and so does a panic.
+    #[test]
+    fn each_other_machine_keeps_its_thread() {
+        let others = vec![Counted::default(), Counted::default()];
+        let mut l = LinkSet::new(others, LinkHub::new(3, 1), vec![None, None], PathBuf::new());
+        let mut m0 = Counted::default();
+        for _ in 0..5 {
+            l.step(&mut m0).unwrap();
+        }
+        let here = std::thread::current().id();
+        assert!(m0.threads.iter().all(|&t| t == here), "seat 0's machine on the caller's thread");
+        let (a, b) = (&l.machines[0].threads, &l.machines[1].threads);
+        assert_eq!((a.len(), b.len()), (5, 5));
+        assert!(a.iter().all(|&t| t == a[0]) && b.iter().all(|&t| t == b[0]), "one thread each, kept");
+        assert!(a[0] != b[0] && a[0] != here && b[0] != here);
+        // A stop of another machine's, its frame run as every other's.
+        l.machines[1].stop_at = Some(6);
+        assert_eq!(l.step(&mut m0), Err(6));
+        assert_eq!((m0.frames, l.machines[0].frames, l.machines[1].frames), (6, 6, 6));
+        // A panic in another machine's frame reaches the caller once seat
+        // 0's frame is done, and the set runs on after it.
+        l.machines[0].panic_at = Some(7);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.step(&mut m0)));
+        assert!(panicked.is_err());
+        assert_eq!((m0.frames, l.machines[1].frames), (7, 7));
+        l.step(&mut m0).unwrap();
+        assert_eq!((m0.frames, l.machines[0].frames, l.machines[1].frames), (8, 8, 8));
     }
 }

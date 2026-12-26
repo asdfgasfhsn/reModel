@@ -23,8 +23,8 @@ impl Limits {
     /// The one place the cap is set.
     pub const fn of(windows: bool) -> Limits {
         if windows {
-            // (Low, and no centring: both are raised by hand.)
-            Limits { total: 0.30, strength: 30, default: 5, centring: 0 }
+            // (Little centring to start with: the test does not try it.)
+            Limits { total: 0.60, strength: 60, default: 30, centring: 15 }
         } else {
             Limits { total: 0.60, strength: 60, default: 30, centring: 100 }
         }
@@ -61,7 +61,9 @@ pub const ARM_DEGREES: f32 = 5.0;
 /// The push test's ramps and hold, and its strongest step.
 pub const PULSE_RAMP: Duration = Duration::from_millis(300);
 pub const PULSE_HOLD: Duration = Duration::from_millis(500);
-pub const PULSE_MAX: f32 = 0.20;
+/// (The test's first push; the steps are in [`super::push_test`].)
+pub const PULSE_FIRST: f32 = 0.15;
+pub const PULSE_MAX: f32 = 0.35;
 /// The stop step's steady push: at most this, and only while it is renewed.
 pub const HOLD_MAX: f32 = 0.15;
 pub const HOLD_LEASE: Duration = Duration::from_millis(300);

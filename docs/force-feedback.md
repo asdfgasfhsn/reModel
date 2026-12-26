@@ -756,7 +756,7 @@ crates); a third agent checked for copying.
 
 The 8 ms output tick is our own choice.
 
-**Scope**: `indy500`; Linux (evdev) and, since 2026-12-25, Windows (DirectInput, never run
+**Scope**: `indy500`; Linux (evdev) and, since 2026-12-25, Windows (DirectInput, little run
 on Windows, below). Settings > Controls > Wheel force, and on Linux the command line.
 Other games and macOS get no wheel force; pad rumble is as before. Nothing touches
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
@@ -775,7 +775,16 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 **Safety**, our own numbers unless said:
 
 - Off by default; per wheel; only after the push test. Starting a new test clears the
-  pass, and it only passes on what the player felt.
+  pass (once its first push is asked for; leaving its first screen changes nothing), and
+  it only passes on what the player felt. From the last step on it is passed: force is
+  saved as on, and only "Turn it off" turns it off (F10 or the stop key stop it as in a
+  game).
+- A push counts as sent once it reached its strength without the wheel being lost. One
+  that did not is repeated, three times at most. A wheel button repeats a push once; a
+  second press with no movement seen steps up, as "I felt nothing" does. Never over 35%.
+- Every push (level, peak written, uploads, how far the axis moved), input and result of
+  the test is in `play.log`; on Windows also the force feedback state, gain and each
+  effect's status (read only).
 - Only the G29, G27, G25, DFGT, DFP and older Logitech wheels. Direct drive is refused,
   and so is any wheel not on the list, since it may be direct drive. The G920 and G923
   are refused for now: their commands queue, and it is not proven that rumble stays out
@@ -791,7 +800,7 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   without a game frame (judged by the output thread's clock), F10 or the stop key (until
   turned on again from the pause menu) and an upload error (until restart). No force in
   link, network or `--fast` runs.
-- The screens' own pushes are the test's only: pulses of 20% at most, warned 3 s ahead,
+- The screens' own pushes are the test's only: pulses of 35% at most, warned 3 s ahead,
   and the stop step's steady push, 15% at most, which needs renewing every 300 ms (a hung
   screen lets go) and ends after 30 s.
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
@@ -837,11 +846,12 @@ virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside
 
 **Not done**: other games, a damper, and everything only a wheel can settle.
 
-### Windows (experimental, never run)
+### Windows (experimental)
 
 Written from the spec and Microsoft's documentation, checked by clippy for the Windows
-target and by tests against a stand-in for the calls. **No line of it has run on Windows
-or driven a wheel.** `directinput.rs` holds the logic (and builds with the tests on any
+target and by tests against a stand-in for the calls. One report on #25 (0.25.0, Windows
+10, a G29 with its switch at PS4, shown as 046d:c24f): the wheel is found and taken, the
+steering keeps arriving, pushes go both ways; 10% of full was not felt and 15% barely. `directinput.rs` holds the logic (and builds with the tests on any
 system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 
 - One game controller with the steering's vendor and product (`DIPROP_VIDPID`); two get no
@@ -867,9 +877,10 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   not need.
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
-- Total 30% of full (Linux 60%), set in `engine::Limits`; strength 5% and centring off to
-  start with, both raised by hand. Raising centring the first time says it is a force the
-  test has not tried.
+- Total 60% of full, strength 30% to start and 60% at most, as on Linux (raised from 30%
+  and 5% after the report above, which felt nothing of them); centring starts at 15% of
+  its quarter, since the test does not try it. Set in `engine::Limits`. A wheel never
+  passed starts from these, whatever an earlier release wrote in its file.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
   wheel goes outward by a fifth of its half turn without coming back and is still out there
   1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.

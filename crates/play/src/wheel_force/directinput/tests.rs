@@ -4,8 +4,9 @@
 use super::*;
 use crate::wheel_force::engine::{Command, Engine, Frame, Limits, State, Tune};
 use crate::wheel_force::output::{Failed, Output, Watch, SILENT, UNREAD};
+use crate::wheel_force::run::Stage;
 use crate::wheel_force::sender::Sender;
-use crate::wheel_force::{Cause, Driver};
+use crate::wheel_force::{Cause, Driver, Saved};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -43,6 +44,8 @@ struct World {
     pulled: bool,
     /// A property set while acquired.
     wrong: bool,
+    /// The queries of state, gain and status fail with this.
+    mute_queries: Option<Hr>,
 }
 
 #[derive(Clone)]
@@ -127,6 +130,16 @@ impl Di for Fake {
     }
     fn stop_all(&mut self) -> Result<(), Hr> {
         self.effect(Call::StopAll)
+    }
+    fn state(&mut self) -> Result<u32, Hr> {
+        // (Actuators and power on.)
+        self.world().mute_queries.map_or(Ok(0x50), Err)
+    }
+    fn gain(&mut self) -> Result<u32, Hr> {
+        self.world().mute_queries.map_or(Ok(10_000), Err)
+    }
+    fn status(&mut self, _: Effect) -> Result<u32, Hr> {
+        self.world().mute_queries.map_or(Ok(1), Err)
     }
     fn position(&mut self) -> Result<f32, Hr> {
         let w = self.world();
@@ -264,9 +277,9 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
 }
 
 #[test]
-fn windows_sends_30_percent_at_most_in_all() {
+fn windows_sends_60_percent_at_most_in_all() {
     let limits = Limits::of(true);
-    assert_eq!((limits.total, limits.strength), (0.30, 30));
+    assert_eq!((limits.total, limits.strength), (0.60, 60));
     assert_eq!(Limits::of(false).total, 0.60);
     let fake = Fake::new(true, Some(true));
     let mut s = sender(&fake);
@@ -282,7 +295,7 @@ fn windows_sends_30_percent_at_most_in_all() {
         let push = if i < 200 { 1.0 } else { 0.0 };
         engine.frame(Frame { at: now, push, centring: 1.0, wheel, swing: None, driven: true });
         let c = engine.tick(now);
-        assert!(c.push.abs() + c.centring <= 0.30001, "{c:?}");
+        assert!(c.push.abs() + c.centring <= 0.60001, "{c:?}");
         s.apply(&c, now).unwrap();
         now += 8 * MS;
     }
@@ -297,8 +310,8 @@ fn windows_sends_30_percent_at_most_in_all() {
         }
         (most, all) = (most.max(push), all.max(push + spring));
     }
-    assert!((2990..=3000).contains(&most), "{most}");
-    assert!(all <= 3000, "{all}");
+    assert!((5990..=6000).contains(&most), "{most}");
+    assert!(all <= 6000, "{all}");
 }
 
 #[test]
@@ -574,10 +587,100 @@ fn n7_a_read_that_says_unplugged_is_an_unplug() {
 }
 
 #[test]
-fn f4_windows_starts_at_5_percent_and_no_centring() {
+fn f4_windows_starts_at_30_percent_and_little_centring() {
     let windows = Limits::of(true);
-    assert_eq!((windows.default, windows.centring), (5, 0));
+    assert_eq!((windows.default, windows.centring), (30, 15));
     assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
     let t = crate::wheel_force::Saved::default().tune_for(windows);
-    assert_eq!((t.strength, t.centring), (5, 0));
+    assert_eq!((t.strength, t.centring), (30, 15));
+}
+
+#[test]
+fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
+    for failing in [None, Some(Hr::NOT_EXCLUSIVE)] {
+        let fake = Fake::new(false, Some(true));
+        fake.world().mute_queries = failing;
+        LOGGED.with_borrow_mut(Vec::clear);
+        let mut wheel = DiWheel::new(fake);
+        wheel.acquire().unwrap();
+        wheel.upload(Params::Constant { direction: 0x4000, level: 3000 }).unwrap();
+        wheel.play(Effect::Constant).unwrap();
+        wheel.play(Effect::Constant).unwrap();
+        let log = LOGGED.with_borrow(|l| l.join("\n"));
+        let wanted: [&str; 2] = match failing {
+            None => ["gain 10000 of 10000, state 0x00000050 (actuators on, power on)", "constant force: playing;"],
+            Some(_) => ["gain not read (0x80040205)", "constant force: status not read (0x80040205)"],
+        };
+        assert!(wanted.iter().all(|w| log.contains(w)), "{log}");
+        assert_eq!(log.matches("\nconstant force:").count(), 1, "said once: {log}");
+        assert!(wheel.position().is_some_and(|p| p.is_ok()), "still ours");
+    }
+}
+
+#[test]
+fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
+    use crate::wheel_force::run::{At, FirstRun, Push, LOGGED};
+    let fake = Fake::new(false, Some(true));
+    let inside = fake.clone();
+    let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
+    LOGGED.with_borrow_mut(Vec::clear);
+    let mut now = Instant::now();
+    let at = At { degrees: Some(0.0), wide: Some(0.0), position: Some(0.0) };
+    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
+        *now += Duration::from_millis(ms);
+        run.keep_up(*now, true);
+        run.poll(*now, at, true).unwrap();
+        run.keep_up(*now, true);
+        run.poll(*now, at, true).unwrap();
+    };
+    step(&mut run, &mut now, 100);
+    run.go_on(now);
+    for unsent in 1..=3 {
+        step(&mut run, &mut now, 3100);
+        assert!(matches!(run.push, Push::Pushing { .. }), "{unsent}");
+        // (Taken while it plays; the next step sees the thread has noticed.)
+        fake.world().fail = Some(Hr::INPUT_LOST);
+        step(&mut run, &mut now, 1300);
+        assert!(run.seen().is_none(), "not asked about");
+        assert_eq!(run.test().level(), 0.15);
+        if unsent < 3 {
+            assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{unsent}");
+        }
+    }
+    assert!(matches!(&run.stage, Stage::Failed(w) if w.contains("could not be sent")), "{:?}", run.stage);
+    let log = LOGGED.with_borrow(|l| l.join("\n"));
+    assert!(log.contains("not sent:") && log.contains("0x8007001E"), "{log}");
+}
+
+#[test]
+fn a_wheel_never_read_is_not_said_to_have_stood_still() {
+    use crate::wheel_force::run::{At, FirstRun, Push, Seen};
+    let fake = Fake::new(false, Some(true));
+    let inside = fake.clone();
+    let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
+    let mut now = Instant::now();
+    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
+        *now += Duration::from_millis(ms);
+        run.keep_up(*now, true);
+        run.poll(*now, At::default(), true).unwrap();
+        run.keep_up(*now, true);
+        run.poll(*now, At::default(), true).unwrap();
+    };
+    step(&mut run, &mut now, 100);
+    run.go_on(now);
+    for level in [0.15, 0.25, 0.35] {
+        step(&mut run, &mut now, 3100);
+        step(&mut run, &mut now, 1300);
+        assert_eq!((run.seen(), run.test().level()), (Some(Seen::Unread), level));
+        // One repeat by a wheel button, then no more.
+        run.wheel_pressed(now);
+        step(&mut run, &mut now, 3100);
+        step(&mut run, &mut now, 1300);
+        run.wheel_pressed(now);
+        assert!(matches!(run.push, Push::Asking { .. }) && run.test().level() == level);
+        run.answer(None, now);
+    }
+    assert!(matches!(&run.stage, Stage::Failed(w) if w.contains("could not see")), "{:?}", run.stage);
 }

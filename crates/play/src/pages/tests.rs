@@ -814,14 +814,22 @@ impl Player {
         (0..n).for_each(|_| self.frame(Vec::new()));
     }
 
-    /// `ms` pass on the screen's clock.
+    /// `ms` pass on the screen's clock, the wheel's thread keeping up.
     fn pass(&mut self, ms: u64) {
         for _ in 0..ms / 100 {
             self.pages.skew += std::time::Duration::from_millis(100);
+            let now = std::time::Instant::now() + self.pages.skew;
+            if let Some(run) = self.pages.wheel.run() {
+                if matches!(run.push, crate::wheel_force::Push::Pushing { until, .. } if now >= until) {
+                    run.keep_up(now, false);
+                }
+            }
             self.frame(Vec::new());
         }
-        // (The output thread keeps its own time.)
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        match self.pages.wheel.run() {
+            Some(run) => run.keep_up(std::time::Instant::now() + self.pages.skew, true),
+            None => std::thread::sleep(std::time::Duration::from_millis(40)),
+        }
         self.frames(2);
     }
 
@@ -896,6 +904,8 @@ fn the_first_run_by_keyboard() {
     s.key(Key::ArrowRight);
     assert_eq!(s.at(), 0, "On starts the test");
     s.key(Key::Enter);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     assert_eq!(s.at(), 1);
     s.pass(3200);
     s.pass(1400);
@@ -932,6 +942,8 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     s.click_at(egui::pos2(r.right() - 32.0, r.center().y));
     assert_eq!(s.at(), 0, "On starts the test");
     s.button(0);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     s.pass(3200);
     s.pass(1400);
     s.button(0);
@@ -1175,11 +1187,16 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
     s.key(egui::Key::Enter);
     s.key(egui::Key::ArrowRight);
     s.key(egui::Key::Enter);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     assert_eq!(s.at(), 1);
-    assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)), "on Push again");
-    s.pass(3200);
-    s.pass(1400);
-    let before = s.pages.wheel.run().unwrap().test().level();
+    let level = |s: &Player| s.pages.wheel.run().unwrap().test().level();
+    let before = level(&s);
+    // (On "Push again" while nothing has been seen of a push.)
     s.key(egui::Key::Enter);
-    assert_eq!(s.pages.wheel.run().unwrap().test().level(), before);
+    s.pass(3200);
+    assert_eq!(level(&s), before);
+    s.pass(1400);
+    // (This wheel never moves: the focus goes to "I felt nothing".)
+    assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)));
 }
