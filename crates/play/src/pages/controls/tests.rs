@@ -181,7 +181,7 @@ fn a_new_wheel_is_set_up_step_by_step_and_drives() {
         ("Measured and set", &["Done".to_string(), "Start again".into()][..])
     );
     assert!(d.said.contains(&Outcome::KeepBindings));
-    assert_eq!(s.lead, "Paddles and buttons: set them in the rows below.");
+    assert_eq!(s.lead, "Saved for every driving game. Paddles and buttons: set them in the rows below.");
     // And there the first of them has focus.
     assert_eq!(d.act(Event::Button(0)), [Outcome::Focus("device.shiftup".into())]);
     // Measured again, it is back where it was started.
@@ -799,11 +799,58 @@ fn a_new_binding_in_a_game_is_for_that_game_alone() {
     assert_eq!(keys_of_another(&d), "K");
     option(&mut d, id, "Clear");
     assert_eq!(keys_of_another(&d), "K");
-    // A wheel set up over the game, too.
+}
+
+/// A wheel is part of the machine: its first set-up is for the kind, though
+/// made over a game, and the next driving game does not ask again. The one
+/// after that is the game's own.
+#[test]
+fn a_first_set_up_over_a_game_is_for_the_kind_and_the_next_is_the_games() {
     let mut d = Desk::new("daytona");
-    d.set_up();
-    assert!(d.rig.j.profile(Cabinet::Driving).slots().is_empty());
-    assert_ne!(input(&mut d, "device.gas.axis"), "Not set");
+    let key = d.set_up();
+    let kind = |d: &Desk| d.rig.j.profile(Cabinet::Driving).slots().to_vec();
+    let first = kind(&d);
+    assert!(!first.is_empty());
+    let gas = d.rig.b.slot_named("gas.axis").unwrap();
+    assert!(d.rig.b.joy(gas).is_none(), "no line of the game's own");
+    let mut other = Bindings::defaults(&romset::games::find("srallyc").unwrap().controls);
+    other.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    let gas_there = other.slot_named("gas.axis").unwrap();
+    assert!(!other.joy_for(gas_there).is_empty());
+    assert_eq!(Controls::attention(&d.rig.j, &other), None, "not asked again");
+    // Measured again over the game: the kind's stays as it was.
+    d.act(Event::Activate(format!("calibrate-{}", devices::id(key))));
+    d.turn();
+    d.gas();
+    d.brake();
+    d.gears();
+    d.run(1200);
+    let s = steps(&mut d);
+    assert!(s.lead.starts_with(&format!("Saved for {}.", d.game.unwrap())), "{}", s.lead);
+    assert_eq!(kind(&d), first);
+    assert!(d.rig.b.joy(gas).is_some());
+}
+
+/// Settings > Controls chooses the kind of cabinet, among those there are.
+#[test]
+fn settings_controls_chooses_the_kind() {
+    let games: Vec<_> = ["daytona", "srallyc", "hotd"].iter().map(|id| romset::games::find(id).unwrap()).collect();
+    let kinds: Vec<Cabinet> = super::kinds_of(&games).iter().map(|g| g.cabinet).collect();
+    assert_eq!(kinds, [Cabinet::Driving, Cabinet::Gun]);
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    d.page.kinds = kinds;
+    let row = find(&mut d, "controls-kind");
+    assert!(matches!(&row.control, Control::Stepper { .. }), "{row:?}");
+    let out = d.act(Event::Set("controls-kind".into(), crate::kit::Value::Index(1)));
+    assert_eq!(out, [Outcome::Kind(Cabinet::Gun)]);
+    // Over a game there is nothing to choose.
+    d.game = Some("Daytona USA");
+    assert!(page(&mut d)
+        .groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .all(|e| { !matches!(e, Entry::Row(r) if r.id == "controls-kind") }));
 }
 
 /// Reset over a game: that game alone, and the other games keep theirs.
@@ -823,12 +870,20 @@ fn reset_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
 }
 
 #[test]
-fn two_sticks_set_up_over_a_game_are_that_games() {
+fn two_sticks_first_set_up_over_a_game_are_for_the_kind() {
     let mut d = sticks(XBOX);
     d.game = Some(romset::games::find("von").unwrap().title);
     set_up_sticks(&mut d, false);
-    assert!(lines(d.rig.j.profile(d.rig.b.kind().unwrap())).is_empty());
-    assert!(!d.rig.b.joy_for(d.rig.b.slot_named("lup").unwrap()).is_empty());
+    // The first time: for every twin stick game.
+    let kind = d.rig.b.kind().unwrap();
+    let first = lines(d.rig.j.profile(kind));
+    assert!(!first.is_empty());
+    assert!(steps(&mut d).lead.starts_with("Saved for every twin stick game."));
+    d.act(Event::Button(0));
+    // And then: the game's own.
+    set_up_sticks(&mut d, true);
+    assert_eq!(lines(d.rig.j.profile(kind)), first);
+    assert!(steps(&mut d).lead.starts_with(&format!("Saved for {}.", d.game.unwrap())));
 }
 
 /// What another driving game has for Gear up on the keyboard.

@@ -41,14 +41,13 @@ pub fn games(kind: Option<Cabinet>) -> &'static str {
     }
 }
 
-/// Where a kind of cabinet is set, on one game's sheet. Settings shows the
-/// kind of the game that runs behind it, and with none a driving game's.
+/// Where a kind of cabinet is set, on one game's sheet.
 pub fn kind_line(kind: Option<Cabinet>) -> String {
     let every = games(kind).strip_suffix('s').unwrap_or_default();
     match kind {
-        Some(Cabinet::Driving) => format!("For every {every}: Settings > Controls"),
-        Some(Cabinet::Special) | None => "Only for this game.".into(),
-        Some(_) => format!("For every {every}: Settings > Controls, from one's pause menu"),
+        Some(Cabinet::Special) => "For games like this: Settings > Controls".into(),
+        Some(_) => format!("For every {every}: Settings > Controls"),
+        None => "Only for this game.".into(),
     }
 }
 

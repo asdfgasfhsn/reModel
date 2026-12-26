@@ -4464,9 +4464,11 @@ and Coin, Service and Test last, with what is bound to it at its right.
   the kind has changed, it gives this game reModel's default.
 - **In Settings** a change is for every game of the same kind (an input no kind
   has, or one that game sets for itself, is for that game; the line under the
-  help says which). Settings > Controls shows the kind of the game running
-  behind it, and with none running the driving games. So the other kinds are
-  set from such a game's pause menu (**reModel settings**).
+  help says which). **Controls for**, at the top of Settings > Controls, chooses
+  the kind, among those you have games of. It starts on the kind last played.
+- A game's keys and pad buttons for one input are kept together: a key set for
+  one game keeps that input's pad button as it is, whatever is set for the kind
+  later.
 - On the Keyboard tab an analog input has a row for each end ("Wheel left",
   "Wheel right"; a pedal has one).
 - In a light-gun game the mouse is the gun. The pad aims it with its sticks,
@@ -4714,9 +4716,11 @@ card asks what it is, then measures it step by step; a device that is only
 buttons goes to the rows, where you select a row and then press what should do
 it. A device that is not listed shows up once a button on it is pressed. Pedals with their own plug are a
 device of their own: skip the pedals in the wheel's steps. Leaving in the
-middle, or pulling the plug, keeps what was found. A set-up in Settings is for
-every game of the same kind; one in Game settings is for that game alone. The
-same is kept in the files described below.
+middle, or pulling the plug, keeps what was found. A wheel, pedals or stick is
+part of your machine, so its first set-up is for every game of the same kind
+wherever you start it, and the last screen says so. After that, a set-up from
+Game settings is that game's alone. The same is kept in the files described
+below.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
 with a real pad's layout: the controller library knows it (an SDL mapping),
@@ -4869,8 +4873,9 @@ has been asked.
 Afterwards both sticks are cards on the page and each input shows its
 binding. **Swap the two** is under Devices there. **Reset twin stick
 bindings** (in Settings) makes them ordinary gamepads again, and unbinds any
-other device bound by name for twin stick games. Set up from a game's own
-settings, the sticks are bound for that game alone. Sticks of one model can't be
+other device bound by name for twin stick games. The first set-up of two
+sticks is for every twin stick game; a later one from a game's own settings is
+that game's alone. Sticks of one model can't be
 told apart after a restart, so the game asks once a session for a press on
 the left one. Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.

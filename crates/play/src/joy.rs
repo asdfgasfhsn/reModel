@@ -1588,6 +1588,10 @@ impl Joy {
         rest: Vec<Input>,
         b: &mut Bindings,
     ) {
+        // A game's line holds the slot's keys and pad buttons together, so
+        // one set for a game keeps the other as it is now: a later change to
+        // the kind's does not reach it. To carry one alone the file would
+        // need a new form of line, which older releases would not read.
         match (scope, role, slot) {
             (Scope::Kind, Some(r), _) => {
                 let keys = same.iter().filter_map(|i| if let Input::Key(k) = i { Some(k.clone()) } else { None });
@@ -2012,6 +2016,18 @@ impl Joy {
             }
         }
         self.changed(at.scope, b);
+    }
+
+    /// Whether the profile of `b`'s kind binds anything to this device.
+    pub fn kind_uses(&self, key: DeviceKey, b: &Bindings) -> bool {
+        let slots = self.under(b).into_iter().flat_map(Profile::slots);
+        slots.flat_map(|(_, e)| e.joy.iter().flatten()).any(|t| t.device == key)
+    }
+
+    /// Whether the profile of `b`'s kind has a named device for a role.
+    pub fn kind_drives(&self, role: RoleKind, b: &Bindings) -> bool {
+        let entry = self.role_in(b, RoleRef::Role(role)).and_then(|r| self.under(b)?.get(r));
+        entry.and_then(|e| e.joy.as_ref()).is_some_and(|j| !j.is_empty())
     }
 
     /// Whether a role is one of its cabinet's kind, so that it can be set for

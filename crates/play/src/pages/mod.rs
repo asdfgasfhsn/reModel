@@ -549,6 +549,12 @@ pub struct Pages {
     thumbs: Thumbs,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
+    /// The kinds of cabinet among the games found, each by the game that
+    /// stands for it, and how many games that was made from.
+    kinds: (Vec<&'static romset::Game>, usize),
+    /// The kind Settings > Controls was set to, and the kind last played.
+    kind: Option<romset::Cabinet>,
+    last_kind: Option<romset::Cabinet>,
     /// Picture's Fine tuning is open, on this tab.
     fine: Option<usize>,
     /// The screen filters' list is up.
@@ -640,8 +646,30 @@ impl Pages {
         (self.fine, self.filters) = (None, false);
         (self.asking, self.quitting) = (false, None);
         self.controls.fresh();
+        self.kind = None;
         (self.stand_in, self.stale) = (None, true);
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+    }
+
+    /// The games found, and the kind of the one last played: what Settings >
+    /// Controls offers and starts on.
+    pub fn offer_kinds(&mut self, games: &[&'static romset::Game], last: Option<romset::Cabinet>) {
+        if self.kinds.1 != games.len() {
+            self.kinds = (controls::kinds_of(games), games.len());
+        }
+        self.last_kind = last;
+    }
+
+    /// The game that stands for the kind Settings > Controls shows.
+    pub fn controls_game(&self) -> &'static romset::Game {
+        let want = self.kind.or(self.last_kind).unwrap_or(controls::STAND_IN);
+        let found = self.kinds.0.iter().find(|g| g.cabinet == want).or(self.kinds.0.first());
+        found.copied().unwrap_or(&romset::games::DAYTONA)
+    }
+
+    /// The kind Settings > Controls shows.
+    pub fn controls_kind(&self) -> romset::Cabinet {
+        self.controls_game().cabinet
     }
 
     /// The Esc panel is what shows: as it was left, or with `fresh` (the menu
@@ -855,6 +883,7 @@ impl Pages {
     /// `set`: the game the settings are for.
     pub fn refresh(&mut self, settings: &mut Settings, set: Option<&str>) {
         if self.section == Section::Controls && std::mem::take(&mut self.stale) {
+            self.controls.kind = Some(self.controls_kind());
             self.controls.refresh(settings, set);
         }
     }
@@ -1167,8 +1196,13 @@ impl Pages {
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
         // (Held here, so that the pages can still be built meanwhile.)
         let mut stand_in = self.stand_in.take();
+        let of_kind = self.controls_game();
+        self.controls.kinds = self.kinds.0.iter().map(|g| g.cabinet).collect();
         if let (Some(joy), None) = (&joy, &bindings) {
-            bindings = Some(stand_in.get_or_insert_with(|| controls::stand_in(joy)));
+            if stand_in.as_ref().is_some_and(|b| b.kind() != Some(of_kind.cabinet)) {
+                stand_in = None;
+            }
+            bindings = Some(stand_in.get_or_insert_with(|| controls::stand_in_for(joy, of_kind)));
         }
         let focused = self.focused.take();
         let was_on = focused.clone();
@@ -1412,6 +1446,11 @@ impl Pages {
                         self.todo = Some(Todo::Own { values, keys });
                         self.stale = true;
                     }
+                }
+                Outcome::Kind(kind) => {
+                    self.kind = Some(kind);
+                    self.stale = true;
+                    ctx.request_repaint();
                 }
                 Outcome::SaveDevices => self.save_devices = true,
                 Outcome::KeepBindings => actions.push(Action::Bindings),

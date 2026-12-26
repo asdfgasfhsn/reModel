@@ -2814,6 +2814,7 @@ impl Play {
     /// on the menus' ways to Controls. Not over a game being played
     /// (`away`: it is not): then at the next pause.
     fn tell_devices(&mut self, away: bool) {
+        self.offer_kinds();
         (self.menu.waiting, self.launcher.waiting) = (None, None);
         let named = |d: &joy::DeviceInfo| d.connected && d.likely && d.class == joy::Class::Named;
         if !away || !self.joy.devices(None).iter().any(named) {
@@ -2830,7 +2831,7 @@ impl Play {
         let b = match own {
             Some(b) => b,
             None => {
-                stand_in = pages::controls::stand_in(&self.joy);
+                stand_in = pages::controls::stand_in_for(&self.joy, self.menu.pages.controls_game());
                 &stand_in
             }
         };
@@ -2850,9 +2851,18 @@ impl Play {
         }
     }
 
+    /// Tell the pages what Settings > Controls chooses from: the games found,
+    /// starting on the kind of the one running, else the last one played.
+    fn offer_kinds(&mut self) {
+        let running = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game);
+        let recent = self.settings.recent.first().and_then(|id| romset::games::playable(id));
+        let last = running.or(recent).map(|g| g.cabinet);
+        self.menu.pages.offer_kinds(&self.games, last);
+    }
+
     /// Keep what the launcher's Settings changed from `before`, the defaults
     /// for all games. What Controls changed is for the kind its page is
-    /// about ([`pages::controls::STAND_IN`]), and its other values, which are
+    /// about ([`pages::Pages::controls_kind`]), and its other values, which are
     /// that kind's too, are no change to the defaults.
     fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
         self.settings.hold_writes(self.menu.pages.dragging());
@@ -2863,7 +2873,7 @@ impl Play {
         }
         let keys = std::mem::take(&mut self.menu.pages.kept);
         if !keys.is_empty() {
-            let kind = romset::scopes::Scope::Cabinet(pages::controls::STAND_IN);
+            let kind = romset::scopes::Scope::Cabinet(self.menu.pages.controls_kind());
             match self.settings.save_at(None, kind, &keys, &values, false) {
                 Ok(saved) => {
                     println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
@@ -7190,6 +7200,7 @@ impl Play {
             let inherit = of_menu.filter(|_| !system_mode).map(|id| self.inherit_for(id));
             let system_view = (system_mode && self.menu.open).then(|| self.system_view());
             let system_values = system_mode.then(|| self.settings.system_for(""));
+            self.offer_kinds();
             if self.menu.on_pages() {
                 let set = self.session.as_ref().filter(|_| !system_mode).map(|s| s.game.id);
                 self.menu.pages.refresh(&mut self.settings, set);
@@ -7314,6 +7325,11 @@ impl Play {
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
             let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
+            if system_mode {
+                // (Controls is about a kind of game there.)
+                let kind = menu.pages.controls_kind();
+                pages::controls::lend(&self.settings.kind_values(kind), &mut values);
+            }
             let mut fullscreen = self.settings.fullscreen;
             let mut overlay_pref = self.overlay_set;
             let mut vrr_pref = vrr_now;
@@ -7517,7 +7533,11 @@ impl Play {
                     }
                 }
                 menu::Action::Bindings => {
-                    if let Some(s) = &self.session {
+                    if let Some(s) = &mut self.session {
+                        // (What Settings set for its kind of cabinet is under
+                        // its own lines from now.)
+                        let profile = self.joy.profile(s.game.cabinet);
+                        s.bindings.set_profile(profile, romset::bindings::RESERVED_KEYS);
                         self.joy.save_game(s.game, &s.bindings);
                     }
                 }
@@ -8133,6 +8153,7 @@ impl Play {
         // The launcher's Settings are the system's; a game's own come from
         // its page (`GameSettings`).
         let system_mode = self.menu.system;
+        self.offer_kinds();
         if on_pages {
             self.menu.pages.refresh(&mut self.settings, selected.filter(|_| !system_mode).map(|g| g.id));
         }
@@ -8194,7 +8215,8 @@ impl Play {
         let mut values = before.clone();
         if system_mode {
             // Controls is about a kind of game there, as its bindings are.
-            pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
+            let kind = self.menu.pages.controls_kind();
+            pages::controls::lend(&self.settings.kind_values(kind), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
         let reduced = self.reduced_motion();
