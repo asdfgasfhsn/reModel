@@ -43,6 +43,8 @@ pub struct Open {
 
 #[derive(Default)]
 pub struct State {
+    /// The Wall's focused tile, as it was last drawn.
+    pub tile: Option<egui::Rect>,
     /// Draws the page's device figure where the panel keeps room, at a scale.
     pub figure: Option<super::DrawFigure>,
     pub focus: Focus,
@@ -96,8 +98,6 @@ pub struct State {
     /// beside it ended last.
     pub game_grow: super::motion::Value,
     pub game_column_end: f32,
-    /// Where the Wall last drew the chosen game's tile.
-    pub chosen_tile: Option<egui::Rect>,
     /// The launcher's header and the places under it.
     pub marquee: super::marquee::State,
     /// A row, device or slot the caller asked to focus.

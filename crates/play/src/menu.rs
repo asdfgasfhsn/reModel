@@ -59,6 +59,10 @@ pub enum Action {
     Games,
     /// System settings chose the launcher.
     Launcher(crate::library::Style),
+    /// System settings: whether the horizon moves.
+    Horizon(crate::horizon::Setting),
+    /// System settings: whether a start covers the board's own screens.
+    Startup(crate::starting::Setting),
     /// LB at the first settings tab: the place before Settings.
     PreviousPlace,
     /// System settings chose how much the menus move.
@@ -1294,6 +1298,8 @@ mod tests {
                 Action::Load(_) => "load",
                 Action::Games => "games",
                 Action::Launcher(..) => "launcher",
+                Action::Horizon(..) => "horizon",
+                Action::Startup(..) => "startup",
                 Action::Motion(..) => "motion",
                 Action::PreviousPlace => "previous-place",
                 Action::ChooseFolder(..) => "choose-folder",

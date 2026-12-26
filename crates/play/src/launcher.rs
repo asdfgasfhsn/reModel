@@ -204,7 +204,9 @@ impl Layout {
     pub fn backdrop(mode: ViewMode) -> (f32, f32) {
         match mode {
             ViewMode::Carousel => (0.64, 1.0),
-            ViewMode::Grid | ViewMode::Channels | ViewMode::Wall => (0.92, 0.3),
+            ViewMode::Grid => (0.92, 0.3),
+            // The horizon: the floor the screen stands on (`horizon`).
+            ViewMode::Channels | ViewMode::Wall => (0.72, 1.0),
         }
     }
 }
@@ -399,6 +401,8 @@ pub struct Launcher {
     small_logo: Option<(usize, egui::TextureHandle)>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
+    /// What the header has to say, and since when.
+    note: Option<(&'static str, Instant)>,
     /// What draws the game's panel over them ([`panel`]).
     panel: crate::kit::Kit,
     /// The page under the layer `panel` shows over it.
@@ -473,6 +477,7 @@ impl Default for Launcher {
             logo: None,
             small_logo: None,
             front: Default::default(),
+            note: None,
             panel: Default::default(),
             backing: Default::default(),
             packed: (1, 0),
@@ -849,6 +854,14 @@ impl Launcher {
         } else {
             self.mode
         }
+    }
+
+    /// What the horizon follows under Channels and the Wall: the chosen
+    /// game's place among those listed, and its kind. None for Classic,
+    /// whose backdrop is its own.
+    pub fn horizon(&self) -> Option<(usize, usize, Option<romset::Kind>)> {
+        (self.style == Style::Channels)
+            .then(|| (self.index().unwrap_or(0), self.grid.len(), self.selected().map(|g| g.kind)))
     }
 
     /// The games the grid lists now, and how many there are in all.
@@ -1246,6 +1259,25 @@ impl Launcher {
     }
 
     /// Whether anything is still moving (else redraws needn't animate).
+    /// Say `text` in the header for a few seconds.
+    pub fn say(&mut self, text: &'static str) {
+        self.note = Some((text, Instant::now()));
+    }
+
+    /// Where the chosen game's picture is, or its tile: what a start grows
+    /// from and a return shrinks to.
+    pub fn picture_at(&self, l: &Layout) -> Rect {
+        let tile = (self.mode == ViewMode::Wall && self.page.is_none()).then(|| self.front.tile()).flatten();
+        tile.unwrap_or_else(|| self.hero(l))
+    }
+
+    /// The chosen game's cover, where it has one decoded.
+    pub fn cover_art(&self) -> Option<egui::TextureHandle> {
+        let card = self.cur?;
+        let small = || self.covers.tile(card.id).flatten().or_else(|| self.covers.placeholder());
+        self.posters.get(self.selected()?.id).or_else(small).cloned()
+    }
+
     pub fn animating(&self) -> bool {
         // (The posters only grow and slide in the carousel.)
         let growing = self.mode == ViewMode::Carousel

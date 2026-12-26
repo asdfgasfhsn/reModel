@@ -1919,6 +1919,39 @@ next time.
 **Together** says who is hosting on your network. To host or join, open a
 game and choose Play together.
 
+**The horizon.** Channels and the Wall stand on the wireframe floor and hills.
+It slides a step with each game, takes the colour of the game's kind (racing
+cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
+7 seconds after the last press, eases to a stop, after which it asks for no
+redraws. Settings > System > Games > **Horizon**: Moving (the default), Still
+or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
+is still. Classic keeps its own
+backdrop.
+
+### Starting a game, and coming back
+
+A on a game grows its picture (the running preview, else its cover) to the
+screen. A start from power-on then holds it under "Starting NAME" while the
+board starts up (black and blue screens, its checks, its settings text) and
+fades to the game at its first picture: a warning notice, a logo or a safety
+screen already counts. This takes from half a second (`stcc`) to 13 seconds
+(`desert`, `rchase2`). The horizon runs towards you behind the picture (still
+with Menu motion reduced or Horizon Still, black with Horizon Off), and after 4
+seconds a thin line says how much of the wait is over. It is only drawing: the
+game runs from its first frame, and its sound is as it is (the boards are
+silent until the picture comes, but for a click in a few). A, Start, a click, a
+touch or Enter lifts the cover at once, and that press does not reach the game;
+every other press does. Opening the menu or the operator
+test mode takes the cover away, and it never stays longer than 20 seconds.
+Settings > System > Games > **Start-up screens**: Covered (the default) or
+Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
+have no start-up to cover. The frame each game's first picture comes at is in
+`crates/romset/src/games/first_picture.rs`; a network game is not covered.
+
+Leaving a game shrinks its last picture back to where the launcher shows it,
+and "Your place is kept" stands at the header's right (a toast in Classic) to
+say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
+
 ### Channels
 
 **A channel** is one game. Its picture is in a screen under the plates, at
@@ -3420,7 +3453,8 @@ too" shows; select it again within four seconds. The player then:
    backup SRAM with the high scores, for every game), and the
    game's resume states (`saves/resume.save` and `before.save`, with their
    `.played` notes). For link play it also deletes the
-   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
+   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state),
+   and it drops the set's line from `play-times.txt`;
 2. with the game running, **drops the session without saving it** and starts
    the game from power-on, as Reset game does, so the new session reads no file
    and the game starts from its own defaults (and nothing writes the old
@@ -5036,6 +5070,15 @@ driver, under the user's cache folder).
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
+- `play-times.txt`: for each set (so for each version) when it was last
+  running and for how many seconds in all: `set last-played seconds`, the
+  first in seconds since 1970. Only your own play counts, while the game runs:
+  not the pause menu, the launcher, its previews or a replay. Written when a
+  game starts, every 30 seconds of play, and on leaving it, so a crash loses
+  little. It stays on this computer: nothing sends it and a problem report
+  does not include it. A file that cannot be read is renamed
+  `play-times.txt.bad` and a new one begun. Factory settings drops the game's
+  line.
 - `devices.txt` and `controls/kind-<kind>.txt`: wheels, pedals and other
   devices, and what they do in every game of a kind of cabinet
   ([above](#wheels))

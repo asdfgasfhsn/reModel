@@ -51,6 +51,7 @@ mod gpustart;
 mod gputime;
 mod gundump;
 mod hints;
+mod horizon;
 mod inputcheck;
 mod joy;
 mod joydump;
@@ -76,6 +77,7 @@ mod pages;
 mod perf;
 mod perfcheck;
 mod photo;
+mod playtime;
 mod preview;
 mod rec;
 #[cfg(test)]
@@ -86,6 +88,7 @@ mod seats;
 mod settings;
 mod sound;
 mod splash;
+mod starting;
 mod steer;
 mod sticklog;
 mod stress;
@@ -557,6 +560,17 @@ const LAUNCHER_REST: Duration = Duration::from_secs(60);
 /// over it, or a carousel with no preview playing) redraws this often
 /// rather than at every refresh; input wakes it at once.
 const LAUNCHER_CALM: Duration = Duration::from_micros(33_333);
+/// How long until the launcher's next redraw while it is idle: the heartbeat
+/// at rest; else when egui asks (`repaint`), and no later than the backdrop's
+/// next step, which a horizon that has stopped (`still`) does not take.
+fn idle_gap(rested: bool, still: bool, repaint: Duration) -> Duration {
+    match (rested, still) {
+        (true, _) => MENU_HEARTBEAT,
+        (false, true) => repaint.min(MENU_HEARTBEAT),
+        (false, false) => repaint.min(LAUNCHER_CALM),
+    }
+}
+
 /// Following the display: a gap between redraws longer than this is a
 /// stall (a driver or window-system hitch), counted as one refresh rather
 /// than caught up (as the audio rate control, `sound::STALL`).
@@ -1767,7 +1781,7 @@ impl Session {
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|_| saves::replace_resume(&path, &data, keep, frames));
-        if let Err(e) = written {
+        if let Err(e) = &written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
             return None;
         }
@@ -2013,6 +2027,8 @@ struct Gpu {
     glow: Option<glow::Glow>,
     /// The settings screen's preview of the running game, while it is up.
     live: Option<PreviewTarget>,
+    /// The horizon behind a start, while one is held.
+    ground: Option<PreviewTarget>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -2474,6 +2490,19 @@ struct Play {
     /// The launcher is calm: only its backdrop moves, redrawn every
     /// `LAUNCHER_CALM` (`Play::launcher_idle`).
     launcher_calm: bool,
+    /// The horizon under Channels and the Wall.
+    horizon: horizon::Horizon,
+    /// A start from the launcher under way, a return to it, and where the
+    /// launcher last showed its chosen game.
+    starting: Option<starting::Starting>,
+    returning: Option<starting::Returning>,
+    shown_at: Option<starting::Shown>,
+    /// Buttons kept from the game for lifting a start, until they are let go.
+    skip_kept: Vec<gilrs::Button>,
+    /// The game just left kept its place.
+    place_kept: bool,
+    /// When each game was last played, and for how long.
+    playtime: playtime::Records,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2897,6 +2926,8 @@ impl Play {
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
+            horizon: self.settings.horizon,
+            startup: self.settings.startup,
             motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
@@ -2916,7 +2947,21 @@ impl Play {
     /// Open the launcher, leaving the game (if any) where it was.
     fn open_launcher(&mut self) {
         let set = self.session.as_ref().map(|s| s.game.id);
+        let left = self.left_picture();
         self.leave_game();
+        if std::mem::take(&mut self.place_kept) {
+            if self.launcher.style() == library::Style::Channels {
+                // In the header, where it covers nothing.
+                println!("notice        {PLACE_KEPT}");
+                self.launcher.say(PLACE_KEPT);
+            } else {
+                self.menu.notify(PLACE_KEPT);
+            }
+        }
+        self.returning = left.map(|(from, picture)| {
+            let back = starting::Back::new(self.started.elapsed().as_secs_f64(), self.reduced_motion());
+            starting::Returning { back, from, picture }
+        });
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
         self.launcher.read_places(saves::dir);
@@ -2932,6 +2977,24 @@ impl Play {
         if let Some(g) = &self.gpu {
             g.window.set_cursor(CursorIcon::Default);
         }
+    }
+
+    fn reduced_motion(&self) -> bool {
+        self.settings.motion.reduced(kit::motion::system_reduced)
+    }
+
+    /// Where the player's own game is on screen, in points, and its picture
+    /// as it is now.
+    fn left_picture(&mut self) -> Option<(egui::Rect, starting::Picture)> {
+        if self.launcher.open || self.session.as_ref().is_none_or(|s| s.preview) {
+            return None;
+        }
+        let rect = self.gpu.as_ref().map(|g| game_rect(g.origin, g.view, g.overlay.ctx.pixels_per_point()))?;
+        let (w, h, rgba) = self.game_frame((960, 720))?;
+        let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+        let keep = self.gpu.as_ref()?.overlay.ctx.load_texture("left game", image, egui::TextureOptions::LINEAR);
+        let art = kit::cover::Art { texture: keep.id(), uv: whole_uv(), aspect: w as f32 / h as f32 };
+        Some((rect, starting::Picture { art, keep: Some(keep) }))
     }
 
     /// Stop the game: keep its EEPROM and a resume state (for Continue),
@@ -2950,6 +3013,9 @@ impl Play {
         // still be drawn.
         let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
         let picture = if keeps && !self.kept { self.thumbnail() } else { None };
+        self.playtime.stop();
+        self.place_kept = false;
+        self.starting = None;
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -2994,7 +3060,9 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            if let (Some(path), Some((w, h, rgba))) = (s.save_resume(), picture) {
+            let kept = s.save_resume();
+            self.place_kept = kept.is_some();
+            if let (Some(path), Some((w, h, rgba))) = (kept, picture) {
                 saves::write_thumb_now(&saves::thumb_path(&path), w, h, &rgba);
             }
         }
@@ -5139,6 +5207,20 @@ impl Play {
             self.gate.keep(b);
             return self.splash.skip();
         }
+        // A or Start lifts a held start, and the game never sees that press.
+        if let Event::Released(b) = ev {
+            if let Some(i) = self.skip_kept.iter().position(|k| *k == b) {
+                self.skip_kept.swap_remove(i);
+                self.pad_gates().for_each(|g| g.release(b, now));
+            }
+        }
+        if let Event::Pressed(b @ (gilrs::Button::South | gilrs::Button::Start)) = ev {
+            if self.skip_start() {
+                self.pad_gates().for_each(|g| g.keep(b));
+                self.skip_kept.push(b);
+                return;
+            }
+        }
         if self.launcher.open {
             self.menu_nav(ev, now);
             return;
@@ -5169,6 +5251,26 @@ impl Play {
         if self.menu.open {
             self.menu_nav(ev, now);
         }
+    }
+
+    /// Every gate a pad's button can reach the game through.
+    fn pad_gates(&mut self) -> impl Iterator<Item = &mut pad::Gate> {
+        let seats = self.session.as_mut().and_then(|s| s.link.as_mut()).into_iter().flat_map(|l| &mut l.seats);
+        std::iter::once(&mut self.gate)
+            .chain(self.hub.gates_mut())
+            .chain(seats.map(|s| &mut s.gate))
+            .chain(&mut self.cabinet.gates)
+    }
+
+    /// Lift a start that is being held. True if one was.
+    fn skip_start(&mut self) -> bool {
+        if self.menu.open || self.launcher.open {
+            return false;
+        }
+        let (now, reduced) = (self.started.elapsed().as_secs_f64(), self.reduced_motion());
+        let Some(w) = self.starting.as_mut().filter(|w| w.cover.held()) else { return false };
+        w.cover.skip(now, reduced);
+        true
     }
 
     /// A pad's event as the menu's and the launcher's move. On the settings
@@ -6063,6 +6165,7 @@ impl Play {
             self.after_frame();
             ran += 1;
         }
+        self.count_play(now, ran);
         if let Some(w) = &mut self.resume_watch {
             let snd = self.session.as_ref().and_then(|s| s.sound.as_ref()).map(|s| (s.step(), s.queued()));
             if w.redraw(now, ran, snd) {
@@ -6919,6 +7022,7 @@ impl Play {
             || crosshair.is_some()
             || bezel_at.is_some()
             || fade.is_some()
+            || self.starting.is_some()
             || linked
             || netted
             || overlay_facts.is_some()
@@ -7013,6 +7117,63 @@ impl Play {
             let held = [gilrs::Button::LeftTrigger2, gilrs::Button::RightTrigger2]
                 .map(|b| gamepad.is_some_and(|p| p.is_pressed(b)));
             self.menu.pages.triggers = std::array::from_fn(|i| held[i] || self.scripted_triggers[i]);
+            // The start's cover: gone at once for the menu or the test mode.
+            if self.menu.visible() || self.operator.is_some() {
+                self.starting = None;
+            }
+            let reduced = self.settings.motion.reduced(kit::motion::system_reduced);
+            let secs = self.started.elapsed().as_secs_f64();
+            let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
+            let ppp = g.window.scale_factor() as f32;
+            let window = egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(g.config.width as f32, g.config.height as f32) / ppp,
+            );
+            let picture_at = game_rect(g.origin, g.view, ppp);
+            let cover = self.starting.as_mut().and_then(|w| {
+                let look = w.cover.at(secs, frames, reduced)?;
+                let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
+                // A held start stands clear of its words; a loaded state goes
+                // straight to where the game is.
+                let to = if w.cover.holds_back() { kit::cover::rest(window, aspect) } else { picture_at };
+                // (With nothing to grow from, it is simply there.)
+                let from = if w.from == egui::Rect::ZERO { to } else { w.from };
+                let at = kit::cover::between(from, to, look.grow);
+                let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
+                Some((look, art, w.words.clone(), w.kind, w.cover.age(secs)))
+            });
+            if cover.is_none() {
+                self.starting = None;
+            }
+            // The horizon behind a held start, rushing towards the player.
+            let held = self.starting.as_ref().is_some_and(|w| w.cover.holds_back());
+            let ground = cover.as_ref().filter(|_| held && self.settings.horizon != horizon::Setting::Off);
+            let ground = ground.map(|(look, _, _, kind, age)| {
+                let moves = !reduced && self.settings.horizon == horizon::Setting::Moving;
+                let (phase, flash) = if moves {
+                    let rush = age * 2.2 + 3.0 * f64::from(look.grow);
+                    (rush.fract() as f32, 0.45 * (look.grow * std::f32::consts::PI).sin())
+                } else {
+                    (0.0, 0.0)
+                };
+                let params = backdrop::Params {
+                    size: [g.config.width as f32, g.config.height as f32],
+                    horizon: 0.72,
+                    scale: ppp * launcher::layout(window).u,
+                    phase,
+                    level: 1.0,
+                    tint: horizon::tint_of(Some(*kind)),
+                    flash,
+                    marquee: 1.0,
+                    ..Default::default()
+                };
+                start_ground(g, &params)
+            });
+            if ground.is_none() {
+                if let Some(t) = g.ground.take() {
+                    g.drawer.core().egui.free_texture(&t.id);
+                }
+            }
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
@@ -7067,6 +7228,11 @@ impl Play {
                     overlay: Some(&mut overlay_pref),
                     vrr: Some(&mut vrr_pref),
                 };
+                if let Some((look, art, words, ..)) = &cover {
+                    let words = kit::cover::Words { text: words, strength: look.words, line: look.line };
+                    kit::cover::paint(ctx, ground, look.veil, *art, Some(words));
+                    ctx.request_repaint();
+                }
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(f) = fade {
                     let painter =
@@ -7223,7 +7389,9 @@ impl Play {
                 // System settings are the launcher's.
                 menu::Action::ChooseFolder(..)
                 | menu::Action::Launcher(..)
+                | menu::Action::Horizon(..)
                 | menu::Action::Motion(..)
+                | menu::Action::Startup(..)
                 | menu::Action::PreviousPlace => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
@@ -7286,6 +7454,7 @@ impl Play {
             }
             Err(e) => return self.menu.error(format!("Factory settings: {e}")),
         }
+        self.playtime.forget(&set);
         if !was_playing {
             self.launcher.read_places(saves::dir);
             self.menu.notify("Factory settings restored");
@@ -7297,6 +7466,19 @@ impl Play {
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
         self.menu.notify("Factory settings restored");
+    }
+
+    /// The play-time records' clock: it runs while the player's own game
+    /// does (`ran` frames of it in this redraw), not the launcher's preview,
+    /// a script, a replay, or a game that is paused.
+    fn count_play(&mut self, now: Instant, ran: u32) {
+        let own = self.session.as_ref().filter(|s| !s.preview && s.script.is_none());
+        match own.filter(|_| self.live.is_none() && !self.launcher.open) {
+            Some(s) if ran > 0 => self.playtime.ran(s.game.id, now),
+            // (A redraw between two of the game's frames is not a pause.)
+            Some(_) if !self.menu_paused() && self.photo.is_none() => {}
+            _ => self.playtime.stop(),
+        }
     }
 
     /// The player-wide settings, as the launcher or menu left them.
@@ -7572,11 +7754,25 @@ impl Play {
         self.set_menu(false);
         self.session = None;
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
+        let shown = self.shown_at.take();
+        self.returning = None;
         self.start_game_n(set, from, players);
-        if self.session.is_some() {
-            self.preview.failed.remove(set);
-            self.game_fade = Some(Instant::now());
-        }
+        let Some(s) = &self.session else { return };
+        self.preview.failed.remove(set);
+        // (A state loaded has no start-up to cover; Continue with nothing
+        // saved starts from power-on, and has.)
+        let first = romset::games::first_picture::first_picture(s.game.id, s.game.parent);
+        let wait = first.filter(|_| s.machine.frames == 0 && self.settings.startup == starting::Setting::Covered);
+        let words = format!("Starting {}", s.game.title);
+        let shown = shown.filter(|w| w.set == set);
+        let now = self.started.elapsed().as_secs_f64();
+        self.starting = Some(starting::Starting {
+            cover: starting::Cover::new(now, wait, self.reduced_motion()),
+            words,
+            kind: s.game.kind,
+            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
+            picture: shown.and_then(|w| w.picture),
+        });
     }
 
     /// Draw the launcher into `target` (`size` pixels at `ppp` pixels per
@@ -7598,17 +7794,38 @@ impl Play {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
         let l = launcher::layout(screen);
         // The carousel's floor lies under the posters; the grid's is faint.
+        // Channels and the Wall have the horizon, which follows the games.
         let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
+        let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
+            setting: self.settings.horizon,
+            level,
+            kind,
+            at: Some((at, of)),
+            idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
+            reduced: self.settings.motion.reduced(kit::motion::system_reduced),
+        });
+        let marquee = f32::from(u8::from(follows.is_some()));
+        let classic = horizon::Horizon::classic((secs * 0.18).fract() as f32, (secs * 0.004 % 1000.0) as f32, level);
+        let floor = match follows {
+            Some(to) => {
+                self.horizon.step(secs, &to);
+                self.horizon
+            }
+            None => classic,
+        };
         let g = self.gpu.as_mut().unwrap();
         let core = g.drawer.core();
         let params = backdrop::Params {
             size: [size[0] as f32, size[1] as f32],
             horizon,
             scale: ppp * l.u,
-            phase: (secs * 0.18).fract() as f32,
-            drift: (secs * 0.004 % 1000.0) as f32,
-            level,
-            _pad: 0.0,
+            phase: floor.phase,
+            drift: floor.drift,
+            level: floor.level,
+            offset: floor.offset,
+            tint: floor.tint,
+            flash: 0.0,
+            marquee,
         };
         core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
@@ -7782,6 +7999,15 @@ impl Play {
             pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
         }
         let mut fullscreen = self.settings.fullscreen;
+        let reduced = self.reduced_motion();
+        let back = self.returning.as_ref().and_then(|r| {
+            let (shrunk, art, dark) = r.back.at(secs, reduced)?;
+            let at = kit::cover::between(r.from, self.launcher.picture_at(&l), shrunk);
+            Some((r.picture.art, at, art, dark))
+        });
+        if back.is_none() {
+            self.returning = None;
+        }
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
@@ -7798,6 +8024,8 @@ impl Play {
         let mut vrr_pref = vrr_now;
         let mut choose = None;
         let mut style = None;
+        let mut floor = None;
+        let mut startup = None;
         let mut motion = None;
         let mut chosen = Vec::new();
         let mut rumble_test = None;
@@ -7841,6 +8069,8 @@ impl Play {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
+                    menu::Action::Horizon(s) => floor = Some(s),
+                    menu::Action::Startup(s) => startup = Some(s),
                     menu::Action::Motion(c) => motion = Some(c),
                     menu::Action::PreviousPlace => {
                         launcher.settings_open = false;
@@ -7855,6 +8085,10 @@ impl Play {
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
+            }
+            if let Some((art, at, strength, dark)) = back {
+                kit::cover::paint(ctx, None, dark, Some((art, at, strength)), None);
+                ctx.request_repaint();
             }
             splash.ui(ctx);
             if animating {
@@ -7884,6 +8118,14 @@ impl Play {
             self.settings.launcher = style;
             self.settings.save();
             self.launcher.set_style(style);
+        }
+        if let Some(startup) = startup {
+            self.settings.startup = startup;
+            self.settings.save();
+        }
+        if let Some(floor) = floor {
+            self.settings.horizon = floor;
+            self.settings.save();
         }
         if let Some(folder) = choose {
             let now = match folder {
@@ -7918,6 +8160,26 @@ impl Play {
                 }
             }
             self.seats.save();
+        }
+        if self.launcher.open {
+            // What a start would grow from: the preview where it is up, else the cover.
+            let live = preview_view.filter(|p| Some(p.set) == selected.map(|g| g.id) && p.alpha > 0.5);
+            let picture = match live {
+                Some(p) => {
+                    let [x, y, w, h] = p.picture;
+                    let uv = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+                    let aspect = pw as f32 * w / (ph as f32 * h).max(1.0);
+                    Some(starting::Picture { art: kit::cover::Art { texture: p.texture, uv, aspect }, keep: None })
+                }
+                None => self.launcher.cover_art().map(|keep| {
+                    let [w, h] = keep.size();
+                    let art =
+                        kit::cover::Art { texture: keep.id(), uv: whole_uv(), aspect: w as f32 / h.max(1) as f32 };
+                    starting::Picture { art, keep: Some(keep) }
+                }),
+            };
+            let rect = self.launcher.picture_at(&l);
+            self.shown_at = selected.map(|g| starting::Shown { set: g.id, rect, picture });
         }
         actions
     }
@@ -8083,11 +8345,13 @@ impl Play {
             && !self.launcher_rested
             && !busy
             && !self.launcher.animating()
+            && !(self.launcher.horizon().is_some() && self.horizon.easing(self.started.elapsed().as_secs_f64()))
             && self.players.is_none()
             && self.keys.is_empty()
             && !repaint.is_zero()
             && !self.splash.active()
             && self.game_fade.is_none()
+            && self.returning.is_none()
             && self.preview.leaving.is_none();
         if !self.launcher.open || !(self.launcher_rested || calm) {
             self.launcher_calm = false;
@@ -8101,7 +8365,10 @@ impl Play {
         let now = Instant::now();
         let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
         self.launcher_calm = calm && idle;
-        let next = if self.launcher_rested { MENU_HEARTBEAT } else { repaint.min(LAUNCHER_CALM) };
+        // (A horizon at rest asks for nothing.)
+        let secs = self.started.elapsed().as_secs_f64();
+        let still = self.launcher.horizon().is_some() && self.horizon.at_rest(secs);
+        let next = idle_gap(self.launcher_rested, still, repaint);
         self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
         self.idle_redraw_at = idle.then(|| now + next);
     }
@@ -8555,6 +8822,49 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
 /// the window's scaling), building the UI with `ui`; returns what it
 /// returned. `clear` clears to black first (no game under it).
+/// The backdrop drawn into a window-sized picture, for egui to lay over the
+/// game (kept in `g.ground` while it is wanted).
+fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {
+    let [w, h] = [g.config.width, g.config.height];
+    let format = g.config.format;
+    let core = g.drawer.core();
+    if g.ground.as_ref().is_none_or(|t| t.size != [w, h]) {
+        let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("start horizon"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let device = core.renderer.device();
+        if let Some(old) = g.ground.take() {
+            core.egui.free_texture(&old.id);
+        }
+        let id = core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear);
+        g.ground = Some(PreviewTarget { _texture: texture, view, id, size: [w, h] });
+    }
+    let t = g.ground.as_ref().unwrap();
+    core.backdrop.draw(core.renderer.device(), core.renderer.queue(), &t.view, params);
+    t.id
+}
+
+const PLACE_KEPT: &str = "Your place is kept";
+
+/// The whole of a texture.
+fn whole_uv() -> egui::Rect {
+    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0))
+}
+
+/// Where the game's picture lies in the window, in points.
+fn game_rect(origin: (u32, u32), view: model2::video::View, ppp: f32) -> egui::Rect {
+    let at = egui::pos2(origin.0 as f32, origin.1 as f32) / ppp;
+    egui::Rect::from_min_size(at, egui::vec2(view.width as f32, view.height as f32) / ppp)
+}
+
 fn draw_overlay<T: Default>(
     g: &mut Gpu,
     target: &wgpu::TextureView,
@@ -8974,6 +9284,7 @@ impl ApplicationHandler<Wake> for Play {
             return;
         }
         log::reason("ended by the system");
+        self.playtime.stop();
         if let Some(s) = &mut self.session {
             s.save_eeprom();
             s.save_resume();
@@ -9190,6 +9501,7 @@ impl ApplicationHandler<Wake> for Play {
             preview: None,
             glow: None,
             live: None,
+            ground: None,
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,
@@ -9242,6 +9554,19 @@ impl ApplicationHandler<Wake> for Play {
             if press {
                 return self.splash.skip();
             }
+        }
+        // A click, a touch or Enter lifts a held start, and goes no further.
+        let lifts = match &event {
+            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+            WindowEvent::Touch(t) => t.phase == winit::event::TouchPhase::Started,
+            WindowEvent::KeyboardInput { event, .. } => {
+                let enter = matches!(event.physical_key, PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter));
+                enter && event.state == ElementState::Pressed && !event.repeat
+            }
+            _ => false,
+        };
+        if lifts && self.skip_start() {
+            return;
         }
         // Input, or the window changing, wakes photo mode or the menu from idle.
         if self.idle_wake.is_some()
@@ -9571,6 +9896,13 @@ impl Play {
             focused: true,
             last_input: Instant::now(),
             launcher_rested: false,
+            horizon: Default::default(),
+            playtime: playtime::Records::load(&settings::data_dir()),
+            starting: None,
+            returning: None,
+            shown_at: None,
+            place_kept: false,
+            skip_kept: Vec::new(),
             launcher_calm: false,
         }
     }
@@ -10324,6 +10656,43 @@ mod menu_close_tests {
         r.frame(None);
     }
 
+    #[test]
+    fn a_or_start_lifts_a_held_start_and_the_game_never_sees_it() {
+        use pad::Event::{Pressed, Released};
+        let now = Instant::now();
+        let held = || starting::Starting {
+            cover: starting::Cover::new(0.0, Some(600), false),
+            words: String::new(),
+            from: egui::Rect::ZERO,
+            picture: None,
+            kind: romset::Kind::Racing,
+        };
+        let mut r = Rig::new();
+        r.play.launcher.open = false;
+        // (The logo at start-up takes the first press, as it should.)
+        r.play.splash = splash::Splash::new(false);
+        for button in [Button::South, Button::Start] {
+            r.play.starting = Some(held());
+            r.play.pad_event(Pressed(button), false, now);
+            assert!(r.play.gate.keeps(button), "{button:?}: kept from the game");
+            assert!(!r.play.starting.as_ref().unwrap().cover.held(), "and the start is lifted");
+            assert!(!r.play.menu.open);
+            r.play.pad_event(Released(button), false, now);
+            assert!(!r.play.gate.keeps(button), "the next press is the game's");
+        }
+        // Another button goes to the game, and the start stays.
+        r.play.starting = Some(held());
+        r.play.pad_event(Pressed(Button::East), false, now);
+        assert!(!r.play.gate.keeps(Button::East));
+        assert!(r.play.starting.as_ref().unwrap().cover.held());
+        // A loaded state is not held: A is the game's.
+        let mut loaded = held();
+        loaded.cover = starting::Cover::new(0.0, None, false);
+        r.play.starting = Some(loaded);
+        r.play.pad_event(Pressed(Button::South), false, now);
+        assert!(!r.play.gate.keeps(Button::South));
+    }
+
     /// View with Start is the menu's chord: View, which undoes on the
     /// settings screen, acts only when let go with nothing else pressed.
     #[test]
@@ -10378,6 +10747,16 @@ mod menu_close_tests {
         assert!(r.play.launcher_should_rest(now + LAUNCHER_REST));
         r.play.focused = false;
         assert!(r.play.launcher_should_rest(now));
+    }
+
+    #[test]
+    fn a_still_horizon_asks_for_no_redraws() {
+        let never = Duration::MAX;
+        assert_eq!(idle_gap(false, false, never), LAUNCHER_CALM);
+        assert_eq!(idle_gap(false, true, never), MENU_HEARTBEAT);
+        assert_eq!(idle_gap(true, false, never), MENU_HEARTBEAT);
+        // What egui wants sooner is not put off.
+        assert_eq!(idle_gap(false, true, Duration::from_millis(5)), Duration::from_millis(5));
     }
 
     /// The preview's texture: the window's size while a page wants it, freed

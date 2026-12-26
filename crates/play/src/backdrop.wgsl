@@ -1,6 +1,7 @@
-// The launcher's backdrop, in the logo's style: a neon cyan wireframe grid
-// floor scrolling slowly towards the viewer under a horizon of low-poly
-// wireframe mountains, on black. One full-screen triangle; colours are
+// The launcher's backdrop, in the logo's style: a neon wireframe grid floor
+// scrolling slowly towards the viewer under a horizon of low-poly wireframe
+// mountains, on black. Cyan in Classic; Channels and the Wall tint it by the
+// kind of game, slide it sideways and flash it (`horizon.rs`). One full-screen triangle; colours are
 // display values (the surface isn't sRGB).
 
 struct Params {
@@ -15,13 +16,20 @@ struct Params {
     drift: f32,
     // Overall brightness, 0..1.
     level: f32,
-    _pad: f32,
+    // The floor's sideways place, in grid squares.
+    offset: f32,
+    // The lines' colour, and the white of a start (0..1).
+    tint: vec3f,
+    flash: f32,
+    // 1 under Channels and the Wall: stronger, on the window's ground colour.
+    marquee: f32,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
 
-const CYAN: vec3f = vec3f(0.184, 0.902, 0.937);
 const BLUE: vec3f = vec3f(0.141, 0.467, 1.0);
+// The window's ground (`theme::BG`).
+const GROUND: vec3f = vec3f(0.016, 0.024, 0.043);
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -53,23 +61,24 @@ fn ridge(x: f32) -> f32 {
 fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let h = pr.size.y;
     let p = vec2f((frag.x - pr.size.x * 0.5) / h, (frag.y - pr.horizon * h) / h);
-    let width = 1.2 * pr.scale;
+    let gain = 1.0 + 0.8 * pr.marquee;
+    let width = 1.2 * pr.scale * (1.0 + 0.25 * pr.marquee);
     var c = vec3f(0.0);
 
     // Sky: black, a faint blue band down to the horizon.
     let above = max(-p.y, 0.0);
-    c += BLUE * 0.10 * exp(-above * 9.0);
+    c += BLUE * 0.10 * gain * exp(-above * 9.0);
 
     // Derivatives (in `grid_line`) need uniform control flow: compute the
     // floor and the mountains everywhere, then pick.
     // The floor: depth from the height below the horizon.
     let z = 0.35 / max(p.y, 1e-4);
-    let wx = p.x * z * 2.2;
+    let wx = p.x * z * 2.2 + pr.offset;
     let wz = z + pr.phase;
     let line = max(grid_line(wx, width), grid_line(wz, width));
     // Fade into the distance (lines crowd and shimmer there).
     let far = exp(-z * 0.12) * smoothstep(0.0, 0.06, p.y);
-    let floor = CYAN * (line * far * 0.55 + 0.06 * exp(-p.y * 14.0));
+    let floor = pr.tint * ((line * far * 0.55 + 0.06 * exp(-p.y * 14.0)) * gain);
 
     // Mountains: a ridge line, faint vertical wire under each slope, and
     // their body a shade darker than the sky.
@@ -78,14 +87,19 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let edge = 1.0 - clamp(abs(above - r) * h / width - 0.5, 0.0, 1.0);
     let wire = grid_line(x * 14.0, width * 0.8) * clamp(above / r, 0.0, 1.0);
     let inside = select(1.0, 0.35, above < r);
-    let hills = c * inside + CYAN * (edge * 0.55 + wire * 0.10 * f32(above < r));
+    let hills = c * inside + pr.tint * ((edge * 0.55 + wire * 0.10 * f32(above < r)) * gain);
 
     c = select(hills, c + floor, p.y > 0.0);
     // The horizon line itself.
-    c += CYAN * 0.5 * exp(-abs(p.y) * h / (1.5 * pr.scale));
+    c += pr.tint * 0.5 * gain * exp(-abs(p.y) * h / (1.5 * pr.scale));
 
     // Vignette towards the corners.
     let q = frag.xy / pr.size - 0.5;
     c *= 1.0 - dot(q, q) * 1.1;
-    return vec4f(clamp(c * pr.level, vec3f(0.0), vec3f(1.0)), 1.0);
+    c *= pr.level;
+    c += GROUND * pr.marquee * (1.0 - c);
+    // The white of a start grows out of the vanishing point.
+    let reach = max(1.0 - length(p) / (0.05 + 1.6 * pr.flash), 0.0);
+    c = mix(c, vec3f(0.92, 0.99, 1.0), pr.flash * max(reach, pr.flash * pr.flash));
+    return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)), 1.0);
 }

@@ -20,6 +20,7 @@
 mod bar;
 pub mod bare;
 mod channel;
+pub mod cover;
 mod detail;
 mod dock;
 mod event;
@@ -27,6 +28,8 @@ mod event;
 mod example;
 mod field;
 pub mod front;
+#[cfg(test)]
+pub use front::LINE_SHADE;
 #[cfg(test)]
 pub mod gallery;
 pub mod game;
@@ -380,11 +383,6 @@ impl Kit {
     /// across the page still is from its place), or none does.
     pub fn set_below_header(&mut self, at: Option<f32>) {
         self.below_header = at;
-    }
-
-    /// Where the Wall last drew the chosen game's tile.
-    pub fn chosen_tile(&self) -> Option<egui::Rect> {
-        self.st.chosen_tile
     }
 
     /// Where the row of places under the header is, as a place's number.
