@@ -16,6 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - **Full screen by default**: a new install starts full screen, and says once that F11 leaves it. `--windowed` joins `--fullscreen`; an existing settings file keeps what it says.
+- **Kept places**: a full disk no longer costs the older saved place, and the place kept when the system closes reModel has its picture.
 - **Any window shape**: the launcher and Settings keep between 4:3 and 2.4, centred, with the background running on to the edges, so a tall or very wide window no longer breaks the game page. The window has a smallest size, 854x480.
 - **New posters.** Every game has a new poster, a scene from the game drawn afresh, and the launcher letters its title onto it. A cover of your own is shown as it is.
 - **Starting and coming back**: a game's picture grows to the screen and stays there, under its name, while the board starts up, instead of blue screens and settings text (Settings > System > Games > Start-up screens: Covered or Shown). A, Start or a click goes straight to the game. Leaving, the game shrinks back and a line says your place is kept.
