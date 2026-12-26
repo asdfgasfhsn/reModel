@@ -79,6 +79,7 @@ pub struct SystemView {
     pub games: usize,
     /// Which launcher the player has.
     pub launcher: crate::library::Style,
+    pub look: crate::look::Look,
     pub horizon: crate::horizon::Setting,
     pub startup: crate::starting::Setting,
     /// How much the menus move.

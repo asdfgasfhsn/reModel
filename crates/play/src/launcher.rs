@@ -610,6 +610,15 @@ impl Launcher {
 
     /// The other launcher from now on (System settings), in the view that
     /// does the same job, on the same game.
+    /// The posters are the look's: read them again in another.
+    pub fn set_look(&mut self, look: crate::look::Look) {
+        if self.covers.look() != look {
+            self.covers.set_look(look);
+            self.posters.clear();
+            self.blurs.clear();
+        }
+    }
+
     pub fn set_style(&mut self, style: Style) {
         if self.style == style {
             return;

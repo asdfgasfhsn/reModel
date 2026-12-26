@@ -6,6 +6,7 @@
 
 use crate::art;
 use crate::drawing::Drawing;
+use crate::look::Look;
 use crate::titled;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use romset::Game;
@@ -48,10 +49,11 @@ enum Done {
 }
 
 /// The player's cover in `dir` (and no title for it), else reModel's poster
-/// (and its title is to be lettered on); None for neither.
-fn own_cover(game: &Game, dir: &Path) -> Option<(ColorImage, bool)> {
-    let theirs = art::cover(game, dir).map(|i| (i, false));
-    theirs.or_else(|| art::own_poster(game).and_then(art::decode).map(|i| (i, true)))
+/// in `look` (and the look whose title is to be lettered on it); None for
+/// neither.
+fn own_cover(game: &Game, dir: &Path, look: Look) -> Option<(ColorImage, Option<Look>)> {
+    let theirs = art::cover(game, dir).map(|i| (i, None));
+    theirs.or_else(|| art::poster_in(look, game).and_then(|(bytes, of)| art::decode(bytes).map(|i| (i, Some(of)))))
 }
 
 /// `image` (2:3) at `w` pixels wide, if it is wider.
@@ -65,20 +67,20 @@ fn shrink(image: ColorImage, w: usize) -> ColorImage {
     ColorImage::from_rgba_unmultiplied(to, &px)
 }
 
-fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
+fn decode(job: Job, dir: &Path, cabinets: &Path, look: Look) -> Done {
     match job {
         Job::Tile(g, w) => Done::Tile(
             g.id,
-            own_cover(g, dir).map(|(i, ours)| {
+            own_cover(g, dir, look).map(|(i, of)| {
                 let i = shrink(i, w);
-                let titled = ours.then(|| titled::bake(&i, g));
+                let titled = of.map(|of| titled::bake(&i, g, of));
                 (i, titled)
             }),
         ),
         Job::Full(g) => Done::Full(
             g.id,
-            own_cover(g, dir).map(|(i, ours)| {
-                let titled = ours.then(|| titled::bake(&i, g));
+            own_cover(g, dir, look).map(|(i, of)| {
+                let titled = of.map(|of| titled::bake(&i, g, of));
                 (i, titled)
             }),
         ),
@@ -93,7 +95,7 @@ fn decode(job: Job, dir: &Path, cabinets: &Path) -> Done {
 }
 
 /// Do the jobs of the latest list sent, in its order, until the sender goes.
-fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, cabinets: PathBuf) {
+fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, cabinets: PathBuf, look: Look) {
     let mut todo = std::collections::VecDeque::new();
     loop {
         if todo.is_empty() {
@@ -104,7 +106,7 @@ fn work(jobs: mpsc::Receiver<Vec<Job>>, done: mpsc::Sender<Done>, dir: PathBuf, 
             todo = list.into();
         }
         if let Some(job) = todo.pop_front() {
-            if done.send(decode(job, &dir, &cabinets)).is_err() {
+            if done.send(decode(job, &dir, &cabinets, look)).is_err() {
                 return;
             }
         }
@@ -148,6 +150,8 @@ pub struct Covers {
     games: usize,
     /// Where the player's covers are (tests name their own).
     pub dir: Option<PathBuf>,
+    /// Whose posters are read.
+    look: Look,
 }
 
 impl Covers {
@@ -162,7 +166,17 @@ impl Covers {
 
     /// Drop every texture (the other launcher loads its own).
     pub fn clear(&mut self) {
-        *self = Covers { dir: self.dir.take(), ..Covers::default() };
+        *self = Covers { dir: self.dir.take(), look: self.look, ..Covers::default() };
+    }
+
+    pub fn look(&self) -> Look {
+        self.look
+    }
+
+    /// Read `look`'s posters from here on.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+        self.clear();
     }
 
     /// The card's small copy with its title on (a player's own cover: as it
@@ -221,7 +235,8 @@ impl Covers {
             let (done, rx) = mpsc::channel();
             let dir = self.dir.clone().unwrap_or_else(|| crate::settings::data_dir().join("covers"));
             let cabinets = crate::settings::data_dir().join("cabinets");
-            let _ = std::thread::Builder::new().name("art".into()).spawn(move || work(jobs, done, dir, cabinets));
+            let look = self.look;
+            let _ = std::thread::Builder::new().name("art".into()).spawn(move || work(jobs, done, dir, cabinets, look));
             (tx, rx)
         });
         posters.retain(|set, _| want.full.iter().any(|g| g.id == set.as_str()));

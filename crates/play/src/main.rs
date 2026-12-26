@@ -2927,6 +2927,7 @@ impl Play {
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
             launcher: self.settings.launcher,
+            look: self.settings.look,
             horizon: self.settings.horizon,
             startup: self.settings.startup,
             motion: self.settings.motion,
@@ -7390,6 +7391,7 @@ impl Play {
                 // System settings are the launcher's.
                 menu::Action::ChooseFolder(..)
                 | menu::Action::Launcher(..)
+                | menu::Action::Look(..)
                 | menu::Action::Horizon(..)
                 | menu::Action::Motion(..)
                 | menu::Action::Startup(..)
@@ -8025,6 +8027,7 @@ impl Play {
         let mut vrr_pref = vrr_now;
         let mut choose = None;
         let mut style = None;
+        let mut look = None;
         let mut floor = None;
         let mut startup = None;
         let mut motion = None;
@@ -8070,6 +8073,7 @@ impl Play {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
                     menu::Action::Launcher(s) => style = Some(s),
+                    menu::Action::Look(l) => look = Some(l),
                     menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Startup(s) => startup = Some(s),
                     menu::Action::Motion(c) => motion = Some(c),
@@ -8114,6 +8118,14 @@ impl Play {
             if let Some(g) = &self.gpu {
                 kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
             }
+        }
+        if let Some(look) = look {
+            self.settings.look = look;
+            self.settings.save();
+            if let Some(g) = &self.gpu {
+                theme::set_look(&g.overlay.ctx, look);
+            }
+            self.launcher.set_look(look);
         }
         if let Some(style) = style {
             self.settings.launcher = style;
@@ -9427,6 +9439,8 @@ impl ApplicationHandler<Wake> for Play {
         log::step("graphics renderer");
         let ctx = egui::Context::default();
         theme::install(&ctx);
+        theme::set_look(&ctx, self.settings.look);
+        self.launcher.set_look(self.settings.look);
         kit::motion::set_reduced(&ctx, self.settings.motion.reduced(kit::motion::system_reduced));
         let state = egui_winit::State::new(
             ctx.clone(),

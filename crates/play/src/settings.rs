@@ -1059,7 +1059,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 18] = [
+pub const GLOBAL_KEYS: [&str; 19] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1069,6 +1069,7 @@ pub const GLOBAL_KEYS: [&str; 18] = [
     "fullscreen",
     "view",
     "launcher",
+    "launcher_look",
     "horizon",
     "motion",
     "startup",
@@ -1114,6 +1115,9 @@ pub struct Settings {
     pub launcher_view: crate::library::ViewMode,
     /// Which launcher (`launcher = channels|classic`): System settings.
     pub launcher: crate::library::Style,
+    /// The launcher's and menus' look (`launcher_look = default|three-inks`): System
+    /// settings.
+    pub look: crate::look::Look,
     /// Whether the launcher's horizon moves (`horizon = moving|still|off`):
     /// System settings.
     pub horizon: crate::horizon::Setting,
@@ -1171,6 +1175,7 @@ impl Default for Settings {
             gpu_backend: None,
             launcher_view: Default::default(),
             launcher: Default::default(),
+            look: Default::default(),
             horizon: Default::default(),
             motion: Default::default(),
             startup: Default::default(),
@@ -1576,6 +1581,7 @@ impl Settings {
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 "launcher" => s.launcher = crate::library::Style::parse(v).unwrap_or_default(),
+                "launcher_look" => s.look = crate::look::Look::parse(v).unwrap_or_default(),
                 "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
                 "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
                 "startup" => s.startup = crate::starting::Setting::parse(v).unwrap_or_default(),
@@ -1635,6 +1641,9 @@ impl Settings {
         }
         if self.launcher != Default::default() {
             text += &format!("launcher = {}\n", self.launcher.name());
+        }
+        if self.look != Default::default() {
+            text += &format!("launcher_look = {}\n", self.look.name());
         }
         if self.horizon != Default::default() {
             text += &format!("horizon = {}\n", self.horizon.name());

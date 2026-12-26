@@ -6,9 +6,6 @@
 //! The current palette is per thread: the UI sets it before it draws, and a
 //! test of one look never sees another's.
 
-// (Until a look can be chosen, only the tests read one from its file.)
-#![allow(dead_code)]
-
 use egui::Color32;
 use std::cell::Cell;
 
@@ -161,6 +158,45 @@ pub fn set(palette: Palette) {
     CURRENT.set(palette);
 }
 
+/// A look (`launcher_look =` in the settings): colours, art and a few drawing styles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Default,
+    ThreeInks,
+}
+
+impl Look {
+    pub const ALL: [Look; 2] = [Look::Default, Look::ThreeInks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Default => "reModel",
+            Look::ThreeInks => "Three inks",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Default => "default",
+            Look::ThreeInks => "three-inks",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Look> {
+        Look::ALL.into_iter().find(|l| l.name() == s)
+    }
+
+    /// Its colours. (A built-in file is checked by the tests, so what could
+    /// not be read of it is not told here.)
+    pub fn palette(self) -> Palette {
+        match self {
+            Look::Default => DEFAULT,
+            Look::ThreeInks => palette_of(THREE_INKS).0,
+        }
+    }
+}
+
 /// A colour as `look.txt` writes it: `#rrggbb`, with `at N%` after it for
 /// opacity. What follows a comma (an edge's width) is not the colour's.
 fn colour(value: &str) -> Option<Color32> {
@@ -205,9 +241,9 @@ pub const THREE_INKS: &str = include_str!("../../../assets/looks/three-inks/look
 /// Run `check` once in each look that is built in, naming it.
 #[cfg(test)]
 pub fn in_each(check: impl Fn(&str)) {
-    for (name, palette) in [("default", DEFAULT), ("three-inks", palette_of(THREE_INKS).0)] {
-        set(palette);
-        check(name);
+    for look in Look::ALL {
+        set(look.palette());
+        check(look.name());
     }
     set(DEFAULT);
 }

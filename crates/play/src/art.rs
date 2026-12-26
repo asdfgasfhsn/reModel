@@ -3,9 +3,11 @@
 //! off the main thread (`Posters`), and the WebP decoding the bezels use
 //! too.
 
+use crate::look::Look;
 use std::sync::mpsc;
 
 include!(concat!(env!("OUT_DIR"), "/posters.rs"));
+include!(concat!(env!("OUT_DIR"), "/ink_posters.rs"));
 
 /// A WebP image, decoded.
 pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
@@ -76,6 +78,18 @@ pub fn poster(game: &romset::Game) -> Option<&'static [u8]> {
 /// parent set's.
 pub fn own_poster(game: &romset::Game) -> Option<&'static [u8]> {
     std::iter::once(game.id).chain(game.parent).find_map(|s| POSTERS.iter().find(|p| p.0 == s)).map(|p| p.1)
+}
+
+/// `game`'s poster in `look`, and the look it is from (whose titles it
+/// takes): the look's own, else the default's. No placeholder.
+pub fn poster_in(look: Look, game: &romset::Game) -> Option<(&'static [u8], Look)> {
+    let sets = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))];
+    let ink = || sets.into_iter().flatten().find_map(|s| INK_POSTERS.iter().find(|p| p.0 == s));
+    match look {
+        Look::ThreeInks => ink().map(|p| (p.1, Look::ThreeInks)),
+        Look::Default => None,
+    }
+    .or_else(|| own_poster(game).map(|p| (p, Look::Default)))
 }
 
 /// The poster shown where a game has none.

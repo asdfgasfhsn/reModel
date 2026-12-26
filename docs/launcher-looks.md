@@ -24,7 +24,7 @@ looks/NAME/
 are folders beside it. A user's own look would go in the data folder under
 `looks/`; that is not planned yet.
 
-The setting: Settings, System (or Picture), "Look": a list of the looks found.
+The setting: Settings, System, "Launcher look" (`launcher_look` in the settings file).
 Changing it takes effect at once, no restart.
 
 ## 2. look.txt

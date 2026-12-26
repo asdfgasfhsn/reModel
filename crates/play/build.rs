@@ -107,6 +107,12 @@ fn main() {
         "Poster art by set name (WebP), from `assets/posters` (`placeholder` for games without one).",
     );
     std::fs::write(out.join("posters.rs"), posters).unwrap();
+    let ink = embed(
+        "looks/three-inks/posters",
+        "INK_POSTERS",
+        "The Three inks look's posters by set name, from `assets/looks/three-inks/posters`.",
+    );
+    std::fs::write(out.join("ink_posters.rs"), ink).unwrap();
     std::fs::write(out.join("frames.rs"), frames()).unwrap();
     std::fs::write(out.join("cabinets.rs"), cabinets()).unwrap();
 }

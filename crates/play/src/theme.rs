@@ -148,6 +148,13 @@ pub fn install(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("theme-scale"), 1.0f32));
 }
 
+/// Draw in `look` from here on: its colours, and egui's widgets in them.
+pub fn set_look(ctx: &Context, look: crate::look::Look) {
+    crate::look::set(look.palette());
+    let s = ctx.data(|d| d.get_temp::<f32>(Id::unique("theme-scale")));
+    style_at(ctx, s.unwrap_or(1.0));
+}
+
 /// Follow the window: re-style when the UI scale (for a window `height`
 /// logical points tall) has changed. Cheap when it hasn't.
 pub fn sync(ctx: &Context, height: f32) {

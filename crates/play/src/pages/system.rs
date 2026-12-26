@@ -8,6 +8,7 @@ use crate::kit::motion::Choice;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::library::Style;
+use crate::look::Look;
 use crate::menu::{Action, Folder, Page};
 use crate::starting;
 use std::path::Path;
@@ -79,6 +80,15 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
             }
         });
+        let at = Look::ALL.iter().position(|l| *l == v.look).unwrap_or(0);
+        let look = Row::switch("launcher-look", "Launcher look", Look::ALL.map(Look::label), at)
+            .every_game()
+            .help("Three inks: cream, red and navy, printed flat, with its own posters.");
+        let look = out.row(cx, look, &[], |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.actions.extend(Look::ALL.get(*i).map(|l| Action::Look(*l)));
+            }
+        });
         let choices = horizon::Setting::ALL.map(horizon::Setting::label);
         let at = horizon::Setting::ALL.iter().position(|s| *s == v.horizon).unwrap_or(0);
         let floor = Row::stepper("horizon", "Horizon", &choices, at)
@@ -108,7 +118,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
             }
         });
-        out.group("Games", vec![row, floor, motion, startup]);
+        out.group("Games", vec![row, look, floor, motion, startup]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

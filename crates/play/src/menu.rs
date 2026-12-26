@@ -60,6 +60,7 @@ pub enum Action {
     Games,
     /// System settings chose the launcher.
     Launcher(crate::library::Style),
+    Look(crate::look::Look),
     /// System settings: whether the horizon moves.
     Horizon(crate::horizon::Setting),
     /// System settings: whether a start covers the board's own screens.
@@ -1299,6 +1300,7 @@ mod tests {
                 Action::Load(_) => "load",
                 Action::Games => "games",
                 Action::Launcher(..) => "launcher",
+                Action::Look(..) => "launcher-look",
                 Action::Horizon(..) => "horizon",
                 Action::Startup(..) => "startup",
                 Action::Motion(..) => "motion",
