@@ -1933,7 +1933,8 @@ instruction credited.
 
 ## The launcher
 
-**F11** switches full screen and a window. The launcher and its Settings keep
+**F11** (on a Mac also **Ctrl+Cmd+F**, which its texts name) switches full
+screen and a window. The launcher and its Settings keep
 a shape between 4:3 and 2.4: in a taller or wider window they stand in the
 middle at the nearest of those, and the sky, the floor and the bars' fill run
 on to the window's edges. A running game uses the whole window. The window is
@@ -3315,7 +3316,7 @@ The player's own keys are the same for every game:
 | F7 | the performance overlay: Off, Compact, Full, Off ("Performance overlay", below); saved |
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, Take photo or A takes the photo, B leaves), never a panel over the picture |
 | F10 | wheel force off, while a wheel has it; the pause menu turns it on again ("Wheel force", above) |
-| F11 | fullscreen |
+| F11 | fullscreen; on a Mac also Ctrl+Cmd+F, as macOS keeps F11 for Show Desktop unless its settings say otherwise |
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
 

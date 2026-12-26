@@ -116,7 +116,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 const USAGE: &str = "\
@@ -695,6 +695,16 @@ fn unseen_gap(misses: u32, working: bool) -> Option<Duration> {
 /// up; from `now` once a whole period behind.
 fn next_try(last: Option<Instant>, now: Instant, period: Duration) -> Instant {
     last.map(|l| l + period).filter(|at| now < *at).unwrap_or(now + period)
+}
+
+/// The key that switches full screen, as the player's texts name it. A Mac's
+/// F11 is macOS's own (Show Desktop) unless its settings say otherwise.
+pub const FULLSCREEN_KEY: &str = if cfg!(target_os = "macos") { "Ctrl+Cmd+F" } else { "F11" };
+
+/// `code` pressed with `held` switches full screen: F11 with anything, and on
+/// a Mac the shortcut its apps share, Ctrl+Cmd+F.
+fn fullscreen_key(code: KeyCode, held: ModifiersState, mac: bool) -> bool {
+    code == KeyCode::F11 || (mac && code == KeyCode::KeyF && held == ModifiersState::CONTROL | ModifiersState::SUPER)
 }
 const FADE_OUT: Duration = Duration::from_millis(200);
 /// Seconds of game the player may run behind before run-ahead is turned
@@ -2553,6 +2563,8 @@ struct Play {
     /// The launcher is calm: only its backdrop moves, redrawn every
     /// `LAUNCHER_CALM` (`Play::launcher_idle`).
     launcher_calm: bool,
+    /// The modifier keys held (`fullscreen_key`).
+    modifiers: ModifiersState,
     /// The horizon under Channels and the Wall.
     horizon: horizon::Horizon,
     /// A start from the launcher under way, a return to it, and where the
@@ -8372,7 +8384,7 @@ impl Play {
         // Once, on a first start: the way out of full screen, in the header.
         if self.tell_fullscreen && !covered && self.splash.done() {
             self.tell_fullscreen = false;
-            self.launcher.say("Full screen. F11 leaves it.");
+            self.launcher.say(format!("Full screen. {FULLSCREEN_KEY} leaves it."));
         }
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
@@ -10030,6 +10042,7 @@ impl ApplicationHandler<Wake> for Play {
                     self.last_input = Instant::now();
                 }
             }
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::KeyboardInput { .. }
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
@@ -10146,7 +10159,7 @@ impl ApplicationHandler<Wake> for Play {
                 if self.menu.holds_keys() {
                     return;
                 }
-                if pressed && !event.repeat && code == KeyCode::F11 {
+                if pressed && !event.repeat && fullscreen_key(code, self.modifiers, cfg!(target_os = "macos")) {
                     let fullscreen = !self.settings.fullscreen;
                     return self.set_prefs(fullscreen);
                 }
@@ -10420,6 +10433,7 @@ impl Play {
             launcher_unseen: 0,
             game_unseen: 0,
             unseen_next: None,
+            modifiers: ModifiersState::empty(),
         }
     }
 }
@@ -11253,6 +11267,22 @@ mod menu_close_tests {
         r.play.menu.pages.open(pages::Section::System, false);
         r.frame(None);
         assert!(!has(&r, Art::PadOffset) && !has(&r, Art::Wheel));
+    }
+
+    /// Full screen: F11 everywhere, Ctrl+Cmd+F on a Mac only, and no other F.
+    #[test]
+    fn the_full_screen_keys() {
+        const NONE: ModifiersState = ModifiersState::empty();
+        let both = ModifiersState::CONTROL | ModifiersState::SUPER;
+        for mac in [false, true] {
+            assert!(
+                fullscreen_key(KeyCode::F11, NONE, mac) && fullscreen_key(KeyCode::F11, ModifiersState::SUPER, mac)
+            );
+            assert_eq!(fullscreen_key(KeyCode::KeyF, both, mac), mac);
+            for held in [NONE, ModifiersState::CONTROL, ModifiersState::SUPER, both | ModifiersState::SHIFT] {
+                assert!(!fullscreen_key(KeyCode::KeyF, held, mac), "{held:?}");
+            }
+        }
     }
 
     /// Left alone, the launcher rests under Settings as it does without it.

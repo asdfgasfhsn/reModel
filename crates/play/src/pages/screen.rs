@@ -64,7 +64,7 @@ pub(super) fn dock(cx: &Cx, out: &mut Out) {
 
 /// Fullscreen, on Display.
 pub(super) fn fullscreen(cx: &Cx, out: &mut Out) -> Entry {
-    let help = "Fills the screen. F11 does the same at any time.";
+    let help = &format!("Fills the screen. {} does the same at any time.", crate::FULLSCREEN_KEY);
     let mut full =
         out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
     if let Entry::Row(row) = &mut full {
