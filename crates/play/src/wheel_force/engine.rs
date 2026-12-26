@@ -43,8 +43,12 @@ const HERE: Limits = Limits::of(cfg!(all(windows, not(test))));
 pub const STRENGTH_DEFAULT: u8 = HERE.default;
 pub const STRENGTH_MAX: u8 = HERE.strength;
 
-/// The "smallest force" setting at most, percent.
-pub const MIN_MAX: u8 = 15;
+/// The "smallest force" setting at most, percent: where the push test can put
+/// a wheel's friction ([`super::push_test::PushTest::floor`]).
+pub const MIN_MAX: u8 = 20;
+/// A game's push under this part of its most fades from nothing up to the
+/// smallest force.
+const FLOOR_FROM: f32 = 0.05;
 /// Spring or autocentre at most, of full.
 pub const CENTRING_MAX: f32 = 0.25;
 /// [`Limits::total`] of this build.
@@ -167,6 +171,14 @@ pub struct Command {
     pub push: f32,
     /// Spring or autocentre, 0 to [`CENTRING_MAX`].
     pub centring: f32,
+}
+
+/// A game's push (-1 to 1) as a force of full: from just above nothing it
+/// starts at `floor`, what the wheel's friction lets be felt, and rises to
+/// `strength` at the game's most. No step at zero.
+fn floored(push: f32, floor: f32, strength: f32) -> f32 {
+    let size = push.abs();
+    (floor * (size / FLOOR_FROM).min(1.0) + (strength - floor) * size).copysign(push)
 }
 
 #[derive(Default)]
@@ -349,10 +361,7 @@ impl Engine {
 
         let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
         let min = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
-        let mut push = self.number(f.push).clamp(-1.0, 1.0) * strength;
-        if push != 0.0 && push.abs() < min {
-            push = min.copysign(push);
-        }
+        let mut push = floored(self.number(f.push).clamp(-1.0, 1.0), min.min(strength), strength);
         push *= ramp * if self.halved { 0.5 } else { 1.0 };
         // (The cap, after every sum and curve.)
         let push = push.clamp(-strength, strength);

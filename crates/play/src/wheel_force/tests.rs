@@ -248,6 +248,52 @@ fn t03_reversed_is_the_exact_negative() {
 }
 
 #[test]
+fn weak_kicks_start_where_the_wheel_moves() {
+    let sent = |strength: u8, min: u8, push: f32| {
+        let r = Rig::on(Tune { strength, min, ..Tune::default() }, push, 0.0);
+        r.last.push
+    };
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
+    // The stiff wheel: still at 15, at Strength 30.
+    near(sent(30, 15, 1.0), 0.30);
+    near(sent(30, 15, 0.5), 0.225);
+    near(sent(30, 15, -0.5), -0.225);
+    near(sent(30, 15, 1.0 / 7.0), 0.15 + 0.15 / 7.0);
+    near(sent(30, 0, 0.5), 0.15);
+    // From nothing, with no step.
+    near(sent(30, 15, 0.0), 0.0);
+    near(sent(30, 15, 0.001), 0.15 * 0.02 + 0.00015);
+    // Nothing to chatter on: what a kick's end or a stray value near nothing
+    // sends is near nothing, either way, and a change of side passes through it.
+    for push in [-0.002, -0.001, 0.001, 0.002] {
+        assert!(sent(30, 20, push).abs() < 0.01, "{push}");
+    }
+    // Never over Strength.
+    for push in [0.01, 0.5, 1.0, 7.0] {
+        assert!(sent(15, 20, push) <= 0.15 + 1e-4);
+    }
+    near(sent(0, 20, 1.0), 0.0);
+}
+
+#[test]
+fn the_push_test_learns_the_floor() {
+    let run = |answers: &[(f32, Option<Side>)]| {
+        let mut t = PushTest::default();
+        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
+        t.floor()
+    };
+    use Side::{Left, Right};
+    // Still at 15, moved at 25; still at 25 too, moved at 35 (20 at most).
+    assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 15);
+    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 20);
+    // Moved at the first push, or never read: none.
+    assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 0);
+    assert_eq!(run(&[(0.0, None), (0.0, Some(Left)), (0.0, Some(Right))]), 0);
+    // One way at 15, the other only at 25: they disagree, none.
+    assert_eq!(run(&[(-9.0, Some(Left)), (0.0, None), (9.0, Some(Right))]), 0);
+}
+
+#[test]
 fn t04_nothing_passes_the_cap() {
     let cap = (0.6f32 * 32767.0).round() as i16;
     let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -7.0, 1.0, -1.0];

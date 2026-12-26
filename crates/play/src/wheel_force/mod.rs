@@ -709,7 +709,11 @@ impl Force {
                     (true, true) if r.state == State::Stopped(Cause::Focus) => "waits for the window to be in front",
                     (true, true) => "ready",
                 };
-                Some(format!("force is on, strength {}%, centring {}%: {waits}", tune.strength, tune.centring))
+                let floor = match tune.min {
+                    0 => String::new(),
+                    min => format!(" (weak kicks from {min}%)"),
+                };
+                Some(format!("force is on, strength {}%{floor}, centring {}%: {waits}", tune.strength, tune.centring))
             }
         };
         if let Some(line) = line.filter(|l| *l != p.logged) {

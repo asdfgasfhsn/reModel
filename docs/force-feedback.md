@@ -768,7 +768,7 @@ a centring), `engine.rs` (limits and stops), `sender.rs` (what is written and wh
 `cli.rs`.
 
 **The game's bytes**: a kick `0x5n`/`0x6n` is a constant force n/7 away from the wall
-for that frame; a scrape drops to 60% after about a second. The centring byte `0x3n`
+for that frame (but see the floor below); a scrape drops to 60% after about a second. The centring byte `0x3n`
 is held, and dropped after 8 frames without one (kick frames not counted), so grass
 feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
@@ -783,6 +783,15 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 - A push that moved the axis under 5 degrees is followed by the next strength, on "Push
   again", a wheel button or "I felt nothing": the one G29 reported moved 0 to 2.7 degrees
   at 15% of full (its friction) and 68 to 94 at 25%.
+- **The floor** (`wheel_min`): where the test saw the wheel still (under 5 degrees) at one
+  strength and move at the next, a kick of size x of the game's most is sent as floor +
+  (Strength - floor) x, floor the strength it stayed still at, 20% at most (15% for the
+  G29's 15 and 25), with the lowest 5% of x fading from nothing. A "minimum force" like
+  this is what simulator guides advise for these wheels (below); theirs are opinions, not
+  measurements. Kicks only, never the centring. It is never over Strength,
+  is halved and ramped with it, and the swing guard judges what is sent. A wheel that
+  moved at the first push (15%), was never read, or answered inconsistently gets none.
+  A wheel passed before this has none until it is tested again.
 - A push counts as sent once it reached its strength without the wheel being lost, and is
   asked about once it has ended. One that did not is repeated, three times at most. At the
   strongest push a second wheel button with nothing seen to move counts as "I felt

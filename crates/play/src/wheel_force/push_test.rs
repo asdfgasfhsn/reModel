@@ -1,7 +1,7 @@
 //! The push test: a small push each way, to learn whether the wheel turns the
 //! way it is told. No force from a game until it has passed.
 
-use super::engine::{PULSE_FIRST, PULSE_MAX};
+use super::engine::{MIN_MAX, PULSE_FIRST, PULSE_MAX};
 
 /// A step is taken when the last moved nothing the player or the axis saw.
 const LEVELS: [f32; 3] = [PULSE_FIRST, 0.25, PULSE_MAX];
@@ -51,11 +51,22 @@ pub struct PushTest {
     unfelt: u8,
     /// Which way the wheel went when pushed left.
     first: Option<Side>,
+    /// The strongest level that did not move the wheel, and the weakest that
+    /// did.
+    quiet: Option<usize>,
+    stirred: Option<usize>,
 }
 
 impl Default for PushTest {
     fn default() -> Self {
-        PushTest { step: Step::Pulse { side: Side::Left, level: LEVELS[0] }, level: 0, unfelt: 0, first: None }
+        PushTest {
+            step: Step::Pulse { side: Side::Left, level: LEVELS[0] },
+            level: 0,
+            unfelt: 0,
+            first: None,
+            quiet: None,
+            stirred: None,
+        }
     }
 }
 
@@ -78,15 +89,32 @@ impl PushTest {
     pub fn stronger(&mut self) -> bool {
         let Step::Pulse { side, .. } = self.step else { return false };
         let Some(&level) = LEVELS.get(self.level + 1) else { return false };
+        // (Only a wheel that did not move gets here.)
+        self.quiet = self.quiet.max(Some(self.level));
         self.level += 1;
         self.step = Step::Pulse { side, level };
         true
+    }
+
+    /// Where a game's weak kicks start on this wheel, percent of full: the
+    /// strongest push that left it still, if a stronger one moved it, for
+    /// [`Tune::min`](super::engine::Tune). 0 (none) when either is missing
+    /// (it moved at the first push, or was never read) or they disagree. Not
+    /// higher than what was seen: too high a floor may make a wheel chatter.
+    pub fn floor(&self) -> u8 {
+        match (self.quiet, self.stirred) {
+            (Some(q), Some(s)) if q < s => ((LEVELS[q] * 100.0).round() as u8).min(MIN_MAX),
+            _ => 0,
+        }
     }
 
     /// After a pulse: how far the axis moved (degrees, right positive) and
     /// what the player saw (None: nothing).
     pub fn answer(&mut self, moved: f32, saw: Option<Side>) {
         let Step::Pulse { .. } = self.step else { return };
+        if moved.abs() >= STEP_DEGREES {
+            self.stirred = Some(self.stirred.map_or(self.level, |s| s.min(self.level)));
+        }
         let axis = (moved.abs() > MOVED_DEGREES).then_some(if moved > 0.0 { Side::Right } else { Side::Left });
         if axis.zip(saw).is_some_and(|(a, b)| a != b) {
             self.step = Step::Failed("the wheel's axis and your answer disagree");

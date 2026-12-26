@@ -1046,6 +1046,8 @@ fn stiff_passed(first: Event) -> Desk {
     d.act(Event::Button(1));
     d.run(20);
     assert_eq!(stage(&d), Stage::StopKey);
+    // (Still at 15, moved at 25: the game's weak kicks start at 15.)
+    assert_eq!(saved(&d).min, 15);
     d
 }
 

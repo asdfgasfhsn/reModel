@@ -399,6 +399,11 @@ impl FirstRun {
             Step::Pulse { .. } => self.warn(now),
             Step::Passed { invert } => {
                 self.saved.invert = invert;
+                self.saved.min = self.test.floor();
+                log(&match self.saved.min {
+                    0 => "weak kicks: sent as they are (no push was seen to leave the wheel still)".into(),
+                    min => format!("weak kicks: start at {min}%, where this wheel begins to move"),
+                });
                 log(&format!("direction found: {}", if invert { "reversed" } else { "left is left" }));
                 // (Passed: force is on from here, stopped by F10, whatever
                 // becomes of the screens.)
