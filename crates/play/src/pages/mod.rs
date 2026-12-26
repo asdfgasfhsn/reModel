@@ -1991,7 +1991,9 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     let note = match own {
         _ if cabinet && waits => "The changes are used when the game starts again.".into(),
         _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
-        _ if cabinet => "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into(),
+        _ if cabinet => {
+            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
+        }
         0 => "Everything here follows Settings.".into(),
         1 => "1 setting is this game's own. The rest follow Settings.".into(),
         n => format!("{n} settings are this game's own. The rest follow Settings."),

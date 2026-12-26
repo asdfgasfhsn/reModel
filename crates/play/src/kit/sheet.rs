@@ -5,12 +5,12 @@
 //! and meters): its sheet covers both columns, laid out as [`page`] has them,
 //! and the poster goes.
 
-use crate::focus::LIST_PAD;
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{self, Page, Row};
 use super::{bar, detail, hints, page as settings, parts, poster, Cx, Event};
+use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
 
 /// The poster's width and the sheet's, design points.

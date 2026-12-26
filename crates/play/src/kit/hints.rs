@@ -20,7 +20,10 @@ pub enum Focused<'a> {
     Device(&'static str),
     /// A save slot's card: with or without a save in it, and what the page
     /// says A does with it.
-    Slot { empty: bool, verb: Option<&'static str> },
+    Slot {
+        empty: bool,
+        verb: Option<&'static str>,
+    },
     Button(&'a str),
     Text,
     Nothing,

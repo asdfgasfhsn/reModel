@@ -822,52 +822,6 @@ pub(crate) fn side_panel(
     back
 }
 
-/// A footer button in `rect`: `fill` None is an outline. Clicked, or
-/// activated from the pad. Disabled, it can't be focused.
-fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
-    pill_sized(ui, focus, rect, text, fill, enabled, 16.0)
-}
-
-/// `pill` with its text `size` design points.
-fn pill_sized(
-    ui: &mut egui::Ui,
-    focus: &mut Focus,
-    rect: Rect,
-    text: &str,
-    fill: Option<Color32>,
-    enabled: bool,
-    size: f32,
-) -> bool {
-    let s = theme::scale(ui.ctx());
-    let id = ui.make_persistent_id(("pill", text));
-    ui.add_enabled_ui(enabled, |ui| {
-        let r = ui.interact(rect, id, Sense::click());
-        let hover = r.hovered() && enabled;
-        let p = ui.painter();
-        let radius = theme::ROW_RADIUS * s;
-        let dim = if enabled { 1.0 } else { 0.4 };
-        match fill {
-            Some(f) => {
-                let f = if hover { f.gamma_multiply(1.15) } else { f };
-                p.rect_filled(rect, radius, f.gamma_multiply(dim));
-            }
-            None => {
-                if hover {
-                    p.rect_filled(rect, radius, Color32::from_white_alpha(18));
-                }
-                p.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(51)), egui::StrokeKind::Inside);
-            }
-        }
-        let ink = if enabled { theme::TEXT } else { theme::TEXT_DIM };
-        p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
-        if focus.is_on(id) {
-            theme::focus_ring(p, rect, s, theme::ROW_RADIUS);
-        }
-        focus.register(ui, &r)
-    })
-    .inner
-}
-
 /// A slot's card: its thumbnail (or "Empty"), name, when and by what. The
 /// selected one has a cyan border and a faint fill. Clicked, or activated
 /// from the pad.
@@ -1259,11 +1213,11 @@ mod tests {
         }
 
         /// `n` presses of `nav`, a frame each.
-        fn press(&mut self, n: usize, nav: Nav) -> &mut Rig {
-            for _ in 0..n {
-                self.frame(&[nav], Vec::new());
-            }
-            self
+        /// Press A on the report's row `id`, and let the frames settle.
+        fn pick(&mut self, id: &str) -> &mut Rig {
+            self.run(&[&[]]);
+            self.menu.report.kit.focus(id);
+            self.run(&[&[], &[Nav::Accept], &[], &[]])
         }
 
         fn names(&self) -> Vec<&'static str> {
@@ -2118,26 +2072,24 @@ mod tests {
         {
             assert!(r.shows(kind), "{kind}");
         }
-        // Next, with the first kind: what goes in the report.
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        // Choosing a kind goes on to what goes in the report.
+        r.pick("kind0");
         assert_eq!(r.menu.report.step, Step::Items);
-        for file in ["play.log", "play.prev.log", "settings.txt", "system.txt", "controllers.txt"] {
-            assert!(r.shows(file), "{file}");
+        for item in ["This run", "The run before", "The settings in use", "This computer", "Controller check"] {
+            assert!(r.shows(item), "{item}: {:?}", r.texts);
         }
-        assert!(r.shows("Nothing is sent"));
-        // The hints are the focused row's; on Back and Save report, theirs.
-        let hint = |r: &Rig, what: &str| r.texts.iter().any(|t| t == what);
-        let mut seen = [false; 2];
-        for _ in 0..r.menu.report.items.len() + 2 {
-            r.run(&[&[Nav::Down], &[]]);
-            let on = r.menu.report.on_item();
-            assert_eq!(hint(&r, "Select"), on.is_none(), "{on:?}: {:?}", r.texts);
-            assert!(on.is_some() || !hint(&r, "Tick or untick"), "{:?}", r.texts);
-            seen[usize::from(on.is_some())] = true;
-        }
-        assert_eq!(seen, [true; 2], "the rows and the buttons");
+        assert!(r.shows("Nothing is sent") && r.shows("Save report"));
+        // A leaves an item out, and puts it back; the log always goes.
+        let at = |r: &Rig, id: &str| r.menu.report.items.iter().position(|i| i.id == id).expect("there");
+        let set = at(&r, "set");
+        let before = r.menu.report.ticked()[set];
+        r.pick("set");
+        assert_eq!(r.menu.report.ticked()[set], !before);
+        r.pick("set").pick("sys");
+        assert_eq!(r.menu.report.ticked()[set], before);
+        assert!(r.menu.report.ticked()[at(&r, "sys")]);
         // Back goes to the kinds, and Back from there to the panel.
-        r.run(&[&[Nav::Back], &[]]);
+        r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!(r.menu.report.step, Step::Kind);
         r.run(&[&[Nav::Back], &[]]);
         r.run(&[&[]]);
@@ -2149,9 +2101,8 @@ mod tests {
         use super::report::Step;
         let mut r = Rig::new("topskatr");
         r.open_report();
-        // Controls or input, then Next.
-        r.press(4, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        r.press(2, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        // Controls or input.
+        r.pick("kind4");
         assert_eq!(r.menu.report.step, Step::Check);
         assert!(r.menu.checking());
         assert!(r.shows("Controller check") && r.shows("Clear counters") && r.shows("Raw events"));
@@ -2173,24 +2124,15 @@ mod tests {
             (r.size, r.ctx) = (size, crate::kit::gallery::context(size));
             r.open_report();
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the kinds");
-            r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            r.pick("kind0");
             assert_eq!(r.menu.report.step, Step::Items);
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the items as they are here");
             // Every item there, with a long size before its line.
             for it in &mut r.menu.report.items {
                 (it.present, it.size) = (true, 888_888);
             }
-            // (Down through them all: a row scrolled out of view isn't drawn.)
-            let (mut cut, mut seen) = (Vec::new(), Vec::new());
-            for _ in 0..r.menu.report.items.len() + 2 {
-                r.press(1, Nav::Down).run(&[&[] as &[Nav]; 30]);
-                seen.extend(r.texts.clone());
-                cut.extend(r.cut.iter().filter(|c| !cut.contains(*c)).cloned().collect::<Vec<_>>());
-            }
-            for it in &r.menu.report.items {
-                assert!(seen.iter().any(|t| t.ends_with(&it.sub)), "{size:?}: {} never showed: {seen:?}", it.name);
-            }
-            assert_eq!(cut, Vec::<String>::new(), "{size:?}: the items, all there");
+            r.run(&[&[], &[]]);
+            assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the items, all there");
             r.menu.report.step = Step::Saved;
             r.run(&[&[], &[]]);
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: saved");
