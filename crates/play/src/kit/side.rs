@@ -53,7 +53,9 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     p.add(egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: pal().shade_at(140) }.as_shape(panel, 0.0));
     p.rect_filled(under, 0.0, pal().panel);
     let p = ui.painter();
-    p.vline(panel.left(), panel.y_range(), egui::Stroke::new(1.0, pal().panel_edge));
+    // (A printed slip has a heavy edge.)
+    let edge = if crate::look::printed() { 3.0 * s } else { 1.0 };
+    p.vline(panel.left(), panel.y_range(), egui::Stroke::new(edge, pal().panel_edge));
     // The rows are 10 in from the panel; the headings stand on their names.
     let edge = panel.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * s;
     let foot = screen.bottom() - grid::HINT_H * s;

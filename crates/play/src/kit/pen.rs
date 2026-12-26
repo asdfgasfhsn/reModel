@@ -312,6 +312,47 @@ impl<'a> Pen<'a> {
         self.p.rect_stroke(r, radius, Stroke::new(2.0 * self.s, edge), StrokeKind::Outside);
     }
 
+    /// A halftone screen of `colour` over `r`, its dots `pitch` design points
+    /// apart at `angle` (radians), as large as `tone` (0 to 1) says where they
+    /// stand. The screen is fixed to the page.
+    pub fn halftone(&mut self, r: Rect, angle: f32, pitch: f32, colour: Color32, tone: impl Fn(egui::Pos2) -> f32) {
+        let step = (pitch * self.s).max(5.0 / self.p.ctx().pixels_per_point());
+        let (sin, cos) = angle.sin_cos();
+        let turn = |u: f32, v: f32| pos2(u * cos - v * sin, u * sin + v * cos);
+        // The screen's own rows and columns that can fall on `r`.
+        let back = |p: egui::Pos2| (p.x * cos + p.y * sin, p.y * cos - p.x * sin);
+        let corners = [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()].map(back);
+        let span = |part: fn((f32, f32)) -> f32| {
+            let of = corners.map(part);
+            let (low, high) = of.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+            ((low / step).floor() as i32, (high / step).ceil() as i32)
+        };
+        let ((u0, u1), (v0, v1)) = (span(|c| c.0), span(|c| c.1));
+        let ring: [egui::Vec2; 8] = std::array::from_fn(|i| {
+            let (y, x) = (i as f32 * std::f32::consts::TAU / 8.0).sin_cos();
+            vec2(x, y)
+        });
+        let mut mesh = egui::Mesh::default();
+        for u in u0..=u1 {
+            for v in v0..=v1 {
+                let at = turn(u as f32 * step, v as f32 * step);
+                let t = if r.contains(at) { tone(at).clamp(0.0, 1.0) } else { 0.0 };
+                if t <= 0.015 {
+                    continue;
+                }
+                let size = step * 0.5 * t.sqrt() * 1.13;
+                let first = mesh.vertices.len() as u32;
+                for p in ring {
+                    mesh.colored_vertex(at + p * size, colour);
+                }
+                for i in 1..7 {
+                    mesh.add_triangle(first, first + i, first + i + 1);
+                }
+            }
+        }
+        self.p.add(Shape::mesh(mesh));
+    }
+
     /// The offset block of a printed focus: below and beside `r`.
     pub fn block(&mut self, r: Rect, by: f32) {
         let below = Rect::from_min_max(pos2(r.left() + by, r.bottom()), r.max + vec2(by, by));

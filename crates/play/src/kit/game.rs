@@ -13,7 +13,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Entry, GameAction, GameView, Slot};
 use super::state::Hit;
 use super::{detail, hints, marquee, parts, rows, Cx, Event, Source};
-use crate::look::pal;
+use crate::look::{pal, printed};
 use egui::{pos2, vec2, Id, Rect, Sense, TextureId, Ui, UiBuilder};
 
 /// The picture: its top and height, design points; less in a narrow window.
@@ -97,6 +97,22 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     };
     if marquee::crumb(cx.log, ui, s, screen, page.logo, &back, &page.title) && !page.covered {
         cx.out.push(Event::Back);
+    }
+
+    // Printed, a red field behind the right of the page, thickening to the
+    // window's edge.
+    if printed() {
+        let from = at.right() + (screen.right() - at.right()) * 0.45;
+        let field = Rect::from_min_max(
+            pos2(from, screen.top() + marquee::HEADER_H * s + 7.0 * s),
+            pos2(screen.right(), at.bottom() + SHELF_AIR * s / 2.0),
+        );
+        let field = crate::stage::to_window(ui.ctx(), field);
+        let mut pen = Pen::new(ui, s, cx.log);
+        pen.p = crate::stage::ground(&pen.p);
+        pen.halftone(field, 1.309, 9.0, pal().block, |p| {
+            0.08 + 0.5 * ((p.x - from) / field.width()).max(0.0).powf(1.4)
+        });
     }
 
     // The column comes in from the right, the words after the buttons.
