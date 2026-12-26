@@ -663,12 +663,12 @@ For the **arithmetic zero-divide** (`divo`, `divi`, `remo`, `remi`, `modi`, `edi
 
 reModel delivers that one fault, when the table gives it a local-procedure handler that can reach a `ret` (itself, and through the procedures it calls). Anything else stops the run with `Fault`, as before, and so does every other fault. Unlike the chip it reads the table's address when the fault comes, not at initialisation (no game is known to change it; `zerogun` clears its PRCB, so there a zero-divide finds no table and stops). The time the chip takes to enter the handler is not known and not charged.
 
-What each set's arithmetic entry is, read after boot (*confirmed by running them*):
+What each set's arithmetic entry is (the entry read after boot by running them; what the handler does, by reading its code):
 
 | Sets | Handler | A zero-divide |
 |---|---|---|
 | `vf2`, `fvipers`, `schamp` | prints into RAM and returns | goes on |
-| `srallyc`, `manxtt`, `manxttc`, `stcc` | returns, after a delay or a saved state | goes on |
+| `srallyc`, `manxtt`, `manxttc`, `stcc` | restarts the program: a reinitialize IAC (after a delay, or after printing the registers), never reaching its `ret` | restarts, as the board would (*not run*) |
 | `daytona`, `desert`, `bel` | a system-procedure entry naming an empty procedure | stops |
 | `vcop2` | none (0) | stops |
 | the other 2A-CRX, 2B and 2C sets | stays in a loop, most after printing | stops |
