@@ -499,8 +499,9 @@ impl Launcher {
             banner,
             hints: self.hints(view),
             filtered: shown != of || noted,
-            covered: view.menu_open,
-            dim: false,
+            // (The lobby lies over it: one hint bar, and the panel's.)
+            covered: view.menu_open || self.net_page.is_some(),
+            dim: self.net_page.is_some(),
             body,
             beside,
         }
@@ -610,6 +611,30 @@ mod tests {
             let end = said.unwrap().right();
             assert!((end - right).abs() < 3.0, "{size:?}: {end} for {right}");
         }
+    }
+
+    #[test]
+    fn under_the_lobby_there_is_no_second_hint_bar() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.open_together();
+        settle(&mut r);
+        assert!(r.l.front.painted("Host"));
+        let game = romset::games::find("daytona").unwrap();
+        let cfg = linknet::Config {
+            game: "daytona".into(),
+            rom_hash: 0,
+            version: String::new(),
+            name: "Sam".into(),
+            block: 0x1000,
+            max_hosts: 8,
+            fps: 57.5,
+            faults: Default::default(),
+            timeout: std::time::Duration::from_secs(5),
+            check_every: 0,
+        };
+        r.l.show_net(crate::netpage::NetPage::pick(game, cfg, String::new(), Vec::new()));
+        settle(&mut r);
+        assert!(!r.l.front.painted("Host"), "{:?}", r.texts());
     }
 
     #[test]

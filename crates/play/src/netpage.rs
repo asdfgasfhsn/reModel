@@ -58,6 +58,13 @@ pub struct NetPage {
     pub from_keys: bool,
 }
 
+/// The kit for the lobby, on Start: the rows over it only say things.
+fn lobby_kit() -> Kit {
+    let mut kit = Kit::default();
+    kit.focus("start");
+    kit
+}
+
 /// The lobby: how to get in, who is in, Start.
 fn lobby(
     game: &str,
@@ -69,8 +76,10 @@ fn lobby(
     note: Option<&str>,
 ) -> Screen {
     let own = names.first().map_or("", String::as_str);
-    let mut lead =
-        format!("Waiting for players. They choose Join a network game and pick {own}'s game, or type this address.");
+    let mut lead = format!(
+        "Waiting for players. They choose Join a network game and pick {own}'s game, or type this address.\n\n\
+         If they can't join, allow UDP port {port} in your firewall."
+    );
     if let Some(note) = note {
         lead = format!("{note}\n\n{lead}");
     }
@@ -93,7 +102,6 @@ fn lobby(
         heading: "Host a network game".into(),
         lead,
         blocks: vec![how, vec![Entry::Row(start)]],
-        version: format!("If they can't join, allow UDP port {port} in your firewall."),
         ..SidePanel::default()
     };
     Screen { layout: Layout::Side(panel), over: None }
@@ -166,7 +174,7 @@ impl NetPage {
             note: None,
             free_play: false,
             net_delay: 0,
-            kit: Kit::default(),
+            kit: lobby_kit(),
             pad_used: false,
             from_keys: false,
         }
@@ -190,7 +198,7 @@ impl NetPage {
             note: None,
             free_play: false,
             net_delay: 0,
-            kit: Kit::default(),
+            kit: lobby_kit(),
             pad_used: false,
             from_keys: false,
         }
@@ -463,7 +471,7 @@ mod tests {
         let screen = lobby("Daytona USA", &names, &[Some(23.0)], ("10.0.0.2:47890", 47890), 2, false, None);
         let Layout::Side(panel) = &screen.layout else { panic!() };
         assert!(panel.lead.contains("pick Sam's game"), "{}", panel.lead);
-        assert!(panel.version.contains("UDP port 47890"));
+        assert!(panel.lead.contains("UDP port 47890"));
         let said = format!("{panel:?}");
         assert!(!said.contains("master") && !said.contains("delay") && said.contains("23 ms"), "{said}");
     }

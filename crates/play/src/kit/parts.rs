@@ -164,13 +164,29 @@ pub(super) fn button(
     over: bool,
     within: Rect,
 ) -> (f32, bool) {
+    button_in(cx, ui, id, label, left, over, within, pen::TEXT)
+}
+
+/// [`button`] with its label in `ink`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn button_in(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    left: egui::Pos2,
+    over: bool,
+    within: Rect,
+    ink: egui::Color32,
+) -> (f32, bool) {
     let (w, r, resp) = button_place(cx, ui, id, label, left);
     let hit = if cx.takes(over) { cx.st.hit(ui, &resp, false, over) } else { Hit::default() };
-    draw_button(cx, ui, label, r, resp.hovered(), hit.focused, within);
+    draw_button(cx, ui, label, r, resp.hovered(), hit.focused, within, ink);
     (w, hit.accepted || hit.clicked.is_some())
 }
 
-/// [`button`] for the pointer alone: it takes no focus.
+/// [`button_in`] for the pointer alone: it takes no focus.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn pointer_button(
     cx: &mut Cx,
     ui: &mut Ui,
@@ -178,9 +194,10 @@ pub(super) fn pointer_button(
     label: &str,
     left: egui::Pos2,
     within: Rect,
+    ink: egui::Color32,
 ) -> (f32, bool) {
     let (w, r, resp) = button_place(cx, ui, id, label, left);
-    draw_button(cx, ui, label, r, resp.hovered(), false, within);
+    draw_button(cx, ui, label, r, resp.hovered(), false, within, ink);
     (w, resp.clicked())
 }
 
@@ -192,9 +209,19 @@ fn button_place(cx: &mut Cx, ui: &mut Ui, id: Id, label: &str, left: egui::Pos2)
     (w, r, ui.interact(r, id, Sense::CLICK))
 }
 
-fn draw_button(cx: &mut Cx, ui: &mut Ui, label: &str, r: Rect, hovered: bool, focused: bool, within: Rect) {
+#[allow(clippy::too_many_arguments)]
+fn draw_button(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    label: &str,
+    r: Rect,
+    hovered: bool,
+    focused: bool,
+    within: Rect,
+    ink: egui::Color32,
+) {
     let s = cx.s;
-    let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+    let l = look(grid::TEXT, Face::Semi, ink);
     let mut pen = Pen::new(ui, s, cx.log);
     pen.fill(r, grid::RADIUS, pen::white(if hovered { 26 } else { 15 }));
     if focused {

@@ -714,7 +714,9 @@ fn v21_the_push_test_from_a_terminal() {
     assert!(ask("no\n").is_err() && ask("").is_err());
     assert!(w.got().is_empty(), "nothing moves unasked: {:?}", w.got());
     let saved = ask("yes\nl\nr\ny\n").unwrap();
-    assert_eq!(saved, Saved { on: true, tested: true, ..Saved::default() });
+    // (Still the whole time, never stepped up: the usual Strength.)
+    let passed = Saved { on: true, tested: true, strength: Some(30), strength_auto: true, ..Saved::default() };
+    assert_eq!(saved, passed);
     let levels = w.levels();
     // 15% each way, left first (a positive level), and nothing left on.
     assert_eq!(levels.iter().map(|l| l.1).max(), Some(4915));

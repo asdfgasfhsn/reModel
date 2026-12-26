@@ -768,7 +768,7 @@ a centring), `engine.rs` (limits and stops), `sender.rs` (what is written and wh
 `cli.rs`.
 
 **The game's bytes**: a kick `0x5n`/`0x6n` is a constant force n/7 away from the wall
-for that frame; a scrape drops to 60% after about a second. The centring byte `0x3n`
+for that frame (but see the floor below); a scrape drops to 60% after about a second. The centring byte `0x3n`
 is held, and dropped after 8 frames without one (kick frames not counted), so grass
 feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
@@ -776,12 +776,26 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
 - Off by default; per wheel; only after the push test. Starting a new test clears the
   pass (once its first push is asked for; leaving its first screen changes nothing), and
-  it only passes on what the player felt. From the last step on it is passed: force is
-  saved as on, and only "Turn it off" turns it off (F10 or the stop key stop it as in a
-  game).
-- A push counts as sent once it reached its strength without the wheel being lost. One
-  that did not is repeated, three times at most. A wheel button repeats a push once; a
-  second press with no movement seen steps up, as "I felt nothing" does. Never over 35%.
+  it only passes on what the player felt. It is passed once both directions are found:
+  force is saved as on, with F10 to stop it, and only "Turn it off" turns it off. The stop
+  input is chosen after that, or not; on those screens F10 and the stop button end a push
+  without holding the force off.
+- A push that moved the axis under 5 degrees is followed by the next strength, on "Push
+  again", a wheel button or "I felt nothing": the one G29 reported moved 0 to 2.7 degrees
+  at 15% of full (its friction) and 68 to 94 at 25%.
+- **The floor** (`wheel_min`): where the test saw the wheel still (under 5 degrees) at one
+  strength and move at the next, a kick of size x of the game's most is sent as floor +
+  (Strength - floor) x, floor the strength it stayed still at, 20% at most (15% for the
+  G29's 15 and 25), with the lowest 5% of x fading from nothing. A "minimum force" like
+  this is what simulator guides advise for these wheels (below); theirs are opinions, not
+  measurements. Kicks only, never the centring. It is never over Strength,
+  is halved and ramped with it, and the swing guard judges what is sent. A wheel that
+  moved at the first push (15%), was never read, or answered inconsistently gets none.
+  A wheel passed before this has none until it is tested again.
+- A push counts as sent once it reached its strength without the wheel being lost, and is
+  asked about once it has ended. One that did not is repeated, three times at most. At the
+  strongest push a second wheel button with nothing seen to move counts as "I felt
+  nothing". Never over 35%.
 - Every push (level, peak written, uploads, how far the axis moved), input and result of
   the test is in `play.log`; on Windows also the force feedback state, gain and each
   effect's status (read only).
@@ -791,7 +805,11 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   of the way.
 - The device opened must have the vendor and product it was taken to have. Two connected
   wheels of one model get no force.
-- Strength 30% of full, 60% at most; centring 25% at most; both together 60% at most.
+- Strength 30% of full to start, 60% at most; centring 25% at most; both together 60% at
+  most. A passed test starts Strength higher on a stiff wheel: 40% where 15% left it still,
+  50% where 25% did, so that a game's kicks move it (on the one reported G29, indy500's
+  hardest, 4/7, is then 29% and a scraping one 24%; our own numbers). A strength the player
+  set is kept (`wheel_strength_auto` marks reModel's own).
   Force rises at 8 full forces a second at most, falls at once.
 - No force until the window has the focus, the wheel has been turned 5 degrees since the
   game started and the race clock runs.
@@ -801,8 +819,8 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   turned on again from the pause menu) and an upload error (until restart). No force in
   link, network or `--fast` runs.
 - The screens' own pushes are the test's only: pulses of 35% at most, warned 3 s ahead,
-  and the stop step's steady push, 15% at most, which needs renewing every 300 ms (a hung
-  screen lets go) and ends after 30 s.
+  and the stop step's steady push, at the strength the directions were found at (35% at
+  most, 10 s at most), which needs renewing every 300 ms (a hung screen lets go).
 - Effects last 300 ms and are uploaded and played again every 100 ms: a hung player
   leaves the wheel free. A killed one has its effects erased by the kernel (Linux; on
   Windows this is unconfirmed, below).
@@ -867,9 +885,12 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   there, only the arrows and the buttons. Lost (input lost, not acquired, another program has it):
   stop, release, arm and fade in again. Refused for 2 s: off with the code on screen,
   tried again after a pause.
-- **Unconfirmed for a kill or a hard crash:** Microsoft does not say that an effect's
-  duration still ends when the process dies, and a wheel maker's effect driver may run
-  inside it. The 300 ms covers a hung player, not necessarily a dead one.
+- **A crash or a kill:** every effect (the force and the spring) is started once for a
+  finite 300 ms and started again while wanted, and Microsoft documents that such an effect
+  "stops playing when the time has elapsed" ([Effect
+  Playback](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee417540(v=vs.85))).
+  So a push should end within about a third of a second. **Not tried on a real wheel**, and
+  a wheel maker's driver could behave otherwise.
 - COM is initialised (multithreaded) on each thread that opens the wheel, before
   DirectInput and until its last interface is let go. `DirectInput8Create` does not ask
   for it; the effect driver it loads is a COM object, our threads are our own (no other
@@ -878,9 +899,20 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
 - Total 60% of full, strength 30% to start and 60% at most, as on Linux (raised from 30%
-  and 5% after the report above, which felt nothing of them); centring starts at 15% of
-  its quarter, since the test does not try it. Set in `engine::Limits`. A wheel never
+  and 5% after the report above, which felt nothing of them); the centring setting starts at
+  60% of its quarter, so the game's most is 15% of the wheel's full strength (the road asks
+  5/7 of it, 11%). The test does not try it. Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
+- **The spring is sent steep**: coefficient at its most, saturation at the centring level,
+  both sides. With the level as the coefficient, a force that grows with the distance from
+  the centre, as Microsoft describes, would reach it only at the end of travel. So it is
+  whole `level x half the rotation` out: on 900 degrees 48 for the road's 11% and 68 for
+  15%; on 270 degrees 14 and 20. How Logitech's driver applies it is not known (no wheel).
+  In the made-up wheel with a gear's friction (7.5% of full) it comes to rest with the
+  spring up to 100 ms late, and starts back from 11 degrees out (270) or 34 (900). **On a
+  rim with next to no friction it keeps swinging** when the spring is 50 ms or more late,
+  mostly at 270 degrees; no wheel we give force to is known to be like that. In a game the
+  swing guard then halves the force, which settles it at 50 ms but not always at 100.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
   wheel goes outward by a fifth of its half turn without coming back and is still out there
   1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.
@@ -916,6 +948,22 @@ switch:
    within a moment? Is autocentre on after the next start?
 9. Unplug while pushed, plug in again.
 10. Spring: centres towards the middle and never away from it.
+
+### Public guidance on minimum force and centring (read 2026-12-26)
+
+No maker publishes values. The minimum force figures are **guide writers' opinions, not
+measurements**, for the G29 and G920:
+
+- 12%: [Coach Dave Academy, ACC](https://coachdaveacademy.com/tutorials/how-to-set-up-your-logitech-g29-for-acc/)
+  (8 to 12%, the wheel is "dead" in the centre without it); [Brian Koponen,
+  iRacing](https://www.briankoponen.com/iracing-logitech-g29-g920-settings/).
+- 5 to 20% for entry-level wheels: [Driver61,
+  iRacing](https://driver61.com/sim-racing/iracing-force-feedback-setup/).
+
+The one G29 reported to us felt nothing at 15%. Centring: Logitech says a game with force
+feedback "takes full control of the wheel" and G HUB's centring spring then has no effect
+([support](https://support.logi.com/hc/en-ca/articles/15583220063255-The-force-feedback-on-my-wheel-has-changed-and-I-can-no-longer-use-the-center-spring-force-setting-in-G-HUB-to-adjust-the-strength)),
+so ours has to be felt by itself. **About 15% of full at most is our own choice.**
 
 ## Sources
 

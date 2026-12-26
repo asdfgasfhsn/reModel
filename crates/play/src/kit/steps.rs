@@ -114,14 +114,16 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
     let mut x = left;
     let guarded = cx.time - cx.st.step_changed < STEP_GUARD;
     for (i, label) in steps.buttons.iter().enumerate() {
+        let off = steps.greyed.contains(&i);
+        let ink = if off { pen::TEXT_DIM } else { pen::TEXT };
         let at = pos2(x, y);
         let (w, pressed) = if steps.pointer_only {
-            parts::pointer_button(cx, ui, button_id(i), label, at, within)
+            parts::pointer_button(cx, ui, button_id(i), label, at, within, ink)
         } else {
-            parts::button(cx, ui, button_id(i), label, at, false, within)
+            parts::button_in(cx, ui, button_id(i), label, at, false, within, ink)
         };
         x += w + 10.0 * s;
-        if pressed && !(guarded && i == 0) {
+        if pressed && !off && !(guarded && i == 0) {
             cx.out.push(Event::Button(i));
         }
     }
