@@ -1,11 +1,12 @@
 # Launcher looks
 
 A look changes the launcher's colours, art and a few drawing styles. It never
-changes layout, timings, buttons or wording. Two looks are planned: `default`
-and `three-inks`.
+changes layout, timings, buttons or wording. There are two: `default` and
+`three-inks`, both built into the player.
 
-This is the specification the launcher is being built to. Parts of it may not
-be in the player yet; where the player's UI kit and a default value here
+This is the specification the launcher was built to. Not yet in the player:
+looks read from a folder on disk, `corner` other than 0, edge widths other
+than the built-in ones. Where the player's UI kit and a default value here
 differ, the kit is right and this table is corrected.
 
 ## 1. Where a look lives

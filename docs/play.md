@@ -1907,6 +1907,12 @@ aren't there), one card a title. It comes in two styles, chosen in Settings >
 System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
 **Channels**, the default, and **Classic**.
 
+System > Games > **Launcher look** (`launcher_look = three-inks`): **reModel**
+or **Three inks**, changed at once. Three inks draws the same launcher and
+menus flat, in cream, red and navy, with its own posters, and in a game shows
+its own frame for the kind of game where you have picked no bezel and put
+none in the bezels folder ([launcher-looks.md](launcher-looks.md)).
+
 Channels has four places, named on plates along the top: **Channels**,
 **Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
 does a click on a plate or on the edge of the next place, which shows at the
