@@ -6,12 +6,14 @@
 use super::channels::CHANNEL_SHAPE;
 use super::page::{Info, Level};
 use super::*;
+use crate::controls::PadStyle;
+use crate::figure::{Art, Figure, Mark, Part};
 use crate::kit::front::Channel;
 use crate::kit::marquee;
 use crate::kit::motion::Pace;
 use crate::kit::spec::{Entry, GameAction, GameView, Row, Screen, Shelf, SidePanel, Slot, Tab};
 use crate::kit::{Event, Input, Layout as Screens, Source, Value};
-use romset::VariantKind;
+use romset::{PadButton, VariantKind};
 
 /// The kit's picture handles for the slots' thumbnails start here.
 const PICTURE: u64 = 100;
@@ -19,6 +21,7 @@ const PICTURE: u64 = 100;
 /// The shelf's tabs, in order.
 const TABS: [&str; 4] = ["Saves", "Controls", "About", "Extras"];
 const SAVES: usize = 0;
+const CONTROLS: usize = 1;
 const ABOUT: usize = 2;
 
 const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
@@ -177,6 +180,32 @@ fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
     out
 }
 
+/// The same, on a drawing of a pad of this style.
+fn pad_figure(game: &romset::Game, style: PadStyle) -> Figure {
+    let c = &game.controls;
+    let first = |name: &str| c.role_of(name).is_none_or(|r| r.player == 1);
+    let mut marks: Vec<Mark> = Vec::new();
+    let mut add = |part: PadButton, text: String| match marks.iter_mut().find(|m| m.part == Part::Pad(part)) {
+        Some(m) if m.text.split(" / ").all(|t| t != text) => m.text = format!("{} / {text}", m.text),
+        Some(_) => {}
+        None => marks.push(Mark { part: Part::Pad(part), text, lit: false, set: true }),
+    };
+    if !c.guns.is_empty() {
+        add(PadButton::LeftStick, "Aim".into());
+    }
+    for a in c.analogs.iter().filter(|a| first(a.name)) {
+        for b in crate::figure::axis_buttons(a.axis) {
+            add(*b, a.label());
+        }
+    }
+    for b in c.buttons.iter().filter(|b| first(b.name)) {
+        if let Some(pad) = b.pad.first() {
+            add(*pad, b.label());
+        }
+    }
+    Figure { art: Some(Art::pad(style)), marks, ..Figure::default() }
+}
+
 /// The saves as cards: when and which version; for one that can't be loaded,
 /// why.
 fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry> {
@@ -218,6 +247,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
         Some("Controls") => Shelf {
             lead: "On a gamepad, as the game comes.".into(),
             binds: pad_controls(info.game),
+            drawn: true,
             entries: vec![row("controls", "Change controls", "")],
             ..Shelf::default()
         },
@@ -430,6 +460,9 @@ impl Launcher {
         let poster = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten()).map(|t| t.id());
         let look = Look { logo, poster };
         let mut screen = screen(page.tab, &info, &now, &page.saves, hero, look, page.from);
+        let pad = (page.tab == CONTROLS).then(|| pad_figure(info.game, self.pad_style));
+        self.panel.pad_drawing(ctx, pad.clone());
+        self.backing.pad_drawing(ctx, pad);
         // Playing together lies over the page, which stays as it was.
         if page.level == Level::Together {
             if let Screens::Game(g) = &mut screen.layout {

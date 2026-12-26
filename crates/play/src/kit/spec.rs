@@ -30,6 +30,9 @@ pub struct Shelf {
     pub entries: Vec<Entry>,
     /// About: the time played, large, and when it was last played.
     pub figure: Option<(String, String)>,
+    /// `binds` have a drawing of the pad ([`super::Kit::pad_drawing`]),
+    /// shown in their place where the window is wide.
+    pub drawn: bool,
     /// (An input, what it does), in two columns.
     pub binds: Vec<(String, String)>,
     pub lines: Vec<String>,

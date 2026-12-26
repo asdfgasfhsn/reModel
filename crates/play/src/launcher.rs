@@ -418,6 +418,8 @@ pub struct Launcher {
     leaving: Option<Instant>,
     /// The chosen version's play record.
     pub(crate) played: Option<crate::playtime::Record>,
+    /// How the connected pad looks, for its drawing on a game's page.
+    pub(crate) pad_style: crate::controls::PadStyle,
     /// The Wall's columns and first row, as last packed.
     packed: (usize, usize),
     /// When something was last pressed or the pointer moved (a channel's
@@ -495,6 +497,7 @@ impl Default for Launcher {
             backing: Default::default(),
             leaving: None,
             played: None,
+            pad_style: Default::default(),
             packed: (1, 0),
             touched: Instant::now(),
             player_name: String::new(),

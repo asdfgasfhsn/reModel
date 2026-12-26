@@ -2083,7 +2083,8 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
   A starts from it. One this version cannot load says which reModel made it.
   With none, it says how to make one.
 - **Controls**: what a gamepad's buttons, sticks and triggers do as the game
-  comes, and **Change controls**.
+  comes (on a drawing of the pad in a wide window, as a list in a narrow one),
+  and **Change controls**.
 - **About**: how long you have played it, then what it is, how many can play
   and how, and, for a version other than the title's main one, what sets it
   apart. How far each title is stays in [status.md](status.md).

@@ -452,6 +452,20 @@ impl Kit {
         self.st.toasts.drain(..extra);
     }
 
+    /// The labelled drawing of a pad that the next screens may show (None:
+    /// no drawing). Its art is loaded once.
+    pub fn pad_drawing(&mut self, ctx: &egui::Context, figure: Option<crate::figure::Figure>) {
+        let Some(figure) = figure else { return self.set_figure(None) };
+        let art = figure.art.and_then(|a| {
+            if self.st.pad_art.as_ref().is_none_or(|p| p.0 != a) {
+                let image = crate::figure::load(a)?;
+                self.st.pad_art = Some((a, ctx.load_texture("game-pad", image, Default::default())));
+            }
+            self.st.pad_art.as_ref().map(|p| p.1.id())
+        });
+        self.set_figure(Some(Box::new(move |p, r, s| figure.draw(p, r, s, art))));
+    }
+
     /// What draws the page's figure ([`spec::Page::figure`]) from now on.
     pub fn set_figure(&mut self, draw: Option<DrawFigure>) {
         self.st.figure = draw;
