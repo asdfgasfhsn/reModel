@@ -2038,9 +2038,10 @@ two a side on a 16:9 or wider window, one on a narrower one. Until the
 preview runs, the game's poster stands in the screen, and a thin line along
 the screen's lower edge fills while a first preview is being made; the
 picture then opens onto it. While it loads the screen is not still: a wire
-mesh in the game's colour lies over the poster and rings pass through it,
-from a quarter of a second in, so a quick preview shows none; the title stays
-clean on top. The picture opens from each square, the middle first. A game with no preview keeps its
+mesh in the game's colour lies over the poster (in Three inks, a screen of
+printed dots) and rings pass through it, from a quarter of a second in, so a
+quick preview shows none; the title stays clean on top. The picture opens
+from each square or dot, the middle first. A game with no preview keeps its
 poster under the still pattern, labelled "No preview". The game page's
 picture does the same. Under reduced motion the pattern is still and the
 picture is swapped in; Horizon Still or Off leaves it moving, since it says

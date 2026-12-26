@@ -2287,7 +2287,7 @@ struct PreviewWindow {
     pass: preview_window::Pass,
     target: Option<PreviewTarget>,
     /// What is in the target.
-    drawn: Option<(preview_window::State, &'static str, [egui::TextureId; 2])>,
+    drawn: Option<(preview_window::State, &'static str, [egui::TextureId; 2], look::Look)>,
 }
 
 /// A named device's button, for wheel force: its stop button, and what the
@@ -7934,11 +7934,12 @@ impl Play {
             w.drawn = None;
         }
         let target = w.target.as_ref()?;
-        let key = (state, game.id, [poster, lettered]);
+        let chosen = look::chosen();
+        let key = (state, game.id, [poster, lettered], chosen);
         let picture = live.and_then(|p| Some((&g.preview.as_ref()?.view, p.picture)));
         // (Still dots are drawn once; a picture arriving changes each time.)
         if picture.is_some() || w.drawn != Some(key) {
-            let how = preview_window::Drawing::mesh(game.kind);
+            let how = preview_window::Drawing::of(chosen, game.kind);
             let from = preview_window::Sources { poster: &poster_view, lettered: &lettered_view, picture };
             let size = size.map(|v| v as f32);
             w.pass.draw(device, core.renderer.queue(), &target.view, (size, scale), &state, &how, &from);

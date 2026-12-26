@@ -4,6 +4,7 @@
 //! rule are the same for every look; a look brings one function of
 //! `preview_window.wgsl` and its colours ([`Drawing`]).
 
+use crate::look::Look;
 use romset::Kind;
 
 /// The ripple: none until this long into the loading, whole by the next, and
@@ -124,11 +125,29 @@ pub struct Drawing {
 }
 
 impl Drawing {
+    /// The look's, for a game of `kind`. (Call it in the page's colours.)
+    pub fn of(chosen: Look, kind: Kind) -> Drawing {
+        match chosen {
+            Look::Default => Drawing::mesh(kind),
+            Look::ThreeInks => Drawing::rings(kind, &chosen.palette()),
+        }
+    }
+
     /// A wire mesh in the game's colour.
-    pub fn mesh(kind: Kind) -> Drawing {
+    fn mesh(kind: Kind) -> Drawing {
         let tint = crate::horizon::tint_of(Some(kind));
         let ground = [0x05, 0x07, 0x0d].map(|v| f32::from(v as u8) / 255.0);
         Drawing { look: 0.0, ground, ink: tint, over_poster: tint, crest: tint }
+    }
+
+    /// Dots in paper on navy, the rings' crests in a second ink.
+    fn rings(kind: Kind, p: &crate::look::Palette) -> Drawing {
+        let [paper, navy, red, yellow] = [p.ground, p.floor, p.floor_2, p.floor_line].map(crate::look::unit3);
+        let crest = match kind {
+            Kind::Racing | Kind::Fighting => yellow,
+            Kind::Shooting | Kind::Sports => red,
+        };
+        Drawing { look: 1.0, ground: navy, ink: paper, over_poster: navy, crest }
     }
 }
 
@@ -356,7 +375,8 @@ mod tests {
         let lettered = texture([200, 40, 40, 255], 80, 120, true);
         let live = texture([10, 200, 30, 255], 64, 48, false);
         let pass = Pass::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        for (name, how) in [("mesh", Drawing::mesh(Kind::Racing))] {
+        for chosen in Look::ALL {
+            let how = Drawing::of(chosen, Kind::Racing);
             let draw = |state: State| {
                 crate::backdrop::tests::read(&device, &queue, [320, 240], |target| {
                     let from =
@@ -367,15 +387,15 @@ mod tests {
             let pixel = |p: &[u8], x: usize, y: usize| <[u8; 3]>::try_from(&p[(y * 320 + x) * 4..][..3]).unwrap();
             let done = draw(State { t: 1.0, amp: 0.0, arrival: 1.0 });
             for (x, y) in [(2, 2), (160, 120), (317, 237), (81, 200)] {
-                assert_eq!(pixel(&done, x, y), [10, 200, 30], "{} at {x},{y}", name);
+                assert_eq!(pixel(&done, x, y), [10, 200, 30], "{} at {x},{y}", chosen.name());
             }
             let loading = draw(State { t: 1.0, amp: 1.0, arrival: 0.0 });
             // The title's band is white through and through; above it the
             // effect is drawn over the poster.
             for x in 90..230 {
-                assert_eq!(pixel(&loading, x, 210), [255; 3], "{}", name);
+                assert_eq!(pixel(&loading, x, 210), [255; 3], "{}", chosen.name());
             }
-            assert!((90..230).any(|x| pixel(&loading, x, 60) != pixel(&loading, 90, 60)), "{}", name);
+            assert!((90..230).any(|x| pixel(&loading, x, 60) != pixel(&loading, 90, 60)), "{}", chosen.name());
             assert!((0..320).all(|x| pixel(&loading, x, 60) != [10, 200, 30]));
         }
     }

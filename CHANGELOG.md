@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **The preview window moves while a preview loads**: rings pass through a wire mesh over the poster, the picture opens out of it, and a game with no preview says so.
+- **The preview window moves while a preview loads**: rings pass through a wire mesh (printed dots in Three inks) over the poster, the picture opens out of it, and a game with no preview says so.
 - **Three inks has a moving ground**: a printed floor, hills and sun in halftone dots, in inks that follow the kind of game. Settings, the game page, the pause menu, Together and the Wall sit on navy with the same scene printed quietly, and cream is kept behind what is read.
 - **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
 - **The launcher no longer freezes when a preview starts** (80 to 260 ms, each time): the game's machine is built and its state loaded on the preview's loading thread.

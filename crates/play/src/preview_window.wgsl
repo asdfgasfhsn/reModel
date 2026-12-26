@@ -12,7 +12,7 @@ struct Params {
     t: f32,
     amp: f32,
     arrival: f32,
-    // Which look's function draws: 0 the mesh.
+    // Which look's function draws: 0 the mesh, 1 the rings.
     look: f32,
     // 1: the title stands over it all.
     titled: f32,
@@ -74,6 +74,32 @@ fn ring(from_middle: f32) -> f32 {
     return sin(6.2831853 * (from_middle / 96.0 - pr.t * 0.625));
 }
 
+// Print: a 45 degree screen of dots fixed to the window, swelling in rings;
+// each dot then opens onto the picture until the holes join.
+fn rings(at: vec2f) -> vec3f {
+    let step_ = max(5.0, round(8.0 * pr.scale));
+    let turn = mat2x2f(0.70710678, 0.70710678, -0.70710678, 0.70710678);
+    let g = turn * at / step_;
+    let id = floor(g) + 0.5;
+    let centre = transpose(turn) * (id * step_);
+    let d = length((g - id) * step_);
+    let q = (centre - pr.size * 0.5) / pr.scale;
+    let m = ring(length(q));
+    let over = on_poster(centre.x);
+    var tone = select(0.16, 0.20, over) + pr.amp * 0.13 * m;
+    var ink = pr.over_poster.rgb;
+    if !over {
+        // (The second ink comes in with the ripple, so a quick preview
+        // shows no coloured rings.)
+        ink = mix(pr.ink.rgb, pr.crest.rgb, smoothstep(0.35, 0.9, m) * clamp(pr.amp * 16.0, 0.0, 1.0));
+    }
+    let e = come(length(q) / (0.5 * length(pr.size) / pr.scale));
+    ink = mix(ink, live(at), smoothstep(0.0, 0.3, e));
+    tone = mix(tone, 1.7, eased(e));
+    let r = step_ * 0.5 * sqrt(clamp(tone, 0.0, 2.0)) * 1.13;
+    return mix(under(at, 1.0), ink, clamp(r - d + 0.5, 0.0, 1.0) * step(0.02, tone));
+}
+
 // Neon: a wire mesh in the game's colour, the rings passing through it as
 // light; each square then opens from its centre onto the picture.
 fn mesh(at: vec2f) -> vec3f {
@@ -102,7 +128,12 @@ fn mesh(at: vec2f) -> vec3f {
 @fragment
 fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let at = frag.xy;
-    var c = mesh(at);
+    var c: vec3f;
+    if pr.look > 0.5 {
+        c = rings(at);
+    } else {
+        c = mesh(at);
+    }
     // The title over it all, clean: what the lettered poster adds to the
     // poster.
     if pr.titled > 0.5 && on_poster(at.x) {

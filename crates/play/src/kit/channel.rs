@@ -88,6 +88,7 @@ pub struct Window {
 /// The label of a window that will get no picture, at its foot's left, beside
 /// the poster.
 pub(super) fn no_preview_label(log: &mut Log, ui: &mut Ui, s: f32, window: Rect) {
+    let _sheet = crate::look::printed().then(crate::look::sheet);
     let p = ui.painter().clone();
     let mut pen = Pen::new(ui, s, log);
     let job = pen.job("No preview", look(13.0, Face::Semi, pal().text));
