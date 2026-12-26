@@ -1424,27 +1424,33 @@ your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first. Leaving it before the last step leaves force off. **Once you
-   reach the last step the test is passed and force is on**, however you leave it, unless
-   you choose **Turn it off** or stop it with F10 or your stop key. On Linux the wheel
-   alone can answer the test's questions, but it cannot open the page or press the last
-   step's buttons: for those use a gamepad, the keyboard or the mouse.
-   - **Before you start**: what to check. **Go on** works once the wheel is open.
+   runs first. It is passed, and force is on, **as soon as the wheel's two directions are
+   found**: whatever you do after that, only **Turn it off** turns it off. Leaving before
+   then leaves force off. On Linux the wheel alone can answer the test's questions, but it
+   cannot open the page or press the screens' own buttons: for those use a gamepad, the
+   keyboard or the mouse.
+   - **Before you start**: what to check, then **Go on**.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
      which way it went: press the left or right arrow or use the on-screen buttons, or (not
      on Windows) turn the wheel that way and hold it: a turn made after the question, from
      near the middle. A turn against what the wheel was seen to do pushes again.
-     **If you felt nothing, choose I felt nothing**: the next push is stronger (15, 25,
-     then 35%). reModel says when it saw the wheel not move. A button on the wheel pushes
-     again; pressed a second time with the wheel still not seen to move, it counts as
-     "I felt nothing". A push that could not be sent is repeated, not asked about. If the
-     wheel never moves, the test ends and says what to check.
-   - **Stop key**: the wheel pushes gently until you press the key or wheel button you
-     want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
-     already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
-     the arrows work the menus and are not taken.
-   - **Strength**: 30% to start, 60% at most. **Try it** pushes each way at the strength
-     chosen, but never over 35%, the test's strongest push. **Keep it on** closes the test.
+     **A push that hardly moved the wheel (under 5 degrees) is followed by a stronger
+     one** (15, 25, then 35%), whether you press **Push again**, a button on the wheel or
+     **I felt nothing**. A push that moved it is repeated at its own strength. A push that
+     could not be sent is repeated, not asked about. If the wheel never moves, the test
+     ends and says what to check. If it stayed still at one strength and moved at the next,
+     the game's weak kicks start at the still one (15% for 15 and 25, 20% at most), to
+     help them be felt; the game's strongest is still your Strength, and nothing goes over it.
+   - **Stop key**: force is now on, and F10 stops it. The wheel pushes to the left at the
+     strength that moved it, for ten seconds at most: press F10, or a key or wheel button
+     you would rather use. **Next** keeps F10. If the game already uses what you press,
+     you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work
+     the menus and are not taken.
+   - **Strength**: 30% to start if the wheel moved at the first push, 40% if that 15% push
+     was not enough, 50% if it needed 35%; 60% at most. A strength you set yourself is kept
+     when you test again. **Try it** pushes each way at the strength
+     chosen, but never over 35%, the test's strongest push. F10 ends a push here without
+     turning force off. **Keep it on** closes the test.
 3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
 
 | Press | What it does |
@@ -1473,12 +1479,17 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 
 - Keep a hand near the wheel's power plug or switch.
 - The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
-  may not move at 15%: choose **I felt nothing** for a stronger push.
+  may not move at 15%: **Push again** or **I felt nothing** gets a stronger one.
+- A wheel may need more than 20% of its strength to move at all (one G29 did). The game's
+  centring may then not be felt. After the test its weaker kicks start where your wheel
+  moved; for harder ones raise **Strength** a little at a time.
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
-- If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
-  the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
+- If reModel crashes or is ended while the wheel is pushing, the push should end within
+  about a third of a second: each force is started for 300 ms only, and Microsoft documents
+  that such a force stops when its time is up. **This has not been tried on a real wheel**,
+  so keep a hand near the plug.
 - Send a report afterwards (Settings > System > Report a problem), whether it worked or
   not. The test is in `play.log` even with force left off: what each push sent, how far
   the wheel was seen to move and what you answered.
@@ -1486,9 +1497,9 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
 switch away. It sends at most 60% of the wheel's strength, force and centring together,
-and starts at **Strength 30% and Centring 15%** (of a quarter of the wheel's strength at
-most): raise them in small steps, hands on the wheel. Centring is a force the test does
-not try. It needs a spring effect from the
+and starts at **Strength 30% (40 or 50 where the test found the wheel stiff) and Centring
+60%** (of a quarter of the wheel's strength, so 15% of full at most): raise them in small
+steps. Centring is a force the test does not try: hands on the wheel in your first race. It needs a spring effect from the
 driver; without one there is none. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
@@ -1502,7 +1513,9 @@ a G29 on a PC is meant to be used at PS4 with it. We do not know whether force w
 without it, whether it holds the wheel so that reModel cannot take it, or whether its own
 settings (strength, centring spring) add to or override what reModel sends. If force does
 not work, try with it closed and then open, and send the report: `play.log` has lines
-starting `wheel force` with the wheel's ids, what it offers, and each error's code.
+starting `wheel force` with the wheel's ids, what it offers, and each error's code. In a
+game, lines starting `wheel force   game:` say whether force is on, what it waits for,
+and when the first force was sent.
 
 A wheel that starts swinging has its force halved, then stopped until you leave the game;
 both are said on screen. If reModel is not allowed to write to the wheel, a notice says so:
@@ -1511,8 +1524,8 @@ log in at the computer itself and plug the wheel in again.
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
-wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..15` (smallest force), `wheel_centring = 0..100`,
+wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
+wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move), `wheel_centring = 0..100`,
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 

@@ -247,6 +247,10 @@ impl<D: Di> DiWheel<D> {
 }
 
 impl<D: Di> Backend for DiWheel<D> {
+    fn steep_spring(&self) -> bool {
+        true
+    }
+
     fn caps(&self) -> Caps {
         // (DirectInput says nothing of how many it holds: our two, if both
         // are listed. Autocentre is on or off only: not our centring.)

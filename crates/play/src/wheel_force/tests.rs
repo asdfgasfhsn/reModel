@@ -179,8 +179,16 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     (force, opens)
 }
 
-const READY: Saved =
-    Saved { on: true, tested: true, invert: false, strength: None, min: 0, centring: None, stop: Stop::F10 };
+const READY: Saved = Saved {
+    on: true,
+    tested: true,
+    invert: false,
+    strength: None,
+    strength_auto: false,
+    min: 0,
+    centring: None,
+    stop: Stop::F10,
+};
 
 #[test]
 fn t01_nothing_is_opened_until_everything_says_so() {
@@ -245,6 +253,78 @@ fn t02_kicks_go_the_right_way() {
 fn t03_reversed_is_the_exact_negative() {
     let (a, b) = (pushes(false), pushes(true));
     assert_eq!(b, a.iter().map(|v| -v).collect::<Vec<_>>());
+}
+
+#[test]
+fn weak_kicks_start_where_the_wheel_moves() {
+    let sent = |strength: u8, min: u8, push: f32| {
+        let r = Rig::on(Tune { strength, min, ..Tune::default() }, push, 0.0);
+        r.last.push
+    };
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
+    // The stiff wheel: still at 15, at Strength 30.
+    near(sent(30, 15, 1.0), 0.30);
+    near(sent(30, 15, 0.5), 0.225);
+    near(sent(30, 15, -0.5), -0.225);
+    near(sent(30, 15, 1.0 / 7.0), 0.15 + 0.15 / 7.0);
+    near(sent(30, 0, 0.5), 0.15);
+    // From nothing, with no step.
+    near(sent(30, 15, 0.0), 0.0);
+    near(sent(30, 15, 0.001), 0.15 * 0.02 + 0.00015);
+    // Nothing to chatter on: what a kick's end or a stray value near nothing
+    // sends is near nothing, either way, and a change of side passes through it.
+    for push in [-0.002, -0.001, 0.001, 0.002] {
+        assert!(sent(30, 20, push).abs() < 0.01, "{push}");
+    }
+    // Never over Strength.
+    for push in [0.01, 0.5, 1.0, 7.0] {
+        assert!(sent(15, 20, push) <= 0.15 + 1e-4);
+    }
+    near(sent(0, 20, 1.0), 0.0);
+}
+
+#[test]
+fn the_push_test_learns_the_floor() {
+    let run = |answers: &[(f32, Option<Side>)]| {
+        let mut t = PushTest::default();
+        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
+        t.floor()
+    };
+    use Side::{Left, Right};
+    // Still at 15, moved at 25; still at 25 too, moved at 35 (20 at most).
+    assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 15);
+    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 20);
+    // Moved at the first push, or never read: none.
+    assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 0);
+    assert_eq!(run(&[(0.0, None), (0.0, Some(Left)), (0.0, Some(Right))]), 0);
+    // One way at 15, the other only at 25: they disagree, none.
+    assert_eq!(run(&[(-9.0, Some(Left)), (0.0, None), (9.0, Some(Right))]), 0);
+}
+
+#[test]
+fn the_starting_strength_follows_the_push_that_moved_the_wheel() {
+    let run = |answers: &[(f32, Option<Side>)]| {
+        let mut t = PushTest::default();
+        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
+        t.start_strength()
+    };
+    use Side::{Left, Right};
+    assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 30);
+    assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 40);
+    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 50);
+    // The player's own, and not a release's unmarked default on Windows.
+    let saved = |strength, strength_auto| Saved { strength, strength_auto, ..Saved::default() };
+    assert_eq!(saved(Some(20), false).chosen_strength(true), Some(20));
+    assert_eq!(saved(Some(30), false).chosen_strength(false), Some(30));
+    assert_eq!(saved(Some(30), false).chosen_strength(true), None);
+    assert_eq!(saved(Some(5), false).chosen_strength(true), None);
+    assert_eq!(saved(Some(40), true).chosen_strength(false), None);
+    let mut kept = Saved::default();
+    for line in saved(Some(40), true).text().lines() {
+        let (key, value) = line.split_once(" = ").unwrap();
+        assert!(kept.parse(key, value));
+    }
+    assert_eq!(kept, saved(Some(40), true));
 }
 
 #[test]
@@ -446,8 +526,16 @@ fn settings_are_kept_in_devices_txt() {
     let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
     let f = DeviceFile::parse(text, "linux");
     let k = f.models.values().next().unwrap();
-    let want =
-        Saved { on: true, tested: true, invert: true, strength: Some(40), min: 5, centring: Some(80), stop: Stop::F10 };
+    let want = Saved {
+        on: true,
+        tested: true,
+        invert: true,
+        strength: Some(40),
+        strength_auto: false,
+        min: 5,
+        centring: Some(80),
+        stop: Stop::F10,
+    };
     assert_eq!(k.wheel, want);
     assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
     let bad =
@@ -601,6 +689,10 @@ impl Device {
     }
     pub(crate) fn forget(&self) {
         self.calls.lock().unwrap().clear();
+    }
+    /// The strongest constant level told, either way.
+    pub(crate) fn strongest(&self) -> i16 {
+        self.calls.lock().unwrap().iter().filter_map(|&c| level(c)).map(i16::saturating_abs).max().unwrap_or(0)
     }
     pub(crate) fn pushed(&self) -> bool {
         self.calls.lock().unwrap().iter().any(|&c| level(c).is_some_and(|l| l != 0))
@@ -1088,6 +1180,51 @@ fn swing(wheel: &mut Wheel, seconds: f32, hands: Hands, mut force: impl FnMut(f3
         .collect()
 }
 
+/// The Windows starting centring, a steep spring up to its level: nobody
+/// holding, it does not go on swinging on a wheel with a gear's friction, and
+/// comes back from no nearer than friction holds it.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn windows_centring_comes_to_rest() {
+    let most = f32::from(Limits::of(true).centring) / 100.0 * CENTRING_MAX;
+    assert!((most - 0.15).abs() < 1e-6);
+    let on = |centring| move |_| Command { state: State::On, on: true, push: 0.0, centring };
+    // Turned over its range, degrees; the road asks 5/7 of the most.
+    for (turns, centring) in [(270.0, most), (900.0, most), (270.0, most * 5.0 / 7.0), (900.0, most * 5.0 / 7.0)] {
+        // (The whole of the force at the end of travel, the steepest.)
+        let full_at = centring * turns / 2.0;
+        let wheel = |late: usize, friction: f32, damping: f32, from: f32| {
+            let mut w = Wheel::new(false, late);
+            (w.friction, w.damping, w.full_at, w.late, w.angle) = (friction, damping, full_at, late, from);
+            if friction < 0.1 {
+                w.inertia = 0.015;
+            }
+            w
+        };
+        for late in [10, 50, 100] {
+            for (friction, damping) in [(0.17, 0.02), (0.02, 0.02), (0.02, 0.005)] {
+                let mut w = wheel(late, friction, damping, 90.0);
+                let angles = swing(&mut w, 20.0, Hands::Off, on(centring));
+                let rest = angles[18_000..].iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
+                println!(
+                    "{turns} deg, centring {centring:.3} (full at {full_at:.0}), late {late} ms, friction {friction}, \
+                     damping {damping}: last 2 s {:.1} to {:.1}",
+                    rest.0, rest.1
+                );
+                if friction > 0.1 {
+                    assert!(rest.1 - rest.0 < 2.0 && rest.1.abs() < 45.0, "{turns}: swinging or out: {rest:?}");
+                }
+            }
+        }
+        let starts = (1..90).find(|&d| {
+            let mut w = wheel(10, 0.17, 0.02, d as f32);
+            let angles = swing(&mut w, 1.0, Hands::Off, on(centring));
+            angles.last().is_some_and(|&a| a < d as f32 - 0.5)
+        });
+        println!("{turns} deg, centring {centring:.3}: comes back from {starts:?} degrees out");
+    }
+}
+
 #[test]
 fn t16_hands_off_it_comes_to_rest() {
     for strong in [false, true] {
@@ -1375,4 +1512,37 @@ fn a_hand_written_stop_button_keeps_its_code_and_is_named_by_number() {
         assert_eq!(s.stop.name(), name);
         assert!(s.text().contains(&format!("wheel_stop = button:{code}:0")), "{}", s.text());
     }
+}
+
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
+    use super::run::LOGGED;
+    let mut game = Game::new();
+    game.device.set_delay(300);
+    game.force.focus(true);
+    LOGGED.with_borrow_mut(Vec::clear);
+    let mut n = 0;
+    let mut until = |game: &mut Game, byte: u8, at: f32, driven: bool, line: &str| {
+        let from = Instant::now();
+        while !LOGGED.with_borrow(|l| l.iter().any(|l| l.contains(line))) {
+            assert!(from.elapsed() < Duration::from_secs(60), "{line:?} not in {:?}", LOGGED.with_borrow(Clone::clone));
+            n += 1;
+            game.wheel.position = Some(at);
+            game.force.frame(n, &[byte], driven, Some(&game.wheel));
+            std::thread::sleep(17 * MS);
+        }
+    };
+    until(
+        &mut game,
+        0x57,
+        0.0,
+        false,
+        "game: force is on, strength 30%, centring 100%: waits for the wheel to be turned and the race to run",
+    );
+    until(&mut game, 0x57, 0.1, false, "waits for the race to run");
+    until(&mut game, 0x57, 0.1, true, "game: first force sent: the game asks push -100%");
+    until(&mut game, 0x57, 0.1, true, ": ready");
+    game.wheel.saved.on = false;
+    until(&mut game, 0x57, 0.1, true, "game: force is off: turned off in the settings");
 }

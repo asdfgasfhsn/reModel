@@ -247,6 +247,8 @@ pub struct Controls {
     /// The first run is at its direction step, and what was seen of the push
     /// asked about.
     direction: Option<Option<crate::wheel_force::Saw>>,
+    /// Its other steps: which, and at the stop step what its push is doing.
+    step: Option<(usize, Option<std::mem::Discriminant<crate::wheel_force::Push>>)>,
     /// What the wheel can do, as of the last poll.
     offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).

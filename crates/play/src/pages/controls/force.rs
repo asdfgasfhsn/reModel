@@ -30,8 +30,10 @@ const EVERY_GAME: &str = "For this wheel, in every game.";
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
-/// Nothing documented ends a push when the program dies on Windows.
-const CRASH: &str = " If reModel crashes mid-push, the push may stay on until the wheel's power is cut.";
+/// Our effects are finite, so Windows should end one the program left; no
+/// wheel has shown it.
+const CRASH: &str = " If reModel crashes mid-push, the push should end within a third of a second; that is \
+    untried on a real wheel, so keep a hand near the plug.";
 const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 fn title() -> &'static str {
@@ -218,7 +220,7 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         named_stop: None,
     };
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
-        .help(&format!("{}% of full strength suits most. {EVERY_GAME}", limits.default))
+        .help(&format!("The test starts it where this wheel needs it. {EVERY_GAME}"))
 }
 
 impl Controls {
@@ -273,7 +275,7 @@ impl Controls {
             named_stop: None,
         };
         let help = if low_centring(limits) {
-            "The game's pull to the middle. Untested, so raise it slowly."
+            "The game's pull to the middle. Untested: hands on the wheel at first."
         } else {
             "How much of the game's pull to the middle arrives."
         };
@@ -401,6 +403,7 @@ impl Controls {
                     return Some(self.keep_wheel(saved, v));
                 }
                 saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
+                saved.strength_auto = false;
             }
             (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
@@ -439,10 +442,10 @@ impl Controls {
     /// A key while the stop input is waited for.
     pub(super) fn stop_key_pressed(&mut self, c: &Pressed, v: &mut View) -> Vec<Outcome> {
         let Pressed::Key(name) = c else { return Vec::new() };
-        // (Not before the push is on: the key that answered the step before
-        // may bounce.)
+        // (Another key, not before the push is on: the key that answered the
+        // step before may bounce. F10, asked for, counts at once.)
         let early = v.force.run().is_some_and(|r| !matches!(r.push, Push::Holding(_) | Push::Rested));
-        if early && !self.stop_listen {
+        if early && !self.stop_listen && name != "F10" {
             return Vec::new();
         }
         if name == "F10" {
@@ -517,14 +520,21 @@ impl Controls {
         if let Some(run) = v.force.run_mut() {
             run.chose(stop);
             self.stop_step = false;
-            let saved = run.saved;
-            // (A stop from before the test is past.)
-            v.force.resume();
-            return self.keep_wheel(saved, v);
+            return self.keep_run(v);
         }
         self.force_listen(false, v);
         let Some(mut saved) = v.force.here().map(|h| h.saved) else { return Vec::new() };
         saved.stop = stop;
+        self.keep_wheel(saved, v)
+    }
+
+    /// Keep what the run has come to: the pass, the stop input, the strength.
+    fn keep_run(&mut self, v: &mut View) -> Vec<Outcome> {
+        let Some(saved) = v.force.take_unsaved() else { return Vec::new() };
+        if saved.on {
+            // (A stop from before the test is past.)
+            v.force.resume();
+        }
         self.keep_wheel(saved, v)
     }
 
@@ -541,9 +551,7 @@ impl Controls {
         }
         self.offer = (self.sub == Some(super::Sub::Force)).then(|| v.force.offer());
         let mut out = Vec::new();
-        if let Some(saved) = v.force.take_wipe() {
-            out.extend(self.keep_wheel(saved, v));
-        }
+        out.extend(self.keep_run(v));
         if let Some(why) = v.force.take_ended() {
             self.stop_step = false;
             if matches!(self.ask, Some(super::Ask::Stop { .. })) {
@@ -579,6 +587,18 @@ impl Controls {
             });
         }
         self.direction = direction;
+        // (A new step starts on its first button, and the stop step, whose
+        // second turns force off, goes back there whenever its push changes:
+        // focus never comes to rest on "Turn it off" by itself.)
+        let step = v.force.run().filter(|r| r.stage != Stage::Direction).map(|r| {
+            let push = (r.stage == Stage::StopKey).then(|| std::mem::discriminant(&r.push));
+            (r.at(), push)
+        });
+        if step.is_some() && step != self.step {
+            let strength = v.force.run().is_some_and(|r| r.stage == Stage::Strength);
+            out.push(if strength { Outcome::Focus(STRENGTH.into()) } else { Outcome::FocusButton(0) });
+        }
+        self.step = step;
         out
     }
 
@@ -593,10 +613,11 @@ impl Controls {
     /// Leave the steps.
     pub(super) fn leave_run(&mut self, v: &mut View) -> Vec<Outcome> {
         // (A passed test is left with force on: said as it goes.)
-        let passed = v.force.run().filter(|r| r.stage == Stage::Strength).map(|r| r.saved);
+        let mut out = self.keep_run(v);
+        let passed = v.force.run().filter(|r| matches!(r.stage, Stage::StopKey | Stage::Strength)).map(|r| r.saved);
         v.force.end_run();
         self.stop_step = false;
-        let mut out: Vec<Outcome> = passed.into_iter().map(|saved| self.turned_on(saved, v)).collect();
+        out.extend(passed.map(|saved| self.turned_on(saved, v)));
         out.push(Outcome::Focus(ROW.into()));
         out
     }
@@ -622,7 +643,12 @@ impl Controls {
             (Stage::Direction, 0) => run.answer(Some(Side::Left), now),
             (Stage::Direction, 1) => run.answer(Some(Side::Right), now),
             (Stage::Direction, 2) => run.answer(None, now),
-            (Stage::StopKey, 1) => run.again(now),
+            (Stage::StopKey, 0) => {
+                run.next();
+                self.stop_step = false;
+            }
+            (Stage::StopKey, 1) => return self.turn_off(v),
+            (Stage::StopKey, 2) => run.again(now),
             (Stage::Strength, 0) => run.try_it(now),
             (Stage::Strength, 2) => return self.turn_off(v),
             (Stage::Strength, 1) => {
@@ -763,21 +789,16 @@ impl Controls {
                     Saw::Unread => Some(
                         "reModel can't see the wheel's position. Say which way it pushed, or choose I felt nothing.",
                     ),
-                    Saw::Still if run.repeated => Some(
-                        "reModel saw no movement. Press a wheel button again for a stronger push, or choose I felt \
-                         nothing.",
-                    ),
-                    Saw::Still if top => {
-                        Some("reModel saw no movement. If you felt none either, choose I felt nothing.")
+                    Saw::Still if top && run.repeated => {
+                        Some("The wheel hardly moved. Press a wheel button again, or choose I felt nothing.")
                     }
-                    Saw::Still => Some(
-                        "reModel saw no movement. If you felt none either, choose I felt nothing: the next push is \
-                         stronger.",
-                    ),
+                    Saw::Still if top => Some("The wheel hardly moved. If you felt nothing, choose I felt nothing."),
+                    Saw::Still => Some("The wheel hardly moved. Choose I felt nothing for a stronger push."),
                 });
                 s.lead = match pushes {
                     Some(p) if run.unsent => format!("{unsent} {p}"),
                     Some(p) if run.uncounted => format!("{why} {p}"),
+                    Some(p) if run.stepped => format!("Stronger this time. {p}"),
                     Some(p) => p,
                     None if run.uncounted => why.into(),
                     None if told.is_some() => told.unwrap_or_default().into(),
@@ -801,12 +822,17 @@ impl Controls {
                     ])],
                 ];
                 s.buttons = buttons(&["It went left", "It went right", "I felt nothing"]);
+                // (They answer nothing until the push has been.)
+                if !matches!(run.push, Push::Asking { .. }) {
+                    s.greyed = vec![0, 1, 2];
+                }
                 s.note = LEAVING.into();
                 s.arrows = Some("Answer");
                 // (What a wheel button does, as [`FirstRun::wheel_pressed`].)
                 s.also = match (run.seen(), run.repeated) {
-                    (Some(Saw::Still), true) => vec![("Any wheel button", "Stronger push")],
+                    (Some(Saw::Still), true) => vec![("Any wheel button", "I felt nothing")],
                     (Some(Saw::Unread), true) => Vec::new(),
+                    (Some(Saw::Still), false) if !top => vec![("Any wheel button", "Stronger push")],
                     _ => vec![("Any wheel button", "Push again")],
                 };
                 if run.turns {
@@ -814,42 +840,44 @@ impl Controls {
                 }
             }
             Stage::StopKey => {
-                s.prompt = "Press the key or wheel button you want for stopping".into();
+                let stop = run.saved.stop.name();
+                s.prompt = format!("Wheel force is on. {stop} stops it.");
+                let practise = "Press F10 now, or a wheel button you'd rather use.";
                 s.lead = match run.push {
-                    Push::Warning(until) => format!(
-                        "Hands back on the wheel: it starts pushing gently to the left in {:.0} seconds.",
-                        secs(until)
-                    ),
-                    Push::Rested => "The push has ended. Press the key or button, or push again.".into(),
-                    _ => "The wheel is pushing gently to the left now. Press it once and feel it let go. F10 always \
-                          stops it too."
-                        .into(),
+                    Push::Warning(until) => {
+                        format!("{practise} Hands on the wheel: it pushes left in {:.0} seconds.", secs(until))
+                    }
+                    _ => practise.into(),
                 };
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 s.columns = vec![
                     vec![meters],
-                    vec![found(vec![info("direction", "Direction", went), info("stopkey", "Stop key", "waiting")])],
+                    vec![found(vec![info("direction", "Direction", went), info("force", "Wheel force", "On")])],
                 ];
-                s.buttons =
-                    buttons(if run.push == Push::Rested { &["Stop here", "Push again"] } else { &["Stop here"] });
-                s.note = format!("A wheel button or a keyboard key will do. {LEAVING}");
-                s.also = vec![("Key or wheel button", "Stops the force")];
+                let mut choices = vec!["Next", "Turn it off"];
+                if run.push == Push::Rested {
+                    choices.push("Push again");
+                }
+                s.buttons = buttons(&choices);
+                s.note = "Leaving keeps wheel force on.".into();
+                s.also = vec![("Key or wheel button", "Stops with it")];
                 s.aside = String::new();
             }
             Stage::Strength => {
-                s.prompt = "How strong should it be?".into();
+                s.prompt = "Wheel force is on. How strong?".into();
+                let raised = run.test().start_strength();
+                let why = if run.saved.strength_auto
+                    && raised > v.force.limits().default
+                    && run.saved.strength == Some(raised)
+                {
+                    format!(" {raised}% to start: a 15% push was not enough for this wheel.")
+                } else {
+                    String::new()
+                };
                 s.lead = pushes.unwrap_or_else(|| {
-                    format!(
-                        "Try it pushes left, then right, at this strength, but never over {}. {}% suits most; {}% \
-                         is the most for this kind of wheel.",
-                        percent(PULSE_MAX),
-                        v.force.limits().default,
-                        v.force.limits().strength
-                    )
+                    format!("Try it pushes left, then right, at this strength ({} at most).{why}", percent(PULSE_MAX))
                 });
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
-                let chosen = format!("{}, pressed", run.saved.stop.name());
-                s.prompt = "Wheel force is on. How strong?".into();
                 s.columns = vec![
                     vec![
                         StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])),
@@ -857,12 +885,12 @@ impl Controls {
                     ],
                     vec![found(vec![
                         info("direction", "Direction", went),
-                        info("stopkey", "Stop key", &chosen),
+                        info("stopkey", "Stop key", &stop_names(run.saved.stop)),
                         info("force", "Wheel force", "On"),
                     ])],
                 ];
                 s.buttons = buttons(&["Try it", "Keep it on", "Turn it off"]);
-                s.note = "The test is passed: leaving now keeps wheel force on. Wheel buttons try it.".into();
+                s.note = "Leaving keeps wheel force on. Wheel buttons try it.".into();
                 s.also = vec![("Any wheel button", "Try it")];
             }
             Stage::Failed(why) => {

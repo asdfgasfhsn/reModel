@@ -199,7 +199,8 @@ fn centring_is_the_spring_or_nothing() {
         });
         if spring {
             let Some(Shape::Spring { coefficient, saturation }) = made else { panic!("{calls:?}") };
-            assert!((coefficient - 2000).abs() <= 1 && saturation <= 2500, "{coefficient} {saturation}");
+            // (Steep, up to the centring asked and no further.)
+            assert!(coefficient == 10_000 && (saturation as i32 - 2000).abs() <= 1, "{coefficient} {saturation}");
         } else {
             assert_eq!(made, None);
         }
@@ -587,12 +588,12 @@ fn n7_a_read_that_says_unplugged_is_an_unplug() {
 }
 
 #[test]
-fn f4_windows_starts_at_30_percent_and_little_centring() {
+fn f4_windows_starts_at_30_percent_and_15_percent_centring_at_most() {
     let windows = Limits::of(true);
-    assert_eq!((windows.default, windows.centring), (30, 15));
+    assert_eq!((windows.default, windows.centring), (30, 60));
     assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
     let t = crate::wheel_force::Saved::default().tune_for(windows);
-    assert_eq!((t.strength, t.centring), (30, 15));
+    assert_eq!((t.strength, t.centring), (30, 60));
 }
 
 #[test]

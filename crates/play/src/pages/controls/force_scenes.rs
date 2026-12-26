@@ -280,10 +280,14 @@ pub fn scenes() -> Vec<PageScene> {
         if os == "linux" {
             out.push(d.shot("08d-run-2-no-movement", On::Button(2)));
             d.wheel_button(1);
-            d.after_push();
+            d.force_run(500);
+            out.push(d.shot("08f-run-2-stronger-warning", On::Button(2)));
+            d.force_run(2600);
+            d.force_run(1300);
             out.push(d.shot("08e-run-2-no-movement-again", On::Button(2)));
         }
-        for _ in 0..3 {
+        // (The wheel's button has already stepped it up once.)
+        for _ in 0..if os == "linux" { 2 } else { 3 } {
             d.act(Event::Button(2));
             d.after_push();
         }
@@ -300,7 +304,27 @@ pub fn scenes() -> Vec<PageScene> {
     d.act(Event::Button(0));
     d.force_run(3100);
     d.force_run(31_000);
-    out.push(d.shot("10c-run-3-push-ended", On::Button(1)));
+    out.push(d.shot("10c-run-3-push-ended", On::Button(0)));
+
+    // A wheel still at 15% that moves at 25: the last step says why it starts
+    // at 40.
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    d.act(Event::Button(2));
+    for (way, answer) in [(-1.0, 0), (1.0, 1)] {
+        d.force_run(3100);
+        d.rig.set(WHEEL, A(0), way * 80.0 / 450.0);
+        d.force_run(1300);
+        d.rig.set(WHEEL, A(0), 0.0);
+        d.run(20);
+        d.act(Event::Button(answer));
+    }
+    d.force_run(20);
+    d.act(Event::Button(0));
+    d.force_run(50);
+    out.push(d.shot("11c-run-4-strength-stiff", On::Button(0)));
 
     let mut d = desk();
     d.reach_strength_step();
