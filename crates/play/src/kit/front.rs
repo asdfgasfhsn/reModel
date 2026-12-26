@@ -354,16 +354,17 @@ pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
     let p = ui.painter().clone();
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let chosen = c.row.iter().find(|r| r.0 == 0).map(|r| &r.1);
-    p.rect_filled(full, 0.0, pen::SCREEN_BEHIND);
+    let printed = crate::look::printed();
+    p.rect_filled(full, 0.0, super::channel::behind());
     if let Some(item) = chosen.filter(|_| c.live.is_none_or(|l| l.alpha < 1.0)) {
-        if let Some(blur) = item.blur {
+        if let Some(blur) = item.blur.filter(|_| !printed) {
             p.image(blur, full, uv, Color32::from_gray(90));
         }
         match item.poster.filter(|_| !item.stand_in) {
             Some(poster) => {
                 let h = full.height().min(full.width() * 1.5);
                 let r = Rect::from_center_size(full.center(), vec2(h / 1.5, h));
-                p.image(poster, r, uv, Color32::from_gray(200));
+                p.image(poster, r, uv, Color32::from_gray(if printed { 255 } else { 200 }));
             }
             None => {
                 let s = cx.s;

@@ -27,6 +27,8 @@ struct Params {
     ink: f32,
     // 1: bare paper, without the printed scene.
     bare: f32,
+    // The sun and rays' side step on a change of game, units.
+    shift: f32,
     paper: vec4f,
     navy: vec4f,
     red: vec4f,
@@ -85,13 +87,15 @@ fn halftone(at: vec2f, tone: f32, angle: f32, pitch: f32) -> f32 {
 fn printed(at: vec2f) -> vec3f {
     let cy = pr.horizon * pr.size.y;
     let u = pr.scale;
-    let out_ = at - vec2f(pr.size.x * 0.5, cy);
+    let out_ = at - vec2f(pr.size.x * 0.5 + pr.shift * u, cy);
     var c = pr.paper.rgb;
     let above = at.y < cy;
     // (Screens are computed for every pixel, then picked.)
     let far = length(out_);
+    // (The red screen arrives a step behind the shapes it lies on.)
+    let late = length(out_ - vec2f(2.0 * sign(pr.shift) * min(abs(pr.shift), 1.0) * u, 0.0));
     let r = 330.0 * u;
-    let sun = halftone(at, 0.1 + 0.75 * pow(min(far / r, 1.0), 2.2), 1.309, 9.0);
+    let sun = halftone(at, 0.1 + 0.75 * pow(min(late / r, 1.0), 2.2), 1.309, 9.0);
     if pr.bare > 0.5 {
         return c;
     }

@@ -293,6 +293,16 @@ fn add(v: f32) -> Color32 {
     Color32::from_rgba_premultiplied(v, v, v, 0)
 }
 
+/// What stands behind a picture that isn't there yet: black, or in print the
+/// darker paper.
+pub(super) fn behind() -> Color32 {
+    if crate::look::printed() {
+        pal().well
+    } else {
+        pen::SCREEN_BEHIND
+    }
+}
+
 /// `bright` of the texture at `alpha`.
 fn tone(bright: f32, alpha: f32) -> Color32 {
     let a = alpha.clamp(0.0, 1.0);
@@ -635,9 +645,9 @@ pub(super) fn draw(
             slot.size -= vec2(16.0, 16.0) * s * closeness;
         }
         let picture = slot.corners(eye);
-        p.add(Shape::convex_polygon(picture.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
+        p.add(Shape::convex_polygon(picture.clone(), behind().gamma_multiply(slot.alpha), Stroke::NONE));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
+        if let Some(blur) = item.blur.filter(|_| closeness > 0.0 && !crate::look::printed()) {
             let shade = tone(0.45, slot.alpha * closeness);
             let mesh = face(&slot, eye, blur, (0.0, 1.0), (0.0, 1.0), crop(2.0 / 3.0, aspect), |_, _| shade);
             p.add(Shape::mesh(mesh));
@@ -650,8 +660,10 @@ pub(super) fn draw(
             p.add(Shape::mesh(face(&slot, eye, poster, span, (0.0, 1.0), whole, |_, _| shade)));
             // Its title, gone where it stands in the screen: the block under
             // the screen says it.
-            if let Some(titled) = item.titled.filter(|_| closeness < 1.0) {
-                let shade = tone(bright, slot.alpha * (1.0 - closeness));
+            // (Print cuts the title; it does not fade it away.)
+            let cut = if crate::look::printed() { closeness < 0.5 } else { closeness < 1.0 };
+            if let Some(titled) = item.titled.filter(|_| cut) {
+                let shade = tone(bright, slot.alpha * if crate::look::printed() { 1.0 } else { 1.0 - closeness });
                 p.add(Shape::mesh(face(&slot, eye, titled, span, (0.0, 1.0), whole, |_, _| shade)));
             }
         }

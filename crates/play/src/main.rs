@@ -2528,6 +2528,9 @@ struct Play {
     launcher_calm: bool,
     /// The horizon under Channels and the Wall.
     horizon: horizon::Horizon,
+    /// Print's side step on a change of game: the game's place, when it came
+    /// and from which side.
+    print_step: (usize, f64, f32),
     /// A start from the launcher under way, a return to it, and where the
     /// launcher last showed its chosen game.
     starting: Option<starting::Starting>,
@@ -8029,6 +8032,15 @@ impl Play {
         // (Its floor scrolls with the clock, but not with motion reduced.)
         let moved = if self.reduced_motion() { 0.0 } else { secs };
         let classic = horizon::Horizon::classic((moved * 0.18).fract() as f32, (moved * 0.004 % 1000.0) as f32, level);
+        // Print's ground steps aside and back on a change of game.
+        if let Some(at) = follows.as_ref().and_then(|to| to.at).map(|(at, _)| at) {
+            if at != self.print_step.0 {
+                let side = if at > self.print_step.0 { 1.0 } else { -1.0 };
+                self.print_step = (at, secs, side);
+            }
+        }
+        let back = ((secs - self.print_step.1) / 0.18).clamp(0.0, 1.0) as f32;
+        let shift = if self.reduced_motion() { 0.0 } else { 16.0 * self.print_step.2 * (1.0 - back).powi(3) };
         let floor = match follows {
             Some(to) => {
                 self.horizon.step(secs, &to);
@@ -8060,6 +8072,7 @@ impl Play {
                     red: look::unit3(p.floor_2),
                     yellow: look::unit3(p.floor_line),
                     bare: f32::from(u8::from(bare)),
+                    shift,
                 }
             }),
         };
@@ -10217,6 +10230,7 @@ impl Play {
             last_input: Instant::now(),
             launcher_rested: false,
             horizon: Default::default(),
+            print_step: (0, f64::NEG_INFINITY, 0.0),
             playtime: playtime::Records::load(&settings::data_dir()),
             starting: None,
             returning: None,

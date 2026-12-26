@@ -32,6 +32,8 @@ pub struct Ink {
     pub yellow: [f32; 3],
     /// 1: bare paper, without the scene.
     pub bare: f32,
+    /// The sun's side step on a change of game, units; it settles to 0.
+    pub shift: f32,
 }
 
 /// The grid's own colour, and Classic's always.
@@ -48,7 +50,7 @@ impl Params {
         let ink = self.ink.unwrap_or_default();
         let colours = [ink.paper, ink.navy, ink.red, ink.yellow];
         let colours = colours.into_iter().flat_map(|[r, g, b]| [r, g, b, 0.0]);
-        let head = start.into_iter().chain([r, g, b, self.flash, self.marquee, flat, ink.bare, 0.0]);
+        let head = start.into_iter().chain([r, g, b, self.flash, self.marquee, flat, ink.bare, ink.shift]);
         head.chain(colours).flat_map(|f| f.to_le_bytes()).collect()
     }
 }
