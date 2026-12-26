@@ -1806,14 +1806,14 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
         _ => "",
     };
     let name = title(view).unwrap_or(game.title);
-    page.sheet = Some(crate::kit::spec::Sheet {
+    page.sheet = Some(Box::new(crate::kit::spec::Sheet {
         title: name.into(),
         facts: format!("Game settings · {} · {} · only this game", game.board.name(), game.year),
         accent: crate::titled::accent(game),
         poster: art.unwrap_or_else(|| poster::Tile { art: None, title: Some(name.into()), note: String::new() }),
         note,
         banner: banner.into(),
-    });
+    }));
 }
 
 /// The game the settings are for.

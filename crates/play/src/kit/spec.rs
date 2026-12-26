@@ -158,7 +158,7 @@ pub struct Page {
     pub actions: Vec<(super::Press, String)>,
     /// Set for one game's settings: its poster and title, and the page in a
     /// sheet over what is behind.
-    pub sheet: Option<Sheet>,
+    pub sheet: Option<Box<Sheet>>,
 }
 
 /// Whose settings a page's sheet holds.
