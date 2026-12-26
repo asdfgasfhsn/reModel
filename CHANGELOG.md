@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
 - **The launcher no longer freezes when a preview starts** (80 to 260 ms, each time): the game's machine is built and its state loaded on the preview's loading thread.
 - **The launcher does less each frame**: while the horizon stands still it is drawn once and copied, not drawn again under every preview frame.
 - **Wheel force is set in Settings only**: it belongs to the wheel, so Indianapolis 500's Game settings just say where it is. The safety rules are all on screen before the first push, at every window shape.
