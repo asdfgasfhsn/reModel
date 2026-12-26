@@ -61,14 +61,15 @@ System > Report a problem) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
-   Sound, Controls or input, Something else. The choice fills in "What kind
-   of problem" on GitHub and decides which optional files start ticked
-   (crash or freeze: the dumps; slow: the last perf log; picture: a picture
-   of the game's frame; controls: the controller check, which it runs first).
-2. **What goes in the report**: each file with its size, a **View** that
-   shows the exact text that goes into the zip, and a switch. `play.log`
-   and `system.txt` are always in. Files that do not exist on this machine
-   are listed greyed.
+   Sound, Controls or input, Something else; choosing one goes on. The choice
+   fills in "What kind of problem" on GitHub and decides which optional files
+   start in (crash or freeze: the dumps; slow: the last perf log; picture: a
+   picture of the game's frame; controls: the controller check, which it runs
+   first).
+2. **What goes in the report**: a row for each file; A leaves an optional one
+   out or puts it back. `play.log` and `system.txt` are always in, and files
+   that do not exist on this machine say "None". **Read it all** shows the
+   exact text that goes into the zip, file by file (Close comes back).
 3. **Report saved**: `<data>/reports/report-GAME-YYYYMMDD-HHMMSS.zip`
    (`report-launcher-...` from the launcher). **Open GitHub issue** opens
    the browser on the bug form with `version`, `kind`, `game`, `os`,
@@ -89,7 +90,7 @@ person files the report and attaches the file. In the zip:
 | `play.log`, `play.prev.log` | the last two sessions' logs (the last 3 MB of each) |
 | `crash.dmp`, `hang.dmp` | Windows only, if present; binary and **not redacted**: a dump holds memory, paths and the user name |
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
-| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
+| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never in to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
 | `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns; then how many redraws came late and why, the twelve worst and the twelve slowest frames to emulate ("Late redraws in a report", below) (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
@@ -97,7 +98,7 @@ person files the report and attaches the file. In the zip:
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
 
 Every text file has the home folder and the user name replaced with `~`
-before it is written (View shows the result and how many places changed;
+before it is written (Read it all shows the result and how many places changed;
 a user name under three letters is left to the path rule). The computer's
 name is never read, and of the ROM folder only the chips the game loaded
 are named (nothing else in it is listed); the ROM folder's path is
@@ -122,8 +123,8 @@ axis it saw with its code and name, press length range and axis range. It
 warns when two devices deliver the same press within 5 ms (a Steam Input
 virtual pad beside the real pad) or a key and a pad button arrive together
 (a pad sending keys), and when a device is named Steam. Every key and
-button counts while it is open; Esc or B leaves. **Add to report** ticks
-`controllers.txt` for the report.
+button counts while it is open; Esc or B leaves. **Add to report** puts
+`controllers.txt` in the report.
 
 The **Raw events** view (and `controllers.txt`) ends with a raw table for
 every connected device, whether it sent anything or not: name, USB id,
@@ -4071,6 +4072,9 @@ it ends the game in progress), **Cheats** is a chapter of Game settings (for a
 game whose poke table has cheats; not in a network or link game) and
 **Players** is one too (a game with more than one seat, not a network game).
 
+The rows name their keys while the keyboard was last used, and **Quick load**
+is greyed ("None yet") with nothing quick saved.
+
 On the panel, up and down move, left and right change Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
@@ -4081,8 +4085,8 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   this version loads it (a file that is no save says "Not a reModel save";
   with a card that can't be loaded focused, the panel's foot says why, here
   and in Channels' Saves). A or a click on a card lists **Load** and **Save
-  over this slot**, or only **Save here** for an empty one (saving over a slot
-  does not ask). Quick save and Quick load on the first page, F5 and F9 do the
+  over this slot** (saving over a slot does not ask); on an empty one it saves
+  at once. Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's
   bottom left. A save holds the whole machine, both sound boards included, so
   loading one resumes the sound exactly where it was. The one thing not saved
@@ -4221,7 +4225,9 @@ the game has a use for it:
   which saves it only from its test menu, shows the settings it starts from
   straight away. Cabinet type
   and the link settings are not offered (nor Sega Touring Car's country, whose
-  effect on its coin settings is unchecked), and a version whose record hasn't
+  effect on its coin settings is unchecked, nor Difficulty in Virtua Fighter 2
+  and Fighting Vipers, where every level gave identical fights and the cause is
+  not known), and a version whose record hasn't
   been measured has the Test menu only. **Factory settings** puts everything
   back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
   reader and writer changes only a setting's bytes and the checksums
@@ -4249,7 +4255,7 @@ the game has a use for it:
   | Look | Picture style, Screen filter, and the filter's Scanlines, Mask, Curve and CRT glow |
   | Light | Brightness, Gamma, Black level, over a strip of 16 grey steps |
   | Shape | Screen shape, HUD position |
-  | Frame | Frame, Frame lighting, Edge glow, Frame fit, Side fill (on a screen wider than the frame) |
+  | Bezel | Bezel, Bezel lighting, Edge glow, Bezel fit, Side fill (on a screen wider than the bezel) |
   | Rendering | Render resolution, Edge smoothing (Shimmer reduction is one of its choices), Shading, Bloom, Depth buffer |
 
   | what | gamepad | keyboard | mouse |
@@ -5312,7 +5318,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, Frame fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Bezel fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

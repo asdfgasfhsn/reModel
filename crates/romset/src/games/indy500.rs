@@ -90,8 +90,8 @@ const CONTROLS: Controls = Controls {
         button("start", 0, 0x40, &["Enter"], &[PadButton::Start]),
         // The shifter, used with the manual gearbox (MT on the
         // transmission select screen).
-        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
-        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
         // VIEW1 (zoom in) and VIEW2 (zoom out) step through the four views.
         button("view1", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View in"),
         button("view2", 1, 0x02, &["KeyB"], &[PadButton::South]).labelled("View out"),

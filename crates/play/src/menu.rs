@@ -344,17 +344,17 @@ pub enum ShapeNote {
 impl ShapeNote {
     pub fn text(self) -> String {
         match self {
-            ShapeNote::NoSpans => "This frame is made for 4:3, so the picture stays 4:3. Frame fit (Advanced) can \
+            ShapeNote::NoSpans => "This bezel is made for 4:3, so the picture stays 4:3. Bezel fit (Advanced) can \
                                    give it a plain frame."
                 .to_string(),
-            ShapeNote::Smaller => "The frame is drawn smaller here to go round a 16:9 picture. 4:3 gives a taller \
+            ShapeNote::Smaller => "The bezel is drawn smaller here to go round a 16:9 picture. 4:3 gives a taller \
                                    picture on this display."
                 .to_string(),
-            ShapeNote::FillIsFourThree => "With this frame, a 4:3 picture fills this display.".to_string(),
-            ShapeNote::AsMade => "Frame fit is As made, so the picture stays in the frame's 4:3 window. Change it in \
+            ShapeNote::FillIsFourThree => "With this bezel, a 4:3 picture fills this display.".to_string(),
+            ShapeNote::AsMade => "Bezel fit is As made, so the picture stays in the bezel's 4:3 window. Change it in \
                                   Advanced."
                 .to_string(),
-            ShapeNote::Limit(a) => format!("This frame widens to {a:.2}:1; the sides beyond are filled."),
+            ShapeNote::Limit(a) => format!("This bezel widens to {a:.2}:1; the sides beyond are filled."),
         }
     }
 }
@@ -611,7 +611,10 @@ impl Menu {
         if self.pages.has_noticed() {
             return crate::pages::Section::Controls;
         }
-        Default::default()
+        match self.system {
+            true => Default::default(),
+            false => self.pages.chapter(),
+        }
     }
 
     /// The settings screen or the Esc panel is up: keys and presses are its
@@ -650,6 +653,11 @@ impl Menu {
         self.on_pages() && self.pages.holds_keys()
     }
 
+    /// The menu was opened or closed: the next frame it shows is an opening.
+    pub fn closed(&mut self) {
+        self.was_open = false;
+    }
+
     /// Back from a page: to the pause menu, or out of the menu when it was
     /// opened straight onto the page.
     fn back_to_pause(&mut self) {
@@ -669,7 +677,8 @@ impl Menu {
         self.page = page;
         if page == Page::Pages {
             // (Controls has a row of its own beside it.)
-            self.pages.open(self.pages.chosen(), self.pad_used);
+            let on = if self.system { self.pages.chosen() } else { self.pages.chapter() };
+            self.pages.open(on, self.pad_used);
         }
         self.reset_picture();
         if page == Page::Report {
@@ -811,52 +820,6 @@ pub(crate) fn side_panel(
             ui.scope_builder(egui::UiBuilder::new().max_rect(chips), |ui| theme::chips(ui, hints));
         });
     back
-}
-
-/// A footer button in `rect`: `fill` None is an outline. Clicked, or
-/// activated from the pad. Disabled, it can't be focused.
-fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
-    pill_sized(ui, focus, rect, text, fill, enabled, 16.0)
-}
-
-/// `pill` with its text `size` design points.
-fn pill_sized(
-    ui: &mut egui::Ui,
-    focus: &mut Focus,
-    rect: Rect,
-    text: &str,
-    fill: Option<Color32>,
-    enabled: bool,
-    size: f32,
-) -> bool {
-    let s = theme::scale(ui.ctx());
-    let id = ui.make_persistent_id(("pill", text));
-    ui.add_enabled_ui(enabled, |ui| {
-        let r = ui.interact(rect, id, Sense::click());
-        let hover = r.hovered() && enabled;
-        let p = ui.painter();
-        let radius = theme::ROW_RADIUS * s;
-        let dim = if enabled { 1.0 } else { 0.4 };
-        match fill {
-            Some(f) => {
-                let f = if hover { f.gamma_multiply(1.15) } else { f };
-                p.rect_filled(rect, radius, f.gamma_multiply(dim));
-            }
-            None => {
-                if hover {
-                    p.rect_filled(rect, radius, Color32::from_white_alpha(18));
-                }
-                p.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(51)), egui::StrokeKind::Inside);
-            }
-        }
-        let ink = if enabled { theme::TEXT } else { theme::TEXT_DIM };
-        p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
-        if focus.is_on(id) {
-            theme::focus_ring(p, rect, s, theme::ROW_RADIUS);
-        }
-        focus.register(ui, &r)
-    })
-    .inner
 }
 
 /// A slot's card: its thumbnail (or "Empty"), name, when and by what. The
@@ -1044,6 +1007,10 @@ mod tests {
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
+        /// Nothing has been quick saved.
+        no_quick: bool,
+        /// The menu is over the launcher: no game on screen.
+        over_launcher: bool,
         /// What the Steering and rumble page's rumble rows are told.
         rumble: RumbleView,
         /// What the pad reads.
@@ -1129,6 +1096,8 @@ mod tests {
                 pad: Default::default(),
                 cheats: Vec::new(),
                 no_picture: false,
+                no_quick: false,
+                over_launcher: false,
                 look: None,
                 has_bezel: false,
                 bezel_files: Vec::new(),
@@ -1169,10 +1138,10 @@ mod tests {
                 thumb: None,
                 cheats: Vec::new(),
             };
-            let saves = [Some(saved), None, None, None, None];
+            let saves = [(!self.no_quick).then_some(saved), None, None, None, None];
             let system = self.menu.system.then(crate::menu::SystemView::default);
             let view = View {
-                playing: Some(self.game.title),
+                playing: (!self.over_launcher).then_some(self.game.title),
                 game: Some(self.game),
                 saves: &saves,
                 max_anisotropy: 16,
@@ -1244,11 +1213,11 @@ mod tests {
         }
 
         /// `n` presses of `nav`, a frame each.
-        fn press(&mut self, n: usize, nav: Nav) -> &mut Rig {
-            for _ in 0..n {
-                self.frame(&[nav], Vec::new());
-            }
-            self
+        /// Press A on the report's row `id`, and let the frames settle.
+        fn pick(&mut self, id: &str) -> &mut Rig {
+            self.run(&[&[]]);
+            self.menu.report.kit.focus(id);
+            self.run(&[&[], &[Nav::Accept], &[], &[]])
         }
 
         fn names(&self) -> Vec<&'static str> {
@@ -1815,7 +1784,17 @@ mod tests {
         assert!(has(&t, "Auto: daytona.png"), "{t:?}");
         // Done, with none usable or the frame hidden: the built-in strips.
         let t = shown(&files, "frame");
-        assert!(has(&t, "Auto: strips") && !has(&t, "daytona.png"), "{t:?}");
+        assert!(has(&t, "Auto: side art") && !has(&t, "daytona.png"), "{t:?}");
+        // With no game on screen: what the game would take.
+        let t = shown(
+            &|r| {
+                files(r);
+                r.has_bezel = true;
+                r.over_launcher = true;
+            },
+            "frame",
+        );
+        assert!(has(&t, "Auto: daytona.png"), "{t:?}");
         let t = shown(&|_| {}, "lighting");
         assert!(has(&t, "Auto: Subtle"), "{t:?}");
         // No way to light it: no row.
@@ -1837,6 +1816,43 @@ mod tests {
     }
 
     #[test]
+    fn quick_load_with_nothing_saved_says_so_and_does_nothing() {
+        let mut r = Rig::new("topskatr");
+        r.no_quick = true;
+        r.run(&[&[]]).go("qload");
+        assert!(r.shows("None yet"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert!(r.actions.is_empty(), "{:?}", r.names());
+    }
+
+    /// Closed and opened again between two frames (photo mode, the menu
+    /// button), the panel starts on Resume, or on the row it was asked for.
+    #[test]
+    fn an_opening_no_frame_saw_closed_still_starts_on_resume() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[], &[Nav::Down], &[], &[Nav::Down], &[]]);
+        assert_eq!(r.on(), "qload");
+        r.menu.closed();
+        r.menu.pages.hide();
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "resume");
+        r.menu.closed();
+        r.menu.pages.hide();
+        r.menu.pages.return_to(crate::pages::PHOTO);
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "photo");
+    }
+
+    #[test]
+    fn the_panel_names_keys_only_to_someone_using_them() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[]]);
+        assert!(r.shows("F5") && r.shows("F9"), "{:?}", r.texts);
+        r.run(&[&[Nav::Down], &[], &[]]);
+        assert!(!r.shows("F5") && !r.shows("F9"), "{:?}", r.texts);
+    }
+
+    #[test]
     fn the_save_slots_page_loads_and_saves_from_a_list() {
         // The quick slot is saved: its list starts on Load.
         let mut r = Rig::new("topskatr");
@@ -1846,13 +1862,11 @@ mod tests {
         assert!(r.shows("Load") && r.shows("Save over this slot"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(&r.actions[..], [Action::Load(0)]), "{:?}", r.names());
-        // Slot 1 is empty: Save here is all there is, and B closes the list.
+        // Slot 1 is empty: A saves there at once, with no list of one line.
         let mut r = Rig::new("topskatr");
-        r.run(&[&[]]).take("slots").run(&[&[Nav::Down], &[], &[Nav::Accept], &[], &[]]);
-        assert!(r.shows("Save here") && !r.shows("Load"), "{:?}", r.texts);
-        r.run(&[&[Nav::Back], &[], &[]]);
-        assert!(!r.shows("Save here") && r.actions.is_empty(), "{:?}", r.texts);
-        r.run(&[&[Nav::Accept], &[], &[], &[Nav::Accept], &[]]);
+        r.run(&[&[]]).take("slots").run(&[&[Nav::Down], &[]]);
+        assert!(r.shows("Save here"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[]]);
         assert!(matches!(&r.actions[..], [Action::Save(1)]), "{:?}", r.names());
         // B goes back to the panel, which B then closes; Start resumes from
         // here too.
@@ -1958,7 +1972,7 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.run(&[&[]]).take("reset");
         assert!(r.actions.is_empty(), "the first only asks");
-        assert!(r.shows("again to confirm"), "{:?}", r.texts);
+        assert!(r.shows("Press again"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
         assert_eq!(r.names(), ["reset"]);
         // Anything else disarms it.
@@ -2013,9 +2027,28 @@ mod tests {
     fn the_panels_hints_agree_with_its_keys() {
         let mut r = Rig::new("topskatr");
         r.run(&[&[], &[Nav::Down], &[]]);
-        assert!(r.shows("Resume") && r.shows("Select"), "{:?}", r.texts);
+        assert!(r.shows("Resume") && r.shows("Choose"), "{:?}", r.texts);
         r.take("slots");
         assert!(r.shows("Back"), "{:?}", r.texts);
+    }
+
+    /// A game's settings open on the chapter last shown, not on the tab
+    /// Settings was on.
+    #[test]
+    fn a_games_settings_keep_their_chapter_apart_from_settings_tab() {
+        use crate::pages::Section;
+        let mut r = Rig::new("srallyc");
+        r.run(&[&[]]).take("settings");
+        assert_eq!(r.menu.pages.on().0, Section::Cabinet);
+        r.run(&[&[Nav::NextGroup], &[], &[]]);
+        let chapter = r.menu.pages.on().0;
+        assert_ne!(chapter, Section::Cabinet);
+        r.menu.open = false;
+        r.run(&[&[], &[]]);
+        r.menu.open = true;
+        r.run(&[&[], &[]]).take("settings");
+        assert_eq!(r.menu.pages.on().0, chapter);
+        assert_eq!(r.menu.pages.chosen(), Section::default());
     }
 
     #[test]
@@ -2039,26 +2072,24 @@ mod tests {
         {
             assert!(r.shows(kind), "{kind}");
         }
-        // Next, with the first kind: what goes in the report.
-        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        // Choosing a kind goes on to what goes in the report.
+        r.pick("kind0");
         assert_eq!(r.menu.report.step, Step::Items);
-        for file in ["play.log", "play.prev.log", "settings.txt", "system.txt", "controllers.txt"] {
-            assert!(r.shows(file), "{file}");
+        for item in ["This run", "The run before", "The settings in use", "This computer", "Controller check"] {
+            assert!(r.shows(item), "{item}: {:?}", r.texts);
         }
-        assert!(r.shows("Nothing is sent"));
-        // The hints are the focused row's; on Back and Save report, theirs.
-        let hint = |r: &Rig, what: &str| r.texts.iter().any(|t| t == what);
-        let mut seen = [false; 2];
-        for _ in 0..r.menu.report.items.len() + 2 {
-            r.run(&[&[Nav::Down], &[]]);
-            let on = r.menu.report.on_item();
-            assert_eq!(hint(&r, "Select"), on.is_none(), "{on:?}: {:?}", r.texts);
-            assert!(on.is_some() || !hint(&r, "Tick or untick"), "{:?}", r.texts);
-            seen[usize::from(on.is_some())] = true;
-        }
-        assert_eq!(seen, [true; 2], "the rows and the buttons");
+        assert!(r.shows("Nothing is sent") && r.shows("Save report"));
+        // A leaves an item out, and puts it back; the log always goes.
+        let at = |r: &Rig, id: &str| r.menu.report.items.iter().position(|i| i.id == id).expect("there");
+        let set = at(&r, "set");
+        let before = r.menu.report.ticked()[set];
+        r.pick("set");
+        assert_eq!(r.menu.report.ticked()[set], !before);
+        r.pick("set").pick("sys");
+        assert_eq!(r.menu.report.ticked()[set], before);
+        assert!(r.menu.report.ticked()[at(&r, "sys")]);
         // Back goes to the kinds, and Back from there to the panel.
-        r.run(&[&[Nav::Back], &[]]);
+        r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!(r.menu.report.step, Step::Kind);
         r.run(&[&[Nav::Back], &[]]);
         r.run(&[&[]]);
@@ -2070,9 +2101,8 @@ mod tests {
         use super::report::Step;
         let mut r = Rig::new("topskatr");
         r.open_report();
-        // Controls or input, then Next.
-        r.press(4, Nav::Down).run(&[&[Nav::Accept], &[]]);
-        r.press(2, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        // Controls or input.
+        r.pick("kind4");
         assert_eq!(r.menu.report.step, Step::Check);
         assert!(r.menu.checking());
         assert!(r.shows("Controller check") && r.shows("Clear counters") && r.shows("Raw events"));
@@ -2094,24 +2124,15 @@ mod tests {
             (r.size, r.ctx) = (size, crate::kit::gallery::context(size));
             r.open_report();
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the kinds");
-            r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            r.pick("kind0");
             assert_eq!(r.menu.report.step, Step::Items);
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the items as they are here");
             // Every item there, with a long size before its line.
             for it in &mut r.menu.report.items {
                 (it.present, it.size) = (true, 888_888);
             }
-            // (Down through them all: a row scrolled out of view isn't drawn.)
-            let (mut cut, mut seen) = (Vec::new(), Vec::new());
-            for _ in 0..r.menu.report.items.len() + 2 {
-                r.press(1, Nav::Down).run(&[&[] as &[Nav]; 30]);
-                seen.extend(r.texts.clone());
-                cut.extend(r.cut.iter().filter(|c| !cut.contains(*c)).cloned().collect::<Vec<_>>());
-            }
-            for it in &r.menu.report.items {
-                assert!(seen.iter().any(|t| t.ends_with(&it.sub)), "{size:?}: {} never showed: {seen:?}", it.name);
-            }
-            assert_eq!(cut, Vec::<String>::new(), "{size:?}: the items, all there");
+            r.run(&[&[], &[]]);
+            assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: the items, all there");
             r.menu.report.step = Step::Saved;
             r.run(&[&[], &[]]);
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: saved");
@@ -2153,21 +2174,21 @@ mod tests {
         };
         // [Frame, Edge glow, Frame lighting, Frame fit, Side fill]
         // Strips only: wide and fill have no file of the player's to apply to.
-        assert_eq!(dims(&s, true, false), [None, None, None, Some("No frame file"), Some("No frame file")]);
+        assert_eq!(dims(&s, true, false), [None, None, None, Some("No bezel file"), Some("No bezel file")]);
         // A frame file: everything applies.
         assert_eq!(dims(&s, true, true), [None; 5]);
         // No art at all: Frame and Frame lighting say so; Edge glow never dims.
         assert_eq!(
             dims(&s, false, false),
-            [Some("No art found"), None, Some("No art found"), Some("No frame file"), Some("No frame file")]
+            [Some("No art found"), None, Some("No art found"), Some("No bezel file"), Some("No bezel file")]
         );
         // No frame when wide: Side fill only.
         s.bezel_wide = Wide::Hide;
-        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No frame when wide")]);
+        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No bezel when wide")]);
         // Frame off: the three that belong to it; the stored values are kept.
         s.bezel = false;
         s.edge_glow = crate::surround::Glow::On;
-        let off = Some("Frame is off");
+        let off = Some("Bezel is off");
         assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
         assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, crate::surround::Glow::On));
         // System settings has no game to ask: only Frame decides.

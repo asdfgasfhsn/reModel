@@ -10,6 +10,7 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{self, Page, Row};
 use super::{bar, detail, hints, page as settings, parts, poster, Cx, Event};
+use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
 
 /// The poster's width and the sheet's, design points.
@@ -83,6 +84,9 @@ pub(super) fn show(
         Some((list, _)) => list,
         None => sheet.shrink2(vec2(PAD * s, 0.0)),
     };
+    // One edge for the title, the facts, the tabs and the rows' names: the
+    // list draws its rows its own pad inside.
+    let text_x = inner.left() + (LIST_PAD + grid::NAME_PAD) * s;
     let mut y = sheet.top() + 16.0 * s;
     let short = screen.height() / s < SHORT;
     let mut banner_up = false;
@@ -91,8 +95,8 @@ pub(super) fn show(
         pen.fill(sheet, grid::RADIUS, pen::BG);
         let edge = Rect::from_min_size(sheet.min, vec2(sheet.width(), 3.0 * s));
         pen.fill(edge, 0.0, game.accent);
-        let x = inner.left() + grid::NAME_PAD * s;
-        let room = inner.width() - 2.0 * grid::NAME_PAD * s;
+        let x = text_x;
+        let room = inner.right() - grid::NAME_PAD * s - text_x;
         let l = look(TITLE, Face::Bold, pen::TEXT);
         let end = pen.text(&game.title, l, At::Left, x, y + TITLE * s, Some(room), Role::Other, sheet).1;
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
@@ -116,13 +120,13 @@ pub(super) fn show(
         y += if short { (TITLE + 12.0) * s } else { (grid::TEXT + 12.0) * s };
     }
     let band = Rect::from_x_y_ranges(inner.x_range(), y..=y + grid::SUB_H * s);
-    if let (_, Some(i)) = bar::tabs(cx, ui, "section", &page.sections, page.section, band.left(), band, false) {
+    if let (_, Some(i)) = bar::tabs(cx, ui, "section", &page.sections, page.section, text_x, band, false) {
         cx.out.push(Event::Section(i));
     }
     y = band.bottom() + 6.0 * s;
     if !game.banner.is_empty() && !banner_up {
         let mut pen = Pen::new(ui, s, cx.log);
-        let x = inner.left() + grid::NAME_PAD * s;
+        let x = text_x;
         let job = pen.job(&game.banner, look(grid::TEXT, Face::Regular, pen::TEXT_2));
         let g = pen.wrapped(job, inner.width() - (3.0 * grid::NAME_PAD) * s, 3);
         let r = Rect::from_min_size(pos2(x, y), vec2(inner.width() - 2.0 * grid::NAME_PAD * s, g.size().y + 16.0 * s));

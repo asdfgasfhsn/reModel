@@ -52,6 +52,7 @@ use tune::Tune;
 
 use crate::thumbs::Thumbs;
 pub use esc::Panel;
+pub(crate) use esc::PHOTO;
 use find::{Find, Found};
 use save::Todo;
 
@@ -270,22 +271,26 @@ impl Out {
                 };
             }
         }
-        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
+        // (A row only a game has follows nothing: there is no line for it.)
+        let only_games = keys.iter().all(|k| GAME_ONLY.contains(k));
+        if cx.view.inherit.is_some() && !only_games && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = match () {
-                _ if cx.own(keys) => "Kept for this game.".to_string(),
+                _ if cx.own(keys) => format!("Only for {}.", title(cx.view).unwrap_or("this game")),
                 _ if cx.wider(keys).is_some() => {
                     format!("Set for {}.", row.changed.as_deref().unwrap_or_default().to_lowercase())
                 }
                 _ if cx.styled(keys) => "From the picture style.".to_string(),
                 _ if cx.kept_for_all(keys) => "Set for every game.".to_string(),
-                _ => "Not changed for this game.".to_string(),
+                _ => "Follows Settings.".to_string(),
             };
             row.scope_line = Some(line);
         }
         // A game's sheet says it beside the name.
         if let Some(game) = title(cx.view).filter(|_| cx.view.inherit.is_some()) {
             // (Coins are the cabinet's: Settings has no such row.)
-            if !keys.is_empty() && keys != ["free_play"] && row.unavailable.is_none() {
+            let coins = keys == ["free_play"];
+            let follows = keys.iter().any(|k| !GAME_ONLY.contains(k)) || cx.own(keys);
+            if !keys.is_empty() && !coins && follows && row.unavailable.is_none() {
                 row.beside = Some(match () {
                     _ if cx.own(keys) => (true, format!("Only for {game}")),
                     _ => match cx.wider(keys) {
@@ -388,7 +393,9 @@ impl Out {
         for group in &mut self.page.groups {
             for entry in &mut group.entries {
                 if let Entry::Row(row) = entry {
-                    let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. });
+                    // (A row no game can set has nothing to say of games.)
+                    let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. })
+                        && row.scope != Scoping::EveryGame;
                     if setting && row.scope_line.is_none() && row.unavailable.is_none() {
                         row.scope_line = Some(note.to_string());
                     }
@@ -397,6 +404,9 @@ impl Out {
         }
     }
 }
+
+/// The settings Settings has no row for: a game's alone.
+const GAME_ONLY: [&str; 5] = ["pack", "link_layout", "link_audio", "link_pack", "net_delay"];
 
 /// How the mark names a kind's or a board's scope.
 fn place_name(scope: Scope) -> String {
@@ -551,6 +561,8 @@ pub struct Pages {
     /// The slot whose list is open, and the save slots' thumbnails.
     slot: Option<u8>,
     thumbs: Thumbs,
+    /// The row the panel opens on next, when it isn't the first.
+    returning: Option<&'static str>,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
@@ -587,6 +599,8 @@ pub struct Pages {
     stale: bool,
     /// The section the player last went to.
     chosen: Section,
+    /// The chapter of Game settings last gone to.
+    chapter: Option<Section>,
     toasts: Vec<Toast>,
     /// The device pictures drawn so far (None: it would not load).
     art: std::collections::HashMap<crate::figure::Art, Option<egui::TextureHandle>>,
@@ -682,10 +696,15 @@ impl Pages {
         if fresh {
             self.tune = None;
             (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, None);
-            self.kit.focus(esc::RESUME);
+            self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
         self.panel.get_or_insert(Panel::Esc);
+    }
+
+    /// The panel about to open has its focus on `row`, not the first.
+    pub fn return_to(&mut self, row: &'static str) {
+        self.returning = Some(row);
     }
 
     /// `filter` was too slow: it stays off until it is chosen again.
@@ -899,6 +918,12 @@ impl Pages {
         self.chosen
     }
 
+    /// Where Game settings opens: the chapter it was left on, the first
+    /// time the first (one that isn't there for the game gives way).
+    pub fn chapter(&self) -> Section {
+        self.chapter.unwrap_or(Section::Cabinet)
+    }
+
     /// Whether a device noticed waits to be looked at.
     pub fn has_noticed(&self) -> bool {
         self.controls.has_noticed()
@@ -931,7 +956,13 @@ impl Pages {
     /// What the side panel does with `event` itself; false: it is for a row.
     fn panel_event(&mut self, event: &Event, view: &View, actions: &mut Vec<Action>) -> bool {
         match event {
-            Event::Slot(id) => self.slot = esc::slot_of(id),
+            // (A list of one line is not asked: an empty slot is saved to.)
+            Event::Slot(id) => match esc::slot_of(id) {
+                Some(n) if view.saves.get(n as usize).and_then(Option::as_ref).is_none() => {
+                    actions.push(Action::Save(n));
+                }
+                slot => self.slot = slot,
+            },
             Event::Choose(i) if self.slot.is_some() => {
                 let n = self.slot.take().expect("just looked");
                 let info = view.saves.get(n as usize).and_then(Option::as_ref);
@@ -1093,7 +1124,8 @@ impl Pages {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
             let stopped = self.wheel.stopped();
             let wheel = controls::force_paused(&self.wheel);
-            let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel };
+            let keys = self.kit.source() == Source::Keys;
+            let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
             let side = esc::build(&cx, panel, &facts, &mut out);
             let over = match self.quitting {
                 Some(_) => Some(esc::quit_list(esc::leaving(view))),
@@ -1133,15 +1165,14 @@ impl Pages {
         }
         let Out { page, wired } = out;
         let cab = self.cab_ask.map(|_| {
-            let kept = "Save slots are kept: loading one brings its settings back.";
-            let first = match view.playing {
-                Some(_) => "The game uses this when it starts again, and the place to Continue from is dropped.",
-                None => "The place to Continue from is dropped.",
+            let sentence = match view.playing {
+                Some(_) => "This setting only works from a fresh start, so your place is lost. Your save slots stay.",
+                None => "This setting only works from a fresh start. Your save slots stay.",
             };
             Over::Question(Question {
-                title: "Change the cabinet's settings?".into(),
-                sentence: format!("{first} {kept}"),
-                buttons: ["Change it".into(), "Keep it".into()],
+                title: format!("Lose your place in {}?", title(view).unwrap_or("this game")),
+                sentence: sentence.into(),
+                buttons: ["Change it".into(), "Cancel".into()],
                 safe: 1,
             })
         });
@@ -1600,7 +1631,11 @@ impl Pages {
                         self.open_tune(tab, &on, &from);
                         continue;
                     }
-                    (self.section, self.chosen, self.fine) = (to.section, to.section, to.fine);
+                    (self.section, self.fine) = (to.section, to.fine);
+                    match view.system {
+                        Some(_) => self.chosen = to.section,
+                        None => self.chapter = Some(to.section),
+                    }
                     if let Some(at) = to.controls {
                         if let Some(joy) = joy.as_deref_mut() {
                             self.controls.close(joy);
@@ -1688,7 +1723,10 @@ impl Pages {
                 }
                 Event::Section(i) => {
                     self.section = sections[i.min(sections.len() - 1)];
-                    self.chosen = self.section;
+                    match view.system {
+                        Some(_) => self.chosen = self.section,
+                        None => self.chapter = Some(self.section),
+                    }
                     self.stale = true;
                     self.fine = None;
                     continue;
@@ -1953,13 +1991,14 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     let note = match own {
         _ if cabinet && waits => "The changes are used when the game starts again.".into(),
         _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
-        _ if cabinet => "The cabinet's own settings. Nothing here comes from Settings.".into(),
+        _ if cabinet => {
+            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
+        }
         0 => "Everything here follows Settings.".into(),
         1 => "1 setting is this game's own. The rest follow Settings.".into(),
         n => format!("{n} settings are this game's own. The rest follow Settings."),
     };
     let banner = match section {
-        Section::Cabinet => "These are the cabinet's own settings, as its operator would set them.",
         Section::Cheats => esc::CHEATS_LEAD,
         _ => "",
     };

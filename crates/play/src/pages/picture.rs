@@ -216,7 +216,7 @@ fn top(cx: &Cx, out: &mut Out) {
     let mut above = Vec::new();
     if over && cx.game() {
         let row = Row::link(super::tune::OVER, "Tune the picture", "")
-            .help("Picture style, screen filter, light, shape, frame and rendering, set on the game's own picture.");
+            .help("Picture style, screen filter, light, shape, bezel and rendering, set on the game's own picture.");
         let dock = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.tune = Some((0, "preset".into(), super::tune::OVER.into()));
@@ -447,7 +447,7 @@ fn waiting(cx: &Cx, out: &mut Out, id: (&str, &str), why: &str, help: &str, on: 
 /// A game's own row: its texture pack.
 fn pack_row(cx: &Cx, out: &mut Out) -> Entry {
     let (s, view) = (cx.s, cx.view);
-    let list = vec![(false, "None".to_string()), (true, "On".to_string())];
+    let list = vec![(false, "Off".to_string()), (true, "On".to_string())];
     let help = "Replacement textures from this game's texpack folder, if it has one.";
     let mut row = out.pick(cx, ("pack", "Texture pack"), &["pack"], list, &s.pack, help, |t, v| t.s.pack = v);
     if let (Entry::Row(row), true, Some(text)) = (&mut row, s.pack, view.pack) {
@@ -550,8 +550,8 @@ fn look_value(cx: &Cx, out: &mut Out, name: &str) -> Entry {
         // One key holds every value: the mark is for the values that differ.
         let system = cx.view.inherit.map(|i| i.system.look_tuning.get(name));
         row.changed = row.changed.take().filter(|_| system != Some(cx.s.look_tuning.get(name)));
-        if row.changed.is_none() && row.scope_line.as_deref() == Some("Kept for this game.") {
-            row.scope_line = Some("Not changed for this game.".into());
+        if row.changed.is_none() && row.scope_line.as_deref().is_some_and(|l| l.starts_with("Only for")) {
+            row.scope_line = Some("Follows Settings.".into());
         }
     }
     row

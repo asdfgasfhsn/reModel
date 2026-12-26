@@ -60,10 +60,10 @@ fn shape(cx: &Cx, out: &mut Out, hud: bool) -> Vec<Entry> {
     let shapes = shapes.iter().map(|(v, n)| (*v, n.to_string())).collect();
     // (Over a game a note under the row says what is drawn there.)
     let help = match view.playing {
-        Some(_) => "The shape of the game's picture; the frame widens to fit it.",
+        Some(_) => "The shape of the game's picture; the bezel widens to fit it.",
         None => {
-            "The shape of the game's picture; the frame widens to fit it. With a frame, Fill the screen can still \
-             mean a 4:3 picture: the frame fills the rest."
+            "The shape of the game's picture; the bezel widens to fit it. With a bezel, Fill the screen can still \
+             mean a 4:3 picture: the bezel fills the rest."
         }
     };
     let mut row = out.pick(cx, ("wide", "Screen shape"), &["wide"], shapes, &s.aspect, help, |t, v| t.s.aspect = v);
@@ -95,8 +95,11 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     }
     let auto = match (view.frame_name, view.bezel_files.first()) {
         (Some(f), _) => format!("Auto: {}", frame_name(f)),
-        (None, Some(f)) if view.frame_loading || !s.bezel => format!("Auto: {}", frame_name(f)),
-        (None, _) if view.has_bezel => "Auto: strips".to_string(),
+        // (With no game on screen, what the game would take.)
+        (None, Some(f)) if view.playing.is_none() || view.frame_loading || !s.bezel => {
+            format!("Auto: {}", frame_name(f))
+        }
+        (None, _) if view.has_bezel => "Auto: side art".to_string(),
         (None, _) => "Auto".to_string(),
     };
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
@@ -153,7 +156,7 @@ pub(super) fn fine(cx: &Cx, out: &mut Out) {
             let list = Wide::ALL.iter().map(|w| (*w, w.label().to_string())).collect();
             let mut row = out.pick(cx, id, &["bezel_wide"], list, &s.bezel_wide, help, |t, v| t.s.bezel_wide = v);
             if let (Entry::Row(row), true) = (&mut row, s.bezel_wide == Wide::Follow && view.shape.no_spans) {
-                row.scope_line = Some("This frame is made for 4:3. Plain frame gives a wider picture.".into());
+                row.scope_line = Some("This bezel is made for 4:3. A plain one gives a wider picture.".into());
             }
             row
         }

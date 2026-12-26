@@ -90,8 +90,8 @@ const CONTROLS: Controls = Controls {
         button("start", 0, 0x40, &["Enter"], &[PadButton::Start]),
         // Sequential shifter, used with the manual gearbox (pick MT by
         // holding the brake while deciding on the car select screen).
-        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
-        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
         // View buttons: view 1 zooms in and view 2 out, between two views
         // (docs/games/stcc.md): neither chooses one, so no "Next view".
         button("view1", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),

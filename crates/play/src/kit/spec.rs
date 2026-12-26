@@ -211,7 +211,7 @@ pub enum Scope {
     None,
     /// Can be a game's own.
     PerGame,
-    /// Player-wide: drawn "Same for every game".
+    /// Player-wide: a game has no value of its own for it.
     EveryGame,
 }
 
@@ -492,7 +492,7 @@ pub struct Slot {
     pub saved: Option<[String; 2]>,
     /// The picture's handle ([`super::Kit::set_picture`]).
     pub picture: Option<u64>,
-    /// What A does with it, for the hint bar; None: "Select".
+    /// What A does with it, for the hint bar; None: the kit's own word.
     pub accept: Option<&'static str>,
 }
 

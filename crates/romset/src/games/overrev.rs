@@ -80,8 +80,8 @@ pub(super) const CONTROLS: Controls = Controls {
         button("start", 0, 0x40, &["Enter"], &[PadButton::Start]),
         // Sequential shifter, used with the manual gearbox (pick MT with the
         // wheel on the gear select screen).
-        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
-        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
         // Cycles the camera: chase, cockpit, bumper.
         button("view", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),
     ],

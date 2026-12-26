@@ -98,3 +98,12 @@ fn a_version_with_no_measured_layout_has_no_table() {
     assert!(table("daytonas").is_none());
     assert!(table("indy500d").is_none());
 }
+
+#[test]
+fn every_row_offered_says_what_it_does() {
+    for t in crate::games::opsettings::TABLES {
+        for s in t.offered().filter(|s| s.id != "cab-free-play") {
+            assert!(!crate::games::opsettings::says(t.id, s.id).is_empty(), "{} {}", t.id, s.id);
+        }
+    }
+}
