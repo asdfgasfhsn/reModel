@@ -653,3 +653,24 @@ on the car select screen left and right pick the two MT cars); the pedals
 are `0x00` released (the car stays still) and `0xFF` pressed (full
 throttle, full braking).
 
+## 10. The i960's faults (all boards)
+
+From the 80960KB Programmer's Reference Manual (270567-001, ch. 9) and by running the games.
+
+The chip handles a fault by calling a procedure from the **fault table**, whose address it reads from the PRCB (+40) when it initialises. Each type has two words; the arithmetic entry is at +24. A local-procedure entry (low bits 00) is called like a procedure: a 48-byte fault record goes on the current stack (process controls at +32, arithmetic controls +36, type and subtype +40, the faulting instruction's address +44), a frame is opened above it with return status `001`, and `ret` restores the arithmetic controls (and, in supervisor mode, the process controls). A system-procedure entry (low bits 10) names a procedure in the system procedure table instead.
+
+For the **arithmetic zero-divide** (`divo`, `divi`, `remo`, `remi`, `modi`, `ediv`) the manual says the fault comes before the instruction runs (no change of control flow of its own) and the saved IP is the next instruction: so the destination keeps its value and the handler's `ret` goes on after the divide.
+
+reModel delivers that one fault, when the table gives it a local-procedure handler that can reach a `ret` (itself, and through the procedures it calls). Anything else stops the run with `Fault`, as before, and so does every other fault. Unlike the chip it reads the table's address when the fault comes, not at initialisation (no game is known to change it; `zerogun` clears its PRCB, so there a zero-divide finds no table and stops). The time the chip takes to enter the handler is not known and not charged.
+
+What each set's arithmetic entry is, read after boot (*confirmed by running them*):
+
+| Sets | Handler | A zero-divide |
+|---|---|---|
+| `vf2`, `fvipers`, `schamp` | prints into RAM and returns | goes on |
+| `srallyc`, `manxtt`, `manxttc`, `stcc` | returns, after a delay or a saved state | goes on |
+| `daytona`, `desert`, `bel` | a system-procedure entry naming an empty procedure | stops |
+| `vcop2` | none (0) | stops |
+| the other 2A-CRX, 2B and 2C sets | stays in a loop, most after printing | stops |
+
+`vf2`'s handlers print with a routine that takes its format string from after the `balx` and returns past it, and reads widths with `dmovt`: the condition code is 000 for a digit and 010 otherwise, as the instruction's page has it (chapter 6's overview says the reverse; the game's `dmovt; bo` leaving the loop on a non-digit agrees with the page).

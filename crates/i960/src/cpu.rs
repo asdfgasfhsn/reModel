@@ -14,8 +14,10 @@
 //! - fp0-fp3 hold `f64` rather than 80-bit extended values.
 //! - A NaN an operation gives is made here ([`Cpu::nan_result`]), not left to
 //!   the host's processor or its maths library, which differ in it.
-//! - Faults stop execution with `Stop::Fault` instead of entering the fault
-//!   table; the handlers in this ROM only print a message and halt.
+//! - One fault is delivered to the game: the arithmetic zero-divide
+//!   ([`Cpu::zero_divide`]), when the game's fault table gives it a handler
+//!   that returns. Every other fault stops execution with `Stop::Fault`, as
+//!   does a zero-divide the game could not go on from.
 
 use crate::cost::{Costs, Meter, LINES};
 use crate::{decode, Flow, Insn, InsnRef, MemRef, Operand};
@@ -84,6 +86,69 @@ const PC_RESET: u32 = PC_PRIORITY_MASK | PC_INTERRUPTED | PC_SUPERVISOR;
 const CC_GREATER: u32 = 0b001;
 const CC_EQUAL: u32 = 0b010;
 const CC_LESS: u32 = 0b100;
+
+/// Whether the procedure at `start` can reach a `ret` of its own: a handler
+/// that says what happened and then stays there, itself or in a procedure
+/// it calls (`dynabb97`'s), can not. `known` holds the procedures already
+/// looked at (one being looked at counts as returning); calls by address
+/// only are followed. A `bal` comes back to the next word or past a string
+/// written after it (`vf2`'s handlers print that way: the routine returns
+/// to the word after the string's NUL).
+fn returns(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32, bool>) -> bool {
+    if let Some(&r) = known.get(&start) {
+        return r;
+    }
+    if known.len() >= 64 {
+        return true;
+    }
+    known.insert(start, true);
+    let r = reaches_ret(bus, start, known);
+    known.insert(start, r);
+    r
+}
+
+fn reaches_ret(bus: &impl Bus, start: u32, known: &mut std::collections::HashMap<u32, bool>) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![start];
+    while let Some(a) = todo.pop() {
+        if seen.len() >= 1024 || !seen.insert(a) || bus.fetch(a).is_none() {
+            continue;
+        }
+        let insn = decode(a, |x| bus.fetch(x));
+        match insn.flow {
+            Flow::Return => return true,
+            Flow::Jump(t) => todo.push(t),
+            Flow::Branch(t) => todo.extend([t, insn.next()]),
+            Flow::IndirectJump | Flow::Invalid => {}
+            Flow::Next | Flow::CondFault | Flow::SysCall | Flow::IndirectCall => todo.push(insn.next()),
+            Flow::Call(t) => {
+                if returns(bus, t, known) {
+                    todo.push(insn.next());
+                }
+            }
+            Flow::Link(_) | Flow::IndirectLink => {
+                todo.push(insn.next());
+                todo.extend(past_string(bus, insn.next()));
+            }
+        }
+    }
+    false
+}
+
+/// The word after the text at `at`, if there is text there: printable
+/// characters ending in a NUL.
+fn past_string(bus: &impl Bus, at: u32) -> Option<u32> {
+    for i in 0..128 {
+        let a = at.wrapping_add(i);
+        let c = (bus.fetch(a & !3)? >> (8 * (a & 3))) as u8;
+        match c {
+            0 if i > 0 => return Some((a | 3).wrapping_add(1)),
+            b' '..=b'~' | b'\n' | b'\r' | b'\t' => {}
+            _ => return None,
+        }
+    }
+    None
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaultKind {
@@ -322,6 +387,45 @@ impl Cpu {
         self.pc =
             (self.pc & !(PC_PRIORITY_MASK | PC_TRACE)) | (level << PC_PRIORITY_SHIFT) | PC_INTERRUPTED | PC_SUPERVISOR;
         self.ip = handler;
+    }
+
+    /// The divide at `at` has a zero divisor: the arithmetic zero-divide
+    /// fault (80960KB Programmer's Reference Manual, 270567-001, ch. 9).
+    /// The divide is not executed, so its destination is as it was, and the
+    /// handler's `ret` goes on at `next`. The implicit call of a
+    /// local-procedure entry: a 48-byte fault record on the current stack
+    /// (process controls at +32, arithmetic controls at +36, type and
+    /// subtype at +40, the divide's address at +44), then a frame above it
+    /// with return status 001, from which `ret` restores the arithmetic
+    /// controls.
+    ///
+    /// An error, stopping as before, if the game has no handler it could
+    /// come back from: no table, no entry, one of the system-procedure kind
+    /// (none seen), or a handler with no `ret` to reach.
+    ///
+    /// The chip reads the table's address from the PRCB when it initialises
+    /// and keeps it; here it is read when needed, so that save states keep
+    /// their form.
+    #[cold]
+    fn zero_divide(&mut self, bus: &mut impl Bus, at: u32, next: u32) -> Result<(), FaultKind> {
+        /// The arithmetic faults' entry: type 3, two words an entry.
+        const ENTRY: u32 = 3 * 8;
+        /// Type 3 (arithmetic), subtype 2 (zero-divide), no flags.
+        const KIND: u32 = 0x0003_0002;
+        let table = bus.read32(self.prcb.wrapping_add(40));
+        let handler = if table == 0 { 0 } else { bus.read32(table.wrapping_add(ENTRY)) };
+        if handler == 0 || handler & 3 != 0 || !returns(bus, handler, &mut Default::default()) {
+            return Err(FaultKind::ZeroDivide);
+        }
+        let fp = (self.r[SP].wrapping_add(48 + 63)) & !63;
+        let (pc, ac) = (self.pc, self.ac);
+        self.push_frame(bus, next, fp, 1);
+        bus.write32(fp - 16, pc);
+        bus.write32(fp - 12, ac);
+        bus.write32(fp - 8, KIND);
+        bus.write32(fp - 4, at);
+        self.ip = handler;
+        Ok(())
     }
 
     /// Save the current frame's locals in the cache and open a new frame
@@ -846,6 +950,16 @@ impl Cpu {
                     self.set_cc(CC_EQUAL);
                 }
             }
+            // dmovt: move, and test the low byte for an ASCII digit. The
+            // instruction's page (270567-001, p. 11-56) gives 000 for a
+            // digit and 010 otherwise, chapter 6's overview the reverse;
+            // `vf2` reads numbers with `dmovt; bo`, leaving on a
+            // non-digit, as the page has it.
+            0x644 => {
+                let v = s1();
+                self.set(&ops[1], v);
+                self.set_cc(if (v as u8).is_ascii_digit() { 0 } else { CC_EQUAL });
+            }
             0x645 => {
                 let (mask, src) = (s1(), s2());
                 let old = self.ac;
@@ -897,7 +1011,7 @@ impl Cpu {
             0x671 => {
                 let divisor = s1() as u64;
                 if divisor == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 let lo = match ops[1] {
                     Operand::Reg(r) => r as usize,
@@ -912,14 +1026,14 @@ impl Cpu {
             0x708 | 0x70b => {
                 let (a, b) = (s1(), s2());
                 if a == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 dst3!(if full == 0x70b { b / a } else { b % a })
             }
             0x748 | 0x749 | 0x74b => {
                 let (a, b) = (s1() as i32, s2() as i32);
                 if a == 0 {
-                    return Err(FaultKind::ZeroDivide);
+                    return self.zero_divide(bus, insn.addr, next);
                 }
                 let v = match full {
                     0x74b => b.wrapping_div(a),

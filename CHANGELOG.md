@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board.
+
 ## 0.26.1 (2026-12-26): stronger wheel force, and less memory
 
 **Tried on one real wheel so far:** a Logitech G29 on Windows 10 moved in the earlier, weaker test. The new strengths, and force in a race, have not been tried on any wheel. Keep your thumbs outside the spokes and a hand near the plug: if reModel crashes while the wheel is pushing, the push may stay on until the power is cut (#25).
