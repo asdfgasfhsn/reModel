@@ -1,37 +1,27 @@
 //! The Esc menu on the kit's side panel, and its short page, Save slots
 //! (and the rows of Game settings' Cheats chapter).
 
-use super::{sound, tune, Cx, Did, Keys, Out, Target, Wired};
+use super::{sound, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
-use crate::menu::{Action, View, SLOTS};
+use crate::menu::{Action, SLOTS};
 use crate::saves::{self, SlotInfo};
 
 /// The kit's picture handles for the slots' thumbnails start here.
 pub(super) const SLOT_PICTURE: u64 = 10;
 /// The rows the panel's focus is put on.
 pub(super) const RESUME: &str = "resume";
-const QUIT: &str = "quit";
 /// The row to photo mode.
 pub(crate) const PHOTO: &str = "photo";
 /// The row to Settings.
 pub(super) const SYSTEM: &str = "remodel-settings";
 
-/// "Quit reModel?" and what becomes of a game by leaving it (`lead`, empty
-/// with none). Focus starts on Stay, so B twice never quits.
-pub(super) fn quit_list(lead: &str) -> Over {
+/// "Quit reModel?", over the launcher. Focus starts on Stay, so B twice never
+/// quits.
+pub(super) fn quit_list() -> Over {
     let items = vec![ListItem::choice("Quit", "", false), ListItem::choice("Stay", "", false)];
-    let list = List { title: "Quit reModel?".into(), lead: lead.into(), items, start: Some(1), ..List::default() };
+    let list = List { title: "Quit reModel?".into(), items, start: Some(1), ..List::default() };
     Over::List(list)
-}
-
-/// The line under [`quit_list`]'s title over a game.
-pub(super) fn leaving(view: &View) -> &'static str {
-    match view {
-        v if v.running => "The other players go on without you.",
-        v if v.kept => "Your place is kept: Continue picks it up.",
-        _ => "",
-    }
 }
 
 /// Which of the side panel's pages shows.
@@ -150,7 +140,7 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
     let key = |name: &'static str| if facts.keys { name } else { "" };
-    let mut top = vec![
+    let top = vec![
         act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume),
         act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)),
         match view.saves.first().is_some_and(Option::is_some) {
@@ -159,28 +149,17 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         },
         to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots),
     ];
+    let mut middle = Vec::new();
     // Not in link play (one machine's picture) or a network game (the others
     // would wait).
     if view.link.is_none() && !view.running {
-        top.push(act(out, Row::action(PHOTO, "Photo mode", key("F8"), false), || Action::Photo));
+        middle.push(act(out, Row::action(PHOTO, "Photo mode", key("F8"), false), || Action::Photo));
     }
-    let mut middle = Vec::new();
     if facts.stopped {
         middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
     } else if let Some(state) = &facts.wheel {
         middle.push(Entry::Row(Row::info(WHEEL, "Wheel force", state)));
     }
-    let picture = Row::link(tune::PANEL, "Tune the picture", "");
-    out.wired.push(Wired {
-        id: tune::PANEL.into(),
-        keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| {
-            if matches!(did, Did::Activate) {
-                t.tune = Some((0, "preset".into(), tune::PANEL.into()));
-            }
-        }),
-    });
-    middle.push(Entry::Row(picture));
     // (A game with a music board has the effects' level here.)
     middle.extend(borrowed(cx, out, sound::build, &["sfx_db"]));
     let game = Row::link("settings", "Game settings", "");
@@ -190,11 +169,7 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
     });
     middle.push(Entry::Row(game));
-    // (The panel has three blocks: the game's ways out close this game's.)
-    middle.push(act(out, Row::action("reset", "Reset game", "", true), || Action::Reset));
-    middle.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
-    let mut last = Vec::new();
-    let mut settings = Row::link(SYSTEM, "reModel settings", "");
+    let mut settings = Row::link(SYSTEM, "Settings", "");
     if let Some(n) = facts.waiting.filter(|n| *n > 0) {
         settings.control =
             Control::Link { value: "to set up".into(), chevron: true, confirm: false, attention: Some(n) };
@@ -204,20 +179,8 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         keys: &[],
         act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
-    last.push(Entry::Row(settings));
-    out.wired.push(Wired {
-        id: "report".into(),
-        keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| t.report |= matches!(did, Did::Activate)),
-    });
-    last.push(Entry::Row(Row::link("report", "Report a problem", "")));
-    out.wired.push(Wired {
-        id: QUIT.into(),
-        keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| t.ask_quit |= matches!(did, Did::Activate)),
-    });
-    last.push(Entry::Row(Row::link(QUIT, "Quit reModel", "")));
-    vec![top, middle, last]
+    let games = act(out, Row::action("games", "Back to games", "", false), || Action::Games);
+    vec![top, middle, vec![Entry::Row(settings), games]]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {

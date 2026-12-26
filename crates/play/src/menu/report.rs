@@ -199,10 +199,16 @@ impl Menu {
         self.report.entered = false;
     }
 
+    /// The report is about no game: from the launcher's Settings. Settings
+    /// opened over a game is still that game's.
+    fn no_game(&self) -> bool {
+        self.system && !self.over_game
+    }
+
     /// Read the files for step 2 (keeping the ticks of those already there).
     fn enter_items(&mut self, settings: &GameSettings, view: &View) {
         let data = crate::settings::data_dir();
-        let game = if self.system { None } else { view.game.map(|g| (g.id, g.title)) };
+        let game = if self.no_game() { None } else { view.game.map(|g| (g.id, g.title)) };
         let (picture, sound, speed) = summary(settings, view.game);
         let how = if game.is_some() { format!("picture {picture}, {sound}, speed {speed}") } else { String::new() };
         let redact = Redactor::current();
@@ -417,7 +423,7 @@ impl Menu {
 
     fn save_report(&mut self, view: &View) {
         let data = crate::settings::data_dir();
-        let game = if self.system { None } else { view.game.map(|g| g.id) };
+        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
         let result = report::save(&data, game, &self.report.items, &self.report.ticked);
         match &result {
             Ok(p) => println!("report        saved {}", Redactor::current().apply(&p.display().to_string())),
@@ -471,7 +477,7 @@ impl Menu {
         rows.push(Row::action("copy", "Copy summary", "", false));
         let url = if self.report.show_url { "Shown" } else { "" };
         rows.push(Row::action("url", "Web address", url, false));
-        let game = if self.system { None } else { view.game.map(|g| g.id) };
+        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
         let hw = report::facts().hardware();
         let form = [
             format!("Version {}", remodel_version::VERSION),
@@ -503,7 +509,7 @@ impl Menu {
     }
 
     fn saved_event(&mut self, ctx: &egui::Context, event: Event, view: &View) {
-        let game = if self.system { None } else { view.game.map(|g| g.id) };
+        let game = if self.no_game() { None } else { view.game.map(|g| g.id) };
         match event {
             Event::Activate(id) if id == "gh" => {
                 let u = report::issue_url_for(self.report.kind, game);

@@ -56,8 +56,8 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Esc menu > Report a problem** (in the launcher: Settings >
-System > Report a problem) gathers what a report needs into one zip
+**Settings > System > Report a problem** (from the Esc menu or the
+launcher) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
@@ -311,8 +311,8 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). Quit from the last row of the Esc menu (**Quit reModel**, which
-asks first), or let Steam's Exit game or a front end stop it: either way its
+`vf2`, ...). To quit, choose **Back to games** (the Esc menu's last row), then
+B and **Quit**, or let Steam's Exit game or a front end stop it: either way its
 records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
@@ -2299,8 +2299,8 @@ anti-aliasing and the rest); they show in the game.
 the hint bar's **Quit** there (the button of that name where no ROMs are
 found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
 and B or Esc closes the question, so pressing twice never quits; anywhere
-deeper in the launcher they go back a level. In a game it is the Esc menu's
-last row. The window's close button, a desktop shortcut, a signal, and on a
+deeper in the launcher they go back a level. In a game, choose **Back to
+games** first. The window's close button, a desktop shortcut, a signal, and on a
 Mac Cmd+Q, the Dock's Quit and logging out quit without asking; the place and
 the game's saved memory are kept then too. The browser build has no quit: close the tab.
 
@@ -2480,7 +2480,7 @@ or the menu over a game, left from the pad:
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
 `--quick-save-at F` and `--quick-load-at F` press F5 and F9 at game frame F,
-and `--reset-at F` chooses the menu's Reset game there (each between
+and `--reset-at F` chooses the menu's Start the game over there (each between
 frames, once; `--frames` then counts from the reset); in link play the log
 gives the combined state hash at the save and the load.
 The launcher is drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
@@ -2597,7 +2597,7 @@ hub's and the board flags (`started`, `master`, which the machines' own state do
 carry), as a normal save file whose tail is the other machines' (so
 `remodel link-run --save-at` and the player agree about what the set is);
 loading it resumes the race exactly: the same inputs from there give the same
-combined hash as an unbroken run. Reset game and Back to games keep the
+combined hash as an unbroken run. Start the game over and Back to games keep the
 player count. A load keeps the session's own hub set-up (the game's link RAM
 geometry, the leaver's ghost: `LinkHub::set_up_as`), which the saved hub
 state leaves out; before 2026-12-22 a load fell back to the defaults
@@ -3253,7 +3253,7 @@ rows in the menu are greyed during a game; the settings are saved for
 single-player games, and stay off in network games),
 temporal anti-aliasing (the row stays, but the game is drawn without it: there is
 no motion recording, as in link play), texture packs' temporal parts, the bezel and photo mode as there, and
-**save states, quick save/load, Continue and Reset game**: the machines
+**save states, quick save/load, Continue and Start the game over**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
 are the master's and nothing of your own (EEPROM, resume state) is written.
 **Esc** opens the menu over the game, but a network game doesn't pause:
@@ -3558,7 +3558,7 @@ too" shows; select it again within four seconds. The player then:
    linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state),
    and it drops the set's line from `play-times.txt`;
 2. with the game running, **drops the session without saving it** and starts
-   the game from power-on, as Reset game does, so the new session reads no file
+   the game from power-on, as Start the game over does, so the new session reads no file
    and the game starts from its own defaults (and nothing writes the old
    settings back). The toast says "Factory settings restored";
 3. from the launcher, with no game running, only deletes, and says the same.
@@ -4055,22 +4055,23 @@ redrawing when nothing changes (`docs/photo-mode.md`).
 
 The rows, in three blocks:
 
-- **Resume** (Esc), **Quick save** (F5), **Quick load** (F9), **Save slots**
-  (how many are used) and **Photo mode** (F8: `docs/photo-mode.md`; not in
-  link play or a network game).
-- **Tune the picture**, which opens the tuning dock over the game (below,
-  "Tuning over the game"); **Volume** ("Effects" for a game with a music
-  board), changed where it stands; **Game settings** (this game's own);
-  **Reset game** (press it twice: the game starts again from power-on,
-  keeping its EEPROM) and **Back to games**.
-- **reModel settings** (Settings, for every game; marked while a device waits
-  to be set up), **Report a problem** (below, "Reporting a problem") and
-  **Quit reModel**.
+- **Resume** (Esc), **Quick save** (F5), **Quick load** (F9) and **Save
+  slots** (how many are used).
+- **Photo mode** (F8: `docs/photo-mode.md`; not in link play or a network
+  game), **Volume** ("Effects" for a game with a music board), changed where
+  it stands, and **Game settings** (this game's own). Opened over a game for
+  the first time, Game settings starts on **Picture and sound**, whose first
+  row is **Tune the picture**.
+- **Settings** (for every game; marked while a device waits to be set up) and
+  **Back to games**.
 
-The **Test menu** is under Game settings, Cabinet (it asks for a second press;
-it ends the game in progress), **Cheats** is a chapter of Game settings (for a
-game whose poke table has cheats; not in a network or link game) and
-**Players** is one too (a game with more than one seat, not a network game).
+Under Game settings, **Cabinet** has the **Test menu**, **Factory settings**
+and, last, **Start the game over** (press it twice: the game starts again from
+power-on, keeping its records, settings and save slots; not in a network
+game). **Cheats** is a chapter of Game settings too (for a game whose poke
+table has cheats; not in a network or link game), and so is **Players** (a game
+with more than one seat, not a network game). **Report a problem** is under
+Settings, System. To quit reModel, go **Back to games** and press B.
 
 The rows name their keys while the keyboard was last used, and **Quick load**
 is greyed ("None yet") with nothing quick saved.
@@ -4101,7 +4102,7 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   line has no row. A cheat holds a value in the game's RAM, written before
   every frame as a tour's held `poke=` is; it never touches the game's
   settings or EEPROM, and nothing is shown over the game while one is on.
-  Cheats are **off each time a game starts** (a new game, Reset game); the
+  Cheats are **off each time a game starts** (a new game, Start the game over); the
   menu's state is not kept between runs. A save state made with one on is
   marked: its slot shows a "Cheats" tag and the cheats' names, and loading
   it (a slot, Quick load, Continue) turns exactly those back on, as loading
@@ -4122,7 +4123,7 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
 There are two places, and they don't mix. **Settings** is reModel and this
 machine: what every game starts from. It opens from the launcher's Settings
-plate, and from the Esc menu's **reModel settings**. **Game settings** is one
+plate, and from the Esc menu's **Settings**. **Game settings** is one
 game: it opens from the game's page and from the Esc menu's **Game settings**,
 and what you change there is that game's alone.
 
@@ -4243,8 +4244,8 @@ the game has a use for it:
   again restores the last custom values of that game (kept while reModel
   runs, not in the files).
 
-  **Tuning over the game.** The pause menu's **Tune the picture**, and **Tune the
-  picture** at the top of Game settings > Picture and sound, open a dock along the bottom of
+  **Tuning over the game.** **Tune the picture**, at the top of Game settings > Picture and sound over a
+  game, opens a dock along the bottom of
   the picture. The search (below) opens it on the setting chosen. **B** (Esc)
   goes back to where it was opened from. Searching for one of a CRT filter's
   controls with the filter off opens the dock on Screen filter and says so. The game stays as the menu had it:
@@ -4407,12 +4408,9 @@ the game has a use for it:
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
-- **Quit reModel** (the last row): asks **Quit reModel?** first (**Quit**,
-  or **Stay**, which has the focus; B closes it), then leaves as Back to
-  games does (the EEPROM, a resume state, recordings and settings) and
-  closes. A line says what becomes of the game: your place is kept for
-  Continue, or in a network game the others play on without you. Link play
-  and a scripted run keep no place, and it says nothing.
+- **Quitting from a game**: **Back to games** (the menu's last row) leaves the
+  game, keeping the EEPROM, a resume state, recordings and settings; B there
+  asks **Quit reModel?**.
 
 ### Choosing the ROM folder
 

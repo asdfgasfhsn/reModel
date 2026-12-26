@@ -205,7 +205,6 @@ struct Target<'a, 'p> {
     ask_factory: bool,
     /// A cabinet setting was chosen: its row and choice.
     cab: Option<(&'static str, usize)>,
-    ask_quit: bool,
     /// Open the screen filters' list.
     filters: bool,
     /// A screen filter was chosen (one turned off as too slow is tried
@@ -216,7 +215,6 @@ struct Target<'a, 'p> {
     panel: Option<Panel>,
     settings: bool,
     system: bool,
-    report: bool,
 }
 
 impl Target<'_, '_> {
@@ -483,7 +481,6 @@ pub enum Leave {
     Settings,
     /// From the Esc panel to Settings, reModel's own.
     System,
-    Report,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -534,15 +531,6 @@ impl ViewTap {
     }
 }
 
-/// Where "Quit reModel?" was asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Quitting {
-    /// From the Esc panel's row, over the game.
-    Game,
-    /// From the launcher's first page, which shows underneath.
-    Launcher,
-}
-
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
@@ -585,7 +573,7 @@ pub struct Pages {
     /// A change to them is asking, the first time.
     cab_ask: Option<(&'static str, usize)>,
     /// "Quit reModel?" is up.
-    quitting: Option<Quitting>,
+    quitting: bool,
     /// The pad's presses for the next frame, each with whether it repeats.
     pad: Vec<(Nav, bool)>,
     controls: Controls,
@@ -663,7 +651,7 @@ impl Pages {
         self.tune = None;
         (self.panel, self.slot) = (None, None);
         (self.fine, self.filters) = (None, false);
-        (self.asking, self.quitting) = (false, None);
+        (self.asking, self.quitting) = (false, false);
         self.controls.fresh();
         self.kind = None;
         (self.stand_in, self.stale) = (None, true);
@@ -696,7 +684,7 @@ impl Pages {
     pub fn show_panel(&mut self, fresh: bool, pad: bool) {
         if fresh {
             self.tune = None;
-            (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, None);
+            (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, false);
             self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
@@ -783,11 +771,11 @@ impl Pages {
     /// Ask "Quit reModel?" over the launcher, which shows underneath.
     pub fn ask_quit(&mut self, pad: bool) {
         self.open(Section::System, pad);
-        self.quitting = Some(Quitting::Launcher);
+        self.quitting = true;
     }
 
     pub fn quitting(&self) -> bool {
-        self.quitting.is_some()
+        self.quitting
     }
 
     /// The launcher's header stands over the page: see
@@ -826,7 +814,7 @@ impl Pages {
         self.tune = None;
         self.thumbs.clear();
         self.pad.clear();
-        (self.asking, self.quitting) = (false, None);
+        (self.asking, self.quitting) = (false, false);
         self.cab_ask = None;
         self.caught.clear();
         self.back = None;
@@ -925,6 +913,12 @@ impl Pages {
         self.chapter.unwrap_or(Section::Cabinet)
     }
 
+    /// The same, opened over a running game: the first time on Picture and
+    /// sound, which is what one is after there.
+    pub fn chapter_in_play(&self) -> Section {
+        self.chapter.unwrap_or(Section::Picture)
+    }
+
     /// Whether a device noticed waits to be looked at.
     pub fn has_noticed(&self) -> bool {
         self.controls.has_noticed()
@@ -994,8 +988,7 @@ impl Pages {
     fn open_tune(&mut self, tab: usize, on: &str, from: &str) {
         let tune = Tune::new(tab, from, self.panel.is_none());
         self.tune = Some(tune);
-        // (The Esc panel's row lands on the cell last left.)
-        if from != tune::PANEL {
+        if !on.is_empty() {
             self.kit.focus(on);
         }
     }
@@ -1118,8 +1111,8 @@ impl Pages {
             }
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
-        if self.quitting == Some(Quitting::Launcher) {
-            return (Screen { layout: Layout::Under, over: Some(esc::quit_list("")) }, out.wired);
+        if self.quitting {
+            return (Screen { layout: Layout::Under, over: Some(esc::quit_list()) }, out.wired);
         }
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
@@ -1128,10 +1121,7 @@ impl Pages {
             let keys = self.kit.source() == Source::Keys;
             let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
             let side = esc::build(&cx, panel, &facts, &mut out);
-            let over = match self.quitting {
-                Some(_) => Some(esc::quit_list(esc::leaving(view))),
-                None => self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0),
-            };
+            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
             return (Screen { layout: Layout::Side(side), over }, out.wired);
         }
         match self.section {
@@ -1444,18 +1434,16 @@ impl Pages {
         let over_ours = self.find.is_some() || self.filters;
         for event in shown.events {
             // The question has all there is to do while it is up.
-            if let Some(over) = self.quitting {
+            if self.quitting {
                 match event {
                     // Its first item is Quit; Stay, B and Esc close it.
                     Event::Choose(0) => actions.push(Action::Quit),
                     Event::Choose(_) | Event::Close | Event::Back => {
-                        if over == Quitting::Launcher {
-                            leave = Some(Leave::Back);
-                        }
+                        leave = Some(Leave::Back);
                     }
                     _ => continue,
                 }
-                self.quitting = None;
+                self.quitting = false;
                 continue;
             }
             if event == Event::Activate(PLAYERS.into()) {
@@ -1667,14 +1655,12 @@ impl Pages {
             fine: false,
             ask_factory: false,
             cab: None,
-            ask_quit: false,
             filters: false,
             chose: None,
             tune: None,
             panel: None,
             settings: false,
             system: false,
-            report: false,
         };
         let mut changed = false;
         // What the dock changes, for View.
@@ -1850,10 +1836,6 @@ impl Pages {
             self.filters = true;
             ctx.request_repaint();
         }
-        if target.ask_quit {
-            self.quitting = Some(Quitting::Game);
-            ctx.request_repaint();
-        }
         let open = target.tune.take();
         if let Some(panel) = target.panel {
             self.panel = Some(panel);
@@ -1863,9 +1845,6 @@ impl Pages {
         }
         if target.system {
             leave = Some(Leave::System);
-        }
-        if target.report {
-            leave = Some(Leave::Report);
         }
         self.asking |= target.ask_factory;
         if let Some((id, n)) = target.cab {

@@ -438,7 +438,7 @@ usage: remodel-play [options]
   --quick-save-at F, --quick-load-at F
                      as F5 or F9 pressed at frame F (link play says the
                      combined state hash at each)
-  --reset-at F       as the menu's Reset game chosen at frame F; --frames
+  --reset-at F       as the menu's Start the game over chosen at frame F; --frames
                      then counts from the reset
   --no-splash        don't show the logo at startup
   --input SCRIPT     scripted inputs, as for `remodel run` (for timing runs),
@@ -735,7 +735,7 @@ struct Options {
     frames: Option<u64>,
     /// `--quick-save-at F`, `--quick-load-at F`: F5 and F9 at frame F.
     quick_at: (Option<u64>, Option<u64>),
-    /// `--reset-at F`: the menu's Reset game at frame F.
+    /// `--reset-at F`: the menu's Start the game over at frame F.
     reset_at: Option<u64>,
     /// `--input`, parsed against the game's inputs when it starts.
     input: Option<String>,
@@ -4356,7 +4356,6 @@ impl Play {
                 pad: controls::PadLive::default(),
                 link: None,
                 running: false,
-                kept: !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none(),
                 cheats: &cheats,
                 rumble,
             };
@@ -6512,7 +6511,7 @@ impl Play {
     }
 
     /// `--quick-save-at F`, `--quick-load-at F`, `--reset-at F`: F5, F9 or
-    /// the menu's Reset game at frame F, between frames, each once. True if
+    /// the menu's Start the game over at frame F, between frames, each once. True if
     /// the game is now elsewhere (a load or a reset).
     fn scripted_due(&mut self) -> bool {
         let Some(f) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return false };
@@ -7295,10 +7294,6 @@ impl Play {
                 pad: pad_live,
                 link: self.session.as_ref().and_then(|s| s.link.as_ref()).map(|l| l.n()),
                 running: self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview),
-                kept: self
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none()),
                 cheats: &cheats,
                 rumble,
             };
@@ -7651,7 +7646,7 @@ impl Play {
         }
     }
 
-    /// Start the game again from power-on (the menu's Reset game), keeping
+    /// Start the game again from power-on (the menu's Start the game over), keeping
     /// its EEPROM but not its resume state.
     fn reset_game(&mut self) {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
@@ -8303,7 +8298,6 @@ impl Play {
             pad: pad_live,
             link: None,
             running: false,
-            kept: false,
             cheats: &[],
             rumble,
         };
@@ -11011,7 +11005,6 @@ mod menu_close_tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
-                kept: false,
                 cheats: &[],
                 rumble: Default::default(),
             };

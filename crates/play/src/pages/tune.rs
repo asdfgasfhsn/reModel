@@ -25,7 +25,6 @@ const SMOOTHING_KEYS: Keys = &["aa", "temporal"];
 pub(super) const OVER: &str = "tune-over";
 /// The Rendering tab's place.
 pub(super) const RENDERING: usize = 4;
-pub(super) const PANEL: &str = "picture";
 
 /// A change the dock made, for View to take back.
 pub(super) struct Undo {

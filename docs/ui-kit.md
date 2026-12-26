@@ -225,9 +225,8 @@ all six sizes from what was painted.
 
 ## What goes on a page
 
-- **A section only where it has a job.** Over a game there is no System (the
-  Esc panel has Report a problem). From the launcher there is no Game unless
-  the game plays linked; the rows for testing then stand at the foot of
+- **A section only where it has a job.** From the launcher there is no Game
+  unless the game plays linked; the rows for testing then stand at the foot of
   System.
 - **Hide what can't apply here** (link play rows outside a link game, frame
   rows with no art). Grey out only what the player can make available from the
@@ -265,19 +264,17 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 ## The Esc panel
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
-Save slots, Photo mode, Cheats; Picture, Volume, Settings; Reset game,
-Report a problem, Back to games, Quit reModel (which asks: an overlay list,
-focus on Stay): at most 13
-rows, 4 apart so the focus ring stays off their text. Save slots and Cheats
-are pages of the same panel.
+Save slots; Photo mode, Volume, Game settings; Settings, Back to games: nine
+rows (ten with a wheel's force), 4 apart so the focus ring stays off their
+text. Save slots is a page of the same panel. A side panel may hold up to 13
+rows.
 
 - Volume is the settings' own row, borrowed, so it changes the same way in
-  both places. Picture is a link: it opens the live dock.
+  both places.
 - A on a slot's card opens the overlay list titled by the slot: **Load** and
   **Save over this slot**, or for an empty slot **Save here** alone (Load is
   left out, not greyed). Focus starts on the first of them. Saving over a
   used slot does not ask.
-- Cheats' note is the page's one line under the heading (`SidePanel::lead`).
 
 ## The live dock
 

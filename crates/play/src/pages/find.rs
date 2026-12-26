@@ -5,7 +5,7 @@ use super::Section;
 use crate::kit::spec::{List, ListItem};
 
 /// The names rows had, for those who know them.
-const OLD_NAMES: [(&str, &str); 19] = [
+const OLD_NAMES: [(&str, &str); 20] = [
     ("temporal", "temporal smoothing"),
     ("shading", "lighting"),
     ("bloom", "glow"),
@@ -21,6 +21,7 @@ const OLD_NAMES: [(&str, &str); 19] = [
     ("lighting", "bezel lighting frame"),
     ("bezel_wide", "bezel fit frame"),
     ("free_play", "coins free play"),
+    ("reset", "reset game"),
     ("operator", "operator menu"),
     ("link_layout", "link play layout"),
     ("link_audio", "link play sound"),

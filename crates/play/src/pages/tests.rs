@@ -86,7 +86,6 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
             _ => None,
         },
         running: from == From::Network,
-        kept: false,
         cheats: if playing { &cheats } else { &[] },
         rumble: Default::default(),
     };
@@ -359,18 +358,12 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
         out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
     }
-    // "Quit reModel?" over the panel and over the launcher.
-    (pages.panel, pages.slot) = (Some(Panel::Esc), None);
-    for (name, from, quitting) in [
-        ("real-quit", From::Game, super::Quitting::Game),
-        ("real-quit-network", From::Network, super::Quitting::Game),
-        ("real-quit-launcher", From::Game, super::Quitting::Launcher),
-    ] {
-        pages.quitting = Some(quitting);
-        let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
-        out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
-    }
-    pages.quitting = None;
+    // "Quit reModel?" over the launcher.
+    (pages.panel, pages.slot) = (None, None);
+    pages.quitting = true;
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
+    out.push(("real-quit-launcher".into(), build(&mut pages, &scene, (Section::Picture, None)).0));
+    pages.quitting = false;
     // The live dock over the game.
     (pages.panel, pages.slot) = (None, None);
     for (name, tab, compare) in [
@@ -381,7 +374,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         ("real-dock-rendering", 4, false),
         ("real-dock-compare", 0, true),
     ] {
-        let mut tune = super::tune::Tune::new(tab, "picture", false);
+        let mut tune = super::tune::Tune::new(tab, super::tune::OVER, false);
         tune.compare = compare;
         pages.tune = Some(tune);
         let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
@@ -990,7 +983,7 @@ fn the_fullest_pause_menu_needs_no_scrolling() {
         let s = crate::theme::scale_for(size.y);
         let row = |id: &str| kit.row_rect(id).unwrap_or_else(|| panic!("{size:?}: no row {id}"));
         row("wheel-force");
-        assert!(row("quit").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("quit"));
+        assert!(row("games").bottom() <= size.y - 48.0 * s, "{size:?}: {:?}", row("games"));
     }
 }
 

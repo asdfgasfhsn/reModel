@@ -372,15 +372,13 @@ fn esc() -> Layout {
                 act("qsave", "Quick save", "F5"),
                 act("qload", "Quick load", "F9"),
                 Row::link("slots", "Save slots", "3 used"),
-                act("photo", "Photo mode", "F8"),
-                Row::link("cheats", "Cheats", "1 on"),
             ]),
             entries(vec![
-                Row::stepper("style", "Picture style", &["Sharp", "Smooth modern", "Comic"], 1),
+                act("photo", "Photo mode", "F8"),
                 Row::new("volume", "Volume", Control::Slider(volume)),
-                Row::link("settings", "Settings", ""),
+                Row::link("settings", "Game settings", ""),
             ]),
-            entries(vec![Row::action("reset", "Reset game", "", true), act("games", "Back to games", "")]),
+            entries(vec![Row::link("system", "Settings", ""), act("games", "Back to games", "")]),
         ],
     )
 }
@@ -680,7 +678,7 @@ fn samples_of_everything() -> Vec<Scene> {
         scene("devices-2", Layout::Page(controls_page(&["ignored", "other", "unknown"])))
             .at(parts::device_button_id("unknown", 1)),
     );
-    out.push(scene("side-esc", esc()).on("style"));
+    out.push(scene("side-esc", esc()).on("volume"));
     out.push(scene("side-slots", save_slots()).at(parts::slot_id("slot1")));
     out.push(scene("side-cheats", cheats()).on("time"));
     out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
