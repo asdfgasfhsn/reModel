@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **Link play on one screen runs smoother on CPUs with performance and efficiency cores**: each machine past the first now keeps one thread for the whole session instead of a new one every frame, which the system mostly put on a slow efficiency core. Two linked machines on a hybrid CPU (6 performance, 8 efficiency cores): `daytona` 1.28 to 0.92 ms a frame for the link step, `srallyc` 0.76 to 0.58, `sgt24h` 1.68 to 1.54; the games play the same, frame for frame (docs/play.md, "What link play costs").
+
 ## 0.25.0 (2026-12-26): picture settings over the game
 
 **Not tried yet:** the new picture settings on a real Windows PC, two arcade sticks, and wheel force on a real wheel. The automatic tests pass. If you have any of these, a report helps (#42, #25).
