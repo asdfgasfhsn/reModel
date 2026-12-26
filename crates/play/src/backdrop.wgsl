@@ -106,8 +106,8 @@ fn printed(at: vec2f) -> vec3f {
         c = mix(c, mix(pr.yellow.rgb, pr.red.rgb, sun), disc);
     }
     let below = (at.y - cy) / u;
-    let red = 20.0;
-    let yellow = 8.0;
+    let red = 14.0;
+    let yellow = 6.0;
     if below >= 0.0 && below < 7.0 + red + yellow {
         c = pr.navy.rgb;
         if below >= 5.0 {

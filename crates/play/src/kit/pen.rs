@@ -157,7 +157,7 @@ impl<'a> Pen<'a> {
             if l.size < 30.0 {
                 1.2
             } else {
-                1.04
+                0.9
             }
         } else {
             1.0
@@ -373,6 +373,7 @@ impl<'a> Pen<'a> {
 
     /// The offset block of a printed focus: below and beside `r`.
     pub fn block(&mut self, r: Rect, by: f32) {
+        let by = by * super::motion::landed(self.p.ctx(), self.p.layer_id(), r);
         let below = Rect::from_min_max(pos2(r.left() + by, r.bottom()), r.max + vec2(by, by));
         let beside = Rect::from_min_max(pos2(r.right(), r.top() + by), r.max + vec2(by, 0.0));
         self.p.rect_filled(below, 0.0, pal().block);

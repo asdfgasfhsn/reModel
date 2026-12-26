@@ -362,7 +362,8 @@ fn lobby(
         let past = ((r.right() - right) / r.width()).clamp(0.0, 1.0);
         // (Print does not fade: it is cut at the frame's edge.)
         let past = if crate::look::printed() { 0.0 } else { past };
-        pen.p.multiply_opacity((1.0 - off / SLIDE) * (1.0 - past * PAST));
+        let slid = if crate::look::printed() { 1.0 } else { 1.0 - off / SLIDE };
+        pen.p.multiply_opacity(slid * (1.0 - past * PAST));
         card(&mut pen, r, host, t.at == (LOBBY, i));
     }
     // Room left after them says that more may come.

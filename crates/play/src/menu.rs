@@ -884,14 +884,18 @@ pub(crate) fn slot_card(
     match thumb {
         Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(4.0 * s).paint_at(ui, pic),
         None => {
-            p.rect_filled(pic, 4.0 * s, pal().well);
+            if crate::look::printed() && info.is_none() {
+                theme::dashed(&p, pic, s);
+            } else {
+                p.rect_filled(pic, 4.0 * s, pal().well);
+            }
             let text = if info.is_some() { "No preview" } else { "Empty" };
             p.text(
                 pic.center(),
                 Align2::CENTER_CENTER,
                 text,
                 FontId::new(14.0 * s, FontFamily::Proportional),
-                Color32::from_rgb(109, 122, 148),
+                if crate::look::printed() { pal().text_dim } else { Color32::from_rgb(109, 122, 148) },
             );
         }
     }

@@ -270,7 +270,11 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
             pen.p.image(t, pic, uv, egui::Color32::WHITE);
         }
         None => {
-            pen.fill(pic, grid::RADIUS, pal().well);
+            if crate::look::printed() && slot.saved.is_none() {
+                crate::theme::dashed(&pen.p, pic, s);
+            } else {
+                pen.fill(pic, grid::RADIUS, pal().well);
+            }
             let text = if slot.saved.is_some() { "No picture" } else { "Empty" };
             let l = look(grid::TEXT, Face::Regular, pal().text_dim);
             let base = pen.centre_baseline(pic.center().y, grid::TEXT);

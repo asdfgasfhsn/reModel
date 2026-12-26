@@ -91,6 +91,10 @@ impl State {
         if place != self.chosen {
             (self.chosen, self.since) = (place, now);
         }
+        // (Print cuts from one place to the next.)
+        if printed() {
+            self.at.jump(place as f32);
+        }
         self.at.travel(place as f32, Pace::Shift, now, reduced);
         self.at.drive(ctx)
     }
@@ -127,6 +131,9 @@ pub fn strength(i: usize, at: f32) -> f32 {
     let off = (i as f32 - at).abs().min(1.0);
     1.0 - off * off
 }
+
+/// Print: how long the double rule takes to draw across, on a new place.
+const RULE: f64 = 0.16;
 
 /// The printed header's foot: a heavy rule and a hair one on the paper.
 fn double_rule(pen: &Pen, across: egui::Rangef, top: f32, paper: Color32, ink: Color32) {
@@ -250,7 +257,13 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let y = band.bottom() - 1.0 * s;
     let across = crate::stage::to_window(&ctx, band).x_range();
     if printed() {
-        double_rule(&pen, across, band.bottom(), paper, ink);
+        let t =
+            if motion::reduced(&ctx) { 1.0 } else { ((ctx.input(|i| i.time) - state.since) / RULE).clamp(0.0, 1.0) };
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        let drawn = egui::Rangef::new(across.min, across.min + across.span() * t as f32);
+        double_rule(&pen, drawn, band.bottom(), paper, ink);
     } else {
         crate::stage::ground(&pen.p).hline(across, y, Stroke::new(2.0 * s, pal().rail));
     }

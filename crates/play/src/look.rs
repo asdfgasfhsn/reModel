@@ -224,7 +224,7 @@ pub fn pal() -> Palette {
     CURRENT.get()
 }
 
-/// The drawing styles of a look (docs/launcher-looks.md, section 5).
+/// The drawing styles of a look (docs/launcher-looks.md, section 3).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Variants {
     /// `horizon = floor-dots`: a flat floor under rows of dots, so no

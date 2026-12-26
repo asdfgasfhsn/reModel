@@ -6,7 +6,7 @@
 //! Under reduced motion there is no travel: a [`Value::travel`] is there at
 //! once, a [`Value::fade`] takes [`Pace::Quick`].
 
-use egui::{Context, Id};
+use egui::{Context, Id, LayerId, Rect, Vec2};
 
 /// How long a motion takes, and with what easing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +207,36 @@ pub fn set_reduced(ctx: &Context, reduced: bool) {
 
 pub fn reduced(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(key())).unwrap_or(false)
+}
+
+/// Print's focus: the block slides out from under the new item over 120 ms,
+/// starting 60 ms late. How far out it is for the item at `rect` in `layer`,
+/// 0 to 1. A rectangle that only creeps (a scroll) keeps what it has.
+pub fn landed(ctx: &Context, layer: LayerId, rect: Rect) -> f32 {
+    if reduced(ctx) {
+        return 1.0;
+    }
+    let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
+    let size: Vec2 = rect.size().round();
+    let id = Id::unique(("print-landing", layer, size.x as i32, size.y as i32));
+    let since = ctx.data_mut(|data| {
+        let was: Option<(Rect, f64, u64)> = data.get_temp(id);
+        let since = match was {
+            Some((at, since, seen))
+                if pass <= seen + 1 && (at.center() - rect.center()).length() < rect.height() * 0.6 =>
+            {
+                since
+            }
+            _ => now,
+        };
+        data.insert_temp(id, (rect, since, pass));
+        since
+    });
+    let t = ((now - since - 0.06) / 0.12).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    1.0 - (1.0 - t).powi(3)
 }
 
 /// The player's choice (`motion = system|full|reduced`).

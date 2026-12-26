@@ -621,6 +621,8 @@ pub(super) fn draw(
         }
         // Behind it all, black, with a soft fall of shadow.
         let outline = slot.corners(eye);
+        // Print tips the chosen picture onto a paper mount, inside its place.
+        let mounted = crate::look::printed() && k == 0 && closeness > 0.0;
         // The solid block behind the chosen screen, where the look has one.
         if variants().block_focus && closeness > 0.0 {
             let by = vec2(9.0, 9.0) * s;
@@ -628,7 +630,12 @@ pub(super) fn draw(
             let colour = pal().block.gamma_multiply(slot.alpha * closeness);
             p.add(Shape::convex_polygon(block, colour, Stroke::NONE));
         }
-        p.add(Shape::convex_polygon(outline.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
+        if mounted {
+            p.add(Shape::convex_polygon(outline.clone(), pal().panel.gamma_multiply(slot.alpha), Stroke::NONE));
+            slot.size -= vec2(16.0, 16.0) * s * closeness;
+        }
+        let picture = slot.corners(eye);
+        p.add(Shape::convex_polygon(picture.clone(), pen::SCREEN_BEHIND.gamma_multiply(slot.alpha), Stroke::NONE));
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if let Some(blur) = item.blur.filter(|_| closeness > 0.0) {
             let shade = tone(0.45, slot.alpha * closeness);
@@ -664,8 +671,10 @@ pub(super) fn draw(
         if let Some(l) = c.live.filter(|l| l.set == item.set && k == 0) {
             let shown = opacity * closeness;
             if shown > 0.0 && tune > 0.0 {
-                let open = if reduced { 1.0 } else { 0.01 + 0.99 * (1.0 - (1.0 - tune).powi(3)) };
-                let fade = if reduced { tune } else { 1.0 };
+                // (Print puts the picture down: no bright line, no fade.)
+                let printed = crate::look::printed();
+                let open = if reduced || printed { 1.0 } else { 0.01 + 0.99 * (1.0 - (1.0 - tune).powi(3)) };
+                let fade = if reduced && !printed { tune } else { 1.0 };
                 let down = (0.5 - open / 2.0, 0.5 + open / 2.0);
                 let uv = Rect::from_min_max(
                     pos2(l.uv.left(), l.uv.top() + l.uv.height() * down.0),
@@ -673,7 +682,7 @@ pub(super) fn draw(
                 );
                 let shade = tone(1.0, shown * fade);
                 p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), down, uv, |_, _| shade)));
-                if tune < 1.0 && !reduced {
+                if tune < 1.0 && !reduced && !printed {
                     let glow = add((1.0 - tune) * 0.8 * shown);
                     p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), down, uv, |_, _| glow)));
                 }
@@ -702,6 +711,10 @@ pub(super) fn draw(
             Stroke::new((1.5 + 0.5 * closeness) * s, pal().screen_edge.gamma_multiply(slot.alpha * part))
         };
         p.add(Shape::closed_line(outline, edge));
+        if mounted {
+            // The second hairline, round the picture itself.
+            p.add(Shape::closed_line(picture, Stroke::new(1.0 * s, pal().screen_edge.gamma_multiply(slot.alpha))));
+        }
         if k != 0 && !inert && slot.alpha > 0.5 {
             let hit = Rect::from_center_size(slot.centre, slot.size * vec2(slot.turn.cos(), 1.0));
             if ui.interact(hit, Id::unique(("channel-poster", k)), Sense::CLICK).clicked() {
@@ -714,9 +727,13 @@ pub(super) fn draw(
     // The first preview, being made.
     if let Some(done) = c.progress {
         let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 3.0 * s), screen.max);
-        let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
-        p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().mark.gamma_multiply(0.25));
-        p.rect_filled(part, 0.0, pal().mark);
+        if crate::look::printed() {
+            crate::theme::control_strip(&p, screen.center_bottom() - vec2(0.0, 14.0 * s), s, done);
+        } else {
+            let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
+            p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().mark.gamma_multiply(0.25));
+            p.rect_filled(part, 0.0, pal().mark);
+        }
     }
     if !inert && ui.interact(screen, Id::unique("channel-screen"), Sense::CLICK).double_clicked() {
         navs.push(Nav::Accept);
@@ -775,7 +792,7 @@ fn title_block(
         if !variants().floor_dots {
             ui.painter().add(Shape::mesh(pool(block.shrink2(vec2(0.0, 6.0 * s)), vec2(64.0, 20.0) * s)));
         }
-        ui.set_opacity((1.0 - lag.abs()).clamp(0.0, 1.0));
+        ui.set_opacity(if crate::look::printed() { 1.0 } else { (1.0 - lag.abs()).clamp(0.0, 1.0) });
         let within = block.expand2(vec2(80.0 * s, 24.0 * s));
         let block = block.translate(slide);
 
@@ -784,6 +801,12 @@ fn title_block(
         if let Some(drawing) = &c.drawing {
             let side = if narrow { 112.0 } else { 140.0 } * s;
             let at = Rect::from_min_size(pos2(x, block.center().y - side / 2.0), vec2(side, side));
+            // (In print it stands clear under the stripe, its foot where it was.)
+            let at = if crate::look::printed() {
+                Rect::from_min_max(at.min + vec2(8.0, 16.0) * s, at.max - vec2(8.0, 0.0) * s)
+            } else {
+                at
+            };
             let done = if motion::reduced(&ctx) || inert { 1.0 } else { (since / DRAW_IN).min(1.0) as f32 };
             if done < 1.0 {
                 ctx.request_repaint();

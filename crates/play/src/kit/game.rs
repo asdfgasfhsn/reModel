@@ -68,6 +68,15 @@ fn arrived(since: f64, after: f64, over: f64) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// The opacity of a part `come` of the way in: print slides, it does not fade.
+fn opacity(come: f32) -> f32 {
+    if printed() {
+        1.0
+    } else {
+        come
+    }
+}
+
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
     let ctx = ui.ctx().clone();
@@ -115,23 +124,35 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     // The column comes in from the right, the words after the buttons.
     let words = arrived(since, 0.22, 0.3);
     ui.scope(|ui| {
-        ui.set_opacity(arrived(since, 0.14, 0.3));
+        ui.set_opacity(opacity(arrived(since, 0.14, 0.3)));
         let dx = (1.0 - arrived(since, 0.14, 0.3)) * 26.0 * s;
         column(cx, ui, page, at, right, dx, words, since);
     });
-    front::picture(cx, ui, &page.hero, r);
+    if printed() {
+        // The paper mount, the picture tipped in.
+        ui.painter().rect_filled(r, 0.0, pal().panel);
+        front::picture(cx, ui, &page.hero, r.shrink(8.0 * s));
+        let hair = egui::Stroke::new(1.0 * s, pal().screen_edge);
+        ui.painter().rect_stroke(r.shrink(8.0 * s), 0.0, hair, egui::StrokeKind::Outside);
+    } else {
+        front::picture(cx, ui, &page.hero, r);
+    }
     // The preview, being made: a line along the picture's foot.
     if let Some(done) = page.hero.progress {
         let line = Rect::from_min_max(pos2(r.left(), r.bottom() - 3.0 * s), r.max);
-        let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
-        ui.painter().rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().accent.gamma_multiply(0.25));
-        ui.painter().rect_filled(part, 0.0, pal().accent);
+        if printed() {
+            crate::theme::control_strip(ui.painter(), r.center_bottom() - vec2(0.0, 16.0 * s), s, done);
+        } else {
+            let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
+            ui.painter().rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().accent.gamma_multiply(0.25));
+            ui.painter().rect_filled(part, 0.0, pal().accent);
+        }
     }
-    let edge = egui::Stroke::new(1.0 * s, pen::white(60));
+    let edge = egui::Stroke::new(1.0 * s, if printed() { pal().screen_edge } else { pen::white(60) });
     ui.painter().rect_stroke(r, 0.0, edge, egui::StrokeKind::Outside);
     ui.scope(|ui| {
         let come = arrived(since, 0.26, 0.34);
-        ui.set_opacity(come);
+        ui.set_opacity(opacity(come));
         let top = at.bottom() + SHELF_AIR * s + (1.0 - come) * 36.0 * s;
         // Darker under the shelf, so that its words read over the horizon.
         let edge = at.bottom() + SHELF_AIR * s / 2.0;
@@ -196,7 +217,8 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
                 break;
             }
         }
-        pen.text(&page.title, title, At::Left, x, top + 40.0 * s, Some(room), Role::Other, within);
+        let base = top + if printed() { 45.0 } else { 40.0 } * s;
+        pen.text(&page.title, title, At::Left, x, base, Some(room), Role::Other, within);
         let facts = look(18.0, Face::Regular, pal().text_2);
         pen.text(&page.facts, facts, At::Left, x, top + 70.0 * s, Some(room), Role::Other, within);
     }
@@ -256,7 +278,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
             free = centre.x - w / 2.0 - 16.0 * s - dx;
         }
     }
-    ui.set_opacity(words);
+    ui.set_opacity(opacity(words));
     let beside = (free - x).max(240.0 * s);
     let mut y = under + 12.0 * s;
     // Printed, the facts stand in a spec box, drawn behind them once their

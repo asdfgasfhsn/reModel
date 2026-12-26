@@ -219,6 +219,30 @@ pub fn focus_ring(p: &Painter, r: Rect, s: f32, radius: f32) {
     p.rect_stroke(r, radius * s, Stroke::new(2.0 * s, pal().accent), StrokeKind::Outside);
 }
 
+/// A printer's control strip of nine patches centred on `at`, filled one by
+/// one to `done` (0 to 1): how print says how far something is.
+pub fn control_strip(p: &Painter, at: egui::Pos2, s: f32, done: f32) {
+    let (patch, inks) = (12.0 * s, [pal().floor, pal().floor, pal().block, pal().block, pal().floor_line]);
+    let filled = (done.clamp(0.0, 1.0) * 9.0).round() as usize;
+    let left = at.x - 4.5 * patch;
+    let all = Rect::from_min_size(pos2(left, at.y - patch / 2.0), vec2(9.0 * patch, patch));
+    p.rect_filled(all.expand(3.0 * s), 0.0, pal().panel);
+    for i in 0..9 {
+        let r = Rect::from_min_size(pos2(left + i as f32 * patch, all.top()), egui::Vec2::splat(patch));
+        if i < filled {
+            p.rect_filled(r, 0.0, inks[i % inks.len()]);
+        }
+        p.rect_stroke(r, 0.0, Stroke::new(1.5 * s, pal().floor), StrokeKind::Inside);
+    }
+}
+
+/// A dashed keyline round an empty place, in print.
+pub fn dashed(p: &Painter, r: Rect, s: f32) {
+    let r = r.shrink(0.75 * s);
+    let line = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    p.extend(egui::Shape::dashed_line(&line, Stroke::new(1.5 * s, pal().panel_edge), 6.0 * s, 4.0 * s));
+}
+
 /// A menu row's focus: the ring, with a 4 point cyan bar down its left.
 pub fn menu_row_focus(p: &Painter, r: Rect, s: f32) {
     focus_ring(p, r, s, ROW_RADIUS);
@@ -552,7 +576,7 @@ impl Toasts {
                     (left.as_secs_f32() / Self::FADE.as_secs_f32()).min(1.0)
                 };
                 ui.scope(|ui| {
-                    ui.set_opacity(fade);
+                    ui.set_opacity(if crate::look::printed() { 1.0 } else { fade });
                     let frame = egui::Frame::new()
                         // (A printed toast is a slip of the lighter paper.)
                         .fill(if crate::look::printed() {
