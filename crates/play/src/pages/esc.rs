@@ -158,7 +158,7 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     if facts.stopped {
         middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
     }
-    let picture = Row::link(tune::PANEL, "Picture", cx.s.preset.label());
+    let picture = Row::link(tune::PANEL, "Tune the picture", "");
     out.wired.push(Wired {
         id: tune::PANEL.into(),
         keys: &[],
@@ -178,6 +178,9 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
     });
     middle.push(Entry::Row(game));
+    let mut game_block = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
+    game_block.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
+    let mut last = Vec::new();
     let mut settings = Row::link(SYSTEM, "reModel settings", "");
     if let Some(n) = facts.waiting.filter(|n| *n > 0) {
         settings.control =
@@ -188,22 +191,20 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         keys: &[],
         act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
-    middle.push(Entry::Row(settings));
-    let mut last = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
+    last.push(Entry::Row(settings));
     out.wired.push(Wired {
         id: "report".into(),
         keys: &[],
         act: Box::new(|t: &mut Target, did: &Did| t.report |= matches!(did, Did::Activate)),
     });
     last.push(Entry::Row(Row::link("report", "Report a problem", "")));
-    last.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
     out.wired.push(Wired {
         id: QUIT.into(),
         keys: &[],
         act: Box::new(|t: &mut Target, did: &Did| t.ask_quit |= matches!(did, Did::Activate)),
     });
     last.push(Entry::Row(Row::link(QUIT, "Quit reModel", "")));
-    vec![top, middle, last]
+    vec![top, middle, game_block, last]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {

@@ -1359,10 +1359,10 @@ mod tests {
             "picture",
             "sfx_db",
             "settings",
-            "remodel-settings",
             "reset",
-            "report",
             "games",
+            "remodel-settings",
+            "report",
             "quit",
         ];
         let mut r = Rig::with_cheats("topskatr");
@@ -1979,10 +1979,10 @@ mod tests {
             "picture",
             "sfx_db",
             "settings",
-            "remodel-settings",
             "reset",
-            "report",
             "games",
+            "remodel-settings",
+            "report",
             "quit",
         ] {
             let rect = r.menu.pages.row_rect(id).expect("drawn");

@@ -3996,19 +3996,19 @@ the menu over it). It used to stop redrawing when nothing changed, and the
 GPU rested: see "Frame pacing after a pause". Photo mode still stops
 redrawing when nothing changes (`docs/photo-mode.md`).
 
-The rows, in three blocks:
+The rows, in four blocks:
 
 - **Resume** (Esc), **Quick save** (F5), **Quick load** (F9), **Save slots**
   (how many are used) and **Photo mode** (F8: `docs/photo-mode.md`; not in
   link play or a network game).
-- **Picture** (its value is the picture style), which opens the tuning dock
-  over the game (below, "Tuning over the game"); **Volume** ("Effects" for a
-  game with a music board), changed where it stands; **Game settings** (this
-  game's own, marked while a device waits to be set up); **reModel settings**
-  (Settings, for every game).
+- **Tune the picture**, which opens the tuning dock over the game (below,
+  "Tuning over the game"); **Volume** ("Effects" for a game with a music
+  board), changed where it stands; **Game settings** (this game's own).
 - **Reset game** (press it twice: the game starts again from power-on,
-  keeping its EEPROM), **Report a problem** (below, "Reporting a problem"),
-  **Back to games** and **Quit reModel**.
+  keeping its EEPROM) and **Back to games**.
+- **reModel settings** (Settings, for every game; marked while a device waits
+  to be set up), **Report a problem** (below, "Reporting a problem") and
+  **Quit reModel**.
 
 The **Test menu** is under Game settings, Cabinet (it asks for a second press;
 it ends the game in progress), **Cheats** is a chapter of Game settings (for a
@@ -4174,7 +4174,7 @@ the game has a use for it:
   again restores the last custom values of that game (kept while reModel
   runs, not in the files).
 
-  **Tuning over the game.** The pause menu's **Picture** row, and **Tune the
+  **Tuning over the game.** The pause menu's **Tune the picture**, and **Tune the
   picture** at the top of Game settings > Picture and sound, open a dock along the bottom of
   the picture. The search (below) opens it on the setting chosen. **B** (Esc)
   goes back to where it was opened from. Searching for one of a CRT filter's
