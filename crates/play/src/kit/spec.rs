@@ -41,6 +41,8 @@ pub struct Shelf {
 /// L6: a game's page.
 #[derive(Clone, Debug)]
 pub struct GameView {
+    /// The place B goes back to: "Games", "Together".
+    pub home: &'static str,
     /// The logo and its width over its height, for the header.
     pub logo: Option<(egui::TextureId, f32)>,
     pub title: String,

@@ -243,7 +243,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
         })),
-        Layout::Game(_) => h.push(back("Back to games")),
+        Layout::Game(g) => h.push(back(match g.home {
+            "Together" => "Back to Together",
+            _ => "Back to games",
+        })),
         Layout::Page(p) => {
             for (press, what) in &p.actions {
                 h.push(one(*press, what, Rank::Normal));
