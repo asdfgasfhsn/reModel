@@ -66,6 +66,31 @@ fn frames() -> String {
     out + "];\n"
 }
 
+/// `assets/cabinets/<set>.cab.json` as a static table `CABINETS` of (set,
+/// text): the launcher's cabinet drawings (`drawing.rs`).
+fn cabinets() -> String {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let dir = Path::new(&manifest).join("../../assets/cabinets");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let read = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let mut entries: Vec<(String, String)> = read
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let set = path.file_name()?.to_str()?.strip_suffix(".cab.json")?.to_string();
+            println!("cargo:rerun-if-changed={}", path.display());
+            Some((set, path.canonicalize().ok()?.display().to_string()))
+        })
+        .collect();
+    entries.sort();
+    let mut out = String::from("/// The built-in cabinet drawings by set, from `assets/cabinets`.\n");
+    out += "pub static CABINETS: &[(&str, &str)] = &[\n";
+    for (set, path) in entries {
+        out += &format!("    ({set:?}, include_str!({path:?})),\n");
+    }
+    out + "];\n"
+}
+
 fn main() {
     // The systems with wheel force: `wheel_force::supported`, and the tests
     // that need it live.
@@ -83,4 +108,5 @@ fn main() {
     );
     std::fs::write(out.join("posters.rs"), posters).unwrap();
     std::fs::write(out.join("frames.rs"), frames()).unwrap();
+    std::fs::write(out.join("cabinets.rs"), cabinets()).unwrap();
 }

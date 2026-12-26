@@ -139,18 +139,22 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// own thread: encoding it isn't the game's business. Written beside its
 /// name first so a reader never sees half a file.
 pub fn write_thumb(path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
-    let spawned = std::thread::Builder::new().name("thumbnail".into()).spawn(move || {
-        let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let png = png::encode_rgb(w as usize, h as usize, &rgb);
-        let part = path.with_extension("png.part");
-        let done = std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, &path));
-        if let Err(e) = done {
-            eprintln!("{}: can't keep the thumbnail: {e}", path.display());
-            let _ = std::fs::remove_file(&part);
-        }
-    });
+    let spawned =
+        std::thread::Builder::new().name("thumbnail".into()).spawn(move || write_thumb_now(&path, w, h, &rgba));
     if let Err(e) = spawned {
         eprintln!("can't start the thumbnail thread: {e}");
+    }
+}
+
+/// [`write_thumb`] on this thread: for the one written as the player quits.
+pub fn write_thumb_now(path: &Path, w: u32, h: u32, rgba: &[u8]) {
+    let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let png = png::encode_rgb(w as usize, h as usize, &rgb);
+    let part = path.with_extension("png.part");
+    let done = std::fs::write(&part, png).and_then(|_| std::fs::rename(&part, path));
+    if let Err(e) = done {
+        eprintln!("{}: can't keep the thumbnail: {e}", path.display());
+        let _ = std::fs::remove_file(&part);
     }
 }
 
@@ -248,6 +252,11 @@ pub fn age(since: Duration) -> String {
     }
 }
 
+/// The day and time alone, where the age is said beside it.
+pub fn day_and_time(t: SystemTime) -> String {
+    describe(local(t), local(SystemTime::now()))
+}
+
 /// The slot's "when" line: the date and the age.
 pub fn when(t: SystemTime) -> String {
     format!("{} · {}", describe(local(t), local(SystemTime::now())), age(t.elapsed().unwrap_or_default()))
@@ -273,16 +282,20 @@ pub fn cannot_load(info: &SlotInfo) -> Option<&'static str> {
     })
 }
 
-/// The latest state saved in `dir`, the one Continue goes back to.
-pub fn place(dir: &Path) -> Option<crate::library::Place> {
+/// The file in `dir` that `from` loads.
+pub fn place_file(dir: &Path, from: crate::library::Start) -> PathBuf {
     use crate::library::Start;
-    let (from, at) = crate::library::latest(&crate::library::saved_in(dir))?;
-    let file = match from {
+    dir.join(match from {
         Start::Slot(0) => "quick.save".to_string(),
         Start::Slot(n) => format!("slot{n}.save"),
         _ => "resume.save".to_string(),
-    };
-    let why_not = read_info(&dir.join(file)).as_ref().and_then(cannot_load);
+    })
+}
+
+/// The latest state saved in `dir`, the one Continue goes back to.
+pub fn place(dir: &Path) -> Option<crate::library::Place> {
+    let (from, at) = crate::library::latest(&crate::library::saved_in(dir))?;
+    let why_not = read_info(&place_file(dir, from)).as_ref().and_then(cannot_load);
     Some(crate::library::Place { from, at, why_not })
 }
 

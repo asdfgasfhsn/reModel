@@ -787,6 +787,10 @@ pack-resolve: release ## Which of several stacked packs wins each asset and the 
 	$(if $(PACKS),,$(error pack-resolve needs PACKS="TOP BELOW"))
 	$(CAP) $(REMODEL) pack resolve $(PACKS) $(PROJECT_ARGS)
 
+.PHONY: cabinets
+cabinets: ## Redraw the launcher's cabinet drawings into assets/cabinets (tools/cabinets/CABINETS.md)
+	python3 tools/cabinets/cabs.py assets/cabinets
+
 LOOK      ?= comic
 LOOK_OUT  ?= $(OUT)/look-render
 LOOK_OPTS ?=

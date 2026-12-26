@@ -20,6 +20,7 @@ but no window and no ROM.
 |---|---|---|
 | Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 13 rows in 3 blocks | help text, tuning |
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
+| Game page (`Layout::Game`) | a game in Channels: picture, actions, version, a shelf of up to 4 tabs; 5 buttons | settings |
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
@@ -323,9 +324,13 @@ up instead of scrolling: the gaps at the rules first, then between rows, then
 the version line goes. The Players screen draws its own seat cards inside the
 kit's bar, button and hint bar (`kit/bare.rs`).
 
-The side panel is also a game's panel in the Channels launcher
-(`launcher/panel.rs`): its Back hint says "Back to games" (`BackTo::Games`), and
-its line under the heading may run to several paragraphs (About this version).
+The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) has no header:
+the picture is at the left, 372 points high (300 in a narrow window), the name,
+buttons and version beside it, the shelf across the foot. Its picture grows from
+where the player came from (`GameView::from`) as a `Scene`, the rest fading in;
+reduced motion shows it in place. LB and RB, and LT and RT, turn the shelf's
+tabs, clamped. The version is a stepper however many releases there are (the
+one stepper outside 3 to 6 choices). Playing together is the side panel over it.
 
 Headings are one face everywhere: Inter Bold in sentence case, 22 points in a
 page's bar, 24 in the side panel (18 where a game's title would not fit) and 30
@@ -352,6 +357,16 @@ Settings is the menu's own page, started below the header
 top row, LB and RB walk them and stop at the last, and LB on the first goes
 back to the place before. B and Start close it, to where you came from.
 
+## Channels
+
+The inside of the Channels place is `kit/channel.rs`: the screen (372 points
+of the 608 between header and hint bar, 4:3), the posters (260 and 200 points
+high, turned 30 and 38 degrees), the light and the title block. Light is
+added with egui's premultiplied blending (a colour with no alpha adds) from a
+small eased copy of the picture (`glow.rs`), and lies beside the picture,
+never over it. Text stands on the shade `pen::POOL`, which keeps the dimmest
+text at 4.5:1 over white (tested). Every colour is named in `kit/pen.rs`.
+
 ## Motion
 
 One system, `kit/motion.rs`. A part never times anything itself.
@@ -359,6 +374,7 @@ One system, `kit/motion.rs`. A part never times anything itself.
 | Pace | ms | Easing | Used for |
 |---|---|---|---|
 | `Quick` | 90 | linear | focus ring, key caps, colours; every fade under reduced motion |
+| `Flick` | 120 | out | Channels' row under presses closer than 260 ms |
 | `Move` | 160 | out | tile growth, the end of a row's give, a version change, toasts, the pause panel |
 | `Shift` | 240 | in and out | a section's slide, the rail, a wall re-flowing, a step between games, a page's fade |
 | `Scene` | 420 | out | a picture growing into the game page, coming back from a game, start-up steps |

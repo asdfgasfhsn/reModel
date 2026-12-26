@@ -9,6 +9,26 @@ use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape
 use std::sync::Arc;
 
 pub use crate::theme::{BG, CYAN, INK, TEXT, TEXT_2, TEXT_DIM, YELLOW};
+/// The top of the Marquee header's shade (its foot is [`BG`]).
+pub const HEAD_TOP: Color32 = Color32::from_rgb(7, 11, 20);
+/// What a lit plate is filled with.
+pub const PLATE_LIT: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
+
+/// A picture dimmed to `level`, shown at `strength` (0 to 1).
+pub fn shaded(level: u8, strength: f32) -> Color32 {
+    Color32::from_gray(level).gamma_multiply(strength)
+}
+
+/// Black over a picture, at `a`.
+pub fn veil(a: u8) -> Color32 {
+    Color32::from_black_alpha(a)
+}
+
+/// The logo's red, at `a`: the rail and its glow.
+pub fn red(a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(255, 42, 61, a)
+}
+
 /// An unavailable row's reason, a disconnected device.
 pub const OFF: Color32 = Color32::from_rgb(110, 118, 135);
 pub const PANEL: Color32 = theme::PANEL_FILL;
@@ -17,6 +37,21 @@ pub const EDGE: Color32 = theme::PANEL_EDGE;
 pub fn white(a: u8) -> Color32 {
     Color32::from_white_alpha(a)
 }
+
+/// Channels: behind a picture that isn't there yet, the shade under its
+/// title block (dark enough for the dimmest text over white), and the
+/// cabinet drawing's faces (top, towards the player, side, glass) and lines.
+pub const SCREEN_BEHIND: Color32 = Color32::BLACK;
+pub const POOL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 212);
+pub const CABINET_TONES: [Color32; 4] = [
+    Color32::from_rgb(0x2b, 0x34, 0x47),
+    Color32::from_rgb(0x1b, 0x22, 0x31),
+    Color32::from_rgb(0x11, 0x16, 0x20),
+    Color32::from_rgb(0x07, 0x09, 0x0e),
+];
+pub const CABINET_LINE: Color32 = Color32::from_rgb(0xdf, 0xe5, 0xf0);
+/// A save's own picture, drawn as it is.
+pub const PICTURE: Color32 = Color32::WHITE;
 
 /// A hairline.
 pub fn black(a: u8) -> Color32 {

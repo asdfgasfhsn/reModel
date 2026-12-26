@@ -1971,15 +1971,33 @@ sounds**, from the launcher, turns them off (`menu_sounds = false`);
 
 ### Channels
 
-**A channel** is one game across the window: its attract preview at 4:3 with
-the game's bezel beside it (the plain frame art; lit frames are drawn only in
-a game), or a blurred fill where there is none. Until the preview runs, its
-cover stands there; a game without a cover has its title on a plain panel. At
-the foot are the title, board, year, kind and when you last played it, and at
-the right its version. The title fades after 5 seconds without a
-press or a movement of the mouse; the hint bar stays. The preview starts half
-a second after you stop on a game, so stepping quickly through them starts
-none. A first preview takes some seconds to make, and says how far it has got.
+**A channel** is one game. Its picture is in a screen under the plates, at
+4:3, with a thin plain edge; no bezel is drawn here. The picture's own edges
+light the space round it, the floor under it and the near sides of the
+posters beside it (the picture itself is never tinted or covered, and the
+light is eased and rate-limited as the surround's is, so it can't strobe).
+The games before and after stand at its sides as posters, turned toward you:
+two a side on a 16:9 or wider window, one on a narrower one. Until the
+preview runs, the game's poster stands in the screen, and a thin line along
+the screen's lower edge fills while a first preview is being made; the
+picture then opens from a bright line. Left and right hand over: the screen
+turns away into its poster while the next swings round to the front (420 ms,
+shorter when you press quickly). Under reduced motion nothing travels.
+
+Under the screen are the title, the board, year, kind and controls, and, for
+a game that has one, a drawing of its cabinet. At the right is where you left
+off ("You left off 2 hours ago", with that save's picture) and the version,
+with its arrows. The hint bar stays. The preview starts half a second
+after you stop on a game, so stepping quickly through them starts none.
+
+Posters can be replaced by your own (`covers/` in the data folder, see
+[covers](bezels-reference.md#covers)). A title is lettered onto reModel's own
+posters; a cover of yours is shown as it is. reModel has cabinet drawings for
+27 games (none for Dead or Alive, Dynamite Baseball 97, Pilot Kids and Zero
+Gunner, whose cabinets have no confirmed source); a game without one has its
+title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
+(`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
+replaces reModel's. The format is in `crates/play/src/drawing.rs`.
 
 **The Wall** is every game at once, as large as fits, in A to Z order; tiles
 get no narrower than 48 points before the rows scroll. Above are the filters
@@ -1990,9 +2008,9 @@ first time, before anything has been played, the launcher opens here.
 
 | | Channel | Wall | Keys | Mouse |
 |---|---|---|---|---|
-| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile; wheel; arrows at the sides |
+| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
 | Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
-| More: the game's panel | X | X | S | the hint bar |
+| The game's page | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
 | Places | LB, RB | LB, RB | Q, E | the plates, the next place's edge |
 | Filter | | LT, RT | [ ] | the sub-tabs |
@@ -2002,13 +2020,13 @@ first time, before anything has been played, the launcher opens here.
 A goes on from where the **chosen version** was: the newest of where you
 left off, the quick save and the slots, and the hint bar says **Continue**.
 With none of them it says **Play** and starts from power-on. Another
-version's saves are not taken. Starting over is in the panel, **Play from
-the start**, and still keeps the old place as "Before that". A place this
-version cannot load is never started over unasked: A opens the panel with
-the reason (the hint says **More**), on **Saves**. Y continues the last game
+version's saves are not taken. Starting over is on the game's page, **Play
+from the start**, and still keeps the old place as "Before that". A place this
+version cannot load is never started over unasked: A opens the game's page
+with the reason (the hint says **Game page**), on that save. Y continues the last game
 played, from anywhere; its hint is left out when A would do the same.
 
-The game's panel is described below ("The game's panel in Channels"); from it, B
+The page is described below ("The game's page in Channels"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
 network is named at the right of the top bar: click it, or press J, to join.
 
@@ -2044,23 +2062,33 @@ clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
 together and Version, and Tab (the menu button) the player's settings, but the
 bar does not list them.
 
-**The game's panel in Channels.** X (S), **More** in the hint bar, opens it on a
-channel or the Wall, at the right, the pause menu's layout: the board, year and kind, the
-title, and rows in three blocks. The picture behind stays where it was: on a
-channel the preview runs on, without the bar and title; on the Wall the games
-stay, dimmed, and no preview is started. The rows are **Continue** (only when
-there is a save of the chosen version to go back to; greyed, "Can't load",
-when this version cannot load it) and **Play from the start** (just
-**Play** without it), so A after X always starts something; **Version** (a list
-over the panel), **Players** and **Play together** as below; **Saves** (the used
-states only; "None yet" when there are none), **Game settings** and **About this
-version**. B goes back a level, then closes the panel. The hint bar says A
-Select and B Back to games (A Choose and B Back in a level), and Y continues
-only this game. Your name, under Play together, is typed on a keyboard: a pad
-goes past it, and the panel says so. A file that cannot be read is named under
-the title and Play is greyed out. While the preview is being got ready, the
-line at the panel's foot says how far it is. What follows describes the levels;
-the full page it draws them on is Classic's.
+**The game's page in Channels.** X (S), **Game page** in the hint bar, opens
+it from a channel or the Wall. The picture grows from the channel (or the
+tile) into the top left without starting the preview over. Beside it: the
+board, year, kind and cabinet, the title, where you stand with it, then
+buttons: **Continue** with the save's age (only when there is a save of the
+chosen version to go back to; greyed when this version cannot load it) and
+**Play from the start** (just **Play** without it), so A after X always starts
+something; **Players** and **Play together** as below (Play together opens a
+list over the page), and **Game settings**. Under them the **Version**, stepped
+left and right, where the title has more than one.
+
+Below is a shelf with four tabs, turned with LB and RB (Q and E):
+
+- **Saves**: a card for each used state, with its picture, when and what made
+  it; A starts from it. With none, it says how to make one.
+- **Controls**: what a gamepad's buttons, sticks and triggers do as the game
+  comes, and **Change controls**.
+- **About**: board, year, kind, cabinet, players and versions, how far the
+  title is (from [status.md](status.md)) and what sets this version apart.
+- **Extras**: the picture style in use and, where the game has its own, the
+  bezel.
+
+The hint bar says A with what is focused and B **Back to games**, and Y
+continues only this game. Your name, under Play together, is typed on a
+keyboard: a pad goes past it, and the list says so. A file that cannot be read
+is named under the buttons and Play is greyed out. What follows describes
+Classic's page, whose levels hold the same things.
 
 **The game page.** A, Enter or a click on the selected poster opens a full
 page for the game; double-clicking a poster plays at once. Y (C) continues the
@@ -5077,6 +5105,7 @@ driver, under the user's cache folder).
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
+- `cabinets/`: cabinet drawings for Channels, `<set or kind>.cab.json` (above, "Channels").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
 - `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Settings, Game), which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,

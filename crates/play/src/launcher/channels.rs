@@ -5,13 +5,14 @@
 
 use super::covers::Want;
 use super::*;
-use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Live, Still};
+use crate::kit::front::{self, Body, Cap, Channel, Event, Front, Hint as Entry, Item, LeftOff, Live};
+use crate::kit::marquee;
 use romset::VariantKind;
 
 /// A channel's picture, preview and cover alike: the original 4:3, the bezel
 /// beside it, whatever the game's own picture settings, so nothing moves when
 /// the preview starts.
-const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
+pub(super) const CHANNEL_SHAPE: f32 = 4.0 / 3.0;
 
 /// A channel's bar and title fade this long after the last press or
 /// movement, over [`FADE`].
@@ -32,13 +33,30 @@ pub fn broken_file(why: &str) -> Option<String> {
     Some(format!("{name} is damaged or is not a {kind} file"))
 }
 
+/// What is in front of the player, after the facts.
+fn cabinet_words(cabinet: romset::Cabinet) -> Option<&'static str> {
+    use romset::Cabinet as C;
+    Some(match cabinet {
+        C::Driving => "Wheel and pedals",
+        C::Handlebar => "Handlebars",
+        C::RideOn => "A board or skis you ride",
+        C::Gun => "Light guns",
+        C::TwinStick => "Two levers",
+        C::StickAndButtons => "A lever and buttons",
+        C::FlightStick => "Flight stick",
+        C::Special => return None,
+    })
+}
+
 /// How long a note stays in the header.
 const NOTE: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
-        if self.style == Style::Channels && self.mode == ViewMode::Channels {
+        if self.style == Style::Channels && self.page.is_some() {
+            crate::kit::game::hero(l.screen, crate::theme::scale_for(l.screen.height()))
+        } else if self.style == Style::Channels && self.mode == ViewMode::Channels {
             let s = crate::theme::scale_for(l.screen.height());
             front::picture_rect(crate::kit::marquee::pane(l.screen, s), CHANNEL_SHAPE)
         } else {
@@ -69,7 +87,9 @@ impl Launcher {
         let mut cards: Vec<(usize, &'static romset::Game)> = self.cards.iter().copied().enumerate().collect();
         cards.sort_by_key(|(i, _)| i.abs_diff(at));
         let cards: Vec<&'static romset::Game> = cards.into_iter().map(|c| c.1).collect();
-        self.covers.frame(ctx, Want { full: &full, cards: &cards }, &mut self.posters, &mut self.blurs);
+        let picture = self.pictures.get(shown(card).id).map(|p| p.as_path());
+        let want = Want { full: &full, cards: &cards, picture };
+        self.covers.frame(ctx, want, &mut self.posters, &mut self.blurs);
     }
 
     /// One frame of Channels or the Wall: the presses (none while something
@@ -158,7 +178,7 @@ impl Launcher {
                 Nav::Accept => clicks.push(Click::TogetherRow(self.together_cursor())),
                 _ => self.together_move(nav),
             },
-            // A plays and X opens the game's panel, in both views.
+            // A plays and X opens the game's page, in both views.
             Nav::Accept => clicks.extend(self.cur.map(Click::PlayCard)),
             Nav::Saves => clicks.extend(self.cur.map(Click::OpenCard)),
             // (A filter holds in both views, so B leaves it in both.)
@@ -210,46 +230,88 @@ impl Launcher {
             && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
     }
 
-    fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
+    /// Whether the picture now drawn gets light round it.
+    pub fn lights_the_picture(&self) -> bool {
+        self.style == Style::Channels && self.mode == ViewMode::Channels && !self.together
+    }
+
+    /// What stands `by` places from the chosen game.
+    fn item(&self, card: &'static romset::Game) -> Item {
+        let game = library::chosen_version(card, &self.versions_of(card), &self.chosen);
+        let cover = self.poster_of(card, game);
+        let stand_in = cover.is_none() && self.covers.bare(game.id);
+        let titled = self.covers.titled(game.id).or_else(|| self.covers.tile(card.id).flatten());
+        Item {
+            titled: titled.or(cover).map(|t| t.id()),
+            set: game.id,
+            title: card.title.to_string(),
+            poster: cover.or_else(|| self.covers.placeholder().filter(|_| stand_in)).map(|t| t.id()),
+            blur: self.blurs.get(game.id).or_else(|| self.blurs.get(card.id)).map(|t| t.id()),
+            stand_in,
+        }
+    }
+
+    /// The poster of `card` at the version `game`, its title not on it (the
+    /// stand-in in the screen); with `titled::bake` the one place posters are
+    /// looked up (a version may have a cover where its title has none).
+    fn poster_of(&self, card: &romset::Game, game: &romset::Game) -> Option<&egui::TextureHandle> {
+        self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten())
+    }
+
+    /// The row: the chosen game and those beside it, none twice.
+    fn row(&self) -> Vec<(i32, Item)> {
+        let n = self.grid.len() as i32;
+        let (before, after) = (((n - 1) / 2).min(4), (n / 2).min(4));
+        (-before..=after).filter_map(|by| Some((by, self.item(self.neighbour(by)?)))).collect()
+    }
+
+    /// Right of the title: where the chosen version was left.
+    fn left_off(&self, view: &View, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
+        let versions = self.versions_of(card);
+        let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
+        let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
+        let from = |at: SystemTime, head: String| {
+            let mut line = crate::saves::day_and_time(at);
+            if !version.is_empty() {
+                line = format!("{line} · {version}");
+            }
+            LeftOff { head, line, picture }
+        };
+        let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
+        match (self.place(), view.resume) {
+            (Some(p), _) => match p.why_not {
+                Some(why) => from(p.at, why.to_string()),
+                None => from(p.at, format!("You left off {}", age(p.at))),
+            },
+            (None, Some(t)) => from(t, format!("You left off {}", age(t))),
+            _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
+            _ if library::played_rank(&self.recent, card).is_some() => said("Played before"),
+            _ => said("Not played yet"),
+        }
+    }
+
+    pub(super) fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
         // Only this game's preview: the last one is still fading out.
         let live = view.preview.filter(|p| p.set == game.id).map(|p| {
             let [x, y, w, h] = p.picture;
-            Live { texture: p.texture, uv: Rect::from_min_size(pos2(x, y), vec2(w, h)), alpha: p.alpha }
+            let uv = Rect::from_min_size(pos2(x, y), vec2(w, h));
+            Live { set: p.set, texture: p.texture, uv, alpha: p.alpha, light: p.light }
         });
-        // (A version may have a cover where its title has none.)
-        let cover = self.posters.get(game.id).or_else(|| self.covers.tile(card.id).flatten());
-        let still = if cover.is_none() && self.covers.bare(game.id) {
-            Still::Title
-        } else {
-            Still::Cover(cover.map(|t| t.id()), self.blurs.get(game.id).map(|t| t.id()))
-        };
-        let bezel = view
-            .bezel
-            .then(|| self.covers.bezel(game).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32)));
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
-        // (Left alone, the title stays while it says what is being waited for.)
+        // (Left alone, the title stays while something is being waited for.)
         if busy.is_some() {
             self.touched = Instant::now();
         }
         let shown = self.shown(ctx, view);
-        let place = self.place();
-        let state = match (view.no_preview, view.resume) {
-            (Some(why), _) => match broken_file(why) {
+        let state = match view.no_preview {
+            Some(why) => match broken_file(why) {
                 Some(broken) => format!("Can't start: {broken}"),
                 None => format!("No preview: {why}"),
             },
-            _ if busy.is_some() => {
-                format!("Getting the preview ready, {:.0}%", busy.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0)
-            }
-            _ if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
-            _ if place.is_some() => place
-                .map(|p| p.why_not.map_or_else(|| format!("You left off {}", age(p.at)), str::to_string))
-                .unwrap_or_default(),
-            (None, Some(t)) => format!("You left off {}", age(t)),
-            (None, None) if library::played_rank(&self.recent, card).is_some() => "Played before".into(),
-            (None, None) => "Not played yet".into(),
+            None if view.resting && live.is_some() => "Preview resting. Any button wakes it.".into(),
+            None => String::new(),
         };
         let version = (versions.len() > 1).then(|| {
             let at = versions.iter().position(|g| g.id == game.id).unwrap_or(0);
@@ -259,17 +321,24 @@ impl Launcher {
                 Some(VariantKind::Prototype) => name += " · Prototype",
                 _ => {}
             }
-            (format!("Version {} of {}", at + 1, versions.len()), name)
+            (format!("{} of {}", at + 1, versions.len()), name)
         });
+        let mut facts = super::wall::facts(game);
+        if let Some(cabinet) = cabinet_words(game.cabinet) {
+            facts = format!("{facts} · {cabinet}");
+        }
         Channel {
             aspect: CHANNEL_SHAPE,
             live,
-            still,
-            bezel,
+            row: self.row(),
+            turn: self.turned,
+            progress: busy,
             title: card.title.to_string(),
-            facts: super::wall::facts(game),
+            facts,
             state,
+            left_off: Some(self.left_off(view, card, game)),
             version,
+            drawing: self.covers.drawing(game.id),
             shown,
         }
     }
@@ -310,13 +379,13 @@ impl Launcher {
         let place = self.place();
         let blocked = place.is_some_and(|p| p.why_not.is_some());
         let a = match place {
-            _ if blocked => "More",
+            _ if blocked => "Game page",
             Some(_) => "Continue",
             None => "Play",
         };
         out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
         if !blocked {
-            out.push(entry(either(Cap::X, "S"), "More", Nav::Saves));
+            out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
         }
         // (Not "Continue" twice.)
         let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
@@ -331,7 +400,8 @@ impl Launcher {
 
     /// What the frame shows.
     pub(super) fn front_data(&mut self, ctx: &egui::Context, view: &View) -> Front {
-        let logo = self.logo(ctx).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
+        let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
+        let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
         let (shown, of) = self.counts();
         let place = self.section().index();
         let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
@@ -540,7 +610,8 @@ mod tests {
         let ctx = r.ctx.clone();
         let mut view = tests_view(&r);
         view.progress = Some(0.66);
-        assert_eq!(r.l.channel_data(&ctx, &view).state, "Getting the preview ready, 66%");
+        let data = r.l.channel_data(&ctx, &view);
+        assert_eq!((data.progress, data.state.as_str()), (Some(0.66), ""), "a line under the screen, no words");
         view.no_preview = Some("stcc.zip: not a zip archive");
         assert_eq!(r.l.channel_data(&ctx, &view).state, "Can't start: stcc.zip is damaged or is not a zip file");
         view.no_preview = Some("the game stopped (Halted)");
@@ -588,16 +659,19 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_previews_at_4_3_with_or_without_its_game_s_panel() {
+    fn a_game_is_previewed_at_4_3_on_its_channel_and_on_its_page() {
         let mut r = rig(&SET, &["stcc"]);
         for size in [egui::vec2(1280.0, 720.0), egui::vec2(1024.0, 768.0), egui::vec2(3440.0, 1440.0)] {
             let l = layout(Rect::from_min_size(egui::Pos2::ZERO, size));
             let hero = r.l.hero(&l);
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
-            // The panel lies over the picture: it keeps its place and size.
+            // The page has it no larger, at the top left.
             r.l.open_page(page::Level::Main, false);
-            assert_eq!(r.l.hero(&l), hero);
+            let on_page = r.l.hero(&l);
+            assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
+            assert!(on_page.area() < hero.area() + 1.0 && l.screen.contains_rect(on_page), "{size:?}");
+            assert!(on_page.left() < hero.left(), "{size:?}");
             assert!(r.l.wants_preview());
             r.l.page = None;
         }
@@ -685,6 +759,21 @@ mod tests {
             ms.sort_by(f64::total_cmp);
             println!("{what}: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms", ms[120], ms[237], ms[239]);
         }
+        // A game's page, its shelf turning.
+        r.press(1, Nav::Saves);
+        let mut ms = Vec::new();
+        for i in 0..240 {
+            let press =
+                if i % 8 == 0 { vec![if i % 64 < 32 { Nav::NextGroup } else { Nav::PrevGroup }] } else { Vec::new() };
+            let start = Instant::now();
+            r.frame(&press, Vec::new());
+            let shapes = std::mem::take(&mut r.shapes);
+            let n = r.ctx.tessellate(shapes, 1.0).len();
+            ms.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert!(n > 0);
+        }
+        ms.sort_by(f64::total_cmp);
+        println!("game page: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms", ms[120], ms[237], ms[239]);
     }
 
     #[test]
@@ -800,7 +889,7 @@ mod tests {
                 r.l.set_mode(view);
                 r.frame(&[], Vec::new());
                 r.frame(&[], Vec::new());
-                for what in ["Play", "More", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
+                for what in ["Play", "Game page", "Continue Sega Touring Car Championship", "Settings", "Quit"] {
                     assert!(r.l.front.painted(what), "{size:?} {view:?} {what}");
                 }
             }
@@ -818,7 +907,6 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
-            bezel: true,
             picture: "",
         }
     }
@@ -879,7 +967,9 @@ mod tests {
         r.l.covers.say_bare("daytona");
         r.l.posters.insert("daytonase".into(), tex);
         let view = tests_view(&r);
-        assert!(matches!(r.l.channel_data(&ctx, &view).still, Still::Cover(Some(_), _)));
+        let data = r.l.channel_data(&ctx, &view);
+        let chosen = &data.row.iter().find(|i| i.0 == 0).expect("the chosen").1;
+        assert!(chosen.poster.is_some() && !chosen.stand_in);
     }
 
     /// The hint bar's words.
@@ -944,7 +1034,9 @@ mod tests {
             go_to(&mut r, "vf2");
             let words = bar(&mut r);
             assert!(
-                !has(&words, "Play") && !has(&words, "Continue") && words.iter().filter(|w| *w == "More").count() == 1
+                !has(&words, "Play")
+                    && !has(&words, "Continue")
+                    && words.iter().filter(|w| *w == "Game page").count() == 1
             );
             r.press(1, Nav::Accept);
             assert!(r.l.page.is_some() && r.played().is_empty(), "{view:?}");

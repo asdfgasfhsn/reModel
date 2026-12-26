@@ -40,11 +40,13 @@ mod cabinet;
 mod cheats;
 mod controls;
 mod draw;
+mod drawing;
 mod factory;
 mod ff;
 mod figure;
 mod focus;
 mod folders;
+mod glow;
 mod gpustart;
 mod gputime;
 mod gundump;
@@ -96,6 +98,7 @@ mod surround_gpu;
 mod sync;
 mod theme;
 mod thumbs;
+mod titled;
 mod tooslow;
 mod watch;
 mod wheel_force;
@@ -1767,9 +1770,10 @@ impl Session {
 
     /// Keep the place for Continue, unless it's the launcher's preview, a
     /// scripted run or network play.
-    fn save_resume(&mut self) -> bool {
+    /// Returns where it was written; its picture is the caller's to add.
+    fn save_resume(&mut self) -> Option<PathBuf> {
         if self.preview || self.script.is_some() || self.net.is_some() {
-            return false;
+            return None;
         }
         let data = self.save_state();
         let path = resume_path(&self.key());
@@ -1780,8 +1784,11 @@ impl Session {
             .and_then(|_| saves::replace_resume(&path, &data, keep, frames));
         if let Err(e) = &written {
             eprintln!("{}: can't keep the resume state: {e}", path.display());
+            return None;
         }
-        written.is_ok()
+        // (An older state's picture is not this one's.)
+        let _ = std::fs::remove_file(saves::thumb_path(&path));
+        Some(path)
     }
 
     fn save_eeprom(&self) {
@@ -2017,6 +2024,8 @@ struct Gpu {
     refresh: Option<f64>,
     overlay: Overlay,
     preview: Option<PreviewTarget>,
+    /// The small copy of it that the launcher's light comes from.
+    glow: Option<glow::Glow>,
     /// The settings screen's preview of the running game, while it is up.
     live: Option<PreviewTarget>,
     /// The horizon behind a start, while one is held.
@@ -3025,6 +3034,10 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
+        // The picture of the place about to be kept, while the game can
+        // still be drawn.
+        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
+        let picture = if keeps && !self.kept { self.thumbnail() } else { None };
         self.playtime.stop();
         self.place_kept = false;
         self.starting = None;
@@ -3072,7 +3085,11 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            self.place_kept = s.save_resume();
+            let kept = s.save_resume();
+            self.place_kept = kept.is_some();
+            if let (Some(path), Some((w, h, rgba))) = (kept, picture) {
+                saves::write_thumb_now(&saves::thumb_path(&path), w, h, &rgba);
+            }
         }
     }
 
@@ -7894,12 +7911,30 @@ impl Play {
                     self.stats.smooth += 1;
                     self.stats.smoothing += t;
                 }
+                // Its light, from a small copy of what was just drawn.
+                if self.launcher.lights_the_picture() {
+                    let set = self.session.as_ref().map_or("", |s| s.game.id);
+                    let pic = [
+                        origin.0 as f32 / pw as f32,
+                        origin.1 as f32 / ph as f32,
+                        view.width as f32 / pw as f32,
+                        view.height as f32 / ph as f32,
+                    ];
+                    let g = self.gpu.as_mut().unwrap();
+                    let core = g.drawer.core();
+                    let (device, queue) = (core.renderer.device(), core.renderer.queue());
+                    let glow = g.glow.get_or_insert_with(|| glow::Glow::new(device, &mut core.egui));
+                    glow.take(device, queue, set, &pview, pic);
+                }
             }
             let shown = *self.preview.shown.get_or_insert(now);
             let fade_in = ((now - shown).as_secs_f32() / launcher::FADE_IN.as_secs_f32()).min(1.0);
             let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
+            let set = self.session.as_ref().map_or("", |s| s.game.id);
+            let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
             preview_view = Some(launcher::PreviewView {
-                set: self.session.as_ref().map_or("", |s| s.game.id),
+                light,
+                set,
                 texture: id,
                 alpha: (fade_in * fade_out).clamp(0.0, 1.0),
                 picture: [
@@ -7926,7 +7961,6 @@ impl Play {
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
-            bezel: self.values.bezel,
             picture: self.values.preset.label(),
         };
         // Settings is the menu's side panel over the launcher, for the
@@ -9541,6 +9575,7 @@ impl ApplicationHandler<Wake> for Play {
             refresh,
             overlay,
             preview: None,
+            glow: None,
             live: None,
             ground: None,
             drawer,
