@@ -1,7 +1,7 @@
 //! Sound: the two boards' levels, and the menus' sounds.
 
 use super::{Cx, Did, Out};
-use crate::kit::spec::{Row, Slider};
+use crate::kit::spec::{Entry, Row, Slider};
 use crate::kit::Value;
 use crate::menu::Action;
 use crate::settings::GameSettings;
@@ -13,19 +13,41 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         let slider = Slider { min: range.0, max: range.1, step: 1.0, value, unit: "dB".into(), ..Slider::default() };
         out.slider(cx, id, keys, slider, help, move |t, v| set(t.s, v))
     };
-    // A game without a music board plays everything at one level; with no
-    // game, both rows are there for the games that have two.
-    let rows = if view.game.is_some_and(|g| !g.has_music_board()) {
-        let help = "This game plays its music and effects on one sound chip, so they share a level.";
-        vec![level(("sfx_db", "Volume"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v)]
-    } else {
+    // One level, unless the game on screen has a music board; with no
+    // game, the second stands apart under the games that have one.
+    let has = |g: &romset::Game| g.has_music_board();
+    if view.game.is_some_and(has) {
         let help = "The level of the sound board: effects and announcer.";
         let effects = level(("sfx_db", "Effects"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v);
         let help = "The level of the music board.";
         let music = level(("music_db", "Music"), &["music_db"], s.music_db, (-30.0, 10.0), help, |s, v| s.music_db = v);
-        vec![effects, music]
+        return out.group("Volume", vec![effects, music]);
+    }
+    let help = match view.game {
+        Some(_) => "This game plays its music and effects on one sound chip, so they share a level.",
+        None => "Everything a game plays. Where a game has a music board, its effects and announcer.",
     };
+    let all = level(("sfx_db", "Volume"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v);
+    let music = view.game.is_none().then(|| {
+        let help = "The level of the music board. Other games play their music with everything else.";
+        level(("music_db", "Music"), &["music_db"], s.music_db, (-30.0, 10.0), help, |s, v| s.music_db = v)
+    });
+    let mut rows = vec![all];
+    if let Some(mut music) = music {
+        // (The row says whose it is: most games have no such board.)
+        if let Entry::Row(r) = &mut music {
+            r.scope_line = Some(two_boards());
+        }
+        rows.push(music);
+    }
     out.group("Volume", rows);
+}
+
+/// The titles with a music board, for their row.
+fn two_boards() -> String {
+    let titles = romset::games::ALL.iter().filter(|g| g.parent.is_none() && g.has_music_board());
+    let titles = titles.map(|g| g.title.trim_end_matches(" Championship"));
+    titles.collect::<Vec<_>>().join(", ")
 }
 
 /// Settings' Sound page: the levels and the menus' own sounds.

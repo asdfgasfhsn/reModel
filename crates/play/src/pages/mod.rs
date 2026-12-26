@@ -52,6 +52,7 @@ use tune::Tune;
 
 use crate::thumbs::Thumbs;
 pub use esc::Panel;
+pub(crate) use esc::PHOTO;
 use find::{Find, Found};
 use save::Todo;
 
@@ -547,6 +548,8 @@ pub struct Pages {
     /// The slot whose list is open, and the save slots' thumbnails.
     slot: Option<u8>,
     thumbs: Thumbs,
+    /// The row the panel opens on next, when it isn't the first.
+    returning: Option<&'static str>,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
@@ -678,10 +681,15 @@ impl Pages {
         if fresh {
             self.tune = None;
             (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, None);
-            self.kit.focus(esc::RESUME);
+            self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
         self.panel.get_or_insert(Panel::Esc);
+    }
+
+    /// The panel about to open has its focus on `row`, not the first.
+    pub fn return_to(&mut self, row: &'static str) {
+        self.returning = Some(row);
     }
 
     /// `filter` was too slow: it stays off until it is chosen again.

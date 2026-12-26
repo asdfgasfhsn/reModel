@@ -645,6 +645,11 @@ impl Menu {
         self.on_pages() && self.pages.holds_keys()
     }
 
+    /// The menu was opened or closed: the next frame it shows is an opening.
+    pub fn closed(&mut self) {
+        self.was_open = false;
+    }
+
     /// Back from a page: to the pause menu, or out of the menu when it was
     /// opened straight onto the page.
     fn back_to_pause(&mut self) {
@@ -1039,6 +1044,8 @@ mod tests {
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
+        /// Nothing has been quick saved.
+        no_quick: bool,
         /// What the Steering and rumble page's rumble rows are told.
         rumble: RumbleView,
         /// What the pad reads.
@@ -1124,6 +1131,7 @@ mod tests {
                 pad: Default::default(),
                 cheats: Vec::new(),
                 no_picture: false,
+                no_quick: false,
                 look: None,
                 has_bezel: false,
                 bezel_files: Vec::new(),
@@ -1164,7 +1172,7 @@ mod tests {
                 thumb: None,
                 cheats: Vec::new(),
             };
-            let saves = [Some(saved), None, None, None, None];
+            let saves = [(!self.no_quick).then_some(saved), None, None, None, None];
             let system = self.menu.system.then(crate::menu::SystemView::default);
             let view = View {
                 playing: Some(self.game.title),
@@ -1832,6 +1840,34 @@ mod tests {
     }
 
     #[test]
+    fn quick_load_with_nothing_saved_says_so_and_does_nothing() {
+        let mut r = Rig::new("topskatr");
+        r.no_quick = true;
+        r.run(&[&[]]).go("qload");
+        assert!(r.shows("None yet"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept], &[], &[]]);
+        assert!(r.actions.is_empty(), "{:?}", r.names());
+    }
+
+    /// Closed and opened again between two frames (photo mode, the menu
+    /// button), the panel starts on Resume, or on the row it was asked for.
+    #[test]
+    fn an_opening_no_frame_saw_closed_still_starts_on_resume() {
+        let mut r = Rig::new("topskatr");
+        r.run(&[&[], &[Nav::Down], &[], &[Nav::Down], &[]]);
+        assert_eq!(r.on(), "qload");
+        r.menu.closed();
+        r.menu.pages.hide();
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "resume");
+        r.menu.closed();
+        r.menu.pages.hide();
+        r.menu.pages.return_to(crate::pages::PHOTO);
+        r.run(&[&[], &[]]);
+        assert_eq!(r.on(), "photo");
+    }
+
+    #[test]
     fn the_save_slots_page_loads_and_saves_from_a_list() {
         // The quick slot is saved: its list starts on Load.
         let mut r = Rig::new("topskatr");
@@ -1953,7 +1989,7 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.run(&[&[]]).take("reset");
         assert!(r.actions.is_empty(), "the first only asks");
-        assert!(r.shows("again to confirm"), "{:?}", r.texts);
+        assert!(r.shows("Press again"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept], &[]]);
         assert_eq!(r.names(), ["reset"]);
         // Anything else disarms it.

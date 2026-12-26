@@ -104,6 +104,8 @@ pub struct Mode {
     pub tab: Tab,
     pub dock: Dock,
     pub pad_used: bool,
+    /// Opened from the Esc menu, which Back returns to.
+    pub from_menu: bool,
     /// A mouse drag on the picture: the button and where it was.
     pub drag: Option<(winit::event::MouseButton, (f64, f64))>,
     pub last_click: Option<Instant>,
@@ -169,6 +171,7 @@ impl Mode {
             tab: Tab::Camera,
             dock: Dock::default(),
             pad_used: false,
+            from_menu: false,
             drag: None,
             last_click: None,
             saving: Vec::new(),
@@ -1616,7 +1619,14 @@ impl crate::Play {
     /// Do what the dock, a key or a button asked.
     pub(crate) fn photo_action(&mut self, a: Action) {
         match a {
-            Action::Leave => self.leave_photo(),
+            Action::Leave => {
+                let menu = self.photo.as_ref().is_some_and(|m| m.from_menu);
+                self.leave_photo();
+                if menu {
+                    self.set_menu(true);
+                    self.menu.pages.return_to(crate::pages::PHOTO);
+                }
+            }
             Action::Take => match self.take_photo(None, false) {
                 Ok(t) => self.menu.notify(t),
                 Err(e) => self.menu.error(format!("Photo failed: {e}")),

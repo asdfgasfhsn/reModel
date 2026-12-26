@@ -3591,12 +3591,15 @@ impl Play {
                 self.refresh_frame();
                 self.refit();
                 let key = self.session.as_ref().map_or(set.to_string(), |s| s.key());
-                match from {
-                    library::Start::New => {}
-                    library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
-                    library::Start::Before => self.load_file(&saves::before_file(&key), "Continued from before that"),
-                    library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
-                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded: slot {n}")),
+                let from_file = match from {
+                    library::Start::New => None,
+                    library::Start::Resume => Some((resume_path(&key), "Continued".to_string())),
+                    library::Start::Before => Some((saves::before_file(&key), "Continued from before that".into())),
+                    library::Start::Slot(0) => Some((saves::slot_file(&key, 0), "Quick loaded".into())),
+                    library::Start::Slot(n) => Some((saves::slot_file(&key, n), format!("Loaded: slot {n}"))),
+                };
+                if let Some((path, done)) = from_file {
+                    self.load_file(&path, &done);
                 }
             }
             Err(e) => {
@@ -3851,13 +3854,17 @@ impl Play {
         Some((w, h, rgba))
     }
 
-    fn load_slot(&mut self, slot: u8) {
-        let Some(path) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.slot_path(slot)) else { return };
+    /// Load slot `slot`; whether the game took it.
+    fn load_slot(&mut self, slot: u8) -> bool {
+        let Some(path) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.slot_path(slot)) else {
+            return false;
+        };
         if !path.is_file() {
-            return self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
+            self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
+            return false;
         }
         let done = if slot == 0 { "Loaded: quick save".to_string() } else { format!("Loaded: slot {slot}") };
-        self.load_file(&path, &done);
+        self.load_file(&path, &done)
     }
 
     /// `--scene`: load scene `name`'s saved state into the game just
@@ -3869,7 +3876,9 @@ impl Play {
             return;
         }
         match scene_state(set, name) {
-            Ok(path) => self.load_file(&path, &format!("Scene {name} loaded")),
+            Ok(path) => {
+                self.load_file(&path, &format!("Scene {name} loaded"));
+            }
             Err(e) => {
                 eprintln!("--scene: {e} (`remodel scene make {name}` makes it)");
                 self.menu.error(format!("Scene {name} isn't there: the game starts from power-on."));
@@ -3877,19 +3886,22 @@ impl Play {
         }
     }
 
-    /// Load the save file at `path` into the game, saying `done` if it did.
-    fn load_file(&mut self, path: &Path, done: &str) {
+    /// Load the save file at `path` into the game, saying `done` if it did
+    /// (and whether it did).
+    fn load_file(&mut self, path: &Path, done: &str) -> bool {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("Save states are off in a network game".to_string());
+            self.menu.error("Save states are off in a network game".to_string());
+            return false;
         }
         self.steer_filters.clear();
         self.ff_stop();
-        let Some(s) = &mut self.session else { return };
+        let Some(s) = &mut self.session else { return false };
         let data = match std::fs::read(path) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("can't read {}: {e}", path.display());
-                return self.menu.error("That save can't be read. The log has the details.".to_string());
+                self.menu.error("That save can't be read. The log has the details.".to_string());
+                return false;
             }
         };
         let (before, loads) = (s.machine.frames, s.machine.loads());
@@ -3912,6 +3924,7 @@ impl Play {
             path.display(),
             result.as_ref().map_or_else(|e| format!("failed: {e}"), |_| format!("ok, at frame {}", s.machine.frames))
         );
+        let ok = result.is_ok();
         match result {
             Ok(()) => {
                 if let Some(l) = &mut s.link {
@@ -3950,6 +3963,7 @@ impl Play {
                 self.menu.error(format!("Load failed: {e}"));
             }
         }
+        ok
     }
 
     /// The save slots (quick save first): when and by what each was saved,
@@ -5428,7 +5442,9 @@ impl Play {
         use pad::Hotkey;
         match hotkey {
             Hotkey::QuickSave => self.save_slot(0),
-            Hotkey::QuickLoad => self.load_slot(0),
+            Hotkey::QuickLoad => {
+                self.load_slot(0);
+            }
             Hotkey::Steering => self.toggle_steering_feel(),
             Hotkey::Photo => {
                 if self.session.as_ref().is_some_and(|s| !s.preview) {
@@ -7506,9 +7522,11 @@ impl Play {
             match action {
                 menu::Action::Resume => self.set_menu(false),
                 menu::Action::Save(n) => self.save_slot(n),
+                // (A load that failed leaves the menu up, its reason over it.)
                 menu::Action::Load(n) => {
-                    self.load_slot(n);
-                    self.set_menu(false);
+                    if self.load_slot(n) {
+                        self.set_menu(false);
+                    }
                 }
                 menu::Action::Games => self.open_launcher(),
                 menu::Action::Reset => self.reset_game(),
@@ -7529,7 +7547,7 @@ impl Play {
                         self.menu.error(format!("Photo mode: {e}"));
                     }
                     if let Some(m) = &mut self.photo {
-                        m.pad_used = pad;
+                        (m.pad_used, m.from_menu) = (pad, true);
                     }
                 }
                 menu::Action::Bindings => {
@@ -8700,6 +8718,8 @@ impl Play {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
         }
         self.menu.open = open;
+        // (The next frame is an opening, even if none was drawn while closed.)
+        self.menu.closed();
         // A Controls slider closed in the middle of its drag is kept.
         self.let_slider_go();
         // Whatever opens or closes the menu, the settings screen starts afresh.
@@ -9971,7 +9991,10 @@ impl ApplicationHandler<Wake> for Play {
                         KeyCode::Escape if self.players.is_some() => return,
                         KeyCode::Escape => return self.escape(),
                         KeyCode::F5 => return self.save_slot(0),
-                        KeyCode::F9 => return self.load_slot(0),
+                        KeyCode::F9 => {
+                            self.load_slot(0);
+                            return;
+                        }
                         KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
                         KeyCode::F7 if !self.menu.open => return self.cycle_overlay(),
                         _ => {}

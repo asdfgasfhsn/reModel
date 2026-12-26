@@ -319,7 +319,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (d, "list")
             }
             Control::Link { .. } if armed => {
-                (chip(&mut pen, &at, "Press again to confirm", pen::YELLOW, pen::YELLOW, 30.0), "link")
+                (chip(&mut pen, &at, "Press again", pen::YELLOW, pen::YELLOW, 30.0), "link")
             }
             Control::Link { value, chevron, attention, .. } => {
                 let end = slots.value_right;
