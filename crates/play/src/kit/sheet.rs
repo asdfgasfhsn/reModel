@@ -1,12 +1,15 @@
 //! A game's settings: its poster at the left and a sheet at the right with
 //! its title, chapters and rows, over the game's picture or page. The same
-//! [`Page`] as a settings page, which has a [`spec::Sheet`] set.
+//! [`Page`] as a settings page, which has a [`spec::Sheet`] set. The
+//! Controls chapter needs the width of a settings page (its device picture
+//! and meters): its sheet covers both columns, laid out as [`page`] has them,
+//! and the poster goes.
 
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{self, Page, Row};
-use super::{bar, detail, hints, parts, poster, Cx, Event};
+use super::{bar, detail, hints, page as settings, parts, poster, Cx, Event};
 use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
 
 /// The poster's width and the sheet's, design points.
@@ -49,7 +52,14 @@ pub(super) fn show(
         0.0,
         Color32::from_black_alpha(176),
     );
-    let (at, sheet) = columns(screen, s);
+    let (mut at, mut sheet) = columns(screen, s);
+    // The wide sheet: the settings page's own list and panel on it.
+    let wide = page.stage.then(|| settings::columns(screen, s, true));
+    if wide.is_some() {
+        let (left, right) = grid::frame(screen, s);
+        at = None;
+        sheet = Rect::from_x_y_ranges(left - grid::NAME_PAD * s - PAD * s..=right + PAD * s, sheet.y_range());
+    }
     let foot = screen.bottom() - grid::HINT_H * s;
     if let Some(r) = at {
         let mut pen = Pen::new(ui, s, cx.log);
@@ -64,7 +74,10 @@ pub(super) fn show(
             pen.put(g, under + vec2(PAD, PAD) * s, Role::Other, grid::TEXT, note);
         }
     }
-    let inner = sheet.shrink2(vec2(PAD * s, 0.0));
+    let inner = match wide {
+        Some((list, _)) => list,
+        None => sheet.shrink2(vec2(PAD * s, 0.0)),
+    };
     let mut y = sheet.top() + 16.0 * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);
@@ -96,9 +109,26 @@ pub(super) fn show(
         pen.put(g, r.min + vec2(14.0, 8.0) * s, Role::Other, grid::TEXT, r);
         y = r.bottom() + 6.0 * s;
     }
-    // The focused row's help stands at the sheet's foot.
-    let body_bottom = detail::narrow_foot(cx, ui, page, row, inner, sheet, sheet.bottom() - 6.0 * s);
+    if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
+        let line = Rect::from_x_y_ranges(inner.x_range(), y..=y + grid::SUB_H * s);
+        settings::sub_line(cx, ui, page, line);
+        y = line.bottom() + 8.0 * s;
+    }
+    let low = sheet.bottom() - 6.0 * s;
+    // The focused row's help stands at the sheet's foot, or beside the list.
+    let panel = wide.and_then(|w| w.1);
+    let body_bottom = match panel {
+        Some(_) => low,
+        None => detail::narrow_foot(cx, ui, page, row, inner, sheet, low),
+    };
     cx.foot = body_bottom;
+    if let Some(panel) = panel {
+        let r = Rect::from_x_y_ranges(panel.x_range(), y..=low);
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            ui.set_clip_rect(r);
+            detail::panel(cx, ui, page, row, r);
+        });
+    }
     let area = Rect::from_x_y_ranges(inner.x_range(), y..=body_bottom - 4.0 * s);
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);

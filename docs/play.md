@@ -4140,7 +4140,8 @@ the game has a use for it:
 - **Picture and sound**: over a game, **Tune the picture**; the picture
   style, screen filter and texture pack; brightness, gamma and black level;
   screen shape and bezel; the sound levels.
-- **Controls**: the pages above, for this game.
+- **Controls**: the pages above, for this game, on a sheet as wide as
+  Settings' page, for its device picture and meters.
 - **Cheats** (from the Esc menu; not in a network or link game).
 - **Players**: the Players screen, the link play layout and sound, the texture
   pack in link play and the input delay when hosting.

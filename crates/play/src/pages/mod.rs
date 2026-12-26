@@ -1855,17 +1855,16 @@ fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
     page.who = if game { title(view).unwrap_or_default() } else { "reModel and this machine" }.into();
 }
 
-/// One game's settings stand in a sheet with its poster and title. (The
-/// Controls chapter is its own wide page, as Settings has it.)
+/// One game's settings stand in a sheet with its poster and title.
 fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>, waits: bool) {
     let Some(game) = view.game.filter(|_| view.system.is_none()) else { return };
-    if section == Section::Controls || page.sub_page.is_some() {
-        return;
-    }
+    let controls = section == Section::Controls;
     // A sheet is short: its rows stand together, and only the sound is set
     // off with a title.
+    // (Controls has its own groups and titles.)
     let mut groups: Vec<Group> = Vec::new();
-    for mut group in std::mem::take(&mut page.groups) {
+    let merged = if controls { Vec::new() } else { std::mem::take(&mut page.groups) };
+    for mut group in merged {
         match group.title.as_deref() {
             Some("Volume") => group.title = Some("Sound".into()),
             Some("Style" | "Light" | "Shape and bezel") => group.title = None,
@@ -1876,7 +1875,9 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
             _ => groups.push(group),
         }
     }
-    page.groups = groups;
+    if !controls {
+        page.groups = groups;
+    }
     let cabinet = section == Section::Cabinet;
     let own = view.inherit.map_or(0, |i| {
         let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
@@ -1884,6 +1885,7 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     });
     let note = match own {
         _ if cabinet && waits => "The changes are used when the game starts again.".into(),
+        _ if controls => "Shared with the other games of its kind, unless marked as this game's own.".into(),
         _ if cabinet => "The cabinet's own settings. Nothing here comes from Settings.".into(),
         0 => "Everything here follows Settings.".into(),
         1 => "1 setting is this game's own. The rest follow Settings.".into(),

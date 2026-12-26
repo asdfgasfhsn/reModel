@@ -113,7 +113,7 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
 }
 
 /// A sub-page's line: where Back goes, and the sub-tabs.
-fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
+pub(super) fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
     // The rows' column, and on their names' edge.
     let pad = (LIST_PAD * s).round();
