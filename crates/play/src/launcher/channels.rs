@@ -22,6 +22,13 @@ const FADE: f32 = 0.3;
 /// What to say of a ROM file that cannot be read, from the loader's own
 /// words (`path: what`); None for any other trouble.
 pub fn broken_file(why: &str) -> Option<String> {
+    // "CHIP: not in DIR/SET/, DIR/SET.zip, …": the set, not the chip (the
+    // log has that).
+    if let Some((_, places)) = why.split_once(": not in ") {
+        let zip = places.split(", ").find(|p| p.ends_with(".zip"))?;
+        let name = std::path::Path::new(zip).file_name()?.to_string_lossy();
+        return Some(format!("{name} is missing files"));
+    }
     let mut parts = why.split(": ");
     let file = parts.find(|p| p.ends_with(".zip") || p.ends_with(".7z"))?;
     let broken = ["not a zip archive", "not a 7z archive", "damaged", "truncated", "bad central directory"];
@@ -392,10 +399,13 @@ impl Launcher {
             out.push(entry(either(Cap::B, "Esc"), "Channels", Nav::Back));
             return out;
         }
-        if wall {
+        // (With one game there is nowhere to go.)
+        if wall && self.grid.len() > 1 {
             out.push(moving(either(Cap::Key("D-pad"), "Arrows"), "Move"));
-        } else {
-            out.push(moving(Cap::Arrows, "Channel"));
+        } else if !wall {
+            if self.grid.len() > 1 {
+                out.push(moving(Cap::Arrows, "Channel"));
+            }
             if self.cur.is_some_and(|c| self.versions_of(c).len() > 1) {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
             }
@@ -416,7 +426,11 @@ impl Launcher {
         // (Not "Continue" twice.)
         let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
         if let Some(c) = view.cont.filter(|c| !twice(c)) {
-            out.push(entry(either(Cap::Y, "C"), &format!("Continue {}", c.game.title), Nav::Continue));
+            // (Another version of this title: by its own name.)
+            let here = self.cur.is_some_and(|card| library::is_version_of(c.game.id, card));
+            let other = here && self.version().is_some_and(|g| g.id != c.game.id);
+            let name = if other { library::version_label(c.game) } else { c.game.title.to_string() };
+            out.push(entry(either(Cap::Y, "C"), &format!("Continue {name}"), Nav::Continue));
         }
         out.push(entry(either(Cap::Key("Start"), "Tab"), &settings, Nav::Settings));
         let back = if self.filter != Filter::All { "All games" } else { "Quit" };
@@ -567,6 +581,44 @@ mod tests {
             r.frame(&[], Vec::new());
         }
         assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "arrived");
+    }
+
+    #[test]
+    fn what_is_in_front_changes_with_the_game_and_its_page() {
+        let mut r = rig(&SET, &["stcc"]);
+        let first = r.l.in_front();
+        r.press(1, Nav::Saves);
+        let page = r.l.in_front();
+        r.press(1, Nav::Back).press(1, Nav::Right);
+        assert!(first != page && first != r.l.in_front());
+    }
+
+    #[test]
+    fn the_title_block_keeps_the_frame_s_edges() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.press(1, Nav::Right);
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(3440.0, 1440.0)] {
+            r.size = size;
+            settle(&mut r);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let (_, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
+            let said = r.l.front.inked("You left off").or_else(|| r.l.front.inked("Not played yet"));
+            let end = said.unwrap().right();
+            assert!((end - right).abs() < 3.0, "{size:?}: {end} for {right}");
+        }
+    }
+
+    #[test]
+    fn host_in_together_goes_straight_to_the_lobby() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.open_together();
+        settle(&mut r);
+        let view = tests_view(&r);
+        let mut actions = Vec::new();
+        // (The host shelf: the second band.)
+        r.l.together_choose((1, 0), &view, &mut actions);
+        assert!(matches!(actions.first(), Some(Action::NetHost { .. })), "{}", actions.len());
+        assert!(r.l.page.is_none() && r.l.section() == Section::Together);
     }
 
     #[test]
@@ -723,6 +775,8 @@ mod tests {
             Some("vf2.7z is damaged or is not a 7z file")
         );
         assert_eq!(broken_file("vf2.zip: chips missing"), None);
+        let missing = "opr-14747.63: not in daytona/, daytona.zip, daytona.7z or ";
+        assert_eq!(broken_file(missing).as_deref(), Some("daytona.zip is missing files"));
     }
 
     #[test]
@@ -735,12 +789,17 @@ mod tests {
                 r.press(1, Nav::Up);
                 let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
                 let (left, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
-                // (The focused tile is grown, and kept inside the frame.)
+                // (The chosen tile grows about its middle, into the margin.)
+                let margin = crate::kit::poster::FOCUS_MORE / 2.0 * theme::scale_for(size.y);
                 let all = r.l.front.tiles();
-                let resting = &all[..all.len() - 1];
-                let first = all.iter().map(|t| t.left()).fold(f32::MAX, f32::min);
-                assert!((first - left).abs() < 0.5, "{size:?} {n}: {first} for {left}");
-                assert!(all.iter().all(|t| t.right() <= right + 0.5), "{size:?} {n}");
+                let (chosen, resting) = all.split_last().unwrap();
+                assert!(chosen.left() >= left - margin - 0.5, "{size:?} {n}");
+                assert!(chosen.right() <= right + margin + 0.5, "{size:?} {n}");
+                if let Some(rest) = resting.first() {
+                    let own = chosen.center().x - rest.width() / 2.0;
+                    let first = resting.iter().map(|t| t.left()).fold(own, f32::min);
+                    assert!((first - left).abs() < 0.5, "{size:?} {n}: {first} for {left}");
+                }
                 if n == ids.len() {
                     let end = resting.iter().map(|t| t.right()).fold(0.0, f32::max);
                     assert!((end - right).abs() < 1.0, "{size:?} {n}: {end} for {right}");

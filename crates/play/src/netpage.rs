@@ -162,6 +162,14 @@ impl NetPage {
         }
     }
 
+    /// The port this page hosted on, for the launcher to know its own game by.
+    pub fn hosted(&self) -> Option<u16> {
+        match &self.state {
+            NetState::Host { host, .. } => Some(host.local_addr().port()),
+            _ => None,
+        }
+    }
+
     /// Leave the page: tell the others.
     pub fn close(&mut self) {
         match &mut self.state {

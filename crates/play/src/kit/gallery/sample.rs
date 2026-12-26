@@ -392,6 +392,7 @@ fn save_slots() -> Layout {
             name: format!("Slot {n}"),
             saved: saved.map(|s| s.map(String::from)),
             picture: saved.map(|_| PICTURE),
+            accept: None,
         })
     };
     side(

@@ -2531,6 +2531,8 @@ struct Play {
     starting: Option<starting::Starting>,
     /// Asked for in the launcher, to be loaded once its picture is up.
     pending: Option<(String, library::Start, usize)>,
+    /// What the launcher showed last ([`launcher::Launcher::in_front`]).
+    in_front: Option<(launcher::Section, bool, Option<&'static str>)>,
     /// The frame just drawn showed its picture whole: load after presenting.
     load_now: bool,
     returning: Option<starting::Returning>,
@@ -3613,6 +3615,9 @@ impl Play {
                 let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
                 let why = e.to_string().replace(&folder, "");
                 self.menu.error(match launcher::broken_file(&why) {
+                    Some(broken) if broken.ends_with("missing files") => {
+                        format!("{title} can't start: {broken}. Get the complete set.")
+                    }
                     Some(broken) => format!("Can't start {title}. {broken}."),
                     None => format!("Can't start {title}: {why}"),
                 });
@@ -7809,6 +7814,10 @@ impl Play {
         let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
         self.stats.note_acquire(acquire, refresh);
         self.note_cost(ran, emulate_time, Duration::ZERO, draw_time);
+        let in_front = Some(self.launcher.in_front());
+        if self.launcher.open && std::mem::replace(&mut self.in_front, in_front).is_some_and(|w| Some(w) != in_front) {
+            self.menu.dismiss_errors();
+        }
         if std::mem::take(&mut self.load_now) {
             self.start_pending();
         }
@@ -8576,12 +8585,18 @@ impl Play {
             Some((None, true)) => " · run-ahead off (too slow)".to_string(),
             _ => String::new(),
         };
+        // The title is the game's name; the run's figures go with the overlay,
+        // for those who ask to see them.
+        let figures = self.overlay_set.mode != overlay::Mode::Off;
         if let Some(g) = &self.gpu {
             let title = match &self.session {
-                Some(s) if s.preview => format!("reModel · preview: {} · {status}", s.game.title),
-                Some(s) => format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height),
-                None if self.launcher.open => "reModel".to_string(),
-                None => format!("reModel: no game · {status}"),
+                Some(s) if !figures && !s.preview => format!("{} - reModel", s.game.title),
+                Some(s) if figures && s.preview => format!("reModel · preview: {} · {status}", s.game.title),
+                Some(s) if figures => {
+                    format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height)
+                }
+                None if figures && !self.launcher.open => format!("reModel: no game · {status}"),
+                _ => "reModel".to_string(),
             };
             g.window.set_title(&title);
         }
@@ -10248,6 +10263,7 @@ impl Play {
             starting: None,
             returning: None,
             pending: None,
+            in_front: None,
             load_now: false,
             shown_at: None,
             place_kept: false,

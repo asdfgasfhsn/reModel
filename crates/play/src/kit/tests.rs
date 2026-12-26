@@ -880,7 +880,7 @@ fn device_buttons_slots_and_toasts() {
             state: DeviceState::NotSetUp,
         },
     };
-    let slot = Slot { id: "s".into(), name: "Slot 1".into(), saved: None, picture: None };
+    let slot = Slot { id: "s".into(), name: "Slot 1".into(), saved: None, picture: None, accept: None };
     let groups = vec![Group::new("", vec![Entry::Device(device)])];
     let mut r = Rig::new(Screen { layout: Layout::Page(Page { groups, ..Page::default() }), over: None });
     assert_eq!(r.pad(Nav::Accept), vec![Event::Device("d".into(), 0)]);

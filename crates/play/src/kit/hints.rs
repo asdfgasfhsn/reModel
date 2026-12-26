@@ -18,7 +18,7 @@ pub enum Focused<'a> {
     Row(&'a Row),
     /// A Device card's button, by its words.
     Device(&'static str),
-    Slot,
+    Slot(Option<&'static str>),
     Button(&'a str),
     Text,
     Nothing,
@@ -201,7 +201,8 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
         }
         Focused::Nothing => {}
-        Focused::Device(_) | Focused::Slot => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        Focused::Device(_) => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        Focused::Slot(verb) => h.push(one(Press::Accept, verb.unwrap_or("Select"), Rank::Normal)),
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
             Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),

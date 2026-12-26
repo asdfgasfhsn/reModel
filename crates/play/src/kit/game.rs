@@ -288,8 +288,10 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     let mut pen = Pen::new(ui, s, cx.log);
     let said = [page.state.as_str(), page.reason.as_str()];
     let lines = said.iter().filter(|l| !l.is_empty()).map(|l| (*l, false));
+    // Where the player stands comes first, whatever else there is to say.
     let played = page.played.iter().enumerate().map(|(i, l)| (l.as_str(), i == 0));
-    for (line, head) in lines.chain(played) {
+    let first = played.clone().take(1);
+    for (line, head) in first.chain(lines).chain(played.skip(1)) {
         let (size, face, ink) =
             if head { (18.0, Face::Semi, pen::TEXT) } else { (grid::TEXT, Face::Regular, pen::TEXT_2) };
         if y + 22.0 * s > hero.bottom() + 6.0 * s {

@@ -684,8 +684,8 @@ fn title_block(
     navs: &mut Vec<Nav>,
 ) {
     let narrow = pane.width() / s < 1100.0;
-    let width = (right - left).min(1060.0 * s);
-    let x0 = (left + right) / 2.0 - width / 2.0;
+    // (On the frame's edges, as every other place is, whatever the shape.)
+    let (x0, width) = (left, right - left);
     let top = screen.bottom() + 34.0 * s;
     let bottom = (top + 118.0 * s).min(pane.bottom());
     let block = Rect::from_min_max(pos2(x0, top), pos2(x0 + width, bottom));

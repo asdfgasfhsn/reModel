@@ -487,7 +487,13 @@ fn shelf(
     // alpha, so that no edge of a shade shows against it.
     let from = right + (SPILL - FADE) * s;
     let more = ((end - shift) / step).clamp(0.0, 1.0);
-    let alpha = |x: f32| 1.0 - more * ((x - from) / (FADE * s)).clamp(0.0, 1.0);
+    // And the same where it came from.
+    let to = left + (FADE - SPILL) * s;
+    let before = (shift / step).clamp(0.0, 1.0);
+    let alpha = |x: f32| {
+        (1.0 - more * ((x - from) / (FADE * s)).clamp(0.0, 1.0))
+            * (1.0 - before * ((to - x) / (FADE * s)).clamp(0.0, 1.0))
+    };
     // (The lit one last, over its neighbours.)
     let others = (0..shelf.items.len()).filter(|&i| !(here && i == col));
     for i in others.chain((here).then_some(col)) {
@@ -501,11 +507,13 @@ fn shelf(
         if click(ui, (row, i), seen).clicked() {
             out.push(Event::Row(row, i));
         }
-        let fades = !lit && more > 0.0 && r.right() > from;
+        let (on, back) = (!lit && more > 0.0 && r.right() > from, !lit && before > 0.0 && r.left() < to);
+        let fades = on || back;
         let mut pen = Pen::new(ui, s, log);
         let clip = view.intersect(pen.p.clip_rect());
-        let solid =
-            if fades { Rect::from_min_max(clip.min, pos2(from.min(clip.right()), clip.bottom())) } else { clip };
+        let lo = if back { to.max(clip.left()) } else { clip.left() };
+        let hi = if on { from.min(clip.right()) } else { clip.right() };
+        let solid = Rect::from_min_max(pos2(lo, clip.top()), pos2(hi.max(lo), clip.bottom()));
         pen.p = pen.p.with_clip_rect(solid);
         if lit {
             let glow = egui::epaint::RectShape::filled(r.expand(2.0 * s), 4.0 * s, pen::CYAN.gamma_multiply(0.45))
@@ -531,9 +539,13 @@ fn shelf(
         }
         if fades {
             pen.p.set_clip_rect(clip);
-            let part = Rect::from_min_max(pos2(r.left().max(from), r.top()), r.max).intersect(view);
-            if part.is_positive() {
-                pen.p.add(egui::Shape::mesh(faded(tile.art, r, part, dark, alpha)));
+            let ahead = Rect::from_min_max(pos2(r.left().max(from), r.top()), r.max);
+            let behind = Rect::from_min_max(r.min, pos2(r.right().min(to), r.bottom()));
+            for (side, part) in [(on, ahead), (back, behind)] {
+                let part = part.intersect(view);
+                if side && part.is_positive() {
+                    pen.p.add(egui::Shape::mesh(faded(tile.art, r, part, dark, alpha)));
+                }
             }
             pen.p.multiply_opacity(alpha(r.center().x));
             poster::lettering(&mut pen, r, tile);

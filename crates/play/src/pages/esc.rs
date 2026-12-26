@@ -220,6 +220,7 @@ fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
             name: slot_name(n),
             saved: info.map(|i| [saves::when_line(i), saves::meta(i)]),
             picture: facts.pictures[n as usize].then_some(SLOT_PICTURE + u64::from(n)),
+            accept: None,
         })
     });
     vec![cards.collect()]

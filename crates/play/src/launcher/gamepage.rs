@@ -64,13 +64,14 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     }
     out.push(play);
     if info.cabinet > 1 {
-        out.push(one("players", "Players"));
+        // (The words a game that links has for the same thing.)
+        out.push(one("players", if info.links { "Players" } else { "Play together" }));
     }
     if info.links {
         let mut a = one("together", "Play together");
         a.off = !info.link_ok;
         if a.off && reason.is_empty() {
-            reason = "Link play is not for this version.".into();
+            reason = "This version can't be linked.".into();
         }
         out.push(a);
     }
@@ -228,6 +229,7 @@ fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry>
             name: item.name.clone(),
             saved: Some([line, broken]),
             picture: item.thumb.as_ref().map(|_| PICTURE + i as u64),
+            accept: Some(if item.from == Start::Resume { "Continue" } else { "Load" }),
         }))
     });
     used.collect()
@@ -297,9 +299,6 @@ fn differs(info: &Info) -> Vec<String> {
             .to_string(),
         );
     }
-    if info.links && !info.link_ok {
-        out.push("Link play is not available in this version.".into());
-    }
     out
 }
 
@@ -353,9 +352,12 @@ fn screen(
         romset::Cabinet::Special => String::new(),
         c => format!("{} cabinet", c.name()),
     };
+    // (A preview being made has its line along the picture; words here would
+    // push the rest down and let it back.)
     let mut state = hero.state.clone();
-    if let Some(done) = hero.progress {
-        state = format!("Getting the preview ready, {:.0}%", done.clamp(0.0, 1.0) * 100.0);
+    // Said once: a start that can't be made has its reason by the buttons.
+    if reason.starts_with("Can't start") {
+        state.clear();
     }
     if reason == state || hero.left_off.as_ref().is_some_and(|l| l.head == reason) {
         reason.clear();
@@ -445,6 +447,8 @@ impl Launcher {
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
                 self.panel.set_picture(PICTURE + i as u64, thumb.id());
+                // (The page behind a side panel is drawn by this one.)
+                self.backing.set_picture(PICTURE + i as u64, thumb.id());
             }
         }
         let hero = self.channel_data(ctx, view);

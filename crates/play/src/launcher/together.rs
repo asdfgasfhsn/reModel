@@ -169,13 +169,18 @@ impl Launcher {
         let Some(target) = target else { return };
         match target {
             Target::Join(i) => self.join_found(i, actions),
-            Target::Host(card) | Target::Split(card) => {
+            // (Straight to the lobby: Back leaves it for Together.)
+            Target::Host(card) => {
+                self.select(card);
+                self.filter_gives_way();
+                self.apply(Click::NetHost, view, actions);
+            }
+            Target::Split(card) => {
                 self.select(card);
                 self.filter_gives_way();
                 self.open_page(page::Level::Together, false);
-                let row = if matches!(target, Target::Host(_)) { "host" } else { "players2" };
                 if let Some(page) = &mut self.page {
-                    page.want(page::Level::Together, row);
+                    page.want(page::Level::Together, "players2");
                 }
             }
             Target::Cabinet(card) => {
@@ -278,13 +283,10 @@ mod tests {
         r.press(1, Nav::Up);
         assert_eq!(r.l.together_cursor().0, 1, "the quiet band takes no focus");
         r.press(1, Nav::Accept);
-        assert_eq!(r.l.page.as_ref().map(|p| p.level), Some(page::Level::Together));
-        r.press(1, Nav::Accept);
         assert!(
             r.actions.iter().any(|a| matches!(a, Action::NetHost { set } if set == "daytona")),
-            "Host has the focus"
+            "Host hosts, with no page between"
         );
-        r.press(1, Nav::Back).press(1, Nav::Back);
         assert!(r.l.page.is_none());
         assert_eq!(r.l.section(), Section::Together);
         // Daytona is first of the second shelf: the split.

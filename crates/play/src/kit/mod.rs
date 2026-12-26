@@ -250,7 +250,7 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
                     }
                 }
             }
-            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot,
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot(s.accept),
             _ => {}
         }
     }
@@ -331,6 +331,12 @@ impl Kit {
     #[cfg(test)]
     pub fn painted(&self, text: &str) -> bool {
         self.log.texts.iter().any(|t| t.text == text)
+    }
+
+    /// Where the last frame's first text starting with `head` was inked.
+    #[cfg(test)]
+    pub fn inked(&self, head: &str) -> Option<Rect> {
+        self.log.texts.iter().find(|t| t.text.starts_with(head)).map(|t| t.ink)
     }
 
     /// Whether any text of the last frame holds `part`.

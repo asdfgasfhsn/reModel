@@ -67,8 +67,10 @@ impl Launcher {
             }
             _ => Default::default(),
         };
+        // (Filters over a single game would only say it again.)
+        let lone = self.all.len() <= 1;
         front::Wall {
-            filters: self.chips.iter().map(|f| f.label().to_string()).collect(),
+            filters: self.chips.iter().filter(|_| !lone).map(|f| f.label().to_string()).collect(),
             filter: self.chips.iter().position(|f| *f == self.filter).unwrap_or(0),
             tiles: self.grid.iter().map(|c| self.tile(c)).collect(),
             cursor: self.index().unwrap_or(0),
