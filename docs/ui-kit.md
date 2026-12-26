@@ -203,7 +203,9 @@ next `Screen` says so.
 - `Page::figure` keeps room at the detail panel's top; what you gave
   `Kit::set_figure` draws there. It is absent at 4:3. `Page::meters_folded`
   leaves the meters out of the panel, `Page::meters_folded_narrow` out of the
-  foot at 4:3 (set it for a whole tab, or the list moves with the focus).
+  foot at 4:3 (set it for a whole tab, or the list moves with the focus). On a
+  window too short to show four rows above them they give way by themselves,
+  unless `Page::meters_needed` says the player is waiting on them.
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
   names by number.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next

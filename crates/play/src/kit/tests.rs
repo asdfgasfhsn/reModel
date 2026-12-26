@@ -989,6 +989,38 @@ fn folded_meters_leave_room_for_rows() {
     assert!(whole(true) >= 7, "{}", whole(true));
 }
 
+/// On a short window meters nobody waits on give way, on a page and in a
+/// game's sheet: four rows of the list are there to see.
+#[test]
+fn a_short_window_keeps_four_rows_over_the_meters() {
+    let meter = Meter { label: "Axis".into(), value: 0.0, centred: true, reading: "0".into(), watched: false };
+    let meters = Meters { title: "Now".into(), meters: vec![meter; 6] };
+    let rows = (0..30).map(|i| Row::info(&format!("r{i}"), &format!("Row {i}"), "").help("Help.")).map(Entry::Row);
+    let groups = vec![Group::new("Rows", rows.collect())];
+    let sheet = Sheet { title: "A game".into(), facts: "Only this game".into(), ..Sheet::default() };
+    let bannered = Sheet { banner: "These are the cabinet's own settings.".into(), ..sheet.clone() };
+    for (sheet, needed) in [(None, false), (Some(sheet.clone()), false), (Some(bannered), false), (None, true)] {
+        let what = format!("sheet {}, needed {needed}", sheet.is_some());
+        let page = Page {
+            groups: groups.clone(),
+            meters: Some(meters.clone()),
+            meters_needed: needed,
+            sections: vec![Tab::new("One"), Tab::new("Two")],
+            sub_tabs: vec![Tab::new("A"), Tab::new("B")],
+            sheet: sheet.map(Box::new),
+            ..Page::default()
+        };
+        let (log, _, _) = lay(&scene_of(Layout::Page(page)), (852, 480));
+        assert_eq!(log.texts.iter().any(|t| t.text == "Axis"), needed, "{what}");
+        if !needed {
+            let help = log.texts.iter().filter(|t| t.role == Role::Help);
+            let foot = help.map(|t| t.ink.top()).fold(f32::MAX, f32::min);
+            let seen = log.rows.iter().filter(|r| r.rect.bottom() < foot).count();
+            assert!(seen >= 4, "{what}: {seen} rows");
+        }
+    }
+}
+
 // ---- who has the keys ----
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {

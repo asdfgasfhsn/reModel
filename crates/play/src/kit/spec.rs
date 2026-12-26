@@ -152,6 +152,9 @@ pub struct Page {
     /// They are left out at 4:3, for a longer list. The same for every row of
     /// a tab: the list must not move as the focus does.
     pub meters_folded_narrow: bool,
+    /// The meters are what the player is doing now (trying a device, a wait
+    /// for an input): they stay on a short window too.
+    pub meters_needed: bool,
     /// What the page itself does besides its rows, each with its press (X or
     /// S, Y or T): listed in the hint bar, reported as
     /// [`Event::PageAction`](super::Event::PageAction).

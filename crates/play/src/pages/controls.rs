@@ -643,6 +643,7 @@ impl Controls {
                     p.meters = self.device_meters(v);
                 }
             }
+            p.meters_needed = self.listen.is_some() || self.trying.is_some();
             if v.game.is_none() && self.tab != SHORTCUTS && self.kinds.len() > 1 {
                 let row = Entry::Row(self.kind_row(v));
                 // With what stands untitled at the top, if something does (the

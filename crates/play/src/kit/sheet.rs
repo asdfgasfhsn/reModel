@@ -19,6 +19,10 @@ const SHEET_W: f32 = 700.0;
 const SHEET_MIN: f32 = 600.0;
 const GAP: f32 = 28.0;
 const TOP: f32 = 28.0;
+/// A window shorter than this, design points, has a short sheet: it starts
+/// higher and its title and facts share a line, for the rows' sake.
+const SHORT: f32 = 640.0;
+const TOP_SHORT: f32 = 8.0;
 const TITLE: f32 = 30.0;
 const PAD: f32 = 14.0;
 
@@ -29,7 +33,8 @@ pub(super) fn columns(screen: Rect, s: f32) -> (Option<Rect>, Rect) {
     let poster = (room - SHEET_MIN - GAP).min(POSTER_W);
     let poster = (poster >= 150.0).then_some(poster);
     let sheet = SHEET_W.min(room - poster.map_or(0.0, |w| w + GAP));
-    let y = screen.top() + TOP * s..=screen.bottom() - (grid::HINT_H + 8.0) * s;
+    let top = if screen.height() / s < SHORT { TOP_SHORT } else { TOP };
+    let y = screen.top() + top * s..=screen.bottom() - (grid::HINT_H + 8.0) * s;
     let sheet_r = Rect::from_x_y_ranges(right - sheet * s..=right, y);
     let poster_r = poster.map(|w| Rect::from_min_size(pos2(left, sheet_r.top()), vec2(w, w * 1.5) * s));
     (poster_r, sheet_r)
@@ -79,6 +84,8 @@ pub(super) fn show(
         None => sheet.shrink2(vec2(PAD * s, 0.0)),
     };
     let mut y = sheet.top() + 16.0 * s;
+    let short = screen.height() / s < SHORT;
+    let mut banner_up = false;
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(sheet, grid::RADIUS, pen::BG);
@@ -87,18 +94,33 @@ pub(super) fn show(
         let x = inner.left() + grid::NAME_PAD * s;
         let room = inner.width() - 2.0 * grid::NAME_PAD * s;
         let l = look(TITLE, Face::Bold, pen::TEXT);
-        pen.text(&game.title, l, At::Left, x, y + TITLE * s, Some(room), Role::Other, sheet);
-        y += (TITLE + 12.0) * s;
+        let end = pen.text(&game.title, l, At::Left, x, y + TITLE * s, Some(room), Role::Other, sheet).1;
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
-        pen.text(&game.facts, l, At::Left, x, y + grid::TEXT * s, Some(room), Role::Value, sheet);
-        y += (grid::TEXT + 12.0) * s;
+        if short {
+            // Beside the title: the banner where it goes there whole, or
+            // the facts.
+            let x = end + 16.0 * s;
+            let rest = (inner.right() - grid::NAME_PAD * s - x).max(0.0);
+            let wide = |t: &str, pen: &mut Pen| {
+                let job = pen.job(t, look(grid::TEXT, Face::Regular, pen::TEXT_2));
+                pen.wrapped(job, f32::INFINITY, 1).size().x
+            };
+            let up = !game.banner.is_empty() && wide(&game.banner, &mut pen) <= rest;
+            let text = if up { &game.banner } else { &game.facts };
+            banner_up = up;
+            pen.text(text, l, At::Left, x, y + TITLE * s, Some(rest), Role::Value, sheet);
+        } else {
+            y += (TITLE + 12.0) * s;
+            pen.text(&game.facts, l, At::Left, x, y + grid::TEXT * s, Some(room), Role::Value, sheet);
+        }
+        y += if short { (TITLE + 12.0) * s } else { (grid::TEXT + 12.0) * s };
     }
     let band = Rect::from_x_y_ranges(inner.x_range(), y..=y + grid::SUB_H * s);
     if let (_, Some(i)) = bar::tabs(cx, ui, "section", &page.sections, page.section, band.left(), band, false) {
         cx.out.push(Event::Section(i));
     }
     y = band.bottom() + 6.0 * s;
-    if !game.banner.is_empty() {
+    if !game.banner.is_empty() && !banner_up {
         let mut pen = Pen::new(ui, s, cx.log);
         let x = inner.left() + grid::NAME_PAD * s;
         let job = pen.job(&game.banner, look(grid::TEXT, Face::Regular, pen::TEXT_2));
@@ -119,7 +141,7 @@ pub(super) fn show(
     let panel = wide.and_then(|w| w.1);
     let body_bottom = match panel {
         Some(_) => low,
-        None => detail::narrow_foot(cx, ui, page, row, inner, sheet, low),
+        None => detail::narrow_foot(cx, ui, page, row, inner, sheet, (y, low)),
     };
     cx.foot = body_bottom;
     if let Some(panel) = panel {

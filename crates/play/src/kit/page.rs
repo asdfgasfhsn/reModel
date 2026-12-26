@@ -50,9 +50,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
     let (list, panel) = columns(screen, s, page.stage);
-    let body_bottom = if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, foot) } else { foot };
-    cx.foot = body_bottom;
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
+    let under_tabs = page.sub_page.is_some() || !page.sub_tabs.is_empty();
+    let list_top = y + if under_tabs { (grid::SUB_H + 8.0) * s } else { 0.0 };
+    let body_bottom =
+        if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, (list_top, foot)) } else { foot };
+    cx.foot = body_bottom;
     let x = list.x_range();
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
         let line = Rect::from_x_y_ranges(x, y..=y + grid::SUB_H * s);
