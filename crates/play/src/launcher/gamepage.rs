@@ -313,9 +313,9 @@ fn together(info: &Info, name: &str) -> Screen {
         .map(|n| named(act(&format!("players{n}"), &format!("{n} players on this screen"))))
         .collect();
     let mut net = Vec::new();
-    if let Some((host, players, max)) = &info.hosted {
-        let value = format!("{players} of {max}");
-        net.push(named(Row::link("join hosted", &format!("Join {host}'s game"), &value)));
+    if let Some(h) = &info.hosted {
+        let value = if h.open { format!("{} of {}", h.players, h.max) } else { super::page::Hosted::GONE.into() };
+        net.push(named(Row::link("join hosted", &format!("Join {}'s game", h.name), &value)));
     }
     net.push(named(Row::link("host", "Host a network game", "")));
     net.push(named(Row::link("join", "Join a network game", "")));
@@ -811,7 +811,8 @@ mod tests {
         let ctx = r.ctx.clone();
         let mut page = r.l.page.take().unwrap();
         let mut info = r.l.page_info(&ctx, &mut page, card, game);
-        info.hosted = Some(("W".repeat(linknet::MAX_NAME), 1, 8));
+        let name = "W".repeat(linknet::MAX_NAME);
+        info.hosted = Some(super::super::page::Hosted { name, players: 1, max: 8, open: true });
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         let now = Now {

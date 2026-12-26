@@ -340,6 +340,31 @@ mod tests {
     }
 
     #[test]
+    fn the_second_host_of_a_game_is_the_one_joined_and_no_other_takes_its_place() {
+        let joins = |r: &Rig| {
+            r.actions
+                .iter()
+                .filter_map(|a| match a {
+                    Action::NetJoinAt { addr, .. } => Some(addr.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 2, 8), host(2, "daytona", 1, 8)]);
+        r.press(1, Nav::Up).press(1, Nav::Right).press(1, Nav::Accept);
+        assert!(r.shows("Join host2's game"), "{:?}", r.texts());
+        r.press(1, Nav::Accept);
+        assert_eq!(joins(&r), ["192.168.1.2:47890"]);
+        // It leaves with the panel open: nothing is joined in its place.
+        r.actions.clear();
+        hear(&mut r, vec![host(1, "daytona", 2, 8)]);
+        assert!(r.shows("Join host2's game") && r.shows("No longer open"), "{:?}", r.texts());
+        r.press(1, Nav::Accept);
+        assert!(joins(&r).is_empty(), "{:?}", joins(&r));
+    }
+
+    #[test]
     fn opening_together_on_a_host_starts_on_it() {
         let mut r = Rig::new(&[], &[]);
         r.l.set_style(Style::Channels);

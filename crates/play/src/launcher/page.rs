@@ -62,6 +62,10 @@ pub struct GamePage {
     pub(super) tab: usize,
     pub(super) from: Option<Rect>,
     pub(super) placed: bool,
+    /// The host whose game "Join" means: its set, address and name. Set on
+    /// the card that was chosen, or when the row first shows, and kept: the
+    /// row and the join never turn to another host of the same game.
+    pub(super) host: Option<(&'static str, std::net::SocketAddr, String)>,
     /// How many of the game's save files there are, for `used_for`.
     used: usize,
     used_for: Option<&'static str>,
@@ -80,6 +84,7 @@ impl GamePage {
             tab: 0,
             from: None,
             placed: false,
+            host: None,
             used: 0,
             used_for: None,
         }
@@ -327,6 +332,19 @@ fn about_of(g: &romset::Game, has_versions: bool) -> Vec<String> {
     out
 }
 
+/// The host the page's "Join" goes to.
+pub(super) struct Hosted {
+    pub(super) name: String,
+    pub(super) players: usize,
+    pub(super) max: usize,
+    /// It can still be joined; else it left or filled up.
+    pub(super) open: bool,
+}
+
+impl Hosted {
+    pub(super) const GONE: &str = "No longer open";
+}
+
 /// What the page draws from, gathered before it draws.
 pub(super) struct Info {
     pub(super) card: &'static romset::Game,
@@ -336,7 +354,7 @@ pub(super) struct Info {
     pub(super) link_ok: bool,
     pub(super) machines: Option<usize>,
     pub(super) on_screen: usize,
-    pub(super) hosted: Option<(String, usize, usize)>,
+    pub(super) hosted: Option<Hosted>,
     pub(super) about: Vec<String>,
     pub(super) version_label: String,
     /// How many of the game's save files there are.
@@ -546,13 +564,31 @@ impl Launcher {
             link_ok: play.is_some(),
             machines: crate::link::title_machines(card.id),
             on_screen: play.map_or(2, crate::link::max_players),
-            hosted: self.lan_hosts.iter().find(|f| f.game == game.id).map(|f| (f.name.clone(), f.players, f.max)),
+            hosted: self.page_host(page, game.id),
             about: about_of(game, versions.len() > 1),
             used: page.used,
             cabinet: crate::seats::cabinet_players(&game.controls),
             version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
             versions,
         }
+    }
+
+    /// The page's host for `set`, choosing the first heard if it has none.
+    fn page_host(&self, page: &mut GamePage, set: &'static str) -> Option<Hosted> {
+        if page.host.as_ref().is_some_and(|h| h.0 != set) {
+            page.host = None;
+        }
+        if page.host.is_none() {
+            page.host = self.lan_hosts.iter().find(|f| f.game == set).map(|f| (set, f.addr, f.name.clone()));
+        }
+        let (_, addr, name) = page.host.as_ref()?;
+        let found = self.lan_hosts.iter().find(|f| f.addr == *addr && f.game == set);
+        Some(Hosted {
+            name: found.map_or_else(|| name.clone(), |f| f.name.clone()),
+            players: found.map_or(0, |f| f.players),
+            max: found.map_or(0, |f| f.max),
+            open: found.is_some(),
+        })
     }
 
     /// The page's hint bar.
@@ -831,9 +867,9 @@ impl Launcher {
                     go(row(ui, focus, level, &spec, u), Click::Together(n), clicks);
                 }
                 section(ui, "Over the network", u);
-                if let Some((name, players, max)) = &info.hosted {
-                    let spec = Row::new("join hosted", format!("Join {name}'s game"))
-                        .sub(format!("{players} of {max} players"));
+                if let Some(h) = &info.hosted {
+                    let sub = if h.open { format!("{} of {} players", h.players, h.max) } else { Hosted::GONE.into() };
+                    let spec = Row::new("join hosted", format!("Join {}'s game", h.name)).sub(sub);
                     go(row(ui, focus, level, &spec, u), Click::NetJoinHosted, clicks);
                 }
                 go(row(ui, focus, level, &Row::new("host", "Host a game"), u), Click::NetHost, clicks);

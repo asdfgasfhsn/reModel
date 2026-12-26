@@ -801,7 +801,9 @@ impl Launcher {
             self.choose_version(v, actions);
         }
         self.open_page(page::Level::Together, false);
+        let set = self.version().map(|v| v.id);
         if let Some(page) = &mut self.page {
+            page.host = set.filter(|s| *s == f.game).map(|s| (s, f.addr, f.name.clone()));
             page.want(page::Level::Together, "join hosted");
         }
     }
@@ -1326,9 +1328,12 @@ impl Launcher {
             Click::NetHost => actions.extend(set.map(|set| Action::NetHost { set })),
             Click::NetJoin => actions.extend(set.map(|set| Action::NetJoin { set })),
             Click::NetJoinHosted => {
-                let host = set.and_then(|set| self.lan_hosts.iter().find(|f| f.game == set).cloned());
-                if let Some(f) = host {
-                    actions.push(Action::NetJoinAt { set: f.game.clone(), addr: f.addr.to_string() });
+                if let Some((set, addr, name)) = self.page.as_ref().and_then(|p| p.host.clone()) {
+                    if self.lan_hosts.iter().any(|f| f.addr == addr && f.game == set) {
+                        actions.push(Action::NetJoinAt { set: set.to_string(), addr: addr.to_string() });
+                    } else {
+                        self.say(format!("{name}'s game is no longer open"));
+                    }
                 }
             }
             Click::Load(from) => actions.extend(set.map(|set| Action::Play { set, from })),
