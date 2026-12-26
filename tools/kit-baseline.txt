@@ -90,11 +90,9 @@ crates/play/src/launcher.rs	p.add(egui::epaint::RectShape::filled(tr, 8.0 * u, C
 crates/play/src/launcher.rs	p.galley(pos2(tx, ty), cg.clone(), theme::CYAN_LIGHT);
 crates/play/src/launcher.rs	p.galley(pos2(tx, y - cg.size().y / 2.0), cg.clone(), theme::CYAN_LIGHT);
 crates/play/src/launcher.rs	p.galley(pos2(x, rect.center().y - join.size().y / 2.0), join, theme::CYAN);
-crates/play/src/launcher.rs	p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
 crates/play/src/launcher.rs	p.image(logo.id(), r, full_uv(), Color32::WHITE);
 crates/play/src/launcher.rs	p.image(tex, s, uv, Color32::from_white_alpha(alpha));
 crates/play/src/launcher.rs	p.rect_filled(capsule, 999.0, Color32::from_white_alpha(20));
-crates/play/src/launcher.rs	p.rect_filled(l.bar, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
 crates/play/src/launcher.rs	p.rect_filled(r, 10.0 * u, Color32::from_white_alpha(20));
 crates/play/src/launcher.rs	p.rect_filled(r, 999.0, Color32::from_white_alpha(if resp.hovered() { 28 } else { 15 }));
 crates/play/src/launcher.rs	p.rect_filled(rect, 999.0, Color32::from_rgba_unmultiplied(20, 60, 72, if r.hovered() { 235 } else { 200 }));

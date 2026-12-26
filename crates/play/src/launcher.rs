@@ -2201,10 +2201,7 @@ impl Launcher {
         clicks: &mut Vec<Click>,
     ) {
         let u = l.u;
-        let under = crate::stage::to_window(p.ctx(), l.bar);
-        let beyond = crate::stage::ground(p);
-        beyond.rect_filled(under, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
-        beyond.hline(under.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
+        crate::stage::classic_bar(p, l.bar, u);
         let font = FontId::new(16.0 * u, FontFamily::Proportional);
         let d = theme::CHIP_LARGE;
         let mut x = l.top.left();

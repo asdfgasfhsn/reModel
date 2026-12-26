@@ -7,7 +7,7 @@
 //! has no stage: it has the whole window.
 
 use egui::epaint::MarginF32;
-use egui::{pos2, vec2, Context, Painter, Rect, SafeAreaInsets, Vec2};
+use egui::{pos2, vec2, Color32, Context, Painter, Rect, SafeAreaInsets, Stroke, Vec2};
 
 /// The tallest and the widest shape, width over height.
 pub const TALLEST: f32 = 4.0 / 3.0;
@@ -54,6 +54,14 @@ pub fn to_window(ctx: &Context, r: Rect) -> Rect {
         out.max.y = window.bottom();
     }
     out
+}
+
+/// Classic's hint bar's fill and rule, across the window.
+pub fn classic_bar(p: &Painter, bar: Rect, u: f32) {
+    let under = to_window(p.ctx(), bar);
+    let p = ground(p);
+    p.rect_filled(under, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
+    p.hline(under.x_range(), bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
 }
 
 /// The window's shapes the launcher is checked at.
