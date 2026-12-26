@@ -293,9 +293,10 @@ impl Controls {
     /// With no game: which kind of cabinet the page is about.
     fn kind_row(&self, v: &View) -> Row {
         let name = |k: &Cabinet| KINDS.iter().find(|n| n.0 == *k).map_or("", |n| n.1);
-        let names: Vec<&str> = self.kinds.iter().map(name).collect();
+        let choices = self.kinds.iter().map(|k| name(k).to_string()).collect();
         let at = self.kinds.iter().position(|k| Some(*k) == v.b.kind()).unwrap_or(0);
-        Row::stepper(KIND_ROW, "Controls for", &names, at).help(
+        // (A list: the kinds are those of the games found.)
+        Row::new(KIND_ROW, "Controls for", Control::List { choices, at }).help(
             "Which kind of cabinet this page sets. What is set here is for every game of the kind that has \
              nothing of its own.",
         )
@@ -637,7 +638,20 @@ impl Controls {
                 }
             }
             if v.game.is_none() && self.tab != SHORTCUTS && self.kinds.len() > 1 {
-                p.groups.insert(0, Group::new("", vec![Entry::Row(self.kind_row(v))]));
+                let row = Entry::Row(self.kind_row(v));
+                // With what stands untitled at the top, if something does (the
+                // devices that wait): a group more is one too many.
+                let open = |g: &&mut Group| {
+                    let binding =
+                        |e: &Entry| matches!(e, Entry::Row(r) if matches!(r.control, Control::Binding { .. }));
+                    g.title.is_none()
+                        && g.entries.len() < crate::kit::limits::GROUP_ROWS
+                        && !g.entries.iter().all(binding)
+                };
+                match p.groups.first_mut().filter(open) {
+                    Some(g) => g.entries.insert(0, row),
+                    None => p.groups.insert(0, Group::new("", vec![row])),
+                }
             }
             // By how often each is used: to start over is the last.
             if let Some(class) = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab) {
@@ -816,7 +830,7 @@ impl Controls {
                     r.act(Opt::Default, v);
                     let mut out = save(v);
                     out.push(match kinds {
-                        true => toast("removed", "Saved:", "the default, for this game only".into()),
+                        true => toast("removed", "Saved:", "the default, for this game only"),
                         false => toast("removed", "Removed:", r.where_set(v.b.kind())),
                     });
                     return out;

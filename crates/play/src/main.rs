@@ -10827,7 +10827,9 @@ mod menu_close_tests {
         fn events(&mut self, events: Vec<egui::Event>) {
             // (As the player does before each frame.)
             self.play.menu.pages.refresh(&mut self.play.settings, self.game.map(|g| g.id));
-            let system = self.play.system_view();
+            // A game's settings or Settings, as the player lends them.
+            let system = self.game.is_none().then(|| self.play.system_view());
+            let inherit = self.game.map(|g| self.play.inherit_for(g.id));
             let view = menu::View {
                 playing: None,
                 game: self.game,
@@ -10844,8 +10846,8 @@ mod menu_close_tests {
                 fill_hint: None,
                 has_wings: false,
                 shape: Default::default(),
-                inherit: None,
-                system: Some(&system),
+                inherit: inherit.as_ref(),
+                system: system.as_ref(),
                 menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
@@ -11390,9 +11392,14 @@ mod menu_close_tests {
                 r.frame(Some(egui::Key::Delete));
             }
             keep(&mut r);
+            // In Settings the kind's value goes. Over a game only that game
+            // changes: it gets Settings' value as its own, and the other
+            // driving games keep the kind's.
+            let at = format!("with a game: {}, by pad: {pad}", game.is_some());
             let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
-            assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());
-            assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
+            assert_eq!(left.is_some(), game.is_some(), "{at}");
+            assert_eq!(r.play.settings.resolve("daytona").0.wheel.dead, 0, "{at}");
+            assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead != 0, game.is_some(), "{at}");
         }
     }
 

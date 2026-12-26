@@ -178,8 +178,9 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
     });
     middle.push(Entry::Row(game));
-    let mut game_block = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
-    game_block.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
+    // (The panel has three blocks: the game's ways out close this game's.)
+    middle.push(act(out, Row::action("reset", "Reset game", "", true), || Action::Reset));
+    middle.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
     let mut last = Vec::new();
     let mut settings = Row::link(SYSTEM, "reModel settings", "");
     if let Some(n) = facts.waiting.filter(|n| *n > 0) {
@@ -204,7 +205,7 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.ask_quit |= matches!(did, Did::Activate)),
     });
     last.push(Entry::Row(Row::link(QUIT, "Quit reModel", "")));
-    vec![top, middle, game_block, last]
+    vec![top, middle, last]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {

@@ -310,7 +310,7 @@ fn a_row_listens_binds_asks_and_flips() {
     d.go(WHEEL, 1, 1.0, -1.0);
     d.run(900);
     d.act(Event::Button(1));
-    assert_eq!((input(&mut d, brake), input(&mut d, gas)), ("Axis 2 · Sample wheel".into(), "Not set".into()));
+    assert_eq!((input(&mut d, brake), input(&mut d, gas)), ("Axis 2 · Sample wheel".into(), "No device".into()));
     // Only what has two ways can be flipped.
     assert!(!options(&mut d, brake).iter().any(|o| o.contains("Flip")));
     let was = d.rig.b.joy_for(d.rig.b.slot_named("wheel.axis").unwrap()).to_vec();
@@ -831,6 +831,30 @@ fn a_first_set_up_over_a_game_is_for_the_kind_and_the_next_is_the_games() {
     assert!(d.rig.b.joy(gas).is_some());
 }
 
+/// With the chooser on top, every kind's page is still within the kit's
+/// limits, with devices plugged in and set up.
+#[test]
+fn every_kinds_page_in_settings_keeps_the_kits_limits_with_the_chooser() {
+    let kinds = super::kinds_of(romset::games::ALL);
+    let offered: Vec<Cabinet> = kinds.iter().map(|g| g.cabinet).collect();
+    for g in kinds {
+        let mut d = Desk::new(g.id);
+        d.game = None;
+        d.page.kinds = offered.clone();
+        d.wheel();
+        d.rig.pad(1, XBOX, STICKS);
+        d.rig.pad(2, XBOX, STICKS);
+        assert!(find(&mut d, "controls-kind").unavailable.is_none());
+        // (The chooser stands on each of the tabs it is for.)
+        assert_eq!(problems(&all(&mut d), &["controls-kind"]), Vec::<String>::new(), "{}", g.id);
+    }
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    d.page.kinds = offered;
+    d.set_up();
+    assert_eq!(problems(&all(&mut d), &["controls-kind"]), Vec::<String>::new(), "a wheel set up");
+}
+
 /// Settings > Controls chooses the kind of cabinet, among those there are.
 #[test]
 fn settings_controls_chooses_the_kind() {
@@ -841,7 +865,7 @@ fn settings_controls_chooses_the_kind() {
     d.game = None;
     d.page.kinds = kinds;
     let row = find(&mut d, "controls-kind");
-    assert!(matches!(&row.control, Control::Stepper { .. }), "{row:?}");
+    assert!(matches!(&row.control, Control::List { .. }), "{row:?}");
     let out = d.act(Event::Set("controls-kind".into(), crate::kit::Value::Index(1)));
     assert_eq!(out, [Outcome::Kind(Cabinet::Gun)]);
     // Over a game there is nothing to choose.
@@ -2273,6 +2297,8 @@ fn a_wrong_pad_taken_as_the_left_keeps_nothing_after_start_again() {
 #[test]
 fn the_last_page_stays_true_after_a_swap() {
     let mut d = sticks(OTHER);
+    // Over the game, for its own names of the inputs.
+    d.game = Some(romset::games::find("von").unwrap().title);
     begin(&mut d);
     // The left trigger skipped.
     tap(&mut d, 0, PadButton::DPadUp);

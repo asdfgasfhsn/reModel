@@ -3996,15 +3996,15 @@ the menu over it). It used to stop redrawing when nothing changed, and the
 GPU rested: see "Frame pacing after a pause". Photo mode still stops
 redrawing when nothing changes (`docs/photo-mode.md`).
 
-The rows, in four blocks:
+The rows, in three blocks:
 
 - **Resume** (Esc), **Quick save** (F5), **Quick load** (F9), **Save slots**
   (how many are used) and **Photo mode** (F8: `docs/photo-mode.md`; not in
   link play or a network game).
 - **Tune the picture**, which opens the tuning dock over the game (below,
   "Tuning over the game"); **Volume** ("Effects" for a game with a music
-  board), changed where it stands; **Game settings** (this game's own).
-- **Reset game** (press it twice: the game starts again from power-on,
+  board), changed where it stands; **Game settings** (this game's own);
+  **Reset game** (press it twice: the game starts again from power-on,
   keeping its EEPROM) and **Back to games**.
 - **reModel settings** (Settings, for every game; marked while a device waits
   to be set up), **Report a problem** (below, "Reporting a problem") and

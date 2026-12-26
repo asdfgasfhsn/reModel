@@ -199,7 +199,7 @@ fn del_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
     for id in ["light", "pedal_dead"] {
         seed(&dir);
         let mut p = Player::new(&dir, From::Game);
-        let kind = |p: &mut Player| (p.s.resolve("srallyc").0.pedal_dead, p.s.resolve("srallyc").0.gamma);
+        let kind = |p: &mut Player| (p.s.resolve("srallyc").0.tuning.pedal.dead, p.s.resolve("srallyc").0.gamma);
         let others = kind(&mut p);
         // (The game's own line goes first; then the kind's is what counts.)
         let rows = p.rows();

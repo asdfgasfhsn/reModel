@@ -175,7 +175,7 @@ impl Controls {
             match place.scope {
                 Scope::Game(_) => {}
                 Cabinet(_) | BoardRevision(_) | BoardFamily(_) => {
-                    let what = "Settings' value, for this game only".into();
+                    let what = "Settings' value, for this game only";
                     return vec![Outcome::Own(keys), toast("own", "Saved:", what)];
                 }
                 _ => return Vec::new(),

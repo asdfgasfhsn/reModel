@@ -120,13 +120,11 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 // Game inputs are one row each, however many: the limits are
                 // for the rows and groups beside them.
                 let binding = |r: &&Row| matches!(r.control, Control::Binding { .. });
-                // (The chooser of the kind stands over the page.)
-                let chooser = |r: &Row| r.id == "controls-kind";
-                let other = |r: &&Row| !binding(r) && !chooser(r) && !matches!(r.control, Control::Presets { .. });
+                let other = |r: &&Row| !binding(r) && !matches!(r.control, Control::Presets { .. });
                 many(&mut out, &at, "rows", rows.iter().filter(|r| other(r)).count(), PAGE_ROWS);
                 let groups = p.groups.iter().filter(|g| {
                     let mut rows = g.entries.iter().filter_map(super::row_of).peekable();
-                    rows.peek().is_none() || !rows.all(|r| binding(&r) || chooser(r))
+                    rows.peek().is_none() || !rows.all(|r| binding(&r))
                 });
                 many(&mut out, &at, "groups", groups.count(), PAGE_GROUPS);
                 for r in &rows {
