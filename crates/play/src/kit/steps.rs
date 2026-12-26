@@ -114,7 +114,12 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
     let mut x = left;
     let guarded = cx.time - cx.st.step_changed < STEP_GUARD;
     for (i, label) in steps.buttons.iter().enumerate() {
-        let (w, pressed) = parts::button(cx, ui, button_id(i), label, pos2(x, y), false, within);
+        let at = pos2(x, y);
+        let (w, pressed) = if steps.pointer_only {
+            parts::pointer_button(cx, ui, button_id(i), label, at, within)
+        } else {
+            parts::button(cx, ui, button_id(i), label, at, false, within)
+        };
         x += w + 10.0 * s;
         if pressed && !(guarded && i == 0) {
             cx.out.push(Event::Button(i));

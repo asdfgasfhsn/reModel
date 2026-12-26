@@ -584,6 +584,9 @@ pub struct Steps {
     pub arrows: Option<&'static str>,
     /// Said at the hint bar's right.
     pub aside: String,
+    /// The buttons are the pointer's alone and none takes focus: the keys
+    /// and pad buttons are being counted by the caller.
+    pub pointer_only: bool,
 }
 
 /// What Back does on a step.

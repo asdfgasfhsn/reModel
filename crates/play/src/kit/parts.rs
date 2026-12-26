@@ -164,20 +164,44 @@ pub(super) fn button(
     over: bool,
     within: Rect,
 ) -> (f32, bool) {
+    let (w, r, resp) = button_place(cx, ui, id, label, left);
+    let hit = if cx.takes(over) { cx.st.hit(ui, &resp, false, over) } else { Hit::default() };
+    draw_button(cx, ui, label, r, resp.hovered(), hit.focused, within);
+    (w, hit.accepted || hit.clicked.is_some())
+}
+
+/// [`button`] for the pointer alone: it takes no focus.
+pub(super) fn pointer_button(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    left: egui::Pos2,
+    within: Rect,
+) -> (f32, bool) {
+    let (w, r, resp) = button_place(cx, ui, id, label, left);
+    draw_button(cx, ui, label, r, resp.hovered(), false, within);
+    (w, resp.clicked())
+}
+
+fn button_place(cx: &mut Cx, ui: &mut Ui, id: Id, label: &str, left: egui::Pos2) -> (f32, Rect, egui::Response) {
     let s = cx.s;
     let l = look(grid::TEXT, Face::Semi, pen::TEXT);
     let w = Pen::new(ui, s, cx.log).width(label, l) + 40.0 * s;
     let r = Rect::from_min_size(left, vec2(w, grid::BUTTON_H * s));
-    let resp = ui.interact(r, id, Sense::CLICK);
-    let hit = if cx.takes(over) { cx.st.hit(ui, &resp, false, over) } else { Hit::default() };
+    (w, r, ui.interact(r, id, Sense::CLICK))
+}
+
+fn draw_button(cx: &mut Cx, ui: &mut Ui, label: &str, r: Rect, hovered: bool, focused: bool, within: Rect) {
+    let s = cx.s;
+    let l = look(grid::TEXT, Face::Semi, pen::TEXT);
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 26 } else { 15 }));
-    if hit.focused {
+    pen.fill(r, grid::RADIUS, pen::white(if hovered { 26 } else { 15 }));
+    if focused {
         pen.focus(r, grid::RADIUS, true);
     }
     let base = pen.centre_baseline(r.center().y, grid::TEXT);
     pen.text(label, l, At::Centre, r.center().x, base, None, Role::Value, within.union(r));
-    (w, hit.accepted || hit.clicked.is_some())
 }
 
 /// The egui id of a Device card's button.
