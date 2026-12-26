@@ -65,7 +65,7 @@ impl Check {
             Sum::Table(init) => (SumKind::Table, init, false),
             Sum::Bytes => (SumKind::ByteSum, 0, false),
             Sum::Words => {
-                return data.chunks_exact(2).fold(0, |a: u16, w| a.wrapping_add(u16::from_le_bytes([w[0], w[1]])))
+                return data.as_chunks::<2>().0.iter().fold(0, |a: u16, w| a.wrapping_add(u16::from_le_bytes(*w)))
             }
         };
         let crc = RecordCrc { kind, init, complement, to: data.len(), at: 0, from: 0, copy: None, copy_clear: None };

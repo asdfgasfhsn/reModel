@@ -190,6 +190,8 @@ impl Group {
 
 /// What a list of rows holds.
 #[derive(Clone, Debug)]
+// (A page holds a few dozen: a box for each row would save nothing.)
+#[allow(clippy::large_enum_variant)]
 pub enum Entry {
     Row(Row),
     Device(Device),

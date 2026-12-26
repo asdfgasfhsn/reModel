@@ -117,6 +117,7 @@ pub const STAND_IN: Cabinet = Cabinet::Driving;
 
 /// The bindings the page shows with no game: a driving game's, as set up for
 /// all of them.
+#[cfg(test)]
 pub fn stand_in(joy: &Joy) -> Bindings {
     stand_in_for(joy, &romset::games::DAYTONA)
 }
