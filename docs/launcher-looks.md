@@ -6,7 +6,7 @@ changes layout, timings, buttons or wording. There are two: `default` and
 
 This is the specification the launcher was built to. Not yet in the player:
 looks read from a folder on disk, `corner` other than 0, edge widths other
-than the built-in ones. Where the player's UI kit and a default value here
+than the built-in ones, and a look's own bezels (section 8). Where the player's UI kit and a default value here
 differ, the kit is right and this table is corrected.
 
 ## 1. Where a look lives
@@ -162,6 +162,10 @@ picture counts as missing, with one warning line in the log, never an error
 screen. The user's own covers and bezels stay above any look.
 
 ## 8. Bezels in a look
+
+Switched off for now (`INK_BEZELS` in `crates/play/src/bezel_frame.rs`): the
+art and the choice by kind are built, but every game keeps the bezel it has in
+the default look.
 
 Same picture size and sidecar as the default bezels (see `docs/bezels.md`).
 Bezel lighting strength stays the user's setting in every look.

@@ -528,6 +528,10 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
 }
 
+/// Whether the look's own frames are used in a game. Off until their art is
+/// done again: a game keeps the frame it has in the default look.
+const INK_BEZELS: bool = false;
+
 /// The Three inks frame for `game`: its own, else its kind of game's, else
 /// the look's plain one.
 fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
@@ -584,8 +588,9 @@ pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<
     lookup_in(dir, game, pick, crate::look::chosen())
 }
 
-/// [`lookup`] in `look`: its frames stand in for the built-in ones where the
-/// player has chosen none (a pick or a file of theirs always wins).
+/// [`lookup`] in `look`: with [`INK_BEZELS`], its frames stand in for the
+/// built-in ones where the player has chosen none (a pick or a file of theirs
+/// always wins).
 fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate::look::Look) -> Option<Frame> {
     // A pick of a built-in frame: used if it loads, else the automatic choice.
     if let Some(name) = pick.strip_prefix(BUILT_IN) {
@@ -610,7 +615,7 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
-    if look == crate::look::Look::ThreeInks {
+    if INK_BEZELS && look == crate::look::Look::ThreeInks {
         if let Some(f) = ink_frame(game) {
             eprintln!("bezel: {} uses {}", game.id, f.name);
             return Some(f);
@@ -1237,14 +1242,16 @@ mod tests {
     /// Every kind of game has an ink frame with both its side panels; a file
     /// of the player's still wins.
     #[test]
-    fn three_inks_frames_stand_in_where_the_player_has_chosen_none() {
+    fn three_inks_frames_are_there_and_switched_off() {
         let none = std::path::Path::new("no-bezels-here");
         for id in ["daytona", "vf2", "vcop", "von", "hotd", "waverunr"] {
             let key = romset::scopes::GameKey::of(romset::games::find(id).unwrap());
-            let f = lookup_in(none, &key, "", crate::look::Look::ThreeInks).unwrap();
+            // The art and the choice by kind still work,
+            let f = ink_frame(&key).unwrap();
             assert!(f.name.contains("three inks") && f.has_wings(), "{id}: {}", f.name);
-            let f = lookup_in(none, &key, "", crate::look::Look::Default);
-            assert!(f.is_none_or(|f| !f.name.contains("three inks")), "{id}");
+            // and a game in the look keeps the default look's frame.
+            let name = |look| lookup_in(none, &key, "", look).map(|f| f.name);
+            assert_eq!(name(crate::look::Look::ThreeInks), name(crate::look::Look::Default), "{id}");
         }
     }
 

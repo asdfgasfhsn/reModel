@@ -1909,9 +1909,8 @@ System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
 
 System > Games > **Launcher look** (`launcher_look = three-inks`): **reModel**
 or **Three inks**, changed at once. Three inks draws the same launcher and
-menus flat, in cream, red and navy, with its own posters, and in a game shows
-its own frame for the kind of game where you have picked no bezel and put
-none in the bezels folder ([launcher-looks.md](launcher-looks.md)).
+menus flat, in cream, red and navy, with its own posters. The bezel beside a
+game is the same in both ([launcher-looks.md](launcher-looks.md)).
 
 Channels has four places, named on plates along the top: **Channels**,
 **Wall**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
