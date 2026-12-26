@@ -1023,7 +1023,7 @@ mod tests {
     /// A divide by zero in each set whose fault table was looked at, given
     /// to the CPU on its own between two of the game's instructions (nothing
     /// of the game's is changed): `vf2`, `fvipers`, `schamp` and `stcc`'s
-    /// handlers return and the game runs on; `srallyc` and `manxtt`'s, which
+    /// handlers (and those of their other versions) return and the game runs on; `srallyc` and `manxtt`'s, which
     /// wait for ever, are not entered. Needs the ROMs; a set without them is
     /// skipped.
     #[test]
@@ -1035,6 +1035,12 @@ mod tests {
             ("fvipers", Some(false)),
             ("schamp", Some(false)),
             ("stcc", Some(false)),
+            ("vf2o", Some(false)),
+            ("vf2a", Some(false)),
+            ("vf2b", Some(false)),
+            ("sfight", Some(false)),
+            ("stcca", Some(false)),
+            ("stccb", Some(false)),
             ("srallyc", None),
             ("manxtt", None),
             ("manxttc", None),

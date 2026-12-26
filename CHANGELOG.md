@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
 
-- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. Fighting Vipers, Sonic Championship and Sega Touring Car Championship have handlers shown to carry on too, and `play.log` says when one does; any other game that divides by zero stops with the fault, as before.
+- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. This covers all four versions of the game. Fighting Vipers, Sonic Championship, Sonic the Fighters and Sega Touring Car Championship also carry on if they ever divide by zero, and `play.log` says when a game does; any other game stops with the fault, as before.
 
 ## 0.26.1 (2026-12-26): stronger wheel force, and less memory
 
