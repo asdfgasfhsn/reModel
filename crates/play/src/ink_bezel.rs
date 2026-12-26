@@ -4,7 +4,7 @@
 //! the picture's edge and mirrored, so what is nearest the picture is the same
 //! at every width and a wider screen only shows more of it.
 //!
-//! [`paint`] gives the art (a 4:3 window in 16:9) and the side panel that
+//! [`paint`] gives the art (a 4:3 window in 16:10) and the side panel that
 //! carries it on to wider screens; `bezel_frame` makes its frame of them.
 //! Lengths here are in units of a 720 high screen, `u` outwards from the
 //! window's edge and `v` down from the top.
@@ -13,12 +13,13 @@ use romset::Kind;
 
 /// Art pixels to a unit: the art is 1080 high.
 const K: f32 = 1.5;
-/// The art's height, its window's width and each side of it, in pixels.
+/// The art's height, its window's width and each side of it (16:10 in all,
+/// so that shape and every wider one are filled), in pixels.
 const HEIGHT: usize = 1080;
 const WINDOW: usize = 1440;
-const SIDE: usize = 240;
-/// The side panel's width: with the art's own side, enough for 21:9.
-const WING: usize = 330;
+const SIDE: usize = 144;
+/// The side panel's width: with the art's own side, past 21:9.
+const WING: usize = 480;
 /// Samples each way in a pixel.
 const SAMPLES: usize = 2;
 
@@ -242,15 +243,15 @@ mod tests {
         let all = [Kind::Racing, Kind::Fighting, Kind::Shooting, Kind::Sports].map(|k| paint(k, INKS));
         for (n, p) in all.iter().enumerate() {
             let [w, h] = p.size;
-            assert_eq!((w, h, p.wing_size), (1920, 1080, [330, 1080]));
-            assert_eq!(p.window, [240.0, 0.0, 1440.0, 1080.0]);
+            assert_eq!((w, h, p.wing_size), (1728, 1080, [480, 1080]));
+            assert_eq!(p.window, [144.0, 0.0, 1440.0, 1080.0]);
             let px = |x: usize, y: usize| &p.rgba[(y * w + x) * 4..][..4];
-            assert_eq!(px(960, 540)[3], 0, "the window is open");
+            assert_eq!(px(864, 540)[3], 0, "the window is open");
             // The keyline against the picture, on both sides.
-            assert_eq!(px(239, 500), [16, 26, 58, 255]);
-            assert_eq!(px(1680, 500), [16, 26, 58, 255]);
+            assert_eq!(px(143, 500), [16, 26, 58, 255]);
+            assert_eq!(px(1584, 500), [16, 26, 58, 255]);
             for y in [10, 300, 700, 1050] {
-                for x in 0..240 {
+                for x in 0..SIDE {
                     assert_eq!(px(x, y), px(w - 1 - x, y));
                 }
             }
