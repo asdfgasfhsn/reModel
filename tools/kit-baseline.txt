@@ -43,6 +43,7 @@ crates/play/src/launcher.rs	pixels.push(Color32::from_rgb((sum[0] / n) as u8, (s
 crates/play/src/launcher.rs	pub const DIM: Color32 = crate::theme::TEXT_DIM;
 crates/play/src/launcher.rs	pub const FG: Color32 = crate::theme::TEXT;
 crates/play/src/launcher.rs	use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; seats::MAX] = [theme::CYAN, theme::RED, theme::YELLOW, theme::GREEN];
 crates/play/src/menu.rs	FontId::new(13.0 * s, theme::semibold()),
 crates/play/src/menu.rs	FontId::new(22.0 * s, theme::bold()),
 crates/play/src/menu.rs	egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
