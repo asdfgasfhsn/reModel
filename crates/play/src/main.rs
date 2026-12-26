@@ -2715,9 +2715,9 @@ impl Play {
             }
             Some(Err(why)) => {
                 match self.games.is_empty() {
-                    true => self.start.why = Some(format!("Failed: {why}")),
+                    true => self.start.why = Some(format!("Couldn't look for games: {why}.")),
                     // (Nothing was lost: it need not stay as an error does.)
-                    false => self.menu.warn(format!("Failed: {why}")),
+                    false => self.menu.warn(format!("Couldn't look for games: {why}")),
                 }
                 self.redraw();
             }
@@ -3510,7 +3510,7 @@ impl Play {
                     library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
                     library::Start::Before => self.load_file(&saves::before_file(&key), "Continued from before that"),
                     library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
-                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded slot {n}")),
+                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded: slot {n}")),
                 }
             }
             Err(e) => {
@@ -3672,7 +3672,7 @@ impl Play {
         if let Some(l) = &mut s.link {
             println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "saved"));
         }
-        let name = if slot == 0 { "Quick saved".to_string() } else { format!("Saved to slot {slot}") };
+        let name = if slot == 0 { "Saved: quick save".to_string() } else { format!("Saved: slot {slot}") };
         match result {
             Ok(()) => {
                 self.rec_event(format!("save slot={slot}"));
@@ -3770,7 +3770,7 @@ impl Play {
         if !path.is_file() {
             return self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
         }
-        let done = if slot == 0 { "Quick save loaded".to_string() } else { format!("Loaded slot {slot}") };
+        let done = if slot == 0 { "Loaded: quick save".to_string() } else { format!("Loaded: slot {slot}") };
         self.load_file(&path, &done);
     }
 
@@ -3785,8 +3785,8 @@ impl Play {
         match scene_state(set, name) {
             Ok(path) => self.load_file(&path, &format!("Scene {name} loaded")),
             Err(e) => {
-                eprintln!("--scene: {e}");
-                self.menu.error(format!("Scene {name} isn't kept: run `remodel scene make {name}`"));
+                eprintln!("--scene: {e} (`remodel scene make {name}` makes it)");
+                self.menu.error(format!("Scene {name} isn't there: the game starts from power-on."));
             }
         }
     }
@@ -3801,7 +3801,10 @@ impl Play {
         let Some(s) = &mut self.session else { return };
         let data = match std::fs::read(path) {
             Ok(d) => d,
-            Err(e) => return self.menu.error(format!("Can't read {}: {e}", path.display())),
+            Err(e) => {
+                eprintln!("can't read {}: {e}", path.display());
+                return self.menu.error("That save can't be read. The log has the details.".to_string());
+            }
         };
         let before = s.machine.frames;
         // The cheats the state was made with on, which a load turns back on.
@@ -6588,10 +6591,10 @@ impl Play {
         self.session = None;
         match preview {
             Some(set) => {
-                self.preview.failed.insert(&set, format!("the game stopped ({e:?})"), &self.settings.rom);
+                self.preview.failed.insert(&set, "the game stopped".to_string(), &self.settings.rom);
             }
             None => {
-                self.menu.error(format!("The game stopped: {e:?}"));
+                self.menu.error("The game stopped and can't go on. The log has the details.".to_string());
                 self.open_launcher();
             }
         }
@@ -6719,7 +6722,8 @@ impl Play {
             // on, and give up cleanly if every draw fails.
             if self.draw_failures == 0 {
                 eprintln!("draw failed: {msg} (the player carries on; please report it)");
-                self.menu.error(format!("A draw failed: {msg}"));
+                eprintln!("draw failed: {msg}");
+                self.menu.error("The picture could not be drawn. The log has the details.".to_string());
             }
             self.draw_failures += 1;
             self.draw_failures_in_row += 1;

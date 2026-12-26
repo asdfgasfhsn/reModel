@@ -1712,7 +1712,7 @@ impl Launcher {
         self.paint_strip(ui, p, l, dt, clicks);
         // The preview's own status along the foot of the info column.
         let status = match (view.progress, view.no_preview) {
-            (Some(f), _) => Some(format!("Preparing the preview… {:.0}%", f * 100.0)),
+            (Some(f), _) => Some(format!("Getting the preview ready, {:.0}%", f * 100.0)),
             (None, Some(why)) if why.contains(" not in ") => {
                 Some("No preview: chips missing from the ROM folder".to_string())
             }

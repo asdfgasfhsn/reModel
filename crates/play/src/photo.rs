@@ -1651,7 +1651,7 @@ impl crate::Play {
             Ok(()) => {
                 // No picture of a past frame to hand: the slot's old one goes.
                 let _ = std::fs::remove_file(crate::saves::thumb_path(&path));
-                self.menu.notify(format!("Quick saved, {before:.2} s before live"));
+                self.menu.notify(format!("Saved: quick save, {before:.2} s before live"));
             }
             Err(e) => self.menu.error(format!("Save failed: {e}")),
         }
