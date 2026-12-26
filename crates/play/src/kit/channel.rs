@@ -82,6 +82,8 @@ pub struct Channel {
     /// The picture's width over its height.
     pub aspect: f32,
     pub live: Option<Live>,
+    /// The picture of the game just left, going from its screen.
+    pub gone: Option<Live>,
     /// The row: how many places from the chosen game, and what stands there.
     pub row: Vec<(i32, Item)>,
     /// Counts the steps along the row, so a step can be told from a jump.
@@ -157,6 +159,9 @@ impl Row {
         }
     }
 }
+
+/// How long the live picture takes to leave a screen that turns away.
+const GOING: f64 = 0.12;
 
 /// Where the picture is, in the pane between the header and the hint bar.
 pub fn screen_rect(pane: Rect, aspect: f32) -> Rect {
@@ -588,6 +593,15 @@ pub(super) fn draw(
                     let glow = add((1.0 - tune) * 0.8 * shown);
                     p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), down, uv, |_, _| glow)));
                 }
+            }
+        }
+        // The picture just left turns away with its screen into its poster.
+        if let Some(l) = c.gone.filter(|l| l.set == item.set && k != 0) {
+            let left = 1.0 - ((now - row.turned_at) / GOING) as f32;
+            if left > 0.0 && !reduced {
+                let shade = tone(1.0, l.alpha * left.min(1.0));
+                p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), (0.0, 1.0), l.uv, |_, _| shade)));
+                ctx.request_repaint();
             }
         }
         // The screen's light on the near side of a poster beside it.

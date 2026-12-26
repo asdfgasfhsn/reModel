@@ -174,6 +174,13 @@ impl Kit {
             accent: None,
             under_header: false,
         };
+        // A layer egui has not seen is only measured on its first frame, and
+        // shows nothing: the pages' is made ready here, under the front.
+        let pages = Id::unique("kit");
+        if egui::AreaState::load(ctx, pages).is_none() {
+            let empty = egui::Area::new(pages).order(egui::Order::Middle).fixed_pos(full.min);
+            empty.show(ctx, |_| {});
+        }
         let mut out = Vec::new();
         let at = cx.st.marquee.go(ctx, front.place);
         cx.st.together.shown(matches!(front.body, Body::Together(_)), time);

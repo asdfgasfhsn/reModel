@@ -273,7 +273,7 @@ impl Launcher {
     }
 
     /// Right of the title: where the chosen version was left.
-    fn left_off(&self, view: &View, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
+    fn left_off(&self, card: &'static romset::Game, game: &'static romset::Game) -> LeftOff {
         let versions = self.versions_of(card);
         let picture = self.pictures.get(game.id).and_then(|p| self.covers.picture(p)).map(|t| t.id());
         let version = if versions.len() > 1 { library::version_label(game) } else { String::new() };
@@ -285,7 +285,8 @@ impl Launcher {
             LeftOff { head, line, picture }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
-        match (self.place(), view.resume) {
+        // (`view.resume` is the game before's for a frame after a step.)
+        match (self.place(), self.resumed_at(game.id)) {
             (Some(p), _) => match p.why_not {
                 Some(why) => from(p.at, why.to_string()),
                 None => from(p.at, format!("You left off {}", age(p.at))),
@@ -301,12 +302,15 @@ impl Launcher {
     pub(super) fn channel_data(&mut self, ctx: &egui::Context, view: &View) -> Channel {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { unreachable!("no games") };
         let versions = self.versions_of(card);
-        // Only this game's preview: the last one is still fading out.
-        let live = view.preview.filter(|p| p.set == game.id).map(|p| {
+        // Only this game's preview is its live one: the last one is still
+        // fading out, on the screen it has turned away into.
+        let shown_live = view.preview.map(|p| {
             let [x, y, w, h] = p.picture;
             let uv = Rect::from_min_size(pos2(x, y), vec2(w, h));
             Live { set: p.set, texture: p.texture, uv, alpha: p.alpha, light: p.light }
         });
+        let live = shown_live.filter(|p| p.set == game.id);
+        let gone = shown_live.filter(|p| p.set != game.id);
         let busy = view.progress.filter(|_| live.is_none() && view.no_preview.is_none());
         // (Left alone, the title stays while something is being waited for.)
         if busy.is_some() {
@@ -338,13 +342,14 @@ impl Launcher {
         Channel {
             aspect: CHANNEL_SHAPE,
             live,
+            gone,
             row: self.row(),
             turn: self.turned,
             progress: busy,
             title: card.title.to_string(),
             facts,
             state,
-            left_off: Some(self.left_off(view, card, game)),
+            left_off: Some(self.left_off(card, game)),
             version,
             drawing: self.covers.drawing(game.id),
             shown,
@@ -562,6 +567,20 @@ mod tests {
             r.frame(&[], Vec::new());
         }
         assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "arrived");
+    }
+
+    #[test]
+    fn a_step_says_nothing_of_the_game_before() {
+        let mut r = rig(&SET, &["stcc"]);
+        let ctx = r.ctx.clone();
+        r.press(1, Nav::Right);
+        // As the player has it the frame of a step: the last game's time.
+        let mut view = tests_view(&r);
+        view.resume = Some(SystemTime::now());
+        let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
+        assert_eq!(said.head, "Not played yet");
+        // And the kit's layer for pages is ready before one is opened.
+        assert!(egui::AreaState::load(&ctx, egui::Id::unique("kit")).is_some());
     }
 
     #[test]
