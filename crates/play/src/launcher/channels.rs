@@ -478,7 +478,8 @@ impl Launcher {
         };
         let pad = self.pad_used;
         // (Together shows its hosts itself.)
-        let banner = self.lan_hosts.first().filter(|_| !self.together).map(|f| {
+        let lobby = self.net_page.is_some();
+        let banner = self.lan_hosts.first().filter(|_| !self.together && !lobby).map(|f| {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
             format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
         });
@@ -488,7 +489,10 @@ impl Launcher {
             ctx.request_repaint_after(NOTE.saturating_sub(at.elapsed()));
         }
         let noted = note.is_some();
+        // (The lobby's panel lies over the header's right: nothing is said
+        // under it.)
         let (who, banner) = match note {
+            _ if lobby => (String::new(), None),
             Some((text, _)) => (text, None),
             None => (who, banner),
         };
@@ -545,6 +549,53 @@ mod tests {
             assert!(!out.iter().any(|a| matches!(a, Action::Play { .. })));
         }
         assert!(r.l.panel.on_action_or_nothing("settings"));
+    }
+
+    /// The host's lobby lies over the header's right: nothing is said under
+    /// it, neither another host's banner nor a note, and our own open lobby
+    /// is not offered back to us.
+    #[test]
+    fn nothing_is_said_under_the_lobby_s_panel() {
+        let mut r = rig(&["stcc"], &[]);
+        let ctx = r.ctx.clone();
+        let cfg = linknet::Config {
+            game: "stcc".into(),
+            rom_hash: 1,
+            version: env!("CARGO_PKG_VERSION").into(),
+            name: "Player".into(),
+            block: 448,
+            max_hosts: 2,
+            fps: model2::pacing::FPS,
+            faults: linknet::Faults::default(),
+            timeout: std::time::Duration::from_secs(1),
+            check_every: 10,
+        };
+        let host = linknet::Host::bind(cfg.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = host.local_addr().port();
+        let found = |addr: String| linknet::Found {
+            addr: addr.parse().unwrap(),
+            game: "stcc".into(),
+            name: "Sam".into(),
+            players: 1,
+            max: 2,
+            version: env!("CARGO_PKG_VERSION").into(),
+            rom_hash: None,
+            delay: 2,
+            lobby: linknet::Lobby::Open,
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        };
+        r.l.lan_hosts = vec![found("192.168.1.20:47890".into())];
+        let view = tests_view(&r);
+        assert!(r.l.front_data(&ctx, &view).banner.is_some());
+        let game = r.l.version().unwrap();
+        r.l.show_net(crate::netpage::NetPage::host(game, cfg, host, 0));
+        r.l.say("Sam is hosting".to_string());
+        let front = r.l.front_data(&ctx, &view);
+        assert_eq!((front.banner, front.who), (None, String::new()));
+        r.l.hear(vec![found(format!("127.0.0.1:{port}"))], &ctx);
+        assert!(r.l.lan_hosts.is_empty(), "our own");
     }
 
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {

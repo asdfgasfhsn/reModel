@@ -1523,9 +1523,11 @@ impl Launcher {
         let open = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
         // (A host's advert outlives its closed lobby: our own is not offered
         // back to us.)
-        let gone = self.hosted.filter(|h| h.1.elapsed() < HOSTED_LINGERS);
+        let gone = self.hosted.filter(|h| h.1.elapsed() < HOSTED_LINGERS).map(|h| h.0);
+        // Nor while the lobby is open.
+        let live = self.net_page.as_ref().and_then(crate::netpage::NetPage::hosted);
         let ours = |f: &linknet::Found| {
-            gone.is_some_and(|h| h.0 == f.addr.port())
+            (gone == Some(f.addr.port()) || live == Some(f.addr.port()))
                 && (f.addr.ip().is_loopback() || Some(f.addr.ip()) == linknet::lan_address())
         };
         let heard = heard.into_iter().filter(|f| !ours(f));
