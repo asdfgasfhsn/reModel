@@ -39,7 +39,7 @@ pub(super) struct State {
     kept: Vec<(&'static str, bool)>,
     /// What View shows: the note over the text, the text's lines, and the
     /// step Back goes to.
-    view: Option<(String, Arc<[String]>, Step)>,
+    pub(super) view: Option<(String, Arc<[String]>, Step)>,
     saved: Option<Result<PathBuf, String>>,
     /// The page shows the web address (no browser opened, or asked for).
     show_url: bool,
@@ -259,12 +259,15 @@ impl Menu {
             self.report.step = Step::Items;
         }
         let check = self.report.step == Step::Check;
-        if check && !self.report.entered {
-            self.report.entered = true;
+        if check {
+            // (On every frame of the step: Raw events and back leaves it counting.)
+            let entered = std::mem::replace(&mut self.report.entered, true);
             inputcheck::with(|l| {
                 l.on = true;
                 l.frame = inputcheck::FRAME;
-                l.clear();
+                if !entered {
+                    l.clear();
+                }
             });
         }
         let screen = match self.report.step {

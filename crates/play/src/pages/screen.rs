@@ -24,6 +24,25 @@ fn frame_name(file: &str) -> String {
     }
 }
 
+/// The bezel a game takes by itself, as its settings name it: the frame
+/// shown, else the first it would take, else its side art.
+fn auto_bezel(shown: Option<&str>, file: Option<&str>, has_art: bool) -> String {
+    match shown.or(file) {
+        Some(f) => format!("Auto: {}", frame_name(f)),
+        None if has_art => "Auto: side art".to_string(),
+        None => "Auto".to_string(),
+    }
+}
+
+/// What the Bezel row of a game not running reads.
+pub fn bezel_now(on: bool, chosen: &str, files: &[String], has_art: bool) -> String {
+    match () {
+        () if !on => "Off".to_string(),
+        () if !chosen.is_empty() => frame_name(chosen),
+        () => auto_bezel(None, files.first().map(String::as_str), has_art),
+    }
+}
+
 /// [`bezel_dims`]'s reason that no setting changes.
 const NO_ART: &str = "No art found";
 
@@ -93,15 +112,10 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     if !s.bezel_frame.is_empty() && !files.contains(&s.bezel_frame) {
         files.push(s.bezel_frame.clone());
     }
-    let auto = match (view.frame_name, view.bezel_files.first()) {
-        (Some(f), _) => format!("Auto: {}", frame_name(f)),
-        // (With no game on screen, what the game would take.)
-        (None, Some(f)) if view.playing.is_none() || view.frame_loading || !s.bezel => {
-            format!("Auto: {}", frame_name(f))
-        }
-        (None, _) if view.has_bezel => "Auto: side art".to_string(),
-        (None, _) => "Auto".to_string(),
-    };
+    // (With no game on screen, what the game would take.)
+    let would = view.playing.is_none() || view.frame_loading || !s.bezel;
+    let file = view.bezel_files.first().map(String::as_str).filter(|_| would);
+    let auto = auto_bezel(view.frame_name, file, view.has_bezel);
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
     let at = match (s.bezel, files.iter().position(|f| *f == s.bezel_frame)) {
         (false, _) => 0,

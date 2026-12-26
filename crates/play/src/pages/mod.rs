@@ -23,6 +23,7 @@ mod save;
 #[cfg(test)]
 mod save_tests;
 mod screen;
+pub use screen::bezel_now;
 mod sound;
 mod speed;
 pub mod start;

@@ -2107,6 +2107,14 @@ mod tests {
         assert!(r.menu.checking());
         assert!(r.shows("Controller check") && r.shows("Clear counters") && r.shows("Raw events"));
         assert!(crate::inputcheck::with(|l| l.on), "the counters run while the page is up");
+        // Raw events and back: it goes on counting.
+        r.menu.report.view = Some(("Raw device events.".into(), Vec::new().into(), Step::Check));
+        r.menu.report.step = Step::View;
+        r.run(&[&[]]);
+        crate::inputcheck::with(|l| l.on = false);
+        r.menu.report.step = Step::Check;
+        r.run(&[&[]]);
+        assert!(crate::inputcheck::with(|l| l.on));
         // Every button is the check's: only Back leaves, to the report.
         r.run(&[&[Nav::Accept], &[Nav::Down], &[]]);
         assert!(r.menu.checking());

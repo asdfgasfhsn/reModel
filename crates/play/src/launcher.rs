@@ -240,6 +240,8 @@ pub struct View<'a> {
     /// What the selected game's settings are now, for the game page's rows.
     /// The selected game's picture style.
     pub picture: &'static str,
+    /// And its bezel, by Game settings' name for it.
+    pub bezel: &'a str,
 }
 
 /// The preview as a texture, and where the game's picture is in it.
@@ -2322,6 +2324,7 @@ mod tests {
             menu_owns_keys: false,
             resting: false,
             picture: "",
+            bezel: "",
         }
     }
 

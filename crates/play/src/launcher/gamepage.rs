@@ -52,7 +52,10 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     let one = |id: &str, label: &str| GameAction { id: id.into(), label: label.into(), off: false };
     let mut out = Vec::new();
     let mut reason = String::new();
-    let place = now.place.filter(|_| broken.is_none());
+    // Only a damaged archive is sure not to start: chips said to be missing
+    // may be found in another, so Play stays.
+    let damaged = broken.as_ref().filter(|why| !why.ends_with("missing files"));
+    let place = now.place.filter(|_| damaged.is_none());
     if let Some(p) = place {
         let mut a = one("continue", "Continue");
         a.off = p.why_not.is_some();
@@ -60,8 +63,8 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
         out.push(a);
     }
     let mut play = one("play", if place.is_some() { "Play from the start" } else { "Play" });
-    if let Some(why) = broken {
-        play.off = true;
+    if let Some(why) = &broken {
+        play.off = damaged.is_some();
         reason = format!("Can't start: {why}.");
     }
     out.push(play);
@@ -459,7 +462,7 @@ impl Launcher {
             place: self.places.get(game.id).copied(),
             picture: view.picture,
             no_preview: view.no_preview,
-            bezel: if crate::bezel::art_set(game).is_some() { "Has its own art" } else { "Plain" },
+            bezel: view.bezel,
             played: self.played,
             home: if self.section() == super::Section::Together { "Together" } else { "Games" },
         };
@@ -889,6 +892,25 @@ mod tests {
     }
 
     #[test]
+    fn missing_chips_are_said_and_play_stays() {
+        let mut r = rig("stcc");
+        let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
+        let ctx = r.ctx.clone();
+        let mut page = r.l.page.take().unwrap_or_else(|| {
+            r.l.open_page(Level::Main, false);
+            r.l.page.take().unwrap()
+        });
+        let info = r.l.page_info(&ctx, &mut page, card, game);
+        for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
+        {
+            let now = Now { place: None, picture: "", no_preview: Some(why), bezel: "", played: None, home: "Games" };
+            let (buttons, reason) = actions(&info, &now);
+            assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
+            assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
+        }
+    }
+
+    #[test]
     fn every_game_for_two_calls_it_playing_together() {
         let mut r = Rig::new(&[], &[]);
         r.l.set_style(Style::Channels);
@@ -1008,6 +1030,7 @@ mod tests {
             menu_owns_keys: false,
             resting: false,
             picture: "",
+            bezel: "",
         }
     }
 }

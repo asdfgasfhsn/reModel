@@ -1489,9 +1489,14 @@ fn scene_state(game: &str, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// The chips held in `kept`, if they are `set`'s as read from `rom`.
-fn kept_for<T>(kept: Option<(PathBuf, &'static str, T)>, rom: &std::path::Path, set: &str) -> Option<T> {
-    kept.filter(|(from, id, _)| from == rom && *id == set).map(|(_, _, chips)| chips)
+/// The chips held in `kept`, if they are `set`'s as `rom` has it now.
+fn kept_for<T>(
+    kept: Option<(PathBuf, preview::Files, &'static str, T)>,
+    rom: &std::path::Path,
+    set: &str,
+) -> Option<T> {
+    kept.filter(|(from, stamp, id, _)| from == rom && *id == set && *stamp == preview::files(rom, set))
+        .map(|(.., chips)| chips)
 }
 
 /// The game being played, or previewed in the launcher.
@@ -2297,8 +2302,8 @@ struct Play {
     launcher: launcher::Launcher,
     previews: preview::Previews,
     /// The last preview's chips, for the start that follows it: the folder
-    /// they were read from, the set and the chips.
-    preview_roms: Option<(PathBuf, &'static str, romset::RomSet)>,
+    /// they were read from and its files as they were, the set and the chips.
+    preview_roms: Option<(PathBuf, preview::Files, &'static str, romset::RomSet)>,
     preview: PreviewState,
     /// The bindings the launcher's Controls page edits (its game's).
     launcher_bindings: Option<romset::Bindings>,
@@ -2749,8 +2754,11 @@ impl Play {
             self.settings.save();
         }
         self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
-        // What could not be previewed may have been repaired.
+        // What could not be previewed may have been repaired; and what was
+        // read or being read may no longer be what is there.
         self.preview.failed.clear();
+        self.preview_roms = None;
+        self.previews.cancel_all();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
@@ -3295,7 +3303,8 @@ impl Play {
         self.overlay_data.reset();
         self.previews.cancel_all();
         // (Taken for any start: it is not held while a game runs.)
-        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set);
+        // (A network game's hash is agreed from the files as they are.)
+        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set).filter(|_| net.is_none());
         self.use_values(set);
         let values = self.values.clone();
         let started = romset::games::find(set).map_err(|e| e.to_string()).and_then(|game| {
@@ -3723,8 +3732,8 @@ impl Play {
     /// Start the launcher's preview from what a preview job got ready.
     fn start_preview(&mut self, r: preview::Ready) {
         let t = Instant::now();
-        let preview::Ready { game, roms, machine, live, made, took, built, loaded, .. } = r;
-        self.preview_roms = Some((self.settings.rom.clone(), game.id, roms));
+        let preview::Ready { game, roms, rom, stamp, machine, live, made, took, built, loaded, .. } = r;
+        self.preview_roms = Some((rom, stamp, game.id, roms));
         let mut machine = machine.take();
         // The i960 as in a game (previews were interpreted: with smooth
         // motion on, that was 2 to 3 times the game's emulation time).
@@ -8216,6 +8225,12 @@ impl Play {
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
+        let shown = self.menu.visible();
+        let bezel = selected.map_or_else(String::new, |g| {
+            let files = self.surround.files(Some(romset::scopes::GameKey::of(g)), shown);
+            let has_art = bezel::art_set(g).is_some();
+            pages::bezel_now(self.values.bezel, &self.values.bezel_frame, &files, has_art)
+        });
         let view = launcher::View {
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
@@ -8227,6 +8242,7 @@ impl Play {
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
             picture: self.values.preset.label(),
+            bezel: &bezel,
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
@@ -11989,16 +12005,24 @@ mod launcher_call_tests {
 
 #[cfg(test)]
 mod kept_tests {
-    use super::kept_for;
+    use super::{kept_for, preview};
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn a_start_takes_the_preview_s_chips_only_for_the_same_set_and_folder() {
-        let kept = || Some((PathBuf::from("/a"), "daytona", 1));
-        assert_eq!(kept_for(kept(), Path::new("/a"), "daytona"), Some(1));
-        assert_eq!(kept_for(kept(), Path::new("/a"), "daytonas"), None);
+    fn a_start_takes_the_preview_s_chips_only_for_the_same_set_and_files() {
+        let dir = std::env::temp_dir().join(format!("remodel-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("daytona.zip"), "one").unwrap();
+        let stamp = preview::files(&dir, "daytona");
+        let kept = || Some((dir.clone(), stamp.clone(), "daytona", 1));
+        assert_eq!(kept_for(kept(), &dir, "daytona"), Some(1));
+        assert_eq!(kept_for(kept(), &dir, "daytonas"), None);
         assert_eq!(kept_for(kept(), Path::new("/b"), "daytona"), None);
-        assert_eq!(kept_for(None::<(PathBuf, &str, u8)>, Path::new("/a"), "daytona"), None);
+        assert_eq!(kept_for(None::<(PathBuf, preview::Files, &str, u8)>, &dir, "daytona"), None);
+        // Replaced since.
+        std::fs::write(dir.join("daytona.zip"), "another").unwrap();
+        assert_eq!(kept_for(kept(), &dir, "daytona"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

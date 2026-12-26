@@ -1125,6 +1125,7 @@ mod tests {
             menu_owns_keys: false,
             resting: false,
             picture: "",
+            bezel: "",
         }
     }
 

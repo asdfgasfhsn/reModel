@@ -42,6 +42,9 @@ pub struct Ready {
     /// The chips it was built from: a start of this game need not load them
     /// again.
     pub roms: romset::RomSet,
+    /// Where they were read from, and its files as they were then.
+    pub rom: PathBuf,
+    pub stamp: Files,
     /// Without its JIT, which is enabled where it runs.
     pub machine: model2::Built,
     pub live: Option<model2::audio::Live>,
@@ -243,6 +246,8 @@ fn run(
     slot: &Slot,
 ) -> Option<Event> {
     let start = Instant::now();
+    // (Before the read: a file replaced while it runs is not the one read.)
+    let stamp = files(rom, game.id);
     let (roms, state, made) = match prepare(game, rom, setup.geo, setup.interp, path, &flags.cancel, frames) {
         Ok(prepared) => prepared,
         Err(e) => return Some(Event::Failed(game.id.to_string(), e)),
@@ -281,6 +286,8 @@ fn run(
     Some(Event::Ready(Box::new(Ready {
         game,
         roms,
+        rom: rom.to_path_buf(),
+        stamp,
         machine,
         live: live.flatten(),
         geo: setup.geo,
@@ -399,9 +406,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// The size and time of each file `set` may be loaded from: its own and its
 /// title's, as archives or a folder.
-type Files = Vec<Option<(u64, std::time::SystemTime)>>;
+pub type Files = Vec<Option<(u64, std::time::SystemTime)>>;
 
-fn files(rom: &std::path::Path, set: &str) -> Files {
+pub fn files(rom: &std::path::Path, set: &str) -> Files {
     [set, romset::variants::title_of(set)]
         .iter()
         .flat_map(|id| [format!("{id}.zip"), format!("{id}.7z"), id.to_string()])
