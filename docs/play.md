@@ -2455,6 +2455,36 @@ the whole player is about 1.3 cores of the 16 (emulation 0.6, the four
 sound boards 0.3, drawing 0.3, the rest). Audio ran with four streams
 without an underrun.
 
+**The machines' threads.** Seat 0's machine runs on the main thread; each
+other machine runs its frames on a thread of its own, kept for the session
+(`link::Runner`: the machine is lent to it each frame and given back when
+the frame is done, the frame a barrier). Up to 0.26.0 those threads were
+made afresh every frame, and on a hybrid CPU (performance and efficiency
+cores) the scheduler put most of them on an efficiency core: on a laptop
+CPU with 6 performance cores and 8 efficiency cores, two machines, coin-start into the race,
+4,400 frames at the arcade's pace on a headless sway (`tools/headless-sway`,
+sound off, load average 0.7 to 1.8), 3 runs each alternating, the second
+machine ended 71 to 88% of its frames on an efficiency core, and with its
+kept thread 3 to 15% (counted by a measuring build, `sched_getcpu` after
+each machine's frame). The end-of-session `link step` line (ms a frame, the
+machines' slowest share in brackets) and the frame times, means of the 3:
+
+| Game | Link step before → after (ms) | Slowest machine (ms) | Median frame (ms) | Second machine's frames on an efficiency core |
+|---|---|---|---|---|
+| `srallyc` | 0.76 → 0.58 | 0.60 → 0.53 | 0.80 → 0.63 | 88% → 9% |
+| `daytona` | 1.28 → 0.92 | 1.10 → 0.88 | 1.31 → 0.97 | 82% → 7% |
+| `sgt24h` | 1.68 → 1.54 | 1.56 → 1.52 | 1.67 → 1.51 | 74% → 4% |
+
+The rest of the step, mostly the thread starts before, went from 0.10 to
+0.18 ms a frame to 0.02 to 0.06. A Model 2 frame is short, so either way the
+step is far inside the 17.4 ms frame. The longest frame of a run: `daytona`
+5.8 to 8.5 ms before, 5.2 to 5.4 after; `sgt24h` 6.3 to 8.0 before, 6.3 to
+7.4 after (no frame over 8 ms after in either). `srallyc` has one long frame
+in every run, 10.6 to 14.5 ms before and 17.2 to 19.9 after, which with the
+kept threads is frame 9 of the boot (the JIT's first blocks, under the
+fade-in); none of its other frames went over 8 ms. Every run's combined
+hash was the same before and after.
+
 **GPU.** All the views share one device and queue; each machine has its
 renderer (`gpu::Renderer::from_device`), its frame copy and its own
 textures (the RAM of its game, its 3D layer, the 2D layers), so the memory
