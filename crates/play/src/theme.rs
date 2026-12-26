@@ -279,6 +279,7 @@ pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focuse
 pub enum Chip<'a> {
     A,
     B,
+    #[cfg_attr(not(test), allow(dead_code))]
     X,
     Y,
     /// The pad's menu button (Start), drawn "≡".
