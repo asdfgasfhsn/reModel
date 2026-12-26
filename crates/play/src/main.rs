@@ -3013,7 +3013,6 @@ impl Play {
         } else if let Some(cue) = typed.filter(|_| open) {
             self.sound(cue);
         }
-        self.cues.rest();
     }
 
     /// Where the player's own game is on screen, in points, and its picture

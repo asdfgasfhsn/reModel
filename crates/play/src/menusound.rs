@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The stream is closed after this long without a sound.
+#[cfg(not(test))]
 const IDLE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,14 +137,15 @@ pub fn synth(cue: Cue, rate: u32) -> Vec<f32> {
 /// The sounds now sounding, shared with the output's callback.
 type Voices = Arc<Mutex<Vec<(Arc<[f32]>, usize)>>>;
 
+/// A device that would not open is tried again after this.
+const RETRY: Duration = Duration::from_secs(20);
+
+/// The player's end: what it asks for goes to a thread that owns the output,
+/// so opening a device and making a sound never hold up a picture.
 #[derive(Default)]
-#[cfg_attr(test, allow(dead_code))]
 pub struct Player {
-    open: Option<(cpal::Stream, u32)>,
-    voices: Voices,
-    /// No output could be opened: not tried again.
-    missing: bool,
-    last: Option<Instant>,
+    #[cfg(not(test))]
+    thread: Option<std::sync::mpsc::Sender<Cue>>,
     /// What was asked for, for tests (which open no device).
     #[cfg(test)]
     pub heard: Vec<Cue>,
@@ -157,31 +159,71 @@ impl Player {
 
     #[cfg(not(test))]
     pub fn play(&mut self, cue: Cue) {
-        if self.open.is_none() && !self.missing {
-            match open(self.voices.clone()) {
-                Ok(stream) => self.open = Some(stream),
+        if self.thread.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new().name("menu sounds".into()).spawn(move || {
+                let (mut out, voices) = (Out::default(), Voices::default());
+                loop {
+                    match rx.recv_timeout(IDLE) {
+                        Ok(cue) => out.cue(cue, Instant::now(), &voices, open),
+                        // Quiet a while: the device is let go.
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => out.stream = None,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            });
+            match spawned {
+                Ok(_) => self.thread = Some(tx),
+                Err(e) => eprintln!("menu sounds: {e}"),
+            }
+        }
+        if let Some(tx) = &self.thread {
+            let _ = tx.send(cue);
+        }
+    }
+}
+
+/// The thread's end: the open output and its rate.
+struct Out<S> {
+    stream: Option<(S, u32)>,
+    failed: Option<Instant>,
+}
+
+impl<S> Default for Out<S> {
+    fn default() -> Self {
+        Out { stream: None, failed: None }
+    }
+}
+
+impl<S> Out<S> {
+    fn cue(&mut self, cue: Cue, now: Instant, voices: &Voices, open: impl FnOnce(Voices) -> Result<(S, u32), String>) {
+        if self.stream.is_none() {
+            if self.failed.is_some_and(|at| now.saturating_duration_since(at) < RETRY) {
+                return;
+            }
+            match open(voices.clone()) {
+                Ok(stream) => {
+                    voices.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    (self.stream, self.failed) = (Some(stream), None);
+                }
                 Err(e) => {
-                    eprintln!("menu sounds: {e}; without them");
-                    self.missing = true;
+                    if self.failed.is_none() {
+                        eprintln!("menu sounds: {e}; without them for now");
+                    }
+                    self.failed = Some(now);
+                    return;
                 }
             }
         }
-        let Some((_, rate)) = &self.open else { return };
-        self.last = Some(Instant::now());
-        let mut voices = self.voices.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((_, rate)) = &self.stream else { return };
+        // Made before the lock: the output's callback waits on it.
+        let samples: Arc<[f32]> = synth(cue, *rate).into();
+        let mut voices = voices.lock().unwrap_or_else(|e| e.into_inner());
         // (A held direction: the newest few only.)
         if voices.len() >= 4 {
             voices.remove(0);
         }
-        voices.push((synth(cue, *rate).into(), 0));
-    }
-
-    /// Let the device go once it has been quiet a while.
-    pub fn rest(&mut self) {
-        if self.last.is_some_and(|at| at.elapsed() >= IDLE) {
-            self.open = None;
-            self.last = None;
-        }
+        voices.push((samples, 0));
     }
 }
 
@@ -255,5 +297,17 @@ mod tests {
         mix(&voices, &mut out, 2, |v| v);
         assert_eq!(out, [0.5, 0.5, 0.5, 0.5, 0.0, 0.0]);
         assert!(voices.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_output_that_would_not_open_is_tried_again_after_a_while() {
+        let (mut out, voices) = (Out::<()>::default(), Voices::default());
+        let t = Instant::now();
+        out.cue(Cue::Move, t, &voices, |_| Err("busy".into()));
+        // Too soon: not even tried.
+        out.cue(Cue::Move, t + RETRY / 2, &voices, |_| panic!("tried again at once"));
+        assert!(voices.lock().unwrap().is_empty());
+        out.cue(Cue::Move, t + RETRY, &voices, |_| Ok(((), 48_000)));
+        assert_eq!(voices.lock().unwrap().len(), 1);
     }
 }
