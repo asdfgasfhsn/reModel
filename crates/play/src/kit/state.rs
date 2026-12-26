@@ -43,6 +43,10 @@ pub struct Open {
 
 #[derive(Default)]
 pub struct State {
+    /// How far across a page under the header stands from its place, and
+    /// whether it is only seen leaving.
+    pub shift: f32,
+    pub leaving: bool,
     /// The Wall's focused tile, as it was last drawn.
     pub tile: Option<egui::Rect>,
     /// Draws the page's device figure where the panel keeps room, at a scale.

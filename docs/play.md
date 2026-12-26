@@ -61,14 +61,15 @@ System > Report a problem) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
-   Sound, Controls or input, Something else. The choice fills in "What kind
-   of problem" on GitHub and decides which optional files start ticked
-   (crash or freeze: the dumps; slow: the last perf log; picture: a picture
-   of the game's frame; controls: the controller check, which it runs first).
-2. **What goes in the report**: each file with its size, a **View** that
-   shows the exact text that goes into the zip, and a switch. `play.log`
-   and `system.txt` are always in. Files that do not exist on this machine
-   are listed greyed.
+   Sound, Controls or input, Something else; choosing one goes on. The choice
+   fills in "What kind of problem" on GitHub and decides which optional files
+   start in (crash or freeze: the dumps; slow: the last perf log; picture: a
+   picture of the game's frame; controls: the controller check, which it runs
+   first).
+2. **What goes in the report**: a row for each file; A leaves an optional one
+   out or puts it back. `play.log` and `system.txt` are always in, and files
+   that do not exist on this machine say "None". **Read it all** shows the
+   exact text that goes into the zip, file by file (Close comes back).
 3. **Report saved**: `<data>/reports/report-GAME-YYYYMMDD-HHMMSS.zip`
    (`report-launcher-...` from the launcher). **Open GitHub issue** opens
    the browser on the bug form with `version`, `kind`, `game`, `os`,
@@ -89,7 +90,7 @@ person files the report and attaches the file. In the zip:
 | `play.log`, `play.prev.log` | the last two sessions' logs (the last 3 MB of each) |
 | `crash.dmp`, `hang.dmp` | Windows only, if present; binary and **not redacted**: a dump holds memory, paths and the user name |
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
-| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
+| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never in to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
 | `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns; then how many redraws came late and why, the twelve worst and the twelve slowest frames to emulate ("Late redraws in a report", below) (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
@@ -97,7 +98,7 @@ person files the report and attaches the file. In the zip:
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
 
 Every text file has the home folder and the user name replaced with `~`
-before it is written (View shows the result and how many places changed;
+before it is written (Read it all shows the result and how many places changed;
 a user name under three letters is left to the path rule). The computer's
 name is never read, and of the ROM folder only the chips the game loaded
 are named (nothing else in it is listed); the ROM folder's path is
@@ -122,8 +123,8 @@ axis it saw with its code and name, press length range and axis range. It
 warns when two devices deliver the same press within 5 ms (a Steam Input
 virtual pad beside the real pad) or a key and a pad button arrive together
 (a pad sending keys), and when a device is named Steam. Every key and
-button counts while it is open; Esc or B leaves. **Add to report** ticks
-`controllers.txt` for the report.
+button counts while it is open; Esc or B leaves. **Add to report** puts
+`controllers.txt` in the report.
 
 The **Raw events** view (and `controllers.txt`) ends with a raw table for
 every connected device, whether it sent anything or not: name, USB id,
@@ -1079,7 +1080,9 @@ An optional readout over the game, for seeing how it runs without reading
 `--perf-log`. **Off** (the default), **Compact** or **Full**: Esc menu >
 Display > Performance overlay (with **Overlay corner**, top left or top
 right), F7 while playing (Off, Compact, Full, Off; a notice says which),
-or `--overlay off|compact|full` for one run. The menu and F7 save the
+or `--overlay off|compact|full` for one run. While it is on, the window's
+title carries the run's figures too (else the title is the game's name;
+elsewhere here, "the title bar" means this). The menu and F7 save the
 choice (`overlay`, `overlay_corner` in the settings file; an older file
 without them is Off); `--overlay` is not saved. It is player-wide, not a
 game's setting. It is drawn with the menu's look, translucent, in a top
@@ -1424,27 +1427,33 @@ your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first. Leaving it before the last step leaves force off. **Once you
-   reach the last step the test is passed and force is on**, however you leave it, unless
-   you choose **Turn it off** or stop it with F10 or your stop key. On Linux the wheel
-   alone can answer the test's questions, but it cannot open the page or press the last
-   step's buttons: for those use a gamepad, the keyboard or the mouse.
-   - **Before you start**: what to check. **Go on** works once the wheel is open.
+   runs first. It is passed, and force is on, **as soon as the wheel's two directions are
+   found**: whatever you do after that, only **Turn it off** turns it off. Leaving before
+   then leaves force off. On Linux the wheel alone can answer the test's questions, but it
+   cannot open the page or press the screens' own buttons: for those use a gamepad, the
+   keyboard or the mouse.
+   - **Before you start**: what to check, then **Go on**.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
      which way it went: press the left or right arrow or use the on-screen buttons, or (not
      on Windows) turn the wheel that way and hold it: a turn made after the question, from
      near the middle. A turn against what the wheel was seen to do pushes again.
-     **If you felt nothing, choose I felt nothing**: the next push is stronger (15, 25,
-     then 35%). reModel says when it saw the wheel not move. A button on the wheel pushes
-     again; pressed a second time with the wheel still not seen to move, it counts as
-     "I felt nothing". A push that could not be sent is repeated, not asked about. If the
-     wheel never moves, the test ends and says what to check.
-   - **Stop key**: the wheel pushes gently until you press the key or wheel button you
-     want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
-     already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
-     the arrows work the menus and are not taken.
-   - **Strength**: 30% to start, 60% at most. **Try it** pushes each way at the strength
-     chosen, but never over 35%, the test's strongest push. **Keep it on** closes the test.
+     **A push that hardly moved the wheel (under 5 degrees) is followed by a stronger
+     one** (15, 25, then 35%), whether you press **Push again**, a button on the wheel or
+     **I felt nothing**. A push that moved it is repeated at its own strength. A push that
+     could not be sent is repeated, not asked about. If the wheel never moves, the test
+     ends and says what to check. If it stayed still at one strength and moved at the next,
+     the game's weak kicks start at the still one (15% for 15 and 25, 20% at most), to
+     help them be felt; the game's strongest is still your Strength, and nothing goes over it.
+   - **Stop key**: force is now on, and F10 stops it. The wheel pushes to the left at the
+     strength that moved it, for ten seconds at most: press F10, or a key or wheel button
+     you would rather use. **Next** keeps F10. If the game already uses what you press,
+     you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work
+     the menus and are not taken.
+   - **Strength**: 30% to start if the wheel moved at the first push, 40% if that 15% push
+     was not enough, 50% if it needed 35%; 60% at most. A strength you set yourself is kept
+     when you test again. **Try it** pushes each way at the strength
+     chosen, but never over 35%, the test's strongest push. F10 ends a push here without
+     turning force off. **Keep it on** closes the test.
 3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
 
 | Press | What it does |
@@ -1473,12 +1482,17 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 
 - Keep a hand near the wheel's power plug or switch.
 - The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
-  may not move at 15%: choose **I felt nothing** for a stronger push.
+  may not move at 15%: **Push again** or **I felt nothing** gets a stronger one.
+- A wheel may need more than 20% of its strength to move at all (one G29 did). The game's
+  centring may then not be felt. After the test its weaker kicks start where your wheel
+  moved; for harder ones raise **Strength** a little at a time.
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
-- If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
-  the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
+- If reModel crashes or is ended while the wheel is pushing, the push should end within
+  about a third of a second: each force is started for 300 ms only, and Microsoft documents
+  that such a force stops when its time is up. **This has not been tried on a real wheel**,
+  so keep a hand near the plug.
 - Send a report afterwards (Settings > System > Report a problem), whether it worked or
   not. The test is in `play.log` even with force left off: what each push sent, how far
   the wheel was seen to move and what you answered.
@@ -1486,9 +1500,9 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
 switch away. It sends at most 60% of the wheel's strength, force and centring together,
-and starts at **Strength 30% and Centring 15%** (of a quarter of the wheel's strength at
-most): raise them in small steps, hands on the wheel. Centring is a force the test does
-not try. It needs a spring effect from the
+and starts at **Strength 30% (40 or 50 where the test found the wheel stiff) and Centring
+60%** (of a quarter of the wheel's strength, so 15% of full at most): raise them in small
+steps. Centring is a force the test does not try: hands on the wheel in your first race. It needs a spring effect from the
 driver; without one there is none. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
@@ -1502,7 +1516,9 @@ a G29 on a PC is meant to be used at PS4 with it. We do not know whether force w
 without it, whether it holds the wheel so that reModel cannot take it, or whether its own
 settings (strength, centring spring) add to or override what reModel sends. If force does
 not work, try with it closed and then open, and send the report: `play.log` has lines
-starting `wheel force` with the wheel's ids, what it offers, and each error's code.
+starting `wheel force` with the wheel's ids, what it offers, and each error's code. In a
+game, lines starting `wheel force   game:` say whether force is on, what it waits for,
+and when the first force was sent.
 
 A wheel that starts swinging has its force halved, then stopped until you leave the game;
 both are said on screen. If reModel is not allowed to write to the wheel, a notice says so:
@@ -1511,8 +1527,8 @@ log in at the computer itself and plug the wheel in again.
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
-wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..15` (smallest force), `wheel_centring = 0..100`,
+wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
+wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move), `wheel_centring = 0..100`,
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 
@@ -4061,6 +4077,9 @@ it ends the game in progress), **Cheats** is a chapter of Game settings (for a
 game whose poke table has cheats; not in a network or link game) and
 **Players** is one too (a game with more than one seat, not a network game).
 
+The rows name their keys while the keyboard was last used, and **Quick load**
+is greyed ("None yet") with nothing quick saved.
+
 On the panel, up and down move, left and right change Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
@@ -4071,8 +4090,8 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   this version loads it (a file that is no save says "Not a reModel save";
   with a card that can't be loaded focused, the panel's foot says why, here
   and in Channels' Saves). A or a click on a card lists **Load** and **Save
-  over this slot**, or only **Save here** for an empty one (saving over a slot
-  does not ask). Quick save and Quick load on the first page, F5 and F9 do the
+  over this slot** (saving over a slot does not ask); on an empty one it saves
+  at once. Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's
   bottom left. A save holds the whole machine, both sound boards included, so
   loading one resumes the sound exactly where it was. The one thing not saved
@@ -4212,7 +4231,9 @@ the game has a use for it:
   straight away. Cabinet type
   and the link settings are not offered (nor Sega Touring Car's country, whose
   effect on its coin settings is unchecked), and a version whose record hasn't
-  been measured has the Test menu only. **Factory settings** puts everything
+  been measured has the Test menu only. In Virtua Fighter 2 and Fighting Vipers the difficulty levels only
+  differ once the cabinet has been played for a while (`docs/games/vf2.md`,
+  "Difficulty and the cabinet's use"). **Factory settings** puts everything
   back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
   reader and writer changes only a setting's bytes and the checksums
   (`romset::opsettings`). Before a file's first change it is copied beside
@@ -4239,7 +4260,7 @@ the game has a use for it:
   | Look | Picture style, Screen filter, and the filter's Scanlines, Mask, Curve and CRT glow |
   | Light | Brightness, Gamma, Black level, over a strip of 16 grey steps |
   | Shape | Screen shape, HUD position |
-  | Frame | Frame, Frame lighting, Edge glow, Frame fit, Side fill (on a screen wider than the frame) |
+  | Bezel | Bezel, Bezel lighting, Edge glow, Bezel fit, Side fill (on a screen wider than the bezel) |
   | Rendering | Render resolution, Edge smoothing (Shimmer reduction is one of its choices), Shading, Bloom, Depth buffer |
 
   | what | gamepad | keyboard | mouse |
@@ -5302,7 +5323,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, Frame fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Bezel fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

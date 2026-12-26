@@ -45,8 +45,8 @@ says so. `Steps::warn` puts the attention mark before the lead.
 | Text | a typed value (keyboard only) |
 | Info | a read-only fact |
 
-Any row can be changed here (`changed`), the same for every game
-(`every_game`) or unavailable with its reason (`unavailable`). Leave out a row
+Any row can be changed here (`changed`), one no game has a value of its own for
+(`every_game`, not said on screen) or unavailable with its reason (`unavailable`). Leave out a row
 that can never apply to the game; show one that could as unavailable.
 
 ## Parts

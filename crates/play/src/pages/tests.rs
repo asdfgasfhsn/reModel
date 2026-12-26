@@ -1190,3 +1190,48 @@ fn every_old_row_is_in_one_of_the_two_places() {
         assert!(!settings.contains(&id), "{id} is a game's alone");
     }
 }
+
+/// Every row of every page a game's settings have, as built.
+fn game_rows(scene: &Scene) -> Vec<Row> {
+    let mut all = Vec::new();
+    for section in [Section::Cabinet, Section::Picture, Section::Players] {
+        let screen = build(&mut Pages::default(), scene, (section, None)).0;
+        let Layout::Page(page) = screen.layout else { continue };
+        for entry in page.groups.into_iter().flat_map(|g| g.entries) {
+            if let Entry::Row(row) = entry {
+                all.push(row);
+            }
+        }
+    }
+    all
+}
+
+/// A row Settings has no counterpart of says nothing of following it, and a
+/// game's own value is said to be for that game only.
+#[test]
+fn a_games_rows_say_whose_their_value_is() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = |own| Scene { from: From::GamePage, game, s: GameSettings::default(), own, inherit: None };
+    let rows = game_rows(&scene([false; KEYS.len()]));
+    assert!(rows.iter().any(|r| r.scope_line.as_deref() == Some("Follows Settings.")));
+    for r in rows.iter().filter(|r| GAME_ONLY.contains(&r.id.as_str())) {
+        assert_eq!((r.scope_line.as_deref(), r.beside.clone()), (None, None), "{}", r.id);
+    }
+    let rows = game_rows(&scene([true; KEYS.len()]));
+    assert!(rows.iter().any(|r| r.scope_line.as_deref() == Some("Only for Daytona USA.")));
+    for r in &rows {
+        assert_ne!(r.scope_line.as_deref(), Some("Same for every game"), "{}", r.id);
+    }
+}
+
+/// The one question a cabinet setting asks says what it costs in its title.
+#[test]
+fn a_cabinet_change_asks_about_the_place_it_costs() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let mut pages = Pages { cab_ask: Some(("cab-difficulty", 1)), ..Pages::default() };
+    let screen = build(&mut pages, &scene, (Section::Cabinet, None)).0;
+    let Some(Over::Question(q)) = screen.over else { panic!("no question") };
+    assert_eq!(q.title, "Lose your place in Daytona USA?");
+    assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
+}

@@ -228,6 +228,26 @@ pub fn soft(c: Color32) -> Color32 {
     }
 }
 
+/// A pixel of a drawing made for a dark ground (its brightness is its
+/// opacity): in print, the one ink at that strength.
+pub fn inked(c: Color32) -> Color32 {
+    if printed() {
+        pal().text.gamma_multiply(f32::from(c.a()) / 255.0)
+    } else {
+        c
+    }
+}
+
+/// The fill of something empty that is solid on a dark ground: nearly the
+/// paper in print.
+pub fn blank(c: Color32) -> Color32 {
+    if printed() {
+        pal().well
+    } else {
+        c
+    }
+}
+
 /// The current look's colours.
 pub fn pal() -> Palette {
     CURRENT.get()

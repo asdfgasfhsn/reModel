@@ -75,8 +75,8 @@ pub struct Screens {
     pressed: Option<Element>,
     /// The page waits for a wheel button for the stop input.
     listening: bool,
-    /// The run has not yet written over the settings.
-    wipe: bool,
+    /// What the run's settings were when last handed over to be kept.
+    written: Option<Saved>,
     /// The system, as `std::env::consts::OS` names it.
     os: &'static str,
 }
@@ -91,7 +91,7 @@ impl Default for Screens {
             ended: None,
             pressed: None,
             listening: false,
-            wipe: false,
+            written: None,
             // (The shared tests see Linux's pages on every system, and ask
             // for another's where they mean it.)
             os: if cfg!(test) { "linux" } else { std::env::consts::OS },
@@ -241,7 +241,7 @@ impl Force {
     }
 
     /// Start the first run on the wheel found. What it wipes is kept only
-    /// once it goes past its first screen: [`Force::take_wipe`].
+    /// once it goes past its first screen: [`Force::take_unsaved`].
     pub fn begin(&mut self) {
         if self.broken() {
             return;
@@ -260,15 +260,16 @@ impl Force {
             (p.out, p.on) = (None, None);
         }
         let limits = self.limits();
-        // (A wheel never passed: the settings in its file were not chosen,
-        // and an older release's lower ones must not stay.)
-        if !saved.tested {
-            (saved.strength, saved.centring) = (None, None);
-        }
+        // (A new test: an older release's settings must not stay, but a
+        // strength the player chose does.)
+        saved.strength = saved.chosen_strength(limits != Limits::of(false));
+        (saved.strength_auto, saved.centring) = (false, None);
         // (Where the defaults are lower they are written down, so that the
         // screens and the engine agree whatever read the file.)
         if limits != Limits::of(false) {
-            saved.strength.get_or_insert(limits.default);
+            if saved.strength.is_none() {
+                (saved.strength, saved.strength_auto) = (Some(limits.default), true);
+            }
             saved.centring.get_or_insert(limits.centring);
         }
         // (Killed during the test, autocentre is put back at the next start;
@@ -288,19 +289,19 @@ impl Force {
         let mut run = FirstRun::new(out, usb, path, s.name, saved);
         run.turns = self.screens.os != "windows";
         self.screens.run = Some(run);
-        self.screens.wipe = true;
+        self.screens.written = None;
         Some(())
     }
 
-    /// Once the test is under way: the wheel's settings, off and untested, to
-    /// keep in place of an earlier pass. (A test left on its first screen
-    /// changes nothing.)
-    pub fn take_wipe(&mut self) -> Option<Saved> {
+    /// The run's settings, where they have changed and are to be kept: once
+    /// the test is under way, off and untested in place of an earlier pass (a
+    /// test left on its first screen changes nothing); once passed, on.
+    pub fn take_unsaved(&mut self) -> Option<Saved> {
         let run = self.screens.run.as_ref().filter(|r| r.stage != Stage::Before)?;
-        std::mem::take(&mut self.screens.wipe).then_some(run.saved)
+        let saved = run.saved;
+        (self.screens.written.replace(saved) != Some(saved)).then_some(saved)
     }
 
-    /// Leave the first run; its push stops.
     pub fn end_run(&mut self) {
         self.screens.run = None;
         self.screens.pressed = None;
@@ -409,10 +410,10 @@ impl Force {
     }
 
     /// Whether `code` stops the force now: F10, or the player's own key. (At
-    /// the stop step the steady push takes F10 as the key chosen.)
+    /// the stop step the screen takes it, as the practice of it.)
     pub fn stops(&self, code: KeyCode) -> bool {
         if let Some(run) = &self.screens.run {
-            if run.stage == Stage::StopKey && matches!(run.push, Push::Holding(_) | Push::Rested) {
+            if run.stage == Stage::StopKey {
                 return false;
             }
         }
@@ -432,14 +433,13 @@ impl Force {
     /// F10 or the player's stop key went down, with [`Force::live`] or a run:
     /// stop at once.
     pub fn stop_pressed(&mut self, by: Stop) {
-        if let Some(run) = &self.screens.run {
-            // (Past the test the force is on: it is stopped as in a game.)
-            let passed = run.saved.tested;
-            self.ended(Ended::Stopped);
-            if passed {
-                self.stop_by(by);
-                // (The screens say it: no second notice.)
-                let _ = self.take_notice();
+        if let Some(run) = &mut self.screens.run {
+            // (Past the test a stop ends what is pushing and no more: a press
+            // on these screens must not leave the wheel dead in the next race.)
+            if run.saved.tested && !matches!(run.stage, Stage::Failed(_)) {
+                run.hush();
+            } else {
+                self.ended(Ended::Stopped);
             }
         } else {
             self.stop_by(by);

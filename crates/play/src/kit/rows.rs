@@ -5,7 +5,7 @@ use super::field::{field, field_id};
 use super::grid::{self, Style};
 use super::log::{self, Role};
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Control, Ends, Row, Scope, Slider};
+use super::spec::{Control, Ends, Row, Slider};
 use super::state::{Hit, Open, Source, WAIT};
 use super::{Cx, Event, Value};
 use crate::look::pal;
@@ -264,7 +264,6 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     } else if style == Style::Page && !unavailable && cx.accent.is_none() {
         let words = match (&row.changed, row.scope) {
             (Some(place), _) => Some((place.as_str(), pal().text_dim)),
-            (None, Scope::EveryGame) => Some(("Same for every game", pal().text_off)),
             _ => None,
         };
         if let Some((words, ink)) = words {
@@ -325,7 +324,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (d, "list")
             }
             Control::Link { .. } if armed => {
-                (chip(&mut pen, &at, "Press again to confirm", pal().yellow, pal().yellow, 30.0), "link")
+                (chip(&mut pen, &at, "Press again", pal().yellow, pal().yellow, 30.0), "link")
             }
             Control::Link { value, chevron, attention, .. } => {
                 let end = slots.value_right;

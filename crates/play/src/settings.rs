@@ -83,8 +83,9 @@ impl Preset {
 
 /// The rows a preset describes the picture by: a preset matches when all
 /// of them are what it sets. Changing one of them under a preset makes it
-/// Custom.
-pub const PICTURE_KEYS: [&str; 15] = [
+/// Custom. (The texture pack is not one: it is the player's own, and a
+/// style neither turns it off nor becomes Custom by it.)
+pub const PICTURE_KEYS: [&str; 14] = [
     "aa",
     "temporal",
     "stipple",
@@ -93,7 +94,6 @@ pub const PICTURE_KEYS: [&str; 15] = [
     "crease",
     "shading_fine",
     "shading_balance",
-    "pack",
     "tex_filter",
     "materials",
     "materials_relief",
@@ -104,7 +104,7 @@ pub const PICTURE_KEYS: [&str; 15] = [
 
 /// The rows choosing a preset sets: the picture's, smooth motion and
 /// run-ahead (the last two don't count against a preset matching).
-pub const PRESET_KEYS: [&str; 17] = [
+pub const PRESET_KEYS: [&str; 16] = [
     "aa",
     "temporal",
     "stipple",
@@ -113,7 +113,6 @@ pub const PRESET_KEYS: [&str; 17] = [
     "crease",
     "shading_fine",
     "shading_balance",
-    "pack",
     "tex_filter",
     "materials",
     "materials_relief",
@@ -3118,6 +3117,16 @@ mod tests {
         (v.materials, v.materials_relief) = (false, gpu::Relief::default());
         edit_quietly(&mut s, "x", &v, true);
         assert!(!s.defaults.contains_key("materials") && !s.defaults.contains_key("materials_relief"));
+    }
+
+    #[test]
+    fn the_texture_pack_and_the_style_leave_each_other_alone() {
+        let mut v = GameSettings::default();
+        v.apply_preset(Preset::Sharp, None);
+        v.pack = true;
+        assert_eq!(v.clone().settled(None).preset, Preset::Sharp);
+        v.apply_preset(Preset::Comic, None);
+        assert!(v.pack);
     }
 
     #[test]

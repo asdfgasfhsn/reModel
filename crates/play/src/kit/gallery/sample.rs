@@ -392,6 +392,7 @@ fn save_slots() -> Layout {
             name: format!("Slot {n}"),
             saved: saved.map(|s| s.map(String::from)),
             picture: saved.map(|_| PICTURE),
+            accept: None,
         })
     };
     side(
@@ -812,6 +813,7 @@ fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
         cursor: 2.min(shown - 1),
         line: ("Sample Speedway Championship".into(), "Model 2A · 1996 · Racing · 3 versions".into()),
         first_row: 0,
+        away: false,
     };
     front(1, who, Body::Wall(wall))
 }

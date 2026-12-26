@@ -12,7 +12,7 @@ const TABS: [(&str, &[&str]); 5] = [
     ("Look", &["preset", "shader", "scanlines", "mask", "curve", "screen_glow"]),
     ("Light", &["brightness", "gamma", "black_level"]),
     ("Shape", &["wide", "hud_edges"]),
-    ("Frame", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
+    ("Bezel", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
     ("Rendering", &["render", SMOOTHING, "shading", "bloom", "depth"]),
 ];
 
@@ -137,7 +137,7 @@ fn cell(mut row: Row) -> Row {
     }
     let whose = match row.id.as_str() {
         "frame" => "this game",
-        "lighting" => "this frame",
+        "lighting" => "this bezel",
         "bezel_fill" => "here",
         _ => return row,
     };
@@ -146,7 +146,7 @@ fn cell(mut row: Row) -> Row {
         if let Some(auto) = c.strip_prefix("Auto: ") {
             let auto = auto.to_string();
             row.help = match whose {
-                _ if auto == "strips" => format!("{} Auto is the built-in side art for this game.", row.help),
+                _ if auto == "side art" => format!("{} Auto is the built-in side art for this game.", row.help),
                 "here" => format!("{} Auto is {auto} here.", row.help),
                 _ => format!("{} Auto is {auto} for {whose}.", row.help),
             };
@@ -214,8 +214,8 @@ pub(super) fn dock(cx: &Cx, tune: &Tune, out: &mut Out) -> spec::Dock {
     // Compare is one machine's: a linked game has none.
     let compare = if tune.compare { "Compare: on" } else { "Compare" };
     spec::Dock {
-        scope: format!("{game} · kept for this game"),
-        scope_narrow: "Kept for this game".into(),
+        scope: format!("Only for {game}"),
+        scope_narrow: "Only for this game".into(),
         undo: tune.undo.as_ref().map(|u| u.name.clone()),
         tabs: TABS.iter().map(|t| t.0.to_string()).collect(),
         tab: tune.tab,

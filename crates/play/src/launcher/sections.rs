@@ -61,6 +61,17 @@ impl Launcher {
     pub fn settings_offset(&self, ctx: &egui::Context) -> f32 {
         let (full, s) = (ctx.content_rect(), crate::theme::scale(ctx));
         let at = self.front.marquee_at(ctx);
-        (Section::Settings.index() as f32 - at) * marquee::step(full, s)
+        // (Not in the row: well off the window.)
+        let slot = self.front.marquee_slot(Section::Settings.index()).unwrap_or(-10.0);
+        (slot - at) * marquee::step(full, s)
+    }
+
+    /// Whether the settings page, already closed, is still on its way out.
+    pub fn settings_leaving(&self, ctx: &egui::Context) -> bool {
+        let settings = Section::Settings.index();
+        !self.settings_open && !self.front.marquee_rests_at(ctx, self.section().index()) && {
+            let slot = self.front.marquee_slot(settings).unwrap_or(-10.0);
+            (slot - self.front.marquee_at(ctx)).abs() < 1.0
+        }
     }
 }

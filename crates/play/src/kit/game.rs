@@ -104,7 +104,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         Source::Pad => Cap::B,
         Source::Keys => Cap::Key("Esc"),
     };
-    if marquee::crumb(cx.log, ui, s, screen, page.logo, &back, &page.title) && !page.covered {
+    if marquee::crumb(cx.log, ui, s, screen, page.logo, (&back, page.home), &page.title) && !page.covered {
         cx.out.push(Event::Back);
     }
 
@@ -160,6 +160,13 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         let beyond = crate::stage::ground(ui.painter());
         let under = crate::stage::to_window(ui.ctx(), under);
         beyond.rect_filled(under, 0.0, pen::veil(190));
+        // (The tabs stand on a plain row: the hill line runs just there.)
+        let tabs = Rect::from_min_max(pos2(screen.left(), edge), pos2(screen.right(), top + 44.0 * s));
+        beyond.rect_filled(
+            crate::stage::to_window(ui.ctx(), tabs.intersect(Rect::everything_above(foot))),
+            0.0,
+            pen::veil(235),
+        );
         beyond.hline(under.x_range(), edge, egui::Stroke::new(1.0 * s, pen::white(24)));
         shelf(cx, ui, page, (left, right), top, foot);
     });
@@ -173,10 +180,24 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
 
 /// The page's picture on its way back to where it came from: over the
 /// launcher, the live preview or the cover.
-pub fn leaving(ctx: &egui::Context, texture: egui::TextureId, uv: Rect, from: Rect, to: Rect, t: f32) {
+pub fn leaving(
+    ctx: &egui::Context,
+    texture: egui::TextureId,
+    uv: Rect,
+    // Set for a poster, which is not stretched.
+    aspect: Option<f32>,
+    (from, to): (Rect, Rect),
+    t: f32,
+) {
     let t = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("game-leaving")));
-    p.image(texture, between(from, to, t), uv, pen::shaded(255, 1.0 - t * t));
+    let mut at = between(from, to, t);
+    if let Some(aspect) = aspect {
+        let w = at.width().min(at.height() * aspect);
+        at = Rect::from_center_size(at.center(), egui::vec2(w, w / aspect));
+    }
+    // (Whole until it lands: its place stands empty till then.)
+    p.image(texture, at, uv, egui::Color32::WHITE);
 }
 
 /// The picture's light beside it and on the floor, as on its channel.
@@ -314,8 +335,10 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     let mut pen = Pen::new(ui, s, cx.log);
     let said = [page.state.as_str(), page.reason.as_str()];
     let lines = said.iter().filter(|l| !l.is_empty()).map(|l| (*l, false));
+    // Where the player stands comes first, whatever else there is to say.
     let played = page.played.iter().enumerate().map(|(i, l)| (l.as_str(), i == 0));
-    for (line, head) in lines.chain(played) {
+    let first = played.clone().take(1);
+    for (line, head) in first.chain(lines).chain(played.skip(1)) {
         let (size, face, ink) =
             if head { (18.0, Face::Semi, pal().text) } else { (grid::TEXT, Face::Regular, pal().text_2) };
         if y + 22.0 * s > hero.bottom() + 6.0 * s {
@@ -495,10 +518,11 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
     for (i, row) in rows_.enumerate() {
         let r = if shelf.binds.is_empty() {
             let w = ((right - left - 24.0 * s) / 2.0).min(ROW_W * s);
-            let min = pos2(left - 6.0 * s + (i % 2) as f32 * (w + 24.0 * s), y + (i / 2) as f32 * (h + 4.0 * s));
+            let min =
+                pos2(left - grid::NAME_PAD * s + (i % 2) as f32 * (w + 24.0 * s), y + (i / 2) as f32 * (h + 4.0 * s));
             Rect::from_min_size(min, vec2(w, h))
         } else {
-            Rect::from_min_size(pos2(beside - 12.0 * s, y), vec2((right - beside).min(380.0 * s), h))
+            Rect::from_min_size(pos2(beside - grid::NAME_PAD * s, y), vec2((right - beside).min(380.0 * s), h))
         };
         rows::row(cx, ui, row, Style::Page, r);
     }

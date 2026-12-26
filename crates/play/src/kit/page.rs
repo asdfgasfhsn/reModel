@@ -46,7 +46,11 @@ pub(super) const UNDER_TABS: f32 = grid::BAR_H + 18.0 + grid::SUB_H + 8.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, pal().ground);
+    let mut ground = crate::stage::to_window(ui.ctx(), screen);
+    if cx.st.leaving {
+        ground.max.y = screen.bottom() - grid::HINT_H * s;
+    }
+    crate::stage::ground(ui.painter()).rect_filled(ground, 0.0, pal().ground);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
@@ -80,8 +84,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
             detail::panel(cx, ui, page, row, r);
         });
     }
-    let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, grid::frame(screen, s), hint.hints, &hint.note);
+    // (The bar stays where it is while the page slides.)
+    if !cx.st.leaving {
+        let still = screen.translate(egui::vec2(-cx.st.shift, 0.0));
+        let r = Rect::from_min_max(pos2(still.left(), foot), still.max);
+        bar::hint_bar(cx, ui, r, grid::frame(still, s), hint.hints, &hint.note);
+    }
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.

@@ -39,6 +39,8 @@ struct Now<'a> {
     /// What the Bezel row says.
     bezel: &'a str,
     played: Option<crate::playtime::Record>,
+    /// Where Back goes: "Games", "Together".
+    home: &'static str,
 }
 
 fn act(id: &str, name: &str) -> Row {
@@ -50,7 +52,10 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     let one = |id: &str, label: &str| GameAction { id: id.into(), label: label.into(), off: false };
     let mut out = Vec::new();
     let mut reason = String::new();
-    let place = now.place.filter(|_| broken.is_none());
+    // Only a damaged archive is sure not to start: chips said to be missing
+    // may be found in another, so Play stays.
+    let damaged = broken.as_ref().filter(|why| !why.ends_with("missing files"));
+    let place = now.place.filter(|_| damaged.is_none());
     if let Some(p) = place {
         let mut a = one("continue", "Continue");
         a.off = p.why_not.is_some();
@@ -58,19 +63,20 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
         out.push(a);
     }
     let mut play = one("play", if place.is_some() { "Play from the start" } else { "Play" });
-    if let Some(why) = broken {
-        play.off = true;
+    if let Some(why) = &broken {
+        play.off = damaged.is_some();
         reason = format!("Can't start: {why}.");
     }
     out.push(play);
     if info.cabinet > 1 {
-        out.push(one("players", "Players"));
+        // (The words a game that links has for the same thing.)
+        out.push(one("players", if info.links { "Players" } else { "Play together" }));
     }
     if info.links {
         let mut a = one("together", "Play together");
         a.off = !info.link_ok;
         if a.off && reason.is_empty() {
-            reason = "Link play is not for this version.".into();
+            reason = "This version can't be linked.".into();
         }
         out.push(a);
     }
@@ -228,6 +234,7 @@ fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry>
             name: item.name.clone(),
             saved: Some([line, broken]),
             picture: item.thumb.as_ref().map(|_| PICTURE + i as u64),
+            accept: Some(if item.from == Start::Resume { "Continue" } else { "Load" }),
         }))
     });
     used.collect()
@@ -297,9 +304,6 @@ fn differs(info: &Info) -> Vec<String> {
             .to_string(),
         );
     }
-    if info.links && !info.link_ok {
-        out.push("Link play is not available in this version.".into());
-    }
     out
 }
 
@@ -353,9 +357,12 @@ fn screen(
         romset::Cabinet::Special => String::new(),
         c => format!("{} cabinet", c.name()),
     };
+    // (A preview being made has its line along the picture; words here would
+    // push the rest down and let it back.)
     let mut state = hero.state.clone();
-    if let Some(done) = hero.progress {
-        state = format!("Getting the preview ready, {:.0}%", done.clamp(0.0, 1.0) * 100.0);
+    // Said once: a start that can't be made has its reason by the buttons.
+    if reason.starts_with("Can't start") {
+        state.clear();
     }
     if reason == state || hero.left_off.as_ref().is_some_and(|l| l.head == reason) {
         reason.clear();
@@ -363,6 +370,7 @@ fn screen(
     let played = played(now, hero.left_off.as_ref().map(|l| l.head.as_str()));
     let facts = std::mem::take(&mut hero.facts);
     let view = GameView {
+        home: now.home,
         logo: look.logo,
         title: g.title.to_string(),
         facts,
@@ -445,6 +453,8 @@ impl Launcher {
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
                 self.panel.set_picture(PICTURE + i as u64, thumb.id());
+                // (The page behind a side panel is drawn by this one.)
+                self.backing.set_picture(PICTURE + i as u64, thumb.id());
             }
         }
         let hero = self.channel_data(ctx, view);
@@ -452,8 +462,9 @@ impl Launcher {
             place: self.places.get(game.id).copied(),
             picture: view.picture,
             no_preview: view.no_preview,
-            bezel: if crate::bezel::art_set(game).is_some() { "Has its own art" } else { "Plain" },
+            bezel: view.bezel,
             played: self.played,
+            home: if self.section() == super::Section::Together { "Together" } else { "Games" },
         };
         let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
@@ -521,6 +532,14 @@ impl Launcher {
         self.page = Some(page);
     }
 
+    /// Whether the page's picture is still on its way back.
+    pub(super) fn picture_away(&self, ctx: &egui::Context) -> bool {
+        let travel = Pace::Shift.secs();
+        self.page.is_none()
+            && self.leaving.is_some_and(|since| since.elapsed().as_secs_f64() < travel)
+            && !crate::kit::motion::reduced(ctx)
+    }
+
     /// The page has closed: its picture goes back over what is there now.
     pub(super) fn draw_leaving(&mut self, ctx: &egui::Context, l: &Layout, view: &View) {
         let Some(since) = self.leaving else { return };
@@ -535,12 +554,16 @@ impl Launcher {
         let art = match live {
             Some(p) => {
                 let [x, y, w, h] = p.picture;
-                Some((p.texture, Rect::from_min_size(pos2(x, y), vec2(w, h))))
+                Some((p.texture, Rect::from_min_size(pos2(x, y), vec2(w, h)), None))
             }
-            None => self.cover_art().map(|t| (t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)))),
+            None => self.cover_art().map(|t| {
+                let [w, h] = t.size();
+                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                (t.id(), whole, Some(w as f32 / h.max(1) as f32))
+            }),
         };
-        if let Some((texture, uv)) = art {
-            crate::kit::game::leaving(ctx, texture, uv, from, self.picture_at(l), t);
+        if let Some((texture, uv, aspect)) = art {
+            crate::kit::game::leaving(ctx, texture, uv, aspect, (from, self.picture_at(l)), t);
         }
         ctx.request_repaint();
     }
@@ -810,6 +833,18 @@ mod tests {
         std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
     }
 
+    /// A change of the cabinet's settings drops the place to Continue from:
+    /// the page under the menu is read again, its card gone with the file.
+    #[test]
+    fn a_dropped_place_leaves_the_open_page() {
+        let mut r = rig("stcc");
+        r.press(1, Nav::Saves);
+        assert!(r.l.page.as_ref().is_some_and(|p| p.saves_for.is_some()));
+        r.l.read_places(|g| saves::dir(&format!("none-{g}")));
+        let page = r.l.page.as_ref().unwrap();
+        assert_eq!((page.saves_for, page.used_for), (None, None));
+    }
+
     #[test]
     fn every_tab_fits_the_kit_s_limits() {
         let mut r = rig("stcc");
@@ -829,6 +864,7 @@ mod tests {
             no_preview: None,
             bezel: "Has its own art",
             played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
+            home: "Games",
         };
         let view = tests_view();
         let mut screens = Vec::new();
@@ -841,6 +877,49 @@ mod tests {
     }
 
     /// Together's two ways in, and the banner's, each on its own row.
+    #[test]
+    fn back_names_the_place_it_goes_to() {
+        let mut r = rig("stcc");
+        r.press(1, Nav::Saves);
+        assert!(r.l.panel.painted("Back to games"), "{:?}", r.texts());
+        r.press(1, Nav::Back);
+        r.l.open_together();
+        r.frame(&[], Vec::new());
+        r.l.open_page(Level::Main, false);
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        assert!(r.l.panel.painted("Back to Together") && r.l.panel.painted("Together"), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn missing_chips_are_said_and_play_stays() {
+        let mut r = rig("stcc");
+        let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
+        let ctx = r.ctx.clone();
+        let mut page = r.l.page.take().unwrap_or_else(|| {
+            r.l.open_page(Level::Main, false);
+            r.l.page.take().unwrap()
+        });
+        let info = r.l.page_info(&ctx, &mut page, card, game);
+        for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
+        {
+            let now = Now { place: None, picture: "", no_preview: Some(why), bezel: "", played: None, home: "Games" };
+            let (buttons, reason) = actions(&info, &now);
+            assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
+            assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn every_game_for_two_calls_it_playing_together() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_style(Style::Channels);
+        r.l.set_games(&games(&["vf2"]), &[]);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves);
+        assert!(r.l.panel.painted("Play together") && !r.l.panel.painted("Players"), "{:?}", r.texts());
+    }
+
     #[test]
     fn a_way_into_playing_together_stands_on_its_row() {
         for row in ["host", "players2", "join hosted"] {
@@ -951,6 +1030,7 @@ mod tests {
             menu_owns_keys: false,
             resting: false,
             picture: "",
+            bezel: "",
         }
     }
 }

@@ -177,7 +177,8 @@ static DAYTONA: Table = Table {
     ],
 };
 
-const DESERT_LEVELS: &[(u8, &str)] = &[(0, "Easy"), (1, "Normal"), (2, "Hard"), (3, "Hardest"), (4, "Monkey")];
+// (Shown easiest first: the stored 4, "Monkey", plays easier than Easy.)
+const DESERT_LEVELS: &[(u8, &str)] = &[(4, "Monkey"), (0, "Easy"), (1, "Normal"), (2, "Hard"), (3, "Hardest")];
 
 static DESERT: Table = Table {
     id: "desert",
@@ -691,3 +692,68 @@ static VSTRIKER: Table = Table {
         free_pair!(0x10, 0x14, 25, 1),
     ],
 };
+
+// --- what the menu says of a row ---------------------------------------
+
+/// One plain line on what a row does in set `id`: from the game's own test
+/// menu and what was seen there, and where that says no more than the
+/// setting's name, the name the test menu gives it. Nothing guessed.
+pub fn says(id: &str, row: &str) -> &'static str {
+    match (row, id) {
+        ("cab-difficulty", "desert") => "How hard the Desert course plays.",
+        ("cab-difficulty-2", "desert") => "How hard the Canyon course plays.",
+        ("cab-difficulty-2", "manxtt") => "How hard the time trial plays.",
+        ("cab-difficulty-2", "gunblade") => "The test menu calls this SHIFTING DIFFICULTY.",
+        ("cab-difficulty", "vf2" | "fvipers") => {
+            "How hard the computer fights. The levels only differ once the cabinet has been played for a while."
+        }
+        ("cab-difficulty", "doa") => "How hard a fight against the computer is.",
+        ("cab-difficulty", "daytona") => "Harder settings start the race with less time: 50, 50, 48 and 46 seconds.",
+        ("cab-difficulty", "srallyc") => "Easy gives more time at a checkpoint; Hardest starts at 50 seconds, not 60.",
+        ("cab-difficulty", "segawski") => {
+            "Changes the time you start with, though not step by step: Hardest gives more than Normal."
+        }
+        ("cab-difficulty", "hotd") => "The test menu calls this GAME DIFFICULTY.",
+        // (Seen to change too little, or not in one direction, to promise.)
+        ("cab-difficulty", "gunblade" | "dynabb97" | "vstriker" | "schamp") => "The test menu's difficulty setting.",
+        ("cab-difficulty", "bel") => "The test menu's difficulty, 1 to 10.",
+        ("cab-difficulty", _) => "How hard the game is.",
+        ("cab-sound", _) => "Whether the cabinet makes sound while nobody is playing.",
+        ("cab-country", "vf2") => "The region the cabinet is set to. For USA the game also turns DRINK to NG.",
+        ("cab-country", _) => "The region the cabinet is set to.",
+        ("cab-rounds", _) => "Rounds to win a match against the computer.",
+        ("cab-rounds-vs", _) => "Rounds to win a match between two players.",
+        ("cab-laps", _) => "Laps in a race.",
+        ("cab-laps-2", _) => "Laps in a time trial.",
+        ("cab-mode", "manxtt") => "Whether the cabinet runs a race or a time trial.",
+        ("cab-mode", "daytona") => "How long a race is: 8, 20 or 80 laps.",
+        ("cab-mode", "srallyc") => "Practice laps, from 2 to 5. Only Longest changes the championship.",
+        ("cab-mode", "stcc") => {
+            "How long a race is, seen in the race after qualifying. The test menu calls this GAME MODE."
+        }
+        ("cab-mode", _) => "How long a race is. The test menu calls this RACE MODE.",
+        ("cab-arrow", _) => "The arrow drawn over your rival.",
+        ("cab-lives", "hotd") => "Lives you start with, and the most you can have.",
+        ("cab-lives", "zerogun" | "pltkids") => "Fighters you start with.",
+        ("cab-lives", _) => "Lives you start with.",
+        ("cab-blood", _) => "The colour of the blood.",
+        ("cab-continue", _) => "Whether a countdown offers to continue after a loss.",
+        ("cab-energy", "doa") => "The test menu calls this VsCOM ENERGY.",
+        ("cab-energy-vs", "doa") => "The test menu calls this VsMAN ENERGY.",
+        ("cab-energy", "dynamcop") => "The test menu calls this LIFE AMOUNT.",
+        ("cab-handicap", _) => "The test menu calls this HANDICAP.",
+        ("cab-enemy", "motoraid") => "The test menu calls this ENEMY LEVEL.",
+        ("cab-enemy", "sgt24h") => "The test menu calls this CPU CAR LEVEL.",
+        ("cab-vs-finish", _) => "The test menu calls this VS FINISH.",
+        ("cab-survival", _) => "The test menu calls this SURVIVAL MODE.",
+        ("cab-innings", _) => "Innings that one credit plays.",
+        ("cab-time", "von") => "The time limit of a round against the computer.",
+        ("cab-time-vs", "von") => "The time limit of a round between two players.",
+        ("cab-time", "skisuprg") => "The test menu calls this INITIAL TIME. It shows no unit.",
+        ("cab-time-2" | "cab-time-3" | "cab-time-4", "skisuprg") => "The time for this stage. It shows no unit.",
+        ("cab-time", "schamp") => "The test menu calls this TIME.",
+        ("cab-time", "overrev") => "The test menu calls this TIME DIFFICULTY: 1 is easy, 5 is hard.",
+        ("cab-time", "vstriker") => "How long a match lasts.",
+        _ => "",
+    }
+}

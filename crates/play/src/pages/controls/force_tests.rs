@@ -106,7 +106,7 @@ fn n1_on_windows_a_turn_of_the_wheel_is_not_an_answer() {
     d.force_run(1300);
     assert!(asking(&d));
     let step = format!("{:?}", d.screen().layout);
-    assert!(!step.contains("Turn the wheel") && step.contains("choose I felt nothing"), "{step}");
+    assert!(!step.contains("Turn the wheel") && step.contains("I felt nothing"), "{step}");
     for right in [false, true] {
         d.turn_and_hold(right);
         assert!(asking(&d) && d.force.run().unwrap().test().first().is_none(), "{right}");
@@ -185,7 +185,7 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 fn on_windows_the_settings_start_at_30_and_little_centring() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
     d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
     assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
 }
@@ -198,7 +198,7 @@ fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let key = d.force.here().expect("a wheel").key;
     d.rig.j.set_wheel(key, old).unwrap();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn windows_says_it_is_untried_and_sends_half() {
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("60% of its strength"), "{step}");
-    assert!(step.contains("stay on until the wheel's power is cut"), "{step}");
+    assert!(step.contains("keep a hand near the plug"), "{step}");
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.act(Event::Button(1));
     let s = saved(&d);
     assert!(s.on && s.tested && !s.invert && d.force.run().is_none(), "{s:?}");
-    assert!(words(&d).contains("Wheel force on for Logitech G29, at 30%. Button 8 stops it."), "{}", words(&d));
+    assert!(words(&d).contains("Wheel force on for Logitech G29, at 40%. Button 8 stops it."), "{}", words(&d));
     assert!(d.said.contains(&Outcome::SaveDevices));
 }
 
@@ -329,7 +329,7 @@ fn nothing_felt_and_answers_that_disagree() {
 
 #[test]
 fn leaving_before_it_is_passed_leaves_it_off_and_untested() {
-    for at in STEPS.into_iter().filter(|at| !["strength", "trying"].contains(at)) {
+    for at in STEPS.into_iter().filter(|at| !["stop", "strength", "trying"].contains(at)) {
         let mut d = reach(at);
         assert_eq!(d.act(Event::Back), [Outcome::Focus("wheel-force".into())], "{at}");
         left_off(&mut d, at);
@@ -348,7 +348,7 @@ fn leaving_before_it_is_passed_leaves_it_off_and_untested() {
 
 #[test]
 fn unplugging_before_it_is_passed_ends_it_off() {
-    for at in STEPS.into_iter().filter(|at| !["strength", "trying"].contains(at)) {
+    for at in STEPS.into_iter().filter(|at| !["stop", "strength", "trying"].contains(at)) {
         let mut d = reach(at);
         d.rig.unplug(WHEEL);
         d.force_run(50);
@@ -377,11 +377,12 @@ fn a_push_stops_without_the_focus_or_the_screen() {
 }
 
 #[test]
-fn the_steady_push_ends_after_half_a_minute() {
+fn the_steady_push_ends_after_ten_seconds() {
     let mut d = reach("stop");
-    d.force_run(31_000);
+    d.force_run(11_000);
     assert_eq!((d.rests(), d.force.run().unwrap().push), (0, Push::Rested));
-    d.act(Event::Button(1));
+    // ("Push again".)
+    d.act(Event::Button(2));
     d.force_run(3100);
     d.force_run(400);
     assert!(d.pushes() != 0);
@@ -625,7 +626,7 @@ fn w6_f10_is_named_as_f10_whatever_the_player_s_own_key_is() {
 
 #[test]
 fn w6_an_unplug_in_the_first_run_does_not_say_the_test_is_kept() {
-    let mut d = reach("stop");
+    let mut d = reach("asking");
     d.rig.unplug(WHEEL);
     d.force_run(50);
     let (value, help) = status_row(&mut d);
@@ -749,7 +750,7 @@ fn the_safety_rules_are_all_on_screen_before_the_first_push() {
                 "Go on",
                 "Leaving now",
             ];
-            let crash = (os == "windows").then_some("power is cut");
+            let crash = (os == "windows").then_some("third of a second");
             for word in words.into_iter().chain(plug).chain(crash) {
                 let at = format!("{os} at {size:?}: {word}");
                 let (ink, cut) = kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
@@ -821,7 +822,7 @@ fn a_wheel_that_takes_every_push_and_never_moves_ends_at_35_with_what_to_check()
         d.act(Event::Button(0));
         for level in [0.15, 0.25, 0.35] {
             d.after_push();
-            assert_eq!(at_level(&mut d, "reModel saw no movement"), (level, true), "{os}");
+            assert_eq!(at_level(&mut d, "The wheel hardly moved"), (level, true), "{os}");
             d.act(Event::Button(2));
         }
         assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")), "{os}");
@@ -845,7 +846,7 @@ fn the_wheel_s_buttons_alone_never_push_at_one_level_for_ever() {
         d.wheel_button(1);
         assert!(!asking(&d), "warned before anything more is sent, or failed");
     }
-    assert_eq!(levels, [0.15, 0.15, 0.25, 0.25, 0.35, 0.35]);
+    assert_eq!(levels, [0.15, 0.25, 0.35, 0.35]);
     assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
 }
 
@@ -856,7 +857,7 @@ fn a_wheel_that_moves_is_asked_about_as_before() {
     d.rig.set(WHEEL, Element::axis(0), -0.1);
     d.force_run(1300);
     assert!(asking(&d));
-    assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
+    assert_eq!(at_level(&mut d, "hardly moved"), (0.15, false));
     assert!(at_level(&mut d, "Which way did the wheel push?").1);
     // A wheel button asks for the same push, however often.
     for _ in 0..3 {
@@ -865,7 +866,7 @@ fn a_wheel_that_moves_is_asked_about_as_before() {
         d.force_run(3100);
         d.rig.set(WHEEL, Element::axis(0), -0.1);
         d.force_run(1300);
-        assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
+        assert_eq!(at_level(&mut d, "hardly moved"), (0.15, false));
     }
 }
 
@@ -965,14 +966,16 @@ fn the_player_may_still_leave_it_off_and_is_told() {
     d.run(20);
     assert!(format!("{:?}", d.screen().layout).contains("Off: turned off here"));
 
-    // The stop key: on, and stopped until turned on again.
+    // F10 on these screens ends a push, not the force: the next race has it.
     let mut d = desk();
     d.reach_strength_step();
+    d.act(Event::Button(0));
+    d.force_run(3100);
     d.force.stop_pressed(Stop::F10);
-    d.run(20);
-    assert!(d.force.run().is_none() && d.force.stopped());
+    d.force_run(100);
+    assert_eq!(d.rests(), 0);
+    assert!(d.force.run().is_some() && !d.force.stopped());
     assert_eq!(kept_on(&d), (true, true));
-    assert!(format!("{:?}", d.screen().layout).contains("Stopped with F10"));
 }
 
 #[test]
@@ -1129,4 +1132,280 @@ fn a_push_that_never_reached_the_wheel_is_not_asked_about() {
     screen_only(&mut d, 3100 + 3000);
     let run = d.force.run().unwrap();
     assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{:?}", run.push);
+}
+
+/// A wheel like the one reported: friction holds it under 20% of full, and it
+/// goes about 80 degrees at 25%. It does not open at once.
+fn stiff() -> Desk {
+    let d = desk();
+    d.device.set_delay(700);
+    d
+}
+
+/// Through the warning and the push now due, the wheel moving as friction lets
+/// it, to what follows. The level pushed at.
+fn stiff_push(d: &mut Desk) -> f32 {
+    d.force_run(3100);
+    let (side, level) = d.force.run().expect("a run").pushing().expect("a push");
+    if level >= 0.20 {
+        let degrees = 80.0 * level / 0.25;
+        let way = if side == crate::wheel_force::Side::Left { -1.0 } else { 1.0 };
+        d.rig.set(WHEEL, Element::axis(0), way * degrees / 450.0);
+    }
+    d.force_run(1300);
+    d.rig.set(WHEEL, Element::axis(0), 0.0);
+    d.run(20);
+    level
+}
+
+/// Both directions found on the stiff wheel, the second press being `first`.
+fn stiff_passed(first: Event) -> Desk {
+    let mut d = stiff();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.force_run(100);
+    assert_eq!(stiff_push(&mut d), 0.15);
+    assert!(asking(&d));
+    d.act(first);
+    assert_eq!(stiff_push(&mut d), 0.25, "stronger by itself");
+    d.act(Event::Button(0));
+    assert_eq!(stiff_push(&mut d), 0.25, "the other way, at the level found");
+    d.act(Event::Button(1));
+    d.run(20);
+    assert_eq!(stage(&d), Stage::StopKey);
+    // (Still at 15, moved at 25: the game's weak kicks start at 15.)
+    assert_eq!(saved(&d).min, 15);
+    d
+}
+
+#[test]
+fn a_push_that_did_not_move_the_wheel_is_followed_by_a_stronger_one() {
+    // "Push again" (the row), "I felt nothing", or a button of the wheel.
+    for way in ["row", "nothing", "wheel"] {
+        let mut d = stiff();
+        d.start_test();
+        d.act(Event::Button(0));
+        d.force_run(100);
+        stiff_push(&mut d);
+        match way {
+            "row" => {
+                d.act(Event::Activate(super::force::AGAIN.into()));
+            }
+            "nothing" => {
+                d.act(Event::Button(2));
+            }
+            _ => d.wheel_button(1),
+        }
+        assert!(format!("{:?}", d.screen().layout).contains("Stronger this time"), "{way}");
+        assert_eq!(stiff_push(&mut d), 0.25, "{way}");
+        // A push that moved it is repeated at its own level.
+        d.act(Event::Activate(super::force::AGAIN.into()));
+        assert_eq!(stiff_push(&mut d), 0.25, "{way}");
+    }
+}
+
+#[test]
+fn both_directions_found_is_passed_with_force_on_however_the_screens_are_left() {
+    type Way = (&'static str, fn(&mut Desk));
+    let ways: [Way; 7] = [
+        ("B or Esc", |d| {
+            d.act(Event::Back);
+        }),
+        ("the screens put away", |d| d.force.end_run()),
+        ("Next, then Back", |d| {
+            d.act(Event::Button(0));
+            d.act(Event::Back);
+        }),
+        ("unplugged", |d| {
+            d.rig.unplug(WHEEL);
+            d.run(40);
+        }),
+        ("F10 as asked, during the warning", |d| {
+            d.press(None, Pressed::Key("F10".into()));
+        }),
+        ("a stop as the window loses its keys", |d| d.force.stop_pressed(Stop::F10)),
+        ("waiting it out", |d| d.force_run(20_000)),
+    ];
+    for (way, leave) in ways {
+        let mut d = stiff_passed(Event::Button(2));
+        assert_eq!(kept_on(&d), (true, true), "{way}: on at once");
+        assert_eq!(saved(&d).stop, Stop::F10);
+        let screen = format!("{:?}", d.screen().layout);
+        assert!(screen.contains("Wheel force is on. F10 stops it."), "{screen}");
+        assert!(screen.contains("Press F10 now, or a wheel button you'd rather use."), "{screen}");
+        leave(&mut d);
+        d.run(40);
+        assert_eq!(kept_on(&d), (true, true), "{way}");
+        assert!(!d.force.stopped(), "{way}");
+    }
+    // "Turn it off" stays.
+    let mut d = stiff_passed(Event::Button(2));
+    d.act(Event::Button(1));
+    assert_eq!(kept_on(&d), (false, true));
+}
+
+#[test]
+fn the_steady_push_and_try_it_are_no_weaker_than_what_moved_the_wheel() {
+    let full = |share: f32| (share * f32::from(i16::MAX)) as i16;
+    let mut d = stiff_passed(Event::Button(2));
+    d.force_run(3100);
+    // (The ramp takes real time; the screen goes on asking for the push.)
+    let from = std::time::Instant::now();
+    while d.device.level().abs() < full(0.245) {
+        assert!(from.elapsed().as_secs() < 60, "the steady push stayed at {}", d.device.level());
+        d.force_run(10);
+    }
+    d.act(Event::Button(0));
+    assert_eq!(stage(&d), Stage::Strength);
+    d.force_run(20);
+    assert_eq!(d.rests(), 0, "Next ends the steady push");
+    d.device.forget();
+    d.act(Event::Button(0));
+    d.force_run(3100);
+    d.force_run(400);
+    assert!(d.device.strongest() >= full(0.29), "{}", d.device.strongest());
+}
+
+/// A kit fed what the pages ask of the focus, as the player's loop does, and
+/// drawn at `size`.
+struct Shown {
+    ctx: egui::Context,
+    kit: crate::kit::Kit,
+    size: (f32, f32),
+    fed: usize,
+}
+
+impl Shown {
+    fn new(size: (f32, f32)) -> Shown {
+        let ctx = crate::kit::gallery::context(egui::vec2(size.0, size.1));
+        Shown { ctx, kit: Default::default(), size, fed: 0 }
+    }
+
+    fn draw(&mut self, d: &mut Desk) {
+        for out in &d.said[self.fed..] {
+            match out {
+                Outcome::Focus(id) => self.kit.focus(id),
+                Outcome::FocusButton(i) => self.kit.focus_button(*i),
+                _ => {}
+            }
+        }
+        self.fed = d.said.len();
+        let screen = d.screen();
+        // (Long enough for a scroll to the focus to have run.)
+        for n in 0..30 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n) * 0.05),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.0, self.size.1))),
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                self.kit.show(ui.ctx(), &screen, &Default::default());
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    /// The button of the step that has the focus.
+    fn button(&self) -> Option<usize> {
+        (0..3).find(|&i| self.kit.on() == Some(crate::kit::button_id(i)))
+    }
+}
+
+#[test]
+fn the_focus_never_rests_on_turn_it_off_by_itself() {
+    let mut d = desk();
+    let mut shown = Shown::new((1280.0, 720.0));
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    d.act(Event::Button(0));
+    d.after_push();
+    shown.draw(&mut d);
+    // The second answer is given from the second button.
+    shown.kit.focus_button(1);
+    shown.draw(&mut d);
+    assert_eq!(shown.button(), Some(1));
+    d.act(Event::Button(1));
+    // The stop step: warned, pushing, ended, and pushed again.
+    let at = |d: &mut Desk, shown: &mut Shown, ms, when: &str| {
+        d.force_run(ms);
+        shown.draw(d);
+        assert_eq!(stage(d), Stage::StopKey, "{when}");
+        assert_eq!(shown.button(), Some(0), "{when}: on Next");
+    };
+    at(&mut d, &mut shown, 20, "warned");
+    at(&mut d, &mut shown, 3500, "pushing");
+    at(&mut d, &mut shown, 11_000, "ended");
+    assert_eq!(d.force.run().unwrap().push, Push::Rested);
+    // "Push again", from its button, which then goes.
+    shown.kit.focus_button(2);
+    shown.draw(&mut d);
+    d.act(Event::Button(2));
+    at(&mut d, &mut shown, 20, "pushed again");
+    at(&mut d, &mut shown, 14_000, "ended again");
+    // A stop input chosen with the focus on the third button: the last step
+    // starts on "Try it", not on the "Turn it off" now in that place.
+    shown.kit.focus_button(2);
+    shown.draw(&mut d);
+    d.wheel_button(7);
+    d.force_run(50);
+    shown.draw(&mut d);
+    assert_eq!((stage(&d), shown.button()), (Stage::Strength, None), "on the slider");
+    // Moved by the player, it stays while the try plays.
+    shown.kit.focus_button(1);
+    shown.draw(&mut d);
+    d.wheel_button(1);
+    d.force_run(3500);
+    shown.draw(&mut d);
+    assert_eq!(shown.button(), Some(1));
+}
+
+#[test]
+fn the_strength_starts_where_the_wheel_needs_it_unless_the_player_chose() {
+    let why = |d: &mut Desk| format!("{:?}", d.screen().layout).contains("a 15% push was not enough");
+    // It moved at the first push: 30, and nothing to explain.
+    let mut d = desk();
+    d.reach_strength_step();
+    assert_eq!(saved(&d).strength, Some(30));
+    assert!(!why(&mut d));
+    // Still at 15: 40, and said why.
+    let mut d = stiff_passed(Event::Button(2));
+    assert_eq!(saved(&d).strength, Some(40));
+    d.act(Event::Button(0));
+    d.force_run(50);
+    assert!(why(&mut d));
+    // Chosen by the player: kept by the next test.
+    d.act(Event::Set("wheel-strength".into(), Value::Number(35.0)));
+    assert!(!why(&mut d));
+    d.act(Event::Button(1));
+    d.force_run(20);
+    d.act(Event::Activate("wheel-test".into()));
+    d.force_run(20);
+    d.act(Event::Button(0));
+    d.force_run(100);
+    stiff_push(&mut d);
+    d.act(Event::Button(2));
+    stiff_push(&mut d);
+    d.act(Event::Button(0));
+    stiff_push(&mut d);
+    d.act(Event::Button(1));
+    d.run(20);
+    assert_eq!((stage(&d), saved(&d).strength), (Stage::StopKey, Some(35)));
+}
+
+#[test]
+fn the_answers_are_greyed_until_there_is_something_to_answer() {
+    let greyed = |d: &mut Desk| match d.screen().layout {
+        Layout::Steps(s) => s.greyed,
+        _ => panic!("no step"),
+    };
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.force_run(500);
+    assert_eq!(greyed(&mut d), [0, 1, 2], "warned");
+    d.force_run(2700);
+    assert_eq!(greyed(&mut d), [0, 1, 2], "pushing");
+    d.force_run(1300);
+    assert!(greyed(&mut d).is_empty(), "asked");
 }

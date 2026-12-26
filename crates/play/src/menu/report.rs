@@ -1,13 +1,16 @@
 //! Help > Report a problem (docs/play.md, "Reporting a problem"): what went
 //! wrong, what goes in the report, the saved report with its next steps,
 //! and the controller check. The files and the URL are `crate::report`'s,
-//! the counters of the check `crate::inputcheck`'s; this is the pages.
+//! the counters of the check `crate::inputcheck`'s; this is the pages, on the
+//! kit's steps.
 
 use super::*;
 use crate::inputcheck::{self, Act, Dev};
-use crate::look::pal;
+use crate::kit::spec::{Control, Entry, Group, Layout, Row, Screen, StepBack, StepBlock, Steps, TextBlock};
+use crate::kit::{Event, Input, Kit, Source};
 use crate::report::{self, Gather, Item, Redactor, KINDS};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Where the report is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,14 +24,12 @@ pub enum Step {
     Saved,
     /// The controller check.
     Check,
-    /// An item's exact text.
+    /// The exact text of what goes in (or of the check's events).
     View,
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    /// The item the focus was on in the last frame (none on Back and Save report).
-    on_item: Option<usize>,
     pub step: Step,
     pub kind: usize,
     pub items: Vec<Item>,
@@ -36,8 +37,9 @@ pub(super) struct State {
     /// The ticks of items dropped to be read again (after the check, or
     /// Back), by item id; `enter_items` starts from them.
     kept: Vec<(&'static str, bool)>,
-    /// What View shows: the heading, the text, and the step Back goes to.
-    view: Option<(String, String, Step)>,
+    /// What View shows: the note over the text, the text's lines, and the
+    /// step Back goes to.
+    pub(super) view: Option<(String, Arc<[String]>, Step)>,
     saved: Option<Result<PathBuf, String>>,
     /// The page shows the web address (no browser opened, or asked for).
     show_url: bool,
@@ -50,11 +52,7 @@ pub(super) struct State {
     entered: bool,
     /// The check was opened from the Controls page, not from a report.
     from_controls: bool,
-    kind_focus: Focus,
-    items_focus: Focus,
-    saved_focus: Focus,
-    view_focus: Focus,
-    check_focus: Focus,
+    pub(super) kit: Kit,
 }
 
 /// The newest 300 lines of `text`, with a note if some were left out.
@@ -89,90 +87,48 @@ fn settings_text(settings: &GameSettings, inherit: Option<&Inherit>, game: Optio
     s
 }
 
-fn steps(ui: &mut egui::Ui, n: usize) {
-    let s = theme::scale(ui.ctx());
-    ui.horizontal(|ui| {
-        ui.add_space(20.0 * s);
-        ui.label(
-            egui::RichText::new(format!("STEP {n} OF 3"))
-                .font(FontId::new(12.0 * s, theme::semibold()))
-                .color(pal().accent_light),
-        );
-        let (rect, _) = ui.allocate_exact_size(vec2(60.0 * s, 12.0 * s), Sense::hover());
-        for k in 0..3 {
-            let r = Rect::from_min_size(
-                pos2(rect.left() + k as f32 * 20.0 * s, rect.center().y - 2.0 * s),
-                vec2(16.0 * s, 4.0 * s),
-            );
-            let c = if k < n { pal().accent } else { pal().light(40) };
-            ui.painter().rect_filled(r, 2.0 * s, c);
-        }
-    });
-}
+/// The longest line of the text shown: the block cuts what does not fit.
+const WRAP: usize = 88;
 
-fn lead(ui: &mut egui::Ui, text: &str) {
-    let s = theme::scale(ui.ctx());
-    ui.add_space(4.0 * s);
-    ui.horizontal(|ui| {
-        ui.add_space(20.0 * s);
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(text).font(FontId::new(14.0 * s, FontFamily::Proportional)).color(pal().text_dim),
-            )
-            .wrap(),
-        );
-    });
-    ui.add_space(6.0 * s);
-}
-
-/// A switch drawn in `rect`.
-fn switch(p: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
-    let s = rect.height() / 20.0;
-    // Always in the report: on, but dimmed (it can't be turned off).
-    let fill = if !enabled && on {
-        pal().accent.gamma_multiply(0.45)
-    } else if !enabled {
-        pal().light(14)
-    } else if on {
-        pal().accent
-    } else {
-        pal().light(40)
-    };
-    p.rect_filled(rect, theme::ROW_RADIUS * s, fill);
-    let knob = if on { rect.right() - 10.0 * s } else { rect.left() + 10.0 * s };
-    let c = if on { pal().ink } else { pal().text_dim };
-    let knob = Rect::from_center_size(pos2(knob, rect.center().y), vec2(14.0 * s, 14.0 * s));
-    p.rect_filled(knob, 2.0 * s, c);
-}
-
-/// A section's text with `~` marked, for the View pages.
-fn view_job(text: &str, s: f32, width: f32) -> egui::text::LayoutJob {
-    let font = FontId::new(12.0 * s, FontFamily::Monospace);
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = width;
-    job.wrap.break_anywhere = true;
-    let mut rest = text;
-    while !rest.is_empty() {
-        let at = rest.find('~').unwrap_or(rest.len());
-        if at > 0 {
-            job.append(&rest[..at], 0.0, egui::TextFormat::simple(font.clone(), pal().text_2));
+/// `text` in lines of [`WRAP`] characters at most.
+fn wrapped(text: &str, out: &mut Vec<String>) {
+    for line in text.lines() {
+        let chars: Vec<char> = line.chars().collect();
+        if chars.is_empty() {
+            out.push(String::new());
         }
-        if at < rest.len() {
-            let mut fmt = egui::TextFormat::simple(font.clone(), pal().accent);
-            fmt.background = pal().accent_at(50);
-            job.append("~", 0.0, fmt);
-            rest = &rest[at + 1..];
-        } else {
-            break;
-        }
+        out.extend(chars.chunks(WRAP).map(|c| c.iter().collect()));
     }
-    job
+}
+
+/// The exact text of each ticked item, under its file's name, and what was
+/// replaced in it.
+fn exact_text(items: &[Item], ticked: &[bool]) -> (String, Arc<[String]>) {
+    let mut lines = Vec::new();
+    let mut changed = 0;
+    for (it, _) in items.iter().zip(ticked).filter(|(i, t)| **t && i.present) {
+        lines.push(format!("== {}", it.name));
+        if it.binary_view() {
+            wrapped(&it.view, &mut lines);
+            lines.push("(A dump is binary: not changed.)".to_string());
+        } else {
+            wrapped(&clip(&it.view), &mut lines);
+            changed += it.changed;
+        }
+        lines.push(String::new());
+    }
+    let note = match changed {
+        0 => "Nothing needed removing.".to_string(),
+        1 => "1 place had the home folder or user name replaced by ~.".to_string(),
+        n => format!("{n} places had the home folder or user name replaced by ~."),
+    };
+    (note, lines.into())
 }
 
 impl State {
     #[cfg(test)]
-    pub(super) fn on_item(&self) -> Option<usize> {
-        self.on_item
+    pub(super) fn ticked(&self) -> &[bool] {
+        &self.ticked
     }
 
     /// Drop the items so they are read again, remembering their ticks.
@@ -224,7 +180,6 @@ impl Menu {
             self.report.check_text = text;
         }
         self.report.entered = false;
-        self.report.check_focus = Focus::default();
         if std::mem::take(&mut self.report.from_controls) {
             // (The settings screen's Controls opens it too.)
             self.from_pages = false;
@@ -242,7 +197,6 @@ impl Menu {
     fn start_check(&mut self) {
         self.report.step = Step::Check;
         self.report.entered = false;
-        self.report.check_focus = Focus::default();
     }
 
     /// Read the files for step 2 (keeping the ticks of those already there).
@@ -298,266 +252,166 @@ impl Menu {
         actions: &mut Vec<Action>,
     ) {
         let _ = actions;
-        match self.report.step {
-            Step::Kind => self.kind_step(ctx, view, navs),
-            Step::Items => {
-                if self.report.items.is_empty() {
-                    self.enter_items(settings, view);
-                }
-                self.items_step(ctx, view, navs)
-            }
-            Step::View => self.view_step(ctx, view, navs),
-            Step::Saved => self.saved_step(ctx, view, navs),
-            Step::Check => self.check_step(ctx, view, navs),
+        if self.report.step == Step::Items && self.report.items.is_empty() {
+            self.enter_items(settings, view);
         }
-    }
-
-    fn spec<'a>(&self, view: &View<'a>, heading: &'a str, extra_h: f32) -> PanelSpec<'a> {
-        let _ = view;
-        PanelSpec { game: "Help · Report a problem", heading, back: true, extra_h }
-    }
-
-    /// The button hints: `a` for A (none if empty), `b` for B and `x` for X.
-    fn hints(&self, a: &'static str, b: &'static str, x: Option<&'static str>) -> Vec<(Chip<'static>, &'static str)> {
-        let pad = self.pad_used;
-        let a = (!a.is_empty()).then_some((if pad { Chip::A } else { Chip::Key("Enter") }, a));
-        let x = x.map(|x| (if pad { Chip::X } else { Chip::Key("Del") }, x));
-        let b = (if pad { Chip::B } else { Chip::Key("Esc") }, b);
-        a.into_iter().chain(x).chain([b]).collect()
+        if self.report.step == Step::View && self.report.view.is_none() {
+            self.report.step = Step::Items;
+        }
+        let check = self.report.step == Step::Check;
+        if check {
+            // (On every frame of the step: Raw events and back leaves it counting.)
+            let entered = std::mem::replace(&mut self.report.entered, true);
+            inputcheck::with(|l| {
+                l.on = true;
+                l.frame = inputcheck::FRAME;
+                if !entered {
+                    l.clear();
+                }
+            });
+        }
+        let screen = match self.report.step {
+            Step::Kind => self.kind_screen(view),
+            Step::Items => self.items_screen(view),
+            Step::View => self.view_screen(view),
+            Step::Saved => self.saved_screen(view),
+            Step::Check => self.check_screen(view),
+        };
+        // Every key and button is the check's: only Back leaves it, and the
+        // page takes nothing but the pointer.
+        let pointer = ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let pad: Vec<(Nav, bool)> = navs.iter().filter(|_| !check).map(|&n| (n, false)).collect();
+        if !check {
+            self.report.kit.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
+        }
+        let input = Input { pad: &pad, deaf: check && !pointer, ..Input::default() };
+        let events = self.report.kit.show(ctx, &screen, &input).events;
+        if check {
+            ctx.request_repaint_after(Duration::from_millis(60));
+            if navs.contains(&Nav::Back) || events.contains(&Event::Back) {
+                self.leave_check();
+                return;
+            }
+        }
+        for event in events {
+            match self.report.step {
+                Step::Kind => self.kind_event(event),
+                Step::Items => self.items_event(event, view),
+                Step::View => self.view_event(event),
+                Step::Saved => self.saved_event(ctx, event, view),
+                Step::Check => self.check_event(event),
+            }
+        }
     }
 
     /// Step 1: what went wrong.
-    fn kind_step(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav]) {
-        let mut focus = std::mem::take(&mut self.report.kind_focus);
-        focus.show = self.pad_used || self.keys_used;
-        let mut back = focus.begin(navs).contains(&Nav::Back);
-        let s = theme::scale(ctx);
-        let hints = self.hints("Choose", "Back", None);
-        let spec = self.spec(view, "What went wrong?", 66.0);
-        let mut kind = self.report.kind;
-        let mut next = false;
-        let hint_text = if kind == 4 { "Next: check the controllers" } else { "Next: what goes in the report" };
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                focus.scroll_area("report-kind").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0 * s;
-                    ui.add_space(8.0 * s);
-                    steps(ui, 1);
-                    lead(
-                        ui,
-                        "Pick the closest. It sets which files are suggested next and fills in \"What kind of \
-                         problem\" on GitHub.",
-                    );
-                    for (i, k) in KINDS.iter().enumerate() {
-                        let id = ui.make_persistent_id(("report-kind", i));
-                        let r = theme::menu_row2_inset(ui, id, k.label, k.sub, focus.is_on(id), 36.0);
-                        let c = pos2(r.rect.right() - 26.0 * s, r.rect.center().y);
-                        let p = ui.painter();
-                        let mark = Rect::from_center_size(c, vec2(16.0 * s, 16.0 * s));
-                        let colour = if kind == i { pal().accent } else { pal().text_dim };
-                        p.rect_stroke(mark, 2.0 * s, Stroke::new(2.0, colour), egui::StrokeKind::Inside);
-                        if kind == i {
-                            p.rect_filled(mark.shrink(4.0 * s), 2.0 * s, pal().accent);
-                        }
-                        if focus.register(ui, &r) {
-                            kind = i;
-                        }
-                    }
-                });
-            });
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
-            let (pad, h) = (20.0 * s, 44.0 * s);
-            let r = Rect::from_min_size(
-                pos2(foot.left() + pad, foot.center().y - h / 2.0),
-                vec2(foot.width() - 2.0 * pad, h),
-            );
-            if pill(ui, &mut focus, r, hint_text, Some(pal().primary), true) {
-                next = true;
+    fn kind_screen(&self, view: &View) -> Screen {
+        let rows = KINDS.iter().enumerate().map(|(i, k)| Entry::Row(Row::action(KIND_IDS[i], k.label, k.sub, false)));
+        steps(
+            view,
+            0,
+            "What went wrong?",
+            "Pick the closest. It sets which files are suggested and what the GitHub form says.",
+            vec![vec![StepBlock::Rows(Group::new("", rows.collect()))]],
+        )
+    }
+
+    fn kind_event(&mut self, event: Event) {
+        match event {
+            Event::Activate(id) => {
+                let Some(kind) = KIND_IDS.iter().position(|k| *k == id) else { return };
+                self.report.kind = kind;
+                self.report.add_check = false;
+                if kind == CHECK_KIND {
+                    self.start_check();
+                } else {
+                    self.report.items.clear();
+                    self.report.kept.clear();
+                    self.report.step = Step::Items;
+                }
             }
-            false
-        });
-        focus.end();
-        self.report.kind_focus = focus;
-        self.report.kind = kind;
-        if next {
-            self.report.add_check = false;
-            if kind == 4 {
-                self.start_check();
-            } else {
-                self.report.items.clear();
-                self.report.kept.clear();
-                self.report.step = Step::Items;
-            }
-        } else if back {
-            self.back_to_pause();
+            Event::Back => self.back_to_pause(),
+            _ => {}
         }
     }
 
-    /// Step 2: what goes in the report.
-    fn items_step(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav]) {
-        let mut focus = std::mem::take(&mut self.report.items_focus);
-        focus.show = self.pad_used || self.keys_used;
-        let rest = focus.begin(navs);
-        let mut back = rest.contains(&Nav::Back);
-        let want_view = rest.contains(&Nav::Saves);
-        let s = theme::scale(ctx);
-        // What A and X do where the focus is (as of the last frame).
-        let hints = match self.report.on_item.and_then(|i| self.report.items.get(i)) {
-            Some(it) if !it.present => self.hints("Run", "Back", None),
-            Some(it) => self.hints(if it.optional { "Tick or untick" } else { "" }, "Back", Some("View")),
-            None => self.hints("Select", "Back", None),
-        };
-        let mut on_item = None;
-        let title = KINDS[self.report.kind].label;
-        let spec = PanelSpec {
-            game: "Help · Report a problem",
-            heading: "What goes in the report",
-            back: true,
-            extra_h: 118.0,
-        };
-        let _ = (view, title);
-        let n = self.report.items.len();
-        let mut tick: Option<usize> = None;
-        let mut open: Option<usize> = None;
-        let mut save = false;
-        let mut run_check = false;
-        let total: usize = self
-            .report
-            .items
+    /// Step 2: what goes in the report, in two columns.
+    fn items_screen(&self, view: &View) -> Screen {
+        let (items, ticked) = (&self.report.items, &self.report.ticked);
+        let rows: Vec<Entry> = items
             .iter()
-            .zip(&self.report.ticked)
-            .filter(|(i, t)| **t && i.present)
-            .map(|(i, _)| i.size)
-            .sum();
-        let items = &self.report.items;
-        let ticked = &self.report.ticked;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                focus.scroll_area("report-items").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0 * s;
-                    ui.add_space(8.0 * s);
-                    steps(ui, 2);
-                    ui.add_space(6.0 * s);
-                    for (i, it) in items.iter().enumerate() {
-                        let id = ui.make_persistent_id(("report-item", it.id));
-                        let on = ticked[i];
-                        // The check not yet run can be started from its row.
-                        let can = it.present || it.id == "ctl";
-                        let sub = if it.present { format!("{} · {}", human(it.size), it.sub) } else { it.sub.clone() };
-                        let r = ui
-                            .add_enabled_ui(can, |ui| {
-                                theme::menu_row2_inset(ui, id, &it.name, &sub, focus.is_on(id), 96.0)
-                            })
-                            .inner;
-                        let rect = r.rect;
-                        let sw = Rect::from_center_size(
-                            pos2(rect.right() - 36.0 * s, rect.center().y),
-                            vec2(40.0 * s, 20.0 * s),
-                        );
-                        let p = ui.painter().clone();
-                        if it.present {
-                            switch(&p, sw, on, it.optional);
-                            let vr = Rect::from_center_size(
-                                pos2(rect.right() - 82.0 * s, rect.center().y),
-                                vec2(40.0 * s, 28.0 * s),
-                            );
-                            let vresp = ui.interact(vr, ui.make_persistent_id(("report-view", it.id)), Sense::click());
-                            let col = if vresp.hovered() { pal().accent_light } else { pal().accent };
-                            p.text(
-                                vr.center(),
-                                Align2::CENTER_CENTER,
-                                "View",
-                                FontId::new(14.0 * s, theme::semibold()),
-                                col,
-                            );
-                            if vresp.clicked() {
-                                open = Some(i);
-                            }
-                        } else {
-                            let t = if it.id == "ctl" { "Run" } else { "none" };
-                            p.text(
-                                pos2(rect.right() - 20.0 * s, rect.center().y),
-                                Align2::RIGHT_CENTER,
-                                t,
-                                FontId::new(13.0 * s, theme::semibold()),
-                                if it.id == "ctl" { pal().accent } else { pal().text_dim },
-                            );
-                        }
-                        let focused = focus.focused() == Some(id);
-                        if focused {
-                            on_item = Some(i);
-                        }
-                        if focus.register(ui, &r) {
-                            if !it.present && it.id == "ctl" {
-                                run_check = true;
-                            } else if it.optional && it.present {
-                                tick = Some(i);
-                            }
-                        }
-                        if want_view && focused && it.present {
-                            open = Some(i);
-                        }
+            .zip(ticked)
+            .map(|(it, on)| {
+                let value = match (it.present, it.optional, on) {
+                    (false, ..) if it.id == "ctl" => "Run the check",
+                    (false, ..) => "None",
+                    (true, false, _) => "Always",
+                    (true, true, true) => "Yes",
+                    (true, true, false) => "No",
+                };
+                // (In plain words; the file's own name heads its text.)
+                let label = match it.id {
+                    "dump" | "nv" => &it.name,
+                    "perf" => "Speed log",
+                    _ => &it.sub,
+                };
+                let mut row = Row::action(it.id, label, value, false);
+                row.accept_hint = Some(
+                    match (it.present, it.optional, on) {
+                        (false, ..) => "Run",
+                        (true, false, _) => "Goes in",
+                        (true, true, true) => "Leave out",
+                        (true, true, false) => "Put in",
                     }
-                });
-            });
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
-            let pad = 20.0 * s;
-            let text = format!(
-                "Nothing is sent. The report is saved as a file you attach yourself. About {} before zipping.",
+                    .into(),
+                );
+                if !it.present && it.id != "ctl" {
+                    row.unavailable = Some("None".into());
+                }
+                Entry::Row(row)
+            })
+            .collect();
+        let total: usize = items.iter().zip(ticked).filter(|(i, t)| **t && i.present).map(|(i, _)| i.size).sum();
+        let mut screen = steps(
+            view,
+            1,
+            "What goes in the report?",
+            "Each is a file in the report. A press leaves one out or puts it back.",
+            columns(rows),
+        );
+        if let Layout::Steps(s) = &mut screen.layout {
+            s.buttons = vec!["Save report".into(), "Read it all".into()];
+            s.note = format!(
+                "Nothing is sent. The report is a file you attach yourself, about {} before zipping.",
                 human(total)
             );
-            let galley = ui.painter().layout(
-                text,
-                FontId::new(13.0 * s, FontFamily::Proportional),
-                pal().text_dim,
-                foot.width() - 2.0 * pad,
-            );
-            ui.painter().galley(pos2(foot.left() + pad, foot.top() + 8.0 * s), galley, pal().text_dim);
-            let h = 40.0 * s;
-            let top = foot.bottom() - h - 10.0 * s;
-            let back_w = 90.0 * s;
-            let gap = 8.0 * s;
-            let r1 = Rect::from_min_size(pos2(foot.left() + pad, top), vec2(back_w, h));
-            let r2 = Rect::from_min_size(pos2(r1.right() + gap, top), vec2(foot.right() - pad - r1.right() - gap, h));
-            if pill(ui, &mut focus, r1, "Back", None, true) {
-                back = true;
-            }
-            if pill(ui, &mut focus, r2, "Save report", Some(pal().primary), true) {
-                save = true;
-            }
-            false
-        });
-        focus.end();
-        self.report.items_focus = focus;
-        if self.report.on_item != on_item {
-            self.report.on_item = on_item;
-            ctx.request_repaint();
+            s.back = StepBack::PreviousStep;
         }
-        let _ = n;
-        if let Some(i) = tick {
-            self.report.ticked[i] = !self.report.ticked[i];
-        }
-        if let Some(i) = open {
-            let it = &self.report.items[i];
-            let text = if it.binary_view() { it.view.clone() } else { clip(&it.view) };
-            let note = match (it.binary_view(), it.changed) {
-                (true, _) => "Not changed: a dump is binary".to_string(),
-                (_, 0) => "Nothing needed removing".to_string(),
-                (_, 1) => "1 place had the home folder or user name replaced by ~".to_string(),
-                (_, n) => format!("{n} places had the home folder or user name replaced by ~"),
-            };
-            self.report.view = Some((format!("{}\n{note}", it.name), text, Step::Items));
-            self.report.view_focus = Focus::default();
-            self.report.step = Step::View;
-        } else if run_check {
-            self.start_check();
-        } else if save {
-            self.save_report(view);
-        } else if back {
-            self.forget_items();
-            self.report.step = Step::Kind;
+        screen
+    }
+
+    fn items_event(&mut self, event: Event, view: &View) {
+        match event {
+            Event::Activate(id) => {
+                let Some(i) = self.report.items.iter().position(|it| it.id == id) else { return };
+                let it = &self.report.items[i];
+                if !it.present && it.id == "ctl" {
+                    self.start_check();
+                } else if it.present && it.optional {
+                    self.report.ticked[i] = !self.report.ticked[i];
+                }
+            }
+            Event::Button(0) => self.save_report(view),
+            Event::Button(_) => {
+                let (note, lines) = exact_text(&self.report.items, &self.report.ticked);
+                self.report.view = Some((note, lines, Step::Items));
+                self.report.step = Step::View;
+            }
+            Event::PreviousStep | Event::Back => {
+                self.forget_items();
+                self.report.step = Step::Kind;
+            }
+            _ => {}
         }
     }
 
@@ -571,289 +425,219 @@ impl Menu {
         }
         self.report.saved = Some(result);
         self.report.show_url = false;
-        self.report.saved_focus = Focus::default();
         self.report.step = Step::Saved;
     }
 
-    /// One item's (or the check's) exact text.
-    fn view_step(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav]) {
-        let mut focus = std::mem::take(&mut self.report.view_focus);
-        focus.show = self.pad_used || self.keys_used;
-        let mut back = focus.begin(navs).contains(&Nav::Back);
-        let s = theme::scale(ctx);
-        let hints = self.hints("Close", "Close", None);
-        let Some((name, text, to)) = self.report.view.clone() else {
-            self.report.step = Step::Items;
-            return;
-        };
-        let spec =
-            PanelSpec { game: "Help · Report a problem", heading: "Exactly this text", back: true, extra_h: 56.0 };
-        let _ = view;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
-                ui.add_space(8.0 * s);
-                let (file, note) = name.split_once('\n').unwrap_or((&name, ""));
-                ui.label(
-                    egui::RichText::new(file).font(FontId::new(15.0 * s, theme::semibold())).color(pal().accent_light),
-                );
-                ui.label(
-                    egui::RichText::new(note)
-                        .font(FontId::new(12.5 * s, FontFamily::Proportional))
-                        .color(pal().text_dim),
-                );
-                ui.add_space(4.0 * s);
-                egui::ScrollArea::vertical().id_salt("report-view-text").auto_shrink([false, false]).show(ui, |ui| {
-                    let w = ui.available_width();
-                    ui.add(egui::Label::new(view_job(&text, s, w)));
-                });
-            });
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
-            let (pad, h) = (20.0 * s, 40.0 * s);
-            let r = Rect::from_min_size(
-                pos2(foot.left() + pad, foot.center().y - h / 2.0),
-                vec2(foot.width() - 2.0 * pad, h),
-            );
-            if pill(ui, &mut focus, r, "Close", Some(pal().primary), true) {
-                back = true;
+    /// The exact text that goes in (or the check's raw events).
+    fn view_screen(&self, view: &View) -> Screen {
+        let (note, lines, to) = self.report.view.clone().unwrap_or_else(|| (String::new(), Arc::from([]), Step::Items));
+        let title = if to == Step::Check { "Raw events" } else { "In the report" };
+        let block = TextBlock { id: "report".into(), title: title.into(), lines };
+        let at = if to == Step::Check { 0 } else { 1 };
+        let mut screen = steps(view, at, "Exactly this text", &note, vec![vec![StepBlock::Text(block)]]);
+        if let Layout::Steps(s) = &mut screen.layout {
+            if to == Step::Check {
+                (s.heading, s.steps) = ("Controller check".into(), Vec::new());
             }
-            false
-        });
-        focus.end();
-        self.report.view_focus = focus;
-        if back {
-            self.report.view = None;
-            self.report.step = to;
+            s.buttons = vec!["Close".into()];
+            s.back = StepBack::PreviousStep;
+        }
+        screen
+    }
+
+    fn view_event(&mut self, event: Event) {
+        if matches!(event, Event::Button(0) | Event::PreviousStep | Event::Back) {
+            if let Some((_, _, to)) = self.report.view.take() {
+                self.report.step = to;
+            }
         }
     }
 
     /// Step 3: saved, and what to do next.
-    fn saved_step(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav]) {
-        let mut focus = std::mem::take(&mut self.report.saved_focus);
-        focus.show = self.pad_used || self.keys_used;
-        let mut back = focus.begin(navs).contains(&Nav::Back);
-        let s = theme::scale(ctx);
-        let hints = self.hints("Choose", "Done", None);
-        let spec = PanelSpec { game: "Help · Report a problem", heading: "Report saved", back: true, extra_h: 78.0 };
-        let game = if self.system { None } else { view.game.map(|g| g.id) };
-        let kind = self.report.kind;
+    fn saved_screen(&self, view: &View) -> Screen {
         let redact = Redactor::current();
-        let saved = self.report.saved.clone();
-        let show_url = self.report.show_url;
-        let (mut gh, mut show, mut copy, mut url) = (false, false, false, false);
-        let started = report::started(&report::facts().clone()).0;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                focus.scroll_area("report-saved").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0 * s;
-                    ui.add_space(8.0 * s);
-                    steps(ui, 3);
-                    ui.add_space(8.0 * s);
-                    let (text, colour) = match &saved {
-                        Some(Ok(p)) => {
-                            let size = std::fs::metadata(p).map_or(0, |m| m.len() as usize);
-                            (format!("{} ({})", redact.apply(&p.display().to_string()), human(size)), pal().text)
-                        }
-                        Some(Err(e)) => (e.clone(), pal().red),
-                        None => (String::new(), pal().text),
-                    };
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0 * s);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(text).font(FontId::new(14.0 * s, FontFamily::Monospace)).color(colour),
-                            )
-                            .wrap(),
-                        );
-                    });
-                    ui.add_space(8.0 * s);
-                    let ok = matches!(saved, Some(Ok(_)));
-                    let hw = report::facts().hardware();
-                    let filled = format!(
-                        "The GitHub form starts with: version {}, kind \"{}\", game {}, system {}, graphics card{}, started \"{started}\".",
-                        remodel_version::VERSION,
-                        KINDS[kind].form,
-                        game.unwrap_or("none"),
-                        report::os_option(),
-                        if hw.is_empty() { "" } else { " and driver" },
-                    );
-                    lead(ui, &filled);
-                    if focus.menu_row2(ui, "gh", "Open GitHub issue", "Opens the browser.") {
-                        gh = true;
+        let (prompt, lead, ok) = match &self.report.saved {
+            Some(Ok(p)) => {
+                let size = std::fs::metadata(p).map_or(0, |m| m.len() as usize);
+                ("Report saved", format!("{} ({})", redact.apply(&p.display().to_string()), human(size)), true)
+            }
+            Some(Err(e)) => ("The report was not saved", e.clone(), false),
+            None => ("Report saved", String::new(), false),
+        };
+        let mut rows = vec![Row::action("gh", "Open GitHub issue", "", false)];
+        if ok {
+            rows.push(Row::action("show", "Show the file", "", false));
+        }
+        rows.push(Row::action("copy", "Copy summary", "", false));
+        let url = if self.report.show_url { "Shown" } else { "" };
+        rows.push(Row::action("url", "Web address", url, false));
+        let game = if self.system { None } else { view.game.map(|g| g.id) };
+        let hw = report::facts().hardware();
+        let form = [
+            format!("Version {}", remodel_version::VERSION),
+            format!("Kind: {}", KINDS[self.report.kind].form),
+            format!("Game: {}", game.unwrap_or("none")),
+            format!("System: {}", report::os_option()),
+            format!("Graphics card and driver: {}", if hw.is_empty() { "not known" } else { "filled in" }),
+            format!("Started: {}", report::started(&report::facts().clone()).0),
+        ];
+        let mut lines = Vec::new();
+        form.iter().for_each(|l| wrapped(l, &mut lines));
+        let block = TextBlock { id: "form".into(), title: "The form starts with".into(), lines: lines.into() };
+        let columns = vec![
+            vec![StepBlock::Rows(Group::new("", rows.into_iter().map(Entry::Row).collect()))],
+            vec![StepBlock::Text(block)],
+        ];
+        let mut screen = steps(view, 2, prompt, &lead, columns);
+        if let Layout::Steps(s) = &mut screen.layout {
+            s.buttons = vec!["Done".into()];
+            s.note = if self.report.show_url {
+                "On a phone or another computer: github.com/asdfgasfhsn/reModel/issues/new, a blank bug report. \
+                 Add the file from a computer."
+                    .into()
+            } else {
+                "On GitHub, say what happened and drag the file into Logs. The form holds no log text.".into()
+            };
+        }
+        screen
+    }
+
+    fn saved_event(&mut self, ctx: &egui::Context, event: Event, view: &View) {
+        let game = if self.system { None } else { view.game.map(|g| g.id) };
+        match event {
+            Event::Activate(id) if id == "gh" => {
+                let u = report::issue_url_for(self.report.kind, game);
+                match report::open_url(&u) {
+                    Ok(()) => self.notify("Opened the bug report in your browser"),
+                    Err(e) => {
+                        println!("report        no browser: {e}");
+                        self.report.show_url = true;
+                        self.warn("No browser could be opened here: the web address is shown");
                     }
-                    if ok && focus.menu_row2(ui, "show", "Show the file", "Opens the reports folder.") {
-                        show = true;
-                    }
-                    if focus.menu_row2(ui, "copy", "Copy summary", "The system summary, as text to paste.") {
-                        copy = true;
-                    }
-                    if focus.menu_row2(
-                        ui,
-                        "url",
-                        if show_url { "Hide the web address" } else { "Show the web address" },
-                        "For a phone, or if no browser opens.",
-                    ) {
-                        url = true;
-                    }
-                    if show_url {
-                        ui.add_space(6.0 * s);
-                        ui.horizontal(|ui| {
-                            ui.add_space(20.0 * s);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(
-                                        "On a phone or another computer, go to\n\ngithub.com/asdfgasfhsn/reModel/issues/new\n\n\
-                                         It opens a blank bug report. Write what happened, and add the file from a \
-                                         computer.",
-                                    )
-                                    .font(FontId::new(14.0 * s, FontFamily::Proportional))
-                                    .color(pal().text_2),
-                                )
-                                .wrap(),
-                            );
-                        });
-                    }
-                });
-            });
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
-            let galley = ui.painter().layout(
-                "On GitHub, describe what happened and drag the file into Logs. The form is not filled with log text."
-                    .to_string(),
-                FontId::new(13.0 * s, FontFamily::Proportional),
-                pal().text_dim,
-                foot.width() - 40.0 * s,
-            );
-            ui.painter().galley(pos2(foot.left() + 20.0 * s, foot.top() + 10.0 * s), galley, pal().text_dim);
-            false
-        });
-        focus.end();
-        self.report.saved_focus = focus;
-        if gh {
-            let u = report::issue_url_for(kind, game);
-            match report::open_url(&u) {
-                Ok(()) => self.notify("Opened the bug report in your browser"),
-                Err(e) => {
-                    println!("report        no browser: {e}");
-                    self.report.show_url = true;
-                    self.warn("No browser could be opened here: the web address is shown");
                 }
             }
-        }
-        if show {
-            if let Some(Ok(p)) = &self.report.saved {
-                if let Err(e) = report::show_file(p) {
-                    self.warn(format!("The folder could not be opened: {e}"));
+            Event::Activate(id) if id == "show" => {
+                if let Some(Ok(p)) = &self.report.saved {
+                    if let Err(e) = report::show_file(p) {
+                        self.warn(format!("The folder could not be opened: {e}"));
+                    }
                 }
             }
-        }
-        if copy {
-            ctx.copy_text(self.report.sys_text.clone());
-            self.notify("System summary copied");
-        }
-        if url {
-            self.report.show_url = !self.report.show_url;
-        }
-        if back {
-            self.back_to_pause();
+            Event::Activate(id) if id == "copy" => {
+                ctx.copy_text(self.report.sys_text.clone());
+                self.notify("System summary copied");
+            }
+            Event::Activate(id) if id == "url" => self.report.show_url = !self.report.show_url,
+            Event::Button(_) | Event::Back => self.back_to_pause(),
+            _ => {}
         }
     }
 
-    /// The controller check.
-    fn check_step(&mut self, ctx: &egui::Context, view: &View, navs: &[Nav]) {
-        let _ = view;
-        if !self.report.entered {
-            self.report.entered = true;
-            inputcheck::with(|l| {
-                l.on = true;
-                l.frame = inputcheck::FRAME;
-                l.clear();
-            });
-        }
-        let mut focus = std::mem::take(&mut self.report.check_focus);
-        focus.show = false;
-        // Every key and button is the check's: only Back leaves.
-        let _ = focus.begin(&[]);
-        let mut back = navs.contains(&Nav::Back);
-        let s = theme::scale(ctx);
-        let hints = if self.pad_used { vec![(Chip::B, "Done")] } else { vec![(Chip::Key("Esc"), "Done")] };
-        let spec =
-            PanelSpec { game: "Report · Controller check", heading: "Controller check", back: true, extra_h: 102.0 };
-        let (acts, devs, dups, summary) =
-            inputcheck::with(|l| (l.acts.clone(), l.devices.clone(), l.duplicates(), l.summary("")));
-        ctx.request_repaint_after(Duration::from_millis(60));
-        let (mut clear, mut raw, mut add, mut done) = (false, false, false, false);
-        let from_controls = self.report.from_controls;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                egui::ScrollArea::vertical().id_salt("report-check").auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0 * s;
-                    ui.add_space(8.0 * s);
-                    lead(ui, "Press each button a few times, quick taps and firm presses.");
-                    if acts.is_empty() {
-                        lead(ui, "No game is running: only the devices below are counted.");
-                    }
-                    for a in &acts {
-                        act_row(ui, a, s);
-                    }
-                    section(ui, "Devices", s);
-                    if devs.is_empty() {
-                        lead(ui, "Nothing yet: press a button or move a stick.");
-                    }
-                    for d in &devs {
-                        dev_row(ui, d, s);
-                    }
-                    for d in &dups {
-                        warn_row(ui, d, s);
-                    }
-                    lead(
-                        ui,
-                        "A press shorter than one game frame (17 ms) can fall between two reads of the inputs, so \
-                         it may never reach the game: it is counted as too short.",
-                    );
-                });
-            });
-            let foot = reg.extra;
-            ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, pal().light(20)));
-            let (pad, gap, h) = (16.0 * s, 8.0 * s, 38.0 * s);
-            let w = (foot.width() - 2.0 * pad - gap) / 2.0;
-            let at = |col: f32, row: f32| {
-                Rect::from_min_size(
-                    pos2(foot.left() + pad + col * (w + gap), foot.top() + 10.0 * s + row * (h + gap)),
-                    vec2(w, h),
-                )
+    /// The controller check: what was pressed, and on what. Only what has
+    /// answered has a row (the page takes no focus, so it can't be scrolled
+    /// by the buttons under check); the rest are named above.
+    fn check_screen(&self, view: &View) -> Screen {
+        let (acts, devs, dups) = inputcheck::with(|l| (l.acts.clone(), l.devices.clone(), l.duplicates()));
+        let (pressed, waiting): (Vec<&Act>, Vec<&Act>) = acts.iter().partition(|a| a.presses > 0 || a.down.is_some());
+        let rows: Vec<Entry> = pressed
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let value = match a.down {
+                    Some(_) => "Down".to_string(),
+                    None => format!("{}, {} held, {} short", presses(a.presses), a.reached, a.short),
+                };
+                Entry::Row(Row::new(&format!("act{i}"), &a.name, Control::Info { value }))
+            })
+            .collect();
+        let lead = match () {
+            () if acts.is_empty() => "No game is running: only the devices are counted.".to_string(),
+            () if waiting.is_empty() => "Every button has answered.".to_string(),
+            () => {
+                let names: Vec<&str> = waiting.iter().map(|a| a.name.as_str()).collect();
+                format!("Not pressed yet: {}.", names.join(", "))
+            }
+        };
+        let mut screen = steps(view, 0, "Press each button a few times", &lead, columns(rows));
+        if let Layout::Steps(s) = &mut screen.layout {
+            (s.heading, s.steps) = ("Controller check".into(), Vec::new());
+            s.pointer_only = true;
+            s.buttons = vec!["Clear counters".into(), "Raw events".into()];
+            if !self.report.from_controls {
+                s.buttons.push("Add to report".into());
+            }
+            let dev = |d: &Dev| {
+                let name: String = d.name.chars().take(24).collect();
+                format!("{name}: {}, {} short", presses(d.presses()), d.short())
             };
-            if pill_sized(ui, &mut focus, at(0.0, 0.0), "Clear counters", Some(pal().raised), true, 14.0) {
-                clear = true;
-            }
-            if pill_sized(ui, &mut focus, at(1.0, 0.0), "Raw events", Some(pal().raised), true, 14.0) {
-                raw = true;
-            }
-            if pill_sized(ui, &mut focus, at(0.0, 1.0), "Add to report", Some(pal().primary), !from_controls, 14.0) {
-                add = true;
-            }
-            if pill_sized(ui, &mut focus, at(1.0, 1.0), "Done", None, true, 14.0) {
-                done = true;
-            }
-            false
-        });
-        focus.end();
-        self.report.check_focus = focus;
-        if clear {
-            inputcheck::with(|l| l.clear());
+            let said: Vec<String> = match devs.is_empty() {
+                true => vec!["No device has answered yet.".to_string()],
+                false => devs.iter().map(dev).collect(),
+            };
+            let short = "A press shorter than a game frame (17 ms) can be missed.";
+            s.note = said.into_iter().chain(dups).chain([short.to_string()]).collect::<Vec<_>>().join(" · ");
         }
-        if raw {
-            self.report.view = Some(("Raw device events".into(), summary, Step::Check));
-            self.report.view_focus = Focus::default();
-            // The counters keep running behind the text; Close comes back.
-            self.report.step = Step::View;
-        } else if add {
-            self.report.add_check = true;
-            self.leave_check();
-        } else if done || back {
-            self.leave_check();
+        screen
+    }
+
+    fn check_event(&mut self, event: Event) {
+        match event {
+            Event::Button(0) => inputcheck::with(|l| l.clear()),
+            Event::Button(1) => {
+                let mut lines = Vec::new();
+                wrapped(&inputcheck::with(|l| l.summary("")), &mut lines);
+                // (The counters keep running behind the text; Close comes back.)
+                self.report.view = Some(("Raw device events.".into(), lines.into(), Step::Check));
+                self.report.step = Step::View;
+            }
+            Event::Button(2) => {
+                self.report.add_check = true;
+                self.leave_check();
+            }
+            _ => {}
         }
     }
+}
+
+fn presses<T: std::fmt::Display + PartialEq + From<u8>>(n: T) -> String {
+    let s = if n == T::from(1) { "" } else { "es" };
+    format!("{n} press{s}")
+}
+
+/// The kinds' rows, in `KINDS`' order.
+const KIND_IDS: [&str; 6] = ["kind0", "kind1", "kind2", "kind3", "kind4", "kind5"];
+/// The kind that starts with the controller check.
+const CHECK_KIND: usize = 4;
+
+/// Rows in groups of six, the kit's most.
+fn chunks(mut rows: Vec<Entry>) -> Vec<Vec<Entry>> {
+    let mut out = Vec::new();
+    while !rows.is_empty() {
+        let rest = rows.split_off(rows.len().min(6));
+        out.push(std::mem::replace(&mut rows, rest));
+    }
+    out
+}
+
+/// Rows over two columns, the first the longer.
+fn columns(mut rows: Vec<Entry>) -> Vec<Vec<StepBlock>> {
+    let rest = rows.split_off(rows.len().div_ceil(2));
+    [rows, rest].map(|c| chunks(c).into_iter().map(|g| StepBlock::Rows(Group::new("", g))).collect()).into()
+}
+
+/// The report's step `at` of three.
+fn steps(view: &View, at: usize, prompt: &str, lead: &str, columns: Vec<Vec<StepBlock>>) -> Screen {
+    let steps = Steps {
+        heading: "Report a problem".into(),
+        steps: ["What went wrong", "What goes in it", "Saved"].map(String::from).into(),
+        at,
+        who: view.playing.unwrap_or("").into(),
+        prompt: prompt.into(),
+        lead: lead.into(),
+        columns,
+        ..Steps::default()
+    };
+    Screen { layout: Layout::Steps(steps), over: None }
 }
 
 impl Item {
@@ -871,100 +655,6 @@ fn human(n: usize) -> String {
     } else {
         format!("{:.1} MB", n as f64 / (1 << 20) as f64)
     }
-}
-
-fn section(ui: &mut egui::Ui, text: &str, s: f32) {
-    ui.add_space(6.0 * s);
-    ui.horizontal(|ui| {
-        ui.add_space(20.0 * s);
-        ui.label(
-            egui::RichText::new(text.to_uppercase())
-                .font(FontId::new(13.0 * s, theme::semibold()))
-                .color(pal().text_dim),
-        );
-    });
-}
-
-fn act_row(ui: &mut egui::Ui, a: &Act, s: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0 * s), Sense::hover());
-    let p = ui.painter();
-    let lit = a.down.is_some();
-    p.rect_filled(rect, theme::ROW_RADIUS * s, if lit { pal().accent_at(40) } else { pal().raised });
-    if lit {
-        p.rect_stroke(rect, theme::ROW_RADIUS * s, Stroke::new(1.0, pal().accent), egui::StrokeKind::Inside);
-    }
-    p.text(
-        rect.left_top() + vec2(16.0 * s, 8.0 * s),
-        Align2::LEFT_TOP,
-        &a.name,
-        FontId::new(16.0 * s, theme::semibold()),
-        pal().text,
-    );
-    p.text(
-        rect.right_top() + vec2(-16.0 * s, 10.0 * s),
-        Align2::RIGHT_TOP,
-        &a.keys,
-        FontId::new(12.0 * s, FontFamily::Proportional),
-        pal().text_dim,
-    );
-    let short = if a.short > 0 { pal().yellow } else { pal().text_dim };
-    let line = format!("presses {} · held a frame or more {} · too short {}", a.presses, a.reached, a.short);
-    p.text(
-        rect.left_bottom() + vec2(16.0 * s, -8.0 * s),
-        Align2::LEFT_BOTTOM,
-        line,
-        FontId::new(12.5 * s, FontFamily::Proportional),
-        short,
-    );
-}
-
-fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0 * s), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, theme::ROW_RADIUS * s, pal().raised);
-    let lit = d.last.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
-    p.rect_filled(
-        Rect::from_center_size(pos2(rect.right() - 18.0 * s, rect.top() + 18.0 * s), vec2(10.0 * s, 10.0 * s)),
-        2.0 * s,
-        if lit { pal().green } else { pal().light(40) },
-    );
-    let mut job = egui::text::LayoutJob::single_section(
-        d.name.clone(),
-        egui::TextFormat::simple(FontId::new(15.0 * s, theme::semibold()), pal().text),
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 56.0 * s);
-    let g = p.layout_job(job);
-    p.galley(rect.left_top() + vec2(16.0 * s, 8.0 * s), g, pal().text);
-    let info = format!("{} · {} events · {:.0}/s · peak {}/s", d.kind, d.events, d.rate(), d.peak);
-    p.text(
-        rect.left_top() + vec2(16.0 * s, 28.0 * s),
-        Align2::LEFT_TOP,
-        info,
-        FontId::new(12.0 * s, FontFamily::Proportional),
-        pal().text_dim,
-    );
-    let short = if d.short() > 0 { pal().yellow } else { pal().text_dim };
-    p.text(
-        rect.left_top() + vec2(16.0 * s, 42.0 * s),
-        Align2::LEFT_TOP,
-        format!("presses {} · too short {}", d.presses(), d.short()),
-        FontId::new(12.0 * s, FontFamily::Proportional),
-        short,
-    );
-}
-
-fn warn_row(ui: &mut egui::Ui, text: &str, s: f32) {
-    ui.horizontal(|ui| {
-        ui.add_space(8.0 * s);
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!("! {text}"))
-                    .font(FontId::new(13.0 * s, FontFamily::Proportional))
-                    .color(pal().yellow),
-            )
-            .wrap(),
-        );
-    });
 }
 
 #[cfg(test)]

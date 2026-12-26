@@ -60,6 +60,9 @@ use egui::{
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant, SystemTime};
 
+/// How long a closed lobby of our own may still be heard.
+const HOSTED_LINGERS: Duration = Duration::from_secs(150);
+
 /// Two clicks on a poster within this are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 
@@ -232,6 +235,8 @@ pub struct View<'a> {
     /// What the selected game's settings are now, for the game page's rows.
     /// The selected game's picture style.
     pub picture: &'static str,
+    /// And its bezel, by Game settings' name for it.
+    pub bezel: &'a str,
 }
 
 /// The preview as a texture, and where the game's picture is in it.
@@ -403,6 +408,8 @@ pub struct Launcher {
     lan_hosts: Vec<linknet::Found>,
     /// Those with every place taken: Together lists them, nothing joins them.
     lan_full: Vec<linknet::Found>,
+    /// The port of the lobby this launcher last closed, and when.
+    hosted: Option<(u16, Instant)>,
     lan_next: Option<std::time::Instant>,
     posters: HashMap<String, egui::TextureHandle>,
     /// Each poster blurred (a small copy, stretched), the carousel's
@@ -500,6 +507,7 @@ impl Default for Launcher {
             lan_off: false,
             lan_hosts: Vec::new(),
             lan_full: Vec::new(),
+            hosted: None,
             lan_next: None,
             posters: HashMap::new(),
             blurs: HashMap::new(),
@@ -797,6 +805,10 @@ impl Launcher {
                 picture.is_file().then_some((set, picture))
             })
             .collect();
+        // (An open page lists them too.)
+        if let Some(page) = &mut self.page {
+            (page.saves_for, page.used_for) = (None, None);
+        }
     }
 
     /// When `set`'s resume state was saved, as last read (no file is read).
@@ -1257,7 +1269,10 @@ impl Launcher {
         }
         if let Some(page) = &mut self.net_page {
             let show = self.pad_used || self.keys_used;
+            page.pad_used = self.pad_used;
+            page.from_keys = navs.is_empty() && !keys.is_empty();
             if page.paint(ctx, &all, show, &mut actions) {
+                self.hosted = page.hosted().map(|port| (port, Instant::now())).or(self.hosted);
                 self.net_page = None;
             }
         }
@@ -1434,6 +1449,12 @@ impl Launcher {
         self.posters.get(self.selected()?.id).or_else(small).cloned()
     }
 
+    /// What is in front of the player: what was said of one thing is not to
+    /// stand over the next.
+    pub fn in_front(&self) -> (Section, bool, Option<&'static str>) {
+        (self.section(), self.page.is_some(), self.selected().map(|g| g.id))
+    }
+
     pub fn animating(&self) -> bool {
         // (The posters only grow and slide in the carousel.)
         let growing = self.mode == ViewMode::Carousel
@@ -1502,7 +1523,15 @@ impl Launcher {
     /// The games heard hosted now: those that can be joined, and the full.
     fn hear(&mut self, heard: Vec<linknet::Found>, ctx: &egui::Context) {
         let open = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
-        let (open, full): (Vec<_>, Vec<_>) = heard.into_iter().partition(open);
+        // (A host's advert outlives its closed lobby: our own is not offered
+        // back to us.)
+        let gone = self.hosted.filter(|h| h.1.elapsed() < HOSTED_LINGERS);
+        let ours = |f: &linknet::Found| {
+            gone.is_some_and(|h| h.0 == f.addr.port())
+                && (f.addr.ip().is_loopback() || Some(f.addr.ip()) == linknet::lan_address())
+        };
+        let heard = heard.into_iter().filter(|f| !ours(f));
+        let (open, full): (Vec<_>, Vec<_>) = heard.partition(open);
         let told = |v: &[linknet::Found]| v.iter().map(|f| (f.addr, f.players)).collect::<Vec<_>>();
         if told(&open) != told(&self.lan_hosts) || told(&full) != told(&self.lan_full) {
             ctx.request_repaint();
@@ -2298,6 +2327,7 @@ mod tests {
             menu_owns_keys: false,
             resting: false,
             picture: "",
+            bezel: "",
         }
     }
 

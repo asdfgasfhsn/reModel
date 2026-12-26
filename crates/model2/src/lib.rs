@@ -66,6 +66,32 @@ pub(crate) const TGP_WORDS_PER_INSN: u64 = 2;
 /// transfers control, ends a frame or uses up `Model2Bus::budget`.
 pub type Block = fn(&mut Cpu, &mut Model2Bus) -> Result<(), Stop>;
 
+/// A machine on its way from the thread that built it (and loaded its state)
+/// to the one that will run it.
+pub struct Built(Box<Machine>);
+
+// SAFETY: the invariant above `Machine`. `Built::new` takes a whole machine
+// with no JIT, and nothing but the machine itself can reach its `Rc`s or
+// the pointers into its own memory; a remote geometrizer is set by the web
+// player alone, which has no threads to send this to.
+#[allow(unsafe_code)]
+unsafe impl Send for Built {}
+
+impl Built {
+    /// `None` if `machine` has a JIT: enable that where it runs.
+    pub fn new(machine: Machine) -> Option<Built> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if machine.jit.is_some() {
+            return None;
+        }
+        Some(Built(Box::new(machine)))
+    }
+
+    pub fn take(self) -> Machine {
+        *self.0
+    }
+}
+
 // SAFETY (photo.rs, `unsafe impl Send for Shadow`): a `Machine` is moved to
 // another thread there as a whole, which is sound only while the one thing
 // in it that is not `Send` is the i960's decoded-instruction cache (`Rc`s

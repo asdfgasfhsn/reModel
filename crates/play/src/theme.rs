@@ -89,13 +89,14 @@ pub fn scale(ctx: &Context) -> f32 {
     scale_for(ctx.content_rect().height())
 }
 
-/// `v` design points in this window's.
-pub fn px(ctx: &Context, v: f32) -> f32 {
-    v * scale(ctx)
-}
-
 fn shadow(offset_y: i8, blur: u8, alpha: u8) -> egui::Shadow {
     egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: crate::look::soft(pal().shade_at(alpha)) }
+}
+
+/// The shadow a side panel throws on the picture (none in print).
+pub fn panel_shadow(p: &Painter, panel: egui::Rect) {
+    let color = crate::look::soft(pal().shade_at(140));
+    p.add(egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color }.as_shape(panel, 0.0));
 }
 
 /// egui's style at scale `s`: the palette, the type scale (body 16, small
@@ -168,11 +169,6 @@ pub fn sync(ctx: &Context, height: f32) {
         style_at(ctx, s);
         ctx.data_mut(|d| d.insert_temp(Id::unique("theme-scale"), s));
     }
-}
-
-/// A heading's text: Inter Bold, `size` points at 720p.
-pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
-    RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(pal().text)
 }
 
 /// A seat's number on the Players screen, `size` points.
@@ -324,6 +320,7 @@ pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focuse
 pub enum Chip<'a> {
     A,
     B,
+    #[cfg_attr(not(test), allow(dead_code))]
     X,
     Y,
     /// The pad's menu button (Start), drawn "≡".

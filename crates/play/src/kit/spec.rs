@@ -41,6 +41,8 @@ pub struct Shelf {
 /// L6: a game's page.
 #[derive(Clone, Debug)]
 pub struct GameView {
+    /// The place B goes back to: "Games", "Together".
+    pub home: &'static str,
     /// The logo and its width over its height, for the header.
     pub logo: Option<(egui::TextureId, f32)>,
     pub title: String,
@@ -209,7 +211,7 @@ pub enum Scope {
     None,
     /// Can be a game's own.
     PerGame,
-    /// Player-wide: drawn "Same for every game".
+    /// Player-wide: a game has no value of its own for it.
     EveryGame,
 }
 
@@ -490,6 +492,8 @@ pub struct Slot {
     pub saved: Option<[String; 2]>,
     /// The picture's handle ([`super::Kit::set_picture`]).
     pub picture: Option<u64>,
+    /// What A does with it, for the hint bar; None: the kit's own word.
+    pub accept: Option<&'static str>,
 }
 
 /// The detail panel's picture of the game.
@@ -566,6 +570,8 @@ pub struct Steps {
     pub columns: Vec<Vec<StepBlock>>,
     /// Up to 3.
     pub buttons: Vec<String>,
+    /// Those that do nothing just now: drawn dim, and a press is not sent.
+    pub greyed: Vec<usize>,
     pub note: String,
     pub back: StepBack,
     /// A press on any gamepad answers the step: none moves the page, B held
@@ -580,6 +586,9 @@ pub struct Steps {
     pub arrows: Option<&'static str>,
     /// Said at the hint bar's right.
     pub aside: String,
+    /// The buttons are the pointer's alone and none takes focus: the keys
+    /// and pad buttons are being counted by the caller.
+    pub pointer_only: bool,
 }
 
 /// What Back does on a step.

@@ -1491,6 +1491,16 @@ fn scene_state(game: &str, name: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The chips held in `kept`, if they are `set`'s as `rom` has it now.
+fn kept_for<T>(
+    kept: Option<(PathBuf, preview::Files, &'static str, T)>,
+    rom: &std::path::Path,
+    set: &str,
+) -> Option<T> {
+    kept.filter(|(from, stamp, id, _)| from == rom && *id == set && *stamp == preview::files(rom, set))
+        .map(|(.., chips)| chips)
+}
+
 /// The game being played, or previewed in the launcher.
 struct Session {
     game: &'static romset::Game,
@@ -2293,6 +2303,9 @@ struct Play {
     slot_cache: Option<Vec<Option<saves::SlotInfo>>>,
     launcher: launcher::Launcher,
     previews: preview::Previews,
+    /// The last preview's chips, for the start that follows it: the folder
+    /// they were read from and its files as they were, the set and the chips.
+    preview_roms: Option<(PathBuf, preview::Files, &'static str, romset::RomSet)>,
     preview: PreviewState,
     /// The bindings the launcher's Controls page edits (its game's).
     launcher_bindings: Option<romset::Bindings>,
@@ -2534,6 +2547,12 @@ struct Play {
     /// A start from the launcher under way, a return to it, and where the
     /// launcher last showed its chosen game.
     starting: Option<starting::Starting>,
+    /// Asked for in the launcher, to be loaded once its picture is up.
+    pending: Option<(String, library::Start, usize)>,
+    /// What the launcher showed last ([`launcher::Launcher::in_front`]).
+    in_front: Option<(launcher::Section, bool, Option<&'static str>)>,
+    /// The frame just drawn showed its picture whole: load after presenting.
+    load_now: bool,
     returning: Option<starting::Returning>,
     shown_at: Option<starting::Shown>,
     /// The menus' sounds.
@@ -2740,8 +2759,11 @@ impl Play {
             self.settings.save();
         }
         self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
-        // What could not be previewed may have been repaired.
+        // What could not be previewed may have been repaired; and what was
+        // read or being read may no longer be what is there.
         self.preview.failed.clear();
+        self.preview_roms = None;
+        self.previews.cancel_all();
         self.launcher.player_name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
         self.launcher.set_versions(&self.settings.versions);
         self.launcher.set_games(&self.games, &self.settings.recent);
@@ -3078,6 +3100,20 @@ impl Play {
     /// Stop the game: keep its EEPROM and a resume state (for Continue),
     /// unless it's the launcher's preview or a scripted run.
     fn leave_game(&mut self) {
+        self.end_session(true);
+    }
+
+    /// Drop the game just started, as if it had not been: nothing of the
+    /// player's is written, and the launcher says why.
+    fn abandon_start(&mut self) {
+        self.end_session(false);
+        self.launcher.open = true;
+        self.launcher_seen = true;
+        self.launcher.read_places(saves::dir);
+    }
+
+    /// The end of the game running, keeping what it had if `keep`.
+    fn end_session(&mut self, keep: bool) {
         self.underruns_logged = 0;
         self.operator = None;
         self.operator_armed = None;
@@ -3087,13 +3123,13 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
-        let picture = self.place_picture();
+        let picture = if keep { self.place_picture() } else { None };
         self.playtime.stop();
         self.place_kept = false;
         self.starting = None;
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
-            if !s.preview {
+            if !s.preview && keep {
                 r.finish(Some(&mut s), None);
             }
         }
@@ -3117,7 +3153,7 @@ impl Play {
                 println!("perf log      {}", path.display());
             }
         }
-        if !self.kept {
+        if keep && !self.kept {
             s.save_eeprom();
         }
         s.save_jit_list();
@@ -3134,12 +3170,12 @@ impl Play {
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
-        if !self.kept {
+        if keep && !self.kept {
             self.place_kept = s.save_resume_with(picture);
         }
         // (Now the game has written what it had, and nothing writes after.)
         drop(s);
-        if self.write_cabinet() {
+        if keep && self.write_cabinet() {
             self.place_kept = false;
         }
     }
@@ -3272,6 +3308,9 @@ impl Play {
         self.steer_ab = false;
         self.overlay_data.reset();
         self.previews.cancel_all();
+        // (Taken for any start: it is not held while a game runs.)
+        // (A network game's hash is agreed from the files as they are.)
+        let kept_roms = kept_for(self.preview_roms.take(), &self.settings.rom, set).filter(|_| net.is_none());
         self.use_values(set);
         let values = self.values.clone();
         let started = romset::games::find(set).map_err(|e| e.to_string()).and_then(|game| {
@@ -3281,8 +3320,12 @@ impl Play {
                 }
                 None => None,
             };
-            let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
-            println!("roms          {}: {}", game.id, roms.sources_summary());
+            let held = if kept_roms.is_some() { " (held since the preview)" } else { "" };
+            let roms = match kept_roms {
+                Some(roms) => roms,
+                None => romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?,
+            };
+            println!("roms          {}: {}{held}", game.id, roms.sources_summary());
             let linked = match players {
                 0 | 1 => None,
                 n => Some(
@@ -3581,8 +3624,6 @@ impl Play {
                     image: Some(image),
                     texture: None,
                 });
-                self.settings.played(set);
-                self.settings.save();
                 // A crosshair pointer over gun games.
                 if let Some(g) = &mut self.gpu {
                     let gun = !s.game.controls.guns.is_empty();
@@ -3590,20 +3631,28 @@ impl Play {
                     let core = g.drawer.core();
                     core.forget_frame();
                 }
-                // (A state that then fails to load starts it afresh.)
                 s.fresh = from == library::Start::New;
                 self.session = Some(s);
                 self.epoch = Instant::now();
                 self.refresh_frame();
                 self.refit();
                 let key = self.session.as_ref().map_or(set.to_string(), |s| s.key());
-                match from {
-                    library::Start::New => {}
-                    library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
-                    library::Start::Before => self.load_file(&saves::before_file(&key), "Continued from before that"),
-                    library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
-                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded: slot {n}")),
+                let from_file = match from {
+                    library::Start::New => None,
+                    library::Start::Resume => Some((resume_path(&key), "Continued".to_string())),
+                    library::Start::Before => Some((saves::before_file(&key), "Continued from before that".into())),
+                    library::Start::Slot(0) => Some((saves::slot_file(&key, 0), "Quick loaded".into())),
+                    library::Start::Slot(n) => Some((saves::slot_file(&key, n), format!("Loaded: slot {n}"))),
+                };
+                // A place that does not load starts nothing: a game run on
+                // from power-on would be kept over it on the way out.
+                if let Some((path, done)) = from_file {
+                    if !self.load_file_at(&path, &done, true) {
+                        return self.abandon_start();
+                    }
                 }
+                self.settings.played(set);
+                self.settings.save();
             }
             Err(e) => {
                 if let Some((sess, _)) = net.as_mut() {
@@ -3615,6 +3664,9 @@ impl Play {
                 let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
                 let why = e.to_string().replace(&folder, "");
                 self.menu.error(match launcher::broken_file(&why) {
+                    Some(broken) if broken.ends_with("missing files") => {
+                        format!("{title} can't start: {broken}. Get the complete set.")
+                    }
                     Some(broken) => format!("Can't start {title}. {broken}."),
                     None => format!("Can't start {title}: {why}"),
                 });
@@ -3686,51 +3738,19 @@ impl Play {
     /// Start the launcher's preview from what a preview job got ready.
     fn start_preview(&mut self, r: preview::Ready) {
         let t = Instant::now();
-        let game = r.game;
-        let mut machine = model2::Machine::new(&r.roms);
-        let t_new = t.elapsed();
-        let geo = self.values.geo_mode();
+        let preview::Ready { game, roms, rom, stamp, machine, live, made, took, built, loaded, .. } = r;
+        self.preview_roms = Some((rom, stamp, game.id, roms));
+        let mut machine = machine.take();
         // The i960 as in a game (previews were interpreted: with smooth
         // motion on, that was 2 to 3 times the game's emulation time).
-        self.setup_cpu(&mut machine, game, geo, false);
-        machine.bus.geo.set_mode(geo);
-        // Previews are kept light (the launcher's menus stay quick): no
-        // smooth motion, run-ahead or picture enhancements.
-        machine.bus.geo.set_smooth(false);
-        machine.bus.geo.set_keep_last(true);
-        let live = match model2::load_session_parts(&mut machine, &r.state) {
-            Ok(live) => live,
-            Err(e) => {
-                // Made by another version, say: make it again.
-                let _ = std::fs::remove_file(preview::cache_path(game.id, geo));
-                if r.made {
-                    self.preview.failed.insert(game.id, e, &self.settings.rom);
-                }
-                return;
-            }
-        };
-        let t_machine = t.elapsed();
-        let sound = if self.opts.sound {
+        self.setup_cpu(&mut machine, game, self.values.geo_mode(), false);
+        let sound = live.and_then(|mut live| {
             let mix = (self.values.sfx_db + PREVIEW_DB - 60.0, self.values.music_db + PREVIEW_DB - 60.0);
-            Sound::new(&r.roms, mix).inspect_err(|e| eprintln!("{e}; previews without sound")).ok().and_then(
-                |mut snd| {
-                    snd.load(live, &machine.bus).ok()?;
-                    Some(snd)
-                },
-            )
-        } else {
-            None
-        };
-        println!(
-            "preview       {} ({}): {} in {:.0} ms, started in {:.0} ms (machine {:.0} ms, state {:.0} ms)",
-            game.title,
-            game.id,
-            if r.made { "made the attract state" } else { "loaded" },
-            r.took.as_secs_f64() * 1000.0,
-            t.elapsed().as_secs_f64() * 1000.0,
-            t_new.as_secs_f64() * 1000.0,
-            (t_machine - t_new).as_secs_f64() * 1000.0,
-        );
+            live.set_mix(mix.0, mix.1);
+            let mut snd = Sound::with_boards(live).inspect_err(|e| eprintln!("{e}; previews without sound")).ok()?;
+            snd.at(&machine.bus);
+            Some(snd)
+        });
         if let Some(g) = &mut self.gpu {
             let core = g.drawer.core();
             core.forget_frame();
@@ -3744,6 +3764,17 @@ impl Play {
         self.preview.leaving = None;
         self.sync.reset();
         self.reset_cost();
+        println!(
+            "preview       {} ({}): {} in {:.0} ms off the main thread (machine {:.0} ms, state {:.0} ms), \
+             started in {:.0} ms",
+            game.title,
+            game.id,
+            if made { "made the attract state" } else { "loaded" },
+            took.as_secs_f64() * 1000.0,
+            built.as_secs_f64() * 1000.0,
+            loaded.as_secs_f64() * 1000.0,
+            t.elapsed().as_secs_f64() * 1000.0,
+        );
     }
 
     fn save_slot(&mut self, slot: u8) {
@@ -3857,13 +3888,17 @@ impl Play {
         Some((w, h, rgba))
     }
 
-    fn load_slot(&mut self, slot: u8) {
-        let Some(path) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.slot_path(slot)) else { return };
+    /// Load slot `slot`; whether the game took it.
+    fn load_slot(&mut self, slot: u8) -> bool {
+        let Some(path) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.slot_path(slot)) else {
+            return false;
+        };
         if !path.is_file() {
-            return self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
+            self.menu.warn(if slot == 0 { "No quick save yet" } else { "That slot is empty" });
+            return false;
         }
         let done = if slot == 0 { "Loaded: quick save".to_string() } else { format!("Loaded: slot {slot}") };
-        self.load_file(&path, &done);
+        self.load_file(&path, &done)
     }
 
     /// `--scene`: load scene `name`'s saved state into the game just
@@ -3875,7 +3910,9 @@ impl Play {
             return;
         }
         match scene_state(set, name) {
-            Ok(path) => self.load_file(&path, &format!("Scene {name} loaded")),
+            Ok(path) => {
+                self.load_file(&path, &format!("Scene {name} loaded"));
+            }
             Err(e) => {
                 eprintln!("--scene: {e} (`remodel scene make {name}` makes it)");
                 self.menu.error(format!("Scene {name} isn't there: the game starts from power-on."));
@@ -3883,19 +3920,28 @@ impl Play {
         }
     }
 
-    /// Load the save file at `path` into the game, saying `done` if it did.
-    fn load_file(&mut self, path: &Path, done: &str) {
+    /// Load the save file at `path` into the game, saying `done` if it did
+    /// (and whether it did).
+    fn load_file(&mut self, path: &Path, done: &str) -> bool {
+        self.load_file_at(path, done, false)
+    }
+
+    /// [`Self::load_file`]; `at_start`: the game was started for this file,
+    /// so a failure is left to the caller, which drops it.
+    fn load_file_at(&mut self, path: &Path, done: &str, at_start: bool) -> bool {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("Save states are off in a network game".to_string());
+            self.menu.error("Save states are off in a network game".to_string());
+            return false;
         }
         self.steer_filters.clear();
         self.ff_stop();
-        let Some(s) = &mut self.session else { return };
+        let Some(s) = &mut self.session else { return false };
         let data = match std::fs::read(path) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("can't read {}: {e}", path.display());
-                return self.menu.error("That save can't be read. The log has the details.".to_string());
+                self.menu.error("That save can't be read. The log has the details.".to_string());
+                return false;
             }
         };
         let (before, loads) = (s.machine.frames, s.machine.loads());
@@ -3918,6 +3964,7 @@ impl Play {
             path.display(),
             result.as_ref().map_or_else(|e| format!("failed: {e}"), |_| format!("ok, at frame {}", s.machine.frames))
         );
+        let ok = result.is_ok();
         match result {
             Ok(()) => {
                 if let Some(l) = &mut s.link {
@@ -3946,7 +3993,7 @@ impl Play {
                 self.menu.notify(if marked { format!("{done}, cheats on") } else { done.to_string() });
             }
             // Refused before anything was loaded: play on.
-            Err(e) if s.machine.loads() == loads => self.menu.error(format!("Not loaded: {e}")),
+            Err(e) if s.machine.loads() == loads || at_start => self.menu.error(format!("Not loaded: {e}")),
             Err(e) => {
                 // The machine may be half loaded: start the game afresh.
                 let set = s.game.id.to_string();
@@ -3956,6 +4003,7 @@ impl Play {
                 self.menu.error(format!("Load failed: {e}"));
             }
         }
+        ok
     }
 
     /// The save slots (quick save first): when and by what each was saved,
@@ -5434,7 +5482,9 @@ impl Play {
         use pad::Hotkey;
         match hotkey {
             Hotkey::QuickSave => self.save_slot(0),
-            Hotkey::QuickLoad => self.load_slot(0),
+            Hotkey::QuickLoad => {
+                self.load_slot(0);
+            }
             Hotkey::Steering => self.toggle_steering_feel(),
             Hotkey::Photo => {
                 if self.session.as_ref().is_some_and(|s| !s.preview) {
@@ -7031,6 +7081,10 @@ impl Play {
             self.overlay_fed = false;
             return self.launcher_frame(el);
         }
+        // (A game has the window: the launcher's kept backdrop goes.)
+        if let Some(g) = &mut self.gpu {
+            g.drawer.core().backdrop.release();
+        }
         if let Some(gap) = test_redraw_gap() {
             static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
             let mut last = LAST.lock().unwrap();
@@ -7512,9 +7566,11 @@ impl Play {
             match action {
                 menu::Action::Resume => self.set_menu(false),
                 menu::Action::Save(n) => self.save_slot(n),
+                // (A load that failed leaves the menu up, its reason over it.)
                 menu::Action::Load(n) => {
-                    self.load_slot(n);
-                    self.set_menu(false);
+                    if self.load_slot(n) {
+                        self.set_menu(false);
+                    }
                 }
                 menu::Action::Games => self.open_launcher(),
                 menu::Action::Reset => self.reset_game(),
@@ -7535,7 +7591,7 @@ impl Play {
                         self.menu.error(format!("Photo mode: {e}"));
                     }
                     if let Some(m) = &mut self.photo {
-                        m.pad_used = pad;
+                        (m.pad_used, m.from_menu) = (pad, true);
                     }
                 }
                 menu::Action::Bindings => {
@@ -7718,7 +7774,7 @@ impl Play {
         let wanted = selected.map(|g| g.id.to_string());
         if wanted != self.preview.wanted {
             self.preview.wanted = wanted.clone();
-            self.previews.cancel_loads();
+            self.previews.select(wanted.as_deref());
         }
         let showing = self.session.as_ref().map(|s| s.game.id);
         if showing.is_some() && showing != wanted.as_deref() {
@@ -7733,21 +7789,22 @@ impl Play {
         let settled = now - self.launcher.selected_at >= launcher::SETTLE;
         if let Some(game) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
             if self.session.is_none() && !self.previews.pending(game.id) {
-                self.previews.request(game, &self.settings.rom, self.values.geo_mode(), self.opts.interp);
+                let setup =
+                    preview::Setup { geo: self.values.geo_mode(), interp: self.opts.interp, sound: self.opts.sound };
+                self.previews.request(game, &self.settings.rom, setup);
             }
         }
         for ev in self.previews.poll() {
             match ev {
                 preview::Event::Ready(r) => {
-                    if self.session.is_none() && wanted.as_deref() == Some(r.game.id) {
+                    // (A machine set up for the other geometrizer is dropped.)
+                    if self.session.is_none() && wanted.as_deref() == Some(r.game.id) && r.geo == self.values.geo_mode()
+                    {
                         self.start_preview(*r);
-                    } else if r.made {
-                        println!(
-                            "preview       {}: made the attract state in {:.0} ms",
-                            r.game.id,
-                            r.took.as_secs_f64() * 1000.0
-                        );
                     }
+                }
+                preview::Event::Made(set, took) => {
+                    println!("preview       {set}: made the attract state in {:.0} ms", took.as_secs_f64() * 1000.0);
                 }
                 preview::Event::Failed(set, e) => {
                     eprintln!("preview       {set}: {e}");
@@ -7819,6 +7876,13 @@ impl Play {
         let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
         self.stats.note_acquire(acquire, refresh);
         self.note_cost(ran, emulate_time, Duration::ZERO, draw_time);
+        let in_front = Some(self.launcher.in_front());
+        if self.launcher.open && std::mem::replace(&mut self.in_front, in_front).is_some_and(|w| Some(w) != in_front) {
+            self.menu.dismiss_errors();
+        }
+        if std::mem::take(&mut self.load_now) {
+            self.start_pending();
+        }
         for action in actions {
             match action {
                 launcher::Action::Play { set, from } => self.play_from_launcher(&set, from, 0),
@@ -7962,32 +8026,65 @@ impl Play {
         self.launcher_seen = true;
     }
 
+    /// Why the save `from` would not load, if one was asked for.
+    fn cannot_start(&self, set: &str, from: library::Start) -> Option<String> {
+        let path = match from {
+            library::Start::New => return None,
+            library::Start::Resume => resume_path(set),
+            library::Start::Before => saves::before_file(set),
+            library::Start::Slot(n) => saves::slot_file(set, n),
+        };
+        saves::cannot_load_at(&path).map(String::from)
+    }
+
     /// Start `set` from the launcher (`players` machines linked on one
     /// screen, or 0 for a single game).
     fn play_from_launcher(&mut self, set: &str, from: library::Start, players: usize) {
+        // A place that can't be loaded is never started over unasked: stay,
+        // and say why.
+        if let Some(why) = self.cannot_start(set, from) {
+            self.launcher.read_places(saves::dir);
+            return self.menu.error(why);
+        }
+        // The press is answered at once: the picture grows under the game's
+        // name, and the load, which holds the screen still, comes after.
+        let Ok(game) = romset::games::find(set) else { return };
+        let shown = self.shown_at.take().filter(|w| w.set == set);
+        let now = self.started.elapsed().as_secs_f64();
+        self.returning = None;
+        self.starting = Some(starting::Starting {
+            cover: starting::Cover::press(now, self.reduced_motion()),
+            words: format!("Starting {}", game.title),
+            kind: game.kind,
+            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
+            picture: shown.and_then(|w| w.picture),
+        });
+        self.pending = Some((set.to_string(), from, players));
+    }
+
+    /// Load what [`Self::play_from_launcher`] was asked for.
+    fn start_pending(&mut self) {
+        let Some((set, from, players)) = self.pending.take() else { return };
+        // (Leaving the launcher's preview would take the cover with it.)
+        let cover = self.starting.take();
         self.launcher.open = false;
         self.launcher_bindings = None;
         self.set_menu(false);
         self.session = None;
         self.preview = PreviewState { failed: std::mem::take(&mut self.preview.failed), ..Default::default() };
-        let shown = self.shown_at.take();
-        self.returning = None;
-        self.start_game_n(set, from, players);
+        let asked = Instant::now();
+        self.start_game_n(&set, from, players);
         let Some(s) = &self.session else { return };
-        self.preview.failed.remove(set);
+        // (How long the player waited on the load, for a report of a slow one.)
+        println!("start         {set}: ready in {} ms", asked.elapsed().as_millis());
+        self.preview.failed.remove(&set);
         // (A state loaded has no start-up to cover; Continue with nothing
         // saved starts from power-on, and has.)
         let first = romset::games::first_picture::first_picture(s.game.id, s.game.parent);
         let wait = first.filter(|_| s.machine.frames == 0 && self.settings.startup == starting::Setting::Covered);
-        let words = format!("Starting {}", s.game.title);
-        let shown = shown.filter(|w| w.set == set);
-        let now = self.started.elapsed().as_secs_f64();
-        self.starting = Some(starting::Starting {
-            cover: starting::Cover::new(now, wait, self.reduced_motion()),
-            words,
-            kind: s.game.kind,
-            from: shown.as_ref().map_or(egui::Rect::ZERO, |w| w.rect),
-            picture: shown.and_then(|w| w.picture),
+        self.starting = cover.map(|mut w| {
+            w.cover.loaded(wait);
+            w
         });
     }
 
@@ -8076,7 +8173,7 @@ impl Play {
                 }
             }),
         };
-        core.backdrop.draw(core.renderer.device(), core.renderer.queue(), target, &params);
+        core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
         // preview's size (the screen's shape at half the size: it plays
         // dimmed behind the carousel).
@@ -8169,17 +8266,24 @@ impl Play {
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
+        let shown = self.menu.visible();
+        let bezel = selected.map_or_else(String::new, |g| {
+            let files = self.surround.files(Some(romset::scopes::GameKey::of(g)), shown);
+            let has_art = bezel::art_set(g).is_some();
+            pages::bezel_now(self.values.bezel, &self.values.bezel_frame, &files, has_art)
+        });
         let view = launcher::View {
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
             no_preview: failed.as_deref(),
             resume,
             cont,
-            menu_open: self.menu.open,
+            menu_open: self.menu.open || self.pending.is_some(),
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
             picture: self.values.preset.label(),
+            bezel: &bezel,
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
@@ -8207,6 +8311,9 @@ impl Play {
         let pad_live = self.pad_live();
         let rumble = self.rumble_view(selected);
         let game = selected.filter(|_| !system_mode);
+        // (The frames the game would take, so its settings name the same one.)
+        let shown = self.menu.visible();
+        let bezel_files = self.surround.files(game.map(romset::scopes::GameKey::of), shown);
         let menu_view = menu::View {
             playing: None,
             game,
@@ -8214,7 +8321,7 @@ impl Play {
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
-            bezel_files: &[],
+            bezel_files: &bezel_files,
             frame_name: None,
             frame_loading: false,
             light_hint: None,
@@ -8250,7 +8357,11 @@ impl Play {
             (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
             _ => None,
         };
-        let pad = std::mem::take(&mut self.navs);
+        let mut pad = std::mem::take(&mut self.navs);
+        // (A start on its way takes no second press.)
+        if self.pending.is_some() {
+            pad.clear();
+        }
         // System settings edit the system's values, a game's page the game's.
         let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };
         let mut values = before.clone();
@@ -8269,6 +8380,20 @@ impl Play {
         if back.is_none() {
             self.returning = None;
         }
+        // A start not yet loaded: its cover over the launcher.
+        let mut load_now = false;
+        let screen_now = l.screen;
+        let opening = self.starting.as_mut().filter(|_| self.pending.is_some()).and_then(|w| {
+            let look = w.cover.at(secs, 0, reduced)?;
+            load_now = w.cover.grown(secs);
+            let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
+            let to = kit::cover::rest(screen_now, aspect);
+            let from = if w.from == egui::Rect::ZERO { to } else { w.from };
+            let at = kit::cover::between(from, to, look.grow);
+            let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
+            Some((look, art, w.words.clone()))
+        });
+        self.load_now = load_now;
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
         // Once, on a first start: the way out of full screen, in the header.
         if self.tell_fullscreen && !covered && self.splash.done() {
@@ -8361,8 +8486,20 @@ impl Play {
                     _ => {}
                 }
             }
+            if under || !launcher.settings_leaving(ctx) {
+                if !under {
+                    menu.pages.drop_leaving();
+                }
+            } else if launcher.style() == library::Style::Channels {
+                menu.pages.show_leaving(ctx, launcher.settings_offset(ctx));
+            }
             if let Some((art, at, strength, dark)) = back {
                 kit::cover::paint(ctx, None, dark, Some((art, at, strength)), None);
+                ctx.request_repaint();
+            }
+            if let Some((look, art, words)) = &opening {
+                let words = kit::cover::Words { text: words, strength: look.words, line: None };
+                kit::cover::paint(ctx, None, look.veil, *art, Some(words));
                 ctx.request_repaint();
             }
             splash.ui(ctx);
@@ -8560,12 +8697,18 @@ impl Play {
             Some((None, true)) => " · run-ahead off (too slow)".to_string(),
             _ => String::new(),
         };
+        // The title is the game's name; the run's figures go with the overlay,
+        // for those who ask to see them.
+        let figures = self.overlay_set.mode != overlay::Mode::Off;
         if let Some(g) = &self.gpu {
             let title = match &self.session {
-                Some(s) if s.preview => format!("reModel · preview: {} · {status}", s.game.title),
-                Some(s) => format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height),
-                None if self.launcher.open => "reModel".to_string(),
-                None => format!("reModel: no game · {status}"),
+                Some(s) if !figures && !s.preview => format!("{} - reModel", s.game.title),
+                Some(s) if figures && s.preview => format!("reModel · preview: {} · {status}", s.game.title),
+                Some(s) if figures => {
+                    format!("reModel: {} · {}x{} · {status}", s.game.title, g.view.width, g.view.height)
+                }
+                None if figures && !self.launcher.open => format!("reModel: no game · {status}"),
+                _ => "reModel".to_string(),
             };
             g.window.set_title(&title);
         }
@@ -8751,6 +8894,8 @@ impl Play {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
         }
         self.menu.open = open;
+        // (The next frame is an opening, even if none was drawn while closed.)
+        self.menu.closed();
         // A Controls slider closed in the middle of its drag is kept.
         self.let_slider_go();
         // Whatever opens or closes the menu, the settings screen starts afresh.
@@ -10024,7 +10169,10 @@ impl ApplicationHandler<Wake> for Play {
                         KeyCode::Escape if self.players.is_some() => return,
                         KeyCode::Escape => return self.escape(),
                         KeyCode::F5 => return self.save_slot(0),
-                        KeyCode::F9 => return self.load_slot(0),
+                        KeyCode::F9 => {
+                            self.load_slot(0);
+                            return;
+                        }
                         KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
                         KeyCode::F7 if !self.menu.open => return self.cycle_overlay(),
                         _ => {}
@@ -10120,6 +10268,7 @@ impl Play {
                 l
             },
             previews: preview::Previews::default(),
+            preview_roms: None,
             preview: PreviewState::default(),
             launcher_bindings: None,
             splash,
@@ -10234,6 +10383,9 @@ impl Play {
             playtime: playtime::Records::load(&settings::data_dir()),
             starting: None,
             returning: None,
+            pending: None,
+            in_front: None,
+            load_now: false,
             shown_at: None,
             place_kept: false,
             tell_fullscreen,
@@ -11902,5 +12054,122 @@ mod launcher_call_tests {
         std::fs::remove_file(&file).unwrap();
         play.open_launcher();
         assert_eq!(play.launcher.place(), None, "read again on the way back");
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::{kept_for, preview};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_start_takes_the_preview_s_chips_only_for_the_same_set_and_files() {
+        let dir = std::env::temp_dir().join(format!("remodel-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("daytona.zip"), "one").unwrap();
+        let stamp = preview::files(&dir, "daytona");
+        let kept = || Some((dir.clone(), stamp.clone(), "daytona", 1));
+        assert_eq!(kept_for(kept(), &dir, "daytona"), Some(1));
+        assert_eq!(kept_for(kept(), &dir, "daytonas"), None);
+        assert_eq!(kept_for(kept(), Path::new("/b"), "daytona"), None);
+        assert_eq!(kept_for(None::<(PathBuf, preview::Files, &str, u8)>, &dir, "daytona"), None);
+        // Replaced since.
+        std::fs::write(dir.join("daytona.zip"), "another").unwrap();
+        assert_eq!(kept_for(kept(), &dir, "daytona"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod failed_start_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// A 2A game, whose states from before its timing changed are refused.
+    const SET: &str = "srallyc";
+
+    /// Every file under `dir` and what it holds (or that it can't be read).
+    fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Result<Vec<u8>, u64>> {
+        let mut out = BTreeMap::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(snapshot(&path));
+            } else {
+                let len = entry.metadata().map_or(0, |m| m.len());
+                out.insert(path.clone(), std::fs::read(&path).map_err(|_| len));
+            }
+        }
+        out
+    }
+
+    /// A save of `SET` with its machine state said to be the older format's.
+    fn old(save: &[u8]) -> Vec<u8> {
+        let at = save.windows(2).position(|w| w[0] == b'\n' && w[1] == 0x78).expect("the compressed body") + 1;
+        let mut raw = png::zlib::decompress(&save[at..]).unwrap();
+        let n = 8 + b"REMODEL-STATE-".len();
+        assert_eq!(raw[n], b'3', "a 2A state");
+        raw[n] = b'2';
+        [&save[..at], &png::zlib::compress(&raw)].concat()
+    }
+
+    #[test]
+    fn a_start_from_a_save_that_does_not_load_writes_nothing() {
+        let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        if !rom.join(SET).exists() && !rom.join(format!("{SET}.zip")).exists() {
+            return eprintln!("skipped: no {SET} in {}", rom.display());
+        }
+        let joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        let mut settings = Settings::for_test();
+        settings.rom = rom;
+        let mut opts = default_options();
+        opts.sound = false;
+        let mut play = Play::new(opts, settings, None, joy, false, None);
+        let (data, dir) = (settings::data_dir().join(SET), saves::dir(SET));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        play.start_game_n(SET, library::Start::New, 0);
+        let s = play.session.as_mut().expect("it starts");
+        let good = model2::save_session_parts(&mut s.machine, None);
+        play.session = None;
+        let damaged = {
+            let mut bytes = good.clone();
+            let n = bytes.len();
+            bytes[n - 64..].fill(0);
+            bytes
+        };
+        let bad = [("old", Some(old(&good))), ("damaged", Some(damaged)), ("unreadable", None)];
+        for (what, bytes) in &bad {
+            // Load: a slot. Continue: the place kept.
+            for from in [library::Start::Slot(1), library::Start::Resume] {
+                let _ = std::fs::remove_dir_all(&data);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("resume.save"), "the good place, kept").unwrap();
+                let file = saves::place_file(&dir, from);
+                std::fs::write(&file, bytes.as_deref().unwrap_or(&good)).unwrap();
+                if bytes.is_none() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+                    }
+                    if std::fs::read(&file).is_ok() {
+                        continue; // (Run as root, or not Unix: nothing is unreadable.)
+                    }
+                }
+                let before = snapshot(&data);
+                play.menu.dismiss_errors();
+                play.launcher.open = true;
+                play.play_from_launcher(SET, from, 0);
+                play.start_pending();
+                assert!(play.session.is_none(), "{what} {from:?}: nothing is started");
+                assert!(play.launcher.open, "{what} {from:?}");
+                assert!(!play.menu.notice_texts().is_empty(), "{what} {from:?}: the reason is said");
+                // Back to games, and out.
+                play.leave_game();
+                assert!(snapshot(&data) == before, "{what} {from:?}: the files changed");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

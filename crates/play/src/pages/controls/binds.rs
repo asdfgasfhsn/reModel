@@ -613,16 +613,16 @@ impl Bind {
             Row::new(&self.id, &self.name, Control::Binding { input, gone: !self.cell.connected, listening, options });
         let help = match self.class {
             ClassSel::Named if self.analog && self.two_way => {
-                "Select, then turn or push it to the right. If it then goes the wrong way, flip the direction."
+                "Choose it, then turn or push it to the right. If it then goes the wrong way, flip the direction."
             }
             ClassSel::Named if self.analog && kind == Some(Cabinet::Driving) => {
-                "Select, then press the pedal to the floor and let go."
+                "Choose it, then press the pedal to the floor and let go."
             }
-            ClassSel::Named if self.analog => "Select, then move it as far as it goes and let go.",
-            ClassSel::Named => "Select, then press the button or move the lever on your device.",
-            ClassSel::Pad if self.analog => "Select, then move the stick or trigger that should do this.",
-            ClassSel::Pad => "Select, then press the button that should do this.",
-            ClassSel::Keyboard => "Select, then press the key that should do this.",
+            ClassSel::Named if self.analog => "Choose it, then move it as far as it goes and let go.",
+            ClassSel::Named => "Choose it, then press the button or move the lever on your device.",
+            ClassSel::Pad if self.analog => "Choose it, then move the stick or trigger that should do this.",
+            ClassSel::Pad => "Choose it, then press the button that should do this.",
+            ClassSel::Keyboard => "Choose it, then press the key that should do this.",
         };
         row.help = help.into();
         let place = match self.target().map(|t| t.scope) {

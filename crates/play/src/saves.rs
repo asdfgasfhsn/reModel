@@ -281,6 +281,15 @@ pub fn cannot_load(info: &SlotInfo) -> Option<&'static str> {
     })
 }
 
+/// Why the save at `path` would not load, if it was asked for.
+pub fn cannot_load_at(path: &Path) -> Option<&'static str> {
+    match read_info(path) {
+        _ if !path.exists() => Some("That save is no longer there."),
+        Some(info) => cannot_load(&info),
+        None => Some("That save can't be read."),
+    }
+}
+
 /// The file in `dir` that `from` loads.
 pub fn place_file(dir: &Path, from: crate::library::Start) -> PathBuf {
     use crate::library::Start;
@@ -313,6 +322,17 @@ pub fn meta(info: &SlotInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_that_is_gone_or_broken_is_not_started_from() {
+        let dir = std::env::temp_dir().join(format!("remodel-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("resume.save");
+        assert_eq!(cannot_load_at(&path), Some("That save is no longer there."));
+        std::fs::write(&path, b"state").unwrap();
+        assert!(cannot_load_at(&path).is_some_and(|why| why.starts_with("Can't load")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_state_that_cannot_be_written_moves_neither_place() {

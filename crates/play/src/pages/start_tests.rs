@@ -380,3 +380,20 @@ fn a_folder_that_cannot_be_read_takes_nothing_s_place() {
     let (out, last) = scanned(&root, false);
     assert!(out.is_ok_and(|f| !f.readable) && last == Some(root.clone()));
 }
+
+#[test]
+fn look_again_says_that_it_looked() {
+    let mut r = Rig::new(tmp("again"), false);
+    r.press(Nav::Down);
+    let out = r.press(Nav::Accept);
+    assert!(matches!(out.first(), Some(Out::Use(Folder::Roms, _))));
+    assert!(r.start.kit.painted_part("Still nothing, Today "));
+}
+
+#[test]
+fn a_drive_goes_by_its_own_name() {
+    let drive = Place { name: "Drive".into(), value: "homelab".into(), path: PathBuf::new() };
+    assert_eq!(place_words(&drive), ("homelab", "Drive"));
+    let home = Place { name: "Home".into(), value: String::new(), path: PathBuf::new() };
+    assert_eq!(place_words(&home), ("Home", ""));
+}

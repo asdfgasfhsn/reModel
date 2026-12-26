@@ -18,7 +18,12 @@ pub enum Focused<'a> {
     Row(&'a Row),
     /// A Device card's button, by its words.
     Device(&'static str),
-    Slot,
+    /// A save slot's card: with or without a save in it, and what the page
+    /// says A does with it.
+    Slot {
+        empty: bool,
+        verb: Option<&'static str>,
+    },
     Button(&'a str),
     Text,
     Nothing,
@@ -138,7 +143,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     if let Layout::Start(page) = layout {
         if matches!(focused, Focused::Row(_)) {
-            h.push(one(Press::Accept, "Select", Rank::Normal));
+            h.push(one(Press::Accept, "Choose", Rank::Normal));
         }
         if !page.back.is_empty() {
             h.push(back(&page.back));
@@ -161,14 +166,14 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                     h.push(change("Change"));
                     // The Esc panel names A too: most of its rows use it.
                     if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
-                        h.push(one(Press::Accept, "Select", Rank::Normal));
+                        h.push(one(Press::Accept, "Choose", Rank::Normal));
                     }
                 }
                 Control::List { .. } => h.push(one(Press::Accept, "Choose", Rank::Normal)),
                 // (Only the dock has one, and it shows no hint bar.)
                 Control::Strip { .. } => {}
                 Control::Link { chevron, .. } => {
-                    let usual = if *chevron { "Open" } else { "Select" };
+                    let usual = if *chevron { "Open" } else { "Choose" };
                     h.push(one(Press::Accept, row.accept_hint.as_deref().unwrap_or(usual), Rank::Normal))
                 }
                 Control::Binding { options, .. } => {
@@ -201,7 +206,15 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
         }
         Focused::Nothing => {}
-        Focused::Device(_) | Focused::Slot => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        Focused::Device(_) => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+        // (An empty slot of the panel is saved to at once.)
+        Focused::Slot { empty, verb } => {
+            let what = match layout {
+                Layout::Side(_) if empty => "Save here",
+                _ => "Open",
+            };
+            h.push(one(Press::Accept, verb.unwrap_or(what), Rank::Normal));
+        }
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
             Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),
@@ -242,7 +255,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
         })),
-        Layout::Game(_) => h.push(back("Back to games")),
+        Layout::Game(g) => h.push(back(match g.home {
+            "Together" => "Back to Together",
+            _ => "Back to games",
+        })),
         Layout::Page(p) => {
             for (press, what) in &p.actions {
                 h.push(one(*press, what, Rank::Normal));
@@ -285,7 +301,7 @@ fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
     let button = row.is_some_and(|r| matches!(r.control, Control::Link { .. }));
     match &d.accept {
         Some(what) if !button => h.push(one(Press::Accept, what, Rank::Normal)),
-        _ if button => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        _ if button => h.push(one(Press::Accept, "Choose", Rank::Normal)),
         _ if row.is_some_and(|r| matches!(r.control, Control::List { .. })) => {
             h.push(one(Press::Accept, "List", Rank::Normal))
         }

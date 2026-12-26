@@ -12,6 +12,8 @@ pub(super) const SLOT_PICTURE: u64 = 10;
 /// The rows the panel's focus is put on.
 pub(super) const RESUME: &str = "resume";
 const QUIT: &str = "quit";
+/// The row to photo mode.
+pub(crate) const PHOTO: &str = "photo";
 /// The row to Settings.
 pub(super) const SYSTEM: &str = "remodel-settings";
 
@@ -50,6 +52,8 @@ pub(super) struct Facts {
     pub stopped: bool,
     /// What the game's wheel force is doing otherwise.
     pub wheel: Option<String>,
+    /// The keyboard was last used: the rows name their keys.
+    pub keys: bool,
 }
 
 /// The row that turns a stopped wheel force on again; there only then.
@@ -145,16 +149,20 @@ fn borrowed(cx: &Cx, out: &mut Out, build: fn(&Cx, &mut Out), ids: &[&str]) -> V
 fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
+    let key = |name: &'static str| if facts.keys { name } else { "" };
     let mut top = vec![
-        act(out, Row::action(RESUME, "Resume", "Esc", false), || Action::Resume),
-        act(out, Row::action("qsave", "Quick save", "F5", false), || Action::Save(0)),
-        act(out, Row::action("qload", "Quick load", "F9", false), || Action::Load(0)),
+        act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume),
+        act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)),
+        match view.saves.first().is_some_and(Option::is_some) {
+            true => act(out, Row::action("qload", "Quick load", key("F9"), false), || Action::Load(0)),
+            false => Entry::Row(Row::action("qload", "Quick load", key("F9"), false).unavailable("None yet")),
+        },
         to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots),
     ];
     // Not in link play (one machine's picture) or a network game (the others
     // would wait).
     if view.link.is_none() && !view.running {
-        top.push(act(out, Row::action("photo", "Photo mode", "F8", false), || Action::Photo));
+        top.push(act(out, Row::action(PHOTO, "Photo mode", key("F8"), false), || Action::Photo));
     }
     let mut middle = Vec::new();
     if facts.stopped {
@@ -220,6 +228,7 @@ fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
             name: slot_name(n),
             saved: info.map(|i| [saves::when_line(i), saves::meta(i)]),
             picture: facts.pictures[n as usize].then_some(SLOT_PICTURE + u64::from(n)),
+            accept: None,
         })
     });
     vec![cards.collect()]

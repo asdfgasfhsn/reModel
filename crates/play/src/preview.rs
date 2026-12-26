@@ -9,43 +9,119 @@
 //! F5 and the slots), made again if it no longer loads. A fresh EEPROM is
 //! used, never the player's.
 //!
-//! Each job runs on a thread of its own: loading the chips (and the state,
-//! if there is one), or making the state. The board model can't move
-//! between threads, so the main thread builds the preview's machine from
-//! what a job hands back (`Ready`). One state is made at a time: making
-//! another stops it. A job that only loads is dropped once its card isn't
-//! selected any more; one making a state finishes it, so the next visit is
-//! quick.
+//! Each job runs on a thread of its own: loading the chips and the state
+//! (or making the state), then building the preview's machine and its sound
+//! boards and loading the state into them, so the main thread only takes
+//! over a finished machine (`Ready`) and opens the sound device. Building
+//! and loading take 100 to 200 ms; on the main thread they froze the
+//! launcher. Only one built machine waits or is being built at a time
+//! (`Slot`). One state is made at a time: making another stops it. A job
+//! that only loads is dropped once its card isn't selected any more; one
+//! making a state finishes it, so the next visit is quick.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// A game ready to preview: its chips and the state to start from.
+/// How a preview's machine is set up: as the settings were when it was asked
+/// for.
+#[derive(Clone, Copy, Debug)]
+pub struct Setup {
+    pub geo: model2::geo::GeoMode,
+    /// The i960 interpreted.
+    pub interp: bool,
+    /// With its sound boards.
+    pub sound: bool,
+}
+
+/// A game ready to preview: its machine at the attract frame, and its sound
+/// boards there too.
 pub struct Ready {
     pub game: &'static romset::Game,
+    /// The chips it was built from: a start of this game need not load them
+    /// again.
     pub roms: romset::RomSet,
-    pub state: Vec<u8>,
+    /// Where they were read from, and its files as they were then.
+    pub rom: PathBuf,
+    pub stamp: Files,
+    /// Without its JIT, which is enabled where it runs.
+    pub machine: model2::Built,
+    pub live: Option<model2::audio::Live>,
+    pub geo: model2::geo::GeoMode,
     /// The state was made just now (else read from the cache).
     pub made: bool,
     /// Since the job started.
     pub took: Duration,
+    /// How much of `took` was building the machine, and loading the state.
+    pub built: Duration,
+    pub loaded: Duration,
+    /// Held until the machine is taken over or dropped.
+    _slot: Taken,
 }
 
 pub enum Event {
     Ready(Box<Ready>),
+    /// The state was made and kept, for a game no longer wanted.
+    Made(&'static str, Duration),
     /// The game can't be previewed (missing chips, say).
     Failed(String, String),
 }
 
+/// Room for one built machine that isn't a session's yet.
+#[derive(Clone, Default)]
+struct Slot(Arc<AtomicBool>);
+
+struct Taken(Arc<AtomicBool>);
+
+impl Slot {
+    /// Wait for the room, unless `gone` says it isn't wanted any more.
+    fn take(&self, gone: impl Fn() -> bool) -> Option<Taken> {
+        loop {
+            if gone() {
+                return None;
+            }
+            if !self.0.swap(true, Ordering::Acquire) {
+                return Some(Taken(self.0.clone()));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone, Default)]
+struct Flags {
+    /// Stop: nothing of this job is wanted.
+    cancel: Arc<AtomicBool>,
+    /// Another game is selected: a state being made is still finished, but
+    /// no machine is built from it.
+    unwanted: Arc<AtomicBool>,
+}
+
+impl Flags {
+    fn gone(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || self.unwanted.load(Ordering::Relaxed)
+    }
+}
+
 struct Job {
     set: String,
-    cancel: Arc<AtomicBool>,
+    flags: Flags,
     /// Making the state: frames run so far, of `total`.
     making: bool,
     frames: Arc<AtomicU64>,
     total: u64,
+}
+
+struct Message {
+    flags: Flags,
+    event: Option<Event>,
 }
 
 /// The preview's cached state for `set` with the geometrizer `geo`.
@@ -56,71 +132,83 @@ pub fn cache_path(set: &str, geo: model2::geo::GeoMode) -> PathBuf {
 
 pub struct Previews {
     jobs: Vec<Job>,
-    tx: mpsc::Sender<(String, Result<Ready, String>)>,
-    rx: mpsc::Receiver<(String, Result<Ready, String>)>,
+    tx: mpsc::Sender<Message>,
+    rx: mpsc::Receiver<Message>,
+    /// Results waiting for the next `poll`.
+    held: Vec<Message>,
+    /// Held while a job looks at its flags and sends, and while they are set
+    /// and the queue emptied, so that nothing cancelled is left in it.
+    gate: Arc<Mutex<()>>,
+    slot: Slot,
 }
 
 impl Default for Previews {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
-        Previews { jobs: Vec::new(), tx, rx }
+        Previews { jobs: Vec::new(), tx, rx, held: Vec::new(), gate: Default::default(), slot: Default::default() }
     }
 }
 
 impl Previews {
-    /// Get `game` ready to preview (from ROM folder `rom`, the geometrizer
-    /// `geo`, the i960 interpreted if `interp`), unless it's on the way.
-    /// Jobs only loading for other games are dropped; one making another
-    /// game's state is too if this one needs making.
-    pub fn request(&mut self, game: &'static romset::Game, rom: &Path, geo: model2::geo::GeoMode, interp: bool) {
+    /// Get `game` ready to preview (from ROM folder `rom`, set up as
+    /// `setup`), unless it's on the way. Jobs only loading for other games
+    /// are dropped; one making another game's state is too if this one needs
+    /// making.
+    pub fn request(&mut self, game: &'static romset::Game, rom: &Path, setup: Setup) {
         if self.jobs.iter().any(|j| j.set == game.id) {
             return;
         }
-        let path = cache_path(game.id, geo);
+        let path = cache_path(game.id, setup.geo);
         let make = !path.is_file();
-        for j in &self.jobs {
-            if !j.making || make {
-                j.cancel.store(true, Ordering::Relaxed);
-            }
-        }
-        self.jobs.retain(|j| !j.cancel.load(Ordering::Relaxed));
+        self.drop_jobs(|j| !j.making || make);
         let job = Job {
             set: game.id.to_string(),
-            cancel: Arc::new(AtomicBool::new(false)),
+            flags: Flags::default(),
             making: make,
             frames: Arc::new(AtomicU64::new(0)),
             total: game.attract_frame,
         };
-        let (cancel, frames, tx, rom) = (job.cancel.clone(), job.frames.clone(), self.tx.clone(), rom.to_path_buf());
-        let spawned =
-            std::thread::Builder::new().name(format!("preview {}", game.id)).spawn(move || {
-                give_back();
-                let start = Instant::now();
-                let result = prepare(game, &rom, geo, interp, &path, &cancel, &frames)
-                    .map(|(roms, state, made)| Ready { game, roms, state, made, took: start.elapsed() });
-                if !cancel.load(Ordering::Relaxed) || result.as_ref().is_ok_and(|r| r.made) {
-                    let _ = tx.send((game.id.to_string(), result));
-                }
-            });
+        let (flags, frames, tx, rom) = (job.flags.clone(), job.frames.clone(), self.tx.clone(), rom.to_path_buf());
+        let (gate, slot) = (self.gate.clone(), self.slot.clone());
+        let spawned = std::thread::Builder::new().name(format!("preview {}", game.id)).spawn(move || {
+            give_back();
+            let event = run(game, &rom, setup, &path, &flags, &frames, &slot);
+            let _sending = gate.lock().unwrap_or_else(PoisonError::into_inner);
+            // (A state that was made is reported even so: it is kept.)
+            if !flags.cancel.load(Ordering::Relaxed) || matches!(event, Some(Event::Made(..))) {
+                let _ = tx.send(Message { flags: flags.clone(), event });
+            }
+        });
         if spawned.is_ok() {
             self.jobs.push(job);
         }
     }
 
-    /// Drop the jobs that only load (nothing is selected that needs them).
-    pub fn cancel_loads(&mut self) {
-        for j in self.jobs.iter().filter(|j| !j.making) {
-            j.cancel.store(true, Ordering::Relaxed);
+    /// Cancel the jobs `which` picks, and drop what they already sent.
+    fn drop_jobs(&mut self, which: impl Fn(&Job) -> bool) {
+        let gate = self.gate.clone();
+        let _emptying = gate.lock().unwrap_or_else(PoisonError::into_inner);
+        for j in self.jobs.iter().filter(|j| which(j)) {
+            j.flags.cancel.store(true, Ordering::Relaxed);
         }
-        self.jobs.retain(|j| j.making);
+        self.jobs.retain(|j| !j.flags.cancel.load(Ordering::Relaxed));
+        self.held.extend(self.rx.try_iter());
+        self.held.retain(|m| !m.flags.cancel.load(Ordering::Relaxed));
+    }
+
+    /// The selection is now `wanted`: drop the jobs that only load, and let
+    /// those making another game's state build nothing.
+    pub fn select(&mut self, wanted: Option<&str>) {
+        for j in &self.jobs {
+            j.flags.unwanted.store(wanted != Some(&j.set), Ordering::Relaxed);
+        }
+        self.drop_jobs(|j| !j.making);
     }
 
     /// Stop everything (the launcher closed).
     pub fn cancel_all(&mut self) {
-        for j in &self.jobs {
-            j.cancel.store(true, Ordering::Relaxed);
-        }
-        self.jobs.clear();
+        self.drop_jobs(|_| true);
+        self.held.clear();
     }
 
     /// How far making `set`'s state has got (0..1), if it's being made.
@@ -134,20 +222,81 @@ impl Previews {
         self.jobs.iter().any(|j| j.set == set)
     }
 
-    /// Jobs finished since the last call. A finished state-making job
-    /// whose game isn't wanted any more has still cached it; it's reported
-    /// all the same and the caller drops what it doesn't want.
+    /// Jobs finished since the last call.
     pub fn poll(&mut self) -> Vec<Event> {
+        self.held.extend(self.rx.try_iter());
         let mut out = Vec::new();
-        while let Ok((set, result)) = self.rx.try_recv() {
-            self.jobs.retain(|j| j.set != set);
-            out.push(match result {
-                Ok(r) => Event::Ready(Box::new(r)),
-                Err(e) => Event::Failed(set, e),
-            });
+        for m in std::mem::take(&mut self.held) {
+            self.jobs.retain(|j| !Arc::ptr_eq(&j.flags.cancel, &m.flags.cancel));
+            out.extend(m.event);
         }
         out
     }
+}
+
+/// One job, on its own thread: the chips and the state, then the machine.
+/// Each step is left out once it isn't wanted.
+fn run(
+    game: &'static romset::Game,
+    rom: &Path,
+    setup: Setup,
+    path: &Path,
+    flags: &Flags,
+    frames: &AtomicU64,
+    slot: &Slot,
+) -> Option<Event> {
+    let start = Instant::now();
+    // (Before the read: a file replaced while it runs is not the one read.)
+    let stamp = files(rom, game.id);
+    let (roms, state, made) = match prepare(game, rom, setup.geo, setup.interp, path, &flags.cancel, frames) {
+        Ok(prepared) => prepared,
+        Err(e) => return Some(Event::Failed(game.id.to_string(), e)),
+    };
+    let unbuilt = || made.then(|| Event::Made(game.id, start.elapsed()));
+    let Some(taken) = slot.take(|| flags.gone()) else { return unbuilt() };
+    let t = Instant::now();
+    let mut machine = model2::Machine::new(&roms);
+    if setup.interp {
+        machine.disable_native();
+    }
+    machine.bus.geo.set_mode(setup.geo);
+    // Previews are kept light (the launcher's menus stay quick): no smooth
+    // motion, run-ahead or picture enhancements.
+    machine.bus.geo.set_smooth(false);
+    machine.bus.geo.set_keep_last(true);
+    let built = t.elapsed();
+    if flags.gone() {
+        return unbuilt();
+    }
+    let sound = match model2::load_session_parts(&mut machine, &state) {
+        Ok(sound) => sound,
+        Err(e) => {
+            // Made by another version, say: make it again.
+            let _ = std::fs::remove_file(path);
+            return made.then(|| Event::Failed(game.id.to_string(), e));
+        }
+    };
+    let live = setup.sound.then(|| {
+        let mut live = model2::audio::Live::new(&roms);
+        model2::audio::load_state(&mut live, &sound).ok().map(|()| live)
+    });
+    let loaded = t.elapsed() - built;
+    // (Never `None`: no JIT was enabled.)
+    let machine = model2::Built::new(machine)?;
+    Some(Event::Ready(Box::new(Ready {
+        game,
+        roms,
+        rom: rom.to_path_buf(),
+        stamp,
+        machine,
+        live: live.flatten(),
+        geo: setup.geo,
+        made,
+        took: start.elapsed(),
+        built,
+        loaded,
+        _slot: taken,
+    })))
 }
 
 /// Make the allocator give a preview's memory back when it is dropped. A
@@ -257,9 +406,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// The size and time of each file `set` may be loaded from: its own and its
 /// title's, as archives or a folder.
-type Files = Vec<Option<(u64, std::time::SystemTime)>>;
+pub type Files = Vec<Option<(u64, std::time::SystemTime)>>;
 
-fn files(rom: &std::path::Path, set: &str) -> Files {
+pub fn files(rom: &std::path::Path, set: &str) -> Files {
     [set, romset::variants::title_of(set)]
         .iter()
         .flat_map(|id| [format!("{id}.zip"), format!("{id}.7z"), id.to_string()])
@@ -331,5 +480,88 @@ mod failed_tests {
         failed.clear();
         assert!(!failed.still("stcc", &rom));
         std::fs::remove_dir_all(&rom).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+
+    #[test]
+    fn one_built_machine_at_a_time_and_a_waiter_gives_up() {
+        let slot = Slot::default();
+        let first = slot.take(|| false).unwrap();
+        let waiting = std::sync::atomic::AtomicU32::new(0);
+        assert!(slot.take(|| waiting.fetch_add(1, Ordering::Relaxed) == 3).is_none(), "taken");
+        drop(first);
+        assert!(slot.take(|| false).is_some(), "free again");
+    }
+
+    #[test]
+    fn what_was_cancelled_never_arrives() {
+        let mut p = Previews::default();
+        let job = |set: &str, making| Job {
+            set: set.to_string(),
+            flags: Flags::default(),
+            making,
+            frames: Default::default(),
+            total: 1,
+        };
+        p.jobs = vec![job("a", false), job("b", true)];
+        for j in &p.jobs {
+            let event = Some(Event::Failed(j.set.clone(), "x".into()));
+            p.tx.send(Message { flags: j.flags.clone(), event }).unwrap();
+        }
+        // Moving on: the loading job's result goes, the maker is kept.
+        p.select(Some("c"));
+        assert!(!p.pending("a") && p.pending("b"));
+        assert!(p.jobs[0].flags.gone() && !p.jobs[0].flags.cancel.load(Ordering::Relaxed));
+        p.select(Some("b"));
+        assert!(!p.jobs[0].flags.gone(), "wanted again");
+        assert!(matches!(&p.poll()[..], [Event::Failed(set, _)] if set == "b"));
+        p.jobs = vec![job("a", true)];
+        p.tx.send(Message { flags: p.jobs[0].flags.clone(), event: None }).unwrap();
+        p.cancel_all();
+        assert!(p.poll().is_empty() && !p.pending("a"));
+    }
+
+    /// A real game, if its ROM is here: the machine arrives built and at its
+    /// attract frame, and Play pressed on the way leaves nothing behind.
+    #[test]
+    fn a_job_hands_over_a_machine_at_the_attract_frame() {
+        let rom = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom"));
+        let game = romset::games::find("daytona").unwrap();
+        if !rom.join("daytona.zip").is_file() {
+            return eprintln!("no rom/daytona.zip: skipped");
+        }
+        let dir = std::env::temp_dir().join(format!("remodel-preview-{}", std::process::id()));
+        let path = dir.join("state.save");
+        let setup = Setup { geo: model2::geo::GeoMode::Native, interp: false, sound: true };
+        let slot = Slot::default();
+        // (A short way in, so that the test is quick.)
+        let roms = romset::RomSet::load(game, rom, false).unwrap();
+        let mut machine = model2::Machine::new(&roms);
+        for _ in 0..3 {
+            machine.run_slice(u64::MAX).unwrap();
+        }
+        let frames = machine.frames;
+        let live = model2::audio::Live::new(&roms);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, model2::save_session_parts(&mut machine, Some(state::to_bytes(&live)))).unwrap();
+        let counted = AtomicU64::new(0);
+        let event = run(game, rom, setup, &path, &Flags::default(), &counted, &slot);
+        let Some(Event::Ready(r)) = event else { panic!("no machine") };
+        assert_eq!((r.live.is_some(), r.made), (true, false));
+        assert!(slot.take(|| true).is_none() && slot.0.load(Ordering::Relaxed), "held with the machine");
+        {
+            let taken = *r;
+            assert_eq!(taken.machine.take().frames, frames);
+        }
+        assert!(!slot.0.load(Ordering::Relaxed));
+        // Cancelled: nothing is built.
+        let gone = Flags::default();
+        gone.cancel.store(true, Ordering::Relaxed);
+        assert!(run(game, rom, setup, &path, &gone, &counted, &slot).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

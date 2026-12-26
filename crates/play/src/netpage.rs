@@ -6,8 +6,9 @@
 //! over as `Action::PlayNet`.
 
 use crate::focus::Focus;
+use crate::kit::spec::{Entry, Row, SidePanel};
+use crate::kit::{Event, Input, Kit, Layout, Screen, Source};
 use crate::launcher::{Action, Nav};
-use crate::look::pal;
 use crate::menu;
 use crate::theme::{self, Chip};
 use egui::vec2;
@@ -49,6 +50,61 @@ pub struct NetPage {
     pub free_play: bool,
     /// The host's input delay D (`net_delay` setting): 0 Automatic (follows the network), else fixed.
     pub net_delay: u8,
+    /// Draws the lobby, on the kit's side panel.
+    pub kit: Kit,
+    /// The pad was used last: its buttons are the ones named.
+    pub pad_used: bool,
+    /// This frame's presses came from the keyboard.
+    pub from_keys: bool,
+}
+
+/// The kit for the lobby, on Start: the rows over it only say things.
+fn lobby_kit() -> Kit {
+    let mut kit = Kit::default();
+    kit.focus("start");
+    kit
+}
+
+/// The lobby: how to get in, who is in, Start.
+fn lobby(
+    game: &str,
+    names: &[String],
+    trips: &[Option<f32>],
+    (address, port): (&str, u16),
+    max: usize,
+    starting: bool,
+    note: Option<&str>,
+) -> Screen {
+    let own = names.first().map_or("", String::as_str);
+    let mut lead = format!(
+        "Waiting for players. They choose Join a network game and pick {own}'s game, or type this address.\n\n\
+         If they can't join, allow UDP port {port} in your firewall."
+    );
+    if let Some(note) = note {
+        lead = format!("{note}\n\n{lead}");
+    }
+    let mut how = vec![Entry::Row(Row::info("address", "Address", address))];
+    let players = names.iter().enumerate().map(|(i, name)| {
+        let value = match i.checked_sub(1) {
+            None => "you".to_string(),
+            Some(j) => trips.get(j).copied().flatten().map_or(String::new(), |r| format!("{r:.0} ms")),
+        };
+        Entry::Row(Row::info(&format!("player{i}"), name, &value))
+    });
+    how.extend(players);
+    let count = format!("{} of {max}", names.len());
+    let start = match starting {
+        true => Row::info("starting", "Starting...", ""),
+        false => Row::action("start", "Start the game", &count, false),
+    };
+    let panel = SidePanel {
+        game: game.to_string(),
+        heading: "Host a network game".into(),
+        lead,
+        blocks: vec![how, vec![Entry::Row(start)]],
+        ..SidePanel::default()
+    };
+    Screen { layout: Layout::Side(panel), over: None }
 }
 
 fn play_of(game: &romset::Game) -> &'static romset::LinkPlay {
@@ -118,6 +174,9 @@ impl NetPage {
             note: None,
             free_play: false,
             net_delay: 0,
+            kit: lobby_kit(),
+            pad_used: false,
+            from_keys: false,
         }
     }
 
@@ -139,6 +198,9 @@ impl NetPage {
             note: None,
             free_play: false,
             net_delay: 0,
+            kit: lobby_kit(),
+            pad_used: false,
+            from_keys: false,
         }
     }
 
@@ -160,6 +222,14 @@ impl NetPage {
                 self.state = NetState::Join { join: Box::new(join), status: "Connecting".into(), names: Vec::new() };
             }
             Err(e) => self.note = Some(e),
+        }
+    }
+
+    /// The port this page hosted on, for the launcher to know its own game by.
+    pub fn hosted(&self) -> Option<u16> {
+        match &self.state {
+            NetState::Host { host, .. } => Some(host.local_addr().port()),
+            _ => None,
         }
     }
 
@@ -189,6 +259,10 @@ impl NetPage {
                     HostStatus::Ready(s, p) => ready = Some((s, p)),
                     HostStatus::Failed(e) => fail = Some(e),
                     _ => {}
+                }
+                // As the start will have it: the suggestion within Automatic's range.
+                if self.net_delay == 0 {
+                    host.set_auto_delay(Some((linknet::AUTO_MIN, linknet::AUTO_MAX)));
                 }
                 // With the round trips measured (so D is picked from them).
                 let measured = host.joiners().iter().all(|(_, r)| r.is_some());
@@ -246,138 +320,118 @@ impl NetPage {
 
         let hints = [(Chip::A, "Choose"), (Chip::B, "Back"), (Chip::Key("Esc"), "Close")];
         let heading = match &self.state {
-            NetState::Host { .. } => "Host a network game",
+            NetState::Host { .. } => "",
             NetState::Pick { .. } | NetState::Join { .. } | NetState::Failed(_) => "Join a network game",
         };
         let spec = menu::PanelSpec { game: self.game.title, heading, back: true, extra_h: 0.0 };
-        let cfg_name = self.cfg.max_hosts;
-        let NetPage { focus, state, note, net_delay, .. } = self;
+        if let NetState::Host { host, lan, starting } = &self.state {
+            let names = host.names();
+            let trips: Vec<Option<f32>> = host.joiners().iter().map(|j| j.1).collect();
+            let port = host.local_addr().port();
+            let screen = lobby(
+                self.game.title,
+                &names,
+                &trips,
+                (&format!("{lan}:{port}"), port),
+                self.cfg.max_hosts,
+                *starting,
+                self.note.as_deref(),
+            );
+            self.kit.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
+            let pad: Vec<(Nav, bool)> = navs.iter().map(|&n| (n, false)).collect();
+            let input = Input { pad: &pad, from_keys: self.from_keys, ..Input::default() };
+            back = false;
+            for event in self.kit.show(ctx, &screen, &input).events {
+                match event {
+                    Event::Back | Event::Close => back = true,
+                    Event::Activate(id) if id == "start" => {
+                        if names.len() < 2 {
+                            self.note = Some("Wait for another player to join first.".into());
+                        } else {
+                            do_start = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let NetPage { focus, state, note, .. } = self;
+        let hosting = matches!(state, NetState::Host { .. });
         let mut found_pick: Option<String> = None;
         let mut state_back = false;
-        back |= menu::side_panel(ctx, &spec, &hints, |ui, reg| {
-            let s = theme::scale(ui.ctx());
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(24.0 * s, 0.0))), |ui| {
-                ui.add_space(12.0 * s);
-                let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(pal().text_2);
-                match state {
-                    NetState::Host { host, lan, starting } => {
-                        ui.label(dim("Tell the other players this address (they choose Join a network game):".into()));
-                        ui.add_space(6.0 * s);
-                        let port = host.local_addr().port();
-                        ui.label(theme::heading(ui.ctx(), &format!("{lan}:{port}"), 30.0));
-                        ui.add_space(10.0 * s);
-                        ui.label(dim(format!("Players: {} of {}", host.players(), cfg_name)));
-                        ui.label(
-                            egui::RichText::new(format!("1. {} (you, the master, CAR 1)", host.names()[0]))
-                                .size(15.0 * s)
-                                .color(pal().text),
-                        );
-                        for (i, (name, rtt)) in host.joiners().iter().enumerate() {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{}. {name}   {}",
-                                    i + 2,
-                                    rtt.map_or(String::new(), |r| format!("{r:.0} ms round trip"))
-                                ))
-                                .size(15.0 * s)
-                                .color(pal().text),
-                            );
-                        }
-                        ui.add_space(8.0 * s);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Needs UDP port {port} reachable from the other machines (a firewall may need it opened). \
-                                 {}",
-                                if *net_delay == 0 {
-                                    // As the start will have it: the suggestion within Automatic's range.
-                                    host.set_auto_delay(Some((linknet::AUTO_MIN, linknet::AUTO_MAX)));
-                                    format!(
-                                        "The input delay starts from the measured round trip (D = {} now) and follows the network while you play ({} delay profile; the host's --net-delay sharp|smooth chooses).",
-                                        host.suggest_delay(),
-                                        host.delay_profile().name()
-                                    )
-                                } else {
-                                    format!("The input delay is fixed at D = {} frames (a game setting).", net_delay)
-                                }
-                            ))
-                            .size(13.0 * s)
-                            .color(pal().text_dim),
-                        );
-                        ui.add_space(12.0 * s);
-                        if *starting {
-                            ui.label(dim("Starting...".into()));
-                        } else if focus.menu_row(ui, "Start the game", &format!("{} {}", host.players(), if host.players() == 1 { "player" } else { "players" })) {
-                            if host.players() < 2 {
-                                *note = Some("Wait for another player to join first.".into());
-                            } else {
-                                do_start = true;
-                            }
-                        }
-                    }
-                    NetState::Pick { addr, list, .. } => {
-                        ui.label(dim("The host's address, shown on its screen:".into()));
-                        ui.add_space(6.0 * s);
-                        let edit = egui::TextEdit::singleline(addr)
-                            .hint_text("192.168.1.20:47890")
-                            .desired_width(f32::INFINITY)
-                            .font(egui::FontId::new(18.0 * s, egui::FontFamily::Proportional));
-                        let r = ui.add(edit);
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        ui.add_space(8.0 * s);
-                        if focus.menu_row(ui, "Connect", "") || enter {
-                            do_connect = Some(addr.clone());
-                        }
-                        ui.add_space(14.0 * s);
-                        ui.label(dim(if list.is_empty() {
-                            "Looking for hosts on this network...".to_string()
-                        } else {
-                            "Found on this network:".to_string()
-                        }));
-                        for (f, why) in list.iter() {
-                            let title = format!("{} · {}", f.name, game_title(&f.game));
-                            let sub = match why {
-                                Some(w) => format!("Can't join: {w}"),
-                                None => format!("{} of {} players · {}", f.players, f.max, f.addr),
-                            };
-                            ui.add_enabled_ui(why.is_none(), |ui| {
-                                if focus.menu_row2(ui, f.addr, &title, &sub) {
-                                    found_pick = Some(f.addr.to_string());
-                                }
-                            });
-                        }
-                    }
-                    NetState::Join { status, names, .. } => {
-                        ui.label(dim(status.clone()));
-                        if !names.is_empty() {
+        back |= !hosting
+            && menu::side_panel(ctx, &spec, &hints, |ui, reg| {
+                let s = theme::scale(ui.ctx());
+                ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(24.0 * s, 0.0))), |ui| {
+                    ui.add_space(12.0 * s);
+                    let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(crate::look::pal().text_2);
+                    match state {
+                        // (Drawn by the kit, above.)
+                        NetState::Host { .. } => {}
+                        NetState::Pick { addr, list, .. } => {
+                            ui.label(dim("The host's address, shown on its screen:".into()));
+                            ui.add_space(6.0 * s);
+                            let edit = egui::TextEdit::singleline(addr)
+                                .hint_text("192.168.1.20:47890")
+                                .desired_width(f32::INFINITY)
+                                .font(egui::FontId::new(18.0 * s, egui::FontFamily::Proportional));
+                            let r = ui.add(edit);
+                            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                             ui.add_space(8.0 * s);
-                            for (i, n) in names.iter().enumerate() {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{}. {n}{}",
-                                        i + 1,
-                                        if i == 0 { "  (host)" } else { "" }
-                                    ))
-                                    .size(15.0 * s)
-                                    .color(pal().text),
-                                );
+                            if focus.menu_row(ui, "Connect", "") || enter {
+                                do_connect = Some(addr.clone());
+                            }
+                            ui.add_space(14.0 * s);
+                            ui.label(dim(if list.is_empty() {
+                                "Looking for hosts on this network...".to_string()
+                            } else {
+                                "Found on this network:".to_string()
+                            }));
+                            for (f, why) in list.iter() {
+                                let title = format!("{} · {}", f.name, game_title(&f.game));
+                                let sub = match why {
+                                    Some(w) => format!("Can't join: {w}"),
+                                    None => format!("{} of {} players · {}", f.players, f.max, f.addr),
+                                };
+                                ui.add_enabled_ui(why.is_none(), |ui| {
+                                    if focus.menu_row2(ui, f.addr, &title, &sub) {
+                                        found_pick = Some(f.addr.to_string());
+                                    }
+                                });
+                            }
+                        }
+                        NetState::Join { status, names, .. } => {
+                            ui.label(dim(status.clone()));
+                            if !names.is_empty() {
+                                ui.add_space(8.0 * s);
+                                for (i, n) in names.iter().enumerate() {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}. {n}{}",
+                                            i + 1,
+                                            if i == 0 { "  (host)" } else { "" }
+                                        ))
+                                        .size(15.0 * s)
+                                        .color(crate::look::pal().text),
+                                    );
+                                }
+                            }
+                        }
+                        NetState::Failed(e) => {
+                            ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(crate::look::pal().yellow));
+                            ui.add_space(12.0 * s);
+                            if focus.menu_row(ui, "Back", "") {
+                                state_back = true;
                             }
                         }
                     }
-                    NetState::Failed(e) => {
-                        ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(pal().yellow));
-                        ui.add_space(12.0 * s);
-                        if focus.menu_row(ui, "Back", "") {
-                            state_back = true;
-                        }
+                    if let Some(n) = note.as_ref() {
+                        ui.add_space(8.0 * s);
+                        ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(crate::look::pal().yellow));
                     }
-                }
-                if let Some(n) = note.as_ref() {
-                    ui.add_space(8.0 * s);
-                    ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(pal().yellow));
-                }
+                });
+                false
             });
-            false
-        });
         self.focus.end();
         if let Some(a) = found_pick {
             do_connect = Some(a);
@@ -404,5 +458,21 @@ impl NetPage {
             self.close();
         }
         back || state_back
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lobby_says_how_to_join_in_the_player_s_words() {
+        let names = vec!["Sam".to_string(), "Kim".to_string()];
+        let screen = lobby("Daytona USA", &names, &[Some(23.0)], ("10.0.0.2:47890", 47890), 2, false, None);
+        let Layout::Side(panel) = &screen.layout else { panic!() };
+        assert!(panel.lead.contains("pick Sam's game"), "{}", panel.lead);
+        assert!(panel.lead.contains("UDP port 47890"));
+        let said = format!("{panel:?}");
+        assert!(!said.contains("master") && !said.contains("delay") && said.contains("23 ms"), "{said}");
     }
 }

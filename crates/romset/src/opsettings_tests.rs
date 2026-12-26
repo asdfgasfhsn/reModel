@@ -98,3 +98,37 @@ fn a_version_with_no_measured_layout_has_no_table() {
     assert!(table("daytonas").is_none());
     assert!(table("indy500d").is_none());
 }
+
+#[test]
+fn every_row_offered_says_what_it_does() {
+    for t in crate::games::opsettings::TABLES {
+        for s in t.offered().filter(|s| s.id != "cab-free-play") {
+            assert!(!crate::games::opsettings::says(t.id, s.id).is_empty(), "{} {}", t.id, s.id);
+        }
+    }
+}
+
+/// Desert's levels are shown easiest first: "Monkey", stored above Hardest,
+/// plays easier than Easy. What each writes is what it always wrote.
+#[test]
+fn deserts_easiest_level_is_shown_first_and_writes_the_same() {
+    let t = TABLES.iter().find(|t| t.id == "desert").unwrap();
+    for s in t.offered().filter(|s| s.id.starts_with("cab-difficulty")) {
+        let choices = s.choices();
+        let shown: Vec<&str> = choices.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(shown, ["Monkey", "Easy", "Normal", "Hard", "Hardest"]);
+        let stored: Vec<u8> = choices.iter().map(|c| c.1[0].v).collect();
+        assert_eq!(stored, [4, 0, 1, 2, 3]);
+    }
+}
+
+/// Difficulty does work in both, once the cabinet has been played
+/// (docs/games/vf2.md): the row is offered and says so.
+#[test]
+fn vf2_and_fvipers_offer_difficulty_and_say_when_it_shows() {
+    for id in ["vf2", "fvipers"] {
+        let t = TABLES.iter().find(|t| t.id == id).unwrap();
+        assert!(t.offered().any(|s| s.id == "cab-difficulty"), "{id}");
+        assert!(crate::games::opsettings::says(id, "cab-difficulty").contains("played for a while"), "{id}");
+    }
+}

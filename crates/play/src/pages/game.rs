@@ -43,7 +43,7 @@ fn own_record(cx: &Cx, out: &mut Out, rows: &mut Vec<Entry>) {
         let id = setting.id;
         let choices = setting.choices().into_iter().map(|c| c.0).enumerate().collect();
         let help = match setting.help {
-            "" => "The cabinet's own setting, as its test menu has it. Used from the game's next start.",
+            "" => romset::games::opsettings::says(game.id, id),
             help => help,
         };
         rows.push(out.pick(cx, (id, setting.name), &[], choices, &at, help, move |t, n| t.cab = Some((id, n))));

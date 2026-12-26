@@ -83,6 +83,8 @@ pub struct Channel {
     /// The picture's width over its height.
     pub aspect: f32,
     pub live: Option<Live>,
+    /// The picture of the game just left, going from its screen.
+    pub gone: Option<Live>,
     /// The row: how many places from the chosen game, and what stands there.
     pub row: Vec<(i32, Item)>,
     /// Counts the steps along the row, so a step can be told from a jump.
@@ -101,6 +103,9 @@ pub struct Channel {
     /// The header's and title's opacity, which the title block here leaves
     /// alone: nothing of it lies over the picture.
     pub shown: f32,
+    /// The chosen picture is elsewhere, on its way here: its screen stands
+    /// empty.
+    pub away: bool,
 }
 
 /// What the row keeps between frames.
@@ -155,6 +160,9 @@ impl Row {
         }
     }
 }
+
+/// How long the live picture takes to leave a screen that turns away.
+const GOING: f64 = 0.12;
 
 /// Where the picture is, in the pane between the header and the hint bar.
 pub fn screen_rect(pane: Rect, aspect: f32) -> Rect {
@@ -640,6 +648,13 @@ pub(super) fn draw(
             let colour = pal().block.gamma_multiply(slot.alpha * closeness);
             p.add(Shape::convex_polygon(block, colour, Stroke::NONE));
         }
+        // (A picture on its way here has only its place's edge: a black
+        // screen would read as one that failed.)
+        if c.away && k == 0 {
+            let edge = pen::white((60.0 * slot.alpha) as u8);
+            p.add(Shape::closed_line(outline, Stroke::new(1.0 * s, edge)));
+            continue;
+        }
         if mounted {
             p.add(Shape::convex_polygon(outline.clone(), pal().panel.gamma_multiply(slot.alpha), Stroke::NONE));
             slot.size -= vec2(16.0, 16.0) * s * closeness;
@@ -698,6 +713,15 @@ pub(super) fn draw(
                     let glow = add((1.0 - tune) * 0.8 * shown);
                     p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), down, uv, |_, _| glow)));
                 }
+            }
+        }
+        // The picture just left turns away with its screen into its poster.
+        if let Some(l) = c.gone.filter(|l| l.set == item.set && k != 0) {
+            let left = 1.0 - ((now - row.turned_at) / GOING) as f32;
+            if left > 0.0 && !reduced {
+                let shade = tone(1.0, l.alpha * left.min(1.0));
+                p.add(Shape::mesh(face(&slot, eye, l.texture, (0.0, 1.0), (0.0, 1.0), l.uv, |_, _| shade)));
+                ctx.request_repaint();
             }
         }
         // The screen's light on the near side of a poster beside it.
@@ -793,8 +817,8 @@ fn title_block(
     navs: &mut Vec<Nav>,
 ) {
     let narrow = pane.width() / s < 1100.0;
-    let width = (right - left).min(1060.0 * s);
-    let x0 = (left + right) / 2.0 - width / 2.0;
+    // (On the frame's edges, as every other place is, whatever the shape.)
+    let (x0, width) = (left, right - left);
     let top = screen.bottom() + 34.0 * s;
     let bottom = (top + 118.0 * s).min(pane.bottom());
     let block = Rect::from_min_max(pos2(x0, top), pos2(x0 + width, bottom));
