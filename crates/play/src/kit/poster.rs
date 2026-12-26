@@ -26,17 +26,15 @@ const FOCUS_MORE: f32 = 24.0;
 const NEARLY: f32 = 0.85;
 const SPREAD: f32 = 0.35;
 const RADIUS: f32 = 4.0;
-/// The narrowest tile, in pixels, whose lettered title can be read.
-const LETTERED_FROM: f32 = 110.0;
+/// The narrowest tile, in the screen's own pixels, whose lettered title can be
+/// read: the Wall scrolls before it draws one smaller.
+pub const LETTERED_PX: f32 = 110.0;
 
 /// One tile's content.
 #[derive(Clone, Debug, Default)]
 pub struct Tile {
     /// The cover, or the placeholder poster; None until it is decoded.
     pub art: Option<TextureId>,
-    /// The same without the title lettered on it, drawn where the tile is too
-    /// small for that to be read (the Wall's line names the focused game).
-    pub small: Option<TextureId>,
     /// Set where the game has no cover of its own.
     pub title: Option<String>,
     /// A line at the foot under a title (the year).
@@ -69,10 +67,11 @@ fn spread(cols: usize, w: f32, aw: f32) -> f32 {
 
 /// Tiles for all `n` in an area `aw` by `ah` design points, its left edge
 /// the first column's: near the largest that show them all, of those the
-/// layout with the fullest last row and width. Never narrower than
-/// [`MIN_W`], below which the rows scroll.
-pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
+/// layout with the fullest last row and width. Never narrower than `min`
+/// (and [`MIN_W`]), below which the rows scroll.
+pub fn fit(n: usize, aw: f32, ah: f32, min: f32) -> Fit {
     let n = n.max(1);
+    let min = min.clamp(MIN_W, MAX_W);
     let width = |cols: usize| {
         let rows = n.div_ceil(cols);
         let wide = (aw - (cols - 1) as f32 * GAP) / cols as f32;
@@ -80,9 +79,11 @@ pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
         wide.min(tall).min(MAX_W)
     };
     let most = (1..=n.min(64)).map(width).fold(0.0, f32::max);
-    if most < MIN_W {
-        let cols = (((aw + GAP) / (MIN_W + GAP)) as usize).max(1);
-        return Fit { w: MIN_W, gap: spread(cols, MIN_W, aw), cols, rows: n.div_ceil(cols), scroll: true };
+    if most < min {
+        // As many columns as there is width for, stretched to fill it.
+        let cols = (((aw + GAP) / (min + GAP)) as usize).max(1);
+        let w = ((aw - (cols - 1) as f32 * GAP) / cols as f32).min(MAX_W);
+        return Fit { w, gap: spread(cols, w, aw), cols, rows: n.div_ceil(cols), scroll: true };
     }
     // How far a layout is from whole: the last row's empty part, a row that
     // stops short of the edge, and the size given up.
@@ -94,7 +95,7 @@ pub fn fit(n: usize, aw: f32, ah: f32) -> Fit {
         (1.0 - last as f32 / cols as f32) + open + 0.5 * (1.0 - w / most)
     };
     let cols = (1..=n.min(64))
-        .filter(|&c| width(c) >= NEARLY * most && width(c) >= MIN_W)
+        .filter(|&c| width(c) >= NEARLY * most && width(c) >= min)
         // (Ties: the fewer rows.)
         .min_by(|&a, &b| short(a).total_cmp(&short(b)).then(b.cmp(&a)))
         .unwrap_or(1);
@@ -114,8 +115,7 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     pen.painted(r);
     let radius = RADIUS * pen.s;
     pen.p.rect_filled(r, radius, Color32::from_rgb(12, 18, 32));
-    let narrow = r.width() * pen.p.ctx().pixels_per_point() < LETTERED_FROM;
-    if let Some(texture) = tile.small.filter(|_| narrow).or(tile.art) {
+    if let Some(texture) = tile.art {
         pen.p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
     let Some(title) = &tile.title else { return };
@@ -165,27 +165,27 @@ mod tests {
     fn every_game_fits_until_tiles_would_be_under_48() {
         for n in 1..=300 {
             for area in [AREA, (896.0, 510.0), (1440.0, 473.0)] {
-                let f = fit(n, area.0, area.1);
+                let f = fit(n, area.0, area.1, MIN_W);
                 inside(n, f, area);
                 assert!((MIN_W..=MAX_W).contains(&f.w), "{n}: {f:?}");
             }
         }
-        assert!(!fit(100, AREA.0, AREA.1).scroll && fit(300, AREA.0, AREA.1).scroll);
-        assert_eq!(fit(1, AREA.0, AREA.1), Fit { w: MAX_W, gap: GAP, cols: 1, rows: 1, scroll: false });
-        assert_eq!(fit(4, AREA.0, AREA.1).rows, 1);
+        assert!(!fit(100, AREA.0, AREA.1, MIN_W).scroll && fit(300, AREA.0, AREA.1, MIN_W).scroll);
+        assert_eq!(fit(1, AREA.0, AREA.1, MIN_W), Fit { w: MAX_W, gap: GAP, cols: 1, rows: 1, scroll: false });
+        assert_eq!(fit(4, AREA.0, AREA.1, MIN_W).rows, 1);
         // A filter's fewer games get larger tiles.
-        assert!(fit(27, AREA.0, AREA.1).w > 1.3 * fit(96, AREA.0, AREA.1).w);
+        assert!(fit(27, AREA.0, AREA.1, MIN_W).w > 1.3 * fit(96, AREA.0, AREA.1, MIN_W).w);
     }
 
     #[test]
     fn no_tile_is_left_alone_and_a_full_row_reaches_both_edges() {
         // Nine racing games at 21:9, and all 31 at 4:3.
         for (n, area) in [(9, (1440.0, 473.0)), (9, AREA), (31, (896.0, 510.0)), (31, AREA), (31, (1440.0, 473.0))] {
-            let f = fit(n, area.0, area.1);
+            let f = fit(n, area.0, area.1, MIN_W);
             assert!(last_row(n, f) * 2 >= f.cols, "{n} in {area:?}: {f:?}");
         }
         for (n, area) in [(31, AREA), (31, (896.0, 510.0)), (100, AREA), (400, AREA)] {
-            let f = fit(n, area.0, area.1);
+            let f = fit(n, area.0, area.1, MIN_W);
             let used = f.cols as f32 * (f.w + f.gap) - f.gap;
             assert!((area.0 - used).abs() < 1.0, "{n} in {area:?} leaves {} {f:?}", area.0 - used);
         }
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn nine_games_are_five_and_four_where_no_row_of_them_fills_the_width() {
-        let f = fit(9, AREA.0, AREA.1);
+        let f = fit(9, AREA.0, AREA.1, MIN_W);
         assert_eq!((f.cols, f.rows, f.gap), (5, 2, GAP), "{f:?}");
     }
 
@@ -213,5 +213,23 @@ mod tests {
             assert!(over < 0.2 * w, "{w}: covers {over}");
             assert!(focus_scale(w) >= (1.0 + FOCUS_MORE / w).min(FOCUS));
         }
+    }
+
+    #[test]
+    fn no_tile_is_under_the_narrowest_asked_for() {
+        for min in [73.0, 103.2, 110.0, 130.0] {
+            for n in [1, 9, 31, 96] {
+                for area in [AREA, (920.0, 490.0), (1440.0, 473.0), (300.0, 200.0)] {
+                    let f = fit(n, area.0, area.1, min);
+                    inside(n, f, area);
+                    assert!(f.w >= min - 0.01, "{n} in {area:?} over {min}: {f:?}");
+                    let full = f.cols as f32 * (f.w + f.gap) - f.gap;
+                    assert!(!f.scroll || (area.0 - full).abs() < 1.0 || f.w == MAX_W, "{f:?}");
+                }
+            }
+        }
+        // 31 games at 1024x768: eight across, scrolling.
+        let f = fit(31, 920.0, 490.0, LETTERED_PX / (768.0 / 720.0));
+        assert_eq!((f.cols, f.scroll), (8, true), "{f:?}");
     }
 }
