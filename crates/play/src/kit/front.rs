@@ -102,6 +102,8 @@ pub enum Event {
     Banner,
     /// A row of Together: its list and place in it.
     Row(usize, usize),
+    /// The wheel over a row of Together: the band, and the notches.
+    Scroll(usize, i32),
     /// How the Wall was packed.
     Packed {
         cols: usize,
@@ -283,7 +285,18 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
     match body {
         Body::Channel(c) => channel(cx, ui, c, pane, edges, out),
         Body::Wall(w) => wall(cx, ui, w, pane, edges, out),
-        Body::Together(t) => super::together::draw(&mut cx.st.together, cx.log, ui, cx.s, t, pane, edges, out),
+        Body::Together(t) => {
+            let bands = super::together::draw(&mut cx.st.together, cx.log, ui, cx.s, t, pane, edges, out);
+            // The wheel steps along the row under the pointer.
+            for (band, r) in bands.into_iter().enumerate() {
+                if !cx.inert && ui.rect_contains_pointer(r) {
+                    let turned = notches(cx, ui, |d| d.x + d.y);
+                    if turned != 0 {
+                        out.push(Event::Scroll(band, turned));
+                    }
+                }
+            }
+        }
         Body::Settings => {
             let s = cx.s;
             let pen = Pen::new(ui, s, cx.log);

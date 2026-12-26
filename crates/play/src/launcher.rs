@@ -294,6 +294,8 @@ pub(crate) enum Click {
     LanJoin,
     /// A row of Together: its list and place in it.
     TogetherRow((usize, usize)),
+    /// The wheel over a row of Together: the band, and the notches.
+    TogetherScroll(usize, i32),
     /// A on Together's focus.
     TogetherChoose,
     /// On the page: back a level, or to the games.
@@ -1277,6 +1279,7 @@ impl Launcher {
             }
             Click::LanJoin => self.join_found(0, actions),
             Click::TogetherRow(at) => self.together_click(at, view, actions),
+            Click::TogetherScroll(row, turned) => self.together_scroll(row, turned),
             Click::TogetherChoose => self.together_choose(view, actions),
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),

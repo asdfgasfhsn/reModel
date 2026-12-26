@@ -233,7 +233,7 @@ pub(super) fn draw(
     pane: Rect,
     edges: (f32, f32),
     out: &mut Vec<Event>,
-) {
+) -> [Rect; 3] {
     let ctx = ui.ctx().clone();
     let (now, reduced) = (ctx.input(|i| i.time), motion::reduced(&ctx));
     let lobby_h = if t.hosts.is_empty() { QUIET_H } else { HOSTS_H };
@@ -285,6 +285,7 @@ pub(super) fn draw(
         let large = if i == 0 { 1.0 - grown } else { grown };
         shelf(log, ui, s, t, row, areas[row], edges, at, large, out);
     }
+    areas
 }
 
 /// The games hosted on the network: a card each, or a quiet line. `at`: the

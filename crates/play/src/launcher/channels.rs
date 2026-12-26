@@ -164,6 +164,7 @@ impl Launcher {
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
                 Event::Row(row, col) => clicks.push(Click::TogetherRow((row, col))),
+                Event::Scroll(row, turned) => clicks.push(Click::TogetherScroll(row, turned)),
                 Event::Packed { .. } => {}
             }
         }

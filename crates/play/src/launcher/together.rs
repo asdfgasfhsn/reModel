@@ -132,6 +132,18 @@ impl Launcher {
         }
     }
 
+    /// The wheel over a row: the focus goes along it (up as Left), and
+    /// nothing is chosen.
+    pub(super) fn together_scroll(&mut self, row: usize, turned: i32) {
+        self.together_settle();
+        let Some(len) = self.together_lens().get(row).copied().filter(|&n| n > 0) else { return };
+        let col = self.together_cols[row].saturating_add_signed(-(turned as isize));
+        self.together_row = row;
+        self.together_cols[row] = col.min(len - 1);
+        self.together_host = None;
+        self.together_settle();
+    }
+
     /// Choose what has the focus: a join, a game's panel, or the Players
     /// screen.
     pub(super) fn together_choose(&mut self, view: &View, actions: &mut Vec<Action>) {
@@ -408,4 +420,62 @@ mod tests {
             assert_eq!(first > rest + 1.0, !reduced, "reduced {reduced}: {first} {rest}");
         }
     }
+
+    fn wheel(r: &mut Rig, at: egui::Pos2, points: f32) {
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, points),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        r.frame(&[], vec![wheel]);
+        r.press(0, Nav::Down);
+    }
+
+    #[test]
+    fn the_wheel_goes_along_the_row_under_the_pointer_and_chooses_nothing() {
+        let mut r = rig(&["daytona", "srallyc", "vf2"]);
+        let (w, h) = (r.size.x, r.size.y);
+        // Low on the screen: the second shelf, which has the focus then.
+        let second = egui::pos2(w / 2.0, h * 0.82);
+        wheel(&mut r, second, -40.0);
+        assert_eq!(r.l.together_cursor(), (2, 1));
+        wheel(&mut r, second, -400.0);
+        assert_eq!(r.l.together_cursor().0, 2);
+        let end = r.l.together_cursor().1;
+        wheel(&mut r, second, -40.0);
+        assert_eq!(r.l.together_cursor(), (2, end), "the end stays put, and is not chosen");
+        wheel(&mut r, second, 40.0);
+        assert_eq!(r.l.together_cursor(), (2, end - 1));
+        assert!(r.l.page.is_none() && r.actions.is_empty());
+    }
+
+    #[test]
+    fn a_click_on_a_poster_at_the_faded_edge_brings_it_to_the_middle() {
+        let ids: Vec<&str> = romset::games::ALL.iter().map(|g| g.id).collect();
+        let mut r = rig(&ids);
+        let at = egui::pos2(r.size.x * 0.935, r.size.y * 0.4);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![click(true)]);
+        r.frame(&[], vec![click(false)]);
+        r.press(0, Nav::Down);
+        let (band, col) = r.l.together_cursor();
+        assert_eq!(band, 1);
+        assert!(col > 1, "the poster at the right edge: {col}");
+        assert!(r.l.page.is_none() && r.actions.is_empty(), "lit, not chosen");
+        // The same place now holds one further along: it was moved in.
+        r.frame(&[], vec![click(true)]);
+        r.frame(&[], vec![click(false)]);
+        r.press(0, Nav::Down);
+        assert!(r.l.together_cursor().1 > col, "the row moved along under the pointer");
+    }
+
 }

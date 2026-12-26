@@ -1961,7 +1961,9 @@ panel, on Join). A game with every place taken is listed and can't be joined.
 panel, on Host). **Two on this screen** is a row of the games for two here (one
 cabinet: the Players screen; a linked game: the panel, on 2 players). Up and
 down go between the bands, left and right along one; each keeps its place. The
-row you are on is large and its heading names the game.
+row you are on is large and its heading names the game. The mouse
+wheel goes along the row under the pointer; a click lights a card or poster
+and brings it in, and a second one chooses it.
 
 A host that appears doesn't move the focus (the first time Together opens with
 a game to join, the focus starts on it). If the chosen host goes, the focus
