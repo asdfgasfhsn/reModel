@@ -213,7 +213,7 @@ fn heading(pen: &mut Pen, band: Rect, (left, right): (f32, f32), head: &Head) {
     let soft = |from: f32, to: f32| {
         let behind =
             Rect::from_min_max(pos2(from - 28.0 * s, band.top() - 8.0 * s), pos2(to + 36.0 * s, band.top() + 38.0 * s));
-        egui::epaint::RectShape::filled(behind, 16.0 * s, super::front::LINE_SHADE).with_blur_width(22.0 * s)
+        egui::epaint::RectShape::filled(behind, 16.0 * s, super::front::line_shade()).with_blur_width(22.0 * s)
     };
     pen.p.set(shades[0], soft(left, end));
     if let Some(x) = counted {
@@ -547,7 +547,7 @@ fn shelf(
 /// `alpha` of each side (which runs evenly between them).
 fn faded(art: Option<egui::TextureId>, r: Rect, part: Rect, dark: u8, alpha: impl Fn(f32) -> f32) -> egui::Mesh {
     let mut mesh = art.map_or_else(egui::Mesh::default, egui::Mesh::with_texture);
-    let base = if art.is_some() { egui::Color32::WHITE } else { poster::BLANK };
+    let base = if art.is_some() { egui::Color32::WHITE } else { pal().blank };
     let lit = 1.0 - f32::from(dark) / 255.0;
     for x in [part.left(), part.right()] {
         let a = alpha(x);

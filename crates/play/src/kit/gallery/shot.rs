@@ -256,6 +256,10 @@ fn one_size(
 fn write_gallery() {
     let dir = std::env::var("KIT_OUT").expect("KIT_OUT: the folder to write to");
     let only = std::env::var("KIT_SCENE").ok().filter(|n| !n.is_empty());
+    // (The other look, when asked: KIT_LOOK=three-inks.)
+    if std::env::var("KIT_LOOK").is_ok_and(|v| v == "three-inks") {
+        crate::look::apply(crate::look::Look::ThreeInks);
+    }
     let n = render(Path::new(&dir), only.as_deref()).expect("the gallery");
     println!("kit gallery: {n} pictures and a sheet per size in {dir}");
 }
