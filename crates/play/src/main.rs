@@ -10040,6 +10040,7 @@ fn start_joy(dir: std::path::PathBuf) -> joy::Joy {
 }
 
 fn main() {
+    preview::keep_memory_down();
     // Hidden: a graphics probe in a child process (`gpustart`).
     {
         let mut a = std::env::args().skip(1);

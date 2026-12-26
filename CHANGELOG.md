@@ -26,7 +26,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Menu motion**: the menus move with one set of timings, and Settings > System > Menu motion turns travel off (as the system is set, unless you choose).
 - **Headings in one plain face** on every menu and settings screen: bold, in sentence case, in place of slanted capitals. The Players screen has the same heading, edges and hint bar as the other screens.
 - **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
-- **Memory with previews**: the code compiled for a game's preview is now freed with it, so browsing the launcher keeps less.
+- **Memory with previews**: browsing the launcher no longer keeps growing. A preview's memory, its compiled code included, is now given back when it goes; after going through every game four times it holds under 1 GB where it used to pass 2.5.
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
 ## 0.26.0 (2026-12-26): a truer speed for the Model 2A games

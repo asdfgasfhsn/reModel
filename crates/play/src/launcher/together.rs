@@ -477,5 +477,4 @@ mod tests {
         r.press(0, Nav::Down);
         assert!(r.l.together_cursor().1 > col, "the row moved along under the pointer");
     }
-
 }

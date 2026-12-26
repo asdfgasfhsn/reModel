@@ -94,6 +94,7 @@ impl Previews {
         let (cancel, frames, tx, rom) = (job.cancel.clone(), job.frames.clone(), self.tx.clone(), rom.to_path_buf());
         let spawned =
             std::thread::Builder::new().name(format!("preview {}", game.id)).spawn(move || {
+                give_back();
                 let start = Instant::now();
                 let result = prepare(game, &rom, geo, interp, &path, &cancel, &frames)
                     .map(|(roms, state, made)| Ready { game, roms, state, made, took: start.elapsed() });
@@ -146,6 +147,33 @@ impl Previews {
             });
         }
         out
+    }
+}
+
+/// Make the allocator give a preview's memory back when it is dropped. A
+/// preview takes and frees hundreds of megabytes, and glibc keeps much of
+/// it: once a big block has been freed it raises the size it maps on its own,
+/// and browsing the launcher grew without end. Fixed, blocks this big (chip
+/// data) are mapped and returned whole, while smaller ones, such as a frame's,
+/// stay in the heap. Call once, at start, before other threads.
+pub fn keep_memory_down() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: sets two of the allocator's sizes; no memory is touched.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 8 << 20);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 16 << 20);
+    }
+}
+
+/// Hand the allocator's free pages back to the system, before the next
+/// preview is loaded (the last one has been dropped by then): what
+/// [`keep_memory_down`] leaves in the heap. A few milliseconds, off the main
+/// thread.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: no arguments but the slack to keep; it frees nothing in use.
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 

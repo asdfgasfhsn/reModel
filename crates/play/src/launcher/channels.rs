@@ -818,13 +818,13 @@ mod tests {
     }
 
     #[test]
-    fn a_plate_and_the_edge_beside_are_clicked_to() {
+    fn a_plate_is_clicked_to_and_the_empty_edge_beside_is_not() {
         let mut r = rig(&SET, &["stcc"]);
         let full = Rect::from_min_size(egui::Pos2::ZERO, r.size);
         let s = crate::theme::scale(&r.ctx);
         let pane = crate::kit::marquee::pane(full, s);
         click(&mut r, egui::pos2((pane.right() + full.right()) / 2.0, pane.center().y));
-        assert_eq!(r.l.section(), Section::Wall);
+        assert_eq!(r.l.section(), Section::Channels, "nothing is drawn there at rest");
         settle(&mut r);
         let plate = r.l.front.text_at("Together").expect("its plate").center();
         click(&mut r, plate);
