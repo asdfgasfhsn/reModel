@@ -743,7 +743,9 @@ impl Player {
             ..Default::default()
         };
         let game = romset::games::playable("indy500").unwrap();
-        let scene = Scene { from: From::Game, game, s: self.settings.clone(), own: [false; KEYS.len()], inherit: None };
+        // (Wheel force is in Settings, which names no game.)
+        let scene =
+            Scene { from: From::Launcher, game, s: self.settings.clone(), own: [false; KEYS.len()], inherit: None };
         let (pages, settings, rig) = (&mut self.pages, &mut self.settings, &mut self.desk.rig);
         let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
         let mut picture = crate::menu::PictureState::default();

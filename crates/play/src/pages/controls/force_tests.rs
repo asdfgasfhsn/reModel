@@ -210,7 +210,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may pull as well") && help.contains("60% limit is of what reModel sends"), "{help}");
+    assert!(help.contains("may centre by itself too, past the 60% limit"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -658,7 +658,7 @@ fn w7_opening_the_page_looks_at_the_wheel_again() {
     assert_eq!(status_row(&mut d).0, "Not tested yet");
 }
 
-/// Where there is no wheel force (macOS) there is no row, and nothing arms.
+/// Where there is no wheel force (macOS) there is no row.
 #[test]
 fn where_there_is_no_wheel_force_there_is_no_row() {
     let mut d = desk();
@@ -666,7 +666,16 @@ fn where_there_is_no_wheel_force_there_is_no_row() {
     d.game = None;
     d.run(20);
     assert!(super::force::row(&d.view()).is_none());
-    // Even with settings brought over from another system.
+}
+
+/// Nor does anything arm there, even with settings brought over from another
+/// system.
+#[test]
+#[cfg_attr(force_feedback, ignore = "this system has wheel force")]
+fn where_there_is_no_wheel_force_nothing_arms() {
+    let mut d = desk();
+    d.force.on_system("macos");
+    d.run(20);
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
@@ -727,7 +736,8 @@ fn the_safety_rules_are_all_on_screen_before_the_first_push() {
             let foot = size.1 - 48.0 * crate::theme::scale_for(size.1);
             let plug = (os == "windows").then_some("plug");
             let words = ["Both hands", "thumbs outside the spokes", "children and pets", "F10 stops it"];
-            for word in words.into_iter().chain(plug) {
+            let crash = (os == "windows").then_some("power is cut");
+            for word in words.into_iter().chain(plug).chain(crash) {
                 let at = format!("{os} at {size:?}: {word}");
                 let (ink, cut) = kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
                 assert!(!cut, "{at}: cut short");

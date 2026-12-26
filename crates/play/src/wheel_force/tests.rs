@@ -1346,7 +1346,10 @@ fn t19_the_machine_is_the_same_with_and_without() {
 #[test]
 fn a_failed_open_s_notice_is_the_reason_s_first_sentence() {
     let why = "No permission to write to the wheel. Log in at the computer itself (/dev/input/event5)";
-    assert_eq!(open_notice(why), "Wheel force is off: no permission to write to the wheel. See reModel settings > Controls.");
+    assert_eq!(
+        open_notice(why),
+        "Wheel force is off: no permission to write to the wheel. See reModel settings > Controls."
+    );
 }
 
 #[test]

@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Wheel force is set in Settings only**: it belongs to the wheel, so Indianapolis 500's Game settings just say where it is. The safety rules are all on screen before the first push, at every window shape.
 - **Cabinet settings in Game settings**: difficulty, race length or rounds, lives, attract mode sound, country and free play, for 31 games, without the arcade's test menu. They are written to the game's own record and used when it starts.
 - **The pause menu is in three groups**: play, this game, and reModel. "Picture" is "Tune the picture".
 - **Controls is a chapter of the Game settings sheet**, not a page of its own.

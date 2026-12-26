@@ -335,7 +335,7 @@ impl Controls {
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
         let help = if away && !saved.tested {
-            "Not connected, so nothing is sent. Not tested yet.".to_string()
+            "Not connected, so nothing is sent. It has not passed the test.".to_string()
         } else if away {
             "Not connected. Its test is kept: force comes back when you drive.".to_string()
         } else if v.force.cli == Some(false) {

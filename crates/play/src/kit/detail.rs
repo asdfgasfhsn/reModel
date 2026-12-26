@@ -265,13 +265,18 @@ pub(super) fn narrow_foot(
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
         if let Some(line) = &row.scope_line {
             let mut x = inner.left() + grid::NAME_PAD * s;
+            let marked = row.changed.is_some();
             // (A row changed here has its square before the line.)
-            if row.changed.is_some() {
+            if marked {
                 x = pen.square(x + grid::SQUARE * s, under + line_h / 2.0).right() + 8.0 * s;
             }
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-            let to = inner.right() - grid::VALUE_PAD * s;
-            paragraph(&mut pen, line, dim, pos2(x, under), to - x, 1, inner, Role::Other);
+            let width = inner.right() - grid::VALUE_PAD * s - x;
+            let g = pen.wrapped(pen.job(line, look(grid::TEXT, Face::Regular, pen::TEXT_DIM)), width, 1);
+            // There is one line for it here: a changed row's is always said,
+            // another's only if it is whole, not as a stump.
+            if marked || !g.elided {
+                pen.put(g, pos2(x, under), Role::Other, grid::TEXT, inner);
+            }
         }
     }
     top
