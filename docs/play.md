@@ -4225,10 +4225,10 @@ the game has a use for it:
   which saves it only from its test menu, shows the settings it starts from
   straight away. Cabinet type
   and the link settings are not offered (nor Sega Touring Car's country, whose
-  effect on its coin settings is unchecked, nor Difficulty in Virtua Fighter 2
-  and Fighting Vipers, where every level gave identical fights and the cause is
-  not known), and a version whose record hasn't
-  been measured has the Test menu only. **Factory settings** puts everything
+  effect on its coin settings is unchecked), and a version whose record hasn't
+  been measured has the Test menu only. In Virtua Fighter 2 and Fighting Vipers the difficulty levels only
+  differ once the cabinet has been played for a while (`docs/games/vf2.md`,
+  "Difficulty and the cabinet's use"). **Factory settings** puts everything
   back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
   reader and writer changes only a setting's bytes and the checksums
   (`romset::opsettings`). Before a file's first change it is copied beside

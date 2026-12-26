@@ -218,6 +218,25 @@ pixels and "can't tell which is right", above); smooth motion; run-ahead 1.
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC18, 19, 79-98, 150 all GOOD.
 
+## Difficulty and the cabinet's use
+
+*Confirmed (by running the game, 2026-12-27).* The test menu's DIFFICULTY does
+not alone decide how hard the computer fights. The game keeps an activity index,
+0 to 7, and picks the level it fights at from a table by setting and index
+(level 0 has the energies of Easy, 3 those of Hardest):
+
+| Setting | Level at index 0 to 7 |
+|---|---|
+| Easy | 0 0 0 0 0 0 0 0 |
+| Normal | 0 0 0 0 1 1 1 1 |
+| Hard | 0 0 1 1 2 2 2 2 |
+| Hardest | 0 0 2 2 3 3 3 3 |
+
+The index is saved in backup SRAM: the byte at `0x3000`, shifted right by 5. It
+rises with a count of frames spent in a game state that has not been identified.
+The reference records hold 0 there, so on a fresh cabinet all four settings play
+the same. With that byte set to `0xFF` they play differently.
+
 ## Settings persistence
 
 Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.

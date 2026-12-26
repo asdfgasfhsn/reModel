@@ -177,7 +177,8 @@ static DAYTONA: Table = Table {
     ],
 };
 
-const DESERT_LEVELS: &[(u8, &str)] = &[(0, "Easy"), (1, "Normal"), (2, "Hard"), (3, "Hardest"), (4, "Monkey")];
+// (Shown easiest first: the stored 4, "Monkey", plays easier than Easy.)
+const DESERT_LEVELS: &[(u8, &str)] = &[(4, "Monkey"), (0, "Easy"), (1, "Normal"), (2, "Hard"), (3, "Hardest")];
 
 static DESERT: Table = Table {
     id: "desert",
@@ -220,21 +221,16 @@ static VF2: Table = Table {
     id: "vf2",
     records: block3300!(0x335d),
     settings: &[
-        // Not offered: every level gave identical fights (measured 2026-12-27,
-        // docs/play.md, "Cabinet settings"), though the menu shows the value.
-        Setting {
-            ready: false,
-            ..row(
-                "cab-difficulty",
-                DIFFICULTY,
-                Values::Writes(&[
-                    ("Easy", vf2_level!(0, 16, 176, 220)),
-                    ("Normal", vf2_level!(1, 15, 160, 200)),
-                    ("Hard", vf2_level!(2, 14, 144, 180)),
-                    ("Hardest", vf2_level!(3, 13, 128, 160)),
-                ]),
-            )
-        },
+        row(
+            "cab-difficulty",
+            DIFFICULTY,
+            Values::Writes(&[
+                ("Easy", vf2_level!(0, 16, 176, 220)),
+                ("Normal", vf2_level!(1, 15, 160, 200)),
+                ("Hard", vf2_level!(2, 14, 144, 180)),
+                ("Hardest", vf2_level!(3, 13, 128, 160)),
+            ]),
+        ),
         steps("cab-rounds", "Rounds to win, one player", &[0x3340], (2, 5), 2, 1),
         steps("cab-rounds-vs", "Rounds to win, versus", &[0x3341], (2, 5), 2, 1),
         row(
@@ -378,19 +374,15 @@ static FVIPERS: Table = Table {
     id: "fvipers",
     records: block3300!(0x335d),
     settings: &[
-        // Not offered: as `vf2`'s, every level gave identical fights.
-        Setting {
-            ready: false,
-            ..row(
-                "cab-difficulty",
-                DIFFICULTY,
-                Values::Writes(&[
-                    ("Normal", fvipers_level!(1, 160, 200)),
-                    ("Hard", fvipers_level!(2, 144, 180)),
-                    ("Hardest", fvipers_level!(3, 128, 160)),
-                ]),
-            )
-        },
+        row(
+            "cab-difficulty",
+            DIFFICULTY,
+            Values::Writes(&[
+                ("Normal", fvipers_level!(1, 160, 200)),
+                ("Hard", fvipers_level!(2, 144, 180)),
+                ("Hardest", fvipers_level!(3, 128, 160)),
+            ]),
+        ),
         steps("cab-rounds", "Rounds to win, one player", &[0x3340], (2, 5), 2, 1),
         steps("cab-rounds-vs", "Rounds to win, versus", &[0x3341], (2, 5), 2, 1),
         row("cab-sound", SOUND, VF2_SOUND),
@@ -712,11 +704,19 @@ pub fn says(id: &str, row: &str) -> &'static str {
         ("cab-difficulty-2", "desert") => "How hard the Canyon course plays.",
         ("cab-difficulty-2", "manxtt") => "How hard the time trial plays.",
         ("cab-difficulty-2", "gunblade") => "The test menu calls this SHIFTING DIFFICULTY.",
+        ("cab-difficulty", "vf2" | "fvipers") => {
+            "How hard the computer fights. The levels only differ once the cabinet has been played for a while."
+        }
         ("cab-difficulty", "doa") => "How hard a fight against the computer is.",
         ("cab-difficulty", "daytona") => "Harder settings start the race with less time: 50, 50, 48 and 46 seconds.",
         ("cab-difficulty", "srallyc") => "Easy gives more time at a checkpoint; Hardest starts at 50 seconds, not 60.",
+        ("cab-difficulty", "segawski") => {
+            "Changes the time you start with, though not step by step: Hardest gives more than Normal."
+        }
         ("cab-difficulty", "hotd") => "The test menu calls this GAME DIFFICULTY.",
-        ("cab-difficulty", "bel") => "How hard the game is, from 1 to 10.",
+        // (Seen to change too little, or not in one direction, to promise.)
+        ("cab-difficulty", "gunblade" | "dynabb97" | "vstriker" | "schamp") => "The test menu's difficulty setting.",
+        ("cab-difficulty", "bel") => "The test menu's difficulty, 1 to 10.",
         ("cab-difficulty", _) => "How hard the game is.",
         ("cab-sound", _) => "Whether the cabinet makes sound while nobody is playing.",
         ("cab-country", "vf2") => "The region the cabinet is set to. For USA the game also turns DRINK to NG.",
@@ -727,10 +727,10 @@ pub fn says(id: &str, row: &str) -> &'static str {
         ("cab-laps-2", _) => "Laps in a time trial.",
         ("cab-mode", "manxtt") => "Whether the cabinet runs a race or a time trial.",
         ("cab-mode", "daytona") => "How long a race is: 8, 20 or 80 laps.",
-        ("cab-mode", "srallyc") => {
-            "Practice laps, from 2 to 5. In the championship only Longest changes the first stage."
+        ("cab-mode", "srallyc") => "Practice laps, from 2 to 5. Only Longest changes the championship.",
+        ("cab-mode", "stcc") => {
+            "How long a race is, seen in the race after qualifying. The test menu calls this GAME MODE."
         }
-        ("cab-mode", "stcc") => "How long a race is. The test menu calls this GAME MODE.",
         ("cab-mode", _) => "How long a race is. The test menu calls this RACE MODE.",
         ("cab-arrow", _) => "The arrow drawn over your rival.",
         ("cab-lives", "hotd") => "Lives you start with, and the most you can have.",
