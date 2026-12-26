@@ -998,6 +998,15 @@ fn title_block(
         }
         if let Some([left, right]) = slips {
             let across = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, block.top()..=block.bottom());
+            // (The right one is as tall as what it holds: its last line stands
+            // at the foot of the block, so with a version it is the whole of it.)
+            let holds = match (&c.version, &c.left_off) {
+                (None, Some(l)) if l.picture.is_some() => 80.0,
+                (None, Some(l)) if !l.line.is_empty() => 68.0,
+                (None, _) => 46.0,
+                (Some(_), _) => f32::INFINITY,
+            };
+            let foot = block.bottom().min(block.top() + holds * s);
             let slip = |r: Rect| {
                 let edge = Stroke::new(1.5 * s, pal().panel_edge);
                 Shape::Rect(egui::epaint::RectShape::new(r, 0.0, pal().panel, edge, egui::StrokeKind::Inside))
@@ -1005,7 +1014,8 @@ fn title_block(
             let pad = 16.0 * s;
             ui.painter().set(left, slip(across(block.left() - pad, said.max(end) + pad)));
             if taken > 0.0 {
-                ui.painter().set(right, slip(across(block.right() - taken - pad, block.right() + pad)));
+                let r = across(block.right() - taken - pad, block.right() + pad);
+                ui.painter().set(right, slip(r.with_max_y(foot)));
             }
         }
     });
