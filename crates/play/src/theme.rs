@@ -168,11 +168,6 @@ pub fn sync(ctx: &Context, height: f32) {
     }
 }
 
-/// A seat's number on the Players screen, `size` points.
-pub fn seat_numeral(size: f32) -> FontId {
-    FontId::new(size, bold())
-}
-
 /// An old side panel's heading at `at`, set smaller where it is wider than
 /// `room`.
 pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32) {

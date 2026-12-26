@@ -4335,6 +4335,7 @@ impl Play {
                 keeps,
                 has_bezel,
                 bezel_files: &bezel_files,
+                pads: self.seats.pads(),
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
@@ -5109,15 +5110,23 @@ impl Play {
                 // its first button press (that press is not a move on the screen); the
                 // lamp of a seat lights while its pad is used.
                 if let Some(screen) = &mut self.players {
-                    if press && self.seats.seat_of(seats::Who::Pad(ev.id)).is_none() {
-                        if let Some(seat) = self.seats.join_pad(ev.id, screen.n) {
+                    let seat = self.seats.seat_of(seats::Who::Pad(ev.id));
+                    // (With one seat a press on another pad takes it over.)
+                    let joins = if screen.n == 1 { seat != Some(0) } else { seat.is_none() };
+                    if press && joins {
+                        let joined = if screen.n == 1 {
+                            self.seats.take_first(ev.id).then_some(0)
+                        } else {
+                            self.seats.join_pad(ev.id, screen.n)
+                        };
+                        if let Some(seat) = joined {
                             self.hub.forget(ev.id);
                             if self.pad == Some(ev.id) {
                                 self.pad = None;
                             }
                             let name = g.gamepad(ev.id).name().to_string();
                             println!("seats         {name} took seat P{}", seat + 1);
-                            screen.note(format!("{name} took seat P{}", seat + 1));
+                            screen.note(format!("{name} is player {}", seat + 1));
                             self.seats.used(seats::Who::Pad(ev.id));
                             continue;
                         }
@@ -7274,6 +7283,7 @@ impl Play {
                 keeps,
                 has_bezel,
                 bezel_files: &bezel_files,
+                pads: self.seats.pads(),
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
@@ -7376,6 +7386,7 @@ impl Play {
                 }
             }
             let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
+            let stacked = link::stacked((g.config.width, g.config.height), self.values.link_layout);
             let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
             let mut players_out = None;
             let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
@@ -7424,7 +7435,7 @@ impl Play {
                 // The Players screen over the menu takes the input first.
                 let pad = if let Some(screen) = players.as_mut() {
                     let navs = launcher::Nav::view_as_back(&presses(&pad));
-                    players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text });
+                    players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text, stacked });
                     Vec::new()
                 } else {
                     pad.clone()
@@ -7954,7 +7965,7 @@ impl Play {
     }
 
     fn show_players(&mut self, game: &'static romset::Game, link: Option<usize>, goes: launcher::PlayersGoes) {
-        let n = link.unwrap_or_else(|| seats::cabinet_players(&game.controls).max(2));
+        let n = link.unwrap_or_else(|| seats::cabinet_players(&game.controls));
         let bindings = match &self.session {
             Some(s) if s.game.id == game.id => s.bindings.clone(),
             _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
@@ -8281,6 +8292,7 @@ impl Play {
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
             bezel_files: &bezel_files,
+            pads: self.seats.pads(),
             frame_name: None,
             frame_loading: false,
             light_hint: None,
@@ -8364,6 +8376,7 @@ impl Play {
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
         let start = &mut self.start;
         let joy = &mut self.joy;
+        let stacked = link::stacked((size[0], size[1]), self.values.link_layout);
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
         let bindings = &mut self.launcher_bindings;
@@ -8388,7 +8401,7 @@ impl Play {
             // it takes the keys before the launcher reads them).
             let pad = if let Some(screen) = players.as_mut() {
                 let navs = launcher::Nav::view_as_back(&presses(&pad));
-                players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text });
+                players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { keys: keys_text, stacked });
                 Vec::new()
             } else {
                 pad.clone()
@@ -10990,6 +11003,7 @@ mod menu_close_tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                pads: 0,
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,

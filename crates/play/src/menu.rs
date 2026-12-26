@@ -205,6 +205,8 @@ pub struct View<'a> {
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Frame row's choices.
     pub bezel_files: &'a [String],
+    /// Gamepads connected: with two or more, a one-player game asks which.
+    pub pads: usize,
     /// The name of the frame of the player's that is loaded and drawn (None:
     /// none is in use), for the Frame row's Auto label.
     pub frame_name: Option<&'a str>,
@@ -1043,6 +1045,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                pads: 0,
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
@@ -1148,6 +1151,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
+                pads: 0,
                 frame_name: self.frame_name.as_deref(),
                 frame_loading: self.frame_loading,
                 light_hint: None,

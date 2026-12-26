@@ -1945,7 +1945,10 @@ const PLAYERS_HELP: &str = "Who plays which seat.";
 /// Whether there are seats to hand out: over a game with more than one (not
 /// a network game's).
 fn seated(view: &View) -> bool {
-    let many = view.link.is_some() || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
+    // A one-player game asks only when there is a controller to choose.
+    let many = view.link.is_some()
+        || view.pads > 1
+        || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
     view.playing.is_some() && !view.running && many
 }
 

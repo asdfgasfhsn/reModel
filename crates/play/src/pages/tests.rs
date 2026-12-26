@@ -34,10 +34,15 @@ pub(super) struct Scene {
 }
 
 pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
-    with_saves(scene, &[], f)
+    with_saves(scene, &[], 0, f)
 }
 
-fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: impl FnOnce(&View) -> R) -> R {
+fn with_saves<R>(
+    scene: &Scene,
+    saves: &[Option<crate::saves::SlotInfo>],
+    pads: usize,
+    f: impl FnOnce(&View) -> R,
+) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -62,6 +67,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
         temporal_supported: true,
         has_bezel: true,
         bezel_files: if playing { &files } else { &[] },
+        pads,
         frame_name: None,
         frame_loading: false,
         light_hint: None,
@@ -1020,7 +1026,7 @@ fn the_pause_menu_says_why_a_slot_cannot_be_loaded() {
         let mut texts = Vec::new();
         for _ in 0..3 {
             let mut picture = Default::default();
-            let out = with_saves(&scene, &saves, |view| {
+            let out = with_saves(&scene, &saves, 0, |view| {
                 let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
                 let prefs =
                     &mut Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
@@ -1234,4 +1240,21 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
     let Some(Over::Question(q)) = screen.over else { panic!("no question") };
     assert_eq!(q.title, "Lose your place in Daytona USA?");
     assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
+}
+
+/// A one-player game gets to the Players screen for its rumble only: over the
+/// paused game, with two or more pads.
+#[test]
+fn one_player_has_a_rumble_row_with_two_pads() {
+    let game = romset::games::playable("daytona").unwrap();
+    let shown = |from, pads| {
+        let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+        let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+        let mut pages = Pages { section: Section::Players, ..Pages::default() };
+        with_saves(&scene, &[], pads, |view| format!("{:?}", pages.build(&scene.s, &prefs, view).0))
+    };
+    assert!(shown(From::Game, 2).contains("Rumble controller"));
+    assert!(!shown(From::Game, 1).contains("Rumble controller"));
+    assert!(!shown(From::GamePage, 2).contains("Rumble controller"));
 }

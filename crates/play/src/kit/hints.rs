@@ -112,6 +112,15 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         out.note = "Stops by itself after 10 s".into();
         return out;
     }
+    if let (Layout::Seats(_), None) = (layout, over) {
+        let what = match focused {
+            Focused::Button(label) => label,
+            _ => "Choose",
+        };
+        h.push(one(Press::Accept, what, Rank::Normal));
+        h.push(back("Back"));
+        return out;
+    }
     if let (Layout::Dock(d), None) = (layout, over) {
         return dock(d, focused, source);
     }
@@ -265,7 +274,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
             h.push(back("Back"));
         }
-        Layout::Start(_) | Layout::Under => {}
+        Layout::Start(_) | Layout::Under | Layout::Seats(_) => {}
     }
     out
 }

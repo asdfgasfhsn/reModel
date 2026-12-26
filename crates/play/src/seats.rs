@@ -157,6 +157,29 @@ impl<I: Copy + PartialEq> Seats<I> {
         Some(at)
     }
 
+    /// `id` takes the first seat from whoever holds it, who takes the next
+    /// free one (a one-player game's choice of controller). False if it has
+    /// it already.
+    pub fn take_first(&mut self, id: I) -> bool {
+        match self.seat_of(Who::Pad(id)) {
+            Some(0) => false,
+            Some(at) => self.move_seat(at, 0, MAX),
+            None => match self.join_pad(id, MAX) {
+                Some(0) => true,
+                Some(at) => self.move_seat(at, 0, MAX),
+                None => {
+                    self.leave(0);
+                    self.join_pad(id, 1).is_some()
+                }
+            },
+        }
+    }
+
+    /// How many gamepads are connected.
+    pub fn pads(&self) -> usize {
+        self.live.len()
+    }
+
     /// The keyboard takes `seat` if it is free (and the keyboard is out).
     pub fn join_keyboard_at(&mut self, seat: usize, n: usize) -> bool {
         if !self.kb_enabled || self.keyboard_seat().is_some() || seat >= n.min(MAX) || self.held[seat].is_some() {

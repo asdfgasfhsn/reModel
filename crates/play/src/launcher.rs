@@ -44,6 +44,8 @@ mod together;
 pub use sections::Section;
 mod wall;
 pub use channels::broken_file;
+#[cfg(test)]
+pub use players::sample as players_sample;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 
 use crate::focus::Focus;
