@@ -183,22 +183,35 @@ thread_local! {
 
 /// Draws in other colours until dropped.
 #[must_use]
-pub struct Swap(Palette);
+pub struct Swap(Palette, Variants);
 
 impl Drop for Swap {
     fn drop(&mut self) {
         CURRENT.set(self.0);
+        STYLES.set(self.1);
     }
+}
+
+fn swap(palette: Palette) -> Swap {
+    Swap(CURRENT.replace(palette), STYLES.get())
+}
+
+/// The default look, colours and styles, while the result lives: Classic and
+/// the figures over a game keep their own.
+pub fn plain() -> Swap {
+    let was = swap(DEFAULT);
+    STYLES.set(Variants::default());
+    was
 }
 
 /// The header's and the hint bar's colours, while the result lives.
 pub fn band() -> Swap {
-    Swap(CURRENT.replace(BAND.get()))
+    swap(BAND.get())
 }
 
 /// A focused row's colours while the result lives, if `on`.
 pub fn lit(on: bool) -> Option<Swap> {
-    on.then(|| Swap(CURRENT.replace(LIT.get())))
+    on.then(|| swap(LIT.get()))
 }
 
 /// Whether the look is printed: hard edges, flat fills, its own focus.

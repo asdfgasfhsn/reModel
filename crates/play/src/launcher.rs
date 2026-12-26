@@ -1130,6 +1130,8 @@ impl Launcher {
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
     /// the keyboard's and mouse's are read here.
     pub fn ui(&mut self, ctx: &egui::Context, navs: Vec<Nav>, view: &View) -> Vec<Action> {
+        // (Classic keeps its own colours and shapes.)
+        let _plain = (self.style == Style::Classic).then(crate::look::plain);
         let mut actions = Vec::new();
         let now = Instant::now();
         let dt = self.last_frame.map_or(0.0, |t| (now - t).as_secs_f32()).min(0.1);

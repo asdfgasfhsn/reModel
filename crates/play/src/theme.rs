@@ -394,8 +394,11 @@ pub fn paint_chip_at(p: &Painter, chip: Chip, at: egui::Pos2, s: f32, d: f32) {
         return;
     }
     let r = Rect::from_min_size(pos2(at.x, at.y - d / 2.0), vec2(w, d));
-    let (fill, ink) =
-        if chip == Chip::Menu { (Color32::from_rgb(230, 235, 245), pal().ink) } else { (pal().light(36), pal().text) };
+    let (fill, ink) = if chip == Chip::Menu {
+        (if crate::look::printed() { pal().text } else { Color32::from_rgb(230, 235, 245) }, pal().ink)
+    } else {
+        (pal().light(36), pal().text)
+    };
     p.rect_filled(r, 2.0 * s, fill);
     if chip == Chip::LeftRight {
         // Two painted arrows: the bundled fonts may lack the glyphs.
@@ -550,7 +553,12 @@ impl Toasts {
                 ui.scope(|ui| {
                     ui.set_opacity(fade);
                     let frame = egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(13, 18, 32, 235))
+                        // (A printed toast is a slip of the lighter paper.)
+                        .fill(if crate::look::printed() {
+                            pal().panel
+                        } else {
+                            Color32::from_rgba_unmultiplied(13, 18, 32, 235)
+                        })
                         .stroke(Stroke::new(1.0, pal().accent_at(102)))
                         .corner_radius(ROW_RADIUS * s)
                         .inner_margin(egui::Margin::symmetric((18.0 * s) as i8, (12.0 * s) as i8))

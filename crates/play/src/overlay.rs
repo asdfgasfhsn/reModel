@@ -461,6 +461,7 @@ fn alpha(c: Color32, a: f32) -> Color32 {
 
 /// Draw the overlay in `corner` of the window (over everything but the menu).
 pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
+    let _plain = crate::look::plain();
     if setting.mode == Mode::Off {
         return;
     }
@@ -843,6 +844,7 @@ fn badge_cause(verdict: &crate::netverdict::Verdict, waiting: Option<&str>) -> O
 /// With the overlay up it is only the cause: with Full in the top corner the overlay is not in,
 /// with Compact under the Compact line; and absent while the link is fine.
 pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict::Panel) {
+    let _plain = crate::look::plain();
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("net badge")));
     let em = 12.8 * theme::scale(ctx);
     let screen = ctx.content_rect();
