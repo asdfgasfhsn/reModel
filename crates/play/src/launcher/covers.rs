@@ -505,7 +505,7 @@ mod chosen_tests {
             }
             assert!(posters.contains_key("daytona"));
             assert_eq!(c.titled("daytona").is_some(), title);
-            assert_eq!(c.tile_titled("daytona").is_some(), true);
+            assert!(c.tile_titled("daytona").is_some());
             assert_eq!(c.lettered.contains_key("daytona"), title);
         }
     }

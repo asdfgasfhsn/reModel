@@ -127,6 +127,12 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
 /// How tall a detail panel's device box is, design points.
 const DEVICE_H: f32 = 132.0;
 
+/// Whether the page's picture is taller than it is wide.
+pub(super) fn tall(cx: &Cx, page: &Page) -> bool {
+    let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p));
+    picture.is_some_and(|p| p.2 > 0.0 && p.2 < 1.0)
+}
+
 /// The detail panel in `r`.
 pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r: Rect) {
     let s = cx.s;

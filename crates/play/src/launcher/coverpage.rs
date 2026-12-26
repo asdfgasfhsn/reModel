@@ -35,28 +35,39 @@ struct Listed {
     thumb: Option<TextureHandle>,
 }
 
+/// A list's picture as read: the file's size and it, small.
+type Read = Result<([usize; 2], ColorImage), String>;
+
 struct Picker {
     from: From,
     entries: Vec<Listed>,
-    coming: mpsc::Receiver<(usize, Result<([usize; 2], ColorImage), String>)>,
+    coming: mpsc::Receiver<(usize, Read)>,
 }
 
-type Side = (Option<ColorImage>, Option<&'static str>);
+/// The cover as it would be under a choice, and what is wrong with its
+/// picture.
+type Made = (Option<ColorImage>, Option<&'static str>);
 
 pub(super) struct CoverPage {
     /// The version the page is on, and the covers folder.
     game: &'static Game,
     dir: PathBuf,
-    /// Where photo mode keeps this title's pictures.
+    /// Where photo mode keeps this title's pictures, and this version's.
     photos: Vec<PathBuf>,
+    photo_home: PathBuf,
     pub(super) kit: Kit,
     choice: Choice,
     picker: Option<Picker>,
-    /// The cover as it will be: being made, and made.
-    coming: Option<mpsc::Receiver<Side>>,
+    /// The cover at the side: the choice it is made for (the one kept, or the
+    /// list's lit picture as it would be), being made, and made.
+    made_for: Option<Choice>,
+    coming: Option<mpsc::Receiver<Made>>,
     side: Option<TextureHandle>,
+    /// What is wrong with the kept choice's picture.
     problem: Option<&'static str>,
     failed: Option<String>,
+    /// Opens a folder in the file manager.
+    opener: fn(&Path) -> std::io::Result<()>,
 }
 
 /// What a frame of it asks for.
@@ -121,7 +132,7 @@ fn thumb(path: &Path) -> Result<([usize; 2], ColorImage), String> {
     let (fw, fh) = (fw.clamp(1, tw), fh.clamp(1, th));
     let small = crate::bezel_frame::resample(&p.rgba, p.size, [fw, fh]);
     let small = ColorImage::from_rgba_unmultiplied([fw, fh], &small);
-    let mut out = ColorImage::filled(THUMB, egui::Color32::BLACK);
+    let mut out = ColorImage::filled(THUMB, crate::kit::PICTURE_GROUND);
     for y in 0..fh {
         let at = (y + (th - fh) / 2) * tw + (tw - fw) / 2;
         out.pixels[at..at + fw].copy_from_slice(&small.pixels[y * fw..(y + 1) * fw]);
@@ -138,45 +149,71 @@ impl CoverPage {
         let mut page = CoverPage {
             game,
             photos: photo_dirs(game, photo_dir),
+            photo_home: crate::photo::dir(game.id, photo_dir),
             choice: own_cover::choice(game, &dir),
             dir,
             kit: Kit::default(),
             picker: None,
+            made_for: None,
             coming: None,
             side: None,
             problem: None,
             failed: None,
+            opener: crate::report::open_folder,
         };
         page.kit.focus("folder");
+        page.problem = own_cover::problem(game, &page.dir, &page.choice);
         page.make_side();
         page
     }
 
-    /// Read the cover as chosen, off the drawing thread.
+    /// The choice whose cover is to be at the side: the one kept, or with a
+    /// list up, the lit picture's.
+    fn wanted(&self) -> Choice {
+        let Some(p) = &self.picker else { return self.choice.clone() };
+        let screen = self.screen();
+        let lit = self.kit.focused_slot(&screen);
+        let lit = lit.and_then(|id| id.strip_prefix("pick")?.parse::<usize>().ok());
+        match lit.and_then(|i| p.entries.get(i)) {
+            Some(e) => Choice { source: Source::File(e.path.clone()), ..self.choice.clone() },
+            None => self.choice.clone(),
+        }
+    }
+
+    /// Make the wanted cover, off the drawing thread: one at a time, so a
+    /// list run down makes only those it stops on for long enough.
     fn make_side(&mut self) {
+        let choice = self.wanted();
+        if self.coming.is_some() || self.made_for.as_ref() == Some(&choice) {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
-        let (game, dir, choice) = (self.game, self.dir.clone(), self.choice.clone());
+        let (game, dir) = (self.game, self.dir.clone());
+        self.made_for = Some(choice.clone());
         let _ = std::thread::Builder::new().name("cover".into()).spawn(move || {
-            let image = own_cover::load(game, &dir).map(|(image, letter)| {
+            let image = own_cover::load_as(game, &dir, &choice).map(|(image, letter)| {
                 let image = super::covers::shrink(image, 512);
                 own_cover::lettered(&image, game, letter).unwrap_or(image)
             });
             let _ = tx.send((image, own_cover::problem(game, &dir, &choice)));
         });
         self.coming = Some(rx);
-        self.problem = own_cover::problem(game, &self.dir, &self.choice);
     }
 
     /// Whether a picture is still being read.
     pub(super) fn waiting(&self) -> bool {
         let thumbs = self.picker.as_ref().is_some_and(|p| p.entries.iter().any(|e| e.line.is_empty()));
-        self.coming.is_some() || thumbs
+        self.coming.is_some() || thumbs || self.made_for.as_ref() != Some(&self.wanted())
     }
 
     fn take(&mut self, ctx: &egui::Context) {
         if let Some((image, problem)) = self.coming.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.side = image.map(|i| ctx.load_texture("cover chosen", i, TextureOptions::LINEAR));
-            (self.coming, self.problem) = (None, problem);
+            self.coming = None;
+            // (The kept picture found unreadable is known only now.)
+            if self.made_for.as_ref() == Some(&self.choice) {
+                self.problem = problem;
+            }
         }
         if let Some(p) = &mut self.picker {
             while let Ok((i, read)) = p.coming.try_recv() {
@@ -184,20 +221,22 @@ impl CoverPage {
                 match read {
                     Ok(([w, h], image)) => {
                         e.line = format!("{w} × {h}");
-                        e.thumb = Some(ctx.load_texture(format!("cover list {i}"), image, TextureOptions::LINEAR));
-                        self.kit.set_picture(THUMBS + i as u64, e.thumb.as_ref().expect("just set").id());
+                        let thumb = ctx.load_texture(format!("cover list {i}"), image, TextureOptions::LINEAR);
+                        self.kit.set_picture(THUMBS + i as u64, thumb.id());
+                        e.thumb = Some(thumb);
                     }
                     Err(_) => e.line = "Can't be read".into(),
                 }
             }
         }
-        match &self.side {
-            Some(t) => {
-                let all = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
-                self.kit.set_picture_part(SIDE, t.id(), all, 2.0 / 3.0);
-            }
-            None => self.kit.clear_picture(SIDE),
-        }
+        // (Held at a cover's shape from the first, so nothing moves when it
+        // comes.)
+        let side = self.side.get_or_insert_with(|| {
+            let blank = ColorImage::filled([2, 3], crate::kit::PICTURE_GROUND);
+            ctx.load_texture("cover coming", blank, TextureOptions::LINEAR)
+        });
+        let all = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
+        self.kit.set_picture_part(SIDE, side.id(), all, 2.0 / 3.0);
         if self.waiting() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -231,38 +270,44 @@ impl CoverPage {
                         })
                     })
                     .collect();
-                let entries = if entries.is_empty() {
-                    let (name, help) = match p.from {
-                        From::Folder => {
-                            ("No pictures there", format!("Put PNG, JPEG or WebP pictures in {}.", self.dir.display()))
-                        }
-                        From::Photos => (
-                            "No photos of this game",
-                            "Take some with photo mode, from the pause menu while you play.".to_string(),
-                        ),
-                    };
-                    vec![Entry::Row(Row::info("none", name, "").help(&help))]
-                } else {
-                    entries
+                let at = self.home(p.from).display().to_string();
+                // With nothing to list, the heading says so and the one row
+                // says where to put something.
+                let (title, help) = match (p.entries.is_empty(), p.from) {
+                    (false, _) => ("", at),
+                    (true, From::Folder) => {
+                        ("No pictures there yet", format!("Put PNG, JPEG or WebP pictures in {at}."))
+                    }
+                    (true, From::Photos) => (
+                        "No photos of this game yet",
+                        format!("Take some with photo mode, from the pause menu. They are kept in {at}."),
+                    ),
                 };
-                page.groups = vec![Group::new("", entries)];
+                let mut entries = entries;
+                entries.push(Entry::Row(Row::action("open", "Open the folder", "", false).help(&help)));
+                page.groups = vec![Group::new(title, entries)];
+                let lit = self.made_for.as_ref().filter(|_| !p.entries.is_empty()).and_then(|c| match &c.source {
+                    Source::File(f) => Some(file_name(f)),
+                    _ => None,
+                });
+                let caption = lit.unwrap_or_default();
+                page.preview = Some(Preview { picture: Some(SIDE), caption });
             }
             None => {
                 let theirs = self.theirs();
                 let showing = match &theirs {
                     Some(p) if self.photos.iter().any(|d| p.starts_with(d)) => "Your photo".to_string(),
                     Some(p) => file_name(p),
-                    None => "Ours".to_string(),
+                    None => "Our poster".to_string(),
                 };
-                let mut now = vec![Entry::Row(Row::info("showing", "Showing", &showing))];
-                if let Some(problem) = self.problem {
-                    let name = own_cover::meant(self.game, &self.dir, &self.choice)
-                        .map_or_else(String::new, |p| file_name(&p));
-                    now.push(Entry::Row(Row::info("problem", problem, &name)));
-                }
-                if let Some(e) = &self.failed {
-                    now.push(Entry::Row(Row::info("failed", "That could not be kept", "").help(e)));
-                }
+                // Under the cover: whose it is, and what is wrong.
+                let kept = own_cover::meant(self.game, &self.dir, &self.choice);
+                let caption = match (&self.failed, self.problem, &kept) {
+                    (Some(e), ..) => format!("That could not be kept: {e}."),
+                    (None, Some(problem), Some(p)) => format!("{problem}: {}", file_name(p)),
+                    _ => showing,
+                };
+                let mut now = Vec::new();
                 now.push(Entry::Row(Row::link("folder", "Choose from the covers folder", "").help(
                     "Any picture put in the covers folder. It needs no special name: the choice is kept with the game.",
                 )));
@@ -270,11 +315,14 @@ impl CoverPage {
                     Row::link("photos", "Choose from your photos", "")
                         .help("The pictures you took of this game in photo mode."),
                 ));
-                if own_cover::meant(self.game, &self.dir, &self.choice).is_some() {
-                    now.push(Entry::Row(
-                        Row::action("ours", "Back to ours", "", false)
-                            .help("Shows our poster again. Your picture stays where it is."),
-                    ));
+                // (With ours already showing for want of theirs, the row
+                // drops the choice and says so.)
+                if kept.is_some() {
+                    let (name, help) = match self.problem {
+                        None => ("Back to ours", "Shows our poster again. Your picture stays where it is."),
+                        Some(_) => ("Forget it", "Stops looking for your picture."),
+                    };
+                    now.push(Entry::Row(Row::action("ours", name, "", false).help(help)));
                 }
                 let needs = |row: Row| match &theirs {
                     Some(_) => row,
@@ -286,18 +334,25 @@ impl CoverPage {
                     .help("Fill cuts the picture to the cover's shape, from the middle. Show whole keeps all of it.");
                 let how = vec![Entry::Row(needs(title)), Entry::Row(needs(fit))];
                 page.groups = vec![Group::new("Cover", now), Group::new("How it is shown", how)];
-                page.preview =
-                    Some(Preview { picture: self.side.is_some().then_some(SIDE), caption: "The cover".into() });
+                page.preview = Some(Preview { picture: Some(SIDE), caption });
             }
         }
         Screen { layout: Layout::Page(page), over: None }
     }
 
+    /// The folder a list shows.
+    fn home(&self, from: From) -> PathBuf {
+        match from {
+            From::Folder => self.dir.clone(),
+            From::Photos => self.photo_home.clone(),
+        }
+    }
+
     fn keep(&mut self, choice: Choice) -> bool {
         match own_cover::set(self.game, &self.dir, choice.clone()) {
             Ok(()) => {
-                (self.choice, self.failed) = (choice, None);
-                self.make_side();
+                (self.choice, self.failed, self.made_for) = (choice, None, None);
+                self.problem = own_cover::problem(self.game, &self.dir, &self.choice);
                 true
             }
             Err(e) => {
@@ -309,12 +364,10 @@ impl CoverPage {
     }
 
     fn open(&mut self, from: From) {
+        // (Made, so that there is a folder to open.)
+        let _ = std::fs::create_dir_all(self.home(from));
         let dirs = match from {
-            From::Folder => {
-                // (Made so that there is somewhere to put a picture.)
-                let _ = std::fs::create_dir_all(&self.dir);
-                vec![self.dir.clone()]
-            }
+            From::Folder => vec![self.dir.clone()],
             From::Photos => self.photos.clone(),
         };
         let found = pictures(&dirs);
@@ -341,7 +394,7 @@ impl CoverPage {
         let chosen = own_cover::meant(self.game, &self.dir, &self.choice);
         let at = entries.iter().position(|e| Some(&e.path) == chosen.as_ref()).unwrap_or(0);
         self.kit.focus(&match entries.is_empty() {
-            true => "none".to_string(),
+            true => "open".to_string(),
             false => format!("pick{at}"),
         });
         self.picker = Some(Picker { from, entries, coming: rx });
@@ -363,6 +416,12 @@ impl CoverPage {
             Event::Activate(id) => match id.as_str() {
                 "folder" => self.open(From::Folder),
                 "photos" => self.open(From::Photos),
+                "open" => {
+                    let Some(from) = self.picker.as_ref().map(|p| p.from) else { return };
+                    if let Err(e) = (self.opener)(&self.home(from)) {
+                        eprintln!("open {}: {e}", self.home(from).display());
+                    }
+                }
                 "ours" => {
                     // (A picture named after the game would be taken again.)
                     let mut choice = Choice { source: Source::Named, ..self.choice.clone() };
@@ -415,6 +474,7 @@ impl CoverPage {
         for event in events.into_iter().filter(|_| !deaf) {
             self.apply(event, &mut done);
         }
+        self.make_side();
         done
     }
 }
@@ -476,26 +536,37 @@ pub(super) mod drawn {
     }
 }
 
+/// A screen's name, the screen, and its pictures by handle.
+#[cfg(test)]
+pub type Sample = (String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f32)>);
+
 /// The screen's states for the gallery: a name, the screen as it says it, and
 /// its pictures.
 #[cfg(test)]
-pub fn samples() -> Vec<(String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f32)>)> {
+pub fn samples() -> Vec<Sample> {
     let game = romset::games::find("daytona").expect("in the list");
     let (covers, photos) = drawn::folders("gallery");
     let file = |name: &str| Source::File(name.into());
-    let state = |name: &str, choice: Choice, list: Option<From>| {
-        own_cover::set(game, &covers, choice.clone()).unwrap();
-        let mut page = CoverPage::new(game, covers.clone(), Some(&photos));
+    let state_in = |covers: &Path, photos: &Path, name: &str, choice: Choice, list: Option<From>| {
+        own_cover::set(game, covers, choice.clone()).unwrap();
+        let mut page = CoverPage::new(game, covers.to_path_buf(), Some(photos));
         if let Some(from) = list {
             page.open(from);
         }
+        // (Not shown yet, so nothing is lit: the list's first picture is.)
+        let lit = page.picker.as_ref().and_then(|p| p.entries.first()).map(|e| e.path.clone());
+        let as_lit = match &lit {
+            Some(path) => Choice { source: Source::File(path.clone()), ..choice },
+            None => choice,
+        };
         let ctx = egui::Context::default();
-        while page.waiting() {
+        while page.coming.is_some() || page.picker.as_ref().is_some_and(|p| p.entries.iter().any(|e| e.line.is_empty()))
+        {
             page.take(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let mut art = Vec::new();
-        let loaded = own_cover::load(game, &covers).map(|(i, letter)| {
+        let loaded = own_cover::load_as(game, covers, &as_lit).map(|(i, letter)| {
             let i = super::covers::shrink(i, 512);
             own_cover::lettered(&i, game, letter).unwrap_or(i)
         });
@@ -504,6 +575,7 @@ pub fn samples() -> Vec<(String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f
             let small = thumb(&e.path).unwrap().1;
             art.push((THUMBS + i as u64, std::sync::Arc::new(small), 4.0 / 3.0));
         }
+        page.made_for = Some(as_lit);
         let mut screen = page.screen();
         if let Layout::Page(p) = &mut screen.layout {
             p.who = "Sample Racer".into();
@@ -511,6 +583,10 @@ pub fn samples() -> Vec<(String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f
         (name.to_string(), screen, art)
     };
     let choice = |source, title, whole| Choice { source, title, whole };
+    let state = |name: &str, choice: Choice, list: Option<From>| state_in(&covers, &photos, name, choice, list);
+    let (bare, none) = drawn::folders("gallery-bare");
+    std::fs::remove_dir_all(&bare).unwrap();
+    std::fs::remove_dir_all(&none).unwrap();
     vec![
         state("cover-ours", Choice::default(), None),
         state("cover-fill", choice(file("tall-flyer.png"), false, false), None),
@@ -518,6 +594,8 @@ pub fn samples() -> Vec<(String, Screen, Vec<(u64, std::sync::Arc<ColorImage>, f
         state("cover-missing", choice(file("gone.png"), false, false), None),
         state("cover-folder", choice(file("wide-picture.png"), false, false), Some(From::Folder)),
         state("cover-photos", Choice::default(), Some(From::Photos)),
+        state_in(&bare, &none, "cover-folder-empty", Choice::default(), Some(From::Folder)),
+        state_in(&bare, &none, "cover-photos-empty", Choice::default(), Some(From::Photos)),
     ]
 }
 
@@ -590,7 +668,7 @@ mod tests {
     #[test]
     fn a_picture_is_chosen_from_the_folder_titled_shown_whole_and_given_up() {
         let mut r = Rig::new("folder");
-        assert!(r.painted("Ours") && !r.painted("Back to ours"));
+        assert!(r.painted("Our poster") && !r.painted("Back to ours"));
         assert!(r.painted("Needs a picture of yours"));
         // The folder's row has the focus: A opens the list, the newest first.
         r.press(Nav::Accept);
@@ -617,7 +695,7 @@ mod tests {
         r.press(Nav::Up);
         r.press(Nav::Accept);
         assert_eq!(r.choice().source, Source::Named);
-        assert!(r.painted("Ours"));
+        assert!(r.painted("Our poster"));
         assert!(!r.closed);
         r.press(Nav::Back);
         assert!(r.closed);
@@ -650,9 +728,15 @@ mod tests {
             .unwrap();
         r.page = CoverPage::new(game, r.covers.clone(), None);
         r.settle();
-        assert!(r.painted("Your picture is missing") && r.painted("gone.png") && r.painted("Ours"));
+        assert!(r.painted("Your picture is missing: gone.png") && r.painted("Forget it"));
         // A picture named after the game is theirs without choosing: Back to
         // ours has to say so.
+        // Forgetting it drops the choice.
+        r.press(Nav::Down);
+        r.press(Nav::Down);
+        r.press(Nav::Accept);
+        assert_eq!(r.choice(), Choice::default());
+        assert!(!r.painted("Forget it") && r.painted("Our poster"));
         drawn::write(&r.covers.join("daytona.png"), 200, 300, [1, 2, 3], [4, 5, 6]);
         own_cover::set(game, &r.covers, Choice::default()).unwrap();
         r.page = CoverPage::new(game, r.covers.clone(), None);
@@ -663,19 +747,46 @@ mod tests {
         }
         r.press(Nav::Accept);
         assert_eq!(r.choice().source, Source::Ours);
-        assert!(r.painted("Ours"));
+        assert!(r.painted("Our poster"));
     }
 
     #[test]
-    fn empty_lists_say_what_to_do() {
+    fn empty_lists_say_where_the_folder_is_and_open_it() {
+        static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
         let mut r = Rig::new("empty");
+        r.page.opener = |dir| {
+            OPENED.lock().unwrap().push(dir.to_path_buf());
+            Ok(())
+        };
         let _ = std::fs::remove_dir_all(&r.covers);
-        r.page.photos = vec![r.covers.join("none")];
+        r.page.photo_home = r.covers.join("none");
+        r.page.photos = vec![r.page.photo_home.clone()];
         r.press(Nav::Accept);
-        assert!(r.painted("No pictures there") && r.covers.is_dir(), "the folder is made");
+        assert!(r.painted("NO PICTURES THERE YET") && r.covers.is_dir(), "the folder is made");
+        let at = r.covers.display().to_string();
+        assert!(r.page.kit.painted_part(&at), "where it is");
+        r.press(Nav::Accept);
         r.press(Nav::Back);
         r.press(Nav::Down);
         r.press(Nav::Accept);
-        assert!(r.painted("No photos of this game"));
+        assert!(r.painted("NO PHOTOS OF THIS GAME YET") && r.page.photo_home.is_dir());
+        r.press(Nav::Accept);
+        assert_eq!(*OPENED.lock().unwrap(), [r.covers.clone(), r.page.photo_home.clone()]);
+    }
+
+    /// The side shows the lit picture as the cover it would become, and the
+    /// kept one again on the way out.
+    #[test]
+    fn the_side_follows_the_list() {
+        let mut r = Rig::new("follow");
+        let kept = r.page.made_for.clone();
+        r.press(Nav::Accept);
+        let first = r.page.made_for.clone();
+        r.press(Nav::Down);
+        let second = r.page.made_for.clone();
+        assert!(first != kept && second != first, "{first:?} {second:?}");
+        assert_eq!(r.changed, 0, "looking changes nothing");
+        r.press(Nav::Back);
+        assert_eq!(r.page.made_for, kept);
     }
 }

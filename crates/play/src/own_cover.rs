@@ -205,32 +205,54 @@ fn set_whole(p: &crate::art::Picture, bars: Option<Color32>) -> ColorImage {
 }
 
 /// A cover's worth of `p`'s colours and no detail: filled from the middle,
-/// very small, and spread back out, darkened.
+/// made small, smoothed until no edge is left, spread back out and darkened.
 fn blurred(p: &crate::art::Picture) -> ColorImage {
-    const SMALL: [usize; 2] = [12, 18];
+    const SMALL: [usize; 2] = [48, 72];
+    /// The reach of each pass, of the small copy's texels.
+    const REACH: usize = 6;
     let [w, h] = p.size;
-    let (cw, ch) = if w * 3 > h * 2 { ((h * 2 / 3).max(1), h) } else { (w, (w * 3 / 2).max(1)) };
-    let (x0, y0) = ((w - cw) / 2, (h - ch.min(h)) / 2);
-    let mut crop = Vec::with_capacity(cw * ch.min(h) * 4);
-    for y in y0..y0 + ch.min(h) {
+    let (cw, ch) = if w * 3 > h * 2 { ((h * 2 / 3).max(1), h) } else { (w, (w * 3 / 2).max(1).min(h)) };
+    let (x0, y0) = ((w - cw) / 2, (h - ch) / 2);
+    let mut crop = Vec::with_capacity(cw * ch * 4);
+    for y in y0..y0 + ch {
         crop.extend_from_slice(&p.rgba[(y * w + x0) * 4..(y * w + x0 + cw) * 4]);
     }
-    let small = crate::bezel_frame::resample(&crop, [cw, ch.min(h)], SMALL);
+    let small = crate::bezel_frame::resample(&crop, [cw, ch], SMALL);
+    let mut at: Vec<[f32; 3]> = small.as_chunks::<4>().0.iter().map(|t| [0, 1, 2].map(|c| f32::from(t[c]))).collect();
+    // Three box passes each way come to a smooth bell.
+    let [sw, sh] = SMALL;
+    for _ in 0..3 {
+        for (step, line, len, lines) in [(1, sw, sw, sh), (sw, 1, sh, sw)] {
+            let from = at.clone();
+            for l in 0..lines {
+                for i in 0..len {
+                    let mut sum = [0.0f32; 3];
+                    for k in 0..=2 * REACH {
+                        let j = (i + k).saturating_sub(REACH).min(len - 1);
+                        let v = from[l * line + j * step];
+                        sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
+                    }
+                    at[l * line + i * step] = sum.map(|v| v / (2 * REACH + 1) as f32);
+                }
+            }
+        }
+    }
     let [ow, oh] = WHOLE;
-    let at = |x: usize, y: usize, c: usize| f32::from(small[(y * SMALL[0] + x) * 4 + c]);
     let along = |i: usize, out: usize, small: usize| {
         let t = ((i as f32 + 0.5) / out as f32 * small as f32 - 0.5).clamp(0.0, (small - 1) as f32);
         (t as usize, (t as usize + 1).min(small - 1), t.fract())
     };
     let mut pixels = Vec::with_capacity(ow * oh);
     for y in 0..oh {
-        let (ya, yb, fy) = along(y, oh, SMALL[1]);
+        let (ya, yb, fy) = along(y, oh, sh);
         for x in 0..ow {
-            let (xa, xb, fx) = along(x, ow, SMALL[0]);
+            let (xa, xb, fx) = along(x, ow, sw);
             let mix = |c: usize| {
-                let top = at(xa, ya, c) * (1.0 - fx) + at(xb, ya, c) * fx;
-                let foot = at(xa, yb, c) * (1.0 - fx) + at(xb, yb, c) * fx;
-                ((top * (1.0 - fy) + foot * fy) * 0.55) as u8
+                let top = at[ya * sw + xa][c] * (1.0 - fx) + at[ya * sw + xb][c] * fx;
+                let foot = at[yb * sw + xa][c] * (1.0 - fx) + at[yb * sw + xb][c] * fx;
+                // (A part-step either way, so the dim slopes show no bands.)
+                let dither = ((x * 7 + y * 13) % 16) as f32 / 16.0;
+                ((top * (1.0 - fy) + foot * fy) * 0.55 + dither) as u8
             };
             pixels.push(Color32::from_rgb(mix(0), mix(1), mix(2)));
         }
@@ -241,10 +263,14 @@ fn blurred(p: &crate::art::Picture) -> ColorImage {
 /// `game`'s cover: the player's picture, else (none chosen, or it is gone or
 /// cannot be read) our poster. None for neither.
 pub fn load(game: &Game, dir: &Path) -> Option<(ColorImage, Letter)> {
-    let choice = choice(game, dir);
+    load_as(game, dir, &choice(game, dir))
+}
+
+/// The same, were `choice` the game's.
+pub fn load_as(game: &Game, dir: &Path, choice: &Choice) -> Option<(ColorImage, Letter)> {
     let theirs: Vec<PathBuf> = match &choice.source {
         Source::Named => named(game, dir).collect(),
-        _ => meant(game, dir, &choice).into_iter().collect(),
+        _ => meant(game, dir, choice).into_iter().collect(),
     };
     for path in theirs {
         match cover_from(&path, choice.whole) {
@@ -354,6 +380,14 @@ mod tests {
         // The bars are the picture's colours, darker, or the look's one.
         let top = whole.pixels[5 * WHOLE[0] + WHOLE[0] / 2];
         assert!(top.r() > 50 && top.r() < 140, "{top:?}");
+        // No step from one texel to the next, in the bars.
+        let bar: Vec<Color32> = whole.pixels[..WHOLE[0] * 200].to_vec();
+        for (i, p) in bar.iter().enumerate().skip(WHOLE[0]).filter(|(i, _)| i % WHOLE[0] > 0) {
+            for near in [bar[i - 1], bar[i - WHOLE[0]]] {
+                let step = p.r().abs_diff(near.r()).max(p.g().abs_diff(near.g()));
+                assert!(step <= 3, "a step of {step} at {i}");
+            }
+        }
         let p = crate::art::decode_file(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(set_whole(&p, Some(Color32::WHITE)).pixels[0], Color32::WHITE);
         std::fs::remove_dir_all(&dir).unwrap();
