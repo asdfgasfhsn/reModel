@@ -2865,8 +2865,8 @@ join list merges them (one entry per host, found either way):
 
 Each player has a **user name**, kept with the player's settings
 (`player_name` in the settings file), edited on the game page's **Play together**
-level, `--name NAME` for one run. It defaults to the OS login name, else
-"Player"; it is trimmed to printable characters, at most 16. The host's lobby
+level, `--name NAME` for one run. It is "Player" until you change it (never the
+computer's or the account's name; a name already saved is kept); it is trimmed to printable characters, at most 16. The host's lobby
 lists the players by name, the join list shows the host's, and the status line
 and the leave notices use them ("Sam left - racing on"). Two
 players with one name are shown "Sam" and "Sam (2)". Names are only shown: they

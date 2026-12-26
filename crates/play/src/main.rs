@@ -211,7 +211,7 @@ usage: remodel-play [options]
                      (docs/play.md, \"Network link play\")
   --name NAME        network link play: the name the other players see, for
                      this run (default: the one set on the launcher's Link
-                     play page, first the login name); at most 16 characters
+                     play page, \"Player\" until changed); at most 16 characters
   --interp           run the i960 on the interpreter even if this build
                      has recompiled code
   --no-jit           don't use the JIT (the default runs the game's code

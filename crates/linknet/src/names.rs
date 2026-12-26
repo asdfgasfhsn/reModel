@@ -5,7 +5,7 @@
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 16;
 
-/// What an empty name becomes.
+/// What a player is called until they choose a name.
 pub const FALLBACK_NAME: &str = "Player";
 
 /// `s` as a name: control characters dropped, white space trimmed and
@@ -17,15 +17,10 @@ pub fn sanitize_name(s: &str) -> String {
     joined.chars().take(MAX_NAME).collect::<String>().trim_end().to_string()
 }
 
-/// The name a player gets until they choose one: the OS login name if there
-/// is one, else "Player".
+/// The name a player gets until they choose one. Never the computer's or the
+/// account's: a name is shown to everyone on the network.
 pub fn default_name() -> String {
-    ["USER", "LOGNAME", "USERNAME"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .map(|v| sanitize_name(&v))
-        .find(|n| !n.is_empty())
-        .unwrap_or_else(|| FALLBACK_NAME.to_string())
+    FALLBACK_NAME.to_string()
 }
 
 /// `s` sanitised, or [`default_name`] if nothing is left.
@@ -75,8 +70,9 @@ mod tests {
 
     #[test]
     fn a_name_is_always_found() {
-        assert!(!name_or_default("").is_empty());
-        assert!(default_name().chars().count() <= MAX_NAME);
+        // Not the account's name, which this run has.
+        assert_eq!(default_name(), "Player");
+        assert_eq!(name_or_default(""), "Player");
         assert_eq!(name_or_default("Kim"), "Kim");
     }
 
