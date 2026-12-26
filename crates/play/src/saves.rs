@@ -46,6 +46,13 @@ fn short(save: &Path) -> bool {
 /// one had got to; but a short place never takes a longer one's.
 pub fn replace_resume(resume: &Path, data: &[u8], keep: bool, frames: u64) -> std::io::Result<()> {
     let before = resume.with_file_name("before.save");
+    // The new state is on the disk before anything is moved: a full disk
+    // costs neither place.
+    let part = resume.with_extension("part");
+    if let Err(e) = std::fs::write(&part, data) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
     if keep && resume.exists() && !(short(resume) && before.exists() && !short(&before)) {
         std::fs::rename(resume, &before)?;
         // (Its picture and note go with it; an older one's don't stay.)
@@ -54,7 +61,10 @@ pub fn replace_resume(resume: &Path, data: &[u8], keep: bool, frames: u64) -> st
             let _ = std::fs::rename(beside(resume), beside(&before));
         }
     }
-    replace(resume, data)?;
+    if let Err(e) = std::fs::rename(&part, resume) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
     // (Without the note it counts as a long one: kept rather than lost.)
     let note = played_path(resume);
     if std::fs::write(&note, frames.to_string()).is_err() {
@@ -314,6 +324,20 @@ pub fn meta(info: &SlotInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_that_cannot_be_written_moves_neither_place() {
+        let dir = std::env::temp_dir().join(format!("remodel-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("resume.part")).unwrap();
+        let (resume, before) = (dir.join("resume.save"), dir.join("before.save"));
+        std::fs::write(&resume, "newer place").unwrap();
+        std::fs::write(&before, "older place").unwrap();
+        assert!(replace_resume(&resume, b"new", true, SHORT).is_err());
+        assert_eq!(std::fs::read(&resume).unwrap(), b"newer place");
+        assert_eq!(std::fs::read(&before).unwrap(), b"older place");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_fresh_run_s_end_keeps_the_state_it_replaces_once() {

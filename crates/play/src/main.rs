@@ -1768,6 +1768,15 @@ impl Session {
         }
     }
 
+    /// `save_resume`, with the picture beside it; whether it was kept.
+    fn save_resume_with(&mut self, picture: Option<(u32, u32, Vec<u8>)>) -> bool {
+        let kept = self.save_resume();
+        if let (Some(path), Some((w, h, rgba))) = (&kept, picture) {
+            saves::write_thumb_now(&saves::thumb_path(path), w, h, &rgba);
+        }
+        kept.is_some()
+    }
+
     /// Keep the place for Continue, unless it's the launcher's preview, a
     /// scripted run or network play.
     /// Returns where it was written; its picture is the caller's to add.
@@ -3033,10 +3042,7 @@ impl Play {
         }
         self.ff = None;
         self.menu.pages.wheel.leave();
-        // The picture of the place about to be kept, while the game can
-        // still be drawn.
-        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
-        let picture = if keeps && !self.kept { self.thumbnail() } else { None };
+        let picture = self.place_picture();
         self.playtime.stop();
         self.place_kept = false;
         self.starting = None;
@@ -3084,11 +3090,18 @@ impl Play {
             n.link.sess.bye("left");
         }
         if !self.kept {
-            let kept = s.save_resume();
-            self.place_kept = kept.is_some();
-            if let (Some(path), Some((w, h, rgba))) = (kept, picture) {
-                saves::write_thumb_now(&saves::thumb_path(&path), w, h, &rgba);
-            }
+            self.place_kept = s.save_resume_with(picture);
+        }
+    }
+
+    /// The picture of the place about to be kept, while the game can still be
+    /// drawn: none if it has been kept already or this run keeps none.
+    fn place_picture(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        let keeps = self.session.as_ref().is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none());
+        if keeps && !self.kept {
+            self.thumbnail()
+        } else {
+            None
         }
     }
 
@@ -9373,10 +9386,11 @@ impl ApplicationHandler<Wake> for Play {
             return;
         }
         log::reason("ended by the system");
+        let picture = self.place_picture();
         self.playtime.stop();
         if let Some(s) = &mut self.session {
             s.save_eeprom();
-            s.save_resume();
+            self.place_kept = s.save_resume_with(picture);
             self.kept = true;
         }
         self.quit(el);
