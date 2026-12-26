@@ -321,10 +321,10 @@ fn together(cx: &mut Cx, ui: &mut Ui, t: &Together, pane: Rect, (left, right): (
         pen.text(column.title, title, At::Left, x, pane.top() + 56.0 * s, Some(wide), Role::Heading, pane);
         pen.hline(egui::Rangef::new(x, x + wide), pane.top() + 76.0 * s);
         if column.rows.is_empty() {
-            for (i, line) in column.empty.iter().enumerate() {
+            let mut y = top + 12.0 * s;
+            for line in &column.empty {
                 let l = look(18.0, Face::Regular, pen::TEXT_2);
-                let base = top + (32.0 + i as f32 * 28.0) * s;
-                pen.text(line, l, At::Left, x, base, Some(wide), Role::Help, pane);
+                y = super::detail::paragraph(&mut pen, line, l, pos2(x, y), wide, 3, pane, Role::Help) + 6.0 * s;
             }
             continue;
         }

@@ -108,6 +108,10 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         let come = arrived(since, 0.26, 0.34);
         ui.set_opacity(come);
         let top = at.bottom() + 4.0 * s + (1.0 - come) * 36.0 * s;
+        // Darker under the shelf, so that its words read over the horizon.
+        let under = Rect::from_min_max(pos2(screen.left(), at.bottom()), pos2(screen.right(), foot));
+        ui.painter().rect_filled(under, 0.0, pen::veil(190));
+        ui.painter().hline(screen.x_range(), at.bottom(), egui::Stroke::new(1.0 * s, pen::white(24)));
         shelf(cx, ui, page, (left, right), top, foot);
     });
     if page.covered {
@@ -209,9 +213,11 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
     let mut y = under + 12.0 * s;
     // The version: a stepper where there are several, else said.
     if let Some(row) = &page.version {
-        let w = beside.min(340.0 * s);
-        let r = Rect::from_min_size(pos2(x - 12.0 * s, y), vec2(w, Style::Page.height() * s));
-        rows::row(cx, ui, row, Style::Page, r);
+        // The side panel's row: a page row's value column is wider than
+        // the room here, and ran into the label.
+        let w = (beside + grid::SIDE_NAME_PAD * s).min(300.0 * s);
+        let r = Rect::from_min_size(pos2(x - grid::SIDE_NAME_PAD * s, y), vec2(w, Style::Side.height() * s));
+        rows::row(cx, ui, row, Style::Side, r);
         let mut pen = Pen::new(ui, s, cx.log);
         let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
         let base = pen.centre_baseline(r.center().y, grid::TEXT);
@@ -223,9 +229,13 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         let base = y + 22.0 * s;
         let (_, end) = pen.text("Version", dim, At::Left, x, base, None, Role::Other, within);
         let l = look(17.0, Face::Semi, pen::TEXT);
-        let room = Some(beside - 180.0 * s);
-        let (_, end) = pen.text(&page.version_note, l, At::Left, end + 18.0 * s, base, room, Role::Value, within);
-        pen.text("the only one", dim, At::Left, end + 18.0 * s, base, None, Role::Other, within);
+        let at = end + 18.0 * s;
+        let room = Some((x + beside - at).max(0.0));
+        let (_, end) = pen.text(&page.version_note, l, At::Left, at, base, room, Role::Value, within);
+        // (Said where it fits: the version's name comes first.)
+        if end + 18.0 * s + pen.width("the only one", dim) <= x + beside {
+            pen.text("the only one", dim, At::Left, end + 18.0 * s, base, None, Role::Other, within);
+        }
         y += 38.0 * s;
     }
     let mut pen = Pen::new(ui, s, cx.log);
@@ -433,6 +443,11 @@ fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, r: Rect) {
         if let Some(t) = picture {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             pen.p.image(t, r, uv, pen::shaded(if hit.focused { 255 } else { 184 }, 1.0));
+        } else {
+            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let middle = r.top() + (r.height() - 44.0 * s) / 2.0;
+            let base = pen.centre_baseline(middle, grid::TEXT);
+            pen.text("No picture", dim, At::Centre, r.center().x, base, None, Role::Other, r);
         }
         let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 44.0 * s), r.max);
         pen.fill(band, 0.0, pen::veil(190));
