@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
 
 - **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. Fighting Vipers, Sonic Championship and Sega Touring Car Championship have handlers shown to carry on too, and `play.log` says when one does; any other game that divides by zero stops with the fault, as before.
 
