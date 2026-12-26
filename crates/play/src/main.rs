@@ -2913,6 +2913,19 @@ impl Play {
     /// Stop the game: keep its EEPROM and a resume state (for Continue),
     /// unless it's the launcher's preview or a scripted run.
     fn leave_game(&mut self) {
+        self.end_session(true);
+    }
+
+    /// Drop the game just started, as if it had not been: nothing of the
+    /// player's is written, and the launcher says why.
+    fn abandon_start(&mut self) {
+        self.end_session(false);
+        self.launcher.open = true;
+        self.launcher_seen = true;
+    }
+
+    /// The end of the game running, keeping what it had if `keep`.
+    fn end_session(&mut self, keep: bool) {
         self.underruns_logged = 0;
         self.operator = None;
         self.operator_armed = None;
@@ -2924,7 +2937,7 @@ impl Play {
         self.menu.pages.wheel.leave();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
-            if !s.preview {
+            if !s.preview && keep {
                 r.finish(Some(&mut s), None);
             }
         }
@@ -2948,7 +2961,7 @@ impl Play {
                 println!("perf log      {}", path.display());
             }
         }
-        if !self.kept {
+        if keep && !self.kept {
             s.save_eeprom();
         }
         s.save_jit_list();
@@ -2965,7 +2978,7 @@ impl Play {
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
-        if !self.kept {
+        if keep && !self.kept {
             s.save_resume();
         }
     }
@@ -3366,8 +3379,6 @@ impl Play {
                     image: Some(image),
                     texture: None,
                 });
-                self.settings.played(set);
-                self.settings.save();
                 // A crosshair pointer over gun games.
                 if let Some(g) = &mut self.gpu {
                     let gun = !s.game.controls.guns.is_empty();
@@ -3380,12 +3391,21 @@ impl Play {
                 self.refresh_frame();
                 self.refit();
                 let key = self.session.as_ref().map_or(set.to_string(), |s| s.key());
-                match from {
-                    library::Start::New => {}
-                    library::Start::Resume => self.load_file(&resume_path(&key), "Continued"),
-                    library::Start::Slot(0) => self.load_file(&saves::slot_file(&key, 0), "Quick loaded"),
-                    library::Start::Slot(n) => self.load_file(&saves::slot_file(&key, n), &format!("Loaded slot {n}")),
+                let from_file = match from {
+                    library::Start::New => None,
+                    library::Start::Resume => Some((resume_path(&key), "Continued".to_string())),
+                    library::Start::Slot(0) => Some((saves::slot_file(&key, 0), "Quick loaded".into())),
+                    library::Start::Slot(n) => Some((saves::slot_file(&key, n), format!("Loaded slot {n}"))),
+                };
+                // A save that does not load starts nothing: a game run on
+                // from power-on would be kept over it on the way out.
+                if let Some((path, done)) = from_file {
+                    if !self.load_file_at(&path, &done, true) {
+                        return self.abandon_start();
+                    }
                 }
+                self.settings.played(set);
+                self.settings.save();
             }
             Err(e) => {
                 if let Some((sess, _)) = net.as_mut() {
@@ -3660,15 +3680,26 @@ impl Play {
 
     /// Load the save file at `path` into the game, saying `done` if it did.
     fn load_file(&mut self, path: &Path, done: &str) {
+        self.load_file_at(path, done, false);
+    }
+
+    /// [`Self::load_file`], and whether it loaded. `at_start`: the game was
+    /// started for this file, so a failure is left to the caller, which
+    /// drops it.
+    fn load_file_at(&mut self, path: &Path, done: &str, at_start: bool) -> bool {
         if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-            return self.menu.error("Save states are off in a network game".to_string());
+            self.menu.error("Save states are off in a network game".to_string());
+            return false;
         }
         self.steer_filters.clear();
         self.ff_stop();
-        let Some(s) = &mut self.session else { return };
+        let Some(s) = &mut self.session else { return false };
         let data = match std::fs::read(path) {
             Ok(d) => d,
-            Err(e) => return self.menu.error(format!("Can't read {}: {e}", path.display())),
+            Err(e) => {
+                self.menu.error(format!("Can't read {}: {e}", path.display()));
+                return false;
+            }
         };
         let (before, loads) = (s.machine.frames, s.machine.loads());
         // The cheats the state was made with on, which a load turns back on.
@@ -3716,9 +3747,10 @@ impl Play {
                     core.views.iter_mut().for_each(|v| v.frame.forget());
                 }
                 self.menu.notify(if marked { format!("{done}, cheats on") } else { done.to_string() });
+                return true;
             }
             // Refused before anything was loaded: play on.
-            Err(e) if s.machine.loads() == loads => self.menu.error(format!("Not loaded: {e}")),
+            Err(e) if s.machine.loads() == loads || at_start => self.menu.error(format!("Not loaded: {e}")),
             Err(e) => {
                 // The machine may be half loaded: start the game afresh.
                 let set = s.game.id.to_string();
@@ -3728,6 +3760,7 @@ impl Play {
                 self.menu.error(format!("Load failed: {e}"));
             }
         }
+        false
     }
 
     /// The save slots (quick save first): when and by what each was saved,
@@ -11052,5 +11085,100 @@ mod menu_close_tests {
             r.open();
             assert!(!r.play.menu.holds_keys(), "{button:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod failed_start_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// A 2A game, whose states from before its timing changed are refused.
+    const SET: &str = "srallyc";
+
+    /// Every file under `dir` and what it holds (or that it can't be read).
+    fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Result<Vec<u8>, u64>> {
+        let mut out = BTreeMap::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(snapshot(&path));
+            } else {
+                let len = entry.metadata().map_or(0, |m| m.len());
+                out.insert(path.clone(), std::fs::read(&path).map_err(|_| len));
+            }
+        }
+        out
+    }
+
+    /// A save of `SET` with its machine state said to be the older format's.
+    fn old(save: &[u8]) -> Vec<u8> {
+        let at = save.windows(2).position(|w| w[0] == b'\n' && w[1] == 0x78).expect("the compressed body") + 1;
+        let mut raw = png::zlib::decompress(&save[at..]).unwrap();
+        let n = 8 + b"REMODEL-STATE-".len();
+        assert_eq!(raw[n], b'3', "a 2A state");
+        raw[n] = b'2';
+        [&save[..at], &png::zlib::compress(&raw)].concat()
+    }
+
+    #[test]
+    fn a_start_from_a_save_that_does_not_load_writes_nothing() {
+        let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        if !rom.join(SET).exists() && !rom.join(format!("{SET}.zip")).exists() {
+            return eprintln!("skipped: no {SET} in {}", rom.display());
+        }
+        let joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        let mut settings = Settings::for_test();
+        settings.rom = rom;
+        let mut opts = default_options();
+        opts.sound = false;
+        let mut play = Play::new(opts, settings, None, joy, false, None);
+        let (data, dir) = (settings::data_dir().join(SET), saves::dir(SET));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        play.start_game_n(SET, library::Start::New, 0);
+        let s = play.session.as_mut().expect("it starts");
+        let good = model2::save_session_parts(&mut s.machine, None);
+        play.session = None;
+        let damaged = {
+            let mut bytes = good.clone();
+            let n = bytes.len();
+            bytes[n - 64..].fill(0);
+            bytes
+        };
+        let bad = [("old", Some(old(&good))), ("damaged", Some(damaged)), ("unreadable", None)];
+        for (what, bytes) in &bad {
+            // Load: a slot. Continue: the place kept.
+            for from in [library::Start::Slot(1), library::Start::Resume] {
+                let _ = std::fs::remove_dir_all(&data);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("resume.save"), "the good place, kept").unwrap();
+                let file = match from {
+                    library::Start::Slot(n) => saves::slot_file(SET, n),
+                    _ => resume_path(SET),
+                };
+                std::fs::write(&file, bytes.as_deref().unwrap_or(&good)).unwrap();
+                if bytes.is_none() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+                    }
+                    if std::fs::read(&file).is_ok() {
+                        continue; // (Run as root, or not Unix: nothing is unreadable.)
+                    }
+                }
+                let before = snapshot(&data);
+                play.launcher.open = true;
+                play.play_from_launcher(SET, from, 0);
+                assert!(play.session.is_none(), "{what} {from:?}: nothing is started");
+                assert!(play.launcher.open, "{what} {from:?}");
+                assert!(!play.menu.notice_texts().is_empty(), "{what} {from:?}: the reason is said");
+                // Back to games, and out.
+                play.leave_game();
+                assert!(snapshot(&data) == before, "{what} {from:?}: the files changed");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&data);
     }
 }
