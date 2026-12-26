@@ -40,6 +40,10 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
+## 0.26.2 (2026-12-26): free play no longer stops Virtua Fighter 2
+
+- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. This covers all four versions of the game. Fighting Vipers, Sonic Championship, Sonic the Fighters and Sega Touring Car Championship also carry on if they ever divide by zero, and `play.log` says when a game does; any other game stops with the fault, as before.
+
 ## 0.26.1 (2026-12-26): stronger wheel force, and less memory
 
 **Tried on one real wheel so far:** a Logitech G29 on Windows 10 moved in the earlier, weaker test. The new strengths, and force in a race, have not been tried on any wheel. Keep your thumbs outside the spokes and a hand near the plug: if reModel crashes while the wheel is pushing, the push may stay on until the power is cut (#25).

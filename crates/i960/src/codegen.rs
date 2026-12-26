@@ -381,4 +381,16 @@ mod tests {
         assert_eq!(t.matches("touch").count(), 1, "{t}");
         assert!(m.contains("fn b00000000<H: Host>") && m.contains("(0x8, b00000008::<H>)"), "{m}");
     }
+
+    /// A divide is left to the interpreter's `exec`, which may enter the
+    /// game's fault handler: the block must leave when the IP has moved.
+    #[test]
+    fn a_divide_in_a_block_leaves_it_when_it_faults() {
+        // divo g0, g1, g2; mov 1, g0; ret
+        let p = prog(&[0x7094_4590, 0x5c80_0e01, 0x0a00_0000]);
+        assert_eq!(p[&0].mnemonic, "divo");
+        assert!(translate(&p[&0]).is_none());
+        let m = program_module(&p, &BTreeSet::new(), 1, Costs::FLAT);
+        assert!(m.contains("c.exec(h, &I)") && m.contains("if c.ip != 0x4 {"), "{m}");
+    }
 }
