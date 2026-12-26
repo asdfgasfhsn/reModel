@@ -299,7 +299,9 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     if let Control::Slider(sl) = &row.control {
         let part = ((sl.value - sl.min) / (sl.max - sl.min).max(f32::EPSILON)).clamp(0.0, 1.0);
         let level = Rect::from_min_max(pos2(x, r.bottom() - 7.0 * s), pos2(r.right() - 12.0 * s, r.bottom() - 4.0 * s));
-        pen.fill(level, 1.5, pal().light(31));
+        // (Solid over the picture; print's is a tint of its ink.)
+        let track = if crate::look::printed() { pal().light(31) } else { Color32::from_rgb(36, 39, 44) };
+        pen.fill(level, 1.5, track);
         let filled = Rect::from_min_size(level.min, vec2(level.width() * part, level.height()));
         pen.fill(filled, 1.5, pal().cab_line);
     }

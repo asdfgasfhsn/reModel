@@ -1,21 +1,23 @@
-crates/play/src/figure.rs	(Color32::from_rgb(34, 42, 64), pal().text_dim, Stroke::NONE)
 crates/play/src/figure.rs	(Color32::from_rgba_unmultiplied(255, 210, 63, 40), pal().yellow, Stroke::new(2.0 * s, pal().yellow))
 crates/play/src/figure.rs	(_, true) => pal().text_2,
+crates/play/src/figure.rs	(bare, pal().text_dim, Stroke::NONE)
 crates/play/src/figure.rs	(pal().accent, pal().ink, Stroke::NONE)
 crates/play/src/figure.rs	(pal().accent_at(18), Stroke::new(1.5 * s, pal().accent_at(120)))
 crates/play/src/figure.rs	(pal().accent_at(60), pal().text, Stroke::new(1.5 * s, pal().accent_at(150)))
 crates/play/src/figure.rs	(pal().accent_at(70), Stroke::new(3.5 * s, pal().accent))
 crates/play/src/figure.rs	(true, _) => pal().text,
 crates/play/src/figure.rs	FontId::new(size * s, theme::semibold())
+crates/play/src/figure.rs	None => egui::Color32::from_rgba_premultiplied(p.r(), p.g(), p.b(), a),
 crates/play/src/figure.rs	Shape::Ring => {
 crates/play/src/figure.rs	Shape::Round => {
 crates/play/src/figure.rs	Spot { part, x: x / 1536.0, y: y / 1024.0, w: w / 1536.0, h: h / 1024.0, shape: Shape::Round, pin: None }
 crates/play/src/figure.rs	Stroke::new(6.0 * s, pal().accent_at(60)),
 crates/play/src/figure.rs	_ => pal().text_dim,
-crates/play/src/figure.rs	egui::Color32::from_rgba_premultiplied(p.r(), p.g(), p.b(), a)
 crates/play/src/figure.rs	if stroke != Stroke::NONE {
+crates/play/src/figure.rs	let bare = if crate::look::printed() { pal().well } else { Color32::from_rgb(34, 42, 64) };
 crates/play/src/figure.rs	let colour = if tag.lit { pal().accent } else { pal().accent_at(110) };
 crates/play/src/figure.rs	let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
+crates/play/src/figure.rs	let ink = crate::look::printed().then(|| crate::look::pal().text);
 crates/play/src/figure.rs	let mut job = egui::text::LayoutJob::simple(text, font, pal().text_dim, width);
 crates/play/src/figure.rs	let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
 crates/play/src/figure.rs	let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), pal().text).size().x;
@@ -196,15 +198,15 @@ crates/play/src/launcher/players.rs	pal().ink,
 crates/play/src/launcher/players.rs	pal().text,
 crates/play/src/launcher/players.rs	pal().text_dim,
 crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; seats::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
-crates/play/src/menu.rs	Color32::from_rgb(109, 122, 148),
 crates/play/src/menu.rs	FontId::new(13.0 * s, theme::semibold()),
 crates/play/src/menu.rs	FontId::new(14.0 * s, FontFamily::Proportional),
 crates/play/src/menu.rs	FontId::new(22.0 * s, theme::bold()),
 crates/play/src/menu.rs	[(saves::when_line(info), 14.0, pal().text_2), (saves::meta(info), 14.0, pal().text_dim)]
-crates/play/src/menu.rs	egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: pal().shade_at(140) }
+crates/play/src/menu.rs	egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: crate::look::soft(pal().shade_at(140)) }
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
 crates/play/src/menu.rs	fill: Option<Color32>,
 crates/play/src/menu.rs	fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
+crates/play/src/menu.rs	if crate::look::printed() { pal().text_dim } else { Color32::from_rgb(109, 122, 148) },
 crates/play/src/menu.rs	let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0 * s), Sense::hover());
 crates/play/src/menu.rs	let fill = if resp.hovered() { pal().light(36) } else { pal().raised };
 crates/play/src/menu.rs	let font = FontId::new(11.0 * s, theme::bold());
