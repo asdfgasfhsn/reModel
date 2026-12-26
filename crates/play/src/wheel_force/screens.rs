@@ -75,6 +75,8 @@ pub struct Screens {
     pressed: Option<Element>,
     /// The page waits for a wheel button for the stop input.
     listening: bool,
+    /// The run has not yet written over the settings.
+    wipe: bool,
     /// The system, as `std::env::consts::OS` names it.
     os: &'static str,
 }
@@ -89,6 +91,7 @@ impl Default for Screens {
             ended: None,
             pressed: None,
             listening: false,
+            wipe: false,
             // (The shared tests see Linux's pages on every system, and ask
             // for another's where they mean it.)
             os: if cfg!(test) { "linux" } else { std::env::consts::OS },
@@ -231,13 +234,17 @@ impl Force {
         self.screens.run.as_mut()
     }
 
-    /// Start the first run on the wheel found. Returns what to keep of it at
-    /// once: off and untested, however the run ends.
-    pub fn begin(&mut self) -> Option<Saved> {
+    /// Start the first run on the wheel found. What it wipes is kept only
+    /// once it goes past its first screen: [`Force::take_wipe`].
+    pub fn begin(&mut self) {
         if self.broken() {
-            return None;
+            return;
         }
-        let Offer::Ready(_) = self.offer() else { return None };
+        let Offer::Ready(_) = self.offer() else { return };
+        let _ = self.begin_on();
+    }
+
+    fn begin_on(&mut self) -> Option<()> {
         let s = self.screens.here.as_ref()?.wheel.clone()?;
         let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
         let mut saved = s.saved;
@@ -270,8 +277,16 @@ impl Force {
         let mut run = FirstRun::new(out, usb, path, s.name, saved);
         run.turns = self.screens.os != "windows";
         self.screens.run = Some(run);
-        self.kept(saved);
-        Some(saved)
+        self.screens.wipe = true;
+        Some(())
+    }
+
+    /// Once the test is under way: the wheel's settings, off and untested, to
+    /// keep in place of an earlier pass. (A test left on its first screen
+    /// changes nothing.)
+    pub fn take_wipe(&mut self) -> Option<Saved> {
+        let run = self.screens.run.as_ref().filter(|r| r.stage != Stage::Before)?;
+        std::mem::take(&mut self.screens.wipe).then_some(run.saved)
     }
 
     /// Leave the first run; its push stops.
@@ -406,8 +421,15 @@ impl Force {
     /// F10 or the player's stop key went down, with [`Force::live`] or a run:
     /// stop at once.
     pub fn stop_pressed(&mut self, by: Stop) {
-        if self.screens.run.is_some() {
+        if let Some(run) = &self.screens.run {
+            // (Past the test the force is on: it is stopped as in a game.)
+            let passed = run.saved.tested;
             self.ended(Ended::Stopped);
+            if passed {
+                self.stop_by(by);
+                // (The screens say it: no second notice.)
+                let _ = self.take_notice();
+            }
         } else {
             self.stop_by(by);
         }

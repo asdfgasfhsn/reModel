@@ -25,6 +25,7 @@ mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
+pub use force::paused as force_paused;
 #[cfg(test)]
 pub use force::ROW as FORCE_ROW;
 pub use tune::{lend, KEYS as TUNED};

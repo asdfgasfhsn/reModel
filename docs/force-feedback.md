@@ -775,7 +775,16 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 **Safety**, our own numbers unless said:
 
 - Off by default; per wheel; only after the push test. Starting a new test clears the
-  pass, and it only passes on what the player felt.
+  pass (once its first push is asked for; leaving its first screen changes nothing), and
+  it only passes on what the player felt. From the last step on it is passed: force is
+  saved as on, and only "Turn it off" turns it off (F10 or the stop key stop it as in a
+  game).
+- A push counts as sent once it reached its strength without the wheel being lost. One
+  that did not is repeated, three times at most. A wheel button repeats a push once; a
+  second press with no movement seen steps up, as "I felt nothing" does. Never over 20%.
+- Every push (level, peak written, uploads, how far the axis moved), input and result of
+  the test is in `play.log`; on Windows also the force feedback state, gain and each
+  effect's status (read only).
 - Only the G29, G27, G25, DFGT, DFP and older Logitech wheels. Direct drive is refused,
   and so is any wheel not on the list, since it may be direct drive. The G920 and G923
   are refused for now: their commands queue, and it is not proven that rumble stays out

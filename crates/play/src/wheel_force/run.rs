@@ -376,6 +376,9 @@ impl FirstRun {
             log(&format!("input: stop with {}", stop.name()));
             self.hush();
             self.stage = Stage::Strength;
+            // (Passed: on from here, however the screens are left.)
+            (self.saved.on, self.saved.tested) = (true, true);
+            log(&format!("passed: wheel force on, strength {}%", self.saved.tune().strength));
         }
     }
 
@@ -397,8 +400,7 @@ impl FirstRun {
     pub fn finish(mut self) -> Option<Saved> {
         (self.stage == Stage::Strength).then(|| {
             self.hush();
-            (self.saved.on, self.saved.tested) = (true, true);
-            log(&format!("passed: wheel force on, strength {}%", self.saved.tune().strength));
+            log(&format!("kept on, strength {}%", self.saved.tune().strength));
             self.saved
         })
     }

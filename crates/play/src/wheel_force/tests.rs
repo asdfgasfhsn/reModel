@@ -839,7 +839,8 @@ fn after_an_internal_error_nothing_is_turned_on_again() {
     game.on();
     assert!(!game.device.pushed());
     assert_eq!(game.force.offer(), Offer::Not(Why::Broken));
-    assert_eq!(game.force.begin(), None, "no test either");
+    game.force.begin();
+    assert!(game.force.run().is_none(), "no test either");
 }
 
 #[test]

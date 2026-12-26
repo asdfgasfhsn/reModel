@@ -496,6 +496,11 @@ impl Force {
         }
     }
 
+    /// An error holds the force off until reModel is restarted.
+    pub fn held_off(&self) -> bool {
+        self.held == Some(Cause::Error) || self.broken()
+    }
+
     /// After an internal error nothing can be turned on again in this run.
     pub fn broken(&self) -> bool {
         self.broken || output::panicked()

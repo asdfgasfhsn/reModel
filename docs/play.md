@@ -1419,22 +1419,28 @@ your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
 2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   in four steps runs first; leaving it at any point leaves force off. On Linux the wheel
-   alone can answer the test's questions, but it cannot open the page or press **Turn wheel force
-   on**: for those use a gamepad, the keyboard or the mouse.
-   - **Before you start**: what to check.
+   in four steps runs first. Leaving it before the last step leaves force off. **Once you
+   reach the last step the test is passed and force is on**, however you leave it, unless
+   you choose **Turn it off** or stop it with F10 or your stop key. On Linux the wheel
+   alone can answer the test's questions, but it cannot open the page or press the last
+   step's buttons: for those use a gamepad, the keyboard or the mouse.
+   - **Before you start**: what to check. **Go on** works once the wheel is open.
    - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
      which way it went: press the left or right arrow or use the on-screen buttons, or (not
      on Windows) turn the wheel that way and hold it: a turn made after the question, from
-     near the middle. A turn against what the wheel was seen to do pushes again. Any
-     button on the wheel pushes again.
+     near the middle. A turn against what the wheel was seen to do pushes again.
+     **If you felt nothing, choose I felt nothing**: the next push is stronger (10, 15,
+     then 20%). reModel says when it saw the wheel not move. A button on the wheel pushes
+     again; pressed a second time with the wheel still not seen to move, it counts as
+     "I felt nothing". A push that could not be sent is repeated, not asked about. If the
+     wheel never moves, the test ends and says what to check.
    - **Stop key**: the wheel pushes gently until you press the key or wheel button you
      want for stopping. A wheel button works with no keyboard (a Steam Deck). If the game
      already uses it, you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and
      the arrows work the menus and are not taken.
    - **Strength**: 30% to start, 60% at most (on Windows 5% and 30%). **Try it** pushes
-     each way, at 20% at most.
-3. Play.
+     each way, at 20% at most. **Keep it on** closes the test.
+3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
 
 | Press | What it does |
 |---|---|
@@ -1460,13 +1466,16 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 **Before you try it on Windows** (you may be the first):
 
 - This has never run on Windows. Keep a hand on the wheel's power switch or plug.
-- The test pushes at 10 to 20% of the wheel's strength, whatever strength is set.
+- The test pushes at 10 to 20% of the wheel's strength, whatever strength is set. A wheel
+  may not move at 10%: choose **I felt nothing** for a stronger push.
 - The wheel's own centring may pull, before, during or after.
 - A G29's switch must be at PS4 before you plug it in.
 - Try F10 first, then your stop button.
 - If reModel crashes or is ended while the wheel is pushing, **the push may stay on until
   the wheel's power is cut**. Nothing Microsoft documents says it ends by itself.
-- Send `play.log` afterwards, whether it worked or not.
+- Send a report afterwards (Settings > System > Report a problem), whether it worked or
+  not. The test is in `play.log` even with force left off: what each push sent, how far
+  the wheel was seen to move and what you answered.
 
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or

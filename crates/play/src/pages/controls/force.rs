@@ -26,6 +26,7 @@ const STATUS: &str = "wheel-status";
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
+const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 fn title() -> &'static str {
     romset::games::find(GAME).map_or("Indianapolis 500", |g| g.title)
@@ -55,6 +56,42 @@ fn percent(of_one: f32) -> String {
 
 fn info(id: &str, name: &str, value: &str) -> Entry {
     Entry::Row(Row::info(id, name, value))
+}
+
+/// The pause menu's row for the game's wheel: what force is doing, and why
+/// not. None: not this game, or no wheel on its steering.
+pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
+    if !force.active() {
+        return None;
+    }
+    let status = force.status();
+    status.device.as_ref()?;
+    // (The page's own look is the newer, where it has looked.)
+    let saved = force.here().map_or(status.saved, |h| h.saved);
+    let text = if force.held_off() {
+        "Off until restart"
+    } else if status.state == State::Stopped(Cause::Swing) {
+        "Stopped: swinging"
+    } else if status.state == State::Stopped(Cause::Drift) {
+        "Stopped: centring"
+    } else if force.cli == Some(false) {
+        "Off for this run"
+    } else if force.cli != Some(true) && !saved.on {
+        if saved.tested {
+            "Off: turned off"
+        } else {
+            "Off: not tested"
+        }
+    } else if !saved.tested {
+        "Off: not tested"
+    } else if status.failed.is_some() {
+        "Not opened"
+    } else if status.refusal.is_some() && saved == status.saved {
+        "Not available"
+    } else {
+        "On"
+    };
+    Some(text.into())
 }
 
 /// The wheel's row, where the game can send forces (or for every game).
@@ -277,7 +314,7 @@ impl Controls {
         } else if !saved.tested {
             "Not tested yet".into()
         } else if !on {
-            "Off".into()
+            "Off: turned off here".into()
         } else if playing {
             "On · paused with the game".into()
         } else {
@@ -333,7 +370,8 @@ impl Controls {
 
     fn start_run(&mut self, v: &mut View) -> Vec<Outcome> {
         self.stop_listen = false;
-        v.force.begin().map_or_else(Vec::new, |saved| self.keep_wheel(saved, v))
+        v.force.begin();
+        Vec::new()
     }
 
     fn turned_on(&self, saved: Saved, v: &View) -> Outcome {
@@ -364,7 +402,8 @@ impl Controls {
                 // (On the last step it is the run's until it is turned on.)
                 if let Some(run) = v.force.run_mut() {
                     run.set_strength(n.round() as u8);
-                    return Some(Vec::new());
+                    let saved = run.saved;
+                    return Some(self.keep_wheel(saved, v));
                 }
                 saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
             }
@@ -490,6 +529,8 @@ impl Controls {
             run.chose(stop);
             self.stop_step = false;
             let saved = run.saved;
+            // (A stop from before the test is past.)
+            v.force.resume();
             return self.keep_wheel(saved, v);
         }
         self.force_listen(false, v);
@@ -511,14 +552,22 @@ impl Controls {
         }
         self.offer = (self.sub == Some(super::Sub::Force)).then(|| v.force.offer());
         let mut out = Vec::new();
+        if let Some(saved) = v.force.take_wipe() {
+            out.extend(self.keep_wheel(saved, v));
+        }
         if let Some(why) = v.force.take_ended() {
             self.stop_step = false;
             if matches!(self.ask, Some(super::Ask::Stop { .. })) {
                 self.ask = None;
             }
+            let on = v.force.here().is_some_and(|h| h.saved.on && h.saved.tested);
             out.push(match why {
+                Ended::Unplugged if on => toast("wheel", "Unplugged:", "wheel force stays on for when it is back"),
                 Ended::Unplugged => toast("wheel", "Stopped:", "the wheel was unplugged. Wheel force is off"),
                 Ended::Twins => toast("wheel", "Stopped:", "two wheels of this kind are connected"),
+                Ended::Stopped if v.force.stopped() => {
+                    toast("wheel", "Stopped:", "wheel force is off until you turn it on again")
+                }
                 Ended::Stopped => toast("wheel", "Stopped:", "wheel force is left off"),
                 Ended::Broken => toast("wheel", "Stopped:", "reModel had an internal error. Restart reModel"),
             });
@@ -554,9 +603,25 @@ impl Controls {
 
     /// Leave the steps.
     pub(super) fn leave_run(&mut self, v: &mut View) -> Vec<Outcome> {
+        // (A passed test is left with force on: said as it goes.)
+        let passed = v.force.run().filter(|r| r.stage == Stage::Strength).map(|r| r.saved);
         v.force.end_run();
         self.stop_step = false;
-        vec![Outcome::Focus(ROW.into())]
+        let mut out: Vec<Outcome> = passed.into_iter().map(|saved| self.turned_on(saved, v)).collect();
+        out.push(Outcome::Focus(ROW.into()));
+        out
+    }
+
+    /// The last step's "Turn it off": the pass is kept.
+    fn turn_off(&mut self, v: &mut View) -> Vec<Outcome> {
+        let Some(mut saved) = v.force.run().map(|r| r.saved) else { return Vec::new() };
+        v.force.end_run();
+        self.stop_step = false;
+        saved.on = false;
+        let mut out = self.keep_wheel(saved, v);
+        out.push(toast("wheel", "Wheel force off:", "you turned it off. The test is kept"));
+        out.push(Outcome::Focus(ROW.into()));
+        out
     }
 
     /// One of a step's buttons, or its row.
@@ -570,6 +635,7 @@ impl Controls {
             (Stage::Direction, 2) => run.answer(None, now),
             (Stage::StopKey, 1) => run.again(now),
             (Stage::Strength, 0) => run.try_it(now),
+            (Stage::Strength, 2) => return self.turn_off(v),
             (Stage::Strength, 1) => {
                 let Some(saved) = v.force.finish_run() else { return Vec::new() };
                 let mut out = self.keep_wheel(saved, v);
@@ -802,23 +868,39 @@ impl Controls {
                 });
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 let chosen = format!("{}, pressed", run.saved.stop.name());
+                s.prompt = "Wheel force is on. How strong?".into();
                 s.columns = vec![
                     vec![
                         StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])),
                         meters,
                     ],
-                    vec![found(vec![info("direction", "Direction", went), info("stopkey", "Stop key", &chosen)])],
+                    vec![found(vec![
+                        info("direction", "Direction", went),
+                        info("stopkey", "Stop key", &chosen),
+                        info("force", "Wheel force", "On"),
+                    ])],
                 ];
-                s.buttons = buttons(&["Try it", "Turn wheel force on", "Stop here"]);
-                s.note = format!("Any other button on the wheel tries it too. {LEAVING}");
+                s.buttons = buttons(&["Try it", "Keep it on", "Turn it off"]);
+                s.note = "The test is passed: leaving now keeps wheel force on. Wheel buttons try it.".into();
                 s.also = vec![("Any wheel button", "Try it")];
             }
             Stage::Failed(why) => {
-                s.prompt = "The test did not pass".into();
-                s.lead = format!("{why} Wheel force stays off.");
+                // (A passed test is not undone by what went wrong after it.)
+                let passed = run.saved.tested;
+                let held = v.force.status().held.is_some() || v.force.held_off();
+                s.prompt = if passed { "The wheel stopped answering" } else { "The test did not pass" }.into();
+                s.lead = match (passed, held) {
+                    (false, _) => format!("{why} Wheel force stays off."),
+                    (true, true) => format!("{why} Wheel force is off until reModel is restarted."),
+                    (true, false) => format!("{why} The test is passed: wheel force stays on."),
+                };
                 s.warn = true;
-                let so_far =
-                    vec![info("direction", "Direction", "not found"), info("force", "Wheel force", "Off, not tested")];
+                let (way, force) = match (passed, held) {
+                    (false, _) => ("not found", "Off, not tested"),
+                    (true, true) => ("found", "Off until restart"),
+                    (true, false) => ("found", "On"),
+                };
+                let so_far = vec![info("direction", "Direction", way), info("force", "Wheel force", force)];
                 s.columns = vec![vec![found(so_far)]];
                 if run.unmoved {
                     let lines = what_to_check(v.force.system());
@@ -827,7 +909,7 @@ impl Controls {
                     s.columns.push(vec![StepBlock::Rows(Group::new("What to check", check))]);
                 }
                 s.buttons = buttons(&["Start again", "Stop here"]);
-                s.note = "Nothing was turned on.".into();
+                s.note = if passed { LEAVING_PASSED } else { "Nothing was turned on." }.into();
                 s.aside = String::new();
             }
         }
