@@ -156,7 +156,7 @@ link/2p|daytona|5000|@link|2560x1440|--players 2 --aa 8
 link/4p|daytona|5000|@link|2560x1440|--players 4 --aa 8
 # Hero: the most striking gameplay frame, for a big plate near the top.
 hero|indy500|3000|@gas|2560x1440|--aspect fit --hud edges @enh
-# The launcher on a clean profile: Daytona USA in the carousel (its versions
+# The launcher on a clean profile: Daytona USA chosen (its versions
 # and link line), and its game page's Version list, cut to the panel (the
 # preview beside it shows the game's logo).
 ui/carousel|-|16|right@2,right@2.6|2560x1440|

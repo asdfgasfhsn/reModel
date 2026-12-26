@@ -29,17 +29,16 @@
 //! resumes. The keyboard does the same: the arrow keys, Enter, Q and E (or
 //! Tab and Shift+Tab) for tabs, Backspace to go back; Esc closes the menu.
 
-use crate::focus::Focus;
 use crate::launcher::Nav;
 use crate::pages::Leave;
-use crate::saves::{self, SlotInfo};
+use crate::saves::SlotInfo;
 use crate::settings::{GameSettings, Preset, KEYS};
 
 mod picture;
 mod report;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
-use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
 pub(crate) use picture::{
     bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
 };
@@ -58,7 +57,6 @@ pub enum Action {
     /// Leave the game for the launcher.
     Games,
     /// System settings chose the launcher.
-    Launcher(crate::library::Style),
     /// System settings: whether the horizon moves.
     Horizon(crate::horizon::Setting),
     /// System settings: whether a start covers the board's own screens.
@@ -822,77 +820,6 @@ pub(crate) fn side_panel(
     back
 }
 
-/// A slot's card: its thumbnail (or "Empty"), name, when and by what. The
-/// selected one has a cyan border and a faint fill. Clicked, or activated
-/// from the pad.
-pub(crate) fn slot_card(
-    ui: &mut egui::Ui,
-    focus: &mut Focus,
-    id: egui::Id,
-    name: &str,
-    selected: bool,
-    info: Option<&SlotInfo>,
-    thumb: Option<&egui::TextureHandle>,
-) -> bool {
-    let s = theme::scale(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0 * s), Sense::hover());
-    let r = ui.interact(rect, id, Sense::click());
-    let radius = theme::ROW_RADIUS * s;
-    let p = ui.painter().clone();
-    if selected {
-        p.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(34, 229, 255, 26));
-        p.rect_stroke(rect, radius, Stroke::new(2.0 * s, theme::CYAN), egui::StrokeKind::Inside);
-    } else {
-        let white = if r.hovered() { 14 } else { 8 };
-        p.rect_filled(rect, radius, Color32::from_white_alpha(white));
-    }
-    let pic = Rect::from_min_size(rect.min + vec2(8.0 * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
-    match thumb {
-        Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(4.0 * s).paint_at(ui, pic),
-        None => {
-            p.rect_filled(pic, 4.0 * s, Color32::from_rgb(20, 27, 44));
-            let text = if info.is_some() { "No preview" } else { "Empty" };
-            p.text(
-                pic.center(),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::new(14.0 * s, FontFamily::Proportional),
-                Color32::from_rgb(109, 122, 148),
-            );
-        }
-    }
-    let x = pic.right() + 14.0 * s;
-    let wrap = (rect.right() - 10.0 * s - x).max(40.0);
-    let mut y = rect.top() + 10.0 * s;
-    let name_font = FontId::new(17.0 * s, theme::bold());
-    let name_w = p.layout_no_wrap(name.to_string(), name_font.clone(), theme::TEXT).size().x;
-    p.text(pos2(x, y), Align2::LEFT_TOP, name, name_font, theme::TEXT);
-    // A state made with a cheat on: a tag after the name.
-    if info.is_some_and(|i| !i.cheats.is_empty()) {
-        let font = FontId::new(11.0 * s, theme::bold());
-        let galley = p.layout_no_wrap("CHEATS".into(), font, theme::YELLOW);
-        let tag =
-            Rect::from_min_size(pos2(x + name_w + 10.0 * s, y + 3.0 * s), galley.size() + vec2(12.0 * s, 4.0 * s));
-        p.rect_filled(tag, 4.0 * s, Color32::from_rgba_unmultiplied(255, 210, 63, 36));
-        p.galley(tag.min + vec2(6.0 * s, 2.0 * s), galley, theme::YELLOW);
-    }
-    y += 23.0 * s;
-    if let Some(info) = info {
-        for (text, size, colour) in
-            [(saves::when_line(info), 14.0, theme::TEXT_2), (saves::meta(info), 14.0, theme::TEXT_DIM)]
-        {
-            let galley = p.layout(text, FontId::new(size * s, FontFamily::Proportional), colour, wrap);
-            let h = galley.size().y;
-            p.galley(pos2(x, y), galley, colour);
-            y += h + 3.0 * s;
-        }
-    }
-    if focus.is_on(id) {
-        theme::focus_ring(&p, rect, s, theme::ROW_RADIUS);
-    }
-    focus.register(ui, &r)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1302,7 +1229,6 @@ mod tests {
                 Action::Save(_) => "save",
                 Action::Load(_) => "load",
                 Action::Games => "games",
-                Action::Launcher(..) => "launcher",
                 Action::Horizon(..) => "horizon",
                 Action::Startup(..) => "startup",
                 Action::MenuSounds(..) => "menu-sounds",

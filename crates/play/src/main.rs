@@ -21,7 +21,7 @@
 //!
 //! The logo shows for two seconds at startup, fading out over the game
 //! booting underneath (`splash`). With no game given, the launcher opens
-//! (`launcher`): the games as a carousel or a grid with filters, the
+//! (`launcher`): the games one at a time or as a wall of posters, the
 //! selected one's attract mode live (`preview`) over a wireframe backdrop
 //! (`backdrop`), its settings and saves, and a quick resume of the game last
 //! played. Esc opens the menu (and pauses): save
@@ -560,8 +560,8 @@ const SOUND_FADE: Duration = Duration::from_millis(1200);
 /// redrawing but for `MENU_HEARTBEAT`) after this long with no input, or as
 /// soon as the window loses focus; input or focus wakes it.
 const LAUNCHER_REST: Duration = Duration::from_secs(60);
-/// The launcher with nothing moving but its backdrop (the grid, settings
-/// over it, or a carousel with no preview playing) redraws this often
+/// The launcher with nothing moving but its backdrop (the Library, settings
+/// over it, or a game with no preview playing) redraws this often
 /// rather than at every refresh; input wakes it at once.
 const LAUNCHER_CALM: Duration = Duration::from_micros(33_333);
 /// How long until the launcher's next redraw while it is idle: the heartbeat
@@ -3001,7 +3001,6 @@ impl Play {
         let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
-            launcher: self.settings.launcher,
             horizon: self.settings.horizon,
             startup: self.settings.startup,
             motion: self.settings.motion,
@@ -3026,13 +3025,9 @@ impl Play {
         let left = self.left_picture();
         self.leave_game();
         if std::mem::take(&mut self.place_kept) {
-            if self.launcher.style() == library::Style::Channels {
-                // In the header, where it covers nothing.
-                println!("notice        {PLACE_KEPT}");
-                self.launcher.say(PLACE_KEPT);
-            } else {
-                self.menu.notify(PLACE_KEPT);
-            }
+            // In the header, where it covers nothing.
+            println!("notice        {PLACE_KEPT}");
+            self.launcher.say(PLACE_KEPT);
         }
         self.returning = left.map(|(from, picture)| {
             let back = starting::Back::new(self.started.elapsed().as_secs_f64(), self.reduced_motion());
@@ -7360,7 +7355,6 @@ impl Play {
                     level: 1.0,
                     tint: horizon::tint_of(Some(*kind)),
                     flash,
-                    marquee: 1.0,
                     ..Default::default()
                 };
                 start_ground(g, &params)
@@ -7605,11 +7599,6 @@ impl Play {
                 menu::Action::Quit => self.quit(el),
                 // The folders and the place before are the launcher's.
                 menu::Action::ChooseFolder(..) | menu::Action::PreviousPlace => {}
-                menu::Action::Launcher(style) => {
-                    self.settings.launcher = style;
-                    self.settings.save();
-                    self.launcher.set_style(style);
-                }
                 menu::Action::Horizon(floor) => {
                     self.settings.horizon = floor;
                     self.settings.save();
@@ -8088,30 +8077,21 @@ impl Play {
         let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
         let screen = stage::of(window);
         let l = launcher::layout(screen);
-        // The carousel's floor lies under the posters; the grid's is faint.
-        // Channels and the Wall have the horizon, which follows the games.
-        let (horizon, level) = launcher::Layout::backdrop(self.launcher.backdrop_view());
-        let follows = self.launcher.horizon().map(|(at, of, kind)| horizon::Target {
+        // The horizon follows the games.
+        let (horizon, level) = launcher::Layout::BACKDROP;
+        let (at, of, kind) = self.launcher.horizon();
+        let target_floor = horizon::Target {
             setting: self.settings.horizon,
             level,
             kind,
             at: Some((at, of)),
             idle: now.saturating_duration_since(self.last_input).as_secs_f32(),
             reduced: self.settings.motion.reduced(kit::motion::system_reduced),
-        });
-        let marquee = f32::from(u8::from(follows.is_some()));
+        };
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
         self.launcher.pad_style = self.pad_live().style;
-        // (Its floor scrolls with the clock, but not with motion reduced.)
-        let moved = if self.reduced_motion() { 0.0 } else { secs };
-        let classic = horizon::Horizon::classic((moved * 0.18).fract() as f32, (moved * 0.004 % 1000.0) as f32, level);
-        let floor = match follows {
-            Some(to) => {
-                self.horizon.step(secs, &to);
-                self.horizon
-            }
-            None => classic,
-        };
+        self.horizon.step(secs, &target_floor);
+        let floor = self.horizon;
         let g = self.gpu.as_mut().unwrap();
         let core = g.drawer.core();
         let params = backdrop::Params {
@@ -8125,14 +8105,12 @@ impl Play {
             offset: floor.offset,
             tint: floor.tint,
             flash: 0.0,
-            marquee,
         };
         core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
         // The preview: the game drawn as the window would show it, at the
-        // preview's size (the screen's shape at half the size: it plays
-        // dimmed behind the carousel).
+        // preview's size.
         // A channel's preview is as large as the window holds at 4:3; the
-        // carousel's and the page's is drawn smaller.
+        // page's is drawn smaller.
         let hero = self.launcher.hero(&l);
         let pw = (hero.width() * ppp).round().max(16.0) as u32;
         let ph = (hero.height() * ppp).round().max(16.0) as u32;
@@ -8215,7 +8193,6 @@ impl Play {
         }
         let selected = self.launcher.selected();
         // (From what was read when the saves last changed: no file per redraw.)
-        let resume = selected.and_then(|g| self.launcher.resumed_at(g.id));
         let progress = selected.and_then(|g| self.previews.progress(g.id));
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
@@ -8230,7 +8207,6 @@ impl Play {
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
             no_preview: failed.as_deref(),
-            resume,
             cont,
             menu_open: self.menu.open || self.pending.is_some(),
             capturing: self.menu.pages_listen(),
@@ -8367,7 +8343,6 @@ impl Play {
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
         let mut choose = None;
-        let mut style = None;
         let mut floor = None;
         let mut startup = None;
         let mut menu_sounds = None;
@@ -8408,16 +8383,15 @@ impl Play {
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             // Settings is the fourth place: its page stands under the header
             // and slides in.
-            let under = launcher.settings_open && launcher.style() == library::Style::Channels;
+            let under = launcher.settings_open;
             menu.pages.set_below_header(under.then(|| launcher.settings_offset(ctx)));
-            menu.toasts_high = launcher.style() == library::Style::Channels;
+            menu.toasts_high = true;
             let prefs =
                 menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref), vrr: Some(&mut vrr_pref) };
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ChooseFolder(folder) => choose = Some(folder),
-                    menu::Action::Launcher(s) => style = Some(s),
                     menu::Action::Horizon(s) => floor = Some(s),
                     menu::Action::Startup(s) => startup = Some(s),
                     menu::Action::MenuSounds(on) => menu_sounds = Some(on),
@@ -8441,7 +8415,7 @@ impl Play {
                 if !under {
                     menu.pages.drop_leaving();
                 }
-            } else if launcher.style() == library::Style::Channels {
+            } else {
                 menu.pages.show_leaving(ctx, launcher.settings_offset(ctx));
             }
             if let Some((art, at, strength, dark)) = back {
@@ -8479,11 +8453,6 @@ impl Play {
             if let Some(g) = &self.gpu {
                 kit::motion::set_reduced(&g.overlay.ctx, c.reduced(kit::motion::system_reduced));
             }
-        }
-        if let Some(style) = style {
-            self.settings.launcher = style;
-            self.settings.save();
-            self.launcher.set_style(style);
         }
         if let Some(on) = menu_sounds {
             self.settings.menu_sounds = on;
@@ -8727,7 +8696,7 @@ impl Play {
             && !self.launcher_rested
             && !busy
             && !self.launcher.animating()
-            && !(self.launcher.horizon().is_some() && self.horizon.easing(self.started.elapsed().as_secs_f64()))
+            && !self.horizon.easing(self.started.elapsed().as_secs_f64())
             && self.players.is_none()
             && self.keys.is_empty()
             && !repaint.is_zero()
@@ -8749,7 +8718,7 @@ impl Play {
         self.launcher_calm = calm && idle;
         // (A horizon at rest asks for nothing.)
         let secs = self.started.elapsed().as_secs_f64();
-        let still = self.launcher.horizon().is_some() && self.horizon.at_rest(secs);
+        let still = self.horizon.at_rest(secs);
         let next = idle_gap(self.launcher_rested, still, repaint);
         self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
         self.idle_redraw_at = idle.then(|| now + next);
@@ -10179,7 +10148,7 @@ impl Play {
     ) -> Play {
         let seats = pad_seats(gilrs.as_ref(), &joy);
         let splash = splash::Splash::new(opts.splash);
-        let (launcher_view, launcher_style) = (settings.launcher_view, settings.launcher);
+        let launcher_view = settings.launcher_view;
         let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
         // A stress run's changes are not the player's: no path writes them.
         settings.no_write |= stress.is_some();
@@ -10204,8 +10173,7 @@ impl Play {
             slot_cache: None,
             launcher: {
                 let mut l = launcher::Launcher::default();
-                l.set_style(launcher_style);
-                l.mode = launcher_view.unwrap_or_default().under(launcher_style);
+                l.mode = launcher_view.unwrap_or_default();
                 l.view_kept = launcher_view.is_some();
                 l
             },
@@ -11975,7 +11943,6 @@ mod launcher_call_tests {
         }
         let joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
         let mut play = Play::new(default_options(), Settings::for_test(), None, joy, false, None);
-        play.launcher.set_style(crate::library::Style::Channels);
         let rom = play.settings.rom.clone();
         play.preview.failed.insert("manxtt", "not a zip archive".into(), &rom);
         std::fs::create_dir_all(&dir).unwrap();

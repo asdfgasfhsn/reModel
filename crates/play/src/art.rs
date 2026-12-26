@@ -3,8 +3,6 @@
 //! off the main thread (`Posters`), and the WebP decoding the bezels use
 //! too.
 
-use std::sync::mpsc;
-
 include!(concat!(env!("OUT_DIR"), "/posters.rs"));
 
 /// A WebP image, decoded.
@@ -62,16 +60,6 @@ fn crop_2_3(p: Picture) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([cw, ch], &px)
 }
 
-/// `game`'s poster: its own, else its parent set's (a clone is the same
-/// game), else the placeholder.
-pub fn poster(game: &romset::Game) -> Option<&'static [u8]> {
-    std::iter::once(game.id)
-        .chain(game.parent)
-        .chain(["placeholder"])
-        .find_map(|s| POSTERS.iter().find(|p| p.0 == s))
-        .map(|p| p.1)
-}
-
 /// `game`'s built-in poster without the placeholder: its own, else its
 /// parent set's.
 pub fn own_poster(game: &romset::Game) -> Option<&'static [u8]> {
@@ -81,40 +69,6 @@ pub fn own_poster(game: &romset::Game) -> Option<&'static [u8]> {
 /// The poster shown where a game has none.
 pub fn placeholder() -> Option<&'static [u8]> {
     POSTERS.iter().find(|p| p.0 == "placeholder").map(|p| p.1)
-}
-
-/// Art decoded on a thread of their own, arriving as it's done, for the
-/// launcher to upload as textures.
-pub struct Loader {
-    rx: mpsc::Receiver<(String, egui::ColorImage)>,
-}
-
-impl Loader {
-    /// Decode the posters of `games`, in that order: the first show first.
-    pub fn start(games: Vec<&'static romset::Game>) -> Loader {
-        Loader::start_with(games, crate::settings::data_dir().join("covers"))
-    }
-
-    /// As `start`, with the player's covers in `covers` shown in place of
-    /// the built-in posters.
-    pub fn start_with(games: Vec<&'static romset::Game>, covers: std::path::PathBuf) -> Loader {
-        let (tx, rx) = mpsc::channel();
-        let _ = std::thread::Builder::new().name("art".into()).spawn(move || {
-            for g in &games {
-                if let Some(image) = cover(g, &covers).or_else(|| poster(g).and_then(decode)) {
-                    if tx.send((g.id.to_string(), image)).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-        Loader { rx }
-    }
-
-    /// What's been decoded since the last call: a set and its poster.
-    pub fn take(&self) -> Vec<(String, egui::ColorImage)> {
-        self.rx.try_iter().collect()
-    }
 }
 
 #[cfg(test)]
@@ -194,7 +148,8 @@ mod tests {
         }
         // Every game has one, a clone its parent's.
         for g in romset::games::ALL {
-            assert!(super::poster(g).is_some(), "{}", g.id);
+            let set = g.parent.unwrap_or(g.id);
+            assert!(super::own_poster(g).is_some(), "{}: {set}", g.id);
         }
     }
 }

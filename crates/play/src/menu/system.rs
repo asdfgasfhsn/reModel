@@ -77,8 +77,6 @@ pub struct SystemView {
     /// The ROM folder, and how many games are in it.
     pub rom: String,
     pub games: usize,
-    /// Which launcher the player has.
-    pub launcher: crate::library::Style,
     pub horizon: crate::horizon::Setting,
     pub startup: crate::starting::Setting,
     /// How much the menus move.

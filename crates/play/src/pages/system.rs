@@ -6,7 +6,6 @@ use crate::horizon;
 use crate::kit::motion::Choice;
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
-use crate::library::Style;
 use crate::menu::{Action, Folder, Page};
 use crate::starting;
 use std::path::Path;
@@ -71,16 +70,6 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         if view.playing.is_none() {
             out.group("Folders", rows);
         }
-        let styles = Style::ALL.map(Style::label);
-        let at = Style::ALL.iter().position(|s| *s == v.launcher).unwrap_or(0);
-        let row = Row::switch("launcher", "Launcher", styles, at)
-            .every_game()
-            .help("Channels: the game's preview over the window, and a wall of covers. Classic: carousel and grid.");
-        let row = out.row(cx, row, &[], |t, did| {
-            if let Did::Set(Value::Index(i)) = did {
-                t.actions.extend(Style::ALL.get(*i).map(|s| Action::Launcher(*s)));
-            }
-        });
         let choices = horizon::Setting::ALL.map(horizon::Setting::label);
         let at = horizon::Setting::ALL.iter().position(|s| *s == v.horizon).unwrap_or(0);
         let floor = Row::stepper("horizon", "Horizon", &choices, at).every_game().help(&format!(
@@ -112,7 +101,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 t.actions.extend(starting::Setting::ALL.get(*i).map(|s| Action::Startup(*s)));
             }
         });
-        out.group("Launcher", vec![row, floor, motion, startup]);
+        out.group("Launcher", vec![floor, motion, startup]);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
     let mut rows = vec![out.goto(cx, row, Page::Report)];

@@ -61,9 +61,9 @@ const NOTE: std::time::Duration = std::time::Duration::from_secs(4);
 impl Launcher {
     /// Where the preview is drawn, for its size.
     pub fn hero(&self, l: &Layout) -> Rect {
-        if self.style == Style::Channels && self.page.is_some() {
+        if self.page.is_some() {
             crate::kit::game::hero(l.screen, crate::theme::scale_for(l.screen.height()))
-        } else if self.style == Style::Channels && self.mode == ViewMode::Channels {
+        } else if self.mode == ViewMode::Channels {
             let s = crate::theme::scale_for(l.screen.height());
             front::picture_rect(crate::kit::marquee::pane(l.screen, s), CHANNEL_SHAPE)
         } else {
@@ -111,8 +111,6 @@ impl Launcher {
         join: bool,
         clicks: &mut Vec<Click>,
     ) {
-        // Nothing here takes a widget's focus.
-        self.pending_focus = None;
         let blocked = view.menu_open || self.net_page.is_some();
         let links = !self.together && self.cur.is_some_and(|c| crate::link::title_links(c.id));
         if !blocked {
@@ -237,14 +235,12 @@ impl Launcher {
     /// The bar and title are part way gone.
     pub(super) fn fading(&self) -> bool {
         let idle = self.touched.elapsed().as_secs_f32();
-        self.style == Style::Channels
-            && self.mode == ViewMode::Channels
-            && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
+        self.mode == ViewMode::Channels && (LEFT_ALONE..LEFT_ALONE + FADE).contains(&idle)
     }
 
     /// Whether the picture now drawn gets light round it.
     pub fn lights_the_picture(&self) -> bool {
-        self.style == Style::Channels && self.mode == ViewMode::Channels && !self.together
+        self.mode == ViewMode::Channels && !self.together
     }
 
     /// What stands `by` places from the chosen game.
@@ -293,7 +289,6 @@ impl Launcher {
             LeftOff { head, line, picture }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
-        // (`view.resume` is the game before's for a frame after a step.)
         match (self.place(), self.resumed_at(game.id)) {
             (Some(p), _) => match (p.why_not, p.from) {
                 (Some(why), _) => from(p.at, why.to_string()),
@@ -604,7 +599,6 @@ mod tests {
     fn a_kept_view_is_not_overridden_when_nothing_was_played() {
         for (kept, opens) in [(false, ViewMode::Wall), (true, ViewMode::Channels)] {
             let mut r = Rig::new(&[], &[]);
-            r.l.set_style(Style::Channels);
             r.l.mode = ViewMode::Channels;
             r.l.view_kept = kept;
             r.l.set_games(&games(&SET), &[]);
@@ -613,9 +607,8 @@ mod tests {
     }
 
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {
-        // As the player starts: the style, then what the scan finds.
+        // As the player starts: what the scan finds.
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         let recent: Vec<String> = recent.iter().map(|s| s.to_string()).collect();
         r.l.set_games(&games(ids), &recent);
         settle(&mut r);
@@ -779,9 +772,7 @@ mod tests {
         let mut r = rig(&SET, &["stcc"]);
         let ctx = r.ctx.clone();
         r.press(1, Nav::Right);
-        // As the player has it the frame of a step: the last game's time.
-        let mut view = tests_view(&r);
-        view.resume = Some(SystemTime::now());
+        let view = tests_view(&r);
         let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
         assert_eq!(said.head, "Not played yet");
         // And the kit's layer for pages is ready before one is opened.
@@ -1037,7 +1028,7 @@ mod tests {
             assert!((hero.width() / hero.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.expand(0.5).contains_rect(hero));
             // The page has it at the top left.
-            r.l.open_page(page::Level::Main, false);
+            r.l.open_page(page::Level::Main);
             let on_page = r.l.hero(&l);
             assert!((on_page.width() / on_page.height() - CHANNEL_SHAPE).abs() < 0.001, "{size:?}");
             assert!(l.screen.contains_rect(on_page), "{size:?}");
@@ -1272,7 +1263,6 @@ mod tests {
             preview: None,
             progress: None,
             no_preview: None,
-            resume: None,
             cont: r.cont,
             menu_open: false,
             capturing: false,
@@ -1417,7 +1407,7 @@ mod tests {
             assert!(r.played().is_empty(), "{view:?}");
             // Starting over is there to be chosen.
             r.l.page = None;
-            r.l.open_page(super::super::page::Level::Main, false);
+            r.l.open_page(super::super::page::Level::Main);
             r.frame(&[], Vec::new());
             r.l.panel.focus("play");
             r.frame(&[], Vec::new());

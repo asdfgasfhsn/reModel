@@ -180,11 +180,6 @@ impl Covers {
         self.titled.remove(set);
     }
 
-    /// Drop every texture (the other launcher loads its own).
-    pub fn clear(&mut self) {
-        *self = Covers { dir: self.dir.take(), ..Covers::default() };
-    }
-
     /// The card's small copy with its title on (a player's own cover: as it
     /// is), if it has art.
     pub fn tile_titled(&self, card: &str) -> Option<&TextureHandle> {

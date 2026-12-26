@@ -109,11 +109,6 @@ impl Default for Horizon {
 }
 
 impl Horizon {
-    /// Classic's backdrop: cyan, in its place, scrolling for good.
-    pub fn classic(phase: f32, drift: f32, level: f32) -> Horizon {
-        Horizon { phase, drift, level, ..Default::default() }
-    }
-
     /// Where it is at `now`, on the way to `to`.
     pub fn step(&mut self, now: f64, to: &Target) {
         // (A long gap is a launcher that was not redrawn, not a long scroll.)

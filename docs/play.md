@@ -1942,18 +1942,15 @@ likes).
 
 The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
-aren't there), one card a title. It comes in two styles, chosen in Settings >
-System > Games > **Launcher** (`launcher = classic` in `play-settings.txt`):
-**Showcase**, the default, and **Classic**.
+aren't there), one card a title.
 
-Showcase has four places, named on plates along the top: **Showcase**,
+The launcher has four places, named on plates along the top: **Showcase**,
 **Library**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
 does a click on a plate; only the place you are in shows, and the next one
 slides in as you go. In Settings LB and RB change its tabs, and LB on the first tab goes
-back to Together; B and Start return to where you came from. Classic has two
-views, switched with LB and RB or a click on the tabs. Which of Showcase and
-Wall (or which of Classic's views) you were in is kept (`view = wall`) for
-next time.
+back to Together; B and Start return to where you came from. Which of Showcase
+and Library you were in is kept (`view = wall` for the Library) for next
+time.
 
 **Together** says who is hosting on your network. To host or join, open a
 game and choose Play together.
@@ -1964,8 +1961,7 @@ cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
 7 seconds after the last press, eases to a stop, after which it asks for no
 redraws. Settings > System > Games > **Horizon**: Moving (the default), Still
 or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
-is still. Classic keeps its own
-backdrop.
+is still.
 
 ### Starting a game, and coming back
 
@@ -1988,7 +1984,7 @@ have no start-up to cover. The frame each game's first picture comes at is in
 `crates/romset/src/games/first_picture.rs`; a network game is not covered.
 
 Leaving a game shrinks its last picture back to where the launcher shows it,
-and "Your place is kept" stands at the header's right (a toast in Classic) to
+and "Your place is kept" stands at the header's right to
 say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
 
 ### Together
@@ -2080,43 +2076,11 @@ version cannot load is never started over unasked: A opens the game's page
 with the reason (the hint says **Game page**), on that save. Y continues the last game
 played, from anywhere; its hint is left out when A would do the same.
 
-The page is described below ("The game's page in Showcase"); from it, B
+The page is described below ("The game page"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
 network is named at the right of the top bar: click it, or press J, to join.
 
-### Classic
-
-The **carousel**: at the right the selected game's poster large, the next
-games' beside it (the strip wraps round), at the left its name, what kind of
-game it is (`genre` in the game's manifest, `crates/romset/src/games/`),
-its board and year, and one line about the player and the game ("You left off
-2 hours ago", "Played before" or "Not played yet"; under it, dim, how many
-versions it has and "Link play, 2 to 8 machines" where the title links). There
-are no buttons on the card: A, Enter or a click on the selected poster opens
-the game's page (below). The game's live attract mode (below) plays dimmed
-behind everything, its poster blurred until it does. The neon wireframe
-floor (`crates/play/src/backdrop.wgsl`) lies under the posters.
-
-The **grid**: every game as a poster with its name and genre; above them
-filter chips (All; Recent, once something was played; and Racing, Fighting,
-Shooting or Sports for each kind there is a game of: the manifest's `kind`),
-a sort (Recently played, which puts the games played first, latest first,
-then the rest A to Z; or A to Z), and at the foot "N of M games". The grid
-doesn't run the preview. The carousel isn't filtered.
-
-Both have the same top bar and hint bar. The top bar is the logo, the
-**quick resume** pill (Y: the last game played, at its latest state:
-the resume state, the quick save or a slot, whichever was written last, or
-from the start if it has none; the pill says which and how long ago; a card
-in the carousel, one line beside the logo in the grid) and the view switch.
-The hint bar along the foot shows what each button does, the pad's chips
-(Choose, A Open, Y Continue if there is a game to continue, LB RB View, and in the grid LT RT Filter) or, once
-the keyboard was used, its keys (arrows, Enter, C, Q E, [ ]). Each entry can be
-clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
-together and Version, and Tab (the menu button) the player's settings, but the
-bar does not list them.
-
-**The game's page in Showcase.** X (S), **Game page** in the hint bar, opens
+**The game page.** X (S), **Game page** in the hint bar, opens
 it from Showcase or the Library. The picture grows from Showcase (or the
 tile) into the top left without starting the preview over, the horizon and the
 picture's light stay behind it, and B takes it back where it came from. Beside
@@ -2145,25 +2109,10 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
 The hint bar says A with what is focused, LB RB **Section** and B **Back to
 games**, and Y continues only this game. Your name, under Play together, is
 typed on a keyboard: a pad goes past it, and the list says so. A file that
-cannot be read is named beside the picture and Play is greyed out. What follows
-describes Classic's page, whose levels hold the same things.
+cannot be read is named beside the picture and Play is greyed out.
 
-**The game page.** A, Enter or a click on the selected poster opens a full
-page for the game; double-clicking a poster plays at once. Y (C) continues the
-last game from the home screen, and on a game's page only if that game is the
-one it would continue. At the left is the live attract mode of the
-chosen version in a frame (its poster, blurred behind, while the preview
-loads, with how far it has got or why there is none); at the right the game's
-genre, its name in the display face, and its facts (board, year, "Links 2 to
-8", the chosen version), then the menu:
+Two of the page's buttons are there only for some games:
 
-- **Play** (focused when the page opens, so a game is two presses away; its
-  right side says which version it starts) starts the chosen version from
-  power-on.
-- **Version** (only for a title with more than one): radio rows of every
-  version, with its label, a tag ("Hack", "Prototype") and a line about it.
-  Choosing one returns to the main menu with Play focused, and the preview
-  switches to that version's own attract mode.
 - **Players** (only for a game with a second player's controls: Virtua Fighter 2,
   Dead or Alive, the light-gun games, ...): the Players screen for one cabinet,
   where the controllers take P1 and P2 ("Players", below).
@@ -2174,31 +2123,16 @@ genre, its name in the display face, and its facts (board, year, "Links 2 to
   player name. Greyed out, "Not for this version", when the chosen version has
   link play off (its program has no link play, or its settings record has not
   been checked against the title's).
-- **Saves**: the game's states (where you left off, "Before that" if there
-  is one, the quick save, slots 1 to 4, each with its thumbnail when it has
-  one); choosing one starts the game from it. The main menu's row says how many there are.
-- **Game settings**: opens the settings screen ("The settings screen", below)
-  for this game; B or Esc there return to the game page.
-- **About this version** (only if there is something to say): what kind of
-  release the version is (the variant's `kind`, and whether it is confirmed),
-  whether link play works for it, and whether a texture pack made for the
-  title carries over to it.
 
-A, Enter or a click chooses a row, B or Esc goes back one level (to the main
-menu with the row that opened the level focused), and from the main menu to the
-games. The hint bar says A Select (Choose in a level), B Back (Back to games on
-the main menu) and, on the main menu of the game Continue goes back to, Y
-Continue. The wheel scrolls a long
-list. The network banner at the top of the home screen ("Sam is hosting Daytona
-USA · 1/4", **Join**, key J) opens the page of that game and version at **Play
-together** with the join to that host focused.
+A game hosted on your network ("Sam is hosting Daytona USA · 1/4", **Join**,
+key J) opens the page of that game and version at **Play together** with the
+join to that host focused.
 
 **Versions.** A title has one card however many releases of it are in the ROM
 folder (docs/variants.md): the parent set, and its variants (another
 revision, region, prototype, hack or board, each a thin manifest over its
 parent's in `crates/romset/src/games/variants.rs`) whose chips are there.
-A variant whose ROMs are missing is not listed. The card says how many
-versions it has, and the page's Version list names every one (the parent by
+A variant whose ROMs are missing is not listed. The page's Version row steps through every one (the parent by
 its own label, "Export" or "Rev C", then revisions, regions, other boards,
 prototypes, hacks), hacks and prototypes included and tagged; an older
 `show_hacks` line in the settings file is ignored. The version chosen is the one
@@ -2223,48 +2157,31 @@ program has no link code); network
 sessions require the same variant on every machine (the set id is part of the
 ROM hash).
 
-| | Keyboard | Gamepad | Mouse |
-|---|---|---|---|
-| choose a game, move over the controls | arrows | d-pad, left stick (repeat while held) | click a poster, wheel |
-| open the game's page | Enter, Space | A | click the selected poster |
-| play at once | | | double-click a poster |
-| in the page: choose, back | Enter, Esc, Backspace | A, B | click, the hint bar's Back |
-| saves, Play together, Version (the page at that level) | S, L, V | X, View | |
-| player's settings | Tab | Start (the menu button) | |
-| quick resume | C | Y | the pill |
-| carousel or grid | Q, E, Page Up, Page Down | LB, RB | the switch |
-| previous, next filter (grid) | [ and ] | LT, RT | the chips |
+L and V open the game's page at Play together and at the versions (View, on a
+pad, does what L does). The focus ring (a cyan outline) shows while the pad or
+the keyboard is in use, and the hint bar shows the pad's buttons until the
+keyboard or the mouse is used. F11 toggles fullscreen, as in a game.
+*Unconfirmed:* the gamepad navigation is tested with synthetic events only, not
+yet with a pad.
 
-Every control, the top bar's, the page's rows, the chips, the sort and the hint
-bar's entries, is reachable from the d-pad, which moves between them as
-they're laid out; the focus ring (a cyan outline) shows while the pad or the
-keyboard is in use, and the chips show the pad's buttons until the keyboard
-or the mouse is used. Left and right on the carousel's selected poster step
-through the games. F11 toggles fullscreen, as in a
-game. *Unconfirmed:* the gamepad navigation is tested with synthetic events
-only, not yet with a pad.
+Everything is drawn in the theme's look (`theme.rs`: Inter) on a 1280x720
+design scaled to the window (and to the display's own scaling), so it reads the
+same at 1080p, a 3440x1440 ultrawide and 4K.
 
-Everything is drawn in the theme's look (`theme.rs`: Inter and Exo 2) on a
-1280x720 design scaled to the window (and to the display's own scaling), so
-it reads the same at 1080p, a 3440x1440 ultrawide and 4K; no text is under
-14 points at 720p.
-
-**Live previews** (in Showcase the preview is in the screen, at 4:3,
-and the Library runs none; what follows of "the carousel" holds for Showcase
-too). Once a game has been selected in the carousel for half a
-second, it starts in the background and its attract mode plays dimmed behind
-the carousel, in place of the blurred poster, fading in, its sound fading in
-9 dB under the game's mix (the texture is the window's shape at 0.6 of its
-size). On the game page the same preview, of the chosen version (choosing
+**Live previews.** Once a game has been chosen in Showcase for half a
+second, it starts in the background and its attract mode plays in the screen,
+in place of the poster, its sound fading in 9 dB under the game's mix (the
+texture is as large as the window holds at 4:3; on the game page it is the
+window's shape at 0.6 of its size). On the game page the same preview, of the chosen version (choosing
 another restarts it), plays at full brightness in the page's frame, from
-either view. The grid itself doesn't run it. The preview's picture is
+either view. The Library itself doesn't run it. The preview's picture is
 drawn when its game runs a frame, not on every refresh between them. When
 the window loses focus, or after a minute with no key, mouse, touch or
 gamepad input, the launcher rests: the preview pauses and goes quiet and
 the launcher stops redrawing (but for twice a second, for what loads in
 the background), until input or focus wakes it and the sound fades back
 in. The network panel's lobby never rests. With nothing moving but the
-backdrop (the grid, settings over the launcher, a carousel with no
+backdrop (the Library, settings over the launcher, a game with no
 preview playing), the launcher redraws 30 times a second rather than at
 every refresh; input brings it back to full rate at once. The preview starts
 from a save state at the manifest's `attract_frame` (the frame `remodel
@@ -2452,9 +2369,8 @@ no part of the HUD moves.
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the
 F5/F9 save format, sound boards included), unless it was a scripted
-`--input` run. The carousel's line for the game says when it was left
-(and Saves lists it first, "Where you left off"); the quick resume pill
-(Y) picks the last game played up at its latest state: this one, the quick
+`--input` run. Showcase and the game's page say when you left off
+(and Saves lists it first, "Where you left off"); Y picks the last game played up at its latest state: this one, the quick
 save or a slot, whichever was written last. Play always starts from
 power-on. The state is replaced the next time the game is left. When the
 run that is left was started from power-on, the state it replaces is kept
@@ -2476,7 +2392,7 @@ guide). It's released 0.08 s later, or after `:H` seconds
 (`down@3.5:2` holds it, repeating); `start+select@3` presses two at once.
 E.g.
 `remodel-play --no-sound --seconds 6 --shot-size 3840x2160@2 --nav next@3 --shot out/launcher.png`
-(the grid),
+(the Library),
 or the menu over a game, left from the pad:
 `remodel-play --game topskatr --no-splash --no-sound --seconds 10 --nav start+select@3,down@3.5:3,left@7,accept@7.5 --shot out/back.png`.
 `--frames N` ends the run when the game reaches frame N (it stops there),
@@ -2487,7 +2403,7 @@ and `--reset-at F` chooses the menu's Start the game over there (each between
 frames, once; `--frames` then counts from the reset); in link play the log
 gives the combined state hash at the save and the load.
 The launcher is drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
-filters, the sort and the quick resume are in `library.rs`), its layout,
+filters and the quick resume are in `library.rs`), its layout,
 navigation, filters and hints tested headless (`cargo test -p remodel-play`).
 
 **In the app menu.** `make install-desktop` (`RECOMP=1` for the recompiled
@@ -4464,8 +4380,7 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 `Menu::notify` and `Menu::warn` are the other two levels.
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
-Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0, for the capital headings of the Classic launcher) and Saira
+Regular, SemiBold and Bold (rsms/inter) and Saira
 Semi Condensed Bold (Omnibus-Type, for game titles and the header's plates),
 static TrueType because egui doesn't instance variable
 fonts. All are SIL OFL 1.1, and `make dist` copies the licences into
@@ -5379,7 +5294,7 @@ and at the root of the AppImage, which is named
 `remodel-<version>-linux-x86_64.AppImage`), and `THIRD-PARTY-NOTICES.txt`, which
 `tools/notices.py` writes from `cargo metadata`: every crate linked in, its
 licence, and the licence texts it ships, plus the player's own bundled fonts
-(Inter, Saira Semi Condensed and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
+(Inter and Saira Semi Condensed, SIL OFL 1.1). The version is the workspace's from Cargo plus
 `git describe`. It runs the i960 on the interpreter only: recompiled code is
 derived from the game's ROMs, so the target builds from the checkout's own
 workspace (in its own `target/dist`), never the generated one in

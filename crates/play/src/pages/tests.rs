@@ -1152,7 +1152,7 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
 #[test]
 fn every_old_row_is_in_one_of_the_two_places() {
     const SETTINGS: &str = "aa bezel_fill bezel_wide bloom catalogue corner crease depth edge_glow exact fine \
-        fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges launcher look \
+        fullscreen geo halftone halftone_angle halftone_pitch halftone_ramp horizon hud_edges look \
         look_reset materials materials_relief menu_sounds motion music_db overlay packs photos render report \
         roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
         tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";

@@ -4,8 +4,7 @@
 //! points and scales with the window's height from there (`scale`), so one
 //! layout serves a laptop window and a 4K screen alike.
 //!
-//! Headings are Inter Bold in sentence case, like the rest in Inter. The
-//! Classic launcher keeps Exo 2 Black Italic capitals.
+//! Headings are Inter Bold in sentence case, like the rest in Inter.
 //! The faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
 use egui::{
@@ -49,10 +48,7 @@ pub const ROW_H: f32 = 40.0;
 /// The Esc menu's rows: a little closer, so all of them fit at 720 high.
 pub const CARD_RADIUS: f32 = 4.0;
 
-/// The old heading family (Exo 2 Black Italic), for what is not moved to the kit; semibold and bold Inter.
-pub fn display() -> FontFamily {
-    FontFamily::Name("display".into())
-}
+/// Semibold and bold Inter.
 pub fn semibold() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
@@ -70,12 +66,11 @@ pub fn title() -> FontFamily {
 /// stay behind it for the symbols Inter lacks).
 fn install_fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
-    let faces: [(&str, &'static [u8]); 5] = [
+    let faces: [(&str, &'static [u8]); 4] = [
         ("inter", include_bytes!("../assets/fonts/inter/Inter-Regular.ttf")),
         ("inter-semibold", include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf")),
         ("inter-bold", include_bytes!("../assets/fonts/inter/Inter-Bold.ttf")),
         ("saira-bold", include_bytes!("../assets/fonts/saira/SairaSemiCondensed-Bold.ttf")),
-        ("exo2-black-italic", include_bytes!("../assets/fonts/exo2/Exo2-BlackItalic.ttf")),
     ];
     for (name, bytes) in faces {
         f.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
@@ -86,7 +81,6 @@ fn install_fonts(ctx: &Context) {
     f.families.insert(semibold(), with("inter-semibold"));
     f.families.insert(bold(), with("inter-bold"));
     f.families.insert(title(), with("saira-bold"));
-    f.families.insert(display(), with("exo2-black-italic"));
     ctx.set_fonts(f);
 }
 
@@ -140,7 +134,7 @@ fn style_at(ctx: &Context, s: f32) {
         st.spacing.item_spacing = vec2(10.0, 8.0) * s;
         st.spacing.interact_size.y = 30.0 * s;
         st.text_styles = [
-            (TextStyle::Heading, FontId::new(26.0 * s, display())),
+            (TextStyle::Heading, FontId::new(26.0 * s, bold())),
             (TextStyle::Body, FontId::new(16.0 * s, FontFamily::Proportional)),
             (TextStyle::Button, FontId::new(16.0 * s, semibold())),
             (TextStyle::Small, FontId::new(14.0 * s, FontFamily::Proportional)),
@@ -281,6 +275,7 @@ pub enum Chip<'a> {
     B,
     #[cfg_attr(not(test), allow(dead_code))]
     X,
+    #[cfg_attr(not(test), allow(dead_code))]
     Y,
     /// The pad's menu button (Start), drawn "≡".
     Menu,
@@ -325,8 +320,6 @@ impl<'a> Chip<'a> {
 
 /// A chip's size: its diameter in design points (its letters follow it).
 pub const CHIP: f32 = 22.0;
-/// The launcher's: a little bigger than the panels', for the couch.
-pub const CHIP_LARGE: f32 = 26.0;
 
 /// How wide `chip` draws.
 fn chip_width(p: &Painter, chip: Chip, s: f32) -> f32 {

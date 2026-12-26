@@ -22,6 +22,7 @@ const PICTURE: u64 = 100;
 const TABS: [&str; 4] = ["Saves", "Controls", "About", "Extras"];
 const SAVES: usize = 0;
 const CONTROLS: usize = 1;
+#[cfg(test)]
 const ABOUT: usize = 2;
 
 const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
@@ -410,17 +411,6 @@ impl Launcher {
         let (Some(card), Some(game)) = (self.cur, self.version()) else { return };
         self.channel_art(ctx);
         let Some(mut page) = self.page.take() else { return };
-        // The second press of a double click that opened the page plays.
-        if let Some(t) = page.dbl_until {
-            if Instant::now() >= t {
-                page.dbl_until = None;
-            } else if ctx.input(|i| i.pointer.primary_pressed()) {
-                self.last_click = None;
-                clicks.push(Click::PlayCard(card));
-                self.page = Some(page);
-                return;
-            }
-        }
         // (Where it grows from, as it was on the frame that opened it.)
         if !std::mem::replace(&mut page.placed, true) {
             let (full, s) = (ctx.content_rect(), crate::theme::scale(ctx));
@@ -429,17 +419,10 @@ impl Launcher {
                 _ => Some(crate::kit::front::picture_rect(crate::kit::marquee::pane(full, s), CHANNEL_SHAPE)),
             };
         }
-        // Saves and About are tabs of the page.
-        let level = page.level;
         let mut seek = page.seek.take();
-        match level {
-            Level::Saves => (page.tab, page.level) = (SAVES, Level::Main),
-            Level::About => (page.tab, page.level) = (ABOUT, Level::Main),
-            Level::Version => {
-                page.level = Level::Main;
-                seek = Some("version".to_string());
-            }
-            _ => {}
+        if page.level == Level::Version {
+            page.level = Level::Main;
+            seek = Some("version".to_string());
         }
         let info = self.page_info(ctx, &mut page, card, game);
         // A place that can't be loaded starts on its card, not on Play.
@@ -458,7 +441,6 @@ impl Launcher {
             self.panel.focus("settings");
         }
         page.broken = broken;
-        page.pending = None;
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
                 self.panel.set_picture(PICTURE + i as u64, thumb.id());
@@ -607,7 +589,6 @@ mod tests {
     /// Channels on `game`'s channel.
     fn rig(game: &str) -> Rig {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&SET), &[game.to_string()]);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
@@ -672,7 +653,7 @@ mod tests {
     #[test]
     fn a_pad_goes_past_the_name_and_is_told_it_needs_a_keyboard() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
+        r.l.open_page(Level::Together);
         r.frame(&[], Vec::new());
         // Up from the first row is round to the last: the name.
         r.press(1, Nav::Up);
@@ -687,7 +668,7 @@ mod tests {
     #[test]
     fn a_keyboard_types_the_name() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
+        r.l.open_page(Level::Together);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         r.key(egui::Key::ArrowUp);
@@ -743,7 +724,6 @@ mod tests {
     #[test]
     fn a_version_is_stepped_where_it_stands() {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["daytona", "daytonase", "daytonat"]), &["daytona".to_string()]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves).press(1, Nav::Down).press(1, Nav::Right);
@@ -793,7 +773,6 @@ mod tests {
         assert_eq!((r.selected(), level(&r)), ("stcc", Some(Level::Main)));
         // Down is a version of the card it was pressed on.
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["daytona", "daytonase", "hotd"]), &["daytona".to_string()]);
         r.frame(&[], Vec::new());
         r.actions.clear();
@@ -816,7 +795,6 @@ mod tests {
         // (A set no other test keeps saves for.)
         let _ = std::fs::remove_dir_all(saves::dir("skytargt"));
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["skytargt", "hotd"]), &["skytargt".to_string()]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves);
@@ -836,7 +814,8 @@ mod tests {
         std::fs::write(saves::before_file("skytargt"), b"state").unwrap();
         r.l.back_from_game();
         r.actions.clear();
-        r.l.open_page(Level::Saves, false);
+        r.l.open_page(Level::Main);
+        r.l.page.as_mut().unwrap().want("saves");
         r.press(1, Nav::Down).press(1, Nav::Up);
         assert!(r.l.panel.painted("2 saves") || r.l.panel.painted_part("of 2 saves"), "{:?}", r.texts());
         std::fs::remove_dir_all(saves::dir("skytargt")).unwrap();
@@ -851,13 +830,13 @@ mod tests {
         assert!(r.l.page.as_ref().is_some_and(|p| p.saves_for.is_some()));
         r.l.read_places(|g| saves::dir(&format!("none-{g}")));
         let page = r.l.page.as_ref().unwrap();
-        assert_eq!((page.saves_for, page.used_for), (None, None));
+        assert_eq!(page.saves_for, None);
     }
 
     #[test]
     fn every_tab_fits_the_kit_s_limits() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Main, false);
+        r.l.open_page(Level::Main);
         r.frame(&[], Vec::new());
         let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
         let ctx = r.ctx.clone();
@@ -894,7 +873,7 @@ mod tests {
         r.press(1, Nav::Back);
         r.l.open_together();
         r.frame(&[], Vec::new());
-        r.l.open_page(Level::Main, false);
+        r.l.open_page(Level::Main);
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         assert!(r.l.panel.painted("Back to Together") && r.l.panel.painted("Together"), "{:?}", r.texts());
@@ -906,7 +885,7 @@ mod tests {
         let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
         let ctx = r.ctx.clone();
         let mut page = r.l.page.take().unwrap_or_else(|| {
-            r.l.open_page(Level::Main, false);
+            r.l.open_page(Level::Main);
             r.l.page.take().unwrap()
         });
         let info = r.l.page_info(&ctx, &mut page, card, game);
@@ -934,7 +913,6 @@ mod tests {
     #[test]
     fn every_game_for_two_calls_it_playing_together() {
         let mut r = Rig::new(&[], &[]);
-        r.l.set_style(Style::Channels);
         r.l.set_games(&games(&["vf2"]), &[]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves);
@@ -946,8 +924,8 @@ mod tests {
         for row in ["host", "players2", "join hosted"] {
             let mut r = rig("stcc");
             r.l.lan_hosts = vec![hosting("stcc")];
-            r.l.open_page(Level::Together, false);
-            r.l.page.as_mut().unwrap().want(Level::Together, row);
+            r.l.open_page(Level::Together);
+            r.l.page.as_mut().unwrap().want(row);
             r.frame(&[], Vec::new());
             r.frame(&[], Vec::new());
             let (card, game) = (r.l.cur.unwrap(), r.l.version().unwrap());
@@ -978,8 +956,8 @@ mod tests {
     #[test]
     fn a_page_under_the_menu_takes_no_key_and_no_typing() {
         let mut r = rig("stcc");
-        r.l.open_page(Level::Together, false);
-        r.l.page.as_mut().unwrap().want(Level::Together, "name");
+        r.l.open_page(Level::Together);
+        r.l.page.as_mut().unwrap().want("name");
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         let at = r.l.panel.on();
@@ -1051,7 +1029,6 @@ mod tests {
             preview: None,
             progress: None,
             no_preview: None,
-            resume: None,
             cont: None,
             menu_open: false,
             capturing: false,
