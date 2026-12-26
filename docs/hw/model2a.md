@@ -25,7 +25,7 @@ through the Desert stage to its finish and on into the next is in
 
 ## 1. What the 2A shares with 2B and 2C (confirmed by the run)
 
-i960KB at 25 MHz, the program ROM at 0, the same I/O chip at `0x1C00000`,
+i960KB at 25 MHz (its timing: `i960-timing.md`), the program ROM at 0, the same I/O chip at `0x1C00000`,
 interrupt controller `0xE80000`, timers `0xF00000`, tile RAM `0x1000000`,
 palette `0x1800000`, backup SRAM `0x1D00000`, the geometrizer's command
 ports at `0x800000` (eye mode, pointers `0x801008` / `0x802008` /

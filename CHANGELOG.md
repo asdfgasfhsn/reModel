@@ -29,9 +29,15 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Memory with previews**: the code compiled for a game's preview is now freed with it, so browsing the launcher keeps less.
 - **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
 
-## 0.25.0-rc1 (2026-12-26): picture settings over the game
+## 0.26.0 (2026-12-26): a truer speed for the Model 2A games
 
-A release candidate, for trying out before 0.25.0. These are the changes since 0.24.0. They were tried by hand on Linux; the Windows and Mac files are built and pass the automatic tests, but nobody has used the new picture settings there yet. Two sticks and wheel force have not been tried on real hardware: if you have either, a report helps (#42, #25).
+- **The Model 2A games run at a slower, truer speed.** The main processor used to be too fast in these games: Sega Rally Championship, Virtua Fighter 2, Virtua Cop 2, Manx TT, Motor Raid, Sky Target, Dynamite Cop / Dynamite Deka 2, and the Model 2A versions of Dead or Alive, Zero Gunner and Pilot Kids. In Sega Rally you now catch the second opponent at about 16 to 18 seconds instead of 8, closer to the arcade (#36). Busy scenes may slow down, and the timing of sounds can differ slightly.
+- **Save states made in those games before this version no longer load**, and neither do recordings of them. reModel says so; start the game again and make a new save. Every other game's saves and recordings work as before.
+- Known: in Sega Rally you still catch the first opponent too early, at about 5 seconds instead of 8 to 9.
+
+## 0.25.0 (2026-12-26): picture settings over the game
+
+**Not tried yet:** the new picture settings on a real Windows PC, two arcade sticks, and wheel force on a real wheel. The automatic tests pass. If you have any of these, a report helps (#42, #25).
 
 - **Picture settings over the game**: the pause menu's **Picture** row (in place of Picture style) and **Tune over the game**, first on Settings > Picture, open a dock along the bottom with tabs Look, Light, Shape, Frame and Rendering. Left and right go from setting to setting and up and down change it (up for more), stopping at the ends; a hint bar says what every button does. Pressing Y on a single settings row no longer opens it; the search does, on the setting found.
 - **Compare from anywhere in the dock**: tap LT or RT (PageUp, PageDown) to turn it on or off, hold to move the divider. View (Ctrl+Z) takes the last change back, and after several changes **Save for…** can save them all at once.
@@ -40,6 +46,10 @@ A release candidate, for trying out before 0.25.0. These are the changes since 0
 - **Two arcade sticks for Virtual-On** (#42): sticks that each show up as a gamepad can be set up as the two levers in the menu (Settings > Controls > Twin sticks > Set up two sticks), with no text file. Swap the two and Reset are on the same page. Tested with simulated gamepads only: nobody here has tried it with real sticks.
 - **Steering wheel force feedback, experimental** (#25): `indy500` on Linux, the Steam Deck and Windows. You feel the walls and the centring. Turn it on in Settings > Controls > **Wheel force**: a short test (answered by keys, mouse or gamepad, and by turning the wheel except on Windows) finds the direction, lets you choose a stop key or wheel button, and sets the strength. F10 and your stop button stop it at once; the pause menu turns it on again. It is off unless you turn it on; only the G29, G27, G25, DFGT, DFP and older Logitech wheels get force (not the G920 or G923 yet, nor direct drive or unknown wheels); F10 is no longer a key a game can be given, and **nobody has tried it on a real wheel**. **The Windows side has never even run**: it is built and tested only against a stand-in, sends at most 30% of the wheel's strength (60% on Linux), starts at 5% strength with centring off, and wants a G29's switch at PS4 (PS3 on Linux). Not on macOS. See docs/play.md, "Wheel force".
 - **Fewer pauses and jumps while tuning**: Smooth modern no longer freezes the picture, turning the frame back on no longer flashes the built-in art, the screen filters are ready before you pick one, and with Shimmer reduction on a paused picture now settles instead of shimmering.
+
+## 0.25.0-rc1 (2026-12-26)
+
+The release candidate of 0.25.0, with the same program: only the version and these notes changed.
 
 ## 0.24.0 (2026-12-25): screen filters
 

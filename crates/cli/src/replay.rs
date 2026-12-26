@@ -115,6 +115,9 @@ pub fn run(o: &crate::Opts) -> ExitCode {
             game.id
         ));
     }
+    if let Err(e) = rec.check_timing() {
+        return fail(format!("{file}: {e}"));
+    }
     let roms = match romset::RomSet::load(game, &o.rom_dir, false) {
         Ok(r) => r,
         Err(e) => return fail(e),

@@ -2804,7 +2804,7 @@ players with one name are shown "Sam" and "Sam (2)". Names are only shown: they
 are not part of any machine's state or hash, so the same inputs still give the
 same state hashes.
 
-**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (8). A joiner
+**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (9). A joiner
 that does not match is refused with the reason. The host picks D, the link
 delay, from the measured round trip (one frame per 17.4 ms, the arcade's frame,
 of one-way delay, rounded up, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5;

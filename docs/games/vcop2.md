@@ -112,12 +112,13 @@ new from the board model.
   script, in the program ROM, pairs a time and a message); the music was
   the second. The same loss took `A0 12 5A` after the stage select's
   fade-out `A0 03 20` and `A0 13 2E` after the start's `A0 00 01`. With the
-  TxRDY interrupt following an enable write by four instructions
+  TxRDY interrupt held back 9 clocks from the end of the enable write
   (`UART_IRQ_LATENCY`, `crates/model2/src/bus.rs`) the stream has every
   message and no stray zeros, `make sound` of a BEGINNER run plays the
-  stage 1 music (1,964 key-ons in the run, 1,355 before; `A0 10 04` alone
-  renders music, 66 key-ons in 20 s).
-  *Unconfirmed:* the four instructions (the game needs more than one; the
+  stage 1 music (1,964 key-ons in the run, 1,355 before, both on the flat
+  timing of the time and not counted again since; `A0 10 04` alone renders
+  music, 66 key-ons in 20 s).
+  *Unconfirmed:* the 9 clocks (the game needs the next store to get in; the
   hardware's latency is not measured) and by ear.
 - *Confirmed (by running it):* the idle loop is the wait for the next
   frame at `0x36FC`-`0x3707`, a poll of the work RAM byte `0x500000` until

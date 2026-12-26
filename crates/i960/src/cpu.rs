@@ -17,6 +17,7 @@
 //! - Faults stop execution with `Stop::Fault` instead of entering the fault
 //!   table; the handlers in this ROM only print a message and halt.
 
+use crate::cost::{Costs, Meter, LINES};
 use crate::{decode, Flow, Insn, InsnRef, MemRef, Operand};
 use std::rc::Rc;
 
@@ -28,6 +29,11 @@ pub trait Bus {
     fn write8(&mut self, addr: u32, v: u8);
     fn write16(&mut self, addr: u32, v: u16);
     fn write32(&mut self, addr: u32, v: u32);
+    /// An interrupt was taken (`interrupted`: in that state already). The
+    /// board charges it with the next instruction.
+    fn interrupt_taken(&mut self, _interrupted: bool) {}
+    /// The `ret` running returns from an interrupt, which takes longer.
+    fn interrupt_returned(&mut self) {}
     /// Side-effect-free instruction fetch. `None` for unmapped/non-code.
     fn fetch(&self, addr: u32) -> Option<u32>;
     /// True if `addr` is read-only memory, so decoded instructions there
@@ -44,8 +50,10 @@ pub trait Host: Bus {
     fn at(&mut self, _ip: u32) {}
     /// Called after each instruction retires (everything that happens
     /// between instructions: timers, other processors, interrupt lines).
-    /// False makes recompiled code return to its caller.
-    fn retire(&mut self, cpu: &mut Cpu) -> bool;
+    /// The instruction took `clocks` ([`crate::cost`]), besides what the
+    /// machine itself held it up. False makes recompiled code return to its
+    /// caller.
+    fn retire(&mut self, cpu: &mut Cpu, clocks: u32) -> bool;
 }
 
 /// Decoded-instruction cache covers the low 2 MB (Model 2 program ROM).
@@ -133,6 +141,15 @@ pub struct Cpu {
     /// entry keeps the words it was decoded from and is used only while
     /// memory still holds them.
     ram_cache: Vec<Option<Box<[RamSlot]>>>,
+    /// How instructions are charged ([`Cpu::set_costs`]), what charging them
+    /// keeps, and the clocks of the instruction last interpreted.
+    costs: Costs,
+    meter: Option<Meter>,
+    pub last_cost: u32,
+    /// The lines the chip's instruction cache holds, by slot (unused with
+    /// flat costs). Not in [`State`](state::State), which every board's save
+    /// files share: the machine saves them where they count.
+    pub tags: [u32; LINES],
 }
 
 /// A decoded instruction from writable memory, with its second word.
@@ -168,7 +185,28 @@ impl Cpu {
             unhandled_iac: Vec::new(),
             icache: Vec::new(),
             ram_cache: Vec::new(),
+            costs: Costs::FLAT,
+            meter: None,
+            last_cost: Costs::FLAT.flat,
+            tags: [u32::MAX; LINES],
         }
+    }
+
+    /// Charge instructions as `costs` says (from power-on: three clocks each).
+    pub fn set_costs(&mut self, costs: Costs) {
+        self.costs = costs;
+        self.meter = (costs.flat == 0).then(|| Meter::new(costs));
+        self.last_cost = costs.flat;
+    }
+
+    pub fn costs(&self) -> Costs {
+        self.costs
+    }
+
+    /// For recompiled code: [`crate::cost::touch`].
+    #[inline(always)]
+    pub fn touch(&mut self, line: u32, miss: u32) -> u32 {
+        crate::cost::touch(&mut self.tags, line, miss)
     }
 
     /// Hardware reset: SAT at 0, PRCB pointer at 4, first IP at 12.
@@ -266,6 +304,7 @@ impl Cpu {
             if self.pending[w] == 0 {
                 self.pending_words &= !(1 << w);
             }
+            bus.interrupt_taken(self.pc & PC_INTERRUPTED != 0);
             self.take_interrupt(bus, v, level);
         }
     }
@@ -357,6 +396,9 @@ impl Cpu {
             1 | 7 => {
                 let pc = bus.read32(frame - 16);
                 let ac = bus.read32(frame - 12);
+                if ret_type == 7 {
+                    bus.interrupt_returned();
+                }
                 restore(self, bus);
                 self.ac = ac;
                 // Only supervisor code may restore the full process controls.
@@ -493,6 +535,16 @@ impl Cpu {
         }
     }
 
+    /// Global or local register `n` (0 to 31: r0-r15, then g0-g15).
+    pub fn reg(&self, n: u8) -> u32 {
+        self.r[usize::from(n & 31)]
+    }
+
+    /// The address a memory operand names now.
+    pub fn effective_address(&self, m: &MemRef) -> u32 {
+        self.ea(m)
+    }
+
     pub fn decode_at(&self, bus: &impl Bus) -> Insn {
         decode(self.ip, |a| bus.fetch(a))
     }
@@ -554,6 +606,9 @@ impl Cpu {
     pub fn step_insn(&mut self, bus: &mut impl Bus) -> Result<(u32, Flow), Stop> {
         let insn = self.fetch_insn(bus);
         let ip = self.ip;
+        if let Some(m) = &mut self.meter {
+            self.last_cost = m.charge(&insn, &mut self.tags);
+        }
         self.exec(bus, &insn.view()).map_err(|kind| Stop::Fault { kind, ip })?;
         self.icount += 1;
         Ok((ip, insn.flow))

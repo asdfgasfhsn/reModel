@@ -14,7 +14,7 @@
 //!   copro's output status count only while the copro is idle
 //!   (`Model2Bus::probe_read`);
 //! - no event happened during the pass, and none happens during the passes
-//!   credited: they end before the next one (`Model2Bus::quiet_retires`);
+//!   credited: they end before the next one (`Model2Bus::quiet_clocks`);
 //! - the CPU came back to the loop's start in the state it left it in, but
 //!   for counters: registers the loop only ever adds a constant to (checked
 //!   from its code, [`counters`]), which get that constant once per pass;
@@ -105,6 +105,11 @@ impl IdleSkip {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn starts(&self) -> Vec<u32> {
         self.loops.iter().map(|l| l.0).collect()
+    }
+
+    /// Whether `ip` lies in one of the loops.
+    pub fn contains(&self, ip: u32) -> bool {
+        self.loops.iter().any(|&(s, e)| ip >= s && ip < e)
     }
 
     pub fn set_loops(&mut self, loops: &[romset::IdleLoop]) {
@@ -232,13 +237,14 @@ impl Machine {
         // Not worth a probe unless two more passes could follow it (taking
         // the loop's words for a pass's length).
         let words = ((end - start) / 4).max(1) as u64;
-        let quiet = self.bus.quiet_retires();
-        if self.cpu.interrupt_due() || quiet < 3 * words || left < 3 * words {
+        let quiet = self.bus.quiet_clocks();
+        if self.cpu.interrupt_due() || quiet < 9 * words || left < 3 * words {
             return Ok(false);
         }
         self.idle.stats.probes += 1;
         let before = self.cpu.arch_state();
         let (i0, f0) = (self.cpu.icount, self.frames);
+        let (now, tags) = (self.bus.now, self.cpu.tags);
         let copro_idle = self.bus.copro_idle();
         let limit = left.min(MAX_PASS);
         self.idle.ips.clear();
@@ -247,8 +253,12 @@ impl Machine {
         let probe = self.bus.probe_end();
         ran?;
         let p = self.cpu.icount - i0;
+        // What a pass takes of `quiet`. The next takes the same only if it
+        // starts with the same lines in the instruction cache.
+        let clocks = self.bus.now - now;
         let fixed = p > 0
-            && p <= quiet
+            && clocks <= quiet
+            && self.cpu.tags == tags
             && self.cpu.ip == start
             && self.frames == f0
             && !probe.impure
@@ -267,14 +277,14 @@ impl Machine {
             return Ok(true);
         };
         self.idle.fails = 0;
-        let k = (quiet - p).min(left - p) / p;
+        let k = ((quiet - clocks) / clocks).min((left - p) / p);
         if k > 0 {
             let n = k * p;
             self.cpu.icount += n;
             for (r, d) in deltas {
                 self.cpu.r[r] = self.cpu.r[r].wrapping_add(d.wrapping_mul(k as u32));
             }
-            self.bus.idle_advance(n, k, &probe.io_reads);
+            self.bus.idle_advance(n, k, &probe.io_reads, k * clocks);
             for &ip in &self.idle.ips {
                 self.frame_profile.add(ip, k);
             }
@@ -449,7 +459,8 @@ mod tests {
         let mut a = machine("vf2", &VBLANK, &[VBLANK_LOOP], true);
         let mut b = machine("vf2", &VBLANK, &[VBLANK_LOOP], false);
         same_runs(&mut a, &mut b, &[u64::MAX, u64::MAX, 777, u64::MAX]);
-        assert!(a.cpu.r[16] > 100_000, "g0 counted {} passes", a.cpu.r[16]);
+        // (Three frames of 434,600 clocks, some 20 to a pass.)
+        assert!(a.cpu.r[16] > 50_000, "g0 counted {} passes", a.cpu.r[16]);
         assert!(a.idle_stats().skips > 0);
     }
 
@@ -460,6 +471,119 @@ mod tests {
         same_runs(&mut a, &mut b, &[1000, u64::MAX, u64::MAX]);
         assert_eq!(a.idle_stats().skipped, 0);
         assert!(a.idle_stats().refused > 0);
+    }
+
+    /// Model 2A's states carry the timing: one from before it did is refused
+    /// and nothing is loaded; the other boards' layout is as it was.
+    #[test]
+    fn a_2a_state_from_before_its_timing_is_refused() {
+        let mut m = machine("vf2", &BYTE, &[], false);
+        m.run_slice(1000).unwrap();
+        let state = m.save_state();
+        assert!(state.starts_with(b"REMODEL-STATE-3\n"));
+        let old = [b"REMODEL-STATE-2\n", &state[16..]].concat();
+        let loads = m.loads();
+        m.run_slice(1000).unwrap();
+        let now = m.save_state();
+        assert_eq!(m.load_state(&old), Err(crate::OLDER_TIMING.to_string()));
+        assert_eq!(m.loads(), loads);
+        assert!(m.save_state() == now, "a refused state changed the machine");
+        m.load_state(&state).unwrap();
+        assert!(m.save_state() == state);
+        let mut other = machine("topskatr", &BYTE, &[], false);
+        assert!(other.save_state().starts_with(b"REMODEL-STATE-2\n"));
+        let newer = [b"REMODEL-STATE-3\n", &other.save_state()[16..]].concat();
+        assert!(other.load_state(&newer).unwrap_err().contains("newer reModel"));
+    }
+
+    /// Time, the cached lines and the TGP's clock (all in a state) are the
+    /// same on the JIT as interpreted at stops anywhere, and go on the same
+    /// from a state loaded and from a copy.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn engines_keep_the_same_clocks_through_saves_and_copies() {
+        for game in ["vf2", "topskatr"] {
+            for (code, l) in [(&VBLANK[..], VBLANK_LOOP), (&STORE[..], STORE_LOOP)] {
+                let mut jit = machine(game, code, &[l], true);
+                jit.enable_jit(jit::Config { hot: 0, background: false, ..Default::default() }).unwrap();
+                let mut plain = machine(game, code, &[l], false);
+                let mut marks = crate::bus::CopyMarks::default();
+                let mut n = 1u64;
+                for i in 0..120 {
+                    n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let max = 1 + (n >> 33) % if i % 5 == 0 { 60_000 } else { 90 };
+                    assert_eq!(jit.run_slice(max).unwrap(), plain.run_slice(max).unwrap(), "{game} slice {i}");
+                    assert!(jit.clocks() == plain.clocks(), "{game} slice {i}: clocks differ");
+                    // (Not the whole state: a copy's page versions only grow.)
+                    assert!(jit.cpu.arch_state() == plain.cpu.arch_state(), "{game} slice {i}: CPUs differ");
+                    assert_eq!(jit.bus.state_hash(), plain.bus.state_hash(), "{game} slice {i}");
+                    if i % 10 == 9 {
+                        let mut loaded = machine(game, code, &[l], true);
+                        loaded.load_state(&jit.save_state()).unwrap();
+                        assert!(loaded.clocks() == plain.clocks(), "{game} slice {i}: a loaded state's clocks");
+                        let mut copy = machine(game, code, &[l], false);
+                        copy.copy_from(&mut jit, &mut marks);
+                        marks = Default::default();
+                        jit = loaded;
+                        jit.enable_jit(jit::Config { hot: 0, background: false, ..Default::default() }).unwrap();
+                        plain = copy;
+                    }
+                }
+                assert_eq!(jit.cpu.tags.iter().any(|&t| t != u32::MAX), game == "vf2", "{game}: a cache only on 2A");
+            }
+        }
+    }
+
+    /// The opt-in cost model has no cache tags of the cheap form's, but reads
+    /// and writes the board's own state format.
+    #[test]
+    fn the_cost_model_shares_model_2as_state_format() {
+        let mut m = machine("vf2", &BYTE, &[], false);
+        m.run_slice(1000).unwrap();
+        let state = m.save_state();
+        let mut t = machine("vf2", &BYTE, &[], false);
+        let level = crate::timing::Level::Mid;
+        t.timing = Some(Box::new(crate::timing::Timing::new(&crate::timing::Config { level, probe: None, log: None })));
+        let mut t = t.timed();
+        t.load_state(&state).unwrap();
+        let timed = t.save_state();
+        assert!(timed.starts_with(b"REMODEL-STATE-3\n"));
+        assert_eq!(timed.len(), state.len());
+        m.load_state(&timed).unwrap();
+    }
+
+    /// Both timings charge an interrupt that `modpc` lets in as it runs.
+    #[test]
+    fn an_interrupt_modpc_lets_in_is_charged() {
+        const CODE: [u32; 5] = [
+            0x8c88_3000,
+            0x001f_0000, // lda 0x1f0000, g1
+            0x5c90_0e00, // mov 0, g2
+            0x6594_4291, // modpc g1, g1, g2 (the priority to 0)
+            0x5c90_0e00,
+        ];
+        let clocks = |full: bool, pending: bool| {
+            let mut m = machine("vf2", &CODE, &[], false);
+            if full {
+                let level = crate::timing::Level::Low;
+                let config = crate::timing::Config { level, probe: None, log: None };
+                m.timing = Some(Box::new(crate::timing::Timing::new(&config)));
+                m = m.timed();
+            }
+            if pending {
+                m.cpu.post_interrupt(0x52);
+            }
+            m.run_slice(2).unwrap();
+            let before = m.bus.now;
+            m.run_slice(1).unwrap();
+            assert_eq!(m.cpu.ip == AT + 16, !pending);
+            m.bus.now - before
+        };
+        for full in [false, true] {
+            let extra = clocks(full, true) - clocks(full, false);
+            // The machine starts in the interrupted state, as from reset.
+            assert!((99..110).contains(&extra), "{extra} clocks, full model: {full}");
+        }
     }
 
     /// Off, or with no loops, nothing is probed.

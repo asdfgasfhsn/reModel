@@ -9,6 +9,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
+use i960::cost::{self, Costs};
 use i960::cpu::{Cpu, Host, Stop};
 use i960::lower::{lower, Alu, Op, Src, Width};
 use i960::{decode, Flow, Insn, MemRef};
@@ -51,20 +52,25 @@ pub trait JitHost: Host {
     fn fast_pages(&mut self) -> *const FastPage {
         no_fast_pages()
     }
-    /// How many retires from now are quiet: each would only pass time
-    /// (no event, no interrupt line, no other processor running) and
-    /// return true, so the next that many may be made at once, later, by
-    /// [`JitHost::retire_quiet`], as long as nothing reaches the machine in
+    /// For how many clocks from now it is quiet: retires that take no more
+    /// together would each only pass time (no event, no interrupt line, no
+    /// other processor running) and return true, so they may be made at
+    /// once, later, by [`JitHost::retire_quiet`], as long as nothing reaches the machine in
     /// between (docs/jit.md, "A cheaper step"). 0 (the default): none.
     fn quiet(&mut self) -> u64 {
         0
     }
     /// Make `n` retires that [`JitHost::quiet`] said are quiet, exactly as
-    /// `n` calls of [`Host::retire`] would.
-    fn retire_quiet(&mut self, cpu: &mut Cpu, n: u64) {
-        for _ in 0..n {
-            self.retire(cpu);
-        }
+    /// `n` calls of [`Host::retire`] would, of `clocks` together. Never
+    /// called where [`JitHost::quiet`] is 0.
+    fn retire_quiet(&mut self, cpu: &mut Cpu, clocks: u64, n: u64) {
+        let _ = (cpu, clocks, n);
+        unreachable!("a host that is never quiet");
+    }
+    /// Clocks the machine held up the instruction just run, which the
+    /// caller adds to its own ([`Host::retire`] would add them otherwise).
+    fn take_waits(&mut self) -> u32 {
+        0
     }
 }
 
@@ -146,11 +152,21 @@ pub struct Config {
     /// (docs/jit.md, "Translation off the game's thread"). Off: at once,
     /// on the thread that needs it (tests, measurements).
     pub background: bool,
+    /// How instructions are charged (the machine sets its CPU's).
+    pub costs: Costs,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { hot: 2, optimise: false, max_block: 128, copro: true, copro_check: false, background: true }
+        Config {
+            hot: 2,
+            optimise: false,
+            max_block: 128,
+            copro: true,
+            copro_check: false,
+            background: true,
+            costs: Costs::FLAT,
+        }
     }
 }
 
@@ -199,11 +215,13 @@ type BlockFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx) -> u32;
 struct Ctx {
     gens: *const u32,
     fast: *const FastPage,
-    /// Quiet retires left ([`JitHost::quiet`]): while nonzero, an
-    /// instruction's step is counting it, inline. `granted - quiet` are
-    /// owed to the machine, made ([`settle`]) before anything reaches it.
+    /// Quiet clocks left ([`JitHost::quiet`]): while an instruction's fit,
+    /// its step is counting it, inline. `granted - quiet` are owed to the
+    /// machine, passed ([`settle`]) before anything reaches it.
     quiet: u64,
     granted: u64,
+    /// The instruction count when they were granted.
+    since: u64,
     fault: Option<Stop>,
 }
 
@@ -454,7 +472,7 @@ impl<H: JitHost + 'static> Jit<H> {
         // An interrupt due already (one more of priority 31 after the
         // dispatcher took one) is taken after the first instruction.
         let quiet = if cpu.interrupt_due() { 0 } else { host.quiet() };
-        let mut ctx = Ctx { gens, fast, quiet, granted: quiet, fault: None };
+        let mut ctx = Ctx { gens, fast, quiet, granted: quiet, since: cpu.icount, fault: None };
         let r = loop {
             let code = self.blocks[id as usize].code;
             // SAFETY: the block was made for `H` by `emit`, from
@@ -643,6 +661,7 @@ impl<H: JitHost + 'static> Jit<H> {
         let ram_at = ram.as_ref().map(|r| (r.pages, &*r.seen as *const [u32; 2] as usize));
         let insns = insns.into_boxed_slice();
         let (tx, alive, optimise) = (self.done_tx.clone(), self.alive.clone(), self.config.optimise);
+        let costs = self.config.costs;
         let job: Job = Box::new(move |c: &mut Compiler| {
             if !alive.load(Ordering::Relaxed) {
                 return;
@@ -652,7 +671,7 @@ impl<H: JitHost + 'static> Jit<H> {
                     // The instructions are boxed, so the addresses the
                     // block hands the interpreter stay valid once it is
                     // back.
-                    let mut e = Emit::<H>::new(b, ptr, ram_at.map(|(p, s)| (p, s as *const [u32; 2])));
+                    let mut e = Emit::<H>::new(b, ptr, ram_at.map(|(p, s)| (p, s as *const [u32; 2])), costs);
                     e.block(&insns);
                 })
             }))
@@ -858,11 +877,17 @@ struct Emit<'a, 'b, H> {
     /// For a block from writable memory: its counters' indices and where
     /// it keeps their values as last checked.
     ram: Option<([usize; 2], *const [u32; 2])>,
+    costs: Costs,
     host_type: PhantomData<fn(&mut H)>,
 }
 
 impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
-    fn new(b: &'a mut FunctionBuilder<'b>, ptr: Type, ram: Option<([usize; 2], *const [u32; 2])>) -> Self {
+    fn new(
+        b: &'a mut FunctionBuilder<'b>,
+        ptr: Type,
+        ram: Option<([usize; 2], *const [u32; 2])>,
+        costs: Costs,
+    ) -> Self {
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
@@ -881,10 +906,10 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
             call: sig(&[ptr, ptr, ptr, I32, I32, I32], false),
             ret: sig(&[ptr, ptr, ptr, I32], true),
             exec: sig(&[ptr, ptr, ptr, ptr], true),
-            step: sig(&[ptr, ptr, ptr, I32, I32], true),
+            step: sig(&[ptr, ptr, ptr, I32, I32, types::I64], true),
         };
         let fault = b.create_block();
-        Emit { b, ptr, cpu: p[0], host: p[1], ctx: p[2], sigs, fault, ram, host_type: PhantomData }
+        Emit { b, ptr, cpu: p[0], host: p[1], ctx: p[2], sigs, fault, ram, costs, host_type: PhantomData }
     }
 
     fn konst(&mut self, v: u32) -> Value {
@@ -1141,6 +1166,7 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
             // After a store, a block from writable memory checks its own
             // code wasn't written.
             let check_code = self.ram.is_some() && !last && op.is_none_or(|o| o.stores());
+            let cost = self.cost(i, k.checked_sub(1).map(|p| (insns[p].next() - 1) >> 4));
             let full = self.b.create_block();
             let go_on = self.b.create_block();
             // A fallback (or a call, a return: anything that always calls
@@ -1148,9 +1174,10 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
             if op.is_some_and(|o| !always_calls(&o)) {
                 let quick = self.b.create_block();
                 let q = self.b.ins().load(types::I64, trusted(), self.ctx, offset_of!(Ctx, quiet) as i32);
-                self.b.ins().brif(q, quick, &[], full, &[]);
+                let enough = self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, q, cost);
+                self.b.ins().brif(enough, quick, &[], full, &[]);
                 self.b.switch_to_block(quick);
-                let q = self.b.ins().iadd_imm_s(q, -1);
+                let q = self.b.ins().isub(q, cost);
                 self.b.ins().store(trusted(), q, self.ctx, offset_of!(Ctx, quiet) as i32);
                 let n = self.b.ins().load(types::I64, trusted(), self.cpu, OFF_ICOUNT as i32);
                 let n = self.b.ins().iadd_imm_s(n, 1);
@@ -1194,7 +1221,7 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
             let (cpu, host, ctx, sig) = (self.cpu, self.host, self.ctx, self.sigs.step);
             let n = self.konst(next);
             let f = if last { (step_last::<H> as StepFn) as usize } else { (step::<H> as StepFn) as usize };
-            let stop = self.call(sig, f, &[cpu, host, ctx, n, flags]).expect("step returns");
+            let stop = self.call(sig, f, &[cpu, host, ctx, n, flags, cost]).expect("step returns");
             if last {
                 self.b.ins().jump(done, &[]);
                 break;
@@ -1208,6 +1235,27 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
         self.b.switch_to_block(self.fault);
         let one = self.konst(1);
         self.b.ins().return_(&[one]);
+    }
+
+    /// The clocks instruction `i` takes, the one before it in the block
+    /// ending in line `before`: the cache's tags are looked at only for
+    /// lines the block comes to.
+    fn cost(&mut self, i: &Insn, before: Option<u32>) -> Value {
+        let costs = self.costs;
+        let mut total = self.b.ins().iconst(types::I64, i64::from(costs.insn(i)));
+        if costs.flat != 0 {
+            return total;
+        }
+        for line in cost::lines(i).filter(|&l| before != Some(l)) {
+            let at = (offset_of!(Cpu, tags) + 4 * (line as usize % cost::LINES)) as i32;
+            let tag = self.b.ins().load(I32, trusted(), self.cpu, at);
+            let want = self.konst(line);
+            let hit = self.b.ins().icmp(IntCC::Equal, tag, want);
+            self.b.ins().store(trusted(), want, self.cpu, at);
+            let miss = self.b.ins().iadd_imm_s(total, i64::from(costs.miss(line)));
+            total = self.b.ins().select(hit, total, miss);
+        }
+        total
     }
 
     /// Nonzero if a counter of this block's pages moved since it was last
@@ -1435,7 +1483,7 @@ type WriteFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, u32, u32, u32);
 type CallFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, u32, u32, u32);
 type RetFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, u32) -> u32;
 type ExecFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, *const Insn) -> u32;
-type StepFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, u32, u32) -> u32;
+type StepFn = unsafe extern "C" fn(*mut Cpu, *mut u8, *mut Ctx, u32, u32, u64) -> u32;
 
 /// The machine as the helpers that run the interpreter's code (`call`,
 /// `ret`, the fallbacks) give it to the CPU: plain memory through the
@@ -1499,6 +1547,12 @@ impl<H: JitHost> Plain<'_, H> {
 }
 
 impl<H: JitHost> i960::cpu::Bus for Plain<'_, H> {
+    fn interrupt_taken(&mut self, interrupted: bool) {
+        self.h.interrupt_taken(interrupted);
+    }
+    fn interrupt_returned(&mut self) {
+        self.h.interrupt_returned();
+    }
     fn read8(&mut self, a: u32) -> u8 {
         self.read(a, 1).map_or_else(|| self.h.read8(a), |v| v as u8)
     }
@@ -1544,7 +1598,7 @@ fn always_calls(op: &Op) -> bool {
 fn settle<H: JitHost>(c: &mut Cpu, h: &mut H, ctx: &mut Ctx) {
     let owed = ctx.granted - ctx.quiet;
     if owed != 0 {
-        h.retire_quiet(c, owed);
+        h.retire_quiet(c, owed, c.icount - ctx.since);
     }
     ctx.granted = 0;
     ctx.quiet = 0;
@@ -1638,23 +1692,25 @@ const STEP_LEAVE: u32 = 4;
 /// count and retire it. Nonzero to leave the block, with the IP where it
 /// goes on (`next`, unless the instruction moved it). Else how many of the
 /// retires after it are quiet, for the block to count inline.
-unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, next: u32, flags: u32) -> u32 {
+unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, next: u32, flags: u32, cost: u64) -> u32 {
     let (c, h, ctx) = unsafe { enter::<H>(c, h, ctx) };
+    let cost = cost + u64::from(h.take_waits());
     c.icount += 1;
     if flags & STEP_MOVED != 0 && c.ip != next {
-        h.retire(c);
+        h.retire(c, cost as u32);
         return 1;
     }
-    if flags & STEP_LEAVE == 0 && retire_if_quiet(c, h, ctx) {
+    if flags & STEP_LEAVE == 0 && retire_if_quiet(c, h, ctx, cost) {
         return 0;
     }
-    if !h.retire(c) || c.interrupt_due() || flags & STEP_LEAVE != 0 {
+    if !h.retire(c, cost as u32) || c.interrupt_due() || flags & STEP_LEAVE != 0 {
         c.ip = next;
         return 1;
     }
     let quiet = h.quiet();
     ctx.quiet = quiet;
     ctx.granted = quiet;
+    ctx.since = c.icount;
     0
 }
 
@@ -1664,28 +1720,37 @@ unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, ne
 /// nothing done, if not. What `retire`, then `quiet` would do, without the
 /// work that retire would only find nothing to do in.
 #[inline(always)]
-fn retire_if_quiet<H: JitHost>(c: &mut Cpu, h: &mut H, ctx: &mut Ctx) -> bool {
+fn retire_if_quiet<H: JitHost>(c: &mut Cpu, h: &mut H, ctx: &mut Ctx, cost: u64) -> bool {
     if c.interrupt_due() {
         return false;
     }
     let quiet = h.quiet();
-    if quiet == 0 {
+    if quiet < cost {
         return false;
     }
-    h.retire_quiet(c, 1);
-    ctx.quiet = quiet - 1;
-    ctx.granted = quiet - 1;
+    h.retire_quiet(c, cost, 1);
+    ctx.quiet = quiet - cost;
+    ctx.granted = quiet - cost;
+    ctx.since = c.icount;
     true
 }
 
 /// After a block's last instruction, when it isn't quiet: count and retire
 /// it, and put the IP at `next` unless it set it (a control transfer) or
 /// moved it.
-unsafe extern "C" fn step_last<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, next: u32, flags: u32) -> u32 {
+unsafe extern "C" fn step_last<H: JitHost>(
+    c: *mut Cpu,
+    h: *mut u8,
+    ctx: *mut Ctx,
+    next: u32,
+    flags: u32,
+    cost: u64,
+) -> u32 {
     let (c, h, ctx) = unsafe { enter::<H>(c, h, ctx) };
+    let cost = cost + u64::from(h.take_waits());
     c.icount += 1;
-    if !retire_if_quiet(c, h, ctx) {
-        h.retire(c);
+    if !retire_if_quiet(c, h, ctx, cost) {
+        h.retire(c, cost as u32);
     }
     if flags & STEP_ENDS == 0 && (flags & STEP_MOVED == 0 || c.ip == next) {
         c.ip = next;
