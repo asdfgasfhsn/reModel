@@ -3,10 +3,11 @@
 
 use super::grid::{self, Style};
 use super::log::Role;
-use super::pen::{self, look, At, Face, Pen};
+use super::pen::{look, At, Face, Pen};
 use super::spec::{Entry, SidePanel};
 use super::{bar, detail, hints, parts, Cx};
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, Color32, Rect, Ui, UiBuilder};
 
 /// The room the version line takes at the foot.
@@ -51,8 +52,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
             .as_shape(panel, 0.0),
     );
-    p.rect_filled(panel, 0.0, pen::PANEL);
-    p.vline(panel.left(), panel.y_range(), egui::Stroke::new(1.0, pen::EDGE));
+    p.rect_filled(panel, 0.0, pal().panel);
+    p.vline(panel.left(), panel.y_range(), egui::Stroke::new(1.0, pal().panel_edge));
     // The rows are 10 in from the panel; the headings stand on their names.
     let edge = panel.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * s;
     let foot = screen.bottom() - grid::HINT_H * s;
@@ -62,12 +63,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     {
         let mut pen = Pen::new(ui, s, cx.log);
         let room = panel.right() - edge - 16.0 * s;
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         pen.text(&side.game, dim, At::Left, edge, panel.top() + 36.0 * s, Some(room), Role::Other, panel);
         // A title too long for the panel is set smaller before it is cut.
-        let mut l = look(24.0, Face::Bold, pen::TEXT);
+        let mut l = look(24.0, Face::Bold, pal().text);
         if pen.width(&side.heading, l) > room {
-            l = look(18.0, Face::Bold, pen::TEXT);
+            l = look(18.0, Face::Bold, pal().text);
         }
         pen.text(&side.heading, l, At::Left, edge, panel.top() + 70.0 * s, Some(room), Role::Other, panel);
         if !side.lead.is_empty() {

@@ -11,6 +11,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Entry, GameAction, GameView};
 use super::state::Hit;
 use super::{detail, hints, parts, rows, Cx, Event, Source};
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
 
 /// The picture's height, design points; less in a narrow window.
@@ -55,7 +56,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         cx.st.game_grow.travel(1.0, Pace::Scene, now, reduced);
     }
     let grown = cx.st.game_grow.drive(&ctx);
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    ui.painter().rect_filled(screen, 0.0, pal().ground);
     let (left, right) = grid::frame(screen, s);
     let foot = screen.bottom() - grid::HINT_H * s;
     // The cover, blurred and faint, behind the lot.
@@ -76,7 +77,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
     let column_end = cx.st.game_column_end;
     let r = between(page.from.unwrap_or(at), at, grown);
     front::picture(cx, ui, &page.hero, r);
-    let edge = egui::Stroke::new(1.5 * s, pen::CYAN.gamma_multiply(0.35 * grown));
+    let edge = egui::Stroke::new(1.5 * s, pal().accent.gamma_multiply(0.35 * grown));
     ui.painter().rect_stroke(r, 0.0, edge, egui::StrokeKind::Outside);
     ui.scope(|ui| {
         ui.set_opacity(words);
@@ -99,15 +100,15 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32) {
     let top = hero.top();
     {
         let mut pen = Pen::new(ui, s, cx.log);
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         pen.text(&page.kicker, dim, At::Left, x, top + 14.0 * s, Some(room), Role::Other, within);
         // A title too long for the line is set smaller before it is cut.
-        let mut title = look(44.0, Face::Title, pen::TEXT);
+        let mut title = look(44.0, Face::Title, pal().text);
         if pen.width(&page.title, title) > room {
-            title = look(30.0, Face::Title, pen::TEXT);
+            title = look(30.0, Face::Title, pal().text);
         }
         pen.text(&page.title, title, At::Left, x, top + 62.0 * s, Some(room), Role::Other, within);
-        let state = look(18.0, Face::Regular, pen::TEXT_2);
+        let state = look(18.0, Face::Regular, pal().text_2);
         pen.text(&page.state, state, At::Left, x, top + 92.0 * s, Some(room), Role::Other, within);
     }
     // The actions, wrapping.
@@ -124,7 +125,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32) {
     let mut y = at.y + h + 14.0 * s;
     if !page.reason.is_empty() {
         let mut pen = Pen::new(ui, s, cx.log);
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let l = look(grid::TEXT, Face::Regular, pal().text_dim);
         pen.text(&page.reason, l, At::Left, x, y + 6.0 * s, Some(room), Role::Other, within);
         y += 22.0 * s;
     }
@@ -136,7 +137,7 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32) {
     }
     if !page.note.is_empty() {
         let mut pen = Pen::new(ui, s, cx.log);
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         y = detail::paragraph(&mut pen, &page.note, dim, pos2(x, y + 6.0 * s), room, 2, within, Role::Other);
     }
     cx.st.game_column_end = y;
@@ -144,11 +145,11 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32) {
 
 fn action_width(cx: &mut Cx, ui: &mut Ui, a: &GameAction) -> f32 {
     let pen = Pen::new(ui, cx.s, cx.log);
-    let label = pen.width(&a.label, look(17.0, Face::Semi, pen::TEXT));
+    let label = pen.width(&a.label, look(17.0, Face::Semi, pal().text));
     let note = if a.note.is_empty() {
         0.0
     } else {
-        pen.width(&a.note, look(grid::TEXT, Face::Regular, pen::TEXT_DIM)) + 8.0 * cx.s
+        pen.width(&a.note, look(grid::TEXT, Face::Regular, pal().text_dim)) + 8.0 * cx.s
     };
     label + note + 40.0 * cx.s
 }
@@ -158,18 +159,26 @@ fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within
     let resp = ui.interact(r, action_id(&a.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
-    let fill = if first && !a.off { pen::PLATE_LIT } else { pen::white(if resp.hovered() { 26 } else { 15 }) };
+    let fill = if first && !a.off { pal().plate_lit } else { pen::white(if resp.hovered() { 26 } else { 15 }) };
     pen.fill(r, grid::RADIUS, fill);
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
-    let ink = if a.off { pen::OFF } else { pen::TEXT };
+    // The main button is a lit plate: what is on it is that plate's text.
+    let lit = first && !a.off;
+    let ink = if a.off {
+        pal().text_off
+    } else if lit {
+        pal().on_plate
+    } else {
+        pal().text
+    };
     let base = pen.centre_baseline(r.center().y, 17.0);
     let room = r.width() - 32.0 * s;
     let l = look(17.0, Face::Semi, ink);
     let (_, end) = pen.text(&a.label, l, At::Left, r.left() + 20.0 * s, base, Some(room), Role::Value, within);
     if !a.note.is_empty() {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let l = look(grid::TEXT, Face::Regular, if lit { pal().on_plate } else { pal().text_dim });
         pen.text(&a.note, l, At::Left, end + 8.0 * s, base, Some(r.right() - end - 16.0 * s), Role::Other, within);
     }
     if !a.off && (hit.accepted || hit.clicked.is_some()) {
@@ -196,13 +205,13 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
     let shelf = &page.shelf;
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        cx.st.focus.scroll_area("kit-game").on(pen::BG).show(ui, |ui| {
+        cx.st.focus.scroll_area("kit-game").on(pal().ground).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             cx.st.focus.origin = Some(ui.cursor().min);
             let width = right - left;
             parts::take(ui, 4.0 * s);
             if !shelf.lead.is_empty() {
-                text(cx, ui, &shelf.lead, pen::TEXT_DIM, width);
+                text(cx, ui, &shelf.lead, pal().text_dim, width);
                 parts::take(ui, 8.0 * s);
             }
             if shelf.entries.iter().any(|e| matches!(e, Entry::Slot(_))) {
@@ -210,7 +219,7 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
             }
             facts(cx, ui, &shelf.facts, width);
             for line in &shelf.lines {
-                text(cx, ui, line, pen::TEXT_2, width);
+                text(cx, ui, line, pal().text_2, width);
                 parts::take(ui, 6.0 * s);
             }
             for (i, entry) in shelf.entries.iter().filter(|e| !matches!(e, Entry::Slot(_))).enumerate() {
@@ -273,9 +282,9 @@ fn facts(cx: &mut Cx, ui: &mut Ui, facts: &[(String, String)], width: f32) {
     for (i, (what, says)) in facts.iter().enumerate() {
         let min = area.min + vec2(6.0 * s + (i % columns) as f32 * each, (i / columns) as f32 * FACT_H * s);
         let r = Rect::from_min_size(min, vec2(each - 16.0 * s, FACT_H * s));
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         pen.text(what, dim, At::Left, r.left(), r.top() + 14.0 * s, Some(r.width()), Role::Other, r);
-        let l = look(17.0, Face::Semi, pen::TEXT);
+        let l = look(17.0, Face::Semi, pal().text);
         pen.text(says, l, At::Left, r.left(), r.top() + 35.0 * s, Some(r.width()), Role::Value, r);
     }
 }

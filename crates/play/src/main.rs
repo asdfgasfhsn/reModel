@@ -61,6 +61,7 @@ mod library;
 mod link;
 mod live;
 mod log;
+mod look;
 mod menu;
 mod netpage;
 mod netplay;

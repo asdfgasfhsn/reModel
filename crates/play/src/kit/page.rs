@@ -3,10 +3,11 @@
 
 use super::grid::{self, Style};
 use super::log::Role;
-use super::pen::{self, look, At, Face, Pen};
+use super::pen::{look, At, Face, Pen};
 use super::spec::{Page, Row};
 use super::{bar, detail, hints, parts, Cx, Event};
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
 
 /// Where the list and the detail panel go across `screen`: the list's column
@@ -45,7 +46,7 @@ pub(super) const UNDER_TABS: f32 = grid::BAR_H + 18.0 + grid::SUB_H + 8.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    ui.painter().rect_filled(screen, 0.0, pal().ground);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
@@ -62,7 +63,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     let area = Rect::from_x_y_ranges(x, y..=body_bottom - 4.0 * s);
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        let scroll = cx.st.focus.scroll_area("kit-list").tight().on(pen::BG);
+        let scroll = cx.st.focus.scroll_area("kit-list").tight().on(pal().ground);
         scroll.show(ui, |ui| {
             cx.st.focus.origin = Some(ui.cursor().min);
             // Only the focused row is scrolled to; the rest is the list's.
@@ -91,7 +92,7 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         // (A page with no sections keeps its heading at 4:3 too; under the
         // Marquee header the plate is the heading.)
         if (!cx.narrow && !cx.under_header) || page.sections.is_empty() {
-            let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
+            let l = look(grid::HEADING_SIZE, Face::Bold, pal().text);
             let base = pen.centre_baseline(r.center().y, grid::HEADING_SIZE);
             x = pen.text(&page.heading, l, At::Left, x, base, None, Role::Other, r).1 + 22.0 * s;
         }
@@ -106,7 +107,7 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let mut pen = Pen::new(ui, s, cx.log);
     let room = right - end - 14.0 * s;
     if room > 40.0 * s {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+        let l = look(grid::TEXT, Face::Regular, pal().text_2);
         let base = pen.centre_baseline(r.center().y, grid::TEXT);
         pen.text(&page.who, l, At::Right, right, base, Some(room), Role::Value, r);
     }
@@ -129,10 +130,10 @@ fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         let y = r.center().y;
         pen.p.add(egui::Shape::line(
             vec![pos2(x + 6.0 * s, y - 5.5 * s), pos2(x, y), pos2(x + 6.0 * s, y + 5.5 * s)],
-            egui::Stroke::new(2.0 * s, pen::TEXT_DIM),
+            egui::Stroke::new(2.0 * s, pal().text_dim),
         ));
         let base = pen.centre_baseline(y, 17.0);
-        let l = look(17.0, Face::Semi, pen::TEXT);
+        let l = look(17.0, Face::Semi, pal().text);
         let end = pen.text(title, l, At::Left, x + 16.0 * s, base, None, Role::Value, r).1;
         let hit = Rect::from_min_size(pos2(x - 8.0 * s, r.top()), vec2(end - x + 16.0 * s, r.height()));
         if ui.interact(hit, Id::unique("kit-back"), Sense::CLICK).clicked() && live {

@@ -8,6 +8,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Control, Ends, Row, Scope, Slider};
 use super::state::{Hit, Open, Source, WAIT};
 use super::{Cx, Event, Value};
+use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui};
 
 /// A row's egui id (the focus's key).
@@ -117,16 +118,16 @@ struct SwitchParts {
 fn switch(pen: &mut Pen, at: &Place, names: &[String; 2], on: usize) -> (Drawn, SwitchParts) {
     let l = |c| look(grid::TEXT, Face::Semi, c);
     let pad = pen.px(12.0);
-    let w = [0, 1].map(|i| pen.width(&names[i], l(pen::TEXT)) + 2.0 * pad);
+    let w = [0, 1].map(|i| pen.width(&names[i], l(pal().text)) + 2.0 * pad);
     let (h, right, cy) = (pen.px(30.0), at.slots.value_right, at.rect.center().y);
     let second = Rect::from_min_max(pos2(right - w[1], cy - h / 2.0), pos2(right, cy + h / 2.0));
     let first = Rect::from_min_max(pos2(second.left() - w[0], second.top()), pos2(second.left(), second.bottom()));
     for (i, half) in [first, second].into_iter().enumerate() {
         let lit = i == on;
         if lit {
-            pen.fill(half, 7.0, pen::TEXT_2);
+            pen.fill(half, 7.0, pal().text_2);
         }
-        let colour = if lit { pen::INK } else { pen::TEXT_DIM };
+        let colour = if lit { pal().ink } else { pal().text_dim };
         pen.text(&names[i], l(colour), At::Centre, half.center().x, at.slots.baseline, None, Role::Value, at.rect);
     }
     pen.outline(first.union(second), 8.0, 1.0, pen::white(72));
@@ -155,16 +156,16 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::C
     let x = track.left() + t * track.width();
     pen.fill(track, 3.0, pen::white(41));
     if !at_stop {
-        let fill = if focused { pen::CYAN } else { pen::TEXT_2 };
+        let fill = if focused { pal().accent } else { pal().text_2 };
         pen.fill(Rect::from_min_max(track.min, pos2(x, track.bottom())), 3.0, fill);
     }
     if sl.named_stop.is_some() {
         let tick =
             Rect::from_min_size(pos2(track.left() - pen.px(1.0), cy - pen.px(8.0)), vec2(pen.px(2.0), pen.px(16.0)));
-        pen.fill(tick, 0.0, pen::TEXT_DIM);
+        pen.fill(tick, 0.0, pal().text_dim);
     }
     let thumb = Rect::from_center_size(pos2(x, cy), vec2(pen.px(6.0), pen.px(18.0)));
-    pen.fill(thumb, 2.0, pen::TEXT);
+    pen.fill(thumb, 2.0, pal().text);
     let text = match &sl.named_stop {
         Some(name) if at_stop => name.clone(),
         _ => number(sl.value, sl),
@@ -175,7 +176,7 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, focused: bool, colour: egui::C
 
 fn stepper(pen: &mut Pen, at: &Place, text: &str, focused: bool, colour: egui::Color32) -> Drawn {
     let s = &at.slots;
-    let arrow = if focused { pen::CYAN } else { pen::TEXT_DIM };
+    let arrow = if focused { pal().accent } else { pal().text_dim };
     let (cy, w) = (at.rect.center().y, pen.px(10.0));
     pen.arrow(s.value_left, cy, -1.0, arrow);
     pen.arrow(s.value_right - w, cy, 1.0, arrow);
@@ -227,7 +228,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
         pen.hline(rect.x_range(), rect.top());
     }
     let name_size = if info_only { grid::TEXT } else { grid::NAME_SIZE };
-    let name_colour = if unavailable { pen::TEXT_DIM } else { pen::TEXT };
+    let name_colour = if unavailable { pal().text_dim } else { pal().text };
     let (name_left, name_right) = pen.text(
         &row.name,
         look(name_size, Face::Semi, name_colour),
@@ -244,8 +245,8 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     let mut mark: Option<(f32, f32)> = None;
     if style == Style::Page && !unavailable {
         let words = match (&row.changed, row.scope) {
-            (Some(place), _) => Some((place.as_str(), pen::TEXT_DIM)),
-            (None, Scope::EveryGame) => Some(("Same for every game", pen::OFF)),
+            (Some(place), _) => Some((place.as_str(), pal().text_dim)),
+            (None, Scope::EveryGame) => Some(("Same for every game", pal().text_off)),
             _ => None,
         };
         if let Some((words, ink)) = words {
@@ -270,14 +271,14 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
 
     let free_left = if mark.is_some() { slots.value_left } else { name_right + gap };
     let at = Place { slots, rect, free_left };
-    let colour = pen::TEXT;
+    let colour = pal().text;
     let mut halves = None;
     let mut track = None;
     let mut typed_in = None;
     let painted = pen.log.painted.len();
     let (drawn, kind) = if let Some(why) = &row.unavailable {
         let at = Place { free_left: name_right + gap, ..at };
-        (plain(&mut pen, &at, why, pen::OFF, slots.value_right, Role::Reason), "unavailable")
+        (plain(&mut pen, &at, why, pal().text_off, slots.value_right, Role::Reason), "unavailable")
     } else {
         match &row.control {
             Control::Stepper { choices, at: i } => {
@@ -295,10 +296,10 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 (d, "slider")
             }
             Control::List { choices, at: i } => {
-                let chevron = pen.chevron(slots.value_right, rect.center().y, pen::TEXT_DIM);
+                let chevron = pen.chevron(slots.value_right, rect.center().y, pal().text_dim);
                 let text = choices.get(*i).map_or("", String::as_str);
                 let end = chevron - pen.px(10.0);
-                let mut d = plain(&mut pen, &at, text, pen::TEXT, end, Role::Value);
+                let mut d = plain(&mut pen, &at, text, pal().text, end, Role::Value);
                 d.end = slots.value_right;
                 (d, "list")
             }
@@ -308,9 +309,9 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             Control::Link { value, chevron, attention, .. } => {
                 let mut end = slots.value_right;
                 if *chevron {
-                    end = pen.chevron(end, rect.center().y, pen::TEXT_DIM) - pen.px(10.0);
+                    end = pen.chevron(end, rect.center().y, pal().text_dim) - pen.px(10.0);
                 }
-                let mut d = plain(&mut pen, &at, value, pen::TEXT_DIM, end, Role::Value);
+                let mut d = plain(&mut pen, &at, value, pal().text_dim, end, Role::Value);
                 if let Some(n) = attention {
                     let w = pen.attention_width(*n);
                     let x = if value.is_empty() { end - w } else { d.start - pen.px(8.0) - w };
@@ -328,7 +329,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                     (Some(prompt), Some(_)) => chip(&mut pen, &at, prompt, pen::YELLOW, pen::YELLOW, 30.0),
                     _ => {
                         let text = if input.is_empty() { "Not set" } else { input };
-                        let ink = if *gone || input.is_empty() { pen::OFF } else { pen::TEXT };
+                        let ink = if *gone || input.is_empty() { pal().text_off } else { pal().text };
                         chip(&mut pen, &at, text, ink, pen::line(), 30.0)
                     }
                 };
@@ -348,15 +349,15 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                     typed_in = Some(r);
                     Drawn { start: r.left(), end: r.right(), baseline: Some(slots.baseline) }
                 } else {
-                    let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+                    let l = look(grid::TEXT, Face::Semi, pal().text);
                     let room = slots.value_right - at.free_left - pen.px(20.0);
                     let shown = tail(&pen, value, l, room);
-                    chip(&mut pen, &at, &shown, pen::TEXT, pen::white(72), 32.0)
+                    chip(&mut pen, &at, &shown, pal().text, pen::white(72), 32.0)
                 };
                 (d, "text")
             }
             Control::Info { value } => {
-                (plain(&mut pen, &at, value, pen::TEXT_2, slots.value_right, Role::Value), "info")
+                (plain(&mut pen, &at, value, pal().text_2, slots.value_right, Role::Value), "info")
             }
             Control::Nothing | Control::Presets { .. } | Control::Strip { .. } => {
                 (Drawn { start: slots.value_right, end: slots.value_right, baseline: None }, "empty")

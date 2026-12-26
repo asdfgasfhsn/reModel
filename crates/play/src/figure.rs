@@ -8,6 +8,7 @@
 //! (`place_labels`). To check the parts by eye: `parts_over_the_art`.
 
 use crate::controls::PadStyle;
+use crate::look::pal;
 use crate::theme;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use romset::bindings::Input;
@@ -540,7 +541,7 @@ pub fn axis_buttons(a: PadAxis) -> &'static [PadButton] {
 
 /// `text` cut short with "…" to fit `w`.
 pub fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
-    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), theme::TEXT).size().x;
+    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), pal().text).size().x;
     if wide(text) <= w {
         return text.to_string();
     }
@@ -565,12 +566,9 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
     let radius =
         (rect.width().min(rect.height()) / 2.0).min(if (size.x - size.y).abs() < 1.0 { 999.0 } else { 14.0 * s });
     let (fill, stroke) = if lit {
-        (Color32::from_rgba_unmultiplied(34, 229, 255, 70), Stroke::new(3.5 * s, theme::CYAN))
+        (pal().accent_at(70), Stroke::new(3.5 * s, pal().accent))
     } else {
-        (
-            Color32::from_rgba_unmultiplied(34, 229, 255, 18),
-            Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 120)),
-        )
+        (pal().accent_at(18), Stroke::new(1.5 * s, pal().accent_at(120)))
     };
     match sp.shape {
         Shape::Round => {
@@ -578,7 +576,7 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
                 p.rect_stroke(
                     rect.expand(5.0 * s),
                     radius + 5.0 * s,
-                    Stroke::new(6.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)),
+                    Stroke::new(6.0 * s, pal().accent_at(60)),
                     egui::StrokeKind::Outside,
                 );
             }
@@ -588,7 +586,7 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
         Shape::Ring => {
             let r = rect.width() / 2.0 - 2.0 * s;
             if lit {
-                p.circle_stroke(c, r, Stroke::new(12.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)));
+                p.circle_stroke(c, r, Stroke::new(12.0 * s, pal().accent_at(60)));
             }
             p.circle_stroke(c, r, stroke);
         }
@@ -599,16 +597,16 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
 pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
     for pl in placed {
         let tag = &tags[pl.index];
-        let colour = if tag.lit { theme::CYAN } else { Color32::from_rgba_unmultiplied(34, 229, 255, 110) };
+        let colour = if tag.lit { pal().accent } else { pal().accent_at(110) };
         let stub = pl.stub(s);
         let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
         p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
         p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
         let font = semibold(s, TEXT_SIZE);
         let ink = match (tag.lit, tag.set) {
-            (true, _) => theme::TEXT,
-            (_, true) => theme::TEXT_2,
-            _ => theme::TEXT_DIM,
+            (true, _) => pal().text,
+            (_, true) => pal().text_2,
+            _ => pal().text_dim,
         };
         let text = fit(p, &tag.text, &font, pl.label.width() - 4.0 * s);
         let (align, at) = match pl.side {
@@ -646,17 +644,13 @@ pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> 
             Rect::from_min_size(whole.min + vec2(cap.x * u, cap.row as f32 * u), vec2(cap.w * u, u)).shrink(2.5 * s);
         let KeyMark { lit, clash, bound } = mark(cap.code);
         let (fill, ink, stroke) = if lit {
-            (theme::CYAN, theme::INK, Stroke::NONE)
+            (pal().accent, pal().ink, Stroke::NONE)
         } else if clash {
             (Color32::from_rgba_unmultiplied(255, 210, 63, 40), theme::YELLOW, Stroke::new(2.0 * s, theme::YELLOW))
         } else if bound {
-            (
-                Color32::from_rgba_unmultiplied(34, 229, 255, 60),
-                theme::TEXT,
-                Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 150)),
-            )
+            (pal().accent_at(60), pal().text, Stroke::new(1.5 * s, pal().accent_at(150)))
         } else {
-            (Color32::from_rgb(34, 42, 64), theme::TEXT_DIM, Stroke::NONE)
+            (Color32::from_rgb(34, 42, 64), pal().text_dim, Stroke::NONE)
         };
         p.rect_filled(rect, 7.0 * s, fill);
         if stroke != Stroke::NONE {
@@ -699,7 +693,7 @@ pub struct Figure {
 /// Text under a picture, two rows at most.
 fn line(p: &Painter, text: String, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
     let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
-    let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_DIM, width);
+    let mut job = egui::text::LayoutJob::simple(text, font, pal().text_dim, width);
     job.wrap.max_rows = 2;
     p.layout_job(job)
 }
@@ -756,7 +750,7 @@ impl Figure {
         };
         // Room beside the picture for the labels, a third of the width at most.
         let font = semibold(s, TEXT_SIZE);
-        let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), theme::TEXT).size().x;
+        let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), pal().text).size().x;
         // The arcade stick's buttons have theirs above it.
         let above = |m: &&Mark| matches!(m.part, Part::Arcade(ArcadePart::Button(_)));
         let widest = self.marks.iter().filter(|m| !above(m)).map(width).fold(0.0, f32::max);
@@ -817,7 +811,7 @@ impl Figure {
         let loose = (!self.loose.is_empty()).then(|| self.loose_line(p, width, s));
         let mut y = 8.0;
         for g in note.into_iter().chain(loose) {
-            p.galley(laid.line.min + vec2(0.0, y * s), g, theme::TEXT_DIM);
+            p.galley(laid.line.min + vec2(0.0, y * s), g, pal().text_dim);
             y += Self::NOTE_H;
         }
     }

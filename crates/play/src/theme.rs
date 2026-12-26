@@ -8,6 +8,7 @@
 //! Classic launcher keeps Exo 2 Black Italic capitals.
 //! The faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
+use crate::look::pal;
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, Response,
     RichText, Sense, Stroke, StrokeKind, TextStyle, Ui,
@@ -20,27 +21,12 @@ pub const DESIGN_HEIGHT: f32 = 720.0;
 /// The smallest scale: below it a window's text would drop under legible.
 pub const MIN_SCALE: f32 = 0.85;
 
-pub const BG: Color32 = Color32::from_rgb(4, 6, 11);
-/// A panel's fill (97% opaque) and its edge (cyan at 35%).
-pub const PANEL_FILL: Color32 = Color32::from_rgba_unmultiplied_const(8, 12, 22, 247);
-pub const PANEL_EDGE: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 89);
-/// A raised element on a panel (a pill, a button): white at 8%.
-pub const RAISED: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-pub const TEXT: Color32 = Color32::from_rgb(255, 255, 255);
-pub const TEXT_2: Color32 = Color32::from_rgb(211, 218, 232);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(154, 166, 189);
-pub const CYAN: Color32 = Color32::from_rgb(34, 229, 255);
-pub const CYAN_LIGHT: Color32 = Color32::from_rgb(143, 243, 255);
-pub const BLUE: Color32 = Color32::from_rgb(31, 107, 255);
+// (Status colours, and the controller's buttons: the same in every look.)
 pub const RED: Color32 = Color32::from_rgb(255, 42, 61);
 pub const YELLOW: Color32 = Color32::from_rgb(255, 210, 63);
 pub const GREEN: Color32 = Color32::from_rgb(47, 211, 107);
-/// Dark text on a bright fill (a chip's letter, the selected segment).
-pub const INK: Color32 = BG;
-/// A focused row's fill: cyan at 12%.
 /// What a label over the game's picture is set on (Compare's).
 pub const TAG_FILL: Color32 = Color32::from_black_alpha(178);
-const FOCUS_FILL: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
 
 /// Radii in points at scale 1.
 pub const ROW_RADIUS: f32 = 12.0;
@@ -115,32 +101,32 @@ fn style_at(ctx: &Context, s: f32) {
     ctx.all_styles_mut(|st| {
         let v = &mut st.visuals;
         *v = egui::Visuals::dark();
-        v.window_fill = PANEL_FILL;
-        v.panel_fill = PANEL_FILL;
-        v.extreme_bg_color = BG;
+        v.window_fill = pal().panel;
+        v.panel_fill = pal().panel;
+        v.extreme_bg_color = pal().ground;
         v.faint_bg_color = Color32::from_white_alpha(8);
-        v.window_stroke = Stroke::new(1.0, PANEL_EDGE);
+        v.window_stroke = Stroke::new(1.0, pal().panel_edge);
         v.window_corner_radius = (CARD_RADIUS * s).into();
         v.menu_corner_radius = (ROW_RADIUS * s).into();
         v.window_shadow = shadow(12, 36, 140);
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(34, 229, 255, 90);
-        v.selection.stroke = Stroke::new(1.0, CYAN);
-        v.hyperlink_color = CYAN;
-        v.override_text_color = Some(TEXT);
+        v.selection.bg_fill = pal().accent_at(90);
+        v.selection.stroke = Stroke::new(1.0, pal().accent);
+        v.hyperlink_color = pal().accent;
+        v.override_text_color = Some(pal().text);
         let r: egui::CornerRadius = (ROW_RADIUS * s).into();
         let w = &mut v.widgets;
         w.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(28));
         for x in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
             x.corner_radius = r;
         }
-        w.inactive.bg_fill = RAISED;
-        w.inactive.weak_bg_fill = RAISED;
+        w.inactive.bg_fill = pal().raised;
+        w.inactive.weak_bg_fill = pal().raised;
         w.hovered.bg_fill = Color32::from_white_alpha(36);
         w.hovered.weak_bg_fill = Color32::from_white_alpha(36);
-        w.hovered.bg_stroke = Stroke::new(1.0, CYAN);
-        w.active.bg_fill = Color32::from_rgba_unmultiplied(34, 229, 255, 70);
-        w.active.weak_bg_fill = Color32::from_rgba_unmultiplied(34, 229, 255, 70);
-        w.active.bg_stroke = Stroke::new(1.5, CYAN);
+        w.hovered.bg_stroke = Stroke::new(1.0, pal().accent);
+        w.active.bg_fill = pal().accent_at(70);
+        w.active.weak_bg_fill = pal().accent_at(70);
+        w.active.bg_stroke = Stroke::new(1.5, pal().accent);
         st.spacing.button_padding = vec2(14.0, 7.0) * s;
         st.spacing.item_spacing = vec2(10.0, 8.0) * s;
         st.spacing.interact_size.y = 30.0 * s;
@@ -175,7 +161,7 @@ pub fn sync(ctx: &Context, height: f32) {
 
 /// A heading's text: Inter Bold, `size` points at 720p.
 pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
-    RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(TEXT)
+    RichText::new(text).font(FontId::new(px(ctx, size), bold())).color(pal().text)
 }
 
 /// A seat's number on the Players screen, `size` points.
@@ -187,8 +173,8 @@ pub fn seat_numeral(size: f32) -> FontId {
 /// `room`.
 pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32) {
     let font = |size: f32| FontId::new(size * s, bold());
-    let wide = p.layout_no_wrap(text.to_string(), font(24.0), TEXT).size().x;
-    p.text(at, Align2::LEFT_TOP, text, font(if wide > room { 18.0 } else { 24.0 }), TEXT);
+    let wide = p.layout_no_wrap(text.to_string(), font(24.0), pal().text).size().x;
+    p.text(at, Align2::LEFT_TOP, text, font(if wide > room { 18.0 } else { 24.0 }), pal().text);
 }
 
 /// The focus ring round `r`: a 4 point cyan outline standing outside it
@@ -196,15 +182,15 @@ pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32)
 /// faint cyan fill inside.
 pub fn focus_ring(p: &Painter, r: Rect, s: f32, radius: f32) {
     let p = p.with_clip_rect(p.ctx().content_rect());
-    p.rect_filled(r, radius * s, FOCUS_FILL);
-    p.rect_stroke(r.expand(2.0 * s), (radius + 2.0) * s, Stroke::new(4.0 * s, CYAN), StrokeKind::Outside);
+    p.rect_filled(r, radius * s, pal().accent_at(31));
+    p.rect_stroke(r.expand(2.0 * s), (radius + 2.0) * s, Stroke::new(4.0 * s, pal().accent), StrokeKind::Outside);
 }
 
 /// A menu row's focus: the ring, with a 4 point cyan bar down its left.
 pub fn menu_row_focus(p: &Painter, r: Rect, s: f32) {
     focus_ring(p, r, s, ROW_RADIUS);
     let bar = Rect::from_min_size(r.min, vec2(4.0 * s, r.height())).shrink2(vec2(0.0, 6.0 * s));
-    p.rect_filled(bar, 2.0 * s, CYAN);
+    p.rect_filled(bar, 2.0 * s, pal().accent);
 }
 
 /// A menu row, `h` design points tall. In a disabled `ui` the text is dim.
@@ -226,7 +212,7 @@ pub fn menu_row_with(ui: &mut Ui, id: egui::Id, label: &str, hint: &str, focused
         p.rect_filled(rect, ROW_RADIUS * s, Color32::from_white_alpha(14));
     }
     let pad = 20.0 * s;
-    let (c1, c2) = if enabled { (TEXT, TEXT_DIM) } else { (TEXT_DIM, Color32::from_rgb(110, 118, 135)) };
+    let (c1, c2) = if enabled { (pal().text, pal().text_dim) } else { (pal().text_dim, pal().text_off) };
     p.text(rect.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::new(18.0 * s, semibold()), c1);
     if !hint.is_empty() {
         p.text(
@@ -267,7 +253,7 @@ pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focuse
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let (c1, c2) = if enabled { (TEXT, TEXT_DIM) } else { (TEXT_DIM, Color32::from_rgb(110, 118, 135)) };
+    let (c1, c2) = if enabled { (pal().text, pal().text_dim) } else { (pal().text_dim, pal().text_off) };
     let g1 = line(title, FontId::new(18.0 * s, semibold()), c1);
     let g2 = line(sub, FontId::new(14.0 * s, FontFamily::Proportional), c2);
     let top = rect.center().y - (g1.size().y + 2.0 * s + g2.size().y) / 2.0;
@@ -343,7 +329,7 @@ pub fn chip_width_at(p: &Painter, chip: Chip, s: f32, d: f32) -> f32 {
     match chip.face() {
         (_, Some(_)) => d,
         (text, None) => {
-            let w = p.layout_no_wrap(text.to_owned(), FontId::new(f, bold()), TEXT).size().x + 0.6 * d;
+            let w = p.layout_no_wrap(text.to_owned(), FontId::new(f, bold()), pal().text).size().x + 0.6 * d;
             if chip == Chip::LeftRight {
                 1.55 * d
             } else if chip == Chip::Menu {
@@ -372,14 +358,14 @@ pub fn paint_chip_at(p: &Painter, chip: Chip, at: egui::Pos2, s: f32, d: f32) {
     if let Some(fill) = circle {
         let c = pos2(at.x + d / 2.0, at.y);
         p.circle_filled(c, d / 2.0, fill);
-        p.text(c, Align2::CENTER_CENTER, text, font, INK);
+        p.text(c, Align2::CENTER_CENTER, text, font, pal().ink);
         return;
     }
     let r = Rect::from_min_size(pos2(at.x, at.y - d / 2.0), vec2(w, d));
     let (fill, ink) = if chip == Chip::Menu {
-        (Color32::from_rgb(230, 235, 245), INK)
+        (Color32::from_rgb(230, 235, 245), pal().ink)
     } else {
-        (Color32::from_white_alpha(36), TEXT)
+        (Color32::from_white_alpha(36), pal().text)
     };
     p.rect_filled(r, 6.0 * s, fill);
     if chip == Chip::LeftRight {
@@ -414,7 +400,7 @@ pub fn chips(ui: &mut Ui, hints: &[(Chip, &str)]) {
     let widths: Vec<(f32, f32)> = hints
         .iter()
         .map(|(chip, what)| {
-            (chip_width(&p, *chip, s), p.layout_no_wrap(what.to_string(), font.clone(), TEXT_2).size().x)
+            (chip_width(&p, *chip, s), p.layout_no_wrap(what.to_string(), font.clone(), pal().text_2).size().x)
         })
         .collect();
     let total: f32 =
@@ -423,7 +409,7 @@ pub fn chips(ui: &mut Ui, hints: &[(Chip, &str)]) {
     let mut x = rect.left();
     for ((chip, what), (cw, tw)) in hints.iter().zip(&widths) {
         paint_chip(&p, *chip, pos2(x, rect.center().y), s);
-        p.text(pos2(x + cw + gap, rect.center().y), Align2::LEFT_CENTER, what, font.clone(), TEXT_2);
+        p.text(pos2(x + cw + gap, rect.center().y), Align2::LEFT_CENTER, what, font.clone(), pal().text_2);
         x += cw + gap + tw + between;
     }
 }
@@ -536,7 +522,7 @@ impl Toasts {
                     ui.set_opacity(fade);
                     let frame = egui::Frame::new()
                         .fill(Color32::from_rgba_unmultiplied(13, 18, 32, 235))
-                        .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(34, 229, 255, 102)))
+                        .stroke(Stroke::new(1.0, pal().accent_at(102)))
                         .corner_radius(ROW_RADIUS * s)
                         .inner_margin(egui::Margin::symmetric((18.0 * s) as i8, (12.0 * s) as i8))
                         .shadow(shadow(10, 30, 128));
@@ -555,7 +541,7 @@ impl Toasts {
                                 ui.add(egui::Label::new(text).wrap());
                             });
                             if t.level == Level::Error {
-                                ui.label(RichText::new("×").size(20.0 * s).color(TEXT_DIM));
+                                ui.label(RichText::new("×").size(20.0 * s).color(pal().text_dim));
                             }
                         });
                     });

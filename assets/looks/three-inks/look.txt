@@ -1,4 +1,4 @@
-# The Three inks look (docs/launcher-looks.md). Not read by the player yet.
+# The Three inks look (docs/launcher-looks.md). Read by crates/play/src/look.rs (colours).
 name = Three inks
 horizon = floor-dots
 focus = keyline-block
@@ -9,7 +9,7 @@ corner = 0
 
 [colours]
 ground = #0e1630
-panel = #0b1228
+panel = #0b1228 at 97%
 panel-edge = #f3e6c8, 2 px
 text = #f3e6c8
 text-2 = #f3e6c8
@@ -28,10 +28,21 @@ floor-line = #2a3a78
 horizon-line = #f3e6c8, 2.5 px
 dots = #e5261f
 screen-edge = #f3e6c8, 2 px
+head-top = #0b1228
+box = #0b1228
+deep = #0a1024
+well = #16204a
+blank = #16204a
+ink = #0e1630
+accent = #f3e6c8
+accent-light = #f3e6c8
+primary = #2a3a78
+primary-hover = #3a4c94
+raised = #f3e6c8 at 8%
 
 [cabinet]
-cab-top` (tone 0) = #2a3a78
-cab-front` (tone 1) = #16204a
-cab-side` (tone 2) = #0e1630
-cab-glass` (tone 3) = #0a1024
+cab-top = #2a3a78
+cab-front = #16204a
+cab-side = #0e1630
+cab-glass = #0a1024
 cab-line = #f3e6c8

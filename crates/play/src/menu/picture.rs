@@ -4,6 +4,7 @@
 //! (docs/play.md, "Picture styles"). The rows are [`crate::pages`]'.
 
 use super::{shading_hint, Menu, View};
+use crate::look::pal;
 use crate::settings::{GameSettings, Preset, PRESET_KEYS};
 use crate::theme;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
@@ -76,18 +77,18 @@ impl State {
                 p.rect_filled(
                     Rect::from_x_y_ranges(x - 7.0 * s..=x + 7.0 * s, vis.y_range()),
                     0.0,
-                    Color32::from_rgba_unmultiplied(34, 229, 255, 46),
+                    pal().accent_at(46),
                 );
-                p.rect_filled(Rect::from_x_y_ranges(x - 1.5 * s..=x + 1.5 * s, vis.y_range()), 0.0, theme::TEXT);
+                p.rect_filled(Rect::from_x_y_ranges(x - 1.5 * s..=x + 1.5 * s, vis.y_range()), 0.0, pal().text);
                 let c = pos2(x, vis.center().y);
-                p.circle_filled(c, 22.0 * s, theme::TEXT);
-                p.circle_stroke(c, 20.0 * s, Stroke::new(4.0 * s, theme::CYAN));
+                p.circle_filled(c, 22.0 * s, pal().text);
+                p.circle_stroke(c, 20.0 * s, Stroke::new(4.0 * s, pal().accent));
                 // (Drawn: the fonts have no small triangles.)
                 for dir in [-1.0, 1.0] {
                     let tip = c + vec2(11.0 * dir, 0.0) * s;
                     let back = c + vec2(3.0 * dir, 0.0) * s;
                     let points = vec![tip, back + vec2(0.0, -6.0) * s, back + vec2(0.0, 6.0) * s];
-                    p.add(egui::Shape::convex_polygon(points, theme::INK, Stroke::NONE));
+                    p.add(egui::Shape::convex_polygon(points, pal().ink, Stroke::NONE));
                 }
                 // How far right the labels drawn reach.
                 let taken = std::cell::Cell::new(f32::NEG_INFINITY);
@@ -109,7 +110,7 @@ impl State {
                     pos2(vis.left() + 16.0 * s, top),
                     Align2::LEFT_TOP,
                     "Before: Arcade original".into(),
-                    theme::TEXT,
+                    pal().text,
                 );
                 tag(
                     p,
@@ -119,7 +120,7 @@ impl State {
                         gpu::Filter::Off => format!("After: {}", style.label()),
                         f => format!("After: {}, {}", style.label(), f.label()),
                     },
-                    theme::CYAN_LIGHT,
+                    pal().accent_light,
                 );
             });
     }

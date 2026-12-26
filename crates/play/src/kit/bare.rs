@@ -5,8 +5,9 @@
 use super::bar::{self, Cap, Hint, Rank};
 use super::grid;
 use super::log::Role;
-use super::pen::{self, look, At, Face, Pen};
+use super::pen::{look, At, Face, Pen};
 use super::{parts, Cx, Kit, Press};
+use crate::look::pal;
 use egui::{pos2, vec2, Context, Id, Rect, Sense, Ui};
 
 pub struct Frame<'a> {
@@ -58,21 +59,21 @@ impl Kit {
         let line = foot - (grid::BUTTON_H + 16.0) * s;
         // Over whatever is behind, which gets no click.
         ui.allocate_rect(full, Sense::click_and_drag());
-        ui.painter().rect_filled(full, 0.0, pen::BG);
+        ui.painter().rect_filled(full, 0.0, pal().ground);
         {
             let mut pen = Pen::new(ui, s, cx.log);
             pen.hline(top.x_range(), top.bottom() - 0.5);
             let base = pen.centre_baseline(top.center().y, grid::HEADING_SIZE);
-            let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
+            let l = look(grid::HEADING_SIZE, Face::Bold, pal().text);
             let end = pen.text(frame.heading, l, At::Left, left, base, None, Role::Other, top).1;
             let base = pen.centre_baseline(top.center().y, grid::TEXT);
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             pen.text(frame.who, dim, At::Right, right, base, Some(right - end - 20.0 * s), Role::Other, top);
-            let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+            let l = look(grid::TEXT, Face::Regular, pal().text_2);
             let base = top.bottom() + 36.0 * s;
             pen.text(frame.lead, l, At::Left, left, base, Some(right - left), Role::Other, full);
         }
-        let w = Pen::new(ui, s, cx.log).width(frame.button, look(grid::TEXT, Face::Semi, pen::TEXT)) + 40.0 * s;
+        let w = Pen::new(ui, s, cx.log).width(frame.button, look(grid::TEXT, Face::Semi, pal().text)) + 40.0 * s;
         let at = pos2(right - w, line);
         let (_, button) = parts::button(&mut cx, ui, Id::unique("kit-frame-button"), frame.button, at, false, full);
         let mut pen = Pen::new(ui, s, cx.log);
@@ -80,7 +81,7 @@ impl Kit {
             let r = Rect::from_min_size(at, vec2(w, grid::BUTTON_H * s));
             pen.focus(r, grid::RADIUS, true);
         }
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+        let l = look(grid::TEXT, Face::Regular, pal().text_2);
         let base = pen.centre_baseline(line + grid::BUTTON_H * s / 2.0, grid::TEXT);
         pen.text(frame.status, l, At::Left, left, base, Some(at.x - left - 20.0 * s), Role::Other, full);
         let hints = frame.hints.into_iter().map(|(caps, what, press)| Hint {

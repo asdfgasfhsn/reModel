@@ -4,6 +4,7 @@
 use super::grid;
 use super::log::Role;
 use super::pen::{self, look, Face, Pen};
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Rect, TextureId};
 
 /// Between tiles, design points.
@@ -124,7 +125,7 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     pen.painted(r);
     let radius = RADIUS * pen.s;
-    pen.p.rect_filled(r, radius, Color32::from_rgb(12, 18, 32));
+    pen.p.rect_filled(r, radius, pal().blank);
     if let Some(texture) = tile.art {
         pen.p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(texture, uv));
     }
@@ -134,7 +135,7 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     }
     let pad = 8.0 * pen.s;
     let inner = r.shrink2(vec2(pad, pad));
-    let style = look(grid::TEXT, Face::Semi, pen::TEXT);
+    let style = look(grid::TEXT, Face::Semi, pal().text);
     // A word is never broken: a tile too narrow for one has no title (the
     // Wall's line names the focused game).
     if title.split_whitespace().any(|w| pen.width(w, style) > inner.width() - 4.0 * pen.s) {
@@ -146,7 +147,7 @@ pub(super) fn draw(pen: &mut Pen, r: Rect, tile: &Tile) {
     let g = pen.wrapped(job, inner.width(), rows.min(4));
     pen.put(g, inner.min, Role::Other, grid::TEXT, r);
     if !tile.note.is_empty() {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+        let l = look(grid::TEXT, Face::Regular, pal().text_2);
         let base = inner.bottom() - 2.0 * pen.s;
         pen.text(&tile.note, l, pen::At::Left, inner.left(), base, Some(inner.width()), Role::Other, r);
     }

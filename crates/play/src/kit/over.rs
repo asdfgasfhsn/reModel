@@ -8,9 +8,9 @@ use super::spec::{List, ListItem, Question, Toast};
 use super::state::Hit;
 use super::{detail, parts, rows, Cx, Event};
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
 
-const BOX: Color32 = Color32::from_rgb(10, 15, 27);
 const RADIUS: f32 = 14.0;
 
 /// The egui id of an Overlay list's item.
@@ -24,7 +24,7 @@ pub fn answer_id(i: usize) -> Id {
 }
 
 fn dim(ui: &Ui, screen: Rect) {
-    ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 153));
+    ui.painter().rect_filled(screen, 0.0, pal().ground_at(153));
 }
 
 fn boxed(pen: &mut Pen, r: Rect) {
@@ -32,8 +32,8 @@ fn boxed(pen: &mut Pen, r: Rect) {
         egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: Color32::from_black_alpha(150) }
             .as_shape(r, RADIUS * pen.s),
     );
-    pen.fill(r, RADIUS, BOX);
-    pen.outline(r, RADIUS, 1.0, pen::EDGE);
+    pen.fill(r, RADIUS, pal().boxed);
+    pen.outline(r, RADIUS, 1.0, pal().panel_edge);
 }
 
 /// What the list's items take, design points.
@@ -70,10 +70,10 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     {
         let mut pen = Pen::new(ui, s, cx.log);
         boxed(&mut pen, r);
-        let title = look(18.0, Face::Bold, pen::TEXT);
+        let title = look(18.0, Face::Bold, pal().text);
         pen.text(&list.title, title, At::Left, x, r.top() + 30.0 * s, Some(r.right() - x - 8.0 * s), Role::Other, r);
         if !list.lead.is_empty() {
-            let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let l = look(grid::TEXT, Face::Regular, pal().text_dim);
             pen.text(&list.lead, l, At::Left, x, r.top() + 52.0 * s, Some(r.right() - x - 8.0 * s), Role::Other, r);
         }
     }
@@ -85,7 +85,7 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     );
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        cx.st.over.scroll_area("kit-over").tight().on(BOX).show(ui, |ui| {
+        cx.st.over.scroll_area("kit-over").tight().on(pal().boxed).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             cx.st.over.origin = Some(ui.cursor().min);
             if let Some(q) = &list.query {
@@ -116,7 +116,7 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     });
     if !list.note.is_empty() {
         let mut pen = Pen::new(ui, s, cx.log);
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let l = look(grid::TEXT, Face::Regular, pal().text_dim);
         let top = r.bottom() - (note + 4.0) * s;
         detail::paragraph(&mut pen, &list.note, l, pos2(x, top), r.right() - x - 16.0 * s, 2, r, Role::Other);
     }
@@ -162,7 +162,7 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
         pen.fill(r, grid::RADIUS, pen::white(12));
     }
     let slots = grid::slots(r, s, Style::Over, false);
-    let l = look(grid::NAME_SIZE, Face::Semi, pen::TEXT);
+    let l = look(grid::NAME_SIZE, Face::Semi, pal().text);
     let painted = pen.log.painted.len();
     let (left, right) = pen.text(name, l, At::Left, slots.name_x, slots.baseline, None, Role::Name, r);
     let end = slots.value_right - if ticks { 24.0 * s } else { 0.0 };
@@ -171,10 +171,10 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
         pen.painted(Rect::from_min_max(pos2(x, y - 6.0 * s), pos2(slots.value_right, y + 5.0 * s)));
         pen.p.add(egui::Shape::line(
             vec![pos2(x, y), pos2(x + 5.0 * s, y + 5.0 * s), pos2(x + 15.0 * s, y - 6.0 * s)],
-            egui::Stroke::new(2.0 * s, pen::CYAN),
+            egui::Stroke::new(2.0 * s, pal().accent),
         ));
     }
-    let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
     let room = end - right - grid::GAP * s;
     let start = pen.text(value, dim, At::Right, end, slots.baseline, Some(room), Role::Value, r).0;
     if cfg!(test) {
@@ -208,7 +208,7 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     let text_w = w - 40.0 * s;
     let lines = {
         let pen = Pen::new(ui, s, cx.log);
-        let job = pen.job(&q.sentence, look(grid::TEXT, Face::Regular, pen::TEXT_2));
+        let job = pen.job(&q.sentence, look(grid::TEXT, Face::Regular, pal().text_2));
         pen.wrapped(job, text_w, 4).rows.len()
     };
     let h =
@@ -220,7 +220,7 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
         boxed(&mut pen, r);
         pen.text(
             &q.title,
-            look(18.0, Face::Bold, pen::TEXT),
+            look(18.0, Face::Bold, pal().text),
             At::Left,
             x,
             r.top() + 34.0 * s,
@@ -228,7 +228,7 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
             Role::Other,
             r,
         );
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+        let l = look(grid::TEXT, Face::Regular, pal().text_2);
         detail::paragraph(&mut pen, &q.sentence, l, pos2(x, r.top() + 46.0 * s), text_w, 4, r, Role::Help)
     };
     let mut at = pos2(x, y + 16.0 * s);
@@ -244,10 +244,10 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
 /// A toast's text, its button's width and its size.
 fn toast_parts(pen: &Pen, t: &Toast, max: f32) -> (std::sync::Arc<egui::Galley>, Option<f32>, egui::Vec2) {
     let s = pen.s;
-    let button = t.button.as_ref().map(|b| pen.width(b, look(grid::TEXT, Face::Semi, pen::TEXT)) + 40.0 * s);
+    let button = t.button.as_ref().map(|b| pen.width(b, look(grid::TEXT, Face::Semi, pal().text)) + 40.0 * s);
     let bw = button.map_or(0.0, |b| b + 14.0 * s);
-    let mut job = pen.job(&format!("{} ", t.word), look(grid::TEXT, Face::Bold, pen::TEXT));
-    job.append(&t.text, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
+    let mut job = pen.job(&format!("{} ", t.word), look(grid::TEXT, Face::Bold, pal().text));
+    job.append(&t.text, 0.0, pen.format(look(grid::TEXT, Face::Regular, pal().text_2)));
     let g = pen.wrapped(job, (max - bw - 32.0 * s).max(120.0 * s), 3);
     let size = g.size();
     let h = if button.is_some() { size.y.max(grid::BUTTON_H * s) + 16.0 * s } else { size.y + 20.0 * s };
@@ -272,7 +272,7 @@ pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f3
     // Under the button, which is registered after it.
     let body = ui.interact(r, Id::unique(("kit-toast-body", &t.id)), Sense::CLICK);
     let mut gone = body.clicked() && live;
-    pen.fill(r, grid::RADIUS, pen::PANEL);
+    pen.fill(r, grid::RADIUS, pal().panel);
     pen.outline(r, grid::RADIUS, 1.0, pen::white(56));
     pen.put(g, pos2(r.left() + 16.0 * s, r.center().y - size.y / 2.0), Role::Other, grid::TEXT, r);
     if let Some((label, w)) = button {
@@ -283,7 +283,7 @@ pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f3
         let resp = ui.interact(b, Id::unique(("kit-toast", &t.id)), Sense::CLICK);
         pen.fill(b, grid::RADIUS, pen::white(if resp.hovered() { 36 } else { 20 }));
         let base = pen.centre_baseline(b.center().y, grid::TEXT);
-        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+        let l = look(grid::TEXT, Face::Semi, pal().text);
         pen.text(label, l, At::Centre, b.center().x, base, None, Role::Value, b);
         if resp.clicked() && live {
             cx.out.push(Event::ToastButton(t.id.clone()));

@@ -129,6 +129,7 @@ impl Backdrop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::pal;
 
     /// The backdrop as drawn: RGBA rows of `size`.
     fn render(device: &wgpu::Device, queue: &wgpu::Queue, params: &Params) -> Vec<u8> {
@@ -184,7 +185,7 @@ mod tests {
     #[test]
     fn the_walls_name_line_reads_over_the_floor() {
         let Some((device, queue)) = crate::surround_gpu::tests::gpu(false) else { return };
-        let dim = crate::theme::TEXT_DIM;
+        let dim = pal().text_dim;
         let text = luminance([dim.r(), dim.g(), dim.b()]);
         let (horizon, level) = crate::launcher::Layout::backdrop(crate::library::ViewMode::Wall);
         for (w, h) in [(1280.0, 720.0), (1024.0, 768.0)] {
@@ -201,7 +202,7 @@ mod tests {
                     let (top, bottom) = (h - 90.0 * s, h - 46.0 * s);
                     let rows = top as usize..bottom as usize;
                     // Under the words lies the line's shade (`kit/front.rs`).
-                    let shade = crate::kit::LINE_SHADE;
+                    let shade = crate::kit::line_shade();
                     let (ground, a) = ([shade.r(), shade.g(), shade.b()], f32::from(shade.a()) / 255.0);
                     // (The colour is premultiplied by its strength.)
                     let under = |i: usize, c: u8| (f32::from(ground[i]) + f32::from(c) * (1.0 - a)) as u8;

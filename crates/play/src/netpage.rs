@@ -7,6 +7,7 @@
 
 use crate::focus::Focus;
 use crate::launcher::{Action, Nav};
+use crate::look::pal;
 use crate::menu;
 use crate::theme::{self, Chip};
 use egui::vec2;
@@ -257,7 +258,7 @@ impl NetPage {
             let s = theme::scale(ui.ctx());
             ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(24.0 * s, 0.0))), |ui| {
                 ui.add_space(12.0 * s);
-                let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(theme::TEXT_2);
+                let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(pal().text_2);
                 match state {
                     NetState::Host { host, lan, starting } => {
                         ui.label(dim("Tell the other players this address (they choose Join a network game):".into()));
@@ -269,7 +270,7 @@ impl NetPage {
                         ui.label(
                             egui::RichText::new(format!("1. {} (you, the master, CAR 1)", host.names()[0]))
                                 .size(15.0 * s)
-                                .color(theme::TEXT),
+                                .color(pal().text),
                         );
                         for (i, (name, rtt)) in host.joiners().iter().enumerate() {
                             ui.label(
@@ -279,7 +280,7 @@ impl NetPage {
                                     rtt.map_or(String::new(), |r| format!("{r:.0} ms round trip"))
                                 ))
                                 .size(15.0 * s)
-                                .color(theme::TEXT),
+                                .color(pal().text),
                             );
                         }
                         ui.add_space(8.0 * s);
@@ -300,7 +301,7 @@ impl NetPage {
                                 }
                             ))
                             .size(13.0 * s)
-                            .color(theme::TEXT_DIM),
+                            .color(pal().text_dim),
                         );
                         ui.add_space(12.0 * s);
                         if *starting {
@@ -357,7 +358,7 @@ impl NetPage {
                                         if i == 0 { "  (host)" } else { "" }
                                     ))
                                     .size(15.0 * s)
-                                    .color(theme::TEXT),
+                                    .color(pal().text),
                                 );
                             }
                         }

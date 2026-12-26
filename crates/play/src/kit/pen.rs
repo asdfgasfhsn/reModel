@@ -4,15 +4,12 @@
 
 use super::grid;
 use super::log::{Log, Role, Text};
+use crate::look::pal;
 use crate::theme;
 use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape, Stroke, StrokeKind};
 use std::sync::Arc;
 
-pub use crate::theme::{BG, CYAN, INK, TEXT, TEXT_2, TEXT_DIM, YELLOW};
-/// The top of the Marquee header's shade (its foot is [`BG`]).
-pub const HEAD_TOP: Color32 = Color32::from_rgb(7, 11, 20);
-/// What a lit plate is filled with.
-pub const PLATE_LIT: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 31);
+pub use crate::theme::YELLOW;
 
 /// A picture dimmed to `level`, shown at `strength` (0 to 1).
 pub fn shaded(level: u8, strength: f32) -> Color32 {
@@ -26,30 +23,15 @@ pub fn veil(a: u8) -> Color32 {
 
 /// The logo's red, at `a`: the rail and its glow.
 pub fn red(a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(255, 42, 61, a)
+    pal().rail_at(a)
 }
-
-/// An unavailable row's reason, a disconnected device.
-pub const OFF: Color32 = Color32::from_rgb(110, 118, 135);
-pub const PANEL: Color32 = theme::PANEL_FILL;
-pub const EDGE: Color32 = theme::PANEL_EDGE;
 
 pub fn white(a: u8) -> Color32 {
-    Color32::from_white_alpha(a)
+    pal().light(a)
 }
 
-/// Channels: behind a picture that isn't there yet, the shade under its
-/// title block (dark enough for the dimmest text over white), and the
-/// cabinet drawing's faces (top, towards the player, side, glass) and lines.
+/// Channels: behind a picture that isn't there yet.
 pub const SCREEN_BEHIND: Color32 = Color32::BLACK;
-pub const POOL: Color32 = Color32::from_rgba_unmultiplied_const(4, 6, 11, 212);
-pub const CABINET_TONES: [Color32; 4] = [
-    Color32::from_rgb(0x2b, 0x34, 0x47),
-    Color32::from_rgb(0x1b, 0x22, 0x31),
-    Color32::from_rgb(0x11, 0x16, 0x20),
-    Color32::from_rgb(0x07, 0x09, 0x0e),
-];
-pub const CABINET_LINE: Color32 = Color32::from_rgb(0xdf, 0xe5, 0xf0);
 /// A save's own picture, drawn as it is.
 pub const PICTURE: Color32 = Color32::WHITE;
 
@@ -64,7 +46,7 @@ pub fn line() -> Color32 {
 
 /// The focus fill: cyan at 10%.
 pub fn focus_fill() -> Color32 {
-    Color32::from_rgba_unmultiplied(34, 229, 255, 26)
+    pal().accent_at(26)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +174,7 @@ impl<'a> Pen<'a> {
                 elided: g.elided,
             });
         }
-        let colour = g.job.sections.first().map_or(TEXT, |s| s.format.color);
+        let colour = g.job.sections.first().map_or(pal().text, |s| s.format.color);
         self.p.galley(pos, g, colour);
     }
 
@@ -211,7 +193,7 @@ impl<'a> Pen<'a> {
                 elided: g.elided,
             });
         }
-        self.p.galley(top, g, TEXT);
+        self.p.galley(top, g, pal().text);
     }
 
     /// Set `text` with `x` at its left, middle or right, on `baseline`; cut at
@@ -270,7 +252,7 @@ impl<'a> Pen<'a> {
         self.p.rect_stroke(
             r.expand(self.px(1.0)),
             (radius + 1.0) * self.s,
-            Stroke::new(3.0 * self.s, CYAN),
+            Stroke::new(3.0 * self.s, pal().accent),
             StrokeKind::Outside,
         );
     }
@@ -278,7 +260,7 @@ impl<'a> Pen<'a> {
     /// The bar at a focused row's left.
     pub fn focus_bar(&mut self, r: Rect) {
         let bar = Rect::from_min_size(r.min, vec2(self.px(4.0), r.height())).shrink2(vec2(0.0, self.px(8.0)));
-        self.fill(bar, 2.0, CYAN);
+        self.fill(bar, 2.0, pal().accent);
     }
 
     /// The changed mark's square, its right edge at `x`, centred on `y`.
@@ -286,7 +268,7 @@ impl<'a> Pen<'a> {
         let d = self.px(grid::SQUARE);
         let r = Rect::from_min_size(pos2(x - d, y - d / 2.0), vec2(d, d));
         self.painted(r);
-        self.p.rect_filled(r, 0.0, CYAN);
+        self.p.rect_filled(r, 0.0, pal().accent);
         r
     }
 

@@ -8,6 +8,7 @@ use super::spec::{StepBlock, Steps, TextBlock};
 use super::state::{Hit, STEP_GUARD};
 use super::{bar, detail, hints, parts, Cx, Event};
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
 
 /// The egui id of a step's button.
@@ -22,7 +23,7 @@ pub fn text_id(id: &str) -> Id {
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    ui.painter().rect_filled(screen, 0.0, pal().ground);
     let narrow = cx.narrow;
     let (left, right) = grid::frame(screen, s);
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), grid::BAR_H * s));
@@ -32,13 +33,13 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(top.x_range(), top.bottom() - 0.5);
         let base = pen.centre_baseline(top.center().y, grid::HEADING_SIZE);
-        let l = look(grid::HEADING_SIZE, Face::Bold, pen::TEXT);
+        let l = look(grid::HEADING_SIZE, Face::Bold, pal().text);
         let end = pen.text(&steps.heading, l, At::Left, x, base, None, Role::Other, top).1;
         let end = bar::step_header(cx, ui, &steps.steps, steps.at, end + 18.0 * s, top);
         if !narrow {
             let mut pen = Pen::new(ui, s, cx.log);
             let base = pen.centre_baseline(top.center().y, grid::TEXT);
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             pen.text(&steps.who, dim, At::Right, right, base, Some(right - end), Role::Other, top);
         }
     }
@@ -49,7 +50,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
     let area = Rect::from_min_max(pos2(from - pad, top.bottom()), pos2(to + pad, foot - 4.0 * s));
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        cx.st.focus.scroll_area("kit-steps").tight().on(pen::BG).show(ui, |ui| {
+        cx.st.focus.scroll_area("kit-steps").tight().on(pal().ground).show(ui, |ui| {
             cx.st.focus.origin = Some(ui.cursor().min);
             body(cx, ui, steps, width)
         });
@@ -73,9 +74,9 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
         let mut pen = Pen::new(ui, s, cx.log);
         let within = Rect::from_x_y_ranges(left..=left + width, start.y..=f32::MAX);
         let size = if narrow { 23.0 } else { 26.0 };
-        let prompt = look(size, Face::Bold, pen::TEXT);
+        let prompt = look(size, Face::Bold, pal().text);
         y = detail::paragraph(&mut pen, &steps.prompt, prompt, pos2(edge, y), text_w, 2, within, Role::Other) + 6.0 * s;
-        let lead = look(17.0, Face::Regular, pen::TEXT_2);
+        let lead = look(17.0, Face::Regular, pal().text_2);
         let mut w = text_w.min(720.0 * s);
         let mut x = edge;
         if steps.warn {
@@ -124,7 +125,7 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
         y += (grid::BUTTON_H + 12.0) * s;
     }
     let mut pen = Pen::new(ui, s, cx.log);
-    let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
     y = detail::paragraph(&mut pen, &steps.note, dim, pos2(edge, y), text_w, 2, within, Role::Other);
     // What the scroll area has to hold.
     ui.allocate_rect(Rect::from_min_max(start, pos2(start.x + 1.0, y + 8.0 * s)), Sense::hover());
@@ -181,10 +182,10 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
         pen.focus(r, grid::RADIUS, false);
     }
     let x = r.left() + grid::NAME_PAD * s;
-    let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
+    let head = look(grid::TEXT, Face::Semi, pal().text_dim);
     pen.text(&t.title.to_uppercase(), head, At::Left, x, r.top() + 28.0 * s, None, Role::Heading, r);
     let top = r.top() + (12.0 + line + 8.0) * s;
-    let body = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+    let body = look(grid::TEXT, Face::Regular, pal().text_2);
     for (i, text) in t.lines.iter().skip(at).take(shown).enumerate() {
         let base = top + (i as f32 * line + 16.0) * s;
         pen.text(text, body, At::Left, x, base, Some(r.width() - 40.0 * s), Role::Other, r);
@@ -210,9 +211,9 @@ fn busy(cx: &mut Cx, ui: &mut Ui, what: &str) {
     let w = track.width() * 0.35;
     let from = track.left() - w + t * (track.width() + w);
     let piece = Rect::from_x_y_ranges(from..=from + w, track.y_range()).intersect(track);
-    pen.fill(piece, 3.0, pen::TEXT_2);
+    pen.fill(piece, 3.0, pal().text_2);
     let base = pen.centre_baseline(r.center().y, grid::TEXT);
-    let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+    let l = look(grid::TEXT, Face::Regular, pal().text_2);
     pen.text(what, l, At::Left, track.right() + 12.0 * s, base, None, Role::Other, r);
     ui.ctx().request_repaint();
 }

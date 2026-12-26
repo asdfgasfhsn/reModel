@@ -7,6 +7,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{DeviceInfo, Meters, Page, Row};
 use super::Cx;
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Rect, Ui};
 
 /// The meters' box: height for `n` meters, design points.
@@ -27,15 +28,15 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
     let x = r.left() + grid::NAME_PAD * s;
     let mut y = r.top() + 12.0 * s;
-    let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
+    let head = look(grid::TEXT, Face::Semi, pal().text_dim);
     let base = r.top() + grid::STEP_TITLE_BASE * s;
     pen.text(&m.title.to_uppercase(), head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
     if cfg!(test) {
         pen.log.headings.push(x);
     }
     y += (grid::TEXT * grid::LINE + 10.0) * s;
-    let label = look(grid::TEXT, Face::Regular, pen::TEXT_2);
-    let reading = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let label = look(grid::TEXT, Face::Regular, pal().text_2);
+    let reading = look(grid::TEXT, Face::Regular, pal().text_dim);
     let longest =
         |pen: &Pen, texts: &mut dyn Iterator<Item = &str>, l| texts.fold(0.0f32, |w, t| w.max(pen.width(t, l)));
     // A column and the space between two.
@@ -53,7 +54,7 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
         pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
         let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
         pen.fill(bar, 3.0, pen::white(20));
-        let ink = if meter.watched { pen::YELLOW } else { pen::CYAN };
+        let ink = if meter.watched { pen::YELLOW } else { pal().accent };
         let v = meter.value.clamp(-1.0, 1.0);
         let (from, to) = if meter.centred {
             let mid = bar.center().x;
@@ -104,12 +105,12 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
     let x = r.left() + grid::NAME_PAD * s;
     let room = r.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s;
     let grey = d.state.greyed();
-    let ink = |c| if grey { pen::OFF } else { c };
+    let ink = |c| if grey { pal().text_off } else { c };
     let mut y = r.top() + 10.0 * s;
     let within = r;
-    let name = look(17.0, Face::Semi, ink(pen::TEXT));
+    let name = look(17.0, Face::Semi, ink(pal().text));
     y = paragraph(pen, &d.name, name, pos2(x, y), room, 2, within, Role::Other);
-    let dim = look(grid::TEXT, Face::Regular, ink(pen::TEXT_DIM));
+    let dim = look(grid::TEXT, Face::Regular, ink(pal().text_dim));
     for text in [&d.kind, &d.used_for].into_iter().filter(|t| !t.is_empty()) {
         y = paragraph(pen, text, dim, pos2(x, y), room, 2, within, Role::Other);
     }
@@ -117,7 +118,7 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
     if d.state.waits() {
         at += pen.attention(x, y + 12.0 * s, 0, within) + 8.0 * s;
     }
-    let state = look(grid::TEXT, Face::Regular, ink(pen::TEXT_2));
+    let state = look(grid::TEXT, Face::Regular, ink(pal().text_2));
     paragraph(pen, &d.state.line(), state, pos2(at, y + 1.0 * s), r.right() - 16.0 * s - at, 2, within, Role::Other);
 }
 
@@ -159,21 +160,21 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         }
         pen.outline(pic, 0.0, 1.0, pen::line());
         y = pic.bottom() + 6.0 * s;
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         y = paragraph(&mut pen, &preview.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 16.0 * s;
     }
     if let Some(row) = row {
         let mut pen = Pen::new(ui, s, cx.log);
         if !row.help.is_empty() {
-            let title = look(19.0, Face::Bold, pen::TEXT);
+            let title = look(19.0, Face::Bold, pal().text);
             y = paragraph(&mut pen, &row.name, title, pos2(r.left(), y), w, 2, r, Role::Other) + 6.0 * s;
-            let text = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+            let text = look(grid::TEXT, Face::Regular, pal().text_2);
             y = paragraph(&mut pen, &row.help, text, pos2(r.left(), y), w, 4, r, Role::Help) + 12.0 * s;
         }
         if let Some(caption) = &row.pattern {
             let strip = Rect::from_min_size(pos2(r.left(), y), vec2(w, 24.0 * s));
             grey_strip(&pen, strip);
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             y = paragraph(&mut pen, caption, dim, pos2(r.left(), strip.bottom() + 6.0 * s), w, 2, r, Role::Other)
                 + 16.0 * s;
         }
@@ -182,7 +183,7 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             if row.changed.is_some() {
                 x = pen.square(x + grid::SQUARE * s, y + 10.0 * s).right() + 8.0 * s;
             }
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             y = paragraph(&mut pen, line, dim, pos2(x, y), r.right() - x, 3, r, Role::Other) + 16.0 * s;
         }
     }
@@ -258,14 +259,14 @@ pub(super) fn narrow_foot(
     }
     if let Some(row) = help {
         let mut pen = Pen::new(ui, s, cx.log);
-        let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pen::TEXT));
-        job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
+        let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pal().text));
+        job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pal().text_2)));
         let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
         let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
         if let Some(line) = row.scope_line.as_ref().filter(|_| row.changed.is_some()) {
             let x = pen.square(inner.left() + (grid::NAME_PAD + grid::SQUARE) * s, under + line_h / 2.0).right();
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             let to = inner.right() - grid::VALUE_PAD * s;
             paragraph(&mut pen, line, dim, pos2(x + 8.0 * s, under), to - x - 8.0 * s, 1, inner, Role::Other);
         }

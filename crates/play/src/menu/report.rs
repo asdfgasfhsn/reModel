@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::inputcheck::{self, Act, Dev};
+use crate::look::pal;
 use crate::report::{self, Gather, Item, Redactor, KINDS};
 use std::path::PathBuf;
 
@@ -95,7 +96,7 @@ fn steps(ui: &mut egui::Ui, n: usize) {
         ui.label(
             egui::RichText::new(format!("STEP {n} OF 3"))
                 .font(FontId::new(12.0 * s, theme::semibold()))
-                .color(theme::CYAN_LIGHT),
+                .color(pal().accent_light),
         );
         let (rect, _) = ui.allocate_exact_size(vec2(60.0 * s, 12.0 * s), Sense::hover());
         for k in 0..3 {
@@ -103,7 +104,7 @@ fn steps(ui: &mut egui::Ui, n: usize) {
                 pos2(rect.left() + k as f32 * 20.0 * s, rect.center().y - 2.0 * s),
                 vec2(16.0 * s, 4.0 * s),
             );
-            let c = if k < n { theme::CYAN } else { Color32::from_white_alpha(40) };
+            let c = if k < n { pal().accent } else { Color32::from_white_alpha(40) };
             ui.painter().rect_filled(r, 2.0 * s, c);
         }
     });
@@ -116,7 +117,7 @@ fn lead(ui: &mut egui::Ui, text: &str) {
         ui.add_space(20.0 * s);
         ui.add(
             egui::Label::new(
-                egui::RichText::new(text).font(FontId::new(14.0 * s, FontFamily::Proportional)).color(theme::TEXT_DIM),
+                egui::RichText::new(text).font(FontId::new(14.0 * s, FontFamily::Proportional)).color(pal().text_dim),
             )
             .wrap(),
         );
@@ -129,17 +130,17 @@ fn switch(p: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
     let s = rect.height() / 20.0;
     // Always in the report: on, but dimmed (it can't be turned off).
     let fill = if !enabled && on {
-        theme::CYAN.gamma_multiply(0.45)
+        pal().accent.gamma_multiply(0.45)
     } else if !enabled {
         Color32::from_white_alpha(14)
     } else if on {
-        theme::CYAN
+        pal().accent
     } else {
         Color32::from_white_alpha(40)
     };
     p.rect_filled(rect, rect.height() / 2.0, fill);
     let knob = if on { rect.right() - 10.0 * s } else { rect.left() + 10.0 * s };
-    let c = if on { theme::INK } else { theme::TEXT_DIM };
+    let c = if on { pal().ink } else { pal().text_dim };
     p.circle_filled(pos2(knob, rect.center().y), 7.0 * s, c);
 }
 
@@ -153,11 +154,11 @@ fn view_job(text: &str, s: f32, width: f32) -> egui::text::LayoutJob {
     while !rest.is_empty() {
         let at = rest.find('~').unwrap_or(rest.len());
         if at > 0 {
-            job.append(&rest[..at], 0.0, egui::TextFormat::simple(font.clone(), theme::TEXT_2));
+            job.append(&rest[..at], 0.0, egui::TextFormat::simple(font.clone(), pal().text_2));
         }
         if at < rest.len() {
-            let mut fmt = egui::TextFormat::simple(font.clone(), theme::CYAN);
-            fmt.background = Color32::from_rgba_unmultiplied(34, 229, 255, 50);
+            let mut fmt = egui::TextFormat::simple(font.clone(), pal().accent);
+            fmt.background = pal().accent_at(50);
             job.append("~", 0.0, fmt);
             rest = &rest[at + 1..];
         } else {
@@ -354,10 +355,10 @@ impl Menu {
                         p.circle_stroke(
                             c,
                             8.0 * s,
-                            Stroke::new(2.0, if kind == i { theme::CYAN } else { theme::TEXT_DIM }),
+                            Stroke::new(2.0, if kind == i { pal().accent } else { pal().text_dim }),
                         );
                         if kind == i {
-                            p.circle_filled(c, 4.0 * s, theme::CYAN);
+                            p.circle_filled(c, 4.0 * s, pal().accent);
                         }
                         if focus.register(ui, &r) {
                             kind = i;
@@ -372,7 +373,7 @@ impl Menu {
                 pos2(foot.left() + pad, foot.center().y - h / 2.0),
                 vec2(foot.width() - 2.0 * pad, h),
             );
-            if pill(ui, &mut focus, r, hint_text, Some(theme::BLUE), true) {
+            if pill(ui, &mut focus, r, hint_text, Some(pal().primary), true) {
                 next = true;
             }
             false
@@ -463,7 +464,7 @@ impl Menu {
                                 vec2(40.0 * s, 28.0 * s),
                             );
                             let vresp = ui.interact(vr, ui.make_persistent_id(("report-view", it.id)), Sense::click());
-                            let col = if vresp.hovered() { theme::CYAN_LIGHT } else { theme::CYAN };
+                            let col = if vresp.hovered() { pal().accent_light } else { pal().accent };
                             p.text(
                                 vr.center(),
                                 Align2::CENTER_CENTER,
@@ -481,7 +482,7 @@ impl Menu {
                                 Align2::RIGHT_CENTER,
                                 t,
                                 FontId::new(13.0 * s, theme::semibold()),
-                                if it.id == "ctl" { theme::CYAN } else { theme::TEXT_DIM },
+                                if it.id == "ctl" { pal().accent } else { pal().text_dim },
                             );
                         }
                         let focused = focus.focused() == Some(id);
@@ -511,10 +512,10 @@ impl Menu {
             let galley = ui.painter().layout(
                 text,
                 FontId::new(13.0 * s, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
                 foot.width() - 2.0 * pad,
             );
-            ui.painter().galley(pos2(foot.left() + pad, foot.top() + 8.0 * s), galley, theme::TEXT_DIM);
+            ui.painter().galley(pos2(foot.left() + pad, foot.top() + 8.0 * s), galley, pal().text_dim);
             let h = 40.0 * s;
             let top = foot.bottom() - h - 10.0 * s;
             let back_w = 90.0 * s;
@@ -524,7 +525,7 @@ impl Menu {
             if pill(ui, &mut focus, r1, "Back", None, true) {
                 back = true;
             }
-            if pill(ui, &mut focus, r2, "Save report", Some(theme::BLUE), true) {
+            if pill(ui, &mut focus, r2, "Save report", Some(pal().primary), true) {
                 save = true;
             }
             false
@@ -594,12 +595,12 @@ impl Menu {
                 ui.add_space(8.0 * s);
                 let (file, note) = name.split_once('\n').unwrap_or((&name, ""));
                 ui.label(
-                    egui::RichText::new(file).font(FontId::new(15.0 * s, theme::semibold())).color(theme::CYAN_LIGHT),
+                    egui::RichText::new(file).font(FontId::new(15.0 * s, theme::semibold())).color(pal().accent_light),
                 );
                 ui.label(
                     egui::RichText::new(note)
                         .font(FontId::new(12.5 * s, FontFamily::Proportional))
-                        .color(theme::TEXT_DIM),
+                        .color(pal().text_dim),
                 );
                 ui.add_space(4.0 * s);
                 egui::ScrollArea::vertical().id_salt("report-view-text").auto_shrink([false, false]).show(ui, |ui| {
@@ -614,7 +615,7 @@ impl Menu {
                 pos2(foot.left() + pad, foot.center().y - h / 2.0),
                 vec2(foot.width() - 2.0 * pad, h),
             );
-            if pill(ui, &mut focus, r, "Close", Some(theme::BLUE), true) {
+            if pill(ui, &mut focus, r, "Close", Some(pal().primary), true) {
                 back = true;
             }
             false
@@ -652,10 +653,10 @@ impl Menu {
                     let (text, colour) = match &saved {
                         Some(Ok(p)) => {
                             let size = std::fs::metadata(p).map_or(0, |m| m.len() as usize);
-                            (format!("{} ({})", redact.apply(&p.display().to_string()), human(size)), theme::TEXT)
+                            (format!("{} ({})", redact.apply(&p.display().to_string()), human(size)), pal().text)
                         }
                         Some(Err(e)) => (e.clone(), theme::RED),
-                        None => (String::new(), theme::TEXT),
+                        None => (String::new(), pal().text),
                     };
                     ui.horizontal(|ui| {
                         ui.add_space(20.0 * s);
@@ -707,7 +708,7 @@ impl Menu {
                                          computer.",
                                     )
                                     .font(FontId::new(14.0 * s, FontFamily::Proportional))
-                                    .color(theme::TEXT_2),
+                                    .color(pal().text_2),
                                 )
                                 .wrap(),
                             );
@@ -721,10 +722,10 @@ impl Menu {
                 "On GitHub, describe what happened and drag the file into Logs. The form is not filled with log text."
                     .to_string(),
                 FontId::new(13.0 * s, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
                 foot.width() - 40.0 * s,
             );
-            ui.painter().galley(pos2(foot.left() + 20.0 * s, foot.top() + 10.0 * s), galley, theme::TEXT_DIM);
+            ui.painter().galley(pos2(foot.left() + 20.0 * s, foot.top() + 10.0 * s), galley, pal().text_dim);
             false
         });
         focus.end();
@@ -823,13 +824,13 @@ impl Menu {
                     vec2(w, h),
                 )
             };
-            if pill_sized(ui, &mut focus, at(0.0, 0.0), "Clear counters", Some(theme::RAISED), true, 14.0) {
+            if pill_sized(ui, &mut focus, at(0.0, 0.0), "Clear counters", Some(pal().raised), true, 14.0) {
                 clear = true;
             }
-            if pill_sized(ui, &mut focus, at(1.0, 0.0), "Raw events", Some(theme::RAISED), true, 14.0) {
+            if pill_sized(ui, &mut focus, at(1.0, 0.0), "Raw events", Some(pal().raised), true, 14.0) {
                 raw = true;
             }
-            if pill_sized(ui, &mut focus, at(0.0, 1.0), "Add to report", Some(theme::BLUE), !from_controls, 14.0) {
+            if pill_sized(ui, &mut focus, at(0.0, 1.0), "Add to report", Some(pal().primary), !from_controls, 14.0) {
                 add = true;
             }
             if pill_sized(ui, &mut focus, at(1.0, 1.0), "Done", None, true, 14.0) {
@@ -880,7 +881,7 @@ fn section(ui: &mut egui::Ui, text: &str, s: f32) {
         ui.label(
             egui::RichText::new(text.to_uppercase())
                 .font(FontId::new(13.0 * s, theme::semibold()))
-                .color(theme::TEXT_DIM),
+                .color(pal().text_dim),
         );
     });
 }
@@ -889,29 +890,25 @@ fn act_row(ui: &mut egui::Ui, a: &Act, s: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0 * s), Sense::hover());
     let p = ui.painter();
     let lit = a.down.is_some();
-    p.rect_filled(
-        rect,
-        theme::ROW_RADIUS * s,
-        if lit { Color32::from_rgba_unmultiplied(34, 229, 255, 40) } else { theme::RAISED },
-    );
+    p.rect_filled(rect, theme::ROW_RADIUS * s, if lit { pal().accent_at(40) } else { pal().raised });
     if lit {
-        p.rect_stroke(rect, theme::ROW_RADIUS * s, Stroke::new(1.0, theme::CYAN), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, theme::ROW_RADIUS * s, Stroke::new(1.0, pal().accent), egui::StrokeKind::Inside);
     }
     p.text(
         rect.left_top() + vec2(16.0 * s, 8.0 * s),
         Align2::LEFT_TOP,
         &a.name,
         FontId::new(16.0 * s, theme::semibold()),
-        theme::TEXT,
+        pal().text,
     );
     p.text(
         rect.right_top() + vec2(-16.0 * s, 10.0 * s),
         Align2::RIGHT_TOP,
         &a.keys,
         FontId::new(12.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
+        pal().text_dim,
     );
-    let short = if a.short > 0 { theme::YELLOW } else { theme::TEXT_DIM };
+    let short = if a.short > 0 { theme::YELLOW } else { pal().text_dim };
     let line = format!("presses {} · held a frame or more {} · too short {}", a.presses, a.reached, a.short);
     p.text(
         rect.left_bottom() + vec2(16.0 * s, -8.0 * s),
@@ -925,7 +922,7 @@ fn act_row(ui: &mut egui::Ui, a: &Act, s: f32) {
 fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0 * s), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, theme::ROW_RADIUS * s, theme::RAISED);
+    p.rect_filled(rect, theme::ROW_RADIUS * s, pal().raised);
     let lit = d.last.is_some_and(|t| t.elapsed() < Duration::from_millis(350));
     p.circle_filled(
         pos2(rect.right() - 18.0 * s, rect.top() + 18.0 * s),
@@ -934,20 +931,20 @@ fn dev_row(ui: &mut egui::Ui, d: &Dev, s: f32) {
     );
     let mut job = egui::text::LayoutJob::single_section(
         d.name.clone(),
-        egui::TextFormat::simple(FontId::new(15.0 * s, theme::semibold()), theme::TEXT),
+        egui::TextFormat::simple(FontId::new(15.0 * s, theme::semibold()), pal().text),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 56.0 * s);
     let g = p.layout_job(job);
-    p.galley(rect.left_top() + vec2(16.0 * s, 8.0 * s), g, theme::TEXT);
+    p.galley(rect.left_top() + vec2(16.0 * s, 8.0 * s), g, pal().text);
     let info = format!("{} · {} events · {:.0}/s · peak {}/s", d.kind, d.events, d.rate(), d.peak);
     p.text(
         rect.left_top() + vec2(16.0 * s, 28.0 * s),
         Align2::LEFT_TOP,
         info,
         FontId::new(12.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
+        pal().text_dim,
     );
-    let short = if d.short() > 0 { theme::YELLOW } else { theme::TEXT_DIM };
+    let short = if d.short() > 0 { theme::YELLOW } else { pal().text_dim };
     p.text(
         rect.left_top() + vec2(16.0 * s, 42.0 * s),
         Align2::LEFT_TOP,

@@ -52,7 +52,7 @@ its own. Opacity is part of the value where given.
 | Name | Used for | default | three-inks |
 |---|---|---|---|
 | `ground` | window background behind everything | `#04060B` | `#0e1630` |
-| `panel` | header band, hint bar, side panels | `#080c16` at 97% | `#0b1228` |
+| `panel` | header band, hint bar, side panels | `#080c16` at 97% | `#0b1228` at 97% |
 | `panel-edge` | line where a panel meets the scene | white at 10% | `#f3e6c8`, 2 px |
 | `text` | titles, values | `#FFFFFF` | `#f3e6c8` |
 | `text-2` | body text, hint labels | `#D3DAE8` | `#f3e6c8` |
@@ -71,6 +71,13 @@ its own. Opacity is part of the value where given.
 | `horizon-line` | the line where floor meets sky | `#22E5FF` at 60% | `#f3e6c8`, 2.5 px |
 | `dots` | sky dots of `floor-dots` | not used | `#e5261f` |
 | `screen-edge` | outline of the chosen screen | white at 23% | `#f3e6c8`, 2 px |
+
+The player's table is in `crates/play/src/look.rs`, which also has the names
+for what only the menus use: `accent` and `accent-light` (values, rings, a
+selected segment), `primary` and `primary-hover` (the main button), `ink` (dark
+text on a bright fill), `raised`, `head-top`, `box`, `deep`, `well` and `blank`.
+The controller's button colours and the status colours (red, yellow, green) are
+the same in every look.
 
 Three inks rule: red `#e5261f` is for shapes only, never
 for text (3.9:1 on the paper). Cream on paper is 14.4:1, dim text 8.3:1.

@@ -10,6 +10,7 @@
 //! alpha adds), from a small copy of the picture, so the picture itself is
 //! never tinted or covered.
 
+use crate::look::pal;
 use std::sync::Arc;
 
 use super::grid;
@@ -533,7 +534,7 @@ pub(super) fn draw(
         if item.stand_in || item.poster.is_none() {
             let mut pen = Pen::new(ui, s, log);
             let size = if closeness > 0.5 { 30.0 } else { 17.0 };
-            let ink = pen::TEXT.gamma_multiply(slot.alpha * slot.bright.max(0.6));
+            let ink = pal().text.gamma_multiply(slot.alpha * slot.bright.max(0.6));
             let mut job = pen.job(&item.title, look(size, Face::Title, ink));
             job.halign = egui::Align::Center;
             let width = slot.size.x.min(slot.size.y * 2.0 / 3.0) * 0.8;
@@ -592,8 +593,8 @@ pub(super) fn draw(
     if let Some(done) = c.progress {
         let line = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 3.0 * s), screen.max);
         let part = line.with_max_x(line.left() + line.width() * done.clamp(0.0, 1.0));
-        p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pen::CYAN.gamma_multiply(0.25));
-        p.rect_filled(part, 0.0, pen::CYAN);
+        p.rect_filled(part.expand2(vec2(0.0, 2.0 * s)), 2.0 * s, pal().accent.gamma_multiply(0.25));
+        p.rect_filled(part, 0.0, pal().accent);
     }
     if !inert && ui.interact(screen, Id::unique("channel-screen"), Sense::CLICK).double_clicked() {
         navs.push(Nav::Accept);
@@ -613,7 +614,7 @@ fn pool(solid: Rect, fade: egui::Vec2) -> Mesh {
     for (j, y) in ys.into_iter().enumerate() {
         for (i, x) in xs.into_iter().enumerate() {
             let inside = (1..3).contains(&i) && (1..3).contains(&j);
-            mesh.colored_vertex(pos2(x, y), if inside { pen::POOL } else { Color32::TRANSPARENT });
+            mesh.colored_vertex(pos2(x, y), if inside { pal().ground_at(212) } else { Color32::TRANSPARENT });
         }
     }
     for j in 0..3u32 {
@@ -663,7 +664,7 @@ fn title_block(
             if done < 1.0 {
                 ctx.request_repaint();
             }
-            drawing.paint(ui.painter(), at, done, &pen::CABINET_TONES, pen::CABINET_LINE);
+            drawing.paint(ui.painter(), at, done, &pal().cabinet(), pal().cab_line);
             x = at.right() + 18.0 * s;
         }
         let mut pen = Pen::new(ui, s, log);
@@ -680,7 +681,7 @@ fn title_block(
                 right_x = r.left() - 12.0 * s;
             }
             let room = 300.0 * s;
-            let head = look(17.0, Face::Semi, pen::TEXT);
+            let head = look(17.0, Face::Semi, pal().text);
             let (a, _) = pen.text(
                 &left_off.head,
                 head,
@@ -693,7 +694,7 @@ fn title_block(
             );
             taken = taken.max(edge - a);
             if !left_off.line.is_empty() {
-                let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+                let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
                 let (a, _) = pen.text(
                     &left_off.line,
                     dim,
@@ -709,15 +710,15 @@ fn title_block(
         }
         if let Some((of, name)) = &c.version {
             let base = block.top() + 92.0 * s;
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             let (a, _) = pen.text(of, dim, At::Right, edge, base, None, Role::Other, within);
-            let name_l = look(18.0, Face::Semi, pen::TEXT);
+            let name_l = look(18.0, Face::Semi, pal().text);
             let (a, _) = pen.text(name, name_l, At::Right, a - 10.0 * s, base, Some(200.0 * s), Role::Value, within);
             let ax = a - 14.0 * s;
             let mid = base - 6.0 * s;
             for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
                 let side = if up { -1.0 } else { 1.0 };
-                pen.arrow_upright(ax, mid + side * 5.0 * s, up, pen::CYAN);
+                pen.arrow_upright(ax, mid + side * 5.0 * s, up, pal().accent);
                 let hit = Rect::from_two_pos(pos2(ax - 14.0 * s, mid), pos2(ax + 14.0 * s, mid + side * 18.0 * s));
                 if !inert && ui.interact(hit, Id::unique(("channel-version", up)), Sense::CLICK).clicked() {
                     navs.push(nav);
@@ -730,7 +731,7 @@ fn title_block(
         // The title, as large as the room allows.
         let room = (edge - x - taken - 24.0 * s).max(80.0 * s);
         let sizes = if narrow { [39.0, 34.0, 30.0, 26.0] } else { [52.0, 44.0, 38.0, 32.0] };
-        let mut title = look(sizes[0], Face::Title, pen::TEXT);
+        let mut title = look(sizes[0], Face::Title, pal().text);
         for size in sizes {
             title.size = size;
             if pen.width(&c.title, title) <= room {
@@ -738,12 +739,12 @@ fn title_block(
             }
         }
         pen.text(&c.title, title, At::Left, x, block.top() + 50.0 * s, Some(room), Role::Other, within);
-        let facts = look(if narrow { 16.0 } else { 18.0 }, Face::Regular, pen::TEXT_2);
+        let facts = look(if narrow { 16.0 } else { 18.0 }, Face::Regular, pal().text_2);
         let base = block.top() + 82.0 * s;
         let (_, end) = pen.text(&c.facts, facts, At::Left, x, base, Some(room), Role::Other, within);
         if !c.state.is_empty() {
             // Under them: what is wrong may be long.
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             let rest = x + room - end;
             let (at, width, base) = if pen.width(&c.state, dim) + 12.0 * s <= rest {
                 (end + 12.0 * s, rest - 12.0 * s, base)
@@ -762,10 +763,12 @@ mod tests {
 
     #[test]
     fn the_title_block_s_text_reads_over_any_floor() {
-        // (Light adds at most up to white; the pool lies over it.)
-        for ink in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
-            assert!(over_white(ink, &[pen::POOL]) >= 4.5, "{ink:?}");
-        }
+        crate::look::in_each(|_| {
+            // (Light adds at most up to white; the pool lies over it.)
+            for ink in [pal().text, pal().text_2, pal().text_dim] {
+                assert!(over_white(ink, &[pal().ground_at(212)]) >= 4.5, "{ink:?}");
+            }
+        });
     }
 
     fn pane(w: f32, h: f32) -> (Rect, f32) {

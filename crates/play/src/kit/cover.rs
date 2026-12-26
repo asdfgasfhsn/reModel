@@ -2,6 +2,7 @@
 //! held under its name while the board starts up, and shrinking back.
 
 use super::pen::{black, white as white_at};
+use crate::look::pal;
 use egui::{pos2, vec2, Align2, Context, FontId, Id, LayerId, Order, Rect, TextureId};
 
 /// A picture and its shape.
@@ -71,7 +72,7 @@ pub fn paint(ctx: &Context, ground: Option<TextureId>, dark: f32, art: Option<(A
             let track = Rect::from_center_size(at + vec2(0.0, 30.0 * s), vec2(240.0 * s, 3.0 * s));
             p.rect_filled(track, 1.5 * s, white(said * 0.18));
             let done = track.with_max_x(track.left() + track.width() * part.clamp(0.0, 1.0));
-            p.rect_filled(done, 1.5 * s, super::pen::CYAN.gamma_multiply(said));
+            p.rect_filled(done, 1.5 * s, pal().accent.gamma_multiply(said));
         }
     }
 }

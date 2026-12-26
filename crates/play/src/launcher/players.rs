@@ -14,6 +14,7 @@
 use super::*;
 use crate::kit::bare::Frame;
 use crate::kit::{Cap, Kit, Press};
+use crate::look::pal;
 use crate::seats::{self, Seats, Who};
 use std::time::Duration;
 
@@ -40,7 +41,7 @@ pub struct PlayersView<'a> {
 }
 
 /// The seat colours: P1 cyan, P2 red, P3 yellow, P4 green.
-pub const SEAT_COLORS: [Color32; seats::MAX] = [theme::CYAN, theme::RED, theme::YELLOW, theme::GREEN];
+pub const SEAT_COLORS: [Color32; seats::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
 
 pub struct PlayersScreen {
     pub game: &'static romset::Game,
@@ -361,7 +362,7 @@ impl PlayersScreen {
             p.rect_filled(rect, radius, Color32::from_white_alpha(8));
         }
         if sel {
-            p.rect_stroke(rect, radius, Stroke::new(2.5 * u, theme::CYAN), StrokeKind::Inside);
+            p.rect_stroke(rect, radius, Stroke::new(2.5 * u, pal().accent), StrokeKind::Inside);
         } else if held.is_none() {
             let pts = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
             p.extend(egui::Shape::dashed_line(
@@ -382,7 +383,7 @@ impl PlayersScreen {
         );
         let tag_font = FontId::new(12.0 * u, theme::bold());
         let tag = fit_text(p, &self.tag(i).to_uppercase(), &tag_font, rect.width() - pad * 2.0 - 80.0 * u);
-        p.text(pos2(rect.right() - pad, rect.top() + 30.0 * u), Align2::RIGHT_TOP, tag, tag_font, DIM);
+        p.text(pos2(rect.right() - pad, rect.top() + 30.0 * u), Align2::RIGHT_TOP, tag, tag_font, pal().text_dim);
         let strip = Rect::from_min_size(
             pos2(rect.left() + pad * 0.8, rect.bottom() - 92.0 * u),
             vec2(rect.width() - pad * 1.6, 72.0 * u),
@@ -398,7 +399,7 @@ impl PlayersScreen {
                     Align2::CENTER_CENTER,
                     if kb { "KEYS" } else { "PAD" },
                     FontId::new(15.0 * u, theme::bold()),
-                    theme::INK,
+                    pal().ink,
                 );
                 let lamp = pos2(strip.right() - 18.0 * u, strip.center().y);
                 let lit = seats.lit(i);
@@ -418,7 +419,7 @@ impl PlayersScreen {
                     Align2::LEFT_CENTER,
                     name,
                     font,
-                    FG,
+                    pal().text,
                 );
                 if two {
                     p.text(
@@ -426,7 +427,7 @@ impl PlayersScreen {
                         Align2::LEFT_CENTER,
                         fit_text(p, &detail, &small, room),
                         small,
-                        DIM,
+                        pal().text_dim,
                     );
                 }
             }
@@ -439,9 +440,9 @@ impl PlayersScreen {
                 };
                 // (A narrow card says the short of it, whole.)
                 let room = strip.width() - 20.0 * u;
-                let wide = p.layout_no_wrap(text.to_string(), font.clone(), DIM).size().x;
+                let wide = p.layout_no_wrap(text.to_string(), font.clone(), pal().text_dim).size().x;
                 let text = fit_text(p, if wide > room { "Press to join" } else { text }, &font, room);
-                p.text(strip.center(), Align2::CENTER_CENTER, text, font, DIM);
+                p.text(strip.center(), Align2::CENTER_CENTER, text, font, pal().text_dim);
             }
         }
     }

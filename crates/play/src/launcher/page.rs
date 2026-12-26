@@ -9,6 +9,7 @@
 //! of the game's settings (`menu`), so nothing is configured twice.
 
 use super::*;
+use crate::look::pal;
 use romset::VariantKind;
 
 /// What the page is showing.
@@ -166,20 +167,11 @@ fn row(ui: &mut Ui, focus: &mut Focus, level: Level, spec: &Row, u: f32) -> bool
     let hover = r.hovered() && spec.enabled;
     if spec.primary {
         p.add(
-            egui::epaint::RectShape::filled(
-                rect.translate(vec2(0.0, 6.0 * u)),
-                radius,
-                Color32::from_rgba_unmultiplied(31, 107, 255, 80),
-            )
-            .with_blur_width(20.0 * u),
+            egui::epaint::RectShape::filled(rect.translate(vec2(0.0, 6.0 * u)), radius, pal().primary_at(80))
+                .with_blur_width(20.0 * u),
         );
-        p.rect_filled(rect, radius, if hover { Color32::from_rgb(60, 130, 255) } else { theme::BLUE });
-        p.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(2.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 128)),
-            StrokeKind::Inside,
-        );
+        p.rect_filled(rect, radius, if hover { pal().primary_hover } else { pal().primary });
+        p.rect_stroke(rect, radius, Stroke::new(2.0 * u, pal().accent_at(128)), StrokeKind::Inside);
     } else {
         let a = if !spec.enabled {
             10
@@ -194,18 +186,18 @@ fn row(ui: &mut Ui, focus: &mut Focus, level: Level, spec: &Row, u: f32) -> bool
         theme::focus_ring(&p, rect, u, 14.0);
     }
     let (ink, dim) = if spec.enabled {
-        (FG, if spec.primary { theme::CYAN_LIGHT } else { DIM })
+        (pal().text, if spec.primary { pal().accent_light } else { pal().text_dim })
     } else {
-        (DIM, Color32::from_rgb(110, 118, 135))
+        (pal().text_dim, pal().text_off)
     };
     let pad = 20.0 * u;
     let mut x = rect.left() + pad;
     if let Some(on) = spec.radio {
         let c = pos2(x + 11.0 * u, rect.center().y);
-        let ring = if on { theme::CYAN } else { Color32::from_white_alpha(130) };
+        let ring = if on { pal().accent } else { Color32::from_white_alpha(130) };
         p.circle_stroke(c, 10.0 * u, Stroke::new(2.0 * u, ring));
         if on {
-            p.circle_filled(c, 5.5 * u, theme::CYAN);
+            p.circle_filled(c, 5.5 * u, pal().accent);
         }
         x += 36.0 * u;
     }
@@ -233,7 +225,7 @@ fn row(ui: &mut Ui, focus: &mut Focus, level: Level, spec: &Row, u: f32) -> bool
     let room = (left_end - x).max(20.0 * u);
     let label_font = FontId::new(22.0 * u, theme::bold());
     let tag_font = FontId::new(14.0 * u, theme::semibold());
-    let tag = spec.tag.map(|(t, c)| (p.layout_no_wrap(t.to_string(), tag_font.clone(), FG), c));
+    let tag = spec.tag.map(|(t, c)| (p.layout_no_wrap(t.to_string(), tag_font.clone(), pal().text), c));
     let tag_w = tag.as_ref().map_or(0.0, |(g, _)| g.size().x + 18.0 * u + 10.0 * u);
     let label = fit_text(&p, &spec.label, &label_font, (room - tag_w).max(20.0 * u));
     let lg = p.layout_no_wrap(label, label_font, ink);
@@ -250,7 +242,7 @@ fn row(ui: &mut Ui, focus: &mut Focus, level: Level, spec: &Row, u: f32) -> bool
         let size = g.size() + vec2(18.0 * u, 6.0 * u);
         let tr = Rect::from_min_size(pos2(x + lw + 10.0 * u, top + (lg.size().y - size.y) / 2.0 + 1.0 * u), size);
         p.rect_filled(tr, 999.0, fill);
-        p.galley(tr.min + vec2(9.0 * u, 3.0 * u), g, FG);
+        p.galley(tr.min + vec2(9.0 * u, 3.0 * u), g, pal().text);
     }
     if let Some(g) = sg {
         p.galley(pos2(x, top + lg.size().y + 2.0 * u), g, dim);
@@ -261,7 +253,9 @@ fn row(ui: &mut Ui, focus: &mut Focus, level: Level, spec: &Row, u: f32) -> bool
 /// A small heading over a group of rows.
 fn section(ui: &mut Ui, text: &str, u: f32) {
     ui.add_space(8.0 * u);
-    ui.label(egui::RichText::new(text.to_uppercase()).font(FontId::new(15.0 * u, theme::semibold())).color(DIM));
+    ui.label(
+        egui::RichText::new(text.to_uppercase()).font(FontId::new(15.0 * u, theme::semibold())).color(pal().text_dim),
+    );
     ui.add_space(2.0 * u);
 }
 
@@ -593,7 +587,7 @@ impl Launcher {
         let u = l.u;
         let radius = 18.0 * u;
         p.add(egui::epaint::RectShape::filled(rect, radius, Color32::from_black_alpha(120)).with_blur_width(30.0 * u));
-        p.rect_filled(rect, radius, Color32::from_rgb(6, 9, 16));
+        p.rect_filled(rect, radius, pal().deep);
         if let Some(tex) = self.blurs.get(info.card.id) {
             let [w, h] = tex.size();
             let (w, h) = (w as f32, h as f32);
@@ -632,12 +626,7 @@ impl Launcher {
                     .with_texture(v.texture, Rect::from_min_size(pos2(px, py), vec2(pw, ph))),
             );
         }
-        p.rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.5 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 90)),
-            StrokeKind::Inside,
-        );
+        p.rect_stroke(rect, radius, Stroke::new(1.5 * u, pal().accent_at(90)), StrokeKind::Inside);
         // What the preview is doing.
         let label = |t: &str| {
             if info.version_label.is_empty() {
@@ -656,13 +645,13 @@ impl Launcher {
             _ => label("Preview loading"),
         };
         let font = FontId::new(16.0 * u, theme::semibold());
-        let g = p.layout_no_wrap(fit_text(p, &status, &font, rect.width() - 56.0 * u), font, FG);
+        let g = p.layout_no_wrap(fit_text(p, &status, &font, rect.width() - 56.0 * u), font, pal().text);
         let r = Rect::from_min_size(
             pos2(rect.left() + 18.0 * u, rect.bottom() - 18.0 * u - g.size().y - 14.0 * u),
             g.size() + vec2(24.0 * u, 14.0 * u),
         );
         p.rect_filled(r, 999.0, Color32::from_black_alpha(170));
-        p.galley(r.min + vec2(12.0 * u, 7.0 * u), g, FG);
+        p.galley(r.min + vec2(12.0 * u, 7.0 * u), g, pal().text);
     }
 
     /// The right of the page: the header, then the level's rows.
@@ -687,7 +676,7 @@ impl Launcher {
             Align2::LEFT_TOP,
             crumb.to_uppercase(),
             FontId::new(16.0 * u, theme::semibold()),
-            theme::CYAN_LIGHT,
+            pal().accent_light,
         );
         y = r.bottom() + 6.0 * u;
         let size = if level == Level::Main {
@@ -699,8 +688,9 @@ impl Launcher {
         } else {
             30.0
         };
-        let title = p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), FG, side.width());
-        p.galley(pos2(side.left(), y), title.clone(), FG);
+        let title =
+            p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), pal().text, side.width());
+        p.galley(pos2(side.left(), y), title.clone(), pal().text);
         y += title.size().y + 12.0 * u;
         let chip_font = FontId::new(16.0 * u, theme::semibold());
         let mut facts = vec![game.board.name().to_string(), game.year.to_string()];
@@ -713,11 +703,8 @@ impl Launcher {
         let (mut x, mut row_h) = (side.left(), 0.0);
         for (i, text) in facts.into_iter().enumerate() {
             let last = i >= 2 && text == info.version_label;
-            let (fill, ink) = if last {
-                (Color32::from_rgba_unmultiplied(31, 107, 255, 150), FG)
-            } else {
-                (Color32::from_white_alpha(26), theme::TEXT_2)
-            };
+            let (fill, ink) =
+                if last { (pal().primary_at(150), pal().text) } else { (Color32::from_white_alpha(26), pal().text_2) };
             let g = p.layout_no_wrap(text, chip_font.clone(), ink);
             let size = g.size() + vec2(24.0 * u, 12.0 * u);
             if x > side.left() && x + size.x > side.right() {
@@ -860,7 +847,7 @@ impl Launcher {
             Level::About => {
                 for text in &info.about {
                     ui.add_space(4.0 * u);
-                    ui.label(egui::RichText::new(text).size(18.0 * u).color(theme::TEXT_2));
+                    ui.label(egui::RichText::new(text).size(18.0 * u).color(pal().text_2));
                     ui.add_space(6.0 * u);
                 }
                 ui.add_space(6.0 * u);

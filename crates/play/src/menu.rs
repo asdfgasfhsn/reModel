@@ -31,6 +31,7 @@
 
 use crate::focus::Focus;
 use crate::launcher::Nav;
+use crate::look::pal;
 use crate::pages::Leave;
 use crate::saves::{self, SlotInfo};
 use crate::settings::{GameSettings, Preset, KEYS};
@@ -735,8 +736,8 @@ pub(crate) fn side_panel(
                 egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color: Color32::from_black_alpha(140) }
                     .as_shape(reg.panel, 0.0),
             );
-            p.rect_filled(reg.panel, 0.0, theme::PANEL_FILL);
-            p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, theme::PANEL_EDGE));
+            p.rect_filled(reg.panel, 0.0, pal().panel);
+            p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
             let rule = Stroke::new(1.0, Color32::from_white_alpha(20));
             p.hline(reg.header.x_range(), reg.header.bottom(), rule);
             p.hline(reg.foot.x_range(), reg.foot.top(), rule);
@@ -747,7 +748,7 @@ pub(crate) fn side_panel(
                 Align2::LEFT_TOP,
                 spec.game.to_uppercase(),
                 FontId::new(13.0 * s, theme::semibold()),
-                theme::CYAN_LIGHT,
+                pal().accent_light,
             );
             // (Room up to the Back button.)
             theme::panel_heading(
@@ -763,14 +764,14 @@ pub(crate) fn side_panel(
                     vec2(32.0 * s, 32.0 * s),
                 );
                 let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
-                let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { theme::RAISED };
+                let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { pal().raised };
                 p.circle_filled(r.center(), r.width() / 2.0, fill);
                 p.text(
                     r.center() - vec2(1.0, 2.0 * s),
                     Align2::CENTER_CENTER,
                     "‹",
                     FontId::new(22.0 * s, theme::bold()),
-                    theme::TEXT,
+                    pal().text,
                 );
                 back |= resp.clicked();
             }
@@ -820,7 +821,7 @@ fn pill_sized(
                 p.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(51)), egui::StrokeKind::Inside);
             }
         }
-        let ink = if enabled { theme::TEXT } else { theme::TEXT_DIM };
+        let ink = if enabled { pal().text } else { pal().text_dim };
         p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
         if focus.is_on(id) {
             theme::focus_ring(p, rect, s, theme::ROW_RADIUS);
@@ -848,8 +849,8 @@ pub(crate) fn slot_card(
     let radius = theme::ROW_RADIUS * s;
     let p = ui.painter().clone();
     if selected {
-        p.rect_filled(rect, radius, Color32::from_rgba_unmultiplied(34, 229, 255, 26));
-        p.rect_stroke(rect, radius, Stroke::new(2.0 * s, theme::CYAN), egui::StrokeKind::Inside);
+        p.rect_filled(rect, radius, pal().accent_at(26));
+        p.rect_stroke(rect, radius, Stroke::new(2.0 * s, pal().accent), egui::StrokeKind::Inside);
     } else {
         let white = if r.hovered() { 14 } else { 8 };
         p.rect_filled(rect, radius, Color32::from_white_alpha(white));
@@ -858,7 +859,7 @@ pub(crate) fn slot_card(
     match thumb {
         Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(8.0 * s).paint_at(ui, pic),
         None => {
-            p.rect_filled(pic, 8.0 * s, Color32::from_rgb(20, 27, 44));
+            p.rect_filled(pic, 8.0 * s, pal().well);
             let text = if info.is_some() { "No preview" } else { "Empty" };
             p.text(
                 pic.center(),
@@ -873,8 +874,8 @@ pub(crate) fn slot_card(
     let wrap = (rect.right() - 10.0 * s - x).max(40.0);
     let mut y = rect.top() + 10.0 * s;
     let name_font = FontId::new(17.0 * s, theme::bold());
-    let name_w = p.layout_no_wrap(name.to_string(), name_font.clone(), theme::TEXT).size().x;
-    p.text(pos2(x, y), Align2::LEFT_TOP, name, name_font, theme::TEXT);
+    let name_w = p.layout_no_wrap(name.to_string(), name_font.clone(), pal().text).size().x;
+    p.text(pos2(x, y), Align2::LEFT_TOP, name, name_font, pal().text);
     // A state made with a cheat on: a tag after the name.
     if info.is_some_and(|i| !i.cheats.is_empty()) {
         let font = FontId::new(11.0 * s, theme::bold());
@@ -887,7 +888,7 @@ pub(crate) fn slot_card(
     y += 23.0 * s;
     if let Some(info) = info {
         for (text, size, colour) in
-            [(saves::when_line(info), 14.0, theme::TEXT_2), (saves::meta(info), 14.0, theme::TEXT_DIM)]
+            [(saves::when_line(info), 14.0, pal().text_2), (saves::meta(info), 14.0, pal().text_dim)]
         {
             let galley = p.layout(text, FontId::new(size * s, FontFamily::Proportional), colour, wrap);
             let h = galley.size().y;

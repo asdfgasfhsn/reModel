@@ -40,6 +40,7 @@ mod gamepage;
 mod page;
 mod players;
 mod sections;
+use crate::look::pal;
 pub use sections::Section;
 mod wall;
 pub use channels::broken_file;
@@ -59,12 +60,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 /// Two clicks on a poster within this are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
-
-/// The shared palette (`theme`).
-pub use crate::theme::CYAN;
-pub const FG: Color32 = crate::theme::TEXT;
-pub const DIM: Color32 = crate::theme::TEXT_DIM;
-const PANEL: Color32 = Color32::from_rgb(8, 12, 22);
 
 /// How long a game stays selected before its preview starts.
 pub const SETTLE: Duration = Duration::from_millis(500);
@@ -547,7 +542,7 @@ fn control(focus: &mut Focus, ui: &Ui, id: Id, rect: Rect) -> (Response, bool) {
 
 /// `text` cut with an ellipsis to fit `width`.
 fn fit_text(p: &Painter, text: &str, font: &FontId, width: f32) -> String {
-    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), FG).size().x;
+    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), pal().text).size().x;
     if wide(text) <= width {
         return text.to_string();
     }
@@ -1392,24 +1387,24 @@ impl Launcher {
             if more > 0 { format!(" (+{more} more)") } else { String::new() }
         );
         let font = FontId::new(17.0 * u, theme::semibold());
-        let g = p.layout_no_wrap(text, font, FG);
+        let g = p.layout_no_wrap(text, font, pal().text);
         let chip = self.chip(Chip::None, "J");
         let d = 30.0;
         let cw = theme::chip_width_at(p, chip, u, d);
-        let join = p.layout_no_wrap("Join".into(), FontId::new(17.0 * u, theme::bold()), theme::CYAN);
+        let join = p.layout_no_wrap("Join".into(), FontId::new(17.0 * u, theme::bold()), pal().accent);
         let w = 18.0 * u + g.size().x + 16.0 * u + cw + 8.0 * u + join.size().x + 18.0 * u;
         let h = 46.0 * u;
         let rect = Rect::from_min_size(pos2(right - w, l.top.center().y - h / 2.0), vec2(w, h));
         let id = button_id("lan join");
         let (r, hit) = control(&mut self.focus, ui, id, rect);
         p.rect_filled(rect, 999.0, Color32::from_rgba_unmultiplied(20, 60, 72, if r.hovered() { 235 } else { 200 }));
-        p.rect_stroke(rect, 999.0, Stroke::new(1.5 * u, theme::CYAN), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 999.0, Stroke::new(1.5 * u, pal().accent), egui::StrokeKind::Inside);
         let mut x = rect.left() + 18.0 * u;
-        p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), FG);
+        p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), pal().text);
         x += g.size().x + 16.0 * u;
         theme::paint_chip_at(p, chip, pos2(x, rect.center().y), u, d);
         x += cw + 8.0 * u;
-        p.galley(pos2(x, rect.center().y - join.size().y / 2.0), join, theme::CYAN);
+        p.galley(pos2(x, rect.center().y - join.size().y / 2.0), join, pal().accent);
         if self.focus.is_on(id) {
             theme::focus_ring(p, rect, u, 23.0);
         }
@@ -1438,8 +1433,10 @@ impl Launcher {
         let font = FontId::new(18.0 * u, theme::bold());
         let views = self.style.views();
         let labels = views.map(|m| m.label());
-        let widths: Vec<f32> =
-            labels.iter().map(|t| p.layout_no_wrap(t.to_string(), font.clone(), FG).size().x + 40.0 * u).collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|t| p.layout_no_wrap(t.to_string(), font.clone(), pal().text).size().x + 40.0 * u)
+            .collect();
         let total = widths.iter().sum::<f32>() + 16.0 * u;
         let mut right = l.top.right();
         if self.mode == ViewMode::Carousel {
@@ -1463,11 +1460,17 @@ impl Launcher {
             let (r, hit) = control(&mut self.focus, ui, id, seg);
             let on = mode == self.mode;
             if on {
-                p.rect_filled(seg, 999.0, FG);
+                p.rect_filled(seg, 999.0, pal().text);
             } else if r.hovered() {
                 p.rect_filled(seg, 999.0, Color32::from_white_alpha(24));
             }
-            p.text(seg.center(), Align2::CENTER_CENTER, mode.label(), font.clone(), if on { theme::INK } else { FG });
+            p.text(
+                seg.center(),
+                Align2::CENTER_CENTER,
+                mode.label(),
+                font.clone(),
+                if on { pal().ink } else { pal().text },
+            );
             if self.focus.is_on(id) {
                 theme::focus_ring(p, seg, u, 22.0);
             }
@@ -1514,8 +1517,8 @@ impl Launcher {
         } else {
             ("CONTINUE".to_string(), format!("{} · {when}", named))
         };
-        let cg = p.layout_no_wrap(caption, caption_font.clone(), theme::CYAN_LIGHT);
-        let lg = p.layout_no_wrap(line, line_font, FG);
+        let cg = p.layout_no_wrap(caption, caption_font.clone(), pal().accent_light);
+        let lg = p.layout_no_wrap(line, line_font, pal().text);
         let chip_w = theme::chip_width_at(p, chip, u, d / u);
         let gap = 14.0 * u;
         let (text_w, text_h) = if compact {
@@ -1537,12 +1540,7 @@ impl Launcher {
         let (r, hit) = control(&mut self.focus, ui, id, rect);
         let fill = if r.hovered() { Color32::from_white_alpha(32) } else { Color32::from_white_alpha(20) };
         p.rect_filled(rect, radius * u, fill);
-        p.rect_stroke(
-            rect,
-            radius * u,
-            Stroke::new(1.0 * u, Color32::from_rgba_unmultiplied(34, 229, 255, 90)),
-            StrokeKind::Inside,
-        );
+        p.rect_stroke(rect, radius * u, Stroke::new(1.0 * u, pal().accent_at(90)), StrokeKind::Inside);
         let tr = Rect::from_min_size(pos2(rect.left() + pad, rect.center().y - thumb / 2.0), vec2(thumb, thumb));
         match self.posters.get(c.game.id) {
             Some(tex) => {
@@ -1552,18 +1550,18 @@ impl Launcher {
                 p.add(egui::epaint::RectShape::filled(tr, 8.0 * u, Color32::WHITE).with_texture(tex.id(), uv));
             }
             None => {
-                p.rect_filled(tr, 8.0 * u, PANEL);
+                p.rect_filled(tr, 8.0 * u, pal().panel_at(255));
             }
         }
         let tx = tr.right() + gap;
         if compact {
             let y = rect.center().y;
-            p.galley(pos2(tx, y - cg.size().y / 2.0), cg.clone(), theme::CYAN_LIGHT);
-            p.galley(pos2(tx + cg.size().x + 8.0 * u, y - lg.size().y / 2.0), lg, FG);
+            p.galley(pos2(tx, y - cg.size().y / 2.0), cg.clone(), pal().accent_light);
+            p.galley(pos2(tx + cg.size().x + 8.0 * u, y - lg.size().y / 2.0), lg, pal().text);
         } else {
             let ty = rect.center().y - text_h / 2.0;
-            p.galley(pos2(tx, ty), cg.clone(), theme::CYAN_LIGHT);
-            p.galley(pos2(tx, ty + cg.size().y + 2.0 * u), lg, FG);
+            p.galley(pos2(tx, ty), cg.clone(), pal().accent_light);
+            p.galley(pos2(tx, ty + cg.size().y + 2.0 * u), lg, pal().text);
         }
         theme::paint_chip_at(p, chip, pos2(rect.right() - pad - 2.0 * u - chip_w, rect.center().y), u, d / u);
         if self.focus.is_on(id) {
@@ -1601,15 +1599,15 @@ impl Launcher {
             15..=22 => 48.0,
             _ => 40.0,
         };
-        let title = p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), FG, info_w);
-        p.galley(pos2(left, y), title.clone(), FG);
+        let title = p.layout(game.title.to_uppercase(), FontId::new(size * u, theme::display()), pal().text, info_w);
+        p.galley(pos2(left, y), title.clone(), pal().text);
         y += title.size().y + 14.0 * u;
         let chip_font = FontId::new(18.0 * u, theme::semibold());
         let mut x = left;
         let facts = [
-            (game.genre.to_string(), Color32::from_rgba_unmultiplied(34, 229, 255, 41), theme::CYAN_LIGHT),
-            (game.board.name().to_string(), Color32::from_white_alpha(26), theme::TEXT_2),
-            (game.year.to_string(), Color32::from_white_alpha(26), theme::TEXT_2),
+            (game.genre.to_string(), pal().accent_at(41), pal().accent_light),
+            (game.board.name().to_string(), Color32::from_white_alpha(26), pal().text_2),
+            (game.year.to_string(), Color32::from_white_alpha(26), pal().text_2),
         ];
         let mut row_h = 0.0;
         for (text, fill, ink) in facts {
@@ -1631,8 +1629,8 @@ impl Launcher {
             None if library::played_rank(&self.recent, card).is_some() => "Played before".to_string(),
             None => "Not played yet".to_string(),
         };
-        let para = p.layout(line, FontId::new(22.0 * u, theme::semibold()), FG, info_w);
-        p.galley(pos2(left, y), para.clone(), FG);
+        let para = p.layout(line, FontId::new(22.0 * u, theme::semibold()), pal().text, info_w);
+        p.galley(pos2(left, y), para.clone(), pal().text);
         y += para.size().y + 6.0 * u;
         // Under it, dim: the versions, and linking where the title does.
         let mut extra = Vec::new();
@@ -1643,8 +1641,9 @@ impl Launcher {
             extra.push(format!("Link play, 2 to {n} machines"));
         }
         if !extra.is_empty() {
-            let more = p.layout(extra.join(" · "), FontId::new(18.0 * u, FontFamily::Proportional), DIM, info_w);
-            p.galley(pos2(left, y), more, DIM);
+            let more =
+                p.layout(extra.join(" · "), FontId::new(18.0 * u, FontFamily::Proportional), pal().text_dim, info_w);
+            p.galley(pos2(left, y), more, pal().text_dim);
         }
         self.paint_strip(ui, p, l, dt, clicks);
         // The preview's own status along the foot of the info column.
@@ -1663,7 +1662,7 @@ impl Launcher {
                 Align2::LEFT_BOTTOM,
                 text,
                 FontId::new(18.0 * u, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
             );
         }
     }
@@ -1739,12 +1738,8 @@ impl Launcher {
             let radius = 14.0 * u;
             if selected {
                 pc.add(
-                    egui::epaint::RectShape::filled(
-                        r,
-                        radius,
-                        Color32::from_rgba_unmultiplied(34, 229, 255, (140.0 * t) as u8),
-                    )
-                    .with_blur_width(40.0 * u),
+                    egui::epaint::RectShape::filled(r, radius, pal().accent_at((140.0 * t) as u8))
+                        .with_blur_width(40.0 * u),
                 );
             }
             pc.add(
@@ -1761,11 +1756,11 @@ impl Launcher {
                     pc.add(egui::epaint::RectShape::filled(r, radius, tint).with_texture(tex.id(), full_uv()));
                 }
                 None => {
-                    pc.rect_filled(r, radius, PANEL.gamma_multiply(alpha));
+                    pc.rect_filled(r, radius, pal().panel_at(255).gamma_multiply(alpha));
                 }
             }
             if selected {
-                pc.rect_stroke(r, radius, Stroke::new(4.0 * u * t, CYAN), StrokeKind::Outside);
+                pc.rect_stroke(r, radius, Stroke::new(4.0 * u * t, pal().accent), StrokeKind::Outside);
             }
             if *k >= 0 && r.intersects(clip) {
                 let id = if selected { selected_card() } else { Id::unique(("card", game.id)) };
@@ -1807,10 +1802,10 @@ impl Launcher {
         let wide: Vec<(Filter, f32)> = self
             .chips
             .iter()
-            .map(|f| (*f, p.layout_no_wrap(f.label().to_string(), font.clone(), FG).size().x + 36.0 * u))
+            .map(|f| (*f, p.layout_no_wrap(f.label().to_string(), font.clone(), pal().text).size().x + 36.0 * u))
             .collect();
         let sort_label = self.sort.label();
-        let sort_w = p.layout_no_wrap(sort_label.to_string(), font.clone(), FG).size().x + 62.0 * u;
+        let sort_w = p.layout_no_wrap(sort_label.to_string(), font.clone(), pal().text).size().x + 62.0 * u;
         let chips_w = wide.iter().map(|c| c.1 + 10.0 * u).sum::<f32>();
         let labels = chips_w + sort_w + 160.0 * u < l.body.width();
         let mut x = l.body.left();
@@ -1820,7 +1815,7 @@ impl Launcher {
                 Align2::LEFT_CENTER,
                 "Show",
                 FontId::new(18.0 * u, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
             );
             x = r.right() + 14.0 * u;
         }
@@ -1830,12 +1825,12 @@ impl Launcher {
             let (resp, hit) = control(&mut self.focus, ui, id, r);
             let on = f == self.filter;
             if on {
-                p.rect_filled(r, 999.0, CYAN);
+                p.rect_filled(r, 999.0, pal().accent);
             } else {
                 p.rect_filled(r, 999.0, Color32::from_white_alpha(if resp.hovered() { 28 } else { 15 }));
                 p.rect_stroke(r, 999.0, Stroke::new(1.0 * u, Color32::from_white_alpha(51)), StrokeKind::Inside);
             }
-            p.text(r.center(), Align2::CENTER_CENTER, f.label(), font.clone(), if on { theme::INK } else { FG });
+            p.text(r.center(), Align2::CENTER_CENTER, f.label(), font.clone(), if on { pal().ink } else { pal().text });
             if self.focus.is_on(id) {
                 theme::focus_ring(p, r, u, 21.0);
             }
@@ -1851,18 +1846,18 @@ impl Launcher {
                 Align2::RIGHT_CENTER,
                 "Sort",
                 FontId::new(18.0 * u, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
             );
         }
         let id = button_id("sort");
         let (resp, hit) = control(&mut self.focus, ui, id, sr);
         p.rect_filled(sr, 10.0 * u, Color32::from_white_alpha(if resp.hovered() { 28 } else { 15 }));
         p.rect_stroke(sr, 10.0 * u, Stroke::new(1.0 * u, Color32::from_white_alpha(51)), StrokeKind::Inside);
-        p.text(pos2(sr.left() + 16.0 * u, sr.center().y), Align2::LEFT_CENTER, sort_label, font, FG);
+        p.text(pos2(sr.left() + 16.0 * u, sr.center().y), Align2::LEFT_CENTER, sort_label, font, pal().text);
         // (Its down arrow is drawn: the fonts have no ▾.)
         let tip = pos2(sr.right() - 22.0 * u, sr.center().y + 4.0 * u);
         let arrow = vec![tip + vec2(-7.0, -4.0) * u, tip + vec2(7.0, -4.0) * u, tip + vec2(0.0, 4.0) * u];
-        p.add(egui::Shape::convex_polygon(arrow, FG, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(arrow, pal().text, Stroke::NONE));
         if self.focus.is_on(id) {
             theme::focus_ring(p, sr, u, 10.0);
         }
@@ -1880,7 +1875,7 @@ impl Launcher {
                 Align2::CENTER_CENTER,
                 "No games here",
                 FontId::new(22.0 * u, theme::semibold()),
-                theme::TEXT_DIM,
+                pal().text_dim,
             );
             return;
         }
@@ -1926,21 +1921,17 @@ impl Launcher {
                             );
                         }
                         None => {
-                            p.rect_filled(pr, 12.0 * u, PANEL);
+                            p.rect_filled(pr, 12.0 * u, pal().panel_at(255));
                         }
                     }
                     if focus.is_on(id) {
                         theme::focus_ring(&p, pr, u, 12.0);
                     } else if selected {
                         p.add(
-                            egui::epaint::RectShape::filled(
-                                pr,
-                                12.0 * u,
-                                Color32::from_rgba_unmultiplied(34, 229, 255, 70),
-                            )
-                            .with_blur_width(30.0 * u),
+                            egui::epaint::RectShape::filled(pr, 12.0 * u, pal().accent_at(70))
+                                .with_blur_width(30.0 * u),
                         );
-                        p.rect_stroke(pr, 12.0 * u, Stroke::new(4.0 * u, CYAN), StrokeKind::Outside);
+                        p.rect_stroke(pr, 12.0 * u, Stroke::new(4.0 * u, pal().accent), StrokeKind::Outside);
                     } else if resp.hovered() {
                         p.rect_stroke(
                             pr,
@@ -1955,7 +1946,7 @@ impl Launcher {
                         Align2::LEFT_TOP,
                         name,
                         name_font.clone(),
-                        FG,
+                        pal().text,
                     );
                     let versions = self.versions_n.get(game.id).copied().unwrap_or(1);
                     let second = if versions > 1 { format!("{versions} versions") } else { game.genre.to_string() };
@@ -1965,7 +1956,7 @@ impl Launcher {
                         Align2::LEFT_TOP,
                         genre,
                         genre_font.clone(),
-                        theme::TEXT_DIM,
+                        pal().text_dim,
                     );
                 }
             });
@@ -2031,7 +2022,7 @@ impl Launcher {
         clicks: &mut Vec<Click>,
     ) {
         let u = l.u;
-        p.rect_filled(l.bar, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 230));
+        p.rect_filled(l.bar, 0.0, pal().ground_at(230));
         p.hline(l.bar.x_range(), l.bar.top(), Stroke::new(1.0 * u, Color32::from_white_alpha(15)));
         let font = FontId::new(16.0 * u, FontFamily::Proportional);
         let d = theme::CHIP_LARGE;
@@ -2039,7 +2030,7 @@ impl Launcher {
         let y = l.bar.center().y;
         for (i, Hint { chip, label, click }) in hints.into_iter().enumerate() {
             let cw = theme::chip_width_at(p, chip, u, d);
-            let g = p.layout_no_wrap(label, font.clone(), theme::TEXT_2);
+            let g = p.layout_no_wrap(label, font.clone(), pal().text_2);
             let r = Rect::from_min_size(pos2(x, y - 19.0 * u), vec2(cw + 8.0 * u + g.size().x + 18.0 * u, 38.0 * u));
             if let Some(c) = click {
                 let id = Id::unique(("hint", i));
@@ -2065,7 +2056,7 @@ impl Launcher {
                 Align2::RIGHT_CENTER,
                 format!("{shown} of {of} games"),
                 FontId::new(16.0 * u, FontFamily::Proportional),
-                theme::TEXT_DIM,
+                pal().text_dim,
             );
         }
     }

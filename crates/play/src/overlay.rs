@@ -7,6 +7,7 @@
 //! tested. [`paint`] draws the facts with egui's painter, in the theme's
 //! colours: a couple of hundred rectangles and two lines at most.
 
+use crate::look::pal;
 use crate::theme;
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use std::collections::VecDeque;
@@ -259,7 +260,7 @@ impl Status {
             Status::Good => theme::GREEN,
             Status::Off => theme::YELLOW,
             Status::Bad => theme::RED,
-            Status::Unknown => theme::TEXT_DIM,
+            Status::Unknown => pal().text_dim,
         }
     }
 }
@@ -476,13 +477,13 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
     let fps_text = fps.map_or("--".to_string(), |r| format!("{r:.1}"));
     let speed_text = speed.map_or("--".to_string(), |s| format!("{s:.0}%"));
     let speed_colour = match st {
-        Status::Good | Status::Unknown => theme::TEXT,
+        Status::Good | Status::Unknown => pal().text,
         Status::Off => theme::YELLOW,
         Status::Bad => {
             if speed.is_some_and(|s| s < SPEED_RED) {
                 theme::RED
             } else {
-                theme::TEXT
+                pal().text
             }
         }
     };
@@ -492,21 +493,21 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
             let font = mono(1.15 * em);
             // The pieces, laid out left to right, then the panel behind them.
             let mut parts: Vec<(String, Color32)> = vec![
-                (fps_text, theme::TEXT),
-                (format!(" / {:.2} fps", f.target_fps), theme::TEXT_2),
-                (" · ".into(), theme::TEXT_DIM),
+                (fps_text, pal().text),
+                (format!(" / {:.2} fps", f.target_fps), pal().text_2),
+                (" · ".into(), pal().text_dim),
                 (speed_text.clone(), speed_colour),
-                (" · ".into(), theme::TEXT_DIM),
-                (f.mode.clone(), theme::TEXT_2),
-                (format!(" · {}", f.present), theme::TEXT_2),
+                (" · ".into(), pal().text_dim),
+                (f.mode.clone(), pal().text_2),
+                (format!(" · {}", f.present), pal().text_2),
             ];
             if let Some(r) = f.vrr {
-                parts.push((format!(" · {}", vrr_text(r)), theme::TEXT_2));
+                parts.push((format!(" · {}", vrr_text(r)), pal().text_2));
             }
             if let Some(n) = &f.net {
-                parts.push((" · ".into(), theme::TEXT_DIM));
-                parts.push((format!("D {}", n.delay), if n.delay >= 6 { theme::YELLOW } else { theme::TEXT_2 }));
-                parts.push((" · ".into(), theme::TEXT_DIM));
+                parts.push((" · ".into(), pal().text_dim));
+                parts.push((format!("D {}", n.delay), if n.delay >= 6 { theme::YELLOW } else { pal().text_2 }));
+                parts.push((" · ".into(), pal().text_dim));
                 parts.push((format!("held {:.0}%", n.held_pct), held_colour(n.held_pct)));
             }
             let galleys: Vec<_> =
@@ -520,8 +521,8 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
             painter.rect(
                 rect,
                 size.y / 2.0,
-                theme::PANEL_FILL.gamma_multiply(0.86),
-                Stroke::new(1.0, theme::PANEL_EDGE),
+                pal().panel.gamma_multiply(0.86),
+                Stroke::new(1.0, pal().panel_edge),
                 egui::StrokeKind::Inside,
             );
             let mid = rect.center().y;
@@ -555,7 +556,7 @@ fn held_colour(pct: f64) -> Color32 {
     } else if pct > crate::netverdict::HELD_NOTE {
         theme::YELLOW
     } else {
-        theme::TEXT_2
+        pal().text_2
     }
 }
 
@@ -590,7 +591,7 @@ fn paint_full(
     let audio = f.audio;
     let net = f.net.as_ref();
     let verdict_font = FontId::new(0.95 * em, theme::semibold());
-    let verdict = net.map(|n| p.layout(n.verdict.line.clone(), verdict_font.clone(), theme::TEXT_2, inner - 1.3 * em));
+    let verdict = net.map(|n| p.layout(n.verdict.line.clone(), verdict_font.clone(), pal().text_2, inner - 1.3 * em));
     // The Network block: section, the verdict's lines, Delay, Held and its strip, Round trip, the machine row.
     let net_h = verdict.as_ref().map_or(0.0, |g| (0.7 + 1.0 + 0.35 + 0.5 + 2.5 + 1.5 + 2.5) * em + g.size().y.max(em));
     let hist_block = 0.7 * em + sec_h + hist_h;
@@ -610,26 +611,26 @@ fn paint_full(
     p.rect(
         rect,
         0.8 * em,
-        theme::PANEL_FILL.gamma_multiply(0.86),
-        Stroke::new(1.0, theme::PANEL_EDGE),
+        pal().panel.gamma_multiply(0.86),
+        Stroke::new(1.0, pal().panel_edge),
         egui::StrokeKind::Inside,
     );
     let (left, right) = (rect.left() + pad, rect.right() - pad);
     let mut y = rect.top() + pad;
 
     // Title.
-    p.text(pos2(left, y), Align2::LEFT_TOP, "Performance", FontId::new(1.35 * em, theme::bold()), theme::TEXT);
+    p.text(pos2(left, y), Align2::LEFT_TOP, "Performance", FontId::new(1.35 * em, theme::bold()), pal().text);
     p.text(
         pos2(right, y + 0.3 * em),
         Align2::RIGHT_TOP,
         "F7 cycles",
         FontId::new(0.62 * em * 1.3, theme::semibold()),
-        theme::TEXT_DIM,
+        pal().text_dim,
     );
     y += 1.6 * em + 0.7 * em;
 
     // The big reading.
-    let big = p.text(pos2(left, y), Align2::LEFT_TOP, fps_text, mono(2.6 * em), theme::TEXT);
+    let big = p.text(pos2(left, y), Align2::LEFT_TOP, fps_text, mono(2.6 * em), pal().text);
     p.circle_filled(pos2(big.right() + 0.8 * em, y + 1.2 * em), 0.33 * em, st.colour());
     let after = big.right() + 1.6 * em;
     p.text(
@@ -637,7 +638,7 @@ fn paint_full(
         Align2::LEFT_CENTER,
         format!("/ {:.2} fps", f.target_fps),
         mono(1.05 * em),
-        theme::TEXT_DIM,
+        pal().text_dim,
     );
     p.text(
         pos2(right, y + 1.5 * em),
@@ -650,21 +651,21 @@ fn paint_full(
 
     // Facts.
     let kv = |y: f32, k: &str, v: String, col: Color32| {
-        p.text(pos2(left, y), Align2::LEFT_TOP, k, FontId::new(em, theme::semibold()), theme::TEXT_DIM);
+        p.text(pos2(left, y), Align2::LEFT_TOP, k, FontId::new(em, theme::semibold()), pal().text_dim);
         p.text(pos2(right, y), Align2::RIGHT_TOP, v, mono(em), col);
     };
-    kv(y, "Mode", f.mode.clone(), theme::TEXT);
+    kv(y, "Mode", f.mode.clone(), pal().text);
     let display = match f.vrr {
         Some(r) => format!("{} · {}", f.present, vrr_text(r)),
         None => f.present.clone(),
     };
-    kv(y + 1.25 * em, "Display", display, theme::TEXT);
+    kv(y + 1.25 * em, "Display", display, pal().text);
     let both = if c.dropped > 0 {
         theme::RED
     } else if c.late > 0 {
         theme::YELLOW
     } else {
-        theme::TEXT
+        pal().text
     };
     kv(y + 2.5 * em, "Late / dropped", format!("{} / {}", c.late, c.dropped), both);
     y += 3.75 * em + 0.7 * em;
@@ -681,10 +682,10 @@ fn paint_full(
     y += graph_h + 0.5 * em;
     let mut x = left;
     let legend = [
-        (theme::CYAN, "emulate"),
-        (theme::BLUE, "draw"),
+        (pal().accent, "emulate"),
+        (pal().primary, "draw"),
         (theme::YELLOW, if f.gpu_measured { "GPU" } else { "GPU (n/a)" }),
-        (theme::TEXT, "frame"),
+        (pal().text, "frame"),
     ];
     for (col, name) in legend {
         p.rect_filled(Rect::from_min_size(pos2(x, y + 0.15 * em), vec2(0.8 * em, 0.8 * em)), 0.15 * em, col);
@@ -693,7 +694,7 @@ fn paint_full(
             Align2::LEFT_TOP,
             name,
             FontId::new(0.9 * em, theme::semibold()),
-            theme::TEXT_DIM,
+            pal().text_dim,
         );
         x = r.right() + 0.9 * em;
     }
@@ -724,27 +725,27 @@ fn paint_full(
         let frac = (a.queued / full).clamp(0.0, 1.0) as f32;
         let low = a.queued < a.aim * 0.33;
         let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
-        p.rect_filled(fill, 0.35 * em, if low { theme::RED } else { theme::CYAN });
+        p.rect_filled(fill, 0.35 * em, if low { theme::RED } else { pal().accent });
         let aim_x = bar.left() + bar.width() * 0.5;
         p.line_segment(
             [pos2(aim_x, bar.top() - 0.2 * em), pos2(aim_x, bar.bottom() + 0.2 * em)],
-            Stroke::new(2.0, theme::TEXT),
+            Stroke::new(2.0, pal().text),
         );
         y += 0.9 * em + 0.7 * em;
         kv(
             y,
             "Buffer",
             format!("{:.0} ms (aim {:.0})", a.queued * 1000.0, a.aim * 1000.0),
-            if low { theme::RED } else { theme::TEXT },
+            if low { theme::RED } else { pal().text },
         );
-        kv(y + 1.25 * em, "Underruns", a.underruns.to_string(), if a.underruns > 0 { theme::RED } else { theme::TEXT });
+        kv(y + 1.25 * em, "Underruns", a.underruns.to_string(), if a.underruns > 0 { theme::RED } else { pal().text });
         // In a network game the pitch is shown as measured, against the arcade clock.
         let (k, v) = if net.is_some() {
             ("Pitch vs arcade clock", format!("{:.4}  {:+.1}%", a.ratio, (a.ratio - 1.0) * 100.0))
         } else {
             ("Pitch", format!("{:.4}", a.ratio))
         };
-        let col = if net.is_some() && (a.ratio - 1.0).abs() > 0.01 { theme::YELLOW } else { theme::TEXT };
+        let col = if net.is_some() && (a.ratio - 1.0).abs() > 0.01 { theme::YELLOW } else { pal().text };
         kv(y + 2.5 * em, k, v, col);
         y += 3.75 * em;
     }
@@ -757,14 +758,14 @@ fn paint_full(
         let vh = vg.size().y.max(em);
         let dot = if n.verdict.wrong() { theme::RED } else { theme::GREEN };
         p.circle_filled(pos2(left + 0.4 * em, y + 0.5 * em), 0.3 * em, dot);
-        p.galley(pos2(left + 1.3 * em, y), vg, theme::TEXT_2);
+        p.galley(pos2(left + 1.3 * em, y), vg, pal().text_2);
         y += vh + 0.5 * em;
         let ms = n.delay as f64 * 1000.0 / f.target_fps;
         kv(
             y,
             &if n.auto { format!("Delay (auto, {})", n.profile.name()) } else { "Delay (fixed)".to_string() },
             format!("{}{} · {ms:.0} ms", n.delay, if n.at_limit { " (limit)" } else { "" }),
-            if n.delay >= 6 { theme::YELLOW } else { theme::TEXT },
+            if n.delay >= 6 { theme::YELLOW } else { pal().text },
         );
         kv(
             y + 1.25 * em,
@@ -775,7 +776,7 @@ fn paint_full(
             } else if n.held_pct > crate::netverdict::HELD_NOTE {
                 theme::YELLOW
             } else {
-                theme::TEXT
+                pal().text
             },
         );
         y += 2.5 * em;
@@ -786,12 +787,12 @@ fn paint_full(
             (Some(r), None) => format!("{r:.0} ms"),
             _ => "-".to_string(),
         };
-        kv(y, "Round trip", rtt, theme::TEXT);
+        kv(y, "Round trip", rtt, pal().text);
         kv(
             y + 1.25 * em,
             n.verdict.label,
             n.verdict.row.clone(),
-            if n.verdict.wrong() { theme::RED } else { theme::TEXT },
+            if n.verdict.wrong() { theme::RED } else { pal().text },
         );
     }
 }
@@ -850,13 +851,13 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
     let font = mono(1.15 * em);
     let bold = FontId::new(1.15 * em, theme::bold());
     let mut parts: Vec<(String, FontId, Color32)> = Vec::new();
-    let sep = |parts: &mut Vec<(String, FontId, Color32)>| parts.push((" · ".into(), font.clone(), theme::TEXT_DIM));
+    let sep = |parts: &mut Vec<(String, FontId, Color32)>| parts.push((" · ".into(), font.clone(), pal().text_dim));
     let up = overlay.mode != Mode::Off;
     if up {
         let Some((c, col)) = &cause else { return };
         parts.push((c.clone(), bold.clone(), *col));
     } else {
-        let dim = if wrong { theme::TEXT } else { theme::TEXT_DIM };
+        let dim = if wrong { pal().text } else { pal().text_dim };
         let players = if n.players == 1 { "1 player".to_string() } else { format!("{} players", n.players) };
         parts.push((format!("Link · {players}"), font.clone(), dim));
         sep(&mut parts);
@@ -867,7 +868,7 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
             sep(&mut parts);
             parts.push((c.clone(), bold.clone(), *col));
             if wrong {
-                parts.push(("  F7 for detail".into(), font.clone(), theme::TEXT_DIM));
+                parts.push(("  F7 for detail".into(), font.clone(), pal().text_dim));
             }
         }
     }
@@ -897,8 +898,8 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
     painter.rect(
         rect,
         size.y / 2.0,
-        theme::PANEL_FILL.gamma_multiply(0.86),
-        Stroke::new(1.0, if wrong { alpha(theme::RED, 0.6) } else { theme::PANEL_EDGE }),
+        pal().panel.gamma_multiply(0.86),
+        Stroke::new(1.0, if wrong { alpha(theme::RED, 0.6) } else { pal().panel_edge }),
         egui::StrokeKind::Inside,
     );
     let mid = rect.center().y;
@@ -928,14 +929,8 @@ fn khz(hz: u32) -> String {
 }
 
 fn section(p: &Painter, em: f32, left: f32, right: f32, y: f32, title: &str, value: &str) {
-    p.text(
-        pos2(left, y),
-        Align2::LEFT_TOP,
-        title.to_uppercase(),
-        FontId::new(0.8 * em, theme::bold()),
-        theme::TEXT_DIM,
-    );
-    p.text(pos2(right, y), Align2::RIGHT_TOP, value, FontId::new(0.8 * em, theme::semibold()), theme::TEXT_DIM);
+    p.text(pos2(left, y), Align2::LEFT_TOP, title.to_uppercase(), FontId::new(0.8 * em, theme::bold()), pal().text_dim);
+    p.text(pos2(right, y), Align2::RIGHT_TOP, value, FontId::new(0.8 * em, theme::semibold()), pal().text_dim);
 }
 
 /// Emulate and draw stacked per frame, GPU and the interval as lines, dashed
@@ -952,8 +947,8 @@ fn graph(p: &Painter, em: f32, r: Rect, c: &Collector, target_fps: f64) {
     for (i, s) in c.frames().iter().enumerate() {
         let x = r.left() + (GRAPH_FRAMES - n + i) as f32 * bw;
         let e = y(s.emulate);
-        p.rect_filled(Rect::from_min_max(pos2(x, e), pos2(x + bw.max(1.0), r.bottom())), 0.0, theme::CYAN);
-        p.rect_filled(Rect::from_min_max(pos2(x, y(s.emulate + s.draw)), pos2(x + bw.max(1.0), e)), 0.0, theme::BLUE);
+        p.rect_filled(Rect::from_min_max(pos2(x, e), pos2(x + bw.max(1.0), r.bottom())), 0.0, pal().accent);
+        p.rect_filled(Rect::from_min_max(pos2(x, y(s.emulate + s.draw)), pos2(x + bw.max(1.0), e)), 0.0, pal().primary);
         let cx = x + bw / 2.0;
         interval.push(pos2(cx, y(s.interval)));
         if let Some(g) = s.gpu {
@@ -966,9 +961,9 @@ fn graph(p: &Painter, em: f32, r: Rect, c: &Collector, target_fps: f64) {
         }
     };
     line(gpu, theme::YELLOW);
-    line(interval, theme::TEXT);
+    line(interval, pal().text);
     for (ms, col, label) in [
-        (frame, alpha(theme::TEXT, 0.35), format!("{frame:.1} ms")),
+        (frame, alpha(pal().text, 0.35), format!("{frame:.1} ms")),
         (frame * 2.0, alpha(theme::RED, 0.45), "2 frames".to_string()),
     ] {
         let pts = [pos2(r.left(), y(ms)), pos2(r.right(), y(ms))];
@@ -994,7 +989,7 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms
         let col = if ms + 1.0 >= late_ms {
             theme::RED
         } else if (ms + 0.5 - frame_ms).abs() < 1.2 {
-            theme::CYAN
+            pal().accent
         } else {
             theme::YELLOW
         };
@@ -1008,7 +1003,7 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms
             Align2::LEFT_BOTTOM,
             ms.to_string(),
             mono(0.7 * em),
-            alpha(theme::TEXT, 0.55),
+            alpha(pal().text, 0.55),
         );
     }
     p.text(
@@ -1016,7 +1011,7 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms
         Align2::RIGHT_BOTTOM,
         "50+ ms",
         mono(0.7 * em),
-        alpha(theme::TEXT, 0.55),
+        alpha(pal().text, 0.55),
     );
 }
 

@@ -7,6 +7,7 @@ use super::grid;
 use super::log::{Log, Role};
 use super::motion::{self, Pace, Value};
 use super::pen::{self, look, At, Face, Pen};
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, TextureId, Ui};
 
 /// The header's height, design points.
@@ -143,10 +144,10 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let flicker = state.flicker(&ctx);
     let mut pen = Pen::new(ui, s, log);
     let mut fill = egui::Mesh::default();
-    fill.colored_vertex(band.left_top(), pen::HEAD_TOP);
-    fill.colored_vertex(band.right_top(), pen::HEAD_TOP);
-    fill.colored_vertex(band.left_bottom(), pen::BG);
-    fill.colored_vertex(band.right_bottom(), pen::BG);
+    fill.colored_vertex(band.left_top(), pal().head_top);
+    fill.colored_vertex(band.right_top(), pal().head_top);
+    fill.colored_vertex(band.left_bottom(), pal().ground);
+    fill.colored_vertex(band.right_bottom(), pal().ground);
     fill.add_triangle(0, 1, 2);
     fill.add_triangle(1, 3, 2);
     pen.p.add(Shape::mesh(fill));
@@ -179,18 +180,18 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let mut chosen = Rect::NOTHING;
     for (i, name) in PLACES.iter().enumerate() {
         let lit = i == h.place;
-        let l = look(18.0, Face::Title, if lit { pen::TEXT } else { pen::TEXT_DIM });
+        let l = look(18.0, Face::Title, if lit { pal().on_plate } else { pal().text_dim });
         let w = pen.width(name, l) + 2.0 * PLATE_PAD * s;
         let r = Rect::from_min_size(pos2(x, band.top() + PLATE_TOP * s), vec2(w, PLATE_H * s));
         if lit {
             chosen = r;
             // A glow: two soft strokes under the edge.
             for (width, alpha) in [(9.0, 22.0), (4.5, 55.0)] {
-                let glow = pen::CYAN.gamma_multiply(alpha / 255.0 * flicker);
+                let glow = pal().accent.gamma_multiply(alpha / 255.0 * flicker);
                 pen.p.add(Shape::closed_line(plate(r), Stroke::new(width * s, glow)));
             }
-            let edge = Stroke::new(1.5 * s, pen::CYAN.gamma_multiply(flicker));
-            pen.p.add(Shape::convex_polygon(plate(r), pen::PLATE_LIT.gamma_multiply(flicker), edge));
+            let edge = Stroke::new(1.5 * s, pal().accent.gamma_multiply(flicker));
+            pen.p.add(Shape::convex_polygon(plate(r), pal().plate_lit.gamma_multiply(flicker), edge));
         } else {
             let edge = Stroke::new(1.5 * s, pen::white(41));
             pen.p.add(Shape::convex_polygon(plate(r), pen::white(8), edge));
@@ -226,13 +227,13 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
     let base = pen.centre_baseline(mid, grid::TEXT);
     let room = right - end - 24.0 * s;
     if let Some(banner) = h.banner {
-        let l = look(grid::TEXT, Face::Semi, pen::TEXT);
+        let l = look(grid::TEXT, Face::Semi, pal().text);
         let (from, _) = pen.text(banner, l, At::Right, right, base, Some(room), Role::Other, band);
         if hit(ui, "banner", 0, Rect::from_min_max(pos2(from, band.top()), pos2(right, band.bottom()))) {
             clicked = Some(Clicked::Banner);
         }
     } else if room > 40.0 * s {
-        let colour = if h.filtered { pen::TEXT_2 } else { pen::TEXT_DIM };
+        let colour = if h.filtered { pal().text_2 } else { pal().text_dim };
         let l = look(grid::TEXT, Face::Regular, colour);
         pen.text(h.who, l, At::Right, right, base, Some(room), Role::Value, band);
     }
@@ -247,11 +248,13 @@ mod tests {
 
     #[test]
     fn plate_names_read_on_their_plates() {
-        // (The header is opaque: white behind it changes nothing.)
-        for under in [pen::HEAD_TOP, pen::BG] {
-            assert!(over_white(pen::TEXT, &[under, pen::PLATE_LIT]) >= 4.5);
-            assert!(over_white(pen::TEXT_DIM, &[under, pen::white(8)]) >= 4.5);
-        }
+        crate::look::in_each(|_| {
+            // (The header is opaque: white behind it changes nothing.)
+            for under in [pal().head_top, pal().ground] {
+                assert!(over_white(pal().on_plate, &[under, pal().plate_lit]) >= 4.5);
+                assert!(over_white(pal().text_dim, &[under, pen::white(8)]) >= 4.5);
+            }
+        });
     }
 
     #[test]

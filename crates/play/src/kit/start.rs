@@ -7,11 +7,12 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Progress, StartPage};
 use super::{bar, hints, parts, Cx};
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Rect, Ui, UiBuilder};
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &StartPage, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
-    ui.painter().rect_filled(screen, 0.0, pen::BG);
+    ui.painter().rect_filled(screen, 0.0, pal().ground);
     let top = screen.top();
     let foot = screen.bottom() - grid::HINT_H * s;
     cx.foot = foot;
@@ -28,14 +29,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &StartPage, hint: hints::Bar,
     }
     let mut y = {
         let mut pen = Pen::new(ui, s, cx.log);
-        let heading = look(30.0, Face::Bold, pen::TEXT);
+        let heading = look(30.0, Face::Bold, pal().text);
         let base = top + grid::START_HEADING_BASE * s;
         pen.text(&page.heading, heading, At::Left, edge, base, Some(text_w), Role::Heading, column);
         let mut job = egui::text::LayoutJob::default();
         for (text, bold) in &page.lead {
             let l = match bold {
-                true => look(18.0, Face::Bold, pen::TEXT),
-                false => look(18.0, Face::Regular, pen::TEXT_2),
+                true => look(18.0, Face::Bold, pal().text),
+                false => look(18.0, Face::Regular, pal().text_2),
             };
             job.append(text, 0.0, pen.format(l));
         }
@@ -68,9 +69,9 @@ fn bar_and_lines(cx: &mut Cx, ui: &mut Ui, p: &Progress, r: Rect) {
     let track = Rect::from_min_size(r.min, vec2(r.width(), 6.0 * s));
     pen.fill(track, 3.0, pen::white(41));
     let done = track.width() * p.fraction.clamp(0.0, 1.0);
-    pen.fill(track.with_max_x(track.left() + done), 3.0, pen::CYAN);
-    let count = look(18.0, Face::Regular, pen::TEXT_2);
+    pen.fill(track.with_max_x(track.left() + done), 3.0, pal().accent);
+    let count = look(18.0, Face::Regular, pal().text_2);
     pen.text(&p.count, count, At::Left, r.left(), r.top() + 36.0 * s, Some(r.width()), Role::Value, r);
-    let note = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let note = look(grid::TEXT, Face::Regular, pal().text_dim);
     pen.text(&p.note, note, At::Left, r.left(), r.top() + 64.0 * s, Some(r.width()), Role::Other, r);
 }

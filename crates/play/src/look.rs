@@ -1,0 +1,242 @@
+//! The launcher's and the menus' colours, by name (docs/launcher-looks.md).
+//! Every part takes its colours from [`pal`]; no part has a colour of its own.
+//! The default look is the constant [`DEFAULT`]; another look is its
+//! `look.txt` laid over it.
+//!
+//! The current palette is per thread: the UI sets it before it draws, and a
+//! test of one look never sees another's.
+
+// (Until a look can be chosen, only the tests read one from its file.)
+#![allow(dead_code)]
+
+use egui::Color32;
+use std::cell::Cell;
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(r, g, b, a)
+}
+
+/// `colour`'s own red, green and blue, at `a` of 255. (For an opaque colour,
+/// or white.)
+pub fn at(colour: Color32, a: u8) -> Color32 {
+    let [r, g, b, _] = colour.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+macro_rules! palette {
+    ($($(#[$doc:meta])* $field:ident, $key:literal, $default:expr;)*) => {
+        /// The colours of a look.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Palette {
+            $($(#[$doc])* pub $field: Color32,)*
+        }
+
+        /// The default look.
+        pub const DEFAULT: Palette = Palette { $($field: $default,)* };
+
+        impl Palette {
+            /// The colour `look.txt` calls `key`.
+            fn named(&mut self, key: &str) -> Option<&mut Color32> {
+                match key {
+                    $($key => Some(&mut self.$field),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+palette! {
+    /// The window behind everything.
+    ground, "ground", rgb(4, 6, 11);
+    /// Side panels, menus, the hint bar.
+    panel, "panel", rgba(8, 12, 22, 247);
+    /// Where a panel meets the scene.
+    panel_edge, "panel-edge", rgba(34, 229, 255, 89);
+    /// The top of the header's shade (its foot is `ground`).
+    head_top, "head-top", rgb(7, 11, 20);
+    /// A small box over the scene (a question).
+    boxed, "box", rgb(10, 15, 27);
+    /// The deepest card: the dock, the game page's screen.
+    deep, "deep", rgb(6, 9, 16);
+    /// Behind a thumbnail that isn't there.
+    well, "well", rgb(20, 27, 44);
+    /// Behind a poster that isn't there.
+    blank, "blank", rgb(12, 18, 32);
+    text, "text", rgb(255, 255, 255);
+    text_2, "text-2", rgb(211, 218, 232);
+    text_dim, "text-dim", rgb(154, 166, 189);
+    /// An unavailable item.
+    text_off, "text-off", rgb(110, 118, 135);
+    /// Dark text on a bright fill (a chip's letter, a selected segment).
+    ink, "ink", rgb(4, 6, 11);
+    /// Highlights: values, rings, a selected segment. Text and shapes.
+    accent, "accent", rgb(34, 229, 255);
+    accent_light, "accent-light", rgb(143, 243, 255);
+    /// The main button's fill.
+    primary, "primary", rgb(31, 107, 255);
+    primary_hover, "primary-hover", rgb(60, 130, 255);
+    /// A raised element on a panel (a pill, a button).
+    raised, "raised", Color32::from_rgba_premultiplied(20, 20, 20, 20);
+    /// The lit plate's fill or tint, and the text on it.
+    plate_lit, "plate-lit", rgba(34, 229, 255, 31);
+    on_plate, "on-plate", rgb(255, 255, 255);
+    /// An unlit plate's outline.
+    plate_edge, "plate-edge", rgba(255, 255, 255, 41);
+    /// Progress lines, arrows, small marks: shapes only.
+    mark, "mark", rgb(34, 229, 255);
+    /// The header's rail, and its lit piece.
+    rail, "rail", rgba(255, 42, 61, 140);
+    rail_lit, "rail-lit", rgb(255, 42, 61);
+    /// The offset block behind a chosen part, where a look draws one.
+    block, "block", rgb(255, 42, 61);
+    /// The horizon.
+    floor, "floor", Color32::TRANSPARENT;
+    floor_2, "floor-2", Color32::TRANSPARENT;
+    floor_line, "floor-line", rgb(34, 229, 255);
+    horizon_line, "horizon-line", rgba(34, 229, 255, 153);
+    dots, "dots", Color32::TRANSPARENT;
+    /// The chosen screen's outline.
+    screen_edge, "screen-edge", rgba(255, 255, 255, 59);
+    /// A cabinet drawing's faces (top, towards the player, side, glass) and
+    /// its lines.
+    cab_top, "cab-top", rgb(0x2b, 0x34, 0x47);
+    cab_front, "cab-front", rgb(0x1b, 0x22, 0x31);
+    cab_side, "cab-side", rgb(0x11, 0x16, 0x20);
+    cab_glass, "cab-glass", rgb(0x07, 0x09, 0x0e);
+    cab_line, "cab-line", rgb(0xdf, 0xe5, 0xf0);
+}
+
+impl Palette {
+    /// The text colour, thinned: hairlines and hover fills. (White at `a` in
+    /// the default look.)
+    pub fn light(&self, a: u8) -> Color32 {
+        at(self.text, a)
+    }
+
+    pub fn accent_at(&self, a: u8) -> Color32 {
+        at(self.accent, a)
+    }
+
+    pub fn primary_at(&self, a: u8) -> Color32 {
+        at(self.primary, a)
+    }
+
+    pub fn ground_at(&self, a: u8) -> Color32 {
+        at(self.ground, a)
+    }
+
+    pub fn panel_at(&self, a: u8) -> Color32 {
+        at(self.panel, a)
+    }
+
+    pub fn deep_at(&self, a: u8) -> Color32 {
+        at(self.deep, a)
+    }
+
+    pub fn rail_at(&self, a: u8) -> Color32 {
+        at(self.rail_lit, a)
+    }
+
+    pub fn cabinet(&self) -> [Color32; 4] {
+        [self.cab_top, self.cab_front, self.cab_side, self.cab_glass]
+    }
+}
+
+thread_local! {
+    static CURRENT: Cell<Palette> = const { Cell::new(DEFAULT) };
+}
+
+/// The current look's colours.
+pub fn pal() -> Palette {
+    CURRENT.get()
+}
+
+/// Draw with `palette` from here on, on this thread.
+pub fn set(palette: Palette) {
+    CURRENT.set(palette);
+}
+
+/// A colour as `look.txt` writes it: `#rrggbb`, with `at N%` after it for
+/// opacity. What follows a comma (an edge's width) is not the colour's.
+fn colour(value: &str) -> Option<Color32> {
+    let value = value.split(',').next()?.trim();
+    let (hex, opacity) = match value.split_once(" at ") {
+        Some((hex, p)) => (hex.trim(), p.trim().strip_suffix('%')?.parse::<f32>().ok()?),
+        None => (value, 100.0),
+    };
+    let hex = hex.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    let a = (opacity.clamp(0.0, 100.0) * 2.55).round() as u8;
+    Some(Color32::from_rgba_unmultiplied(part(0)?, part(2)?, part(4)?, a))
+}
+
+/// The `[colours]` and `[cabinet]` of a `look.txt` over the default look, and
+/// what of it could not be used (each is left as the default has it).
+pub fn palette_of(text: &str) -> (Palette, Vec<String>) {
+    let mut palette = DEFAULT;
+    let mut warnings = Vec::new();
+    let mut colours = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            colours = line == "[colours]" || line == "[cabinet]";
+        } else if colours && !line.is_empty() && !line.starts_with('#') {
+            let Some((key, value)) = line.split_once('=') else {
+                warnings.push(format!("not \"name = value\": {line}"));
+                continue;
+            };
+            match (palette.named(key.trim()), colour(value.trim())) {
+                (Some(slot), Some(c)) => *slot = c,
+                (None, _) => warnings.push(format!("no colour is called {}", key.trim())),
+                (_, None) => warnings.push(format!("not a colour: {line}")),
+            }
+        }
+    }
+    (palette, warnings)
+}
+
+/// The Three inks look's file.
+pub const THREE_INKS: &str = include_str!("../../../assets/looks/three-inks/look.txt");
+
+/// Run `check` once in each look that is built in, naming it.
+#[cfg(test)]
+pub fn in_each(check: impl Fn(&str)) {
+    for (name, palette) in [("default", DEFAULT), ("three-inks", palette_of(THREE_INKS).0)] {
+        set(palette);
+        check(name);
+    }
+    set(DEFAULT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_three_inks_file_is_read_whole() {
+        let (palette, warnings) = palette_of(THREE_INKS);
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(palette.text, rgb(0xf3, 0xe6, 0xc8));
+        assert_eq!(palette.plate_edge, rgba(0xf3, 0xe6, 0xc8, 140));
+        assert_eq!(palette.cab_line, palette.text);
+        assert_ne!(palette.ground, DEFAULT.ground);
+    }
+
+    #[test]
+    fn a_colour_that_cannot_be_read_keeps_the_default() {
+        let (palette, warnings) = palette_of("[colours]\ntext = cream\nnothing = #000000\nink = #010203");
+        assert_eq!((palette.text, palette.ink), (DEFAULT.text, rgb(1, 2, 3)));
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[test]
+    fn thinned_white_is_egui_white() {
+        for a in [8, 20, 26, 140, 255] {
+            assert_eq!(DEFAULT.light(a), Color32::from_white_alpha(a));
+        }
+    }
+}

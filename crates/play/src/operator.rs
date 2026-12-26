@@ -8,9 +8,10 @@
 //! reaching the game's usual bindings; B ends the mode. The keyboard has
 //! F1 and F2 all the time. The rest of the pad is the game's.
 
+use crate::look::pal;
 use std::time::{Duration, Instant};
 
-use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Order};
+use egui::{pos2, vec2, Align2, FontFamily, FontId, Order};
 use romset::operator::{Operator, OperatorNav};
 
 use crate::pad::Event;
@@ -120,7 +121,7 @@ pub fn paint(ctx: &egui::Context, mode: &Mode, picture: Option<[f32; 4]>) {
         .fixed_pos(pos2(pic.center().x, pic.bottom() - 18.0 * s))
         .show(ctx, |ui| {
             egui::Frame::NONE
-                .fill(Color32::from_rgba_unmultiplied(4, 6, 11, 246))
+                .fill(pal().ground_at(246))
                 .corner_radius(14.0 * s)
                 .inner_margin(egui::Margin::symmetric((18.0 * s) as i8, (10.0 * s) as i8))
                 .show(ui, |ui| {
@@ -136,7 +137,7 @@ pub fn paint(ctx: &egui::Context, mode: &Mode, picture: Option<[f32; 4]>) {
                                 ui.label(
                                     egui::RichText::new(lead)
                                         .font(FontId::new(16.0 * s, FontFamily::Proportional))
-                                        .color(theme::TEXT_2),
+                                        .color(pal().text_2),
                                 );
                             }
                             theme::chips(ui, &chips);
@@ -144,7 +145,7 @@ pub fn paint(ctx: &egui::Context, mode: &Mode, picture: Option<[f32; 4]>) {
                         ui.label(
                             egui::RichText::new(second)
                                 .font(FontId::new(13.0 * s, FontFamily::Proportional))
-                                .color(theme::TEXT_DIM),
+                                .color(pal().text_dim),
                         );
                     });
                 });

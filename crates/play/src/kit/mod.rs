@@ -28,8 +28,9 @@ mod event;
 mod example;
 mod field;
 pub mod front;
+use crate::look::pal;
 #[cfg(test)]
-pub use front::LINE_SHADE;
+pub use front::line_shade;
 #[cfg(test)]
 pub mod gallery;
 pub mod game;
@@ -710,7 +711,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
             if matches!(layout, Layout::Under) {
                 // (The caller's own bar would show through this one.)
-                ui.painter().rect_filled(foot, 0.0, pen::BG);
+                ui.painter().rect_filled(foot, 0.0, pal().ground);
             }
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }

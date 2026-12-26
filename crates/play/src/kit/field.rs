@@ -5,6 +5,7 @@
 use super::log::{self, Role};
 use super::pen::{self, look, Face, Pen};
 use super::Cx;
+use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Ui, UiBuilder};
 
 /// The field's egui id for the row or list `owner`.
@@ -27,7 +28,7 @@ pub(super) fn field(
     within: Rect,
 ) -> bool {
     let font = egui::FontId::new(size * cx.s, egui::FontFamily::Proportional);
-    let g = Pen::new(ui, cx.s, cx.log).p.layout_no_wrap("Ag".into(), font.clone(), pen::TEXT);
+    let g = Pen::new(ui, cx.s, cx.log).p.layout_no_wrap("Ag".into(), font.clone(), pal().text);
     let rect = Rect::from_min_size(pos2(left, baseline - pen::first_baseline(&g)), vec2(width, g.size().y));
     // A child that takes no room: the row has its place already.
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
@@ -40,7 +41,7 @@ pub(super) fn field(
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
         .font(font)
-        .text_color(look(size, Face::Regular, pen::TEXT).colour)
+        .text_color(look(size, Face::Regular, pal().text).colour)
         .desired_width(width)
         .show(&mut child);
     if cfg!(test) {

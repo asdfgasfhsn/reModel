@@ -15,6 +15,7 @@ use super::poster::{self, Tile};
 use super::spec::Tab;
 use super::{Cx, Kit, Press, Source};
 use crate::launcher::Nav;
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId, Ui};
 
 /// The filters' band and the Wall's name line, design points, the Wall's
@@ -289,8 +290,13 @@ fn place(cx: &mut Cx, ui: &mut Ui, body: &Body, pane: Rect, edges: (f32, f32), o
         Body::Settings => {
             let s = cx.s;
             let pen = Pen::new(ui, s, cx.log);
-            pen.p.rect_filled(pane.shrink(1.0), 0.0, pen::PANEL);
-            pen.p.rect_stroke(pane.shrink(1.0), 0.0, egui::Stroke::new(1.0, pen::EDGE), egui::StrokeKind::Inside);
+            pen.p.rect_filled(pane.shrink(1.0), 0.0, pal().panel);
+            pen.p.rect_stroke(
+                pane.shrink(1.0),
+                0.0,
+                egui::Stroke::new(1.0, pal().panel_edge),
+                egui::StrokeKind::Inside,
+            );
         }
     }
 }
@@ -299,11 +305,11 @@ fn together(cx: &mut Cx, ui: &mut Ui, t: &Together, pane: Rect, (left, right): (
     let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
     let mut base = pane.top() + 52.0 * s;
-    let title = look(30.0, Face::Bold, pen::TEXT);
+    let title = look(30.0, Face::Bold, pal().text);
     pen.text("Play together", title, At::Left, left, base, Some(right - left), Role::Other, pane);
     base += 40.0 * s;
     for line in &t.lines {
-        let l = look(18.0, Face::Regular, pen::TEXT_2);
+        let l = look(18.0, Face::Regular, pal().text_2);
         pen.text(line, l, At::Left, left, base, Some(right - left), Role::Other, pane);
         base += 32.0 * s;
     }
@@ -313,7 +319,7 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
     let s = cx.s;
     let (left, right) = grid::frame(full, s);
     let pen = Pen::new(ui, s, cx.log);
-    let text = |t: &str| pen.width(t, look(grid::TEXT, Face::Regular, pen::TEXT_2));
+    let text = |t: &str| pen.width(t, look(grid::TEXT, Face::Regular, pal().text_2));
     // The kit's own measure of an entry, and its gap between two.
     let wide = |h: &Hint| pen.cap_width(&h.cap) + 7.0 * s + text(&h.what) + 20.0 * s;
     // Too many, or too wide: what only says how to move goes, the first first.
@@ -355,7 +361,9 @@ fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colou
 }
 
 /// Behind the Wall's name line.
-pub const LINE_SHADE: Color32 = Color32::from_rgba_premultiplied(3, 5, 9, 204);
+pub fn line_shade() -> Color32 {
+    pal().ground_at(204)
+}
 
 /// The chosen game's picture in `full`: the preview, or until there is one
 /// its cover over a blurred copy.
@@ -377,7 +385,7 @@ pub(super) fn picture(cx: &mut Cx, ui: &mut Ui, c: &Channel, full: Rect) {
             None => {
                 let s = cx.s;
                 let mut pen = Pen::new(ui, s, cx.log);
-                let mut job = pen.job(&item.title, look(32.0, Face::Title, pen::TEXT));
+                let mut job = pen.job(&item.title, look(32.0, Face::Title, pal().text));
                 job.halign = egui::Align::Center;
                 let g = pen.wrapped(job, full.width() * 0.7, 3);
                 let at = pos2(full.center().x, full.center().y - g.size().y / 2.0);
@@ -527,7 +535,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     let line = Rect::from_min_max(pos2(left, bottom + 4.0 * s), pos2(right, bottom + (4.0 + LINE_H) * s));
     let base = pen.centre_baseline(line.center().y, 18.0);
     if n == 0 {
-        let l = look(18.0, Face::Regular, pen::TEXT_DIM);
+        let l = look(18.0, Face::Regular, pal().text_dim);
         pen.text("No games here.", l, At::Left, left, base, None, Role::Other, line);
         return;
     }
@@ -535,15 +543,15 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     // them.
     let shade = pen.p.add(Shape::Noop);
     let mut said = left;
-    let name = look(18.0, Face::Bold, pen::TEXT);
+    let name = look(18.0, Face::Bold, pal().text);
     let (_, end) = pen.text(&w.line.0, name, At::Left, left, base, Some(right - left), Role::Other, line);
     let rest = right - end - 14.0 * s;
     if rest > 60.0 * s {
-        let facts = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let facts = look(grid::TEXT, Face::Regular, pal().text_dim);
         said = pen.text(&w.line.1, facts, At::Left, end + 14.0 * s, base, Some(rest), Role::Value, line).1;
     }
     let behind = line.with_min_x(left - 16.0 * s).with_max_x(said.max(end) + 24.0 * s).expand2(vec2(0.0, 4.0 * s));
-    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, LINE_SHADE).with_blur_width(8.0 * s);
+    let soft = egui::epaint::RectShape::filled(behind, 6.0 * s, line_shade()).with_blur_width(8.0 * s);
     pen.p.set(shade, soft);
 }
 
@@ -554,12 +562,14 @@ mod tests {
 
     #[test]
     fn text_over_a_white_picture_reads() {
-        for fill in [pen::PANEL] {
-            for text in [pen::TEXT, pen::TEXT_2, pen::TEXT_DIM] {
-                assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
+        crate::look::in_each(|_| {
+            for fill in [pal().panel] {
+                for text in [pal().text, pal().text_2, pal().text_dim] {
+                    assert!(over_white(text, &[fill]) >= 4.5, "{text:?} on {fill:?}: {}", over_white(text, &[fill]));
+                }
+                assert!(over_white(pal().accent, &[fill]) >= 3.0, "symbols on {fill:?}");
+                assert!(fill.a() < 255, "still see-through");
             }
-            assert!(over_white(pen::CYAN, &[fill]) >= 3.0, "symbols on {fill:?}");
-            assert!(fill.a() < 255, "still see-through");
-        }
+        });
     }
 }
