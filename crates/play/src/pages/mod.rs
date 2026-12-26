@@ -266,7 +266,8 @@ impl Out {
         }
         // A game's sheet says it beside the name.
         if let Some(game) = title(cx.view).filter(|_| cx.view.inherit.is_some()) {
-            if !keys.is_empty() && row.unavailable.is_none() {
+            // (Coins are the cabinet's: Settings has no such row.)
+            if !keys.is_empty() && keys != ["free_play"] && row.unavailable.is_none() {
                 row.beside = Some(match () {
                     _ if cx.own(keys) => (true, format!("Only for {game}")),
                     _ => match cx.wider(keys) {
