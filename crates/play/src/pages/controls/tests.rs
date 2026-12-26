@@ -760,8 +760,9 @@ fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
     s.save_at(Some("daytona"), Scope::Game("daytona"), &["wheel_dead"], &GameSettings::default(), false).unwrap();
     d.page.refresh(&mut s, Some("daytona"));
     let out = d.act(Event::Remove("steer_feel".into()));
-    assert_eq!(out[0], Outcome::Drop(kind, vec!["steer_feel", "steer_turn"]));
-    assert!(words(&out).contains("the setting for driving games"), "{out:?}");
+    // Over a game the kind's line stays, for the other driving games.
+    assert_eq!(out[0], Outcome::Own(vec!["steer_feel", "steer_turn"]));
+    assert!(words(&out).contains("for this game only"), "{out:?}");
     let out = d.act(Event::Remove("wheel_dead".into()));
     assert_eq!(out[0], Outcome::Drop(Scope::Game("daytona"), vec!["wheel_dead"]));
     assert!(words(&out).contains("this game's own setting"), "{out:?}");

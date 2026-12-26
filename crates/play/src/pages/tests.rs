@@ -47,6 +47,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
     let cheats = [CheatRow { label: "Infinite time".into(), on: true }];
     let inherit = Inherit {
         system: GameSettings::default(),
+        plain: GameSettings::default(),
         own: scene.own,
         origins: [crate::settings::Source::Default; KEYS.len()],
         wider: [None; KEYS.len()],
@@ -421,6 +422,7 @@ fn all_of_its_own() -> Settings {
 
 pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
     let system = s.system_for("daytona");
+    let plain = s.system_for("");
     let origins = s.resolve("daytona").1;
     let own =
         std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes("daytona", KEYS[i]));
@@ -431,7 +433,7 @@ pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
         let at = *scopes.iter().find(|x| matches!(x, Scope::Cabinet(_)) && origins[i] == Source::Cabinet)?;
         s.says_at(at, KEYS[i]).then_some(at)
     });
-    Inherit { system, own, origins, wider }
+    Inherit { system, plain, own, origins, wider }
 }
 
 /// `key` pressed and let go (egui takes a second press for a repeat else).
@@ -667,6 +669,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
     let preset = KEYS.iter().position(|k| *k == "preset").unwrap();
     let mut inherit = Inherit {
         system: GameSettings::default(),
+        plain: GameSettings::default(),
         own: [false; KEYS.len()],
         origins: [crate::settings::Source::Default; KEYS.len()],
         wider: [None; KEYS.len()],

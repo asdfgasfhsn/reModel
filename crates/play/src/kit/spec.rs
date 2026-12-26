@@ -220,6 +220,8 @@ pub struct Row {
     /// In a game's sheet, beside the name: whether the value is the game's
     /// (marked), and where it comes from.
     pub beside: Option<(bool, String)>,
+    /// What X does here, where it is not "Follow Settings".
+    pub takes: Option<String>,
     /// Why it can't be changed now; shown in place of the value.
     pub unavailable: Option<String>,
     /// The detail panel's help for this row.

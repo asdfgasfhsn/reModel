@@ -21,6 +21,11 @@ pub(super) enum Todo {
         keys: Vec<&'static str>,
         what: String,
     },
+    /// Keep these values as the game's own.
+    Own {
+        values: Box<GameSettings>,
+        keys: Vec<&'static str>,
+    },
     /// One value of the comic look taken back: `values` has the look without
     /// it; `empty`: nothing but what is inherited is left.
     Look {
@@ -112,6 +117,20 @@ impl Pages {
                     Ok(saved) => {
                         println!("settings      {}: {} removed", scope.name(), saved.written.join(", "));
                         self.removed(vec![saved], Some(what));
+                    }
+                    Err(e) => {
+                        self.undo.clear();
+                        self.say("Failed:", format!("settings not saved: {e}"));
+                    }
+                }
+            }
+            Todo::Own { values, keys } => {
+                let Some(scope) = set.and_then(own) else { return false };
+                match settings.save_at(set, scope, &keys, &values, false) {
+                    Ok(saved) => {
+                        println!("settings      {}: {} (Settings' value)", scope.name(), saved.written.join(", "));
+                        self.undo = vec![saved];
+                        self.say("Saved", "Settings' value, for this game only".into());
                     }
                     Err(e) => {
                         self.undo.clear();

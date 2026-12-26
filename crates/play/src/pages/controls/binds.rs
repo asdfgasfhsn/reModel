@@ -361,6 +361,20 @@ impl Bind {
         self.mine || self.kinds && self.class != ClassSel::Named
     }
 
+    /// The line is the game's own.
+    pub fn mine(&self) -> bool {
+        self.mine
+    }
+
+    /// Give the game reModel's default here as its own line, where the kind
+    /// of cabinet says otherwise: the kind's line stays.
+    pub fn take_default(&self, v: &mut View) {
+        if let Some(s) = self.slot(v.b) {
+            let plain = Bindings::defaults(v.b.controls());
+            v.joy.own_default(self.class, s, v.b, &plain);
+        }
+    }
+
     /// Where: "Driving games".
     pub fn where_set(&self, kind: Option<Cabinet>) -> String {
         if self.mine {

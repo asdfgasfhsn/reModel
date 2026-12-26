@@ -4070,8 +4070,11 @@ The pages run along the top (LB and RB, Q and E, or a click change page). The
 focused row's description is in the panel beside the list. Left and right
 change a row, and a list opens with A. A game's row whose value is set for that
 game, its kind of cabinet or games like it is marked with that place. **X** on a
-pad, **S** or **Del** on the keyboard, hands a marked row back to what it
-follows. After that the message has **Undo** (Ctrl+Z, a click, or View while
+pad, **S** or **Del** on the keyboard, takes a marked row back. In Game
+settings it only ever changes that game: a row the game has its own value for
+goes back to what it follows, and a row set for its kind of cabinet ("Set for
+driving games") gets Settings' value as the game's own, while the other
+driving games keep theirs (a binding gets reModel's default). After that the message has **Undo** (Ctrl+Z, a click, or View while
 the message shows; View acts when let go, so View with Start only closes the
 menu), which puts the settings files back as they were, until something else is
 changed.

@@ -2945,7 +2945,8 @@ impl Play {
             })?;
             self.settings.says_at(at, KEYS[i]).then_some(at)
         });
-        menu::Inherit { system, own, origins: self.sources, wider }
+        let plain = self.settings.system_for("");
+        menu::Inherit { system, plain, own, origins: self.sources, wider }
     }
 
     /// What System settings' pages say besides the settings: the folders,

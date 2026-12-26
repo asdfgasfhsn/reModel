@@ -173,7 +173,7 @@ fn find<'a>(rows: &'a [Found], id: &str) -> &'a Found {
 #[test]
 fn del_takes_a_value_from_where_it_is_marked_and_undo_puts_it_back() {
     let dir = folder("save-for-del");
-    for (id, file) in [("light", "daytona/settings.txt"), ("pedal_dead", "scopes/kind-driving.txt")] {
+    for (id, file) in [("light", "daytona/settings.txt"), ("pedal_dead", "daytona/settings.txt")] {
         seed(&dir);
         let mut p = Player::new(&dir, From::Game);
         let rows = p.rows();
@@ -187,6 +187,30 @@ fn del_takes_a_value_from_where_it_is_marked_and_undo_puts_it_back() {
         assert_eq!(p.pages.undo.len(), 1, "{id}");
         p.frame(Some(egui::Key::Z), egui::Modifiers::COMMAND);
         assert_eq!(files(&dir), before, "{id}: undone");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// X in a game's settings on a value the kind of cabinet sets: this game gets
+/// Settings' value as its own, and the other driving games keep theirs.
+#[test]
+fn del_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
+    let dir = folder("del-kind");
+    for id in ["light", "pedal_dead"] {
+        seed(&dir);
+        let mut p = Player::new(&dir, From::Game);
+        let kind = |p: &mut Player| (p.s.resolve("srallyc").0.pedal_dead, p.s.resolve("srallyc").0.gamma);
+        let others = kind(&mut p);
+        // (The game's own line goes first; then the kind's is what counts.)
+        let rows = p.rows();
+        p.go(find(&rows, id));
+        for _ in 0..3 {
+            p.frame(Some(egui::Key::Delete), Default::default());
+            p.idle();
+            p.go(find(&rows, id));
+        }
+        assert_eq!(files(&dir)["scopes/kind-driving.txt"], SEED[2].1, "{id}");
+        assert_eq!(kind(&mut p), others, "{id}");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -155,6 +155,9 @@ pub struct Prefs<'a> {
 pub struct Inherit {
     /// The settings the game would play with if it had none of its own.
     pub system: GameSettings,
+    /// What Settings itself says, without the kind of cabinet's or the
+    /// board's: what X gives a game where one of those is in the way.
+    pub plain: GameSettings,
     /// Each setting (`KEYS` order) the game has its own value for.
     pub own: [bool; KEYS.len()],
     /// Where each setting's value comes from (`KEYS` order).

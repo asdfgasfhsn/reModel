@@ -1759,6 +1759,24 @@ impl Joy {
         b.set(s, Value::Inputs(all));
     }
 
+    /// A game's own line for a slot, set to what `plain` (reModel's own
+    /// defaults) has there for this class.
+    pub fn own_default(&mut self, class: ClassSel, s: Slot, b: &mut Bindings, plain: &Bindings) {
+        let value = match plain.get(s) {
+            Some(Value::Inputs(d)) => {
+                let now = b.get(s).map_or(Vec::new(), |v| v.inputs().to_vec());
+                let key = class == ClassSel::Keyboard;
+                let other: Vec<Input> = now.into_iter().filter(|i| matches!(i, Input::Key(_)) != key).collect();
+                let mine = Joy::of_class(class, d);
+                Value::Inputs(if key { [mine, other].concat() } else { [other, mine].concat() })
+            }
+            Some(v) => v.clone(),
+            None => return,
+        };
+        b.set(s, value);
+        self.changed(Scope::Game, b);
+    }
+
     /// [`Joy::reset_own`] for a slot that has no role.
     pub fn reset_slot(&mut self, class: ClassSel, s: Slot, b: &mut Bindings) {
         Joy::reset_own(class, b, s);

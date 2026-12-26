@@ -251,6 +251,20 @@ impl Out {
             // The mark and the line name the place the value comes from.
             let place = if cx.own(keys) { Some("This game".to_string()) } else { cx.wider(keys).map(place_name) };
             row.changed = place;
+            // (Over a game's own settings X only ever changes this game.)
+            if let Some(i) = cx.view.inherit.filter(|_| row.changed.is_some()) {
+                let under = keys.iter().find_map(|k| i.wider(k));
+                row.takes = match () {
+                    // Its own goes: what lies under it counts again.
+                    _ if cx.own(keys) => {
+                        let differs = |k: &&str| i.system.get(k) != i.plain.get(k);
+                        under
+                            .filter(|_| keys.iter().any(differs))
+                            .map(|s| format!("Follow {}", place_name(s).to_lowercase()))
+                    }
+                    _ => Some("Use Settings' value here".to_string()),
+                };
+            }
         }
         if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = match () {
@@ -1365,6 +1379,16 @@ impl Pages {
                     self.dropped.extend(keys.into_iter().map(|k| (scope, k)));
                     self.stale = true;
                 }
+                Outcome::Own(keys) => {
+                    if let Some(inherit) = view.inherit {
+                        let mut values = Box::new(settings.clone());
+                        for k in &keys {
+                            values.set(k, &inherit.plain.get(k));
+                        }
+                        self.todo = Some(Todo::Own { values, keys });
+                        self.stale = true;
+                    }
+                }
                 Outcome::SaveDevices => self.save_devices = true,
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
@@ -1581,15 +1605,30 @@ impl Pages {
                         let keys = if w.keys.first() == Some(&"preset") { &w.keys[..1] } else { w.keys };
                         keys.iter().find_map(|k| inherit.wider(k))
                     };
-                    let what = match wider {
-                        Some(s) => format!("the setting for {}", place_name(s).to_lowercase()),
-                        None => "this game's own setting".into(),
-                    };
+                    // A value the kind of cabinet (or the board) sets is
+                    // the other games' too: this game gets Settings' as
+                    // its own instead.
+                    if wider.is_some() {
+                        let keys = if w.keys.first() == Some(&"preset") { &w.keys[..1] } else { w.keys };
+                        let mut values = Box::new(target.s.clone());
+                        for k in keys {
+                            if *k == "look_tuning" {
+                                match inherit.plain.look_tuning.get(&id) {
+                                    Some(v) => values.look_tuning.insert(id.clone(), v.clone()),
+                                    None => values.look_tuning.remove(&id),
+                                };
+                            } else {
+                                values.set(k, &inherit.plain.get(k));
+                            }
+                        }
+                        self.todo = Some(Todo::Own { values, keys: keys.to_vec() });
+                        continue;
+                    }
                     match w.keys {
                         [] => continue,
                         // One key holds every value of the look: only this
                         // row's goes back.
-                        ["look_tuning"] if wider.is_none() => {
+                        ["look_tuning"] => {
                             let mut values = Box::new(target.s.clone());
                             match inherit.system.look_tuning.get(&id) {
                                 Some(v) => values.look_tuning.insert(id.clone(), v.clone()),
@@ -1600,7 +1639,10 @@ impl Pages {
                         }
                         // Taken out, not written back: the value is then
                         // what the layers under it give.
-                        keys => self.todo = Some(Todo::Remove { scope: wider, keys: keys.to_vec(), what }),
+                        keys => {
+                            let what = "this game's own setting".into();
+                            self.todo = Some(Todo::Remove { scope: None, keys: keys.to_vec(), what });
+                        }
                     }
                     continue;
                 }

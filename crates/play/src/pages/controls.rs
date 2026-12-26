@@ -91,6 +91,9 @@ pub enum Outcome {
     Keep(Vec<&'static str>),
     /// Say nothing of these settings any more where they are set.
     Drop(Scope, Vec<&'static str>),
+    /// Give the game Settings' values for these as its own: the kind's or
+    /// board's line they come from stays.
+    Own(Vec<&'static str>),
     /// What is known of the devices was changed: save it (once a slider is let
     /// go).
     SaveDevices,
@@ -203,6 +206,8 @@ pub struct Controls {
     offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
     places: BTreeMap<&'static str, Place>,
+    /// The page is one game's ([`Controls::refresh`]): X changes only it.
+    of_game: bool,
     /// The screen was opened: which tab is not chosen yet.
     choose: bool,
     /// A notice was given and not looked at; the device it named, if one.
@@ -238,6 +243,7 @@ impl Controls {
     /// (It goes through every game: not for every frame.)
     pub fn refresh(&mut self, settings: &mut crate::settings::Settings, set: Option<&str>) {
         self.places.clear();
+        self.of_game = set.is_some();
         for key in tune::KEYS {
             if let Some(place) = settings.winner(set, STAND_IN, key) {
                 self.places.insert(key, place);
@@ -739,6 +745,14 @@ impl Controls {
             Event::Remove(id) if self.row(&id, v).is_some() => {
                 if let Some(r) = self.row(&id, v).filter(Bind::changed) {
                     self.quiet(v.joy);
+                    // Over a game, a line of the kind's is the other games'
+                    // too: this one gets the default as its own.
+                    if v.game.is_some() && !r.mine() {
+                        r.take_default(v);
+                        let mut out = save(v);
+                        out.push(toast("removed", "Saved:", "the default, for this game only".into()));
+                        return out;
+                    }
                     r.act(Opt::Default, v);
                     let mut out = save(v);
                     out.push(toast("removed", "Removed:", r.where_set(v.b.kind())));
