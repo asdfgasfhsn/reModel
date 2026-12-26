@@ -3291,11 +3291,12 @@ impl Play {
                 }
                 None => None,
             };
+            let held = if kept_roms.is_some() { " (held since the preview)" } else { "" };
             let roms = match kept_roms {
                 Some(roms) => roms,
                 None => romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?,
             };
-            println!("roms          {}: {}", game.id, roms.sources_summary());
+            println!("roms          {}: {}{held}", game.id, roms.sources_summary());
             let linked = match players {
                 0 | 1 => None,
                 n => Some(
