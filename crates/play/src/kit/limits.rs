@@ -103,6 +103,11 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
         let mut rows: Vec<&Row> = Vec::new();
         let at = match &screen.layout {
             Layout::Under => "under".to_string(),
+            Layout::Seats(p) => {
+                rows.extend(p.seats.iter().flat_map(|s| &s.rows));
+                many(&mut out, "players page", "seats", p.seats.len(), 4);
+                "seats".to_string()
+            }
             Layout::Start(p) => {
                 rows.extend(p.rows.iter().filter_map(super::row_of));
                 many(&mut out, "start page", "rows", rows.len(), PAGE_ROWS);

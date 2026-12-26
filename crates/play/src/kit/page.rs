@@ -92,7 +92,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.
-fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
+pub(super) fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
     let (left, right) = grid::frame(r, s);
     let mut x = left;

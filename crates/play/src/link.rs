@@ -410,6 +410,12 @@ pub struct Cell {
 /// Space left between the views and round the window's edge (pixels).
 const GAP: u32 = 3;
 
+/// Whether two machines' pictures stand one above the other in `win`.
+pub fn stacked(win: (u32, u32), layout: Layout) -> bool {
+    let (cells, _) = cells(2, win, layout);
+    cells[0].x == cells[1].x
+}
+
 /// The window's `w` x `h` pixels divided for `n` machines: a cell for each,
 /// and for three the fourth quadrant, empty.
 pub fn cells(n: usize, win: (u32, u32), layout: Layout) -> (Vec<Cell>, Option<Cell>) {

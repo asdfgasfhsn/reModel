@@ -1,7 +1,7 @@
 # The settings kit
 
 reModel's settings screens and in-game menus are built from one closed set:
-**5 layouts, 8 rows and 23 parts** (`crates/play/src/kit/`). A page is data;
+**7 layouts, 8 rows and 23 parts** (`crates/play/src/kit/`). A page is data;
 it holds no drawing code. The kit draws it, moves the focus, writes the hint
 bar, handles pad, keys and mouse, and reports what the player did. No page
 of the player uses it yet; they move onto it step by step.
@@ -24,6 +24,7 @@ but no window and no ROM.
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
+| Players (`Layout::Seats`) | who plays which seat: 1 to 4 cards where the pictures are, a line and one button | anything that is not a seat |
 
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
@@ -163,6 +164,21 @@ refuses a larger number.
   moves as the focus does. A stepper shows its arrows only while chosen.
 - **Switch**: a box with 2 padding, the chosen side white with dark text.
 - **Slider**: a track 4 high, filled in white, and an upright bar 6 by 18.
+
+## The Players page
+
+`Layout::Seats` (`kit/seats.rs`, filled by `launcher/players.rs`) has the
+settings bar, the frame's text edges, a line, the cards, a line and one button
+(`Button(0)`, `Kit::focus(seats::GO)`) over the hint bar, which names A and B
+only. A card has a small square in the seat's colour, its place, the device's
+name (large), a line about it and a square that lights while it is pressed, and
+its rows (`Row::action`, so `Activate`). The cards stand where the players'
+pictures or places are: one centred and large (up to 820 x 470), two side by
+side, three or four two by two with the fourth place of three left empty; in
+the two by two the rows stack at the right with the first on the name's line.
+Left and right go to the card beside, up and down through a card's rows, then
+to the card above or below and on to the button. The caller's overlay (a list)
+asks where to move. A kit drawn over another kit's screen is `Kit::on_top()`.
 
 ## Events
 
@@ -335,8 +351,7 @@ listed, and a page gets a picture through `Page::figure`.
 
 A side panel too full to fit (the pause menu with a stopped wheel force) closes
 up instead of scrolling: the gaps at the rules first, then between rows, then
-the version line goes. The Players screen draws its own seat cards inside the
-kit's bar, button and hint bar (`kit/bare.rs`).
+the version line goes.
 
 The game page (`kit/game.rs`, filled by `launcher/gamepage.rs`) keeps the
 Showcase scene behind it: the horizon, the picture's light beside it and on the

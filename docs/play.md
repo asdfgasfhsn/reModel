@@ -2668,14 +2668,23 @@ seat.
   UUID, and a **known pad returns to the seat it had** when it is connected
   again (if that is free). A seat that was left stays free: nothing puts a
   pad or the keyboard back by itself.
+- **One player.** With one seat the screen chooses only which controller
+  rumbles: the one in P1, or, with none there, the one last used. Every pad that
+  holds no seat and the keyboard still play. A press on another pad takes P1
+  (and whoever held it, the keyboard included, takes the next free seat, which
+  a two-player game then sees); **Follow the controller in use** frees P1 and
+  gives it back to the keyboard. It is reached over a paused one-player game
+  with two or more pads connected (Game settings > Players > Rumble
+  controller); starting a one-player game asks nothing.
 - **Joining.** On the Players screen, and in a link game, the first button press
   of a pad that holds no seat takes the next free one (the seat it had if it is
   free); that press is the join, never the game's or the screen's. The
   keyboard, once it has left, comes back with **J** (to the selected seat if free)
-  or a click on an empty seat. **Leaving** (X, Delete) frees the selected seat
-  and forgets who held it; **moving** (LB RB, Q E) swaps the selected seat's
-  device with its neighbour's (or moves it to an empty seat). An unplugged pad frees its seat,
-  but it is remembered there.
+  or **Use the keyboard here** on an empty seat. **Leaving** (the row, X or
+  Delete) frees the seat and forgets who held it; **moving** swaps the seat's
+  device with another's, or moves it to an empty one (the row; LB RB and Q E go
+  to the neighbouring seat). An unplugged pad frees its seat, but it is
+  remembered there.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`, `pltkids`, `rchase2`,
   the light-gun games ...): seat N drives the game's player-N controls. The
@@ -2701,23 +2710,27 @@ seat.
   machine here: the seats are not read, as before).
 
 The **Players screen** has the settings screen's bar ("Players", the game at
-the right), a line saying what the seats are ("One cabinet · 2 players. ...")
-and a card per seat: the number in the seat's colour (P1
-cyan, P2 red, P3 yellow, P4 green), the side of the cabinet ("Left side",
-"Right side") or the machine ("Car 3 · bottom left"), and the device holding
-it: the keyboard (with the game's keys), or the pad with its name and how it is
-connected ("Wired", "Wireless · 80%"), and a lamp that lights while that device
-is used (press a button to find which pad is whose). An empty seat is dashed
-and says "Press a button on a controller" ("Press to join" on a narrow card). Under them a line says
-"Ready." (or "1 of 2 seats held. A seat with no controller plays nothing.";
-"3 of 4 seats held. Empty seats' cars stay on the grid."), and the button
-starts the game: **Play**, or **Start, N players** for Play together (always as
-many machines as were chosen); from the Esc menu it is **Done**. The hint bar:
-LB RB (Q E) move my seat, X (Delete) leave seat, A (Enter) play, B (Esc) back.
-Left and right choose a seat, down the button. It is opened from the game page
-(**Players** for a cabinet; each count under **Play together**) and over a
-running game (Esc menu > Game settings > Controls > Players, to swap who is P1
-without leaving), and from the home screen's Settings → Controls → Players → Seats (for the game selected on the launcher).
+the right), a line saying what the seats are ("One cabinet, two players.") and
+a card per seat: a small square in the seat's colour (P1 cyan, P2 red, P3
+yellow, P4 green), where it plays ("Left side", "Bottom left"), "Player N", and
+the device holding it in large letters: the keyboard (with the game's keys), or
+the pad with its name and how it is connected ("Wired", "Wireless · 80%"), and
+a square that lights while that device is used (press a button to find which
+pad is whose). An empty seat says "Press a button on a controller". Two seats
+stand side by side; three or four two by two, where their pictures are (with
+three, the bottom right is empty). The rows of a card: **Move to the right
+side** (with two) or **Move…** (with three or four: a list of the other places,
+saying who is there), **Leave this seat**, and on an empty one **Use the
+keyboard here**. Under the cards a line says who is in ("Everyone is in.", "1
+of 2 seats taken. Nobody plays the right side.", "3 of 4 seats taken. An empty
+seat's car stays on the grid."), and the button starts the game: **Play**, or
+**Start, N players** for Play together (always as many machines as were
+chosen); from the pause menu it is **Done**. The focus starts on the button, so
+one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
+(Delete) and J work without being listed. It is opened from the game page
+(**Players** for a cabinet; each count under **Play together**), over a running
+game (Game settings > Players, to swap who is P1 without leaving), and from the
+home screen's Settings for the game selected on the launcher.
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and

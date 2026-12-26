@@ -10,6 +10,41 @@ pub struct Screen {
     pub over: Option<Over>,
 }
 
+/// Who plays which seat: one to four cards.
+#[derive(Clone, Debug, Default)]
+pub struct SeatsPage {
+    /// At the bar's right: whom it is about.
+    pub who: String,
+    pub lead: String,
+    /// In the order of their places: left to right, then down.
+    pub seats: Vec<SeatCard>,
+    pub status: String,
+    /// The button at the status line's end ([`Event::Button`] 0).
+    pub button: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatCard {
+    /// "Left side", "Bottom left".
+    pub place: String,
+    pub player: String,
+    pub colour: egui::Color32,
+    /// What holds the seat.
+    pub device: Option<SeatDevice>,
+    /// What an empty seat says: two lines.
+    pub ask: (String, String),
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatDevice {
+    pub name: String,
+    pub detail: String,
+    /// It is being pressed, and the words for that and for not.
+    pub lit: bool,
+    pub pressed: (String, String),
+}
+
 /// A button of the game's page.
 #[derive(Clone, Debug)]
 pub struct GameAction {
@@ -86,6 +121,7 @@ pub enum Layout {
     Game(Box<GameView>),
     Dock(Dock),
     Steps(Steps),
+    Seats(Box<SeatsPage>),
 }
 
 /// L1: the Esc menu and its short pages, docked on the right.
