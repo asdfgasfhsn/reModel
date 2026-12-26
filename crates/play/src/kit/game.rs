@@ -217,7 +217,9 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
             let mut pen = Pen::new(ui, s, cx.log);
             let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
             let base = hero.bottom() - 10.0 * s;
-            pen.text(&page.cabinet, dim, At::Centre, r.center().x, base, Some(side), Role::Other, within);
+            // (The kind's name may be wider than a small drawing.)
+            let wide_enough = side.max(130.0 * s);
+            pen.text(&page.cabinet, dim, At::Centre, r.center().x, base, Some(wide_enough), Role::Other, within);
             free = r.left() - 12.0 * s;
         }
         let w = side * 2.0 / 3.0;
