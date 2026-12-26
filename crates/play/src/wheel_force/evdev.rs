@@ -22,6 +22,12 @@ fn slot(e: Effect) -> usize {
     }
 }
 
+/// A failed call into the log, and on as it was (its code says what it is).
+fn said(what: &str, e: io::Error) -> io::Error {
+    println!("wheel force   evdev: {what} failed: {e}");
+    e
+}
+
 fn data(p: Params) -> FFEffectData {
     let condition = |coefficient: i16, saturation: u16| {
         let c = FFCondition {
@@ -63,6 +69,7 @@ impl Evdev {
             }
         })?;
         let device = RawDevice::from_fd(OwnedFd::from(file)).map_err(|e| format!("{at}: {e}"))?;
+        println!("wheel force   evdev: opened {at}");
         Ok(Evdev { effects: [None, None], device })
     }
 }
@@ -96,16 +103,16 @@ impl Backend for Evdev {
     fn upload(&mut self, p: Params) -> io::Result<()> {
         let at = &mut self.effects[slot(p.effect())];
         match at {
-            Some(e) => e.update(data(p)),
+            Some(e) => e.update(data(p)).map_err(|e| said("changing an effect", e)),
             None => {
-                *at = Some(self.device.upload_ff_effect(data(p))?);
+                *at = Some(self.device.upload_ff_effect(data(p)).map_err(|e| said("uploading an effect", e))?);
                 Ok(())
             }
         }
     }
 
     fn play(&mut self, e: Effect) -> io::Result<()> {
-        self.effects[slot(e)].as_mut().map_or(Ok(()), |e| e.play(1))
+        self.effects[slot(e)].as_mut().map_or(Ok(()), |e| e.play(1).map_err(|e| said("playing an effect", e)))
     }
 
     fn stop(&mut self, e: Effect) -> io::Result<()> {

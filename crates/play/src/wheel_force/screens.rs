@@ -166,6 +166,14 @@ impl Force {
         }
         let Some((_, rx, got)) = &mut self.screens.probe else { return Offer::Ready(None) };
         if let Some(found) = rx.as_ref().and_then(|r| r.try_recv().ok()) {
+            match &found {
+                Ok(c) => println!(
+                    "wheel force   looked at the wheel: constant force {}, {} effects",
+                    if c.constant { "yes" } else { "no" },
+                    c.effects
+                ),
+                Err(e) => println!("wheel force   looked at the wheel: {e}"),
+            }
             (*got, *rx) = (Some(found), None);
         }
         match got {
@@ -336,23 +344,24 @@ impl Force {
         match run.poll(now, at, self.focused) {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),
-            Err(Failed::Open(e)) => run.stage = Stage::Failed(format!("The wheel could not be opened: {e}.")),
+            Err(Failed::Open(e)) => run.fail(format!("The wheel could not be opened: {e}.")),
             Err(Failed::Panic) => {
                 (self.held, self.broken) = (Some(Cause::Error), true);
                 self.ended(Ended::Broken);
             }
             Err(Failed::Unsafe(why)) => {
-                run.stage = Stage::Failed(format!("Wheel force is off: {why}."));
+                run.fail(format!("Wheel force is off: {why}."));
                 self.held = Some(Cause::Error);
             }
             Err(Failed::Upload(e)) => {
-                run.stage = Stage::Failed(format!("The wheel refused a command: {e}."));
+                run.fail(format!("The wheel refused a command: {e}."));
                 self.held = Some(Cause::Error);
             }
         }
     }
 
     fn ended(&mut self, why: Ended) {
+        println!("wheel force   test ended: {why:?}");
         self.end_run();
         self.screens.ended = Some(why);
     }
@@ -430,7 +439,7 @@ impl Force {
         match run.stage {
             Stage::Before => run.go_on(now),
             Stage::Direction if stops => self.ended(Ended::Stopped),
-            Stage::Direction => run.again(now),
+            Stage::Direction => run.wheel_pressed(now),
             // (Not before the push is on, as for a key.)
             Stage::StopKey if matches!(run.push, Push::Holding(_) | Push::Rested) => self.screens.pressed = Some(e),
             Stage::StopKey => {}

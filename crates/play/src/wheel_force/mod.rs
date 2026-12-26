@@ -34,7 +34,7 @@ pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
 pub use engine::{Cause, Limits, State, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
-pub use run::{Push, Stage, WARNING};
+pub use run::{Push, Seen as Saw, Stage, WARNING};
 pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;

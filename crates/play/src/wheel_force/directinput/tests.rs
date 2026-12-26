@@ -43,6 +43,8 @@ struct World {
     pulled: bool,
     /// A property set while acquired.
     wrong: bool,
+    /// The queries of state, gain and status fail with this.
+    mute_queries: Option<Hr>,
 }
 
 #[derive(Clone)]
@@ -127,6 +129,16 @@ impl Di for Fake {
     }
     fn stop_all(&mut self) -> Result<(), Hr> {
         self.effect(Call::StopAll)
+    }
+    fn state(&mut self) -> Result<u32, Hr> {
+        // (Actuators and power on.)
+        self.world().mute_queries.map_or(Ok(0x50), Err)
+    }
+    fn gain(&mut self) -> Result<u32, Hr> {
+        self.world().mute_queries.map_or(Ok(10_000), Err)
+    }
+    fn status(&mut self, _: Effect) -> Result<u32, Hr> {
+        self.world().mute_queries.map_or(Ok(1), Err)
     }
     fn position(&mut self) -> Result<f32, Hr> {
         let w = self.world();
@@ -580,4 +592,26 @@ fn f4_windows_starts_at_5_percent_and_no_centring() {
     assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
     let t = crate::wheel_force::Saved::default().tune_for(windows);
     assert_eq!((t.strength, t.centring), (5, 0));
+}
+
+#[test]
+fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
+    for failing in [None, Some(Hr::NOT_EXCLUSIVE)] {
+        let fake = Fake::new(false, Some(true));
+        fake.world().mute_queries = failing;
+        LOGGED.with_borrow_mut(Vec::clear);
+        let mut wheel = DiWheel::new(fake);
+        wheel.acquire().unwrap();
+        wheel.upload(Params::Constant { direction: 0x4000, level: 3000 }).unwrap();
+        wheel.play(Effect::Constant).unwrap();
+        wheel.play(Effect::Constant).unwrap();
+        let log = LOGGED.with_borrow(|l| l.join("\n"));
+        let wanted: [&str; 2] = match failing {
+            None => ["gain 10000 of 10000, state 0x00000050 (actuators on, power on)", "constant force: playing;"],
+            Some(_) => ["gain not read (0x80040205)", "constant force: status not read (0x80040205)"],
+        };
+        assert!(wanted.iter().all(|w| log.contains(w)), "{log}");
+        assert_eq!(log.matches("constant force:").count(), 2 - 1, "said once: {log}");
+        assert!(wheel.position().is_some_and(|p| p.is_ok()), "still ours");
+    }
 }

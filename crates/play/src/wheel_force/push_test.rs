@@ -5,6 +5,8 @@ use super::engine::PULSE_MAX;
 
 /// A step is taken when the last moved nothing the player or the axis saw.
 const LEVELS: [f32; 3] = [0.10, 0.15, PULSE_MAX];
+/// How the test fails when nothing was felt or seen at any strength.
+pub const NOT_MOVED: &str = "the wheel did not move";
 /// The axis itself answers past this.
 pub const MOVED_DEGREES: f32 = 2.0;
 
@@ -88,7 +90,7 @@ impl PushTest {
             self.level += 1;
             self.step = match LEVELS.get(self.level) {
                 Some(&level) => Step::Pulse { side, level },
-                None => Step::Failed("the wheel did not move"),
+                None => Step::Failed(NOT_MOVED),
             };
             return;
         };

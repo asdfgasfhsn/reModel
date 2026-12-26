@@ -10,7 +10,7 @@ use crate::kit::spec::{
 };
 use crate::kit::Value;
 use crate::wheel_force::{
-    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
+    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Saw, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
 };
 use romset::bindings::Capture as Pressed;
 use romset::bindings::Input;
@@ -22,6 +22,8 @@ const CENTRING: &str = "wheel-centring";
 const STOP: &str = "wheel-stop";
 const TEST: &str = "wheel-test";
 const STATUS: &str = "wheel-status";
+/// The direction step's row that asks for the same push once more.
+pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
 
@@ -34,6 +36,16 @@ fn scope(os: &str) -> String {
         format!("Experimental, never tried on a real wheel: only {}.", title())
     } else {
         format!("Experimental: only {} sends forces so far.", title())
+    }
+}
+
+/// What to check after a test in which the wheel never moved. (G29: the one
+/// wheel reported so far.)
+fn what_to_check(os: &str) -> [&'static str; 3] {
+    if os == "windows" {
+        ["On a G29, the switch at PS4", "G HUB running, its strength up", "Then plug the wheel in again"]
+    } else {
+        ["On a G29, the switch at PS3", "No other program turning its strength down", "Then plug the wheel in again"]
     }
 }
 
@@ -518,11 +530,15 @@ impl Controls {
             }
         }
         self.stop_step = v.force.run().is_some_and(|r| r.stage == Stage::StopKey);
-        // (The direction step starts where Enter raises no strength: on "Push
-        // again", not on the row above the buttons.)
-        let direction = v.force.run().is_some_and(|r| r.stage == Stage::Direction);
-        if direction && !std::mem::replace(&mut self.direction, true) {
-            out.push(Outcome::FocusButton(2));
+        // (The direction step's focus is where Enter raises no strength, on
+        // "Push again", until a push is seen to have moved nothing: then on
+        // "I felt nothing".)
+        let direction = v.force.run().filter(|r| r.stage == Stage::Direction).map(|r| r.seen());
+        if direction.is_some() && direction != self.direction {
+            out.push(match direction {
+                Some(Some(Saw::Still)) => Outcome::FocusButton(2),
+                _ => Outcome::Focus(AGAIN.into()),
+            });
         }
         self.direction = direction;
         out
@@ -551,7 +567,7 @@ impl Controls {
             (Stage::Before, 0) => run.go_on(now),
             (Stage::Direction, 0) => run.answer(Some(Side::Left), now),
             (Stage::Direction, 1) => run.answer(Some(Side::Right), now),
-            (Stage::Direction, 2) => run.again(now),
+            (Stage::Direction, 2) => run.answer(None, now),
             (Stage::StopKey, 1) => run.again(now),
             (Stage::Strength, 0) => run.try_it(now),
             (Stage::Strength, 1) => {
@@ -570,14 +586,14 @@ impl Controls {
         Vec::new()
     }
 
-    /// The row "I felt nothing".
-    pub(super) fn felt_nothing(&mut self, id: &str, v: &mut View) -> bool {
-        if id != "wheel-nothing" {
+    /// The row "Push again".
+    pub(super) fn push_again(&mut self, id: &str, v: &mut View) -> bool {
+        if id != AGAIN {
             return false;
         }
         let now = v.now;
         if let Some(run) = v.force.run_mut() {
-            run.answer(None, now);
+            run.again(now);
         }
         true
     }
@@ -621,12 +637,16 @@ impl Controls {
         match &run.stage {
             Stage::Before => {
                 s.prompt = "The wheel will move by itself".into();
-                s.lead = format!(
-                    "Two short pushes, starting at 10% of this wheel's strength and never over {}. Each comes {} \
-                     seconds after a warning.",
-                    percent(PULSE_MAX),
-                    WARNING.as_secs()
-                );
+                s.lead = if run.ready() {
+                    format!(
+                        "Two short pushes, starting at 10% of this wheel's strength and never over {}. Each comes \
+                         {} seconds after a warning.",
+                        percent(PULSE_MAX),
+                        WARNING.as_secs()
+                    )
+                } else {
+                    "Opening the wheel. Go on works once it is open.".into()
+                };
                 let rules = [
                     "Both hands on the rim",
                     "Thumbs outside the spokes",
@@ -681,10 +701,31 @@ impl Controls {
                 s.warn = first == Some(Side::Right);
                 // (Only where a turn answers.)
                 let why = "Bring the wheel back to the middle, then turn it.";
+                let unsent = "That push was not sent to the wheel. It comes again.";
+                let top = test.level() >= PULSE_MAX;
+                let told = run.seen().and_then(|seen| match seen {
+                    Saw::Moved => None,
+                    Saw::Unread => Some(
+                        "reModel can't see the wheel's position. Say which way it pushed, or choose I felt nothing.",
+                    ),
+                    Saw::Still if run.repeated => Some(
+                        "reModel saw no movement. Press a wheel button again for a stronger push, or choose I felt \
+                         nothing.",
+                    ),
+                    Saw::Still if top => {
+                        Some("reModel saw no movement. If you felt none either, choose I felt nothing.")
+                    }
+                    Saw::Still => Some(
+                        "reModel saw no movement. If you felt none either, choose I felt nothing: the next push is \
+                         stronger.",
+                    ),
+                });
                 s.lead = match pushes {
+                    Some(p) if run.unsent => format!("{unsent} {p}"),
                     Some(p) if run.uncounted => format!("{why} {p}"),
                     Some(p) => p,
                     None if run.uncounted => why.into(),
+                    None if told.is_some() => told.unwrap_or_default().into(),
                     None if s.warn => "The first push went right, not left, so this wheel may be reversed. This one \
                                        is the other way: say which way it really goes."
                         .into(),
@@ -695,20 +736,24 @@ impl Controls {
                     Some(Side::Left) => "went left",
                     Some(Side::Right) => "went right: reversed",
                 };
-                let nothing = Row::action("wheel-nothing", "I felt nothing", "", false)
-                    .help("The next push is a little stronger, up to a limit.");
+                let again = Row::action(AGAIN, "Push again", "", false).help("The same push once more.");
                 s.columns = vec![
-                    vec![meters, StepBlock::Rows(Group::new("", vec![Entry::Row(nothing)]))],
+                    vec![meters, StepBlock::Rows(Group::new("", vec![Entry::Row(again)]))],
                     vec![found(vec![
                         info("first", "First push", went),
                         info("second", "Second push", if second { "waiting" } else { "" }),
                         info("level", "Strength of this push", &percent(test.level())),
                     ])],
                 ];
-                s.buttons = buttons(&["It went left", "It went right", "Push again"]);
+                s.buttons = buttons(&["It went left", "It went right", "I felt nothing"]);
                 s.note = LEAVING.into();
                 s.arrows = Some("Answer");
-                s.also = vec![("Any wheel button", "Push again")];
+                // (What a wheel button does, as [`FirstRun::wheel_pressed`].)
+                s.also = match (run.seen(), run.repeated) {
+                    (Some(Saw::Still), true) => vec![("Any wheel button", "Stronger push")],
+                    (Some(Saw::Unread), true) => Vec::new(),
+                    _ => vec![("Any wheel button", "Push again")],
+                };
                 if run.turns {
                     s.also.insert(0, ("Turn the wheel", "Answer"));
                 }
@@ -775,6 +820,12 @@ impl Controls {
                 let so_far =
                     vec![info("direction", "Direction", "not found"), info("force", "Wheel force", "Off, not tested")];
                 s.columns = vec![vec![found(so_far)]];
+                if run.unmoved {
+                    let lines = what_to_check(v.force.system());
+                    let check = lines.iter().enumerate();
+                    let check = check.map(|(i, t)| info(&format!("check{i}"), t, "")).collect();
+                    s.columns.push(vec![StepBlock::Rows(Group::new("What to check", check))]);
+                }
                 s.buttons = buttons(&["Start again", "Stop here"]);
                 s.note = "Nothing was turned on.".into();
                 s.aside = String::new();

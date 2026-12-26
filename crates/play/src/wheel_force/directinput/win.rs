@@ -299,6 +299,24 @@ impl Di for Win {
         unsafe { self.device.SendForceFeedbackCommand(DISFFC_STOPALL) }.map_err(hr)
     }
 
+    fn state(&mut self) -> Result<u32, Hr> {
+        let mut flags = 0u32;
+        unsafe { self.device.GetForceFeedbackState(&mut flags) }.map_err(hr)?;
+        Ok(flags)
+    }
+
+    fn gain(&mut self) -> Result<u32, Hr> {
+        let mut p = DIPROPDWORD { diph: header::<DIPROPDWORD>(0, DIPH_DEVICE), dwData: 0 };
+        unsafe { self.device.GetProperty(prop(DIPROP_FFGAIN), (&raw mut p).cast()) }.map_err(hr)?;
+        Ok(p.dwData)
+    }
+
+    fn status(&mut self, e: Effect) -> Result<u32, Hr> {
+        let mut flags = 0u32;
+        unsafe { self.effect(e)?.GetEffectStatus(&mut flags) }.map_err(hr)?;
+        Ok(flags)
+    }
+
     fn position(&mut self) -> Result<f32, Hr> {
         let mut x = 0i32;
         unsafe {
