@@ -2084,8 +2084,9 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
   With none, it says how to make one.
 - **Controls**: what a gamepad's buttons, sticks and triggers do as the game
   comes, and **Change controls**.
-- **About**: how long you have played it, then what it is, how far the title is
-  (from [status.md](status.md)), its players and what sets this version apart.
+- **About**: how long you have played it, then what it is, how many can play
+  and how, and, for a version other than the title's main one, what sets it
+  apart. How far each title is stays in [status.md](status.md).
 - **Extras**: the picture style in use and the bezel.
 
 The hint bar says A with what is focused, LB RB **Section** and B **Back to
