@@ -23,6 +23,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Your name in a network game is "Player" until you change it**, not your computer account's name. A name already saved is kept: check it on a game page's Play together if it was never your choice.
 - **The Players screen is laid out like the seats**: one large card for one player, two side by side, three or four two by two where their pictures are. Each card has the controller's name in large letters and rows to move it, leave the seat or take it with the keyboard; one press still starts. Its hint bar lists only A and B; LB RB, X and J still work.
 - **Choosing which controller rumbles** in a one-player game: with two or more pads connected, Game settings > Players over the paused game.
+- **Your name can be typed with a pad**: A on it brings up an on-screen keyboard with letters, symbols and accented letters. A real keyboard and the mouse work on it too.
+- **A name in quote marks is kept** as typed in the settings file.
 - **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
 - **The launcher no longer freezes when a preview starts** (80 to 260 ms, each time): the game's machine is built and its state loaded on the preview's loading thread.
 - **The launcher does less each frame**: while the horizon stands still it is drawn once and copied, not drawn again under every preview frame.

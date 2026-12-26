@@ -1387,6 +1387,15 @@ pub fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
+/// `v` as written after "=": in quotes of its own where the reader would
+/// take `v`'s for quotes round it (a name in quote marks).
+fn quoted(v: &str) -> std::borrow::Cow<'_, str> {
+    match v.as_bytes() {
+        [q @ (b'"' | b'\''), .., e] if q == e => format!("\"{v}\"").into(),
+        _ => v.into(),
+    }
+}
+
 fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -1636,7 +1645,7 @@ impl Settings {
             self.game,
             self.recent.join(","),
             self.fullscreen,
-            self.player_name,
+            quoted(&self.player_name),
         );
         // (Only once there has been a view: a new library opens on all of it.)
         if let Some(view) = self.launcher_view {
@@ -3506,6 +3515,11 @@ mod tests {
         assert_eq!(Settings::parse(&s.text()).player_name, "Sam");
         // Not a game setting: it does not leak into the defaults for all games.
         assert!(!Settings::parse(&s.text()).defaults.contains_key("player_name"));
+        // The reader takes a value's own quotes off: a name's are kept.
+        for name in ["'Ace'", "\"Ace\"", "\"", "'"] {
+            s.player_name = name.into();
+            assert_eq!(Settings::parse(&s.text()).player_name, name);
+        }
         // A hand-edited name is cleaned like a typed one; an empty one is the default.
         assert_eq!(Settings::parse("player_name =   A very long name indeed  \n").player_name, "A very long name");
         assert_eq!(Settings::parse("player_name =\n").player_name, linknet::default_name());

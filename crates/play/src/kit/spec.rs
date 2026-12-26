@@ -275,6 +275,9 @@ pub struct Row {
     pub scope_line: Option<String>,
     /// What the hint bar says A does here, where "Open" says too little.
     pub accept_hint: Option<String>,
+    /// A Text row a pad can type into, on the on-screen keyboard: the most
+    /// characters it holds (0: a keyboard only).
+    pub keyboard: usize,
 }
 
 /// What sits at a row's right.
@@ -411,6 +414,13 @@ impl Row {
 
     pub fn text(id: &str, name: &str, value: &str) -> Row {
         Row::new(id, name, Control::Text { value: value.into() })
+    }
+
+    /// A pad's A on this Text row brings up the on-screen keyboard, which
+    /// holds `limit` characters.
+    pub fn keyboard(mut self, limit: usize) -> Row {
+        self.keyboard = limit;
+        self
     }
 
     pub fn info(id: &str, name: &str, value: &str) -> Row {

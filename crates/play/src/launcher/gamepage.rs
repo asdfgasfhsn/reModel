@@ -25,8 +25,6 @@ const CONTROLS: usize = 1;
 #[cfg(test)]
 const ABOUT: usize = 2;
 
-const NEEDS_KEYBOARD: &str = "Your name needs a keyboard.";
-
 const NO_SAVES: &str = "Quick save from the pause menu while you play, and the moment shows up here as a \
                         picture. reModel also keeps your place when you leave a game.";
 
@@ -327,7 +325,8 @@ fn together(info: &Info, name: &str) -> Screen {
     net.push(named(Row::link("host", "Host a network game", "")));
     net.push(named(Row::link("join", "Join a network game", "")));
     let name = if name.is_empty() { linknet::default_name() } else { name.to_string() };
-    let blocks = vec![here, net, vec![named(Row::text("name", "Your name", &name))]];
+    let row = Row::text("name", "Your name", &name).keyboard(linknet::MAX_NAME);
+    let blocks = vec![here, net, vec![named(row)]];
     let panel = SidePanel {
         game: super::wall::facts(info.game),
         heading: "Play together".into(),
@@ -475,17 +474,15 @@ impl Launcher {
             self.backing.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
             self.backing.show(ctx, &screen, &Input { deaf: true, ..Input::default() });
             screen = together(&info, &self.player_name);
-            // (A pad is told why A does nothing on the name.)
-            let on_name = self.pad_used && self.panel.focused_row(&screen) == Some("name");
-            if let (true, Screens::Side(panel)) = (on_name, &mut screen.layout) {
-                panel.version = NEEDS_KEYBOARD.into();
-            }
         }
         let typing = ctx.egui_wants_keyboard_input();
         let mut pad = Vec::new();
         let cont = view.cont.is_some_and(|c| c.game.id == game.id && c.from != Start::New);
+        let on_screen = self.panel.keyboard_up(ctx);
         for nav in navs.into_iter().filter(|_| !blocked) {
             match nav {
+                // (The on-screen keyboard takes every button: Start is its Done.)
+                other if on_screen => pad.push((other, false)),
                 Nav::Start | Nav::Settings if !typing => clicks.push(Click::Settings),
                 // Y on a game's page continues that game, never another.
                 Nav::Continue if cont => clicks.push(Click::Continue),
@@ -650,19 +647,168 @@ mod tests {
         assert_eq!((r.l.mode, r.selected()), (ViewMode::Wall, "stcc"));
     }
 
-    #[test]
-    fn a_pad_goes_past_the_name_and_is_told_it_needs_a_keyboard() {
+    /// Playing together, the pad on "Your name", `name` there.
+    fn on_the_name(name: &str) -> Rig {
         let mut r = rig("stcc");
+        r.l.player_name = name.into();
         r.l.open_page(Level::Together);
         r.frame(&[], Vec::new());
         // Up from the first row is round to the last: the name.
         r.press(1, Nav::Up);
-        assert!(r.l.panel.painted(NEEDS_KEYBOARD) && r.l.panel.painted("Your name"), "{:?}", r.texts());
         r.actions.clear();
+        r
+    }
+
+    /// The names asked to be kept.
+    fn named(r: &Rig) -> Vec<String> {
+        let name = |a: &Action| match a {
+            Action::SetPlayerName(n) => Some(n.clone()),
+            _ => None,
+        };
+        r.actions.iter().filter_map(name).collect()
+    }
+
+    fn walk(r: &mut Rig, navs: &[Nav]) {
+        for &nav in navs {
+            r.press(1, nav);
+        }
+    }
+
+    #[test]
+    fn a_pad_types_a_name_a_symbol_and_a_delete() {
+        use Nav::{Accept as A, Down, Left, Right, Up};
+        let mut r = on_the_name("Sam");
+        r.press(1, A);
+        assert_eq!(r.l.panel.typed(), Some("Sam"), "the sheet, with the old name");
+        // From "q": down to "a", which is a capital by itself and replaces the old name.
+        walk(&mut r, &[Down, A]);
+        assert_eq!(r.l.panel.typed(), Some("A"));
+        // "l", "e", "x".
+        walk(&mut r, &[Left, Left, A, Up, Right, Right, Right, Right, A, Down, Down, Left, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex"));
+        // RB: the symbols; X takes the one just typed back.
+        walk(&mut r, &[Nav::NextGroup, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex?"));
+        r.press(1, Nav::Saves);
+        assert_eq!(r.l.panel.typed(), Some("Alex"));
+        // "!" (down to the named keys, round to the top, one left), then Start.
+        walk(&mut r, &[Down, Down, Left, A]);
+        assert_eq!(r.l.panel.typed(), Some("Alex!"));
+        assert!(named(&r).is_empty());
+        r.press(1, Nav::Start);
+        assert_eq!(r.l.panel.typed(), None);
+        assert_eq!(named(&r), ["Alex!"]);
+        assert_eq!(r.l.player_name, "Alex!");
+        // Start was Done, not Settings, and the panel has its focus back.
+        assert!(r.actions.iter().all(|a| matches!(a, Action::SetPlayerName(_))), "{}", r.actions.len());
+        r.press(1, A);
+        assert_eq!(r.l.panel.typed(), Some("Alex!"));
+    }
+
+    #[test]
+    fn the_keys_named_on_the_sheet_work_from_their_keys_too() {
+        use Nav::{Accept as A, Down, Right};
+        let mut r = on_the_name("");
+        r.press(1, A);
+        // The named keys are under the last row of letters: Capitals, Space, Delete, the next page, Done.
+        walk(&mut r, &[Nav::Continue, A]);
+        // (Delete cleared the machine's name, so "q" is the first letter.)
+        let start = r.l.panel.typed().unwrap().to_string();
+        r.press(1, Nav::Saves).press(1, Nav::Saves);
+        assert!(r.l.panel.typed().unwrap().len() < start.len());
+        for _ in 0..linknet::MAX_NAME {
+            r.press(1, Nav::Saves);
+        }
+        assert_eq!(r.l.panel.typed(), Some(""));
+        // q, space, q: capitals after a space; LB turns that round.
+        walk(&mut r, &[A, Nav::Continue, Nav::PrevGroup, A]);
+        assert_eq!(r.l.panel.typed(), Some("Q q"));
+        // Down to the named keys (under "q": Capitals), then each in turn.
+        walk(&mut r, &[Down, Down, Down, A, Nav::Up, A, Down, Right, A, Right, A]);
+        assert_eq!(r.l.panel.typed(), Some("Q qZ"), "Capitals, \"z\" above it, Space, Delete");
+        walk(&mut r, &[Right, A]);
+        assert!(r.l.panel.painted("!"), "the symbols: {:?}", r.texts());
+        walk(&mut r, &[Right, A]);
+        assert_eq!(r.l.panel.typed(), None, "Done");
+        assert_eq!(named(&r), ["Q qZ"]);
+    }
+
+    #[test]
+    fn back_keeps_the_old_name() {
+        for back in [Nav::Back, Nav::View] {
+            let mut r = on_the_name("Sam");
+            r.press(1, Nav::Accept).press(1, Nav::Accept);
+            assert_eq!(r.l.panel.typed(), Some("Q"));
+            r.press(1, back);
+            assert_eq!(r.l.panel.typed(), None);
+            assert!(named(&r).is_empty() && r.l.player_name == "Sam");
+            // Still playing together, on the name.
+            assert_eq!(level(&r), Some(Level::Together), "{back:?}");
+            r.press(1, Nav::Accept);
+            assert_eq!(r.l.panel.typed(), Some("Sam"));
+        }
+    }
+
+    #[test]
+    fn an_emptied_name_is_saved_as_the_default() {
+        let mut r = on_the_name("Sam");
+        r.press(1, Nav::Accept).press(1, Nav::Saves);
+        assert_eq!(r.l.panel.typed(), Some(""));
+        r.press(1, Nav::Start);
+        // The player keeps linknet's default for an empty one.
+        assert_eq!(named(&r), [""]);
+        assert!(r.l.panel.painted(&linknet::default_name()), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn a_real_keyboard_types_into_the_sheet() {
+        let mut r = on_the_name("Sam");
         r.press(1, Nav::Accept);
-        assert!(r.actions.is_empty() && !r.l.panel.holds_keys(), "{}", r.actions.len());
-        r.press(1, Nav::Up).press(1, Nav::Accept);
-        assert!(matches!(r.actions.last(), Some(Action::NetJoin { .. })), "the row above the name");
+        // Letters the launcher has keys for (s, c, q, e) and a space are text here.
+        r.frame(&[], vec![egui::Event::Text("sc qe!".into())]);
+        assert_eq!(r.l.panel.typed(), Some("sc qe!"));
+        r.key(egui::Key::Backspace);
+        r.key(egui::Key::Tab);
+        r.frame(&[], vec![egui::Event::Paste("\tZoë\n".into())]);
+        assert_eq!(r.l.panel.typed(), Some("sc qeZoë"));
+        r.key(egui::Key::Enter);
+        assert_eq!(r.l.panel.typed(), None);
+        assert_eq!(named(&r), ["sc qeZoë"]);
+        assert!(r.actions.iter().all(|a| matches!(a, Action::SetPlayerName(_))), "{}", r.actions.len());
+        // And Esc is Back.
+        let mut r = on_the_name("Sam");
+        r.press(1, Nav::Accept);
+        r.frame(&[], vec![egui::Event::Text("x".into())]);
+        r.key(egui::Key::Escape);
+        assert_eq!(r.l.panel.typed(), None);
+        assert!(named(&r).is_empty() && r.l.player_name == "Sam");
+        assert_eq!(level(&r), Some(Level::Together));
+    }
+
+    #[test]
+    fn a_click_types_a_key_and_a_click_on_the_row_types_in_place() {
+        let mut r = on_the_name("Sam");
+        let click = |r: &mut Rig, text: &str| {
+            let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text}: {:?}", r.texts())).center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+            r.frame(&[], vec![button(true)]);
+            r.frame(&[], vec![button(false)]);
+            r.frame(&[], Vec::new());
+        };
+        r.press(1, Nav::Accept);
+        click(&mut r, "W");
+        click(&mut r, "Done");
+        assert_eq!(named(&r), ["W"]);
+        r.actions.clear();
+        click(&mut r, "W");
+        assert_eq!(r.l.panel.typed(), None, "no sheet for the mouse");
+        assert!(r.l.panel.holds_keys() && r.ctx.egui_wants_keyboard_input(), "typing in the row");
     }
 
     #[test]

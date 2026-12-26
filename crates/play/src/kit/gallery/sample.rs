@@ -1,6 +1,7 @@
 //! Made-up sample screens. None of it is a real game, device or setting.
 
 use super::super::front::{Body, Cap, Channel, Front, Hint as FrontHint, Item, LeftOff, Wall};
+use super::super::keyboard::Board;
 use super::super::poster::Tile;
 use super::super::spec::*;
 use super::super::{parts, rows, steps, Press, Source};
@@ -18,6 +19,7 @@ fn scene(name: &str, layout: Layout) -> Scene {
         source: Source::Pad,
         armed: None,
         typing: None,
+        board: None,
         open: None,
         toasts: Vec::new(),
         figure: None,
@@ -708,7 +710,34 @@ fn samples_of_everything() -> Vec<Scene> {
         toast("Failed:", "the folder could not be written.", None),
     ];
     out.push(toasts);
+    out.extend(keyboards());
     out
+}
+
+/// The on-screen keyboard over a side panel: its three pages, the old name
+/// selected, capitals pressed and a name at the limit.
+fn keyboards() -> Vec<Scene> {
+    let up = |name: &str, page: usize, text: &str, selected: bool, shift: bool| {
+        let row = Row::text("name", "Your name", "Sample").keyboard(16);
+        let panel = SidePanel {
+            game: GAME.into(),
+            heading: "Play together".into(),
+            blocks: vec![entries(vec![Row::link("host", "Host a network game", "")]), entries(vec![row])],
+            ..SidePanel::default()
+        };
+        let mut s = scene(name, Layout::Side(panel)).on("name");
+        let mut board = Board::new("name", "Your name", text, 16);
+        (board.page, board.selected, board.shift) = (page, selected, shift);
+        s.board = Some(board);
+        s
+    };
+    vec![
+        up("keyboard-letters", 0, "Alex", false, false),
+        up("keyboard-capitals", 0, "Sample", true, false),
+        up("keyboard-symbols", 1, "Alex ", false, false),
+        up("keyboard-accents", 2, "Zoë", false, true),
+        up("keyboard-full", 0, "WWWWWWWWWWWWWWWW", false, false).keys(),
+    ]
 }
 
 fn start_page(scanning: bool) -> StartPage {

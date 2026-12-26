@@ -986,7 +986,7 @@ impl Launcher {
                 }
             }
             Vec::new()
-        } else if ctx.egui_wants_keyboard_input() {
+        } else if ctx.egui_wants_keyboard_input() || self.panel.keyboard_up(ctx) {
             // Typing an address or a name: the keys are the text's.
             Vec::new()
         } else {

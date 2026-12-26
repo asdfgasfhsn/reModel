@@ -2107,9 +2107,30 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
 - **Extras**: the picture style in use and the bezel.
 
 The hint bar says A with what is focused, LB RB **Section** and B **Back to
-games**, and Y continues only this game. Your name, under Play together, is
-typed on a keyboard: a pad goes past it, and the list says so. A file that
-cannot be read is named beside the picture and Play is greyed out.
+games**, and Y continues only this game. A file that cannot be read is
+named beside the picture and Play is greyed out.
+
+**Your name**, under Play together, is what others see in a network game, up
+to 16 characters. With a keyboard or mouse you type it in its row (Enter
+keeps it, Esc drops it). A on a pad brings up an on-screen keyboard: QWERTY
+with a row of digits, a page of symbols and one of accented letters.
+
+| Pad | On the on-screen keyboard |
+|---|---|
+| D-pad or left stick | move, round at the ends of rows and columns; holding repeats |
+| A | type the lit key |
+| B | leave, keeping the old name |
+| X | delete |
+| Y | space |
+| LB | capitals (the other case than would come by itself) |
+| RB | the next page of keys: letters, symbols, accents |
+| Start | Done |
+
+The old name starts selected: the first letter replaces it and Delete clears
+it. The first letter, and one after a space, is a capital by itself. An empty
+name is saved as the default name. While it is up, a real keyboard types
+straight into it (Enter is Done, Esc leaves), and the keys take the mouse and
+touch.
 
 Two of the page's buttons are there only for some games:
 

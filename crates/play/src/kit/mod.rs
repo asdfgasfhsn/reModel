@@ -1,5 +1,5 @@
 //! The component kit for settings screens and in-game menus: 7 layouts, 8
-//! rows and 23 parts, and no others (docs/ui-kit.md). The launcher's two
+//! rows and 24 parts, and no others (docs/ui-kit.md). The launcher's two
 //! views ([`front`]) are drawn here too. A page is data
 //! ([`spec`]); the kit draws it, moves the focus, writes the hint bar and
 //! reports what the player did as [`Event`]s. It knows nothing about
@@ -34,6 +34,7 @@ pub mod gallery;
 pub mod game;
 mod grid;
 pub(crate) mod hints;
+mod keyboard;
 pub mod limits;
 mod log;
 pub mod marquee;
@@ -490,6 +491,13 @@ impl Kit {
         self.st.holds
     }
 
+    /// The on-screen keyboard is up: it has the keys, and every press of the
+    /// pad's, Start included, is to be passed to it.
+    pub fn keyboard_up(&self, ctx: &Context) -> bool {
+        // (A screen that was put away keeps no keyboard.)
+        self.st.board.is_some() && self.st.frame.is_some_and(|f| f + 1 >= ctx.cumulative_frame_nr())
+    }
+
     /// The screen was put away: the next [`Kit::show`] is a first frame
     /// again. Needed only where egui runs no frames in between; the kit
     /// notices the others itself.
@@ -497,6 +505,12 @@ impl Kit {
         self.st.frame = None;
         self.st.holds = false;
         self.st.drag = None;
+    }
+
+    /// What the on-screen keyboard holds, while it is up.
+    #[cfg(test)]
+    pub fn typed(&self) -> Option<&str> {
+        self.st.board.as_ref().map(|b| b.text.as_str())
     }
 
     /// Show a toast (one with the same id is replaced).
@@ -568,6 +582,7 @@ impl Kit {
             self.st.armed = None;
             self.st.typing = None;
             self.st.open = None;
+            self.st.board = None;
             self.st.listening = None;
             self.st.drag = None;
             self.st.trigger = None;
@@ -591,6 +606,7 @@ impl Kit {
             self.st.armed = None;
             self.st.typing = None;
             self.st.open = None;
+            self.st.board = None;
             self.st.drag = None;
             if was_step {
                 self.st.step_changed = time;
@@ -634,6 +650,8 @@ impl Kit {
             }
         }
 
+        // (The keyboard lies over the page for the whole of the frame it closes on.)
+        let board = self.st.board.is_some();
         let mut cx = Cx {
             st: &mut self.st,
             log: &mut self.log,
@@ -641,7 +659,7 @@ impl Kit {
             s,
             narrow,
             time,
-            covered: shown.is_some(),
+            covered: shown.is_some() || board,
             figure: None,
             dock: None,
             foot_rect: None,
@@ -693,18 +711,23 @@ impl Kit {
             }
         }
         let covered = shown.is_some();
+        let board_up = self.st.board.is_some();
         let listens = rows_of(layout).iter().any(|r| matches!(r.control, Control::Binding { listening: Some(_), .. }));
-        self.st.holds =
-            covered || self.st.open.is_some() || listens || self.st.typing.is_some() || self.st.armed.is_some();
+        self.st.holds = covered
+            || board_up
+            || self.st.open.is_some()
+            || listens
+            || self.st.typing.is_some()
+            || self.st.armed.is_some();
         let before = (self.st.focus.focused(), self.st.over.focused());
         // A covered page registers nothing: ending its focus would lose it.
         if covered {
             self.st.over.end();
-        } else {
+        } else if !board && !board_up {
             self.st.focus.end();
         }
         let waiting = self.st.armed.is_some() || self.st.listening.is_some();
-        let changed = before != (self.st.focus.focused(), self.st.over.focused());
+        let changed = before != (self.st.focus.focused(), self.st.over.focused()) || board != board_up;
         if changed || !out.is_empty() || !self.st.queued.is_empty() || self.st.open.is_some() != covered {
             ctx.request_repaint();
         }
@@ -753,7 +776,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         _ => None,
     };
     // While something lies over the page, the hint bar is drawn over it.
-    let under = if over.is_some() { hints::Bar::default() } else { bar.clone() };
+    let under = if over.is_some() || cx.st.board.is_some() { hints::Bar::default() } else { bar.clone() };
     match layout {
         Layout::Under => {}
         Layout::Start(p) => start::show(cx, ui, p, under, full),
@@ -796,6 +819,9 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             }
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
+    }
+    if cx.st.board.is_some() {
+        keyboard::show(cx, ui, full);
     }
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
@@ -927,6 +953,10 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
     // The press that brought the screen up, and any left over from before.
     if fresh {
+        return;
+    }
+    if cx.st.board.is_some() {
+        keyboard::input(cx, ctx, input);
         return;
     }
     let typing = cx.st.typing.is_some() || query;

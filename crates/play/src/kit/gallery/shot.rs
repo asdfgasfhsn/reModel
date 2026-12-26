@@ -209,6 +209,7 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
             source: crate::kit::Source::Keys,
             armed: None,
             typing: None,
+            board: None,
             open: None,
             toasts: Vec::new(),
             figure: None,

@@ -1,7 +1,7 @@
 # The settings kit
 
 reModel's settings screens and in-game menus are built from one closed set:
-**7 layouts, 8 rows and 23 parts** (`crates/play/src/kit/`). A page is data;
+**7 layouts, 8 rows and 24 parts** (`crates/play/src/kit/`). A page is data;
 it holds no drawing code. The kit draws it, moves the focus, writes the hint
 bar, handles pad, keys and mouse, and reports what the player did. No page
 of the player uses it yet; they move onto it step by step.
@@ -43,7 +43,7 @@ says so. `Steps::warn` puts the attention mark before the lead.
 | List | 7 or more choices, or names found at run time |
 | Link | go to a page or a task (chevron), or act now; a destructive one arms first |
 | Binding | one game input and what is set to it |
-| Text | a typed value (keyboard only) |
+| Text | a typed value (a keyboard; a pad too where the row asks for the on-screen one) |
 | Info | a read-only fact |
 
 Any row can be changed here (`changed`), one no game has a value of its own for
@@ -56,7 +56,7 @@ Section tabs, sub-tabs, group heading, preset cards, detail panel, live
 meter, device card, hint bar, key cap, button, attention mark, toast, overlay
 list, question, slot card, text block, busy, step header, dock cell, dock bar,
 dock chip, progress bar (`Progress`, on the start page: for work whose end is
-known; `busy` is for the rest). The hint bar, key caps and marks are the kit's own: a page cannot
+known; `busy` is for the rest), on-screen keyboard. The hint bar, key caps and marks are the kit's own: a page cannot
 set them. The **Poster tile**
 (`kit/poster.rs`) is a game's cover at 2:3, with its title where it has no
 cover of its own; `poster::fit` packs a wall of them.
@@ -65,6 +65,24 @@ The launcher's places are drawn by `kit/front.rs` from data, under the
 Marquee header, with the sub-tabs, hint bar and Poster tile. They are not a
 layout: a page cannot ask for them, and their focus is the launcher's chosen
 game, not a widget.
+
+## The on-screen keyboard
+
+`kit/keyboard.rs`. A Text row built with `Row::keyboard(limit)` brings it up on
+a pad's A; a click, a tap or Enter types in the row as before. Done gives the
+row's `Set` with what was typed (trailing space cut, possibly empty: the page
+chooses what that means); B and Esc give nothing. A page does nothing else but
+pass the pad's presses on, Start included, while `Kit::keyboard_up`, and read no
+keys of its own then.
+
+- A sheet over the page: the row's name, the text with "n of limit", ten keys a
+  row (four rows of characters, then Capitals, Space, Delete, the next page and
+  Done) and its own hint bar. The keys that a pad button presses show its cap.
+- Three pages of keys, the same size: letters and digits, symbols, accented
+  letters. Every character is one `linknet` keeps and the menus' fonts draw
+  (tested); add one only where both hold.
+- It is meant for names: the first letter and one after a space are capitals by
+  themselves. A row of paths would have to say otherwise first.
 
 ## Rules for choosing
 

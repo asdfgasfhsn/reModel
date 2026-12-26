@@ -489,7 +489,15 @@ fn act(
             }
         }
         Control::Binding { listening: None, .. } if press => cx.out.push(Event::Listen(id)),
-        // Typing wants a keyboard.
+        // A pad types on the on-screen keyboard, where the row has one.
+        Control::Text { value }
+            if row.keyboard > 0 && hit.accepted && control.is_none() && cx.st.source == Source::Pad =>
+        {
+            cx.st.board = Some(super::keyboard::Board::new(&id, &row.name, value, row.keyboard));
+            cx.st.typing = None;
+            ui.ctx().request_repaint();
+        }
+        // Typing in place wants a real keyboard.
         Control::Text { value }
             if (control.is_some()
                 || (hit.accepted && cx.st.source == Source::Keys)
