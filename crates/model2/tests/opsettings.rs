@@ -2,7 +2,9 @@
 //! each game is booted with a blank cabinet until it has written its
 //! settings, and the table must read every row from them and write the same
 //! bytes back (`make operator-settings-test`; needs the ROMs; a few minutes).
-//! Nothing a game writes is kept.
+//! Nothing a game writes is kept: the records are read out of the emulated
+//! machine into memory and changed there. No data folder is opened and no
+//! file is written.
 
 use std::path::Path;
 
@@ -15,6 +17,7 @@ const FRAMES: u64 = 1200;
 #[test]
 #[ignore = "boots every game: make operator-settings-test"]
 fn every_table_reads_the_record_its_game_saves_and_writes_it_back_the_same() {
+    std::env::set_var("REMODEL_ROM_CACHE", "off");
     let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
     let mut failed = vec![];
     for t in romset::games::opsettings::TABLES {
@@ -47,6 +50,15 @@ fn every_table_reads_the_record_its_game_saves_and_writes_it_back_the_same() {
         for s in t.settings {
             if records.get(s).is_none() {
                 failed.push(format!("{}: {} holds none of its choices", t.id, s.id));
+            }
+            for n in 0..s.choices().len() {
+                let mut changed = records.clone();
+                changed.set(s, n);
+                if changed.get(s) != Some(n)
+                    || t.records.iter().zip(changed.files()).any(|(r, f)| r.accepts(f.1).is_err())
+                {
+                    failed.push(format!("{}: {} choice {n} does not write a record the game takes", t.id, s.id));
+                }
             }
         }
         for (r, (name, image)) in t.records.iter().zip(records.files()) {

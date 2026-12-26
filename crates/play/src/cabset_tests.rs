@@ -56,3 +56,20 @@ fn choosing_what_the_record_has_keeps_nothing_and_no_record_shows_no_row() {
     assert!(c.rows().is_none());
     std::fs::remove_dir_all(data).unwrap();
 }
+
+#[test]
+fn the_file_from_before_the_first_change_is_kept_and_never_written_again() {
+    let data = folder("cabset-before");
+    let file = data.join("daytona/io-settings.bin");
+    let copy = data.join("daytona/io-settings.bin.before-cabinet");
+    let original = std::fs::read(&file).unwrap();
+    let mut c = Cabinet::default();
+    c.open(&data, "daytona");
+    for choice in [3, 2] {
+        c.set_now(&data, "cab-difficulty", choice).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), original);
+    }
+    assert_eq!(std::fs::read(&file).unwrap()[0x20], 2);
+    assert!(!data.join("daytona/io-settings.bin.new").exists());
+    std::fs::remove_dir_all(data).unwrap();
+}

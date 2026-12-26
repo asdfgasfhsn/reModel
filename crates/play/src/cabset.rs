@@ -6,10 +6,42 @@
 //! A game reads its settings when it starts, so a file is only written while
 //! the game is not running; and a resume state would bring the old settings
 //! back, so writing drops it (a save slot keeps its own, and is left alone).
+//! Before a file's first change it is copied beside itself
+//! ([`BEFORE`]), and every write is a new file renamed into place.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use romset::opsettings::{self, Loaded, Setting, Table};
+
+/// What the copy of a file from before its first change is called, after the
+/// file's own name. It is made once and never written again.
+pub const BEFORE: &str = ".before-cabinet";
+
+/// `path` with `more` after its name.
+fn beside(path: &Path, more: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(more);
+    path.with_file_name(name)
+}
+
+/// Put `bytes` at `path` whole or not at all.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let new = beside(path, ".new");
+    let mut file = std::fs::File::create(&new)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&new, path)
+}
+
+/// Keep the file as it was, if no copy is there yet.
+fn keep_original(path: &Path) -> std::io::Result<()> {
+    let copy = beside(path, BEFORE);
+    if copy.exists() {
+        return Ok(());
+    }
+    replace(&copy, &std::fs::read(path)?)
+}
 
 /// The resume states of `set` under `data`: Continue's, and the one kept
 /// from before it.
@@ -124,12 +156,14 @@ impl Cabinet {
         }
         let files: Vec<_> = records.changed().collect();
         if !files.is_empty() {
+            // (Every copy before any write: a game with two records keeps both.)
+            for (name, _) in &files {
+                let path = data.join(table.id).join(name);
+                keep_original(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
             for (name, bytes) in files {
                 let path = data.join(table.id).join(name);
-                let new = path.with_extension("new");
-                std::fs::write(&new, bytes)
-                    .and_then(|()| std::fs::rename(&new, &path))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                replace(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
                 println!("cabinet       {}: {name} written", table.id);
             }
             for place in places(data, table.id) {

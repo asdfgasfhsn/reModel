@@ -454,7 +454,14 @@ impl Bind {
 
     /// Do an option, all but [`Opt::Add`].
     pub fn act(&self, o: Opt, v: &mut View) {
-        match (self.at, self.target()) {
+        // Over a game, putting a binding back never touches the kind's line,
+        // which the other games of the kind use.
+        let in_game = o == Opt::Default && v.game.is_some();
+        if in_game && !self.mine {
+            return self.take_default(v);
+        }
+        let target = self.target().map(|t| if in_game { Target { scope: Scope::Game, ..t } } else { t });
+        match (self.at, target) {
             (At::Slot(s), _) => match o {
                 Opt::Default => v.joy.reset_slot(self.class, s, v.b),
                 Opt::Clear => self.keep(s, Vec::new(), v.b),

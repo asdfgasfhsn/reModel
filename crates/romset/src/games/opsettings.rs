@@ -433,7 +433,9 @@ static INDY500: Table = Table {
     ],
 };
 
-/// `stcc` keeps several settings in the bits of two bytes.
+/// `stcc` keeps several settings in the bits of two bytes. No country row:
+/// its test menu changes coin bytes with the country, and what the game does
+/// with the country bits alone has not been checked.
 static STCC: Table = Table {
     id: "stcc",
     records: &[eeprom(&[(0, b"SEGASTCb")], &[crc8(0x10, 0x80)], None)],
@@ -459,15 +461,6 @@ static STCC: Table = Table {
             ]),
         ),
         row("cab-sound", SOUND, Values::Writes(&[("Off", &[bits(0x10, 1, 0)]), ("On", &[bits(0x10, 1, 1)])])),
-        row(
-            "cab-country",
-            COUNTRY,
-            Values::Writes(&[
-                ("Japan", &[bits(0x10, 6, 0)]),
-                ("USA", &[bits(0x10, 6, 2)]),
-                ("Export", &[bits(0x10, 6, 4)]),
-            ]),
-        ),
     ],
 };
 

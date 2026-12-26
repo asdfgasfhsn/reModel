@@ -750,8 +750,9 @@ fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
     d.act(Event::Listen(id.into()));
     d.press(None, Pressed::Key("KeyU".into()));
     let out = d.act(Event::Remove(id.into()));
-    assert!(words(&out).contains("Removed: the binding for driving games"), "{out:?}");
-    assert_eq!((input(&mut d, id), find(&mut d, id).changed), (was, None));
+    assert!(words(&out).contains("for this game only"), "{out:?}");
+    assert_eq!(input(&mut d, id), was);
+    assert_eq!(keys_of_another(&d), "U", "the other driving games keep theirs");
     // The tuning.
     let mut s = crate::settings::Settings::default();
     s.no_write = true;
@@ -767,6 +768,33 @@ fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
     assert_eq!(out[0], Outcome::Drop(Scope::Game("daytona"), vec!["wheel_dead"]));
     assert!(words(&out).contains("this game's own setting"), "{out:?}");
     assert!(d.act(Event::Remove("steer_lock".into())).iter().all(|o| !matches!(o, Outcome::Drop(..))));
+}
+
+/// What another driving game has for Gear up on the keyboard.
+fn keys_of_another(d: &Desk) -> String {
+    let mut b = Bindings::defaults(&romset::games::find("srallyc").unwrap().controls);
+    b.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    let slot = b.slot_named("shiftup").expect("a gear lever");
+    let keys = b.get(slot).map_or(Vec::new(), |v| v.inputs().to_vec());
+    keys.iter().filter(|i| matches!(i, romset::bindings::Input::Key(_))).map(|i| i.text()).collect()
+}
+
+/// "Back to default" in a game's controls follows X's rule.
+#[test]
+fn back_to_default_in_a_game_leaves_the_other_games_of_the_kind_theirs() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    let id = "key.shiftup";
+    let was = input(&mut d, id);
+    d.act(Event::Listen(id.into()));
+    d.press(None, Pressed::Key("KeyU".into()));
+    option(&mut d, id, "Back to default");
+    assert_eq!(input(&mut d, id), was);
+    assert_eq!(keys_of_another(&d), "U");
+    // The game's own line goes back to the kind's: theirs stays.
+    option(&mut d, id, "Back to default");
+    assert_eq!(input(&mut d, id), "U");
+    assert_eq!(keys_of_another(&d), "U");
 }
 
 /// A game's keys and pad buttons are one line: one half goes back to what the

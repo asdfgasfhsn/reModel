@@ -745,17 +745,15 @@ impl Controls {
             Event::Remove(id) if self.row(&id, v).is_some() => {
                 if let Some(r) = self.row(&id, v).filter(Bind::changed) {
                     self.quiet(v.joy);
-                    // Over a game, a line of the kind's is the other games'
-                    // too: this one gets the default as its own.
-                    if v.game.is_some() && !r.mine() {
-                        r.take_default(v);
-                        let mut out = save(v);
-                        out.push(toast("removed", "Saved:", "the default, for this game only".into()));
-                        return out;
-                    }
+                    // (Over a game, a line of the kind's stays: this game gets
+                    // the default as its own.)
+                    let kinds = v.game.is_some() && !r.mine();
                     r.act(Opt::Default, v);
                     let mut out = save(v);
-                    out.push(toast("removed", "Removed:", r.where_set(v.b.kind())));
+                    out.push(match kinds {
+                        true => toast("removed", "Saved:", "the default, for this game only".into()),
+                        false => toast("removed", "Removed:", r.where_set(v.b.kind())),
+                    });
                     return out;
                 }
             }

@@ -4074,7 +4074,8 @@ pad, **S** or **Del** on the keyboard, takes a marked row back. In Game
 settings it only ever changes that game: a row the game has its own value for
 goes back to what it follows, and a row set for its kind of cabinet ("Set for
 driving games") gets Settings' value as the game's own, while the other
-driving games keep theirs (a binding gets reModel's default). After that the message has **Undo** (Ctrl+Z, a click, or View while
+driving games keep theirs (a binding gets reModel's default, and its **Back
+to default** does the same). After that the message has **Undo** (Ctrl+Z, a click, or View while
 the message shows; View acts when let go, so View with Start only closes the
 menu), which puts the settings files back as they were, until something else is
 changed.
@@ -4161,11 +4162,14 @@ the game has a use for it:
     one brings the settings it was saved with.
 
   The rows appear once the game has run and saved its record. Cabinet type
-  and the link settings are not offered, and a version whose record hasn't
+  and the link settings are not offered (nor Sega Touring Car's country, whose
+  effect on its coin settings is unchecked), and a version whose record hasn't
   been measured has the Test menu only. **Factory settings** puts everything
   back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
   reader and writer changes only a setting's bytes and the checksums
-  (`romset::opsettings`), and `make operator-settings-test` checks them
+  (`romset::opsettings`). Before a file's first change it is copied beside
+  itself (`eeprom.bin.before-cabinet` and the like), and every write is a new
+  file renamed into place. `make operator-settings-test` checks them
   against what each game saves.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
