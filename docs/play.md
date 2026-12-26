@@ -4056,6 +4056,9 @@ it ends the game in progress), **Cheats** is a chapter of Game settings (for a
 game whose poke table has cheats; not in a network or link game) and
 **Players** is one too (a game with more than one seat, not a network game).
 
+The rows name their keys while the keyboard was last used, and **Quick load**
+is greyed ("None yet") with nothing quick saved.
+
 On the panel, up and down move, left and right change Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
@@ -4066,8 +4069,8 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   this version loads it (a file that is no save says "Not a reModel save";
   with a card that can't be loaded focused, the panel's foot says why, here
   and in Channels' Saves). A or a click on a card lists **Load** and **Save
-  over this slot**, or only **Save here** for an empty one (saving over a slot
-  does not ask). Quick save and Quick load on the first page, F5 and F9 do the
+  over this slot** (saving over a slot does not ask); on an empty one it saves
+  at once. Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's
   bottom left. A save holds the whole machine, both sound boards included, so
   loading one resumes the sound exactly where it was. The one thing not saved
