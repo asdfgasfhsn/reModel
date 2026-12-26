@@ -2933,7 +2933,6 @@ impl Play {
             launcher: self.settings.launcher,
             horizon: self.settings.horizon,
             startup: self.settings.startup,
-            menu_sounds: self.settings.menu_sounds,
             motion: self.settings.motion,
             // (As the launcher counts them: a game's versions are one.)
             games: library::cards(&self.games).len(),
@@ -4209,6 +4208,7 @@ impl Play {
                 shape,
                 inherit: inherit.as_ref(),
                 system: None,
+                menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: s.run_ahead_dropped,
                 run_ahead_room: room,
                 max_anisotropy: self.max_anisotropy,
@@ -7116,6 +7116,7 @@ impl Play {
                 shape,
                 inherit: inherit.as_ref(),
                 system: None,
+                menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
                 run_ahead_room: room,
                 max_anisotropy: self.max_anisotropy,
@@ -7427,8 +7428,11 @@ impl Play {
                 | menu::Action::Horizon(..)
                 | menu::Action::Motion(..)
                 | menu::Action::Startup(..)
-                | menu::Action::MenuSounds(..)
                 | menu::Action::PreviousPlace => {}
+                menu::Action::MenuSounds(on) => {
+                    self.settings.menu_sounds = on;
+                    self.settings.save();
+                }
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
@@ -8011,6 +8015,7 @@ impl Play {
             shape: Default::default(),
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
+            menu_sounds: self.settings.menu_sounds,
             run_ahead_dropped: game
                 .is_some_and(|g| self.session.as_ref().is_some_and(|s| s.game.id == g.id && s.run_ahead_dropped)),
             run_ahead_room: game.and_then(|g| self.run_ahead_room(g.id)),
@@ -10644,6 +10649,7 @@ mod menu_close_tests {
                 shape: Default::default(),
                 inherit: None,
                 system: Some(&system),
+                menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
                 picture: None,

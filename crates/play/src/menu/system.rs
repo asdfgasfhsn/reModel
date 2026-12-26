@@ -81,7 +81,6 @@ pub struct SystemView {
     pub launcher: crate::library::Style,
     pub horizon: crate::horizon::Setting,
     pub startup: crate::starting::Setting,
-    pub menu_sounds: bool,
     /// How much the menus move.
     pub motion: crate::kit::motion::Choice,
     /// The texture packs and photos folders chosen, and where they are

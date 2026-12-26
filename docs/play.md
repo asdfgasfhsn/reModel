@@ -1976,7 +1976,7 @@ The launcher and the menus answer presses with six short sounds (moving,
 changing place, choosing, going back, a press with nowhere to go, starting a
 game), made in code (`menusound.rs`), on a stream of their own to the default
 output. A running game makes none; its menu does. Settings > Sound > **Menu
-sounds**, from the launcher, turns them off (`menu_sounds = false`);
+sounds**, in the launcher or over a game, turns them off (`menu_sounds = false`);
 `--no-sound` and a machine with no output leave them unheard.
 
 ### Channels

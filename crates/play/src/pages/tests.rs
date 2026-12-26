@@ -71,6 +71,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
         shape: Default::default(),
         inherit: (from == From::GamePage || playing).then_some(&inherit),
         system: (from == From::Launcher).then_some(&system),
+        menu_sounds: true,
         run_ahead_dropped: false,
         run_ahead_room: Some(2),
         picture: playing.then_some([0.0, 0.0, 1440.0, 1080.0]),
