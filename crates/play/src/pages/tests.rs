@@ -939,6 +939,8 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     s.click_at(egui::pos2(r.right() - 32.0, r.center().y));
     assert_eq!(s.at(), 0, "On starts the test");
     s.button(0);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     s.pass(3200);
     s.pass(1400);
     s.button(0);
@@ -1106,6 +1108,8 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
     s.key(egui::Key::Enter);
     s.key(egui::Key::ArrowRight);
     s.key(egui::Key::Enter);
+    // (Kept, if the wheel is still opening.)
+    s.pass(100);
     assert_eq!(s.at(), 1);
     let level = |s: &Player| s.pages.wheel.run().unwrap().test().level();
     let before = level(&s);

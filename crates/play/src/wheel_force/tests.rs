@@ -620,6 +620,15 @@ pub(crate) fn made_up() -> (Force, Arc<Device>) {
     (force, device)
 }
 
+/// Wait until the device's thread has opened the wheel, or given up on it.
+fn opened(out: &Output) {
+    let from = Instant::now();
+    while out.report().caps.is_none() && out.report().failed.is_none() {
+        assert!(from.elapsed() < Duration::from_secs(60), "the wheel did not open in a minute");
+        std::thread::sleep(2 * MS);
+    }
+}
+
 /// A `Force` on a made-up device, a game started.
 struct Game {
     force: Force,
@@ -647,12 +656,21 @@ impl Game {
     /// Game frames for `ms`, the kick byte and the wheel at `at`.
     fn play(&mut self, byte: u8, at: f32, ms: u64) {
         self.wheel.position = Some(at);
+        // (The first frame opens a wheel; `ms` count from it being open.)
+        self.frame(byte);
+        if let Some((_, out)) = self.force.playing.as_ref().and_then(|p| p.out.as_ref()) {
+            opened(out);
+        }
         let end = Instant::now() + ms as u32 * MS;
         while Instant::now() < end {
-            self.number += 1;
-            self.force.frame(self.number, &[byte], true, Some(&self.wheel));
+            self.frame(byte);
             std::thread::sleep(17 * MS);
         }
+    }
+
+    fn frame(&mut self, byte: u8) {
+        self.number += 1;
+        self.force.frame(self.number, &[byte], true, Some(&self.wheel));
     }
 
     /// Turned and ramped in.
@@ -820,6 +838,7 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
         out.tell(|i| i.frame = Some(f));
         std::thread::sleep(15 * MS);
     };
+    opened(&out);
     frame(0.0);
     (0..20).for_each(|_| frame(10.0));
     assert_eq!(out.report().state, State::Ramping);
