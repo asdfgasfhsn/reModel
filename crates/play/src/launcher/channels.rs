@@ -937,7 +937,7 @@ mod tests {
         r.l.relist();
         assert!(r.l.grid.is_empty());
         r.press(1, Nav::Right);
-        assert_eq!(r.l.index().is_some(), true);
+        assert!(r.l.index().is_some());
     }
 
     /// To a Wall that lacks the chosen game: the next by title stands in and
