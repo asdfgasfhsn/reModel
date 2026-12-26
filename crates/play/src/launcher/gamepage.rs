@@ -58,7 +58,9 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
     let place = now.place.filter(|_| damaged.is_none());
     if let Some(p) = place {
         let mut a = one("continue", "Continue");
-        a.off = p.why_not.is_some();
+        // Nor with the game's files unreadable (greyed, not gone: the
+        // place is still there once they are back).
+        a.off = p.why_not.is_some() || broken.is_some();
         reason = p.why_not.unwrap_or_default().to_string();
         out.push(a);
     }
@@ -449,6 +451,13 @@ impl Launcher {
         if let Some(target) = seek {
             self.panel.focus(&target);
         }
+        // With the files unreadable Continue is greyed: the focus leaves it,
+        // and not for Play from the start.
+        let broken = view.no_preview.and_then(channels::broken_file).is_some() && self.places.contains_key(game.id);
+        if broken && !page.broken && self.panel.on_action_or_nothing("continue") {
+            self.panel.focus("settings");
+        }
+        page.broken = broken;
         page.pending = None;
         for (i, item) in page.saves.iter().enumerate() {
             if let Some(thumb) = &item.thumb {
@@ -908,6 +917,18 @@ mod tests {
             assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
             assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
         }
+        // A saved place can't be gone on from without the files: it stays in
+        // sight, greyed.
+        let now = Now {
+            place: Some(crate::launcher::tests::saved_place(Start::Resume, None)),
+            picture: "",
+            no_preview: Some("a.63: not in stcc/, stcc.zip, stcc.7z or "),
+            bezel: "",
+            played: None,
+            home: "Games",
+        };
+        let (buttons, _) = actions(&info, &now);
+        assert_eq!((buttons[0].id.as_str(), buttons[0].off), ("continue", true));
     }
 
     #[test]

@@ -824,10 +824,13 @@ impl Launcher {
     /// A on a channel or a tile: go on from where this version was, or start
     /// it. A place this build can't load is never started over unasked: the
     /// panel says why.
-    fn play_card(&mut self, card: &'static romset::Game, actions: &mut Vec<Action>) {
+    fn play_card(&mut self, card: &'static romset::Game, no_preview: Option<&str>, actions: &mut Vec<Action>) {
         let set = library::chosen_version(card, &self.versions_of(card), &self.chosen).id;
+        // (What was found wrong is the chosen game's.)
+        let broken =
+            no_preview.and_then(channels::broken_file).is_some() && self.version().is_some_and(|g| g.id == set);
         let from = match self.places.get(set) {
-            Some(p) if p.why_not.is_some() => {
+            Some(p) if p.why_not.is_some() || broken => {
                 self.select(card);
                 return self.open_page(page::Level::Main, false);
             }
@@ -1317,7 +1320,9 @@ impl Launcher {
             Click::Sort => self.set_sort(self.sort.other()),
             Click::Continue => {
                 if let Some(c) = view.cont {
-                    let blocked = self.places.get(c.game.id).is_some_and(|p| p.why_not.is_some());
+                    let broken = view.no_preview.and_then(channels::broken_file).is_some()
+                        && self.version().is_some_and(|g| g.id == c.game.id);
+                    let blocked = self.places.get(c.game.id).is_some_and(|p| p.why_not.is_some() || broken);
                     if self.style == Style::Channels && blocked {
                         self.select_set(c.game.id);
                         self.open_page(page::Level::Main, false);
@@ -1354,7 +1359,7 @@ impl Launcher {
             Click::PageBack => self.page_back(),
             Click::Enter(level) => self.page_enter(level),
             Click::Play => actions.extend(set.map(|set| Action::Play { set, from: Start::New })),
-            Click::PlayCard(card) => self.play_card(card, actions),
+            Click::PlayCard(card) => self.play_card(card, view.no_preview, actions),
             Click::Place(to) => {
                 if self.settings_open && to != Section::Settings {
                     actions.push(Action::CloseSettings);
@@ -1371,7 +1376,7 @@ impl Launcher {
             }
             Click::Resume => {
                 if let Some(card) = self.cur {
-                    self.play_card(card, actions);
+                    self.play_card(card, view.no_preview, actions);
                 }
             }
             Click::OpenCard(card) => {

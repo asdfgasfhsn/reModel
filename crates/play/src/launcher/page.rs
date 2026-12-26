@@ -62,6 +62,9 @@ pub struct GamePage {
     pub(super) tab: usize,
     pub(super) from: Option<Rect>,
     pub(super) placed: bool,
+    /// The game's files were found unreadable, and focus has been moved off
+    /// Continue for it.
+    pub(super) broken: bool,
     /// The host whose game "Join" means: its set, address and name. Set on
     /// the card that was chosen, or when the row first shows, and kept: the
     /// row and the join never turn to another host of the same game.
@@ -84,6 +87,7 @@ impl GamePage {
             tab: 0,
             from: None,
             placed: false,
+            broken: false,
             host: None,
             used: 0,
             used_for: None,

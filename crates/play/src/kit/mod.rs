@@ -390,6 +390,11 @@ impl Kit {
         self.st.focus.focused()
     }
 
+    /// The focus is on the game page's button `id`, or nowhere yet.
+    pub fn on_action_or_nothing(&self, id: &str) -> bool {
+        self.st.focus.focused().is_none_or(|on| on == game::action_id(id))
+    }
+
     /// The focused row's id.
     pub fn focused_row<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
         match focused_of(&screen.layout, self.st.focus.focused()) {

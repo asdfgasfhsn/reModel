@@ -417,7 +417,7 @@ impl Launcher {
         // What A does with this version: go on, start it, or (a place that
         // can't be loaded) open the panel, which X then needn't say again.
         let place = self.place();
-        let blocked = place.is_some_and(|p| p.why_not.is_some());
+        let blocked = place.is_some_and(|p| p.why_not.is_some() || view.no_preview.and_then(broken_file).is_some());
         let a = match place {
             _ if blocked => "Game page",
             Some(_) => "Continue",
@@ -515,6 +515,38 @@ mod tests {
     use crate::theme;
 
     /// The Channels launcher over `ids`, drawn headless.
+    /// With the game's files missing its saved place is not offered: the
+    /// hint says Game page, and A opens it without starting anything.
+    #[test]
+    fn missing_files_never_start_a_saved_place() {
+        let mut r = rig(&["stcc"], &[]);
+        r.l.places.insert("stcc", super::super::tests::saved_place(Start::Resume, None));
+        let mut view = tests_view(&r);
+        view.no_preview = Some("a.63: not in stcc/, stcc.zip, stcc.7z or ");
+        let words: Vec<String> = r.l.hints(&view).into_iter().map(|h| h.what).collect();
+        assert!(words.iter().any(|w| w == "Game page") && !words.iter().any(|w| w == "Continue"), "{words:?}");
+        let card = r.l.cur.unwrap();
+        let mut actions = Vec::new();
+        r.l.play_card(card, view.no_preview, &mut actions);
+        assert!(r.l.page.is_some() && !actions.iter().any(|a| matches!(a, Action::Play { .. })));
+        // On the page Continue is greyed and the focus is not on it, nor on
+        // Play from the start: A starts nothing.
+        let ctx = r.ctx.clone();
+        for navs in [vec![], vec![], vec![], vec![Nav::Accept]] {
+            let mut out = Vec::new();
+            let mut full = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, r.size)),
+                    ..Default::default()
+                },
+                |ui| out = r.l.ui(ui.ctx(), navs.clone(), &view),
+            );
+            full.textures_delta.clear();
+            assert!(!out.iter().any(|a| matches!(a, Action::Play { .. })));
+        }
+        assert!(r.l.panel.on_action_or_nothing("settings"));
+    }
+
     fn rig(ids: &[&str], recent: &[&str]) -> Rig {
         // As the player starts: the style, then what the scan finds.
         let mut r = Rig::new(&[], &[]);

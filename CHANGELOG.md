@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **With a game's files missing or damaged, Continue is greyed** and the focus leaves it; your place is kept for when they are back.
 - The **Smooth modern** picture style is no longer tagged "Recommended": a new install starts on Arcade original.
 - **Your name in a network game is "Player" until you change it**, not your computer account's name. A name already saved is kept: check it on a game page's Play together if it was never your choice.
 - **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
