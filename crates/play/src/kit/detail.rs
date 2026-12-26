@@ -127,6 +127,12 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
 /// How tall a detail panel's device box is, design points.
 const DEVICE_H: f32 = 132.0;
 
+/// Whether the page's picture is taller than it is wide.
+pub(super) fn tall(cx: &Cx, page: &Page) -> bool {
+    let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p));
+    picture.is_some_and(|p| p.2 > 0.0 && p.2 < 1.0)
+}
+
 /// The detail panel in `r`.
 pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r: Rect) {
     let s = cx.s;
@@ -149,7 +155,17 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     }
     if let Some(preview) = &page.preview {
         let mut pen = Pen::new(ui, s, cx.log);
-        let pic = Rect::from_min_size(pos2(r.left(), y), vec2(w, w * 9.0 / 16.0));
+        // A tall picture (a cover) is shown tall, the rest in a screen's
+        // shape.
+        let tall = picture.map(|p| p.2).filter(|a| *a > 0.0 && *a < 1.0);
+        let size = match tall {
+            Some(a) => {
+                let h = (w / a).min(r.bottom() - y - 170.0 * s).max(w * 9.0 / 16.0);
+                vec2(h * a, h)
+            }
+            None => vec2(w, w * 9.0 / 16.0),
+        };
+        let pic = Rect::from_min_size(pos2(r.left(), y), size);
         pen.p.rect_filled(pic, 0.0, Color32::BLACK);
         cx.st.picture_box = true;
         if let Some((t, uv, aspect)) = picture {

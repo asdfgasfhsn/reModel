@@ -20,7 +20,7 @@ but no window and no ROM.
 |---|---|---|
 | Side panel (`Layout::Side`) | the Esc menu and its short pages; up to 13 rows in 3 blocks | help text, tuning |
 | Settings page (`Layout::Page`) | every setting; `stage` widens the detail side for devices | a task with an order |
-| Game page (`Layout::Game`) | a game in Channels: picture, actions, version, a shelf of up to 4 tabs; 5 buttons | settings |
+| Game page (`Layout::Game`) | a game from Showcase or the Library: picture, actions, version, a shelf of up to 4 tabs; 5 buttons | settings |
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
@@ -241,7 +241,9 @@ next `Screen` says so.
   window too short to show four rows above them they give way by themselves,
   unless `Page::meters_needed` says the player is waiting on them.
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
-  names by number.
+  names by number. A preview given as taller than wide
+  (`Kit::set_picture_part`, a cover) is drawn tall, and at 4:3, where there is
+  no detail panel, stands beside the rows.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
   shown, across a change of page.
 

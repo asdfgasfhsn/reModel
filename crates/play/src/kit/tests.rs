@@ -438,6 +438,7 @@ fn scene_of(layout: Layout) -> Scene {
         toasts: Vec::new(),
         figure: None,
         front: None,
+        art: Vec::new(),
     }
 }
 

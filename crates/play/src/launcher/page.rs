@@ -37,6 +37,10 @@ pub struct GamePage {
     /// The game's files were found unreadable, and focus has been moved off
     /// Continue for it.
     pub(super) broken: bool,
+    /// Choosing the cover, over the page.
+    pub(super) cover: Option<Box<super::coverpage::CoverPage>>,
+    /// What the page says of the cover, and of which version.
+    pub(super) cover_word: Option<(&'static str, &'static str)>,
     /// The host whose game "Join" means: its set, address and name. Set on
     /// the card that was chosen, or when the row first shows, and kept: the
     /// row and the join never turn to another host of the same game.
@@ -54,6 +58,8 @@ impl GamePage {
             from: None,
             placed: false,
             broken: false,
+            cover: None,
+            cover_word: None,
             host: None,
         }
     }

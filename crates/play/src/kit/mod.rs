@@ -72,6 +72,9 @@ use state::{Open, State, WAIT};
 use std::borrow::Cow;
 
 /// The kit's own state between frames. One per screen stack.
+/// Under a picture that does not fill its box.
+pub const PICTURE_GROUND: egui::Color32 = egui::Color32::BLACK;
+
 #[derive(Default)]
 pub struct Kit {
     st: State,

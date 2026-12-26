@@ -1069,17 +1069,29 @@ draws none) the surround reads no game signals and makes no frame lookup.
 
 ## Covers
 
-*Covers* are separate artwork: `<data>/covers/<set>.png`, `.webp`, `.jpg` or
-`.jpeg` (a version of a game uses its game's: the set, its parent, then its
-title, are tried in turn) shows on the launcher's tile in place of the
-built-in poster, cut to the tile's 2:3 from the middle and scaled down to at
-most 1536 pixels tall. An image under 16 pixels on a side is refused. A cover
-that cannot be read is logged as `cover PATH: reason` and the poster stays.
-Covers are read when the launcher's game list is built: at start, when the
-launcher is opened again from a game, and when the ROM folder is scanned
-again; a new cover is picked up then, not while the carousel is showing.
+*Covers* are separate artwork: a picture of your own in place of reModel's
+poster, wherever one is drawn (Showcase, the Library, the game's page). Chosen on the game's page, **Extras > Cover**:
 
+- **Choose from the covers folder**: any PNG, WebP or JPEG in
+  `<data>/covers/`, whatever its name. **Choose from your photos**: the
+  pictures photo mode took of this game. **Back to ours** shows our poster
+  again and leaves your picture where it is; with your picture missing or
+  unreadable the same row is **Forget it**, and until then the choice is kept,
+  so the picture shows again if the file comes back.
+- **Title** (off to begin with) letters the game's name over your picture, as
+  on our posters, on a darkened foot.
+- **Fit**: **Fill** cuts the picture to the cover's 2:3 from the middle;
+  **Show whole** keeps all of it over the same picture blurred and darkened.
 
+A choice belongs to the title, so its versions share it, and is kept in
+`<data>/covers/choices.txt`. Without one, a picture named
+`covers/<set>.png`, `.webp`, `.jpg` or `.jpeg` is used (the set, its parent,
+then its title, are tried in turn). A cover is at most 1536 pixels tall; a
+picture under 16 pixels on a side, over 16384 a side or over 64 million
+pixels is refused. One that cannot be read is logged as `cover PATH: reason`
+and our poster shows. Pictures are read and scaled off the drawing thread. A
+file changed or added by hand is picked up when the launcher's game list is
+next built: at start, coming back from a game, or a scan of the ROM folder.
 
 ## The note under Screen shape
 

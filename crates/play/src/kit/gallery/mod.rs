@@ -40,6 +40,8 @@ pub struct Scene {
     /// A view of the launcher, made with the sample picture, in place of
     /// `screen`.
     pub front: Option<fn(egui::TextureId) -> super::front::Front>,
+    /// Pictures of its own, by handle, each this many wide to one high.
+    pub art: Vec<(u64, std::sync::Arc<egui::ColorImage>, f32)>,
 }
 
 /// A context set up as the player's, for a window of `size`.

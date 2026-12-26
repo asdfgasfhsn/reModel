@@ -91,6 +91,8 @@ pub const CAP_SIZE: f32 = 14.0;
 
 /// Under this many points wide (4:3) the detail panel goes.
 pub const NARROW: f32 = 1100.0;
+/// A cover beside the rows of a narrow page.
+pub const COVER_W: f32 = 230.0;
 /// From this many points wide (21:9) the detail panel grows.
 pub const WIDE: f32 = 1500.0;
 

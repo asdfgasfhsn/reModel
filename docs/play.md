@@ -2036,9 +2036,9 @@ off ("You left off 2 hours ago", with that save's picture) and the version,
 with its arrows. The hint bar stays. The preview starts half a second
 after you stop on a game, so stepping quickly through them starts none.
 
-Posters can be replaced by your own (`covers/` in the data folder, see
-[covers](bezels-reference.md#covers)). A title is lettered onto reModel's own
-posters; a cover of yours is shown as it is. reModel has cabinet drawings for
+Posters can be replaced by your own, chosen on the game's page (**Extras >
+Cover**, see [covers](bezels-reference.md#covers)). A title is lettered onto
+reModel's own posters, and onto yours only if you ask. reModel has cabinet drawings for
 27 games (none for Dead or Alive, Dynamite Baseball 97, Pilot Kids and Zero
 Gunner, whose cabinets have no confirmed source); a game without one has its
 title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
@@ -2105,7 +2105,12 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
 - **About**: how long you have played it, then what it is, how many can play
   and how, and, for a version other than the title's main one, what sets it
   apart. How far each title is stays in [status.md](status.md).
-- **Extras**: the picture style in use and the bezel.
+- **Extras**: the picture style in use, the bezel and the cover. **Cover**
+  opens its own page: a picture from the covers folder or from your photos of
+  the game, or ours; **Title** and **Fit** for yours; the cover as it will be
+  at the side ([covers](bezels-reference.md#covers)). It is here and not in
+  Game settings because it changes how the launcher shows the game, not how
+  it plays.
 
 The hint bar says A with what is focused, LB RB **Section** and B **Back to
 games**, and Y continues only this game. A file that cannot be read is

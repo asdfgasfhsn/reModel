@@ -59,6 +59,16 @@ fn draw(gpu: &Gpu, scene: &Scene, (w, h): (u32, u32)) -> Vec<u8> {
     let mut kit = kit(scene);
     let texture = ctx.load_texture("kit-picture", picture(), egui::TextureOptions::LINEAR);
     kit.set_picture(PICTURE, texture.id());
+    let _own: Vec<egui::TextureHandle> = scene
+        .art
+        .iter()
+        .map(|(id, image, aspect)| {
+            let t = ctx.load_texture("own", (**image).clone(), egui::TextureOptions::LINEAR);
+            let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            kit.set_picture_part(*id, t.id(), all, *aspect);
+            t
+        })
+        .collect();
     // (Held while it draws.)
     let _art = scene.figure.clone().map(|f| {
         let image = f.art.and_then(crate::figure::load);
@@ -214,10 +224,25 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
             toasts: Vec::new(),
             figure: None,
             front: None,
+            art: Vec::new(),
         })
     };
     let scenes = &move || -> Vec<Scene> {
-        scenes().into_iter().chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
+        let covers = crate::launcher::cover_samples().into_iter().map(|(name, screen, art)| Scene {
+            name,
+            screen,
+            focus: None,
+            source: crate::kit::Source::Pad,
+            armed: None,
+            typing: None,
+            board: None,
+            open: None,
+            toasts: Vec::new(),
+            figure: None,
+            front: None,
+            art,
+        });
+        scenes().into_iter().chain(covers).chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
     };
     if scenes().is_empty() {
         return Err("no scene matches".into());
