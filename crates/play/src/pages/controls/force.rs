@@ -45,7 +45,7 @@ fn what_to_check(os: &str) -> [&'static str; 3] {
     if os == "windows" {
         ["On a G29, the switch at PS4", "G HUB running, its strength up", "Then plug the wheel in again"]
     } else {
-        ["On a G29, the switch at PS3", "No other program turning its strength down", "Then plug the wheel in again"]
+        ["On a G29, the switch at PS3", "Nothing else turning it down", "Then plug the wheel in again"]
     }
 }
 

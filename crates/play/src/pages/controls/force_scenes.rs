@@ -5,7 +5,7 @@
 use super::scenes::{Desk, On, PageScene, WHEEL};
 use crate::kit::spec::Toast;
 use crate::kit::{Event, Layout, Screen, Value};
-use crate::wheel_force::{Cause, State};
+use crate::wheel_force::{Cause, Push, State};
 use romset::bindings::joy::{DeviceKey, Element};
 use std::time::Duration;
 
@@ -25,6 +25,9 @@ pub fn wheel_code(n: u16) -> Element {
 const NOT_ALLOWED: &str = "No permission to write to the wheel. Log in at the computer itself and plug the wheel in \
      again; if that does not help, the system's udev rules for wheels are missing (/dev/input/event5)";
 
+/// Real time enough for a push to reach its strength.
+pub const PUSH_MS: u64 = 360;
+
 pub const G29: (u16, u16) = (0x046d, 0xc24f);
 
 impl Desk {
@@ -41,8 +44,10 @@ impl Desk {
     /// Time passing with the wheel force thread running.
     pub fn force_run(&mut self, ms: u64) {
         self.run(ms);
-        // (The output thread keeps its own time.)
-        std::thread::sleep(Duration::from_millis(40));
+        // (The output thread keeps its own time: a push needs its ramp of it
+        // to have been sent.)
+        let pushing = self.force.run().is_some_and(|r| matches!(r.push, Push::Pushing { .. }));
+        std::thread::sleep(Duration::from_millis(if pushing { PUSH_MS } else { 40 }));
     }
 
     /// The wheel's level once a push that should be playing is there. (On a
@@ -253,6 +258,26 @@ pub fn scenes() -> Vec<PageScene> {
     d.act(Event::Button(1));
     d.after_push();
     out.push(d.shot("09b-run-test-failed", On::Button(0)));
+
+    // A wheel that takes every push and never moves.
+    for (os, name) in [("linux", "09c-run-never-moved"), ("windows", "09d-run-never-moved-windows")] {
+        let mut d = desk();
+        d.force.on_system(os);
+        d.start_test();
+        d.act(Event::Button(0));
+        d.after_push();
+        if os == "linux" {
+            out.push(d.shot("08d-run-2-no-movement", On::Button(2)));
+            d.wheel_button(1);
+            d.after_push();
+            out.push(d.shot("08e-run-2-no-movement-again", On::Button(2)));
+        }
+        for _ in 0..3 {
+            d.act(Event::Button(2));
+            d.after_push();
+        }
+        out.push(d.shot(name, On::Button(0)));
+    }
 
     let mut d = desk();
     d.reach_stop_step();

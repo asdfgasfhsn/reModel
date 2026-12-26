@@ -106,7 +106,7 @@ fn n1_on_windows_a_turn_of_the_wheel_is_not_an_answer() {
     d.force_run(1300);
     assert!(asking(&d));
     let step = format!("{:?}", d.screen().layout);
-    assert!(!step.contains("Turn the wheel") && step.contains("use the buttons below"), "{step}");
+    assert!(!step.contains("Turn the wheel") && step.contains("choose I felt nothing"), "{step}");
     for right in [false, true] {
         d.turn_and_hold(right);
         assert!(asking(&d) && d.force.run().unwrap().test().first().is_none(), "{right}");
@@ -299,16 +299,18 @@ fn nothing_felt_and_answers_that_disagree() {
     d.start_test();
     d.act(Event::Button(0));
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
+    d.act(Event::Button(2));
     assert_eq!(d.force.run().unwrap().test().level(), 0.15);
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
+    d.act(Event::Button(2));
     d.after_push();
-    d.act(Event::Activate("wheel-nothing".into()));
+    d.act(Event::Button(2));
     assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
     // Start again, and both pushes the same way.
     d.act(Event::Button(0));
     assert_eq!(stage(&d), Stage::Before);
+    // (Go on waits for the wheel to be open again.)
+    d.force_run(20);
     d.act(Event::Button(0));
     d.after_push();
     d.act(Event::Button(0));
@@ -665,4 +667,104 @@ fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
+}
+
+/// The direction step's level, and whether the screen says `text`.
+fn at_level(d: &mut Desk, text: &str) -> (f32, bool) {
+    let level = d.force.run().expect("a run").test().level();
+    (level, format!("{:?}", d.screen().layout).contains(text))
+}
+
+#[test]
+fn a_wheel_that_takes_every_push_and_never_moves_ends_at_20_with_what_to_check() {
+    for (os, switch) in [("linux", "the switch at PS3"), ("windows", "the switch at PS4")] {
+        let mut d = desk();
+        d.force.on_system(os);
+        d.start_test();
+        d.act(Event::Button(0));
+        for level in [0.10, 0.15, 0.20] {
+            d.after_push();
+            assert_eq!(at_level(&mut d, "reModel saw no movement"), (level, true), "{os}");
+            d.act(Event::Button(2));
+        }
+        assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")), "{os}");
+        assert_eq!(at_level(&mut d, switch), (0.20, true));
+        assert!(at_level(&mut d, "What to check").1);
+    }
+}
+
+#[test]
+fn the_wheel_s_buttons_alone_never_push_at_one_level_for_ever() {
+    let mut d = desk();
+    d.start_test();
+    d.wheel_button(1);
+    let mut levels = Vec::new();
+    for _ in 0..10 {
+        d.after_push();
+        if matches!(stage(&d), Stage::Failed(_)) {
+            break;
+        }
+        levels.push(d.force.run().unwrap().test().level());
+        d.wheel_button(1);
+        assert!(!asking(&d), "warned before anything more is sent, or failed");
+    }
+    assert_eq!(levels, [0.10, 0.10, 0.15, 0.15, 0.20, 0.20]);
+    assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
+}
+
+#[test]
+fn a_wheel_that_moves_is_asked_about_as_before() {
+    let mut d = desk();
+    pushing(&mut d);
+    d.rig.set(WHEEL, Element::axis(0), -0.1);
+    d.force_run(1300);
+    assert!(asking(&d));
+    assert_eq!(at_level(&mut d, "saw no movement"), (0.10, false));
+    assert!(at_level(&mut d, "Which way did the wheel push?").1);
+    // A wheel button asks for the same push, however often.
+    for _ in 0..3 {
+        d.wheel_button(1);
+        d.rig.set(WHEEL, Element::axis(0), 0.0);
+        d.force_run(3100);
+        d.rig.set(WHEEL, Element::axis(0), -0.1);
+        d.force_run(1300);
+        assert_eq!(at_level(&mut d, "saw no movement"), (0.10, false));
+    }
+}
+
+#[test]
+fn every_push_and_answer_is_in_the_log() {
+    crate::wheel_force::run::LOGGED.with_borrow_mut(Vec::clear);
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    d.act(Event::Button(2));
+    d.after_push();
+    d.force.end_run();
+    let log = crate::wheel_force::run::LOGGED.with_borrow(|l| l.join("\n"));
+    for wanted in [
+        "on Logitech G29 046d:c24f: constant yes",
+        "input: go on",
+        "push 1 left 10%: sent peak 10.0%",
+        "axis moved 0.0 degrees",
+        "answered: nothing",
+        "push 2 left 15%: sent peak 15.0%",
+        "left at step 2 of 4",
+    ] {
+        assert!(log.contains(wanted), "{wanted:?} in {log}");
+    }
+}
+
+#[test]
+fn go_on_waits_until_the_wheel_is_open() {
+    let mut d = desk();
+    d.open_force();
+    d.device.set_slow();
+    d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
+    d.force_run(20);
+    assert!(format!("{:?}", d.screen().layout).contains("Opening the wheel"));
+    d.act(Event::Button(0));
+    d.wheel_button(1);
+    assert_eq!(stage(&d), Stage::Before);
 }

@@ -4,8 +4,9 @@
 use super::*;
 use crate::wheel_force::engine::{Command, Engine, Frame, Limits, State, Tune};
 use crate::wheel_force::output::{Failed, Output, Watch, SILENT, UNREAD};
+use crate::wheel_force::run::Stage;
 use crate::wheel_force::sender::Sender;
-use crate::wheel_force::{Cause, Driver};
+use crate::wheel_force::{Cause, Driver, Saved};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -611,7 +612,73 @@ fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
             Some(_) => ["gain not read (0x80040205)", "constant force: status not read (0x80040205)"],
         };
         assert!(wanted.iter().all(|w| log.contains(w)), "{log}");
-        assert_eq!(log.matches("constant force:").count(), 2 - 1, "said once: {log}");
+        assert_eq!(log.matches("\nconstant force:").count(), 1, "said once: {log}");
         assert!(wheel.position().is_some_and(|p| p.is_ok()), "still ours");
     }
+}
+
+#[test]
+fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
+    use crate::wheel_force::run::{At, FirstRun, Push, LOGGED};
+    let fake = Fake::new(false, Some(true));
+    let inside = fake.clone();
+    let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
+    LOGGED.with_borrow_mut(Vec::clear);
+    let mut now = Instant::now();
+    let at = At { degrees: Some(0.0), wide: Some(0.0), position: Some(0.0) };
+    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
+        *now += Duration::from_millis(ms);
+        run.poll(*now, at, true).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        run.poll(*now, at, true).unwrap();
+    };
+    step(&mut run, &mut now, 100);
+    run.go_on(now);
+    for unsent in 1..=3 {
+        step(&mut run, &mut now, 3100);
+        assert!(matches!(run.push, Push::Pushing { .. }), "{unsent}");
+        fake.world().fail = Some(Hr::INPUT_LOST);
+        std::thread::sleep(Duration::from_millis(400));
+        step(&mut run, &mut now, 1300);
+        assert!(run.seen().is_none(), "not asked about");
+        assert_eq!(run.test().level(), 0.10);
+        if unsent < 3 {
+            assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{unsent}");
+        }
+    }
+    assert!(matches!(&run.stage, Stage::Failed(w) if w.contains("could not be sent")), "{:?}", run.stage);
+    let log = LOGGED.with_borrow(|l| l.join("\n"));
+    assert!(log.contains("not sent:") && log.contains("0x8007001E"), "{log}");
+}
+
+#[test]
+fn a_wheel_never_read_is_not_said_to_have_stood_still() {
+    use crate::wheel_force::run::{At, FirstRun, Push, Seen};
+    let fake = Fake::new(false, Some(true));
+    let inside = fake.clone();
+    let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
+    let mut now = Instant::now();
+    let step = |run: &mut FirstRun, now: &mut Instant, ms: u64, real: u64| {
+        *now += Duration::from_millis(ms);
+        run.poll(*now, At::default(), true).unwrap();
+        std::thread::sleep(Duration::from_millis(real));
+        run.poll(*now, At::default(), true).unwrap();
+    };
+    step(&mut run, &mut now, 100, 40);
+    run.go_on(now);
+    for level in [0.10, 0.15, 0.20] {
+        step(&mut run, &mut now, 3100, 400);
+        step(&mut run, &mut now, 1300, 40);
+        assert_eq!((run.seen(), run.test().level()), (Some(Seen::Unread), level));
+        // One repeat by a wheel button, then no more.
+        run.wheel_pressed(now);
+        step(&mut run, &mut now, 3100, 400);
+        step(&mut run, &mut now, 1300, 40);
+        run.wheel_pressed(now);
+        assert!(matches!(run.push, Push::Asking { .. }) && run.test().level() == level);
+        run.answer(None, now);
+    }
+    assert!(matches!(&run.stage, Stage::Failed(w) if w.contains("could not see")), "{:?}", run.stage);
 }

@@ -18,7 +18,7 @@ mod evdev;
 mod mapping;
 mod output;
 mod push_test;
-mod run;
+pub mod run;
 mod screens;
 mod sender;
 #[cfg(test)]
