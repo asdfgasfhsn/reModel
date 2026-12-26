@@ -839,7 +839,8 @@ fn after_an_internal_error_nothing_is_turned_on_again() {
     game.on();
     assert!(!game.device.pushed());
     assert_eq!(game.force.offer(), Offer::Not(Why::Broken));
-    assert_eq!(game.force.begin(), None, "no test either");
+    game.force.begin();
+    assert!(game.force.run().is_none(), "no test either");
 }
 
 #[test]
@@ -1141,8 +1142,8 @@ fn the_push_test_refuses() {
     assert!(matches!(run(&[(9.0, Some(Right)), (9.0, Some(Right))]), Step::Failed(w) if w.contains("same way")));
     assert!(matches!(run(&[(9.0, Some(Left))]), Step::Failed(w) if w.contains("disagree")));
     assert!(matches!(run(&[(1.0, None); 3]), Step::Failed(w) if w.contains("not move")));
-    assert_eq!(run(&[(0.0, None)]), Step::Pulse { side: Left, level: 0.15 });
-    assert_eq!(run(&[(0.0, None), (-3.0, Some(Left))]), Step::Pulse { side: Right, level: 0.15 });
+    assert_eq!(run(&[(0.0, None)]), Step::Pulse { side: Left, level: 0.25 });
+    assert_eq!(run(&[(0.0, None), (-3.0, Some(Left))]), Step::Pulse { side: Right, level: 0.25 });
 }
 
 #[test]

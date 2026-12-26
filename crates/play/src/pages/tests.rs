@@ -818,7 +818,10 @@ impl Player {
             self.frame(Vec::new());
         }
         // (The output thread keeps its own time.)
-        std::thread::sleep(std::time::Duration::from_millis(40));
+        let pushing =
+            self.pages.wheel.run().is_some_and(|r| matches!(r.push, crate::wheel_force::Push::Pushing { .. }));
+        let real = if pushing { crate::pages::controls::force_scenes::PUSH_MS } else { 40 };
+        std::thread::sleep(std::time::Duration::from_millis(real));
         self.frames(2);
     }
 
@@ -1097,10 +1100,13 @@ fn w8_enter_at_the_direction_step_raises_no_strength() {
     s.key(egui::Key::ArrowRight);
     s.key(egui::Key::Enter);
     assert_eq!(s.at(), 1);
-    assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)), "on Push again");
-    s.pass(3200);
-    s.pass(1400);
-    let before = s.pages.wheel.run().unwrap().test().level();
+    let level = |s: &Player| s.pages.wheel.run().unwrap().test().level();
+    let before = level(&s);
+    // (On "Push again" while nothing has been seen of a push.)
     s.key(egui::Key::Enter);
-    assert_eq!(s.pages.wheel.run().unwrap().test().level(), before);
+    s.pass(3200);
+    assert_eq!(level(&s), before);
+    s.pass(1400);
+    // (This wheel never moves: the focus goes to "I felt nothing".)
+    assert_eq!(s.pages.kit.on(), Some(crate::kit::button_id(2)));
 }

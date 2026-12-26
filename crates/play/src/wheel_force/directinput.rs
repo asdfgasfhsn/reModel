@@ -86,6 +86,43 @@ pub trait Di {
     fn stop_all(&mut self) -> Result<(), Hr>;
     /// The steering axis, -1 to 1 of its range.
     fn position(&mut self) -> Result<f32, Hr>;
+    /// `GetForceFeedbackState`'s flags. (This and the two below only read,
+    /// for the log.)
+    fn state(&mut self) -> Result<u32, Hr>;
+    /// `DIPROP_FFGAIN`, of [`DI_MAX`].
+    fn gain(&mut self) -> Result<u32, Hr>;
+    /// `GetEffectStatus`'s flags of a made effect.
+    fn status(&mut self, e: Effect) -> Result<u32, Hr>;
+}
+
+/// `GetForceFeedbackState`'s flags (`DIGFFS_*`), in words.
+fn state_words(flags: u32) -> String {
+    const WORDS: [(u32, &str); 12] = [
+        (0x1, "empty"),
+        (0x2, "stopped"),
+        (0x4, "paused"),
+        (0x10, "actuators on"),
+        (0x20, "actuators off"),
+        (0x40, "power on"),
+        (0x80, "power off"),
+        (0x100, "safety switch on"),
+        (0x200, "safety switch off"),
+        (0x400, "user switch on"),
+        (0x800, "user switch off"),
+        (0x8000_0000, "device lost"),
+    ];
+    let said: Vec<&str> = WORDS.iter().filter(|w| flags & w.0 != 0).map(|w| w.1).collect();
+    format!("0x{flags:08X} ({})", if said.is_empty() { "nothing said".into() } else { said.join(", ") })
+}
+
+/// `GetEffectStatus`'s flags (`DIEGES_*`), in words.
+fn status_words(flags: u32) -> &'static str {
+    match flags & 3 {
+        0 => "not playing",
+        1 => "playing",
+        2 => "not playing, emulated",
+        _ => "playing, emulated",
+    }
 }
 
 fn log(line: &str) {
@@ -113,6 +150,8 @@ pub struct DiWheel<D: Di> {
     made: [bool; 2],
     /// The last failure logged, so that each is said once.
     said: Option<Hr>,
+    /// What was last logged of each playing effect.
+    told: [Option<String>; 2],
 }
 
 fn slot(e: Effect) -> usize {
@@ -143,6 +182,32 @@ impl<D: Di> DiWheel<D> {
             held: false,
             made: [false; 2],
             said: None,
+            told: [None, None],
+        }
+    }
+
+    fn state_said(&mut self) -> String {
+        match self.di.state() {
+            Ok(flags) => state_words(flags),
+            Err(e) => format!("not read ({e})"),
+        }
+    }
+
+    /// What the system says of the wheel and of a started effect, into the
+    /// log when it changes. A query that fails is said and nothing more.
+    fn tell(&mut self, e: Effect) {
+        let status = match self.di.status(e) {
+            Ok(flags) => status_words(flags).to_string(),
+            Err(hr) => format!("status not read ({hr})"),
+        };
+        let name = match e {
+            Effect::Constant => "constant force",
+            Effect::Spring => "spring",
+        };
+        let line = format!("{name}: {status}; force feedback state {}", self.state_said());
+        if self.told[slot(e)].as_ref() != Some(&line) {
+            log(&line);
+            self.told[slot(e)] = Some(line);
         }
     }
 
@@ -211,6 +276,12 @@ impl<D: Di> Backend for DiWheel<D> {
             Ok(()) => {
                 (self.held, self.said) = (true, None);
                 log("acquired (exclusive, foreground)");
+                let gain = match self.di.gain() {
+                    Ok(n) => format!("{n} of {DI_MAX}"),
+                    Err(e) => format!("not read ({e})"),
+                };
+                let state = self.state_said();
+                log(&format!("force feedback gain {gain}, state {state}"));
                 Ok(())
             }
             Err(e) => Err(self.failed("Acquire", e)),
@@ -245,6 +316,7 @@ impl<D: Di> Backend for DiWheel<D> {
             let _ = self.failed("Unacquire", hr);
         }
         self.held = false;
+        self.told = [None, None];
         log("stopped, unloaded and released");
         Ok(())
     }
@@ -280,13 +352,16 @@ impl<D: Di> Backend for DiWheel<D> {
 
     fn play(&mut self, e: Effect) -> io::Result<()> {
         self.held()?;
-        self.di.start(e).map_err(|hr| self.failed("Start", hr))
+        self.di.start(e).map_err(|hr| self.failed("Start", hr))?;
+        self.tell(e);
+        Ok(())
     }
 
     fn stop(&mut self, e: Effect) -> io::Result<()> {
         if !self.made[slot(e)] {
             return Ok(());
         }
+        self.told[slot(e)] = None;
         self.di.stop(e).map_err(|hr| self.failed("Stop", hr))
     }
 

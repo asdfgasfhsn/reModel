@@ -18,7 +18,7 @@ mod evdev;
 mod mapping;
 mod output;
 mod push_test;
-mod run;
+pub mod run;
 mod screens;
 mod sender;
 #[cfg(test)]
@@ -31,10 +31,10 @@ mod virtual_tests;
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
 pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
-pub use engine::{Cause, Limits, State, PULSE_MAX};
+pub use engine::{Cause, Limits, State, PULSE_FIRST, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
-pub use run::{Push, Stage, WARNING};
+pub use run::{Push, Seen as Saw, Stage, WARNING};
 pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
@@ -494,6 +494,11 @@ impl Force {
             (p.out, p.failed, p.on) = (None, None, None);
             (p.halved, p.halved_told, p.stopped) = (false, false, None);
         }
+    }
+
+    /// An error holds the force off until reModel is restarted.
+    pub fn held_off(&self) -> bool {
+        self.held == Some(Cause::Error) || self.broken()
     }
 
     /// After an internal error nothing can be turned on again in this run.

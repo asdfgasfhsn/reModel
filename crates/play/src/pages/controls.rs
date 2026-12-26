@@ -25,6 +25,7 @@ mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
+pub use force::paused as force_paused;
 #[cfg(test)]
 pub use force::ROW as FORCE_ROW;
 pub use tune::{lend, KEYS as TUNED};
@@ -197,8 +198,9 @@ pub struct Controls {
     /// Wheel force's stop row waits for a key or button, or its step does.
     stop_listen: bool,
     stop_step: bool,
-    /// The first run is at its direction step.
-    direction: bool,
+    /// The first run is at its direction step, and what was seen of the push
+    /// asked about.
+    direction: Option<Option<crate::wheel_force::Saw>>,
     /// What the wheel can do, as of the last poll.
     offer: Option<crate::wheel_force::Offer>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
@@ -679,7 +681,7 @@ impl Controls {
             Event::Close if self.ask.is_some() => return self.answer(false, v),
             Event::Button(i) if v.force.run().is_some() => return self.run_button(i, v),
             Event::Back if v.force.run().is_some() => return self.leave_run(v),
-            Event::Activate(ref id) if self.felt_nothing(id, v) => {}
+            Event::Activate(ref id) if self.push_again(id, v) => {}
             Event::Set(ref id, ref value) if v.force.run().is_some() => {
                 return self.set_force(id, value, v).unwrap_or_default();
             }

@@ -13,8 +13,14 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.26.1 (2026-12-26): stronger wheel force, and less memory
 
+**Tried on one real wheel so far:** a Logitech G29 on Windows 10 moved in the earlier, weaker test. The new strengths, and force in a race, have not been tried on any wheel. Keep your thumbs outside the spokes and a hand near the plug: if reModel crashes while the wheel is pushing, the push may stay on until the power is cut (#25).
+
+- **Wheel force: the test no longer stays too weak to feel.** "I felt nothing" is one of the answer buttons; reModel says when it saw the wheel not move, the wheel's own buttons step up after one repeat, and a wheel that never moves ends with what to check. A push that could not be sent is repeated instead of asked about, and Go on waits for the wheel to open (#25).
+- **A passed wheel force test now leaves force on**, however its last step is left, unless you choose "Turn it off" or stop it. The pause menu shows whether the wheel has force and why not (#25).
+- **Wheel force is stronger**: the test pushes at 15, 25 and 35% (was 10, 15 and 20), "Try it" at the chosen strength up to 35%, and Windows now starts at 30% strength (60% at most, was 30%) with 15% centring. A wheel that passed the test on an earlier release keeps its strength: raise it on the Wheel force page (#25).
+- `play.log` now has the whole wheel test: each push, what was sent and seen to move, each answer and the result (#25).
 - **Browsing games no longer uses more and more memory**: a preview's memory, its compiled code included, is given back when it goes. On Linux, going through every game four times ended at 2.7 GB in 0.25.0.
 - **Link play on one screen runs smoother on CPUs with performance and efficiency cores**: each machine past the first now keeps one thread for the whole session instead of a new one every frame, which the system mostly put on a slow efficiency core. Two linked machines on a hybrid CPU (6 performance, 8 efficiency cores): `daytona` 1.28 to 0.92 ms a frame for the link step, `srallyc` 0.76 to 0.58, `sgt24h` 1.68 to 1.54; the games play the same, frame for frame (docs/play.md, "What link play costs").
 

@@ -1,10 +1,12 @@
 //! The push test: a small push each way, to learn whether the wheel turns the
 //! way it is told. No force from a game until it has passed.
 
-use super::engine::PULSE_MAX;
+use super::engine::{PULSE_FIRST, PULSE_MAX};
 
 /// A step is taken when the last moved nothing the player or the axis saw.
-const LEVELS: [f32; 3] = [0.10, 0.15, PULSE_MAX];
+const LEVELS: [f32; 3] = [PULSE_FIRST, 0.25, PULSE_MAX];
+/// How the test fails when nothing was felt or seen at any strength.
+pub const NOT_MOVED: &str = "the wheel did not move";
 /// The axis itself answers past this.
 pub const MOVED_DEGREES: f32 = 2.0;
 
@@ -88,7 +90,7 @@ impl PushTest {
             self.level += 1;
             self.step = match LEVELS.get(self.level) {
                 Some(&level) => Step::Pulse { side, level },
-                None => Step::Failed("the wheel did not move"),
+                None => Step::Failed(NOT_MOVED),
             };
             return;
         };

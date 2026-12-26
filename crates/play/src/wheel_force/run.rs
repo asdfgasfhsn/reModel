@@ -4,8 +4,8 @@
 //! announced [`WARNING`] ahead.
 
 use super::engine::{HOLD_MAX, PULSE_MAX};
-use super::output::{Failed, Output};
-use super::push_test::{PushTest, Side, Step, MOVED_DEGREES};
+use super::output::{Failed, Output, Pushed};
+use super::push_test::{PushTest, Side, Step, MOVED_DEGREES, NOT_MOVED};
 use super::Caps;
 use super::{Saved, Stop};
 use std::path::PathBuf;
@@ -26,6 +26,33 @@ pub const TURN_HELD: Duration = Duration::from_millis(700);
 /// or a push put it, or only brought back, answers nothing.
 const TURN_SIDE_DEGREES: f32 = 20.0;
 const TURN_TRAVEL_DEGREES: f32 = 20.0;
+/// How long after its time a push not yet reported as sent is waited for.
+const SENT_WAIT: Duration = Duration::from_secs(1);
+/// Pushes in a row that could not be sent before the test gives up.
+const UNSENT_MOST: u8 = 3;
+/// A push that reached this much of its level was sent.
+const REACHED: f32 = 0.95;
+
+/// A line of the test's in `play.log`.
+fn log(line: &str) {
+    println!("wheel force   test {line}");
+    #[cfg(test)]
+    LOGGED.with_borrow_mut(|l| l.push(line.to_string()));
+}
+
+// (What this thread logged, for the tests.)
+#[cfg(test)]
+thread_local!(pub static LOGGED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// What the axis saw of the push now asked about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Moved,
+    /// Read, and nothing moved.
+    Still,
+    /// Never read: nothing can be said of it.
+    Unread,
+}
 
 /// The step, as the header names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +113,22 @@ pub struct FirstRun {
     /// Since when the wheel has been turned without having been turned there
     /// since the question.
     held_over: Option<Instant>,
+    /// Wheel button presses have asked for this push again.
+    pub repeated: bool,
+    /// The push before this one was not sent: it comes again.
+    pub unsent: bool,
+    unsent_in_a_row: u8,
+    /// The test failed with nothing moved or felt: what to check is said.
+    pub unmoved: bool,
+    /// The pushes so far, and the level of the one playing.
+    pushes: u32,
+    asked: f32,
+    /// Where the wheel was first and last read during the push.
+    read: Option<(f32, f32)>,
+    /// The wheel was read during some push.
+    ever_read: bool,
+    opened: Instant,
+    said_open: bool,
 }
 
 /// Whether the wheel at `at` is far enough `way` (1 right, -1 left) from
@@ -122,6 +165,55 @@ impl FirstRun {
             before: None,
             since_asked: None,
             held_over: None,
+            repeated: false,
+            unsent: false,
+            unsent_in_a_row: 0,
+            unmoved: false,
+            pushes: 0,
+            asked: 0.0,
+            read: None,
+            ever_read: false,
+            opened: Instant::now(),
+            said_open: false,
+        }
+    }
+
+    /// The device is open: the pushes can be sent.
+    pub fn ready(&self) -> bool {
+        self.caps().is_some()
+    }
+
+    /// What the axis saw, while the direction is asked.
+    pub fn seen(&self) -> Option<Seen> {
+        let Push::Asking { moved, .. } = self.push else { return None };
+        (self.stage == Stage::Direction).then(|| match self.read {
+            _ if moved.abs() > MOVED_DEGREES => Seen::Moved,
+            Some(_) => Seen::Still,
+            None => Seen::Unread,
+        })
+    }
+
+    /// The test ends here without passing.
+    pub fn fail(&mut self, why: String) {
+        log(&format!("failed: {why}"));
+        self.stage = Stage::Failed(why);
+    }
+
+    /// A button of the wheel at the direction or the stop step. It never
+    /// pushes at one level for ever: after one repeat that moved nothing, the
+    /// next press is "I felt nothing".
+    pub fn wheel_pressed(&mut self, now: Instant) {
+        match self.seen() {
+            Some(Seen::Still) if self.repeated => {
+                log("input: a wheel button again, with nothing seen to move");
+                self.answer(None, now);
+            }
+            // (Not seen: it cannot step up, so it stops repeating.)
+            Some(Seen::Unread) if self.repeated => {}
+            seen => {
+                self.repeated |= matches!(seen, Some(Seen::Still | Seen::Unread));
+                self.again(now);
+            }
         }
     }
 
@@ -208,6 +300,7 @@ impl FirstRun {
 
     fn pulse(&mut self, push: f32) {
         self.pulses += 1;
+        self.asked = push.abs();
         let number = self.pulses;
         self.out.tell(|i| i.pulse = (number, push));
     }
@@ -225,7 +318,8 @@ impl FirstRun {
 
     /// "Go on".
     pub fn go_on(&mut self, now: Instant) {
-        if self.stage == Stage::Before {
+        if self.stage == Stage::Before && self.ready() {
+            log("input: go on");
             self.stage = Stage::Direction;
             self.warn(now);
         }
@@ -234,17 +328,25 @@ impl FirstRun {
     /// The player saw the wheel go there; None: felt nothing.
     pub fn answer(&mut self, saw: Option<Side>, now: Instant) {
         let Push::Asking { moved, .. } = self.push else { return };
-        self.uncounted = false;
+        log(&format!("answered: {}", saw.map_or("nothing", Side::name)));
+        (self.uncounted, self.repeated) = (false, false);
         self.test.answer(moved, saw);
         match self.test.step() {
             Step::Pulse { .. } => self.warn(now),
             Step::Passed { invert } => {
                 self.saved.invert = invert;
+                log(&format!("direction found: {}", if invert { "reversed" } else { "left is left" }));
                 self.stage = Stage::StopKey;
                 self.warn(now);
             }
             Step::Failed(why) => {
-                self.stage = Stage::Failed(format!("The test failed: {why}."));
+                self.unmoved = why == NOT_MOVED;
+                // (A wheel never read is not said to have stood still.)
+                let why = match self.ever_read {
+                    false if self.unmoved => "no push was felt, and reModel could not see the wheel's position",
+                    _ => why,
+                };
+                self.fail(format!("The test failed: {why}."));
                 self.hush();
             }
         }
@@ -262,6 +364,7 @@ impl FirstRun {
     pub fn again(&mut self, now: Instant) {
         let asked = matches!(self.push, Push::Asking { .. } | Push::Rested);
         if asked && matches!(self.stage, Stage::Direction | Stage::StopKey) {
+            log("input: push again");
             self.warn(now);
         }
     }
@@ -270,8 +373,12 @@ impl FirstRun {
     pub fn chose(&mut self, stop: Stop) {
         if self.stage == Stage::StopKey {
             self.saved.stop = stop;
+            log(&format!("input: stop with {}", stop.name()));
             self.hush();
             self.stage = Stage::Strength;
+            // (Passed: on from here, however the screens are left.)
+            (self.saved.on, self.saved.tested) = (true, true);
+            log(&format!("passed: wheel force on, strength {}%", self.saved.tune().strength));
         }
     }
 
@@ -293,7 +400,7 @@ impl FirstRun {
     pub fn finish(mut self) -> Option<Saved> {
         (self.stage == Stage::Strength).then(|| {
             self.hush();
-            (self.saved.on, self.saved.tested) = (true, true);
+            log(&format!("kept on, strength {}%", self.saved.tune().strength));
             self.saved
         })
     }
@@ -301,6 +408,21 @@ impl FirstRun {
     /// Time passing. `Err`: the run is over, and why.
     pub fn poll(&mut self, now: Instant, at: At, focused: bool) -> Result<(), Failed> {
         self.out.tell(|i| (i.unfocused, i.steer) = (!focused, at.position));
+        if let Some(c) = self.caps().filter(|_| !std::mem::replace(&mut self.said_open, true)) {
+            let yes = |b| if b { "yes" } else { "no" };
+            let (v, p) = self.usb;
+            log(&format!(
+                "on {} {v:04x}:{p:04x}: constant {}, spring {}, autocentre {}, {} effects, open took {} ms",
+                self.name,
+                yes(c.constant),
+                yes(c.spring),
+                yes(c.autocentre),
+                c.effects,
+                self.opened.elapsed().as_millis()
+            ));
+        } else if self.caps().is_none() {
+            self.said_open = false;
+        }
         if let Some(failed) = self.out.report().failed {
             self.hush();
             return Err(failed);
@@ -308,6 +430,9 @@ impl FirstRun {
         // (Out of focus nothing plays: the wait starts again once back.)
         if !focused {
             if matches!(self.push, Push::Warning(_) | Push::Pushing { .. } | Push::Holding(_)) {
+                if matches!(self.push, Push::Pushing { .. }) {
+                    log("push not sent whole: the window lost the focus");
+                }
                 self.out.tell(|i| i.hold = None);
                 self.warn(now);
             }
@@ -317,6 +442,7 @@ impl FirstRun {
             Push::Warning(when) if now >= when => {
                 if self.stage == Stage::StopKey {
                     self.push = Push::Holding(now);
+                    log(&format!("stop-key push: left {:.0}%, steady", self.hold_level() * 100.0));
                     self.hold();
                 } else if let Some((side, level)) = self.pushing() {
                     let push = match self.stage {
@@ -326,6 +452,8 @@ impl FirstRun {
                     };
                     self.pulse(push);
                     self.before = at.wide;
+                    self.pushes += 1;
+                    self.read = at.degrees.map(|d| (d, d));
                     self.push = Push::Pushing { until: now + WATCH, from: at.degrees, moved: 0.0 };
                 }
             }
@@ -334,9 +462,28 @@ impl FirstRun {
                 let from = from.or(at.degrees);
                 let here = at.degrees.zip(from).map_or(0.0, |(a, b)| a - b);
                 let moved = if here.abs() > moved.abs() { here } else { moved };
-                if now < until {
+                self.read = from.zip(at.degrees).or(self.read);
+                let sent = if now < until { None } else { self.sent(now >= until + SENT_WAIT) };
+                let Some(sent) = sent else {
                     self.push = Push::Pushing { until, from, moved };
-                } else if self.stage == Stage::Direction {
+                    return Ok(());
+                };
+                self.log_push(&sent, moved);
+                if self.stage == Stage::Direction {
+                    self.unsent = sent.is_err();
+                    if let Err(why) = sent {
+                        // (Not asked about: the same push once more.)
+                        self.unsent_in_a_row += 1;
+                        if self.unsent_in_a_row >= UNSENT_MOST {
+                            self.fail(format!("The push could not be sent: {}.", why.0));
+                            self.hush();
+                        } else {
+                            self.warn(now);
+                        }
+                        return Ok(());
+                    }
+                    self.unsent_in_a_row = 0;
+                    self.ever_read |= self.read.is_some();
                     (self.since_asked, self.held_over) = (None, None);
                     self.push = Push::Asking { moved, turned: None };
                 } else if std::mem::replace(&mut self.second, true) {
@@ -360,9 +507,11 @@ impl FirstRun {
                         // push again, rather than an answer either way.)
                         let saw = (moved.abs() > MOVED_DEGREES).then_some(moved > 0.0);
                         if saw.is_some_and(|right| right != (side == Side::Right)) {
+                            log(&format!("input: turned {}, against the axis: pushing again", side.name()));
                             self.uncounted = true;
                             self.warn(now);
                         } else {
+                            log(&format!("input: turned {}", side.name()));
                             self.answer(Some(side), now);
                         }
                     }
@@ -378,9 +527,58 @@ impl FirstRun {
         Ok(())
     }
 
+    /// Whether the push now ending reached the wheel: what was written of it,
+    /// or why not. None: not known yet, and there is still time (`last`: none).
+    fn sent(&self, last: bool) -> Option<Result<Pushed, (String, Pushed)>> {
+        let got = self.out.report().push.filter(|p| p.number == self.pulses);
+        match got {
+            // (A try at no strength sends nothing.)
+            _ if self.asked == 0.0 => Some(Ok(Pushed::default())),
+            Some(p) if p.cut.is_some() => Some(Err((p.cut.clone().unwrap_or_default(), p))),
+            Some(p) if p.peak >= self.asked * REACHED => Some(Ok(p)),
+            got if last => {
+                let why = match &got {
+                    Some(_) => "it did not reach its strength",
+                    None => "the wheel did not answer",
+                };
+                Some(Err((why.into(), got.unwrap_or_default())))
+            }
+            _ => None,
+        }
+    }
+
+    fn log_push(&self, sent: &Result<Pushed, (String, Pushed)>, moved: f32) {
+        let side = match (&self.stage, self.pushing()) {
+            (Stage::Strength, _) if self.second => "right",
+            (Stage::Strength, _) => "left",
+            (_, Some((side, _))) => side.name(),
+            _ => "?",
+        };
+        let what = match sent {
+            Ok(p) => format!("sent peak {:.1}%, {} uploads", p.peak * 100.0, p.uploads),
+            Err((why, p)) => {
+                format!("not sent: {why} (peak {:.1}%, {} uploads)", p.peak * 100.0, p.uploads)
+            }
+        };
+        let axis = match self.read {
+            Some((a, b)) => format!("axis moved {moved:.1} degrees ({a:.1} to {b:.1})"),
+            None => "axis not read".into(),
+        };
+        log(&format!("push {} {side} {:.0}%: {what}, {axis}", self.pushes, self.asked * 100.0));
+    }
+
     /// Ask for the steady push once more (it ends if we stop asking).
     fn hold(&mut self) {
         let push = self.corrected(Side::Left, self.hold_level());
         self.out.tell(|i| i.hold = Some((Instant::now(), push)));
+    }
+}
+
+impl Drop for FirstRun {
+    fn drop(&mut self) {
+        // (Passed and failed are said where they happen.)
+        if !matches!(self.stage, Stage::Failed(_)) && !self.saved.tested {
+            log(&format!("left at step {} of 4", self.at() + 1));
+        }
     }
 }
