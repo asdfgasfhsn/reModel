@@ -354,10 +354,10 @@ stays Inter.
 `marquee::PLACES` (Channels, Wall, Together, Settings) between LB and RB, and
 at the right what is shown ("3 of 96") or who is hosting. The chosen plate is
 lit; the logo's red bar runs along the foot and is bright under it. The
-places stand side by side in `marquee::pane`, with the edge of the next one
-in view, and slide (`Shift`); the ones beside are faint, take no input and a
-click on their edge goes there. LB and RB go one place along and stop at the
-ends.
+places stand side by side in `marquee::pane` and slide (`Shift`). At rest
+only the chosen one is drawn: the ones beside show, taking no input, while a
+slide is under way, and fade in and out with it. LB and RB go one place along
+and stop at the ends.
 
 Settings is the menu's own page, started below the header
 (`Kit::set_below_header`): it has no heading of its own, its tabs are its

@@ -17,8 +17,6 @@ pub const LOGO_H: f32 = 34.0;
 pub const PLACES: [&str; 4] = ["Channels", "Wall", "Together", "Settings"];
 /// Between two places side by side.
 const APART: f32 = 14.0;
-/// How faint a place beside the chosen one is.
-const BESIDE: f32 = 0.32;
 
 const PLATE_H: f32 = 38.0;
 const PLATE_TOP: f32 = 13.0;
@@ -117,9 +115,11 @@ impl State {
     }
 }
 
-/// How strongly the place `i` shows while the row is at `at`.
+/// How strongly the place `i` shows while the row is at `at`. A place beside
+/// the chosen one is drawn only while a slide is under way, and fades with it.
 pub fn strength(i: usize, at: f32) -> f32 {
-    1.0 - (1.0 - BESIDE) * (i as f32 - at).abs().min(1.0)
+    let off = (i as f32 - at).abs().min(1.0);
+    1.0 - off * off
 }
 
 /// A plate's corners, leaning as the logo does.
@@ -295,20 +295,19 @@ mod tests {
     }
 
     #[test]
-    fn places_stand_side_by_side_with_the_next_ones_edge_in_view() {
+    fn places_stand_side_by_side_and_show_only_while_sliding() {
         for size in [vec2(1280.0, 720.0), vec2(1024.0, 768.0), vec2(3440.0, 1440.0)] {
             let full = Rect::from_min_size(Pos2::ZERO, size);
             let s = theme::scale_for(size.y);
             let p = pane(full, s);
             assert!(p.left() >= 18.0 * s - 0.01 && (p.left() - (full.right() - p.right())).abs() < 0.01, "{size:?}");
-            let next = p.translate(vec2(step(full, s), 0.0));
-            assert!(next.left() < full.right() - 3.0 * s, "{size:?}: the next one's edge shows");
             assert!((p.top() - HEADER_H * s).abs() < 0.01);
             // The frame's text edge is inside the pane.
             assert!(grid::frame(full, s).0 >= p.left());
         }
         assert_eq!(strength(1, 1.0), 1.0);
-        assert!((strength(2, 1.0) - BESIDE).abs() < 1e-6 && strength(2, 1.5) > BESIDE);
+        assert_eq!((strength(0, 1.0), strength(2, 1.0)), (0.0, 0.0));
+        assert!(strength(1, 1.5) > 0.5 && strength(2, 1.5) > 0.5);
     }
 
     #[test]

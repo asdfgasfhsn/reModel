@@ -58,7 +58,7 @@ pub struct Front {
     pub dim: bool,
     /// The chosen place.
     pub body: Body,
-    /// The others, by their place: drawn faint at the sides, taking no input.
+    /// The others, by their place: drawn while a slide passes, taking no input.
     pub beside: Vec<(usize, Body)>,
 }
 
@@ -197,13 +197,14 @@ impl Kit {
             for (i, body) in others.chain([(front.place, &front.body)]) {
                 let dx = (i as f32 - at) * step;
                 let r = pane.translate(vec2(dx, 0.0));
-                if r.right() <= full.left() || r.left() >= full.right() {
+                let shown = marquee::strength(i, at);
+                let current = i == front.place;
+                if r.right() <= full.left() || r.left() >= full.right() || (!current && shown <= 0.0) {
                     continue;
                 }
-                let current = i == front.place;
                 ui.scope(|ui| {
                     ui.set_clip_rect(r.intersect(full));
-                    ui.set_opacity(marquee::strength(i, at));
+                    ui.set_opacity(shown);
                     let edges = (left + dx, right + dx);
                     if current {
                         place(&mut cx, ui, body, r, edges, &mut out);
@@ -216,23 +217,6 @@ impl Kit {
                         *cx.log = log;
                     }
                 });
-            }
-            // A click on the edge of the one beside goes there.
-            if !front.covered {
-                let beside = [
-                    (front.place.checked_sub(1), Rect::from_min_max(pos2(full.left(), pane.top()), pane.left_bottom())),
-                    (
-                        Some(front.place + 1).filter(|p| *p < marquee::PLACES.len()),
-                        Rect::from_min_max(pane.right_top(), pos2(full.right(), pane.bottom())),
-                    ),
-                ];
-                for (to, r) in beside {
-                    if let Some(to) = to {
-                        if click(ui, ("beside", to), r).clicked() {
-                            out.push(Event::Place(to));
-                        }
-                    }
-                }
             }
             if front.dim {
                 ui.painter().rect_filled(pane, 0.0, Color32::from_black_alpha(DIM_ALPHA));
