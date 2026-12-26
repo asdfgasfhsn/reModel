@@ -89,7 +89,7 @@ impl Pen<'_> {
             self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             return w;
         }
-        self.outline(r, 6.0, 1.0, pen::white(102));
+        self.outline(r, grid::SMALL, 1.0, pen::white(102));
         let c_ = r.center();
         let tri = |a: egui::Vec2, b: egui::Vec2, d: egui::Vec2| {
             egui::Shape::convex_polygon(

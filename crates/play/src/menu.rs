@@ -768,7 +768,7 @@ pub(crate) fn side_panel(
                 );
                 let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
                 let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { theme::RAISED };
-                p.circle_filled(r.center(), r.width() / 2.0, fill);
+                p.rect_filled(r, theme::ROW_RADIUS * s, fill);
                 p.text(
                     r.center() - vec2(1.0, 2.0 * s),
                     Align2::CENTER_CENTER,
@@ -860,9 +860,9 @@ pub(crate) fn slot_card(
     }
     let pic = Rect::from_min_size(rect.min + vec2(8.0 * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
     match thumb {
-        Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(8.0 * s).paint_at(ui, pic),
+        Some(tex) => egui::Image::from_texture((tex.id(), pic.size())).corner_radius(4.0 * s).paint_at(ui, pic),
         None => {
-            p.rect_filled(pic, 8.0 * s, Color32::from_rgb(20, 27, 44));
+            p.rect_filled(pic, 4.0 * s, Color32::from_rgb(20, 27, 44));
             let text = if info.is_some() { "No preview" } else { "Empty" };
             p.text(
                 pic.center(),

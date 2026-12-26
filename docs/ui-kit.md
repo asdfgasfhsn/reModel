@@ -149,6 +149,21 @@ the gallery lacks, look at it, and hold the page to the limits with
 `limits::problems` are checked for names and choices that fit; the settings
 screen's are in `pages/tests.rs`, which also checks that nothing is cut short.
 
+## Shapes
+
+Boxes have corners of 4 (`grid::RADIUS`), small parts under 24 high of 2
+(`grid::SMALL`), and anything slanted or running edge to edge none. Nothing is
+round but the pad's A B X Y, which picture round buttons. `tools/kit-check.sh`
+refuses a larger number.
+
+- **Focus**: a 2 wide outline in the part's own shape, standing outside it,
+  with a glow round it (`Pen::focus`).
+- **Values** end on one edge in every row. The 18 after it (`grid::SLOT`) holds
+  a list's or link's mark and the chosen stepper's right arrow, so nothing
+  moves as the focus does. A stepper shows its arrows only while chosen.
+- **Switch**: a box with 2 padding, the chosen side white with dark text.
+- **Slider**: a track 4 high, filled in white, and an upright bar 6 by 18.
+
 ## Events
 
 The kit changes nothing of yours: a toggled switch shows toggled when your

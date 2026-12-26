@@ -40,6 +40,15 @@ if [ -n "$strays" ]; then
     printf '%s\n' "$strays" | sed 's/^/    /'
     exit 1
 fi
+# Shapes (docs/ui-kit.md): no corner of a box over 4, none written as a number
+# over it anywhere the menus are drawn.
+round=$(grep -nE '(fill|outline|focus|rect_filled|rect_stroke)\([A-Za-z_.() *0-9]+, ([5-9]|[1-9][0-9])\.[0-9]+( \* s)?,|RADIUS: f32 = ([5-9]|[1-9][0-9])\.|corner_radius\(([5-9]|[1-9][0-9])\.' \
+    "$SRC"/kit/*.rs "$SRC"/theme.rs "$SRC"/menu.rs "$SRC"/menu/*.rs "$SRC"/pages/*.rs "$SRC"/launcher/*.rs "$SRC"/figure.rs || true)
+if [ -n "$round" ]; then
+    echo "kit-check: corners are 4 on boxes and 2 on small parts (docs/ui-kit.md, \"Shapes\"):"
+    printf '%s\n' "$round" | sed 's/^/    /'
+    exit 1
+fi
 found=$(now)
 count() { sed '/^$/d' | wc -l; }
 if [ "${1:-}" = --update ]; then

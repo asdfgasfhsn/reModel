@@ -62,8 +62,9 @@ fn rows_in_a_column_share_name_mark_value_edges_and_one_baseline() {
             let pad = r.name_left - r.rect.left();
             let end = r.rect.right() - r.value_end;
             if r.kind != "slot" {
-                let page = close(pad, grid::NAME_PAD * s) && close(end, grid::VALUE_PAD * s);
-                let side = close(pad, grid::SIDE_NAME_PAD * s) && close(end, grid::SIDE_VALUE_PAD * s);
+                let slot = grid::SLOT * s;
+                let page = close(pad, grid::NAME_PAD * s) && close(end, grid::VALUE_PAD * s + slot);
+                let side = close(pad, grid::SIDE_NAME_PAD * s) && close(end, grid::SIDE_VALUE_PAD * s + slot);
                 let step = close(pad, 4.0 * s) && close(end, 4.0 * s);
                 assert!(page || side || step, "{at}: {} ({}) is off the grid: name {pad}, value {end}", r.id, r.kind);
                 assert!(close(r.name_baseline, r.rect.center().y + grid::BASELINE * s), "{at}: {}", r.id);
@@ -185,7 +186,8 @@ fn a_pages_text_shares_one_left_and_one_right_edge() {
         }
         if narrow && narrow_values && !log.rows.is_empty() {
             let end = log.rows.iter().map(|r| r.value_end).fold(0.0, f32::max);
-            assert!(close(end, right), "{at}: values end at {end}, not {right}");
+            let edge = right - grid::SLOT * s;
+            assert!(close(end, edge), "{at}: values end at {end}, not {edge}");
         }
         if let (Layout::Page(p), false) = (&scene.screen.layout, narrow) {
             let panel = page::columns(screen, s, p.stage).1.expect("a detail panel");
@@ -210,7 +212,7 @@ fn every_value_width_ends_on_the_same_line() {
         assert_eq!(log.rows.len(), 8, "{size:?}");
         for r in &log.rows {
             assert!(close(r.value_end, log.rows[0].value_end), "{size:?}: {}", r.kind);
-            assert!(close(r.value_end, r.rect.right() - grid::VALUE_PAD * s), "{size:?}: {}", r.kind);
+            assert!(close(r.value_end, r.rect.right() - (grid::VALUE_PAD + grid::SLOT) * s), "{size:?}: {}", r.kind);
         }
     }
 }
@@ -1724,7 +1726,7 @@ fn rows_have_the_same_edges_in_every_layout() {
                 assert!(close(r.name_left - r.rect.left(), grid::SIDE_NAME_PAD * s), "{at}: {}", r.id);
             } else if !side {
                 assert!(close(r.name_left - r.rect.left(), grid::NAME_PAD * s), "{at}: {}", r.id);
-                assert!(close(r.rect.right() - r.value_end, grid::VALUE_PAD * s), "{at}: {}", r.id);
+                assert!(close(r.rect.right() - r.value_end, (grid::VALUE_PAD + grid::SLOT) * s), "{at}: {}", r.id);
             }
         }
         // One place for the changed square.

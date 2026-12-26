@@ -697,7 +697,7 @@ fn title_block(
             if let Some(picture) = left_off.picture {
                 let r = Rect::from_min_size(pos2(edge - 76.0 * s, block.top() + 10.0 * s), vec2(76.0, 57.0) * s);
                 pen.p.image(picture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), pen::PICTURE);
-                pen.p.rect_stroke(r, 3.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
+                pen.p.rect_stroke(r, 4.0 * s, Stroke::new(1.0, pen::white(48)), egui::StrokeKind::Outside);
                 right_x = r.left() - 12.0 * s;
             }
             let room = 300.0 * s;

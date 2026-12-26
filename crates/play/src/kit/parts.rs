@@ -265,7 +265,7 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
             pen.p.image(t, pic, uv, egui::Color32::WHITE);
         }
         None => {
-            pen.fill(pic, 8.0, egui::Color32::from_rgb(20, 27, 44));
+            pen.fill(pic, grid::RADIUS, egui::Color32::from_rgb(20, 27, 44));
             let text = if slot.saved.is_some() { "No picture" } else { "Empty" };
             let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
             let base = pen.centre_baseline(pic.center().y, grid::TEXT);

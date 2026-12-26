@@ -929,7 +929,7 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     s.click_at(at);
     // The switch's right half is On.
     let r = s.row(controls::FORCE_ROW);
-    s.click_at(egui::pos2(r.right() - 32.0, r.center().y));
+    s.click_at(egui::pos2(r.right() - 48.0, r.center().y));
     assert_eq!(s.at(), 0, "On starts the test");
     s.button(0);
     s.pass(3200);
