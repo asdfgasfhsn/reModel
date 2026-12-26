@@ -4161,7 +4161,9 @@ the game has a use for it:
     settings back; the first change asks. Save slots are kept, and loading
     one brings the settings it was saved with.
 
-  The rows appear once the game has run and saved its record. Cabinet type
+  The rows appear once the game has run and saved its record; Daytona USA,
+  which saves it only from its test menu, shows the settings it starts from
+  straight away. Cabinet type
   and the link settings are not offered (nor Sega Touring Car's country, whose
   effect on its coin settings is unchecked), and a version whose record hasn't
   been measured has the Test menu only. **Factory settings** puts everything

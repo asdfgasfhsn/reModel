@@ -48,9 +48,8 @@ fn choosing_what_the_record_has_keeps_nothing_and_no_record_shows_no_row() {
     // (The made-up record is at choice 0.)
     c.keep("cab-difficulty", 0);
     assert!(!c.waits());
-    std::fs::remove_file(data.join("daytona/io-settings.bin")).unwrap();
-    c.close();
-    c.open(&data, "daytona");
+    // (`vf2` has a table and, here, no file: it writes its own at first run.)
+    c.open(&data, "vf2");
     assert_eq!(c.rows().map(|r| r.len()), Some(0));
     c.open(&data, "daytonas");
     assert!(c.rows().is_none());
@@ -71,5 +70,29 @@ fn the_file_from_before_the_first_change_is_kept_and_never_written_again() {
     }
     assert_eq!(std::fs::read(&file).unwrap()[0x20], 2);
     assert!(!data.join("daytona/io-settings.bin.new").exists());
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn a_game_that_saves_only_from_its_test_menu_shows_the_record_it_starts_from() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/cabset-seed");
+    let _ = std::fs::remove_dir_all(&data);
+    let mut c = Cabinet::default();
+    // (`desert` writes its own at boot: nothing to show before that.)
+    c.open(&data, "desert");
+    assert_eq!(c.rows().map(|r| r.len()), Some(0));
+    c.open(&data, "daytona");
+    let rows = c.rows().unwrap();
+    assert!(!rows.is_empty(), "no rows without a file");
+    // (Nothing is written by looking.)
+    assert!(!data.exists());
+    let (setting, at) = rows[0];
+    let other = usize::from(at == 0);
+    c.set_now(&data, setting.id, other).unwrap();
+    let file = data.join("daytona/io-settings.bin");
+    let copy = data.join("daytona/io-settings.bin.before-cabinet");
+    assert_eq!(std::fs::read(&copy).unwrap(), seed("daytona", "io-settings.bin").unwrap());
+    opsettings::table("daytona").unwrap().records[0].accepts(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(choice(&c, setting.id), other);
     std::fs::remove_dir_all(data).unwrap();
 }

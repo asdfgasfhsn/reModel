@@ -35,12 +35,37 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Keep the file as it was, if no copy is there yet.
-fn keep_original(path: &Path) -> std::io::Result<()> {
+fn keep_original(path: &Path, was: &[u8]) -> std::io::Result<()> {
     let copy = beside(path, BEFORE);
     if copy.exists() {
         return Ok(());
     }
-    replace(&copy, &std::fs::read(path)?)
+    replace(&copy, was)
+}
+
+/// The record a game starts from while it has no file, where the manifest
+/// gives one for the I/O board (`Game::backup_ram`: `daytona`). The game never
+/// writes it itself before its test menu saves, so the file may never appear.
+/// (`desert` has none: it writes its defaults at boot, and the player keeps
+/// them.)
+fn seed(id: &str, name: &str) -> Option<Vec<u8>> {
+    let game = romset::games::find(id).ok()?;
+    if game.board != romset::Board::Model2 || game.backup_ram.is_empty() || name != romset::Kept::IoBoard.file() {
+        return None;
+    }
+    let mut record = vec![0; romset::kept::IO_BYTES];
+    for &(at, bytes) in game.backup_ram {
+        record.get_mut(at..at + bytes.len())?.copy_from_slice(bytes);
+    }
+    Some(record)
+}
+
+/// The record file `name` of `id` as the game would start from it.
+fn current(data: &Path, id: &str, name: &str) -> std::io::Result<Vec<u8>> {
+    match std::fs::read(data.join(id).join(name)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => seed(id, name).ok_or(e),
+        read => read,
+    }
 }
 
 /// The resume states of `set` under `data`: Continue's, and the one kept
@@ -51,7 +76,7 @@ fn places(data: &Path, set: &str) -> impl Iterator<Item = PathBuf> {
 }
 
 fn load(data: &Path, table: &'static Table) -> Option<Loaded> {
-    table.load(|name| std::fs::read(data.join(table.id).join(name)).ok())
+    table.load(|name| current(data, table.id, name).ok())
 }
 
 /// One game's cabinet settings.
@@ -159,7 +184,12 @@ impl Cabinet {
             // (Every copy before any write: a game with two records keeps both.)
             for (name, _) in &files {
                 let path = data.join(table.id).join(name);
-                keep_original(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                current(data, table.id, name)
+                    .and_then(|was| {
+                        std::fs::create_dir_all(data.join(table.id))?;
+                        keep_original(&path, &was)
+                    })
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
             }
             for (name, bytes) in files {
                 let path = data.join(table.id).join(name);
