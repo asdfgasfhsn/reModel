@@ -374,6 +374,14 @@ small eased copy of the picture (`glow.rs`), and lies beside the picture,
 never over it. Text stands on the shade `pen::POOL`, which keeps the dimmest
 text at 4.5:1 over white (tested). Every colour is named in `kit/pen.rs`.
 
+## Together
+
+`kit/together.rs` draws the Together place from `Together` (hosts, two
+shelves, the focus): three parts of its own besides posters, the shelf's
+heading line, the host card and the quiet line with its light. Sizes and the
+rules are at the top of that file; the focus is the launcher's
+(`launcher/together.rs`).
+
 ## Motion
 
 One system, `kit/motion.rs`. A part never times anything itself.

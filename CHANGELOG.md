@@ -17,7 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - **New posters.** Every game has a new poster, a scene from the game drawn afresh, and the launcher letters its title onto it. A cover of your own is shown as it is.
 - **Starting and coming back**: a game's picture grows to the screen and stays there, under its name, while the board starts up, instead of blue screens and settings text (Settings > System > Games > Start-up screens: Covered or Shown). A, Start or a click goes straight to the game. Leaving, the game shrinks back and a line says your place is kept.
-- **Together** lists what you can do with someone else: join a game hosted on your network, host one, or play two on this screen.
+- **Together** shows what you can do with someone else: the games hosted on your network, each with who hosts it and the places left, then posters of the games you can host and of those two can play on this screen.
 - **Menu sounds**: the launcher and the menus answer presses with short, quiet sounds (Settings > Sound > Menu sounds to turn them off). A game itself makes none but its own.
 - Messages are in plain words (what went wrong, with the details in the log), saving and loading say it one way ("Saved: slot 2", "Loaded: quick save"), and the pause panel names the release, not the whole build string.
 - **Play times**: reModel now notes when you last played each game and for how long, in `play-times.txt` in the data folder. It never leaves your computer and is not part of a problem report.

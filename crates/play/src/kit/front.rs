@@ -171,6 +171,7 @@ impl Kit {
         };
         let mut out = Vec::new();
         let at = cx.st.marquee.go(ctx, front.place);
+        cx.st.together.shown(matches!(front.body, Body::Together(_)), time);
         let (pane, step) = (marquee::pane(full, s), marquee::step(full, s));
         let area = egui::Area::new(Id::unique("launcher-front")).fixed_pos(full.min).constrain(false).fade_in(false);
         area.order(egui::Order::Background).show(ctx, |ui| {

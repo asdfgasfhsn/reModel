@@ -97,8 +97,12 @@ pub struct ShelfItem {
     pub plain: Tile,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct State {
+    /// When the player came here, while they stay.
+    arrived: Option<f64>,
+    /// Each host's card, and how far it still has to come in.
+    cards: Vec<(std::net::SocketAddr, Value)>,
     /// Each shelf's lit place, on its way.
     at: [Value; 2],
     /// The lit host's place, on its way.
@@ -108,6 +112,46 @@ pub struct State {
     lobby: Value,
     grown: Value,
     started: bool,
+}
+
+impl State {
+    /// Whether Together is the place shown, at the screen's time `now`.
+    pub(super) fn shown(&mut self, shown: bool, now: f64) {
+        self.arrived = shown.then(|| self.arrived.unwrap_or(now));
+    }
+}
+
+/// How long the light takes along the quiet line, and how many times it goes.
+const SWEEP: f64 = 2.6;
+const SWEEPS: f64 = 3.0;
+/// Its width.
+const LIGHT: f32 = 140.0;
+/// From how far to the right a new host's card comes in.
+const SLIDE: f32 = 60.0;
+
+/// The quiet line under the band, and the light that goes along it when the
+/// player arrives: `since` then, if it is to move.
+fn line(pen: &mut Pen, r: Rect, since: Option<f64>, now: f64) -> bool {
+    let s = pen.s;
+    pen.fill(r, 0.0, pen::CYAN.gamma_multiply(0.22));
+    let Some(t) = since.map(|since| (now - since) / SWEEP).filter(|t| (0.0..SWEEPS).contains(t)) else {
+        return false;
+    };
+    let wide = LIGHT * s;
+    let x = r.left() - wide + t.fract() as f32 * (r.width() + wide);
+    let mut mesh = egui::Mesh::default();
+    for (at, colour) in
+        [(x, egui::Color32::TRANSPARENT), (x + wide / 2.0, pen::CYAN), (x + wide, egui::Color32::TRANSPARENT)]
+    {
+        mesh.colored_vertex(pos2(at, r.top()), colour);
+        mesh.colored_vertex(pos2(at, r.bottom()), colour);
+    }
+    for i in [0, 2] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 3, i + 2);
+    }
+    pen.p.with_clip_rect(r.intersect(pen.p.clip_rect())).add(egui::Shape::mesh(mesh));
+    true
 }
 
 /// Where the content's parts are in `pane`: the network's band and the two
@@ -194,7 +238,6 @@ pub(super) fn draw(
         state.host.jump(t.cols[LOBBY] as f32);
         state.lobby.jump(lobby_h);
         state.grown.jump(grown);
-        state.started = true;
     }
     state.lobby.travel(lobby_h, Pace::Shift, now, reduced);
     state.grown.travel(grown, Pace::Shift, now, reduced);
@@ -202,7 +245,32 @@ pub(super) fn draw(
     let areas = bands(pane, s, state.lobby.drive(&ctx), grown);
     state.host.travel(t.cols[LOBBY] as f32, Pace::Move, now, reduced);
     let host = state.host.drive(&ctx);
-    lobby(log, ui, s, t, areas[LOBBY], edges, host, out);
+    // A host not there a moment ago slides in (those found here already are
+    // in their places).
+    let fresh = if state.started { SLIDE } else { 0.0 };
+    state.cards.retain(|(key, _)| t.hosts.iter().any(|h| h.key == *key));
+    for h in &t.hosts {
+        if !state.cards.iter().any(|(key, _)| *key == h.key) {
+            state.cards.push((h.key, Value::at_rest(fresh)));
+        }
+    }
+    let cards = &mut state.cards;
+    let offsets: Vec<f32> = t
+        .hosts
+        .iter()
+        .map(|h| {
+            let card = cards.iter_mut().find(|c| c.0 == h.key).map(|c| &mut c.1);
+            card.map_or(0.0, |v| {
+                v.travel(0.0, Pace::Scene, now, reduced);
+                v.drive(&ctx)
+            })
+        })
+        .collect();
+    state.started = true;
+    let since = state.arrived.filter(|_| !reduced);
+    if lobby(log, ui, s, t, areas[LOBBY], edges, host, &offsets, since, now, out) {
+        ctx.request_repaint();
+    }
     for (i, row) in SHELVES.into_iter().enumerate() {
         state.at[i].travel(t.cols[row] as f32, Pace::Move, now, reduced);
         let at = state.at[i].drive(&ctx);
@@ -222,8 +290,11 @@ fn lobby(
     band: Rect,
     (left, right): (f32, f32),
     at: f32,
+    offsets: &[f32],
+    since: Option<f64>,
+    now: f64,
     out: &mut Vec<Event>,
-) {
+) -> bool {
     let mut pen = Pen::new(ui, s, log);
     let here = t.at.0 == LOBBY;
     let joinable = t.hosts.iter().filter(|h| h.players < h.max).count();
@@ -248,12 +319,8 @@ fn lobby(
         let x = end + 14.0 * s;
         let l = look(17.0, Face::Regular, pen::TEXT_DIM);
         pen.text(more, l, At::Left, x, base, Some(right - x), Role::Help, band);
-        pen.fill(
-            Rect::from_min_max(pos2(left, band.bottom() - 2.0 * s), pos2(right, band.bottom())),
-            0.0,
-            pen::CYAN.gamma_multiply(0.22),
-        );
-        return;
+        let r = Rect::from_min_max(pos2(left, band.bottom() - 2.0 * s), pos2(right, band.bottom()));
+        return line(&mut pen, r, since, now);
     }
     let n = t.hosts.len() as f32;
     let width = right - left;
@@ -265,8 +332,11 @@ fn lobby(
     let view =
         Rect::from_min_max(pos2(left - SPILL * s, band.top()), pos2(right + SPILL * s, band.bottom() + SPILL * s));
     for (i, host) in t.hosts.iter().enumerate() {
-        let x = left - shift + i as f32 * step;
-        let r = Rect::from_min_max(pos2(x, top + 4.0 * s), pos2(x + w, band.bottom() - 4.0 * s));
+        let off = offsets.get(i).copied().unwrap_or(0.0);
+        let x = left - shift + i as f32 * step + off * s;
+        // (Its full size from the start: the band opens over it.)
+        let foot = band.top() + (HOSTS_H - 4.0) * s;
+        let r = Rect::from_min_max(pos2(x, top + 4.0 * s), pos2(x + w, foot));
         let seen = r.intersect(view);
         if !seen.is_positive() {
             continue;
@@ -276,6 +346,7 @@ fn lobby(
         }
         let mut pen = Pen::new(ui, s, log);
         pen.p = pen.p.with_clip_rect(view.intersect(pen.p.clip_rect()));
+        pen.p.multiply_opacity(1.0 - off / SLIDE);
         card(&mut pen, r, host, t.at == (LOBBY, i));
     }
     if end - shift > 1.0 {
@@ -288,7 +359,7 @@ fn lobby(
         let mut pen = Pen::new(ui, s, log);
         let l = look(16.0, Face::Regular, pen::TEXT_DIM);
         let wide = (right - x).min(260.0 * s);
-        let at = pos2(x, top + (band.bottom() - top) / 2.0 - 22.0 * s);
+        let at = pos2(x, top + ((HOSTS_H - CONTENT) / 2.0 - 22.0) * s);
         super::detail::paragraph(
             &mut pen,
             "reModel keeps listening for other hosts.",
@@ -300,6 +371,7 @@ fn lobby(
             Role::Help,
         );
     }
+    false
 }
 
 /// A hosted game: its poster, title, who hosts it and the places.

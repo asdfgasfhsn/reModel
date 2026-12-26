@@ -390,4 +390,22 @@ mod tests {
         assert!((host - host_after).abs() < 1.0, "the first heading stays");
         assert!(here_after < here - 40.0, "the second starts higher: it is the large one now: {here} {here_after}");
     }
+
+    #[test]
+    fn a_new_host_slides_in_and_under_reduced_motion_is_just_there() {
+        for reduced in [false, true] {
+            let mut r = rig(&["daytona"]);
+            crate::kit::motion::set_reduced(&r.ctx, reduced);
+            r.press(1, Nav::Right);
+            let ctx = r.ctx.clone();
+            r.l.hear(vec![host(1, "daytona", 1, 8)], &ctx);
+            r.frame(&[], Vec::new());
+            let first = r.l.front.text_at("host1 is hosting").expect("its card").left();
+            for _ in 0..8 {
+                r.frame(&[], Vec::new());
+            }
+            let rest = r.l.front.text_at("host1 is hosting").expect("its card").left();
+            assert_eq!(first > rest + 1.0, !reduced, "reduced {reduced}: {first} {rest}");
+        }
+    }
 }
