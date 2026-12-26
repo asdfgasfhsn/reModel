@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.26.3 (2026-12-27): a wheel test that ends with force on
 
 - **Wheel force test: finding the two directions now passes it**, with force on and F10 to stop it. Choosing another stop key or button comes after, and is optional. A push that hardly moved the wheel is followed by a stronger one, and the stop-key step pushes at the strength that moved it (it was 15%, under one G29's friction) for ten seconds at most (#25).
 - **Wheel force: weak kicks start where your wheel begins to move.** The test notes the strongest push that left the wheel still and the weakest that moved it, and the game's kicks then run from the still one (20% at most) up to your Strength, never over it. A wheel that moved at the first push is unchanged. Run the test again to get it (#25).
