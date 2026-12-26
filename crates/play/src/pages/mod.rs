@@ -1215,6 +1215,7 @@ impl Pages {
                         b,
                         settings: $settings,
                         game: title(view),
+                        running: view.playing.is_some(),
                         pad: view.pad,
                         rumble: Rumble {
                             pad: view.rumble.pad.as_ref().map(|p| p.name.clone()),

@@ -263,11 +263,15 @@ pub(super) fn narrow_foot(
         let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
         let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
-        if let Some(line) = row.scope_line.as_ref().filter(|_| row.changed.is_some()) {
-            let x = pen.square(inner.left() + (grid::NAME_PAD + grid::SQUARE) * s, under + line_h / 2.0).right();
+        if let Some(line) = &row.scope_line {
+            let mut x = inner.left() + grid::NAME_PAD * s;
+            // (A row changed here has its square before the line.)
+            if row.changed.is_some() {
+                x = pen.square(x + grid::SQUARE * s, under + line_h / 2.0).right() + 8.0 * s;
+            }
             let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
             let to = inner.right() - grid::VALUE_PAD * s;
-            paragraph(&mut pen, line, dim, pos2(x + 8.0 * s, under), to - x - 8.0 * s, 1, inner, Role::Other);
+            paragraph(&mut pen, line, dim, pos2(x, under), to - x, 1, inner, Role::Other);
         }
     }
     top

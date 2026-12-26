@@ -345,6 +345,13 @@ impl Kit {
         self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
     }
 
+    /// Where the last frame's painted text holding `part` is, and whether it
+    /// was cut short.
+    #[cfg(test)]
+    pub fn drawn(&self, part: &str) -> Option<(Rect, bool)> {
+        self.log.texts.iter().find(|t| t.text.contains(part)).map(|t| (t.ink, t.elided))
+    }
+
     /// The texts the last frame cut short: names, values, reasons, help and
     /// headings, for the tests of the pages.
     #[cfg(test)]

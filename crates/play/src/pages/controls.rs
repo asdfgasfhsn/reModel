@@ -58,6 +58,9 @@ pub struct View<'a> {
     pub settings: &'a mut GameSettings,
     /// The game's name; None: the page is about every game.
     pub game: Option<&'a str>,
+    /// A game is running under the screen. Settings names no game
+    /// (`game` is None there) but may be open over one.
+    pub running: bool,
     pub pad: PadLive,
     pub rumble: Rumble,
     /// The wheel's force feedback.

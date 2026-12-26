@@ -6,7 +6,7 @@ use super::devices::{self, Card};
 use super::{toast, Controls, Outcome, View};
 use crate::kit::spec::{
     Control, DeviceInfo, Entry, Group, Listening, Meter, Meters, Page, Question, Row, Slider, StepBack, StepBlock,
-    Steps,
+    Steps, TextBlock,
 };
 use crate::kit::Value;
 use crate::wheel_force::{
@@ -23,6 +23,9 @@ const CENTRING: &str = "wheel-centring";
 const STOP: &str = "wheel-stop";
 const TEST: &str = "wheel-test";
 const STATUS: &str = "wheel-status";
+const ELSEWHERE: &str = "wheel-force-elsewhere";
+/// What the force rows are saved for.
+const EVERY_GAME: &str = "For this wheel, in every game.";
 /// The direction step's row that asks for the same push once more.
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
@@ -97,12 +100,20 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
     Some(text.into())
 }
 
-/// The wheel's row, where the game can send forces (or for every game).
+/// The wheel's row in Settings; in the Game settings of the game that sends
+/// forces, a line saying where it is, for it is the wheel's and not the
+/// game's. None where this system has no wheel force.
 pub fn row(v: &View) -> Option<Row> {
-    if v.game.is_some_and(|g| g != title()) {
+    if v.game.is_some_and(|g| g != title()) || !matches!(v.force.system(), "linux" | "windows") {
         return None;
     }
     let here = v.force.here()?;
+    if v.game.is_some() {
+        // (The pause menu calls Settings "reModel settings".)
+        let settings = if v.running { "reModel settings" } else { "Settings" };
+        let help = format!("The wheel's own, for every game: {settings} > Controls.");
+        return Some(Row::info(ELSEWHERE, "Wheel force", &format!("In {settings}")).help(&help));
+    }
     let value = match &here.wheel {
         None => "Not connected",
         Some(_) if here.saved.on && here.saved.tested => "On",
@@ -207,7 +218,7 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         named_stop: None,
     };
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
-        .help(&format!("How hard the game may push, of the wheel's full strength. {}% suits most.", limits.default))
+        .help(&format!("{}% of full strength suits most. {EVERY_GAME}", limits.default))
 }
 
 impl Controls {
@@ -245,11 +256,10 @@ impl Controls {
             Some(why) => Entry::Row(row.unavailable(why)),
             None => Entry::Row(row),
         };
-        let mut switch = Row::switch(ROW, "Wheel force", ["Off", "On"], usize::from(on)).help(if saved.tested {
-            "The game's steering forces, played by the wheel's motor."
+        let mut switch = Row::switch(ROW, "Wheel force", ["Off", "On"], usize::from(on)).help(&if saved.tested {
+            format!("The game's forces, played by the wheel's motor. {EVERY_GAME}")
         } else {
-            "On starts a short test first: the wheel pushes once each way and you say which way it went. It takes \
-             about a minute. Leave the test at any point and wheel force stays off."
+            format!("On starts a short test first; leave it and force stays off. {EVERY_GAME}")
         });
         switch.scope_line = Some(scope(v.force.system()));
         let limits = v.force.limits();
@@ -262,12 +272,12 @@ impl Controls {
             unit: "%".into(),
             named_stop: None,
         };
-        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low_centring(limits) {
-            "How much of the game's pull to the middle reaches the wheel. Low to start with: the test does not \
-                 try it. Raise it a little at a time."
+        let help = if low_centring(limits) {
+            "The game's pull to the middle. Untested, so raise it slowly."
         } else {
-            "How much of the game's pull to the middle reaches the wheel."
-        });
+            "How much of the game's pull to the middle arrives."
+        };
+        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(&format!("{help} {EVERY_GAME}"));
         let no_centring =
             matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre).then_some("No spring on this wheel");
         p.groups.push(Group::new(
@@ -283,7 +293,7 @@ impl Controls {
         let control =
             Control::Binding { input: saved.stop.name(), gone: false, listening, options: vec!["Back to F10".into()] };
         let stop = Row::new(STOP, "Stop key", control)
-            .help("Stops the force at once, in a game or here. F10 always does too.");
+            .help(&format!("Stops the force at once; F10 always does too. {EVERY_GAME}"));
         let went = match (saved.tested, saved.invert) {
             (false, _) => "",
             (true, false) => "Left is left",
@@ -291,7 +301,7 @@ impl Controls {
         };
         let test = Row::link(TEST, "Test the direction", went).help("Go through the first run's steps once more.");
         let test_off = if away { Some("Wheel not connected") } else { off };
-        let playing = v.game.is_some();
+        let playing = v.running;
         let state = if away {
             "Wheel not connected".to_string()
         } else if status.held == Some(Cause::Key) {
@@ -318,36 +328,25 @@ impl Controls {
             "On · starts when you drive".into()
         };
         let caps = match offer {
-            Offer::Ready(Some(c)) if c.spring => " It offers constant force and a spring.".to_string(),
-            Offer::Ready(Some(c)) if c.autocentre => " It offers constant force and autocentre.".to_string(),
-            Offer::Ready(Some(_)) => " It offers constant force but no spring: there is no centring.".to_string(),
+            Offer::Ready(Some(c)) if c.spring => ": constant force and spring".to_string(),
+            Offer::Ready(Some(c)) if c.autocentre => ": constant force and autocentre".to_string(),
+            Offer::Ready(Some(_)) => ": constant force, no centring".to_string(),
             _ => String::new(),
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
         let help = if away && !saved.tested {
-            "The wheel is not connected, so nothing is sent. It has not passed the test.".to_string()
+            "Not connected, so nothing is sent. Not tested yet.".to_string()
         } else if away {
-            "The wheel is not connected, so nothing is sent. Its settings and its test are kept: plugged in again, \
-             force fades back in once you drive, with no new test."
-                .to_string()
+            "Not connected. Its test is kept: force comes back when you drive.".to_string()
         } else if v.force.cli == Some(false) {
-            "reModel was started with --wheel-force off: no force in this run, whatever is set here.".to_string()
+            "Started with --wheel-force off: no force this run.".to_string()
         } else if let Some(why) = &status.failed {
             format!("{why}.")
+        } else if v.force.own_pull() {
+            // (The limit is of what reModel sends: the wheel may add to it.)
+            format!("The wheel may centre by itself too, past the {} limit.", percent(v.force.limits().total))
         } else {
-            format!(
-                "{name}, gear or belt drive, through the system's own wheel driver.{caps} Force starts once you are \
-                 driving and have turned the wheel, and fades in over a second."
-            )
-        };
-        let help = if v.force.own_pull() {
-            format!(
-                "{help} reModel could not switch off or read the wheel's own centring, so it may pull as well: the \
-                 {} limit is of what reModel sends.",
-                percent(v.force.limits().total)
-            )
-        } else {
-            help
+            format!("{name}{caps}. Force fades in once you drive and turn.")
         };
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
         state.scope_line = Some(scope(v.force.system()));
@@ -707,20 +706,22 @@ impl Controls {
                 } else {
                     "Opening the wheel. reModel goes on once it is open.".into()
                 };
+                // (Three lines: what the block shows at 4:3 without scrolling.)
+                let stops = if v.force.system() == "windows" {
+                    "F10 stops it, here and in games. A hand by the plug."
+                } else {
+                    "F10 stops it, here and in games."
+                };
                 let rules = [
-                    "Both hands on the rim",
-                    "Thumbs outside the spokes",
-                    "Nothing hanging from the wheel",
-                    "Children and pets well clear",
-                    "F10 stops it, here and in games",
+                    "Both hands on the rim, thumbs outside the spokes.",
+                    "Nothing hanging on it; children and pets well clear.",
+                    stops,
                 ];
-                let plug = (v.force.system() == "windows").then_some("A hand near the wheel's plug");
-                let rules = rules
-                    .iter()
-                    .chain(plug.iter())
-                    .enumerate()
-                    .map(|(i, t)| info(&format!("rule{i}"), t, ""))
-                    .collect();
+                let rules = TextBlock {
+                    id: "wheel-rules".into(),
+                    title: "Before you go on".into(),
+                    lines: rules.map(String::from).into(),
+                };
                 let offers = match v.force.probed() {
                     Some(c) if c.spring => "Constant force, spring",
                     Some(c) if c.autocentre => "Constant force, autocentre",
@@ -740,10 +741,7 @@ impl Controls {
                 if v.force.own_pull() {
                     wheel.push(info("own", "Its own centring", "May still pull"));
                 }
-                s.columns = vec![
-                    vec![StepBlock::Rows(Group::new("Before you go on", rules))],
-                    vec![StepBlock::Rows(Group::new("This wheel", wheel))],
-                ];
+                s.columns = vec![vec![StepBlock::Text(rules)], vec![StepBlock::Rows(Group::new("This wheel", wheel))]];
                 s.buttons = buttons(&[if run.waiting() { "Opening the wheel" } else { "Go on" }, "Not now"]);
                 s.note = LEAVING.into();
                 s.also = vec![("Any wheel button", "Go on")];

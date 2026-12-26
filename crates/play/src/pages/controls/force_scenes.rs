@@ -95,6 +95,8 @@ impl Desk {
 
     /// Open the page and turn wheel force on: the first run's first step.
     pub fn open_force(&mut self) {
+        // (The page is in Settings, which names no game.)
+        self.game = None;
         self.act(Event::Activate(super::force::ROW.into()));
         self.force_run(100);
     }

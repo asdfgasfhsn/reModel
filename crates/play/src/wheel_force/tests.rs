@@ -883,7 +883,7 @@ fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
     assert_eq!(game.force.status().failed.as_deref(), Some("no such device"));
     assert_eq!(
         game.force.take_notice().as_deref(),
-        Some("Wheel force is off: no such device. See Settings > Controls.")
+        Some("Wheel force is off: no such device. See reModel settings > Controls.")
     );
     game.device.away.store(false, Ordering::SeqCst);
     game.on();
@@ -1346,7 +1346,7 @@ fn t19_the_machine_is_the_same_with_and_without() {
 #[test]
 fn a_failed_open_s_notice_is_the_reason_s_first_sentence() {
     let why = "No permission to write to the wheel. Log in at the computer itself (/dev/input/event5)";
-    assert_eq!(open_notice(why), "Wheel force is off: no permission to write to the wheel. See Settings > Controls.");
+    assert_eq!(open_notice(why), "Wheel force is off: no permission to write to the wheel. See reModel settings > Controls.");
 }
 
 #[test]
