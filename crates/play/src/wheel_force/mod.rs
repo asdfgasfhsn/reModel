@@ -31,7 +31,7 @@ mod virtual_tests;
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
 pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
-pub use engine::{Cause, Limits, State, PULSE_MAX};
+pub use engine::{Cause, Limits, State, PULSE_FIRST, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
 pub use run::{Push, Seen as Saw, Stage, WARNING};

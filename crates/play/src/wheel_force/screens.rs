@@ -254,6 +254,11 @@ impl Force {
             (p.out, p.on) = (None, None);
         }
         let limits = self.limits();
+        // (A wheel never passed: the settings in its file were not chosen,
+        // and an older release's lower ones must not stay.)
+        if !saved.tested {
+            (saved.strength, saved.centring) = (None, None);
+        }
         // (Where the defaults are lower they are written down, so that the
         // screens and the engine agree whatever read the file.)
         if limits != Limits::of(false) {

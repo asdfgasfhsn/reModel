@@ -277,9 +277,9 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
 }
 
 #[test]
-fn windows_sends_30_percent_at_most_in_all() {
+fn windows_sends_60_percent_at_most_in_all() {
     let limits = Limits::of(true);
-    assert_eq!((limits.total, limits.strength), (0.30, 30));
+    assert_eq!((limits.total, limits.strength), (0.60, 60));
     assert_eq!(Limits::of(false).total, 0.60);
     let fake = Fake::new(true, Some(true));
     let mut s = sender(&fake);
@@ -295,7 +295,7 @@ fn windows_sends_30_percent_at_most_in_all() {
         let push = if i < 200 { 1.0 } else { 0.0 };
         engine.frame(Frame { at: now, push, centring: 1.0, wheel, swing: None, driven: true });
         let c = engine.tick(now);
-        assert!(c.push.abs() + c.centring <= 0.30001, "{c:?}");
+        assert!(c.push.abs() + c.centring <= 0.60001, "{c:?}");
         s.apply(&c, now).unwrap();
         now += 8 * MS;
     }
@@ -310,8 +310,8 @@ fn windows_sends_30_percent_at_most_in_all() {
         }
         (most, all) = (most.max(push), all.max(push + spring));
     }
-    assert!((2990..=3000).contains(&most), "{most}");
-    assert!(all <= 3000, "{all}");
+    assert!((5990..=6000).contains(&most), "{most}");
+    assert!(all <= 6000, "{all}");
 }
 
 #[test]
@@ -587,12 +587,12 @@ fn n7_a_read_that_says_unplugged_is_an_unplug() {
 }
 
 #[test]
-fn f4_windows_starts_at_5_percent_and_no_centring() {
+fn f4_windows_starts_at_30_percent_and_little_centring() {
     let windows = Limits::of(true);
-    assert_eq!((windows.default, windows.centring), (5, 0));
+    assert_eq!((windows.default, windows.centring), (30, 15));
     assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
     let t = crate::wheel_force::Saved::default().tune_for(windows);
-    assert_eq!((t.strength, t.centring), (5, 0));
+    assert_eq!((t.strength, t.centring), (30, 15));
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
         std::thread::sleep(Duration::from_millis(400));
         step(&mut run, &mut now, 1300);
         assert!(run.seen().is_none(), "not asked about");
-        assert_eq!(run.test().level(), 0.10);
+        assert_eq!(run.test().level(), 0.15);
         if unsent < 3 {
             assert!(run.unsent && matches!(run.push, Push::Warning(_)), "{unsent}");
         }
@@ -668,7 +668,7 @@ fn a_wheel_never_read_is_not_said_to_have_stood_still() {
     };
     step(&mut run, &mut now, 100, 40);
     run.go_on(now);
-    for level in [0.10, 0.15, 0.20] {
+    for level in [0.15, 0.25, 0.35] {
         step(&mut run, &mut now, 3100, 400);
         step(&mut run, &mut now, 1300, 40);
         assert_eq!((run.seen(), run.test().level()), (Some(Seen::Unread), level));

@@ -182,18 +182,23 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 }
 
 #[test]
-fn f4_on_windows_the_settings_start_low_and_the_first_centring_is_told() {
+fn on_windows_the_settings_start_at_30_and_little_centring() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(5), Some(0)));
-    d.act(Event::Button(1));
-    assert!(saved(&d).on, "{:?}", saved(&d));
-    d.said.clear();
-    d.act(Event::Set("wheel-centring".into(), Value::Number(5.0)));
-    assert!(words(&d).contains("did not try centring"), "{}", words(&d));
-    d.said.clear();
-    d.act(Event::Set("wheel-centring".into(), Value::Number(10.0)));
-    assert!(!words(&d).contains("did not try"), "once: {}", words(&d));
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
+    d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
+    assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
+}
+
+#[test]
+fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
+    let mut d = windows();
+    let mut old = saved(&d);
+    (old.strength, old.centring) = (Some(5), Some(0));
+    let key = d.force.here().expect("a wheel").key;
+    d.rig.j.set_wheel(key, old).unwrap();
+    d.reach_strength_step();
+    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(15)));
 }
 
 #[test]
@@ -205,7 +210,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may pull as well") && help.contains("30% limit is of what reModel sends"), "{help}");
+    assert!(help.contains("may pull as well") && help.contains("60% limit is of what reModel sends"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -228,10 +233,11 @@ fn windows_says_it_is_untried_and_sends_half() {
     d.open_force();
     let help = |r: &Row| format!("{} {}", r.help, r.scope_line.as_deref().unwrap_or(""));
     let page: String = rows(&mut d).iter().map(help).collect();
-    assert!(page.contains("never tried on a real wheel"), "{page}");
+    assert!(page.contains("barely tried on real wheels"), "{page}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
-    assert!(step.contains("30% of its strength"), "{step}");
+    assert!(step.contains("60% of its strength"), "{step}");
+    assert!(step.contains("stay on until the wheel's power is cut"), "{step}");
 }
 
 #[test]
@@ -300,7 +306,7 @@ fn nothing_felt_and_answers_that_disagree() {
     d.act(Event::Button(0));
     d.after_push();
     d.act(Event::Button(2));
-    assert_eq!(d.force.run().unwrap().test().level(), 0.15);
+    assert_eq!(d.force.run().unwrap().test().level(), 0.25);
     d.after_push();
     d.act(Event::Button(2));
     d.after_push();
@@ -680,19 +686,19 @@ fn at_level(d: &mut Desk, text: &str) -> (f32, bool) {
 }
 
 #[test]
-fn a_wheel_that_takes_every_push_and_never_moves_ends_at_20_with_what_to_check() {
+fn a_wheel_that_takes_every_push_and_never_moves_ends_at_35_with_what_to_check() {
     for (os, switch) in [("linux", "the switch at PS3"), ("windows", "the switch at PS4")] {
         let mut d = desk();
         d.force.on_system(os);
         d.start_test();
         d.act(Event::Button(0));
-        for level in [0.10, 0.15, 0.20] {
+        for level in [0.15, 0.25, 0.35] {
             d.after_push();
             assert_eq!(at_level(&mut d, "reModel saw no movement"), (level, true), "{os}");
             d.act(Event::Button(2));
         }
         assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")), "{os}");
-        assert_eq!(at_level(&mut d, switch), (0.20, true));
+        assert_eq!(at_level(&mut d, switch), (0.35, true));
         assert!(at_level(&mut d, "What to check").1);
     }
 }
@@ -712,7 +718,7 @@ fn the_wheel_s_buttons_alone_never_push_at_one_level_for_ever() {
         d.wheel_button(1);
         assert!(!asking(&d), "warned before anything more is sent, or failed");
     }
-    assert_eq!(levels, [0.10, 0.10, 0.15, 0.15, 0.20, 0.20]);
+    assert_eq!(levels, [0.15, 0.15, 0.25, 0.25, 0.35, 0.35]);
     assert!(matches!(stage(&d), Stage::Failed(w) if w.contains("did not move")));
 }
 
@@ -723,7 +729,7 @@ fn a_wheel_that_moves_is_asked_about_as_before() {
     d.rig.set(WHEEL, Element::axis(0), -0.1);
     d.force_run(1300);
     assert!(asking(&d));
-    assert_eq!(at_level(&mut d, "saw no movement"), (0.10, false));
+    assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
     assert!(at_level(&mut d, "Which way did the wheel push?").1);
     // A wheel button asks for the same push, however often.
     for _ in 0..3 {
@@ -732,7 +738,7 @@ fn a_wheel_that_moves_is_asked_about_as_before() {
         d.force_run(3100);
         d.rig.set(WHEEL, Element::axis(0), -0.1);
         d.force_run(1300);
-        assert_eq!(at_level(&mut d, "saw no movement"), (0.10, false));
+        assert_eq!(at_level(&mut d, "saw no movement"), (0.15, false));
     }
 }
 
@@ -750,10 +756,10 @@ fn every_push_and_answer_is_in_the_log() {
     for wanted in [
         "on Logitech G29 046d:c24f: constant yes",
         "input: go on",
-        "push 1 left 10%: sent peak 10.0%",
+        "push 1 left 15%: sent peak 15.0%",
         "axis moved 0.0 degrees",
         "answered: nothing",
-        "push 2 left 15%: sent peak 15.0%",
+        "push 2 left 25%: sent peak 25.0%",
         "left at step 2 of 4",
     ] {
         assert!(log.contains(wanted), "{wanted:?} in {log}");

@@ -10,7 +10,8 @@ use crate::kit::spec::{
 };
 use crate::kit::Value;
 use crate::wheel_force::{
-    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Saw, Side, Stage, State, Stop, Why, GAME, PULSE_MAX, WARNING,
+    Cause, Ended, Limits, Offer, Push, Refusal, Saved, Saw, Side, Stage, State, Stop, Why, GAME, PULSE_FIRST,
+    PULSE_MAX, WARNING,
 };
 use romset::bindings::Capture as Pressed;
 use romset::bindings::Input;
@@ -26,6 +27,8 @@ const STATUS: &str = "wheel-status";
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
 const LEAVING: &str = "Leaving now leaves wheel force off.";
+/// Nothing documented ends a push when the program dies on Windows.
+const CRASH: &str = " If reModel crashes mid-push, the push may stay on until the wheel's power is cut.";
 const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 fn title() -> &'static str {
@@ -34,7 +37,7 @@ fn title() -> &'static str {
 
 fn scope(os: &str) -> String {
     if os == "windows" {
-        format!("Experimental, never tried on a real wheel: only {}.", title())
+        format!("Experimental, barely tried on real wheels: only {}.", title())
     } else {
         format!("Experimental: only {} sends forces so far.", title())
     }
@@ -187,9 +190,9 @@ fn meter(value: f32) -> Meters {
     Meters { title: "What the wheel gets now".into(), meters: vec![m] }
 }
 
-/// Whether the settings start low here (Windows).
-fn low(limits: Limits) -> bool {
-    limits.centring == 0
+/// Whether centring starts low here (Windows).
+fn low_centring(limits: Limits) -> bool {
+    limits.centring < 100
 }
 
 fn strength(saved: Saved, limits: Limits) -> Row {
@@ -197,18 +200,12 @@ fn strength(saved: Saved, limits: Limits) -> Row {
     let slider = Slider {
         min: 5.0,
         max: f32::from(limits.strength),
-        // (The kit wants seven steps or more: finer under the lower cap.)
-        step: if limits.strength < 40 { 1.0 } else { 5.0 },
+        step: 5.0,
         value,
         decimals: 0,
         unit: "%".into(),
         named_stop: None,
     };
-    if low(limits) {
-        let help = "How hard the game may push, of the wheel's full strength. It starts low: raise it a little at a \
-                    time, hands on the wheel.";
-        return Row::new(STRENGTH, "Strength", Control::Slider(slider)).help(help);
-    }
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
         .help(&format!("How hard the game may push, of the wheel's full strength. {}% suits most.", limits.default))
 }
@@ -259,14 +256,14 @@ impl Controls {
         let centring = Slider {
             min: 0.0,
             max: 100.0,
-            step: if low(limits) { 5.0 } else { 10.0 },
+            step: if low_centring(limits) { 5.0 } else { 10.0 },
             value: f32::from(saved.tune_for(limits).centring),
             decimals: 0,
             unit: "%".into(),
             named_stop: None,
         };
-        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low(limits) {
-            "How much of the game's pull to the middle reaches the wheel. Off to start with: the test does not \
+        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low_centring(limits) {
+            "How much of the game's pull to the middle reaches the wheel. Low to start with: the test does not \
                  try it. Raise it a little at a time."
         } else {
             "How much of the game's pull to the middle reaches the wheel."
@@ -386,7 +383,6 @@ impl Controls {
             return None;
         }
         let Some(mut saved) = v.force.here().map(|h| h.saved) else { return Some(Vec::new()) };
-        let before = saved;
         match (id, value) {
             (ROW, Value::Index(1)) if !saved.tested => return Some(self.start_run(v)),
             (ROW, Value::Index(i)) => {
@@ -410,13 +406,7 @@ impl Controls {
             (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
         }
-        let limits = v.force.limits();
-        let first = low(limits) && before.tune_for(limits).centring == 0 && saved.tune_for(limits).centring > 0;
-        let mut out = self.keep_wheel(saved, v);
-        if first {
-            out.push(toast("wheel", "A new force:", "the test did not try centring"));
-        }
-        Some(out)
+        Some(self.keep_wheel(saved, v))
     }
 
     /// The page's links and stop row; false: not one of them.
@@ -705,10 +695,12 @@ impl Controls {
                 s.prompt = "The wheel will move by itself".into();
                 s.lead = if run.ready() {
                     format!(
-                        "Two short pushes, starting at 10% of this wheel's strength and never over {}. Each comes \
-                         {} seconds after a warning.",
+                        "Two short pushes, starting at {} of this wheel's strength and never over {}. Each comes \
+                         {} seconds after a warning.{}",
+                        percent(PULSE_FIRST),
                         percent(PULSE_MAX),
-                        WARNING.as_secs()
+                        WARNING.as_secs(),
+                        if v.force.system() == "windows" { CRASH } else { "" }
                     )
                 } else {
                     "Opening the wheel. Go on works once it is open.".into()
@@ -720,7 +712,13 @@ impl Controls {
                     "Children and pets well clear",
                     "F10 stops it, here and in games",
                 ];
-                let rules = rules.iter().enumerate().map(|(i, t)| info(&format!("rule{i}"), t, "")).collect();
+                let plug = (v.force.system() == "windows").then_some("A hand near the wheel's plug");
+                let rules = rules
+                    .iter()
+                    .chain(plug.iter())
+                    .enumerate()
+                    .map(|(i, t)| info(&format!("rule{i}"), t, ""))
+                    .collect();
                 let offers = match v.force.probed() {
                     Some(c) if c.spring => "Constant force, spring",
                     Some(c) if c.autocentre => "Constant force, autocentre",
@@ -850,14 +848,6 @@ impl Controls {
             Stage::Strength => {
                 s.prompt = "How strong should it be?".into();
                 s.lead = pushes.unwrap_or_else(|| {
-                    let limits = v.force.limits();
-                    if low(limits) {
-                        return format!(
-                            "Try it pushes left, then right. It starts at {}%: raise it a little at a time; {}% is \
-                             the most.",
-                            limits.default, limits.strength
-                        );
-                    }
                     format!(
                         "Try it pushes left, then right, at this strength, but never over {}. {}% suits most; {}% \
                          is the most for this kind of wheel.",
