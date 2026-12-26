@@ -379,6 +379,8 @@ pub struct Launcher {
     pub settings_open: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
     places: HashMap<&'static str, Place>,
+    /// When each set's resume state was saved, read with them.
+    resumes: HashMap<&'static str, SystemTime>,
     /// The picture of that place, where there is one.
     pictures: HashMap<&'static str, std::path::PathBuf>,
     /// The steps made along Channels' row, one a step, back or on.
@@ -486,6 +488,7 @@ impl Default for Launcher {
             together_entered: false,
             settings_open: false,
             places: HashMap::new(),
+            resumes: HashMap::new(),
             pictures: HashMap::new(),
             turned: 0,
             pad_used: true,
@@ -769,6 +772,8 @@ impl Launcher {
     /// so that flicking through them reads nothing.
     pub fn read_places(&mut self, dir: impl Fn(&str) -> std::path::PathBuf) {
         self.places = self.all.iter().filter_map(|g| Some((g.id, crate::saves::place(&dir(g.id))?))).collect();
+        let resumed = |set: &str| std::fs::metadata(dir(set).join("resume.save")).and_then(|m| m.modified()).ok();
+        self.resumes = self.all.iter().filter_map(|g| Some((g.id, resumed(g.id)?))).collect();
         self.pictures = self
             .places
             .iter()
@@ -777,6 +782,16 @@ impl Launcher {
                 picture.is_file().then_some((set, picture))
             })
             .collect();
+    }
+
+    /// When `set`'s resume state was saved, as last read (no file is read).
+    pub fn resumed_at(&self, set: &str) -> Option<SystemTime> {
+        self.resumes.get(set).copied()
+    }
+
+    /// The state Continue goes back to for `set`, as last read.
+    pub fn saved(&self, set: &str) -> Vec<(Start, SystemTime)> {
+        self.places.get(set).map(|p| (p.from, p.at)).into_iter().collect()
     }
 
     /// The selected game's chosen version's place.

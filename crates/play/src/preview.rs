@@ -249,7 +249,11 @@ fn make_state(
 /// The games whose preview failed: why, and their files as they were then,
 /// so that one that has been repaired is tried again.
 #[derive(Default)]
-pub struct Failed(std::collections::HashMap<String, (String, Files)>);
+pub struct Failed(std::collections::HashMap<String, (String, Files, Instant)>);
+
+/// How often a failed game's files are looked at again (it is asked about at
+/// every redraw).
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// The size and time of each file `set` may be loaded from: its own and its
 /// title's, as archives or a folder.
@@ -265,7 +269,7 @@ fn files(rom: &std::path::Path, set: &str) -> Files {
 
 impl Failed {
     pub fn insert(&mut self, set: &str, why: String, rom: &std::path::Path) {
-        self.0.insert(set.to_string(), (why, files(rom, set)));
+        self.0.insert(set.to_string(), (why, files(rom, set), Instant::now()));
     }
 
     pub fn why(&self, set: &str) -> Option<&str> {
@@ -275,7 +279,16 @@ impl Failed {
     /// Whether `set` still can't be previewed: forgotten once its files in
     /// `rom` are not what they were.
     pub fn still(&mut self, set: &str, rom: &std::path::Path) -> bool {
-        if self.0.get(set).is_some_and(|f| f.1 != files(rom, set)) {
+        self.still_at(set, rom, Instant::now())
+    }
+
+    fn still_at(&mut self, set: &str, rom: &std::path::Path, now: Instant) -> bool {
+        let Some(f) = self.0.get_mut(set) else { return false };
+        if now.saturating_duration_since(f.2) < LOOK_AGAIN {
+            return true;
+        }
+        f.2 = now;
+        if f.1 != files(rom, set) {
             self.0.remove(set);
         }
         self.0.contains_key(set)
@@ -303,13 +316,17 @@ mod failed_tests {
         std::fs::write(rom.join("stcc.zip"), b"junk").unwrap();
         let mut failed = Failed::default();
         failed.insert("stcc", "not a zip archive".into(), &rom);
-        assert!(failed.still("stcc", &rom));
+        let later = Instant::now() + 2 * LOOK_AGAIN;
+        assert!(failed.still_at("stcc", &rom, later));
         std::fs::write(rom.join("stcc.zip"), b"another file").unwrap();
-        assert!(!failed.still("stcc", &rom) && failed.why("stcc").is_none());
+        // Asked again at once, the files are not read.
+        assert!(failed.still_at("stcc", &rom, later));
+        let later = later + 2 * LOOK_AGAIN;
+        assert!(!failed.still_at("stcc", &rom, later) && failed.why("stcc").is_none());
         // A variant's title's file counts too.
         failed.insert("stcca", "chips missing".into(), &rom);
         std::fs::remove_file(rom.join("stcc.zip")).unwrap();
-        assert!(!failed.still("stcca", &rom));
+        assert!(!failed.still_at("stcca", &rom, later + 2 * LOOK_AGAIN));
         failed.insert("stcc", "why".into(), &rom);
         failed.clear();
         assert!(!failed.still("stcc", &rom));

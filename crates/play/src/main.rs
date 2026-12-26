@@ -8017,11 +8017,12 @@ impl Play {
             });
         }
         let selected = self.launcher.selected();
-        let resume = selected.and_then(|g| std::fs::metadata(resume_path(g.id)).and_then(|m| m.modified()).ok());
+        // (From what was read when the saves last changed: no file per redraw.)
+        let resume = selected.and_then(|g| self.launcher.resumed_at(g.id));
         let progress = selected.and_then(|g| self.previews.progress(g.id));
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
-        let cont = library::quick_resume(&self.games, &self.settings.recent, |set| library::saved_in(&saves::dir(set)));
+        let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
         let view = launcher::View {
             preview: preview_view,
             progress: progress.filter(|_| preview_view.is_none_or(|p| Some(p.set) != selected.map(|g| g.id))),
