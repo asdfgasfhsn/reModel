@@ -1411,7 +1411,8 @@ impl Launcher {
             });
         growing
             || (self.mode == ViewMode::Carousel && self.slide != 0.0)
-            || self.pending_focus.is_some()
+            // (The tiles under an open page are not drawn: it waits for them.)
+            || (self.pending_focus.is_some() && self.page.is_none())
             || self.fading()
             || self.page.as_ref().is_some_and(|p| p.animating())
     }
@@ -2696,6 +2697,21 @@ mod tests {
         assert_eq!(r.l.slide, 0.0);
         assert!(r.l.grow.iter().all(|(id, t)| *t == f32::from(*id == on)), "{:?}", r.l.grow);
         assert!(!r.l.animating());
+    }
+
+    /// Nothing under a game's page can take the focus kept for the home
+    /// screen, so it must not keep the frames coming.
+    #[test]
+    fn an_open_page_at_rest_asks_for_no_frames() {
+        for style in [Style::Classic, Style::Channels] {
+            let mut r = Rig::new(&SET, &[]);
+            r.l.set_style(style);
+            r.l.open_page(page::Level::Main, false);
+            r.l.set_games(&games(&SET), &[]);
+            r.l.open_page(page::Level::Main, false);
+            r.press(1, Nav::Down);
+            assert!(!r.l.animating(), "{style:?}");
+        }
     }
 
     #[test]
