@@ -116,6 +116,7 @@ impl Machine {
         bus.sky_spec = roms.game.sky;
         let mut cpu = Cpu::new();
         cpu.set_costs(bus::costs_of(roms.game.board));
+        cpu.set = roms.game.id;
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
         let native = recomp::i960_blocks(program_hash ^ cpu.costs().key()).map(|blocks| {
@@ -1016,5 +1017,35 @@ mod tests {
         assert!(m.contains("another version of the game") && m.contains("Top Skater (Japan)"), "{m}");
         assert!(m.contains("Top Skater (USA)"), "{m}");
         assert!(another_version("topskatr", "vcop").contains("another game"));
+    }
+
+    /// `srallyc`'s arithmetic fault handler restarts the game. The divide is
+    /// given to the CPU on its own, between two of the game's instructions:
+    /// nothing of the game's is changed. Needs the ROMs; skipped without.
+    #[test]
+    fn a_divide_by_zero_restarts_sega_rally() {
+        let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        let game = romset::games::find("srallyc").expect("a game");
+        let Ok(roms) = RomSet::load(game, &rom, false) else {
+            eprintln!("skipped: no srallyc ROMs in {}", rom.display());
+            return;
+        };
+        let mut m = Machine::new(&roms);
+        let frames = |m: &mut Machine, n: u64| {
+            let end = m.frames + n;
+            while m.frames < end {
+                m.run_slice(u64::MAX).expect("runs");
+            }
+        };
+        frames(&mut m, 300);
+        // divo 0, g1, g2.
+        let at = m.cpu.ip;
+        let divide = i960::decode(at, |a| (a == at).then_some(0x7094_4d80));
+        assert_eq!(divide.mnemonic, "divo");
+        m.cpu.exec(&mut m.bus, &divide.view()).expect("the game takes it");
+        assert!(m.cpu.faults.is_empty(), "the handler has not finished");
+        frames(&mut m, 300);
+        let [fault] = m.cpu.faults[..] else { panic!("{:x?}", m.cpu.faults) };
+        assert_eq!((fault.ip, fault.restarted), (at, true));
     }
 }

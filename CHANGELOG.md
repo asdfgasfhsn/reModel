@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board.
+- **Virtua Fighter 2 on free play**: setting FREE PLAY in the game's operator menu no longer stops the game, then or at later boots. The game divides by zero there and its own handler carries on, as on the board. Should another game divide by zero, `play.log` says what its handler did.
 
 ## 0.26.1 (2026-12-26): stronger wheel force, and less memory
 

@@ -162,6 +162,38 @@ pub enum FaultKind {
     BadReturn(u32),
 }
 
+/// A fault the game's own handler took ([`Cpu::zero_divide`]), once it is
+/// known what the handler did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handled {
+    /// The faulting instruction, and the handler.
+    pub ip: u32,
+    pub handler: u32,
+    /// The handler reinitialised the processor (the game starts over)
+    /// instead of returning.
+    pub restarted: bool,
+}
+
+impl Handled {
+    /// The line for the logs, `set` being the game's.
+    fn line(&self, set: &str) -> String {
+        let did = if self.restarted { "restarted the game" } else { "returned, and the game goes on" };
+        format!("fault         {set}: zero-divide at {:#x}; the game's handler at {:#x} {did}", self.ip, self.handler)
+    }
+}
+
+/// Say `fault` once a site in this process: a second machine on the same
+/// game (run-ahead's, a linked one) meets it too.
+fn say_once(set: &'static str, fault: Handled) {
+    static SAID: std::sync::Mutex<Vec<(&str, u32)>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&(set, fault.ip)) {
+        said.push((set, fault.ip));
+        // (The player copies this into play.log.)
+        eprintln!("{}", fault.line(set));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     Fault { kind: FaultKind, ip: u32 },
@@ -200,6 +232,13 @@ pub struct Cpu {
     pub locals: LocalCache,
     /// IAC messages other than the ones handled here, for diagnostics.
     pub unhandled_iac: Vec<[u32; 4]>,
+    /// The game's set id, for the lines about its faults.
+    pub set: &'static str,
+    /// The faults its handlers took, a site once. (Neither this nor
+    /// `in_fault` is saved: they are for the logs only.)
+    pub faults: Vec<Handled>,
+    /// The fault whose handler is running: its instruction and the handler.
+    in_fault: Option<(u32, u32)>,
     icache: Vec<Option<Rc<Insn>>>,
     /// Decoded instructions in writable memory (code the game copied to
     /// RAM, as `srallyc` runs), in pages of [`RAM_PAGE_SLOTS`] slots. An
@@ -248,6 +287,9 @@ impl Cpu {
             icount: 0,
             locals: LocalCache::default(),
             unhandled_iac: Vec::new(),
+            set: "",
+            faults: Vec::new(),
+            in_fault: None,
             icache: Vec::new(),
             ram_cache: Vec::new(),
             costs: Costs::FLAT,
@@ -279,12 +321,15 @@ impl Cpu {
         let sat = 0;
         let prcb = bus.read32(4);
         let ip = bus.read32(12);
+        self.in_fault = None;
         self.reinit(bus, sat, prcb, ip);
     }
 
     /// Initialise from a SAT/PRCB pair, as on reset or an IAC reinit.
     /// The first frame sits at the interrupt stack (PRCB+24).
     fn reinit(&mut self, bus: &mut impl Bus, sat: u32, prcb: u32, ip: u32) {
+        // (A fault handler that ends here has restarted the game.)
+        self.fault_done(true);
         self.sat = sat;
         self.prcb = prcb;
         self.int_table = bus.read32(prcb + 20);
@@ -399,6 +444,10 @@ impl Cpu {
     /// with return status 001, from which `ret` restores the arithmetic
     /// controls.
     ///
+    /// A handler that restarts the game (a reinitialise IAC, as `srallyc`'s)
+    /// has its `ret` after it, so it is entered too, as on the board. Either
+    /// way the logs get a line ([`Handled`]).
+    ///
     /// An error, stopping as before, if the game has no handler it could
     /// come back from: no table, no entry, one of the system-procedure kind
     /// (none seen), or a handler with no `ret` to reach.
@@ -425,7 +474,20 @@ impl Cpu {
         bus.write32(fp - 8, KIND);
         bus.write32(fp - 4, at);
         self.ip = handler;
+        self.in_fault = Some((at, handler));
         Ok(())
+    }
+
+    /// The handler of the fault being handled, if any, has returned or
+    /// restarted the game: note it and say so.
+    #[cold]
+    fn fault_done(&mut self, restarted: bool) {
+        let Some((ip, handler)) = self.in_fault.take() else { return };
+        if self.faults.iter().all(|f| f.ip != ip) {
+            let fault = Handled { ip, handler, restarted };
+            self.faults.push(fault);
+            say_once(self.set, fault);
+        }
     }
 
     /// Save the current frame's locals in the cache and open a new frame
@@ -502,6 +564,8 @@ impl Cpu {
                 let ac = bus.read32(frame - 12);
                 if ret_type == 7 {
                     bus.interrupt_returned();
+                } else {
+                    self.fault_done(false);
                 }
                 restore(self, bus);
                 self.ac = ac;

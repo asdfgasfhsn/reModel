@@ -549,6 +549,25 @@ fn a_divide_by_zero_calls_the_games_handler_and_goes_on() {
     assert_eq!((cpu.ac, cpu.r[R4 as usize], cpu.pc), (2, 44, pc), "controls and locals as they were");
     run(&mut cpu, &mut ram, 1);
     assert_eq!((cpu.r[G2 as usize], cpu.r[G3 as usize]), (0x1234, 1), "the destination is untouched");
+    assert_eq!(cpu.faults, [Handled { ip: 0x1004, handler: HANDLER, restarted: false }]);
+}
+
+#[test]
+fn a_handler_that_restarts_the_game_is_noted_once() {
+    // synmovq g4 (the IAC port), g5 (a reinitialise back to the divide);
+    // ret, never reached.
+    let handler = [reg(0x602, G4, G5, 0, false), RET];
+    let (mut cpu, mut ram) = faulting(&[lit(0x70b, 0, G1, G2)], HANDLER, &handler);
+    ram.load(0x5000, &[0x9300_0000, 0, PRCB, 0x1000]);
+    (cpu.r[G4 as usize], cpu.r[G5 as usize]) = (IAC_PORT, 0x5000);
+    for _ in 0..2 {
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.ip, HANDLER);
+        (cpu.r[G4 as usize], cpu.r[G5 as usize]) = (IAC_PORT, 0x5000);
+        run(&mut cpu, &mut ram, 1);
+        assert_eq!(cpu.ip, 0x1000, "started over");
+    }
+    assert_eq!(cpu.faults, [Handled { ip: 0x1000, handler: HANDLER, restarted: true }]);
 }
 
 #[test]
