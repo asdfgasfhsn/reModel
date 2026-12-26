@@ -668,6 +668,13 @@ const MENU_HEARTBEAT: Duration = Duration::from_millis(500);
 fn unseen_gap(misses: u32, working: bool) -> Option<Duration> {
     (misses >= photo::QUIET_REDRAWS).then_some(if working { photo::IDLE_POLL } else { MENU_HEARTBEAT })
 }
+
+/// When the redraw after one at `now` may run, `period` apart: from the time
+/// `last` was to run and not from `now`, so timers that fire late don't add
+/// up; from `now` once a whole period behind.
+fn next_try(last: Option<Instant>, now: Instant, period: Duration) -> Instant {
+    last.map(|l| l + period).filter(|at| now < *at).unwrap_or(now + period)
+}
 const FADE_OUT: Duration = Duration::from_millis(200);
 /// Seconds of game the player may run behind before run-ahead is turned
 /// off.
@@ -2469,6 +2476,11 @@ struct Play {
     /// The launcher's redraws in a row that got no picture because the window
     /// isn't being shown (`Play::launcher_missed`).
     launcher_unseen: u32,
+    /// A game's draws in a row refused at once because the window is hidden
+    /// (`draw::Report::occluded`).
+    game_unseen: u32,
+    /// While they are: when the next redraw may run (`Play::unseen_wait`).
+    unseen_next: Option<Instant>,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -6605,6 +6617,7 @@ impl Play {
             return;
         }
         self.draw_failures_in_row = 0;
+        self.game_unseen = if r.occluded { self.game_unseen.saturating_add(1) } else { 0 };
         if r.missed {
             self.stats.surface_misses += 1;
             return;
@@ -6833,6 +6846,12 @@ impl Play {
         }
         // Variable refresh: no redraw (so no present) before the next game frame is due.
         self.waiting = self.vrr_wait(Instant::now());
+        if self.waiting.is_some() {
+            perf::spans::mark(perf::spans::Kind::FrameWait);
+            return;
+        }
+        // Hidden, with no display to wait for: a redraw a game frame.
+        self.waiting = self.unseen_wait(Instant::now());
         if self.waiting.is_some() {
             perf::spans::mark(perf::spans::Kind::FrameWait);
             return;
@@ -8013,10 +8032,11 @@ impl Play {
     }
 
     /// Photo mode, the launcher resting or calm: may stop redrawing while
-    /// nothing changes (`idle_wake`). The menu over a paused game does not
-    /// (`menu_idle`).
+    /// nothing changes (`idle_wake`). The menu over a paused game does only
+    /// while the window is hidden (`menu_idle`).
     fn can_idle(&self) -> bool {
         self.photo.is_some()
+            || (self.menu_paused() && self.game_hidden())
             || (self.launcher.open && (self.launcher_rested || self.launcher_calm || self.launcher_hidden()))
     }
 
@@ -8030,6 +8050,31 @@ impl Play {
             && (!self.focused
                 || self.launcher_hidden()
                 || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
+    }
+
+    /// A game is up and its window is hidden, and the system refuses its
+    /// pictures at once.
+    fn game_hidden(&self) -> bool {
+        unseen_gap(self.game_unseen, false).is_some()
+    }
+
+    /// With the game's window hidden and its pictures refused at once, when
+    /// the next redraw may run, if not yet: one each game frame, at the rate
+    /// the game follows (the display's, or the clock's). The frames run are
+    /// those due by the time gone, so the game keeps its speed. Where a hidden
+    /// window's acquire waits instead (Linux, Windows) this doesn't apply.
+    fn unseen_wait(&mut self, now: Instant) -> Option<Instant> {
+        if !self.game_hidden() || self.opts.fast {
+            self.unseen_next = None;
+            return None;
+        }
+        if let Some(at) = self.unseen_next.filter(|at| now < *at) {
+            return Some(at);
+        }
+        let hz = self.gpu.as_ref().and_then(|g| g.refresh);
+        let fps = self.per_refresh().zip(hz).map_or_else(clock_fps, |(k, hz)| k * hz);
+        self.unseen_next = Some(next_try(self.unseen_next, now, Duration::from_secs_f64(1.0 / fps)));
+        None
     }
 
     /// The launcher's window isn't being shown.
@@ -8100,13 +8145,18 @@ impl Play {
     /// seconds (NVIDIA drops to its lowest power state) takes a few hundred
     /// ms to ramp up at resume, and the frames drawn meanwhile run late, drop
     /// game time and run the audio dry (docs/play.md, "Frame pacing after a
-    /// pause"). The launcher's idling is `launcher_idle`.
+    /// pause"). With the window hidden and nothing holding the redraws back
+    /// (`game_hidden`) they come every `MENU_HEARTBEAT`, or at once on input,
+    /// focus or the window showing again. The launcher's idling is
+    /// `launcher_idle`.
     fn menu_idle(&mut self, _acted: bool) {
         if self.photo.is_some() {
             return;
         }
-        self.idle_wake = None;
-        self.idle_redraw_at = None;
+        let gap = unseen_gap(self.game_unseen, false).filter(|_| self.menu_paused());
+        let now = Instant::now();
+        self.idle_wake = gap.map(|g| now + photo::IDLE_POLL.min(g));
+        self.idle_redraw_at = gap.map(|g| now + g);
         if !self.menu_paused() {
             self.menu_quiet = 0;
         }
@@ -9249,6 +9299,12 @@ impl ApplicationHandler<Wake> for Play {
             self.idle_wake = None;
             self.redraw();
         }
+        // The window shows again: the game's redraws go at the display's rate from here.
+        if matches!(event, WindowEvent::Occluded(false)) && self.game_unseen > 0 {
+            self.game_unseen = 0;
+            self.waiting = None;
+            self.redraw();
+        }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
         if self.menu.pages_listen() && !self.menu.pages_tries() && !self.menu.pages_asks_pads() {
@@ -9558,6 +9614,8 @@ impl Play {
             launcher_rested: false,
             launcher_calm: false,
             launcher_unseen: 0,
+            game_unseen: 0,
+            unseen_next: None,
         }
     }
 }
@@ -10407,6 +10465,39 @@ mod menu_close_tests {
         r.play.menu_quiet = 2;
         r.play.launcher_seen();
         assert_eq!(r.play.menu_quiet, 2);
+    }
+
+    /// A hidden game's redraws keep to a grid of its frames, whatever the
+    /// timers' lateness, and start afresh after a stall.
+    #[test]
+    fn a_hidden_games_redraws_do_not_drift() {
+        let (t0, p) = (Instant::now(), Duration::from_millis(16));
+        let mut at = next_try(None, t0, p);
+        assert_eq!(at, t0 + p);
+        for n in 2..100u32 {
+            at = next_try(Some(at), at + Duration::from_millis(3), p);
+            assert_eq!(at, t0 + p * n);
+        }
+        let late = at + Duration::from_millis(40);
+        assert_eq!(next_try(Some(at), late, p), late + p);
+    }
+
+    /// The wait is for a window known to be hidden: not after a hitch, and
+    /// over once it shows.
+    #[test]
+    fn a_hidden_game_waits_for_its_next_frame() {
+        let mut r = Rig::new();
+        r.play.launcher.open = false;
+        let now = Instant::now();
+        r.play.game_unseen = 2;
+        assert_eq!((r.play.unseen_wait(now), r.play.unseen_next), (None, None));
+        r.play.game_unseen = 3;
+        assert_eq!(r.play.unseen_wait(now), None, "the first runs");
+        let at = r.play.unseen_wait(now).expect("the next waits");
+        assert!(at > now && at <= now + Duration::from_millis(20), "a game frame");
+        assert_eq!(r.play.unseen_wait(at), None, "and runs when it is due");
+        r.play.game_unseen = 0;
+        assert_eq!((r.play.unseen_wait(now), r.play.unseen_next), (None, None));
     }
 
     /// The preview's texture: the window's size while a page wants it, freed

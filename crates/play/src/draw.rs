@@ -592,6 +592,9 @@ pub struct Report {
     /// The surface gave no texture (lost, outdated, hidden): nothing was
     /// drawn, the surface was configured again.
     pub missed: bool,
+    /// Missed because the window is hidden, said at once (`Occluded`: macOS):
+    /// nothing held this draw to the display's rate.
+    pub occluded: bool,
     /// Host time drawing: after the surface gave its texture (which can
     /// wait for vsync), until `present` (likewise).
     pub draw: Duration,
@@ -633,6 +636,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
             recover_surface(core, &job.config, &outcome);
             return Report {
                 missed: true,
+                occluded: matches!(outcome, wgpu::CurrentSurfaceTexture::Occluded),
                 draw: Duration::ZERO,
                 game: None,
                 hash: None,
@@ -699,7 +703,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
             *sum += ms;
         }
     }
-    Report { missed: false, draw, game, hash, acquire, gpu, filter_ms, failed: None }
+    Report { missed: false, occluded: false, draw, game, hash, acquire, gpu, filter_ms, failed: None }
 }
 
 /// [`run`], with a panic in it (wgpu, egui-wgpu, the renderer) caught: the
@@ -716,6 +720,7 @@ pub fn run_guarded(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 .unwrap_or_else(|| "a panic".into());
             Report {
                 missed: false,
+                occluded: false,
                 draw: Duration::ZERO,
                 game: None,
                 hash: None,
