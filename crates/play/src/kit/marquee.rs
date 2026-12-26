@@ -99,6 +99,11 @@ impl State {
         self.at.get(now)
     }
 
+    /// Whether the row stands at `place`, nothing sliding.
+    pub fn rests_at(&self, now: f64, place: usize) -> bool {
+        self.started && (self.at.get(now) - place as f32).abs() < 1e-3
+    }
+
     /// The chosen plate's brightness while it comes on.
     fn flicker(&self, ctx: &egui::Context) -> f32 {
         let t = (ctx.input(|i| i.time) - self.since) / FLICKER;

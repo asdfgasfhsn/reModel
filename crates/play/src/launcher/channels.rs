@@ -430,9 +430,11 @@ impl Launcher {
             Section::Together => Body::Together(launcher.together_data()),
             Section::Settings => Body::Settings,
         };
-        // (Under Settings nothing of them is seen.)
+        // (The places beside are only seen while one slides to another; under
+        // Settings, not at all.)
+        let still = self.front.marquee_rests_at(ctx, place);
         let beside = (0..Section::ALL.len())
-            .filter(|&i| i != place && place != Section::Settings.index())
+            .filter(|&i| !still && i != place && place != Section::Settings.index())
             .map(|i| {
                 let mut body = body_of(self, ctx, i);
                 // (A channel seen at the side has no title to read.)
@@ -545,6 +547,21 @@ mod tests {
         r.l.posters.insert(version.id.to_string(), theirs.clone());
         r.l.covers.untitle(version.id);
         assert_eq!(r.l.item(card).titled, Some(theirs.id()));
+    }
+
+    #[test]
+    fn the_places_beside_are_built_only_during_a_slide() {
+        let mut r = rig(&SET, &["stcc"]);
+        let view = tests_view(&r);
+        let ctx = r.ctx.clone();
+        assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "at rest");
+        r.l.set_mode(ViewMode::Wall);
+        assert!(!r.l.front_data(&ctx, &view).beside.is_empty(), "the first frame of a slide");
+        settle(&mut r);
+        for _ in 0..20 {
+            r.frame(&[], Vec::new());
+        }
+        assert!(r.l.front_data(&ctx, &view).beside.is_empty(), "arrived");
     }
 
     #[test]

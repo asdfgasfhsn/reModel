@@ -391,6 +391,11 @@ impl Kit {
         self.st.marquee.at(ctx.input(|i| i.time))
     }
 
+    /// Whether the places stand still at `place`: none beside it is drawn.
+    pub fn marquee_rests_at(&self, ctx: &Context, place: usize) -> bool {
+        self.st.marquee.rests_at(ctx.input(|i| i.time), place)
+    }
+
     /// The focused save slot's id.
     pub fn focused_slot<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
         let on = self.st.focus.focused()?;
