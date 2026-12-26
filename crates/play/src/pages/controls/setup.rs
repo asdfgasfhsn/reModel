@@ -4,7 +4,7 @@
 use super::Sub;
 use super::{binds, devices, save, toast, Controls, Outcome, View};
 use crate::joy::cal::{CalPart, CalStep, Found, Step, Summary};
-use crate::joy::{ClassSel, RoleRef, Scope, Target};
+use crate::joy::{ClassSel, RoleRef, Target};
 use crate::kit::spec::{Entry, Group, Meters, Page, Row, StepBack, StepBlock, Steps};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind};
 use romset::controls::RoleKind as K;
@@ -455,7 +455,7 @@ impl Setup {
         }
     }
 
-    /// Everything asked for was measured: set it for every game of the kind.
+    /// Everything asked for was measured: set it, for the game alone over one.
     fn done(&mut self, mut found: Summary, v: &mut View) -> Vec<Outcome> {
         if self.task == Task::Stick {
             let axis = found.found.first().map(|f| f.1);
@@ -468,7 +468,7 @@ impl Setup {
                 f.0 = Found::Role(if self.second { K::StickY } else { K::StickX });
             }
         }
-        if let Err(e) = v.joy.bind_found(self.key, &found, v.b) {
+        if let Err(e) = v.joy.bind_found_at(super::writes(v.game), self.key, &found, v.b) {
             self.end = Some(match v.joy.order_open(self.key.model, v.b) {
                 Err(_) => End::Which(found, e.to_string()),
                 Ok(()) => End::Failed(e.to_string()),
@@ -479,7 +479,7 @@ impl Setup {
         for (k, _) in devices::missing(v.joy, v.b) {
             let part = if k == K::Steer { CalPart::Wheel } else { CalPart::Pedal(k) };
             if self.by_hand.contains(&part) {
-                v.joy.clear(&Target { role: RoleRef::Role(k), scope: Scope::Kind }, ClassSel::Named, v.b);
+                v.joy.clear(&Target { role: RoleRef::Role(k), scope: super::writes(v.game) }, ClassSel::Named, v.b);
             }
         }
         self.end = Some(End::Kept);

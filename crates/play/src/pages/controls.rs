@@ -39,6 +39,7 @@ use crate::kit::{Event, Screen, Toast};
 use crate::settings::scoped::Place;
 use crate::settings::GameSettings;
 use crate::steer::SteerFilter;
+pub use binds::kind_line;
 use binds::{Bind, Opt};
 use romset::bindings::joy::DeviceKey;
 use romset::bindings::Capture as Pressed;
@@ -221,6 +222,15 @@ pub struct Controls {
 
 fn toast(id: &str, word: &str, text: impl Into<String>) -> Outcome {
     Outcome::Toast(Toast { id: format!("controls-{id}"), word: word.into(), text: text.into(), button: None })
+}
+
+/// Where a set-up's bindings go: over a game, to that game alone.
+fn writes(game: Option<&str>) -> crate::joy::Scope {
+    if game.is_some() {
+        crate::joy::Scope::Game
+    } else {
+        crate::joy::Scope::Kind
+    }
 }
 
 /// Keep what is set for every game of the kind; the caller keeps the game's.

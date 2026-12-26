@@ -4458,17 +4458,24 @@ and Coin, Service and Test last, with what is bound to it at its right.
   the direction, Add another, Clear, Back to default, No device for this.
 - A square marks a row whose binding was changed. X on a pad or Del puts it
   back.
-- A change is for every game of the same kind. For an input that only this
-  game has, or one this game already sets for itself, it is for this game;
-  the line under the help says which.
+- **In Game settings** a change is that game's alone, and its row then says
+  "Only for" and the game. Until then the game follows what its kind of cabinet
+  has. X or **Back to default** gives up the game's own line; on a row that only
+  the kind has changed, it gives this game reModel's default.
+- **In Settings** a change is for every game of the same kind (an input no kind
+  has, or one that game sets for itself, is for that game; the line under the
+  help says which). Settings > Controls shows the kind of the game running
+  behind it, and with none running the driving games. So the other kinds are
+  set from such a game's pause menu (**reModel settings**).
 - On the Keyboard tab an analog input has a row for each end ("Wheel left",
   "Wheel right"; a pedal has one).
 - In a light-gun game the mouse is the gun. The pad aims it with its sticks,
   and what fires and reloads it is in the group "The gun the pad aims".
 - The last row, **Reset pad bindings** (key bindings, wheel and pedal
-  bindings, ...), puts that tab's bindings back for every game of the kind,
-  and this game's own with them. It asks for a second press. Tuning and
-  calibration stay.
+  bindings, ...), asks for a second press. In Settings it puts that tab's
+  bindings back for every game of the kind. In Game settings it changes that
+  game alone: its pad or key bindings become reModel's defaults, and its
+  devices follow the kind's again. Tuning and calibration stay.
 
 **The picture.** Beside the rows (Settings > Controls), at the top of the
 panel: the pad, the keyboard, and on the first tab the game's own kind of
@@ -4707,8 +4714,8 @@ card asks what it is, then measures it step by step; a device that is only
 buttons goes to the rows, where you select a row and then press what should do
 it. A device that is not listed shows up once a button on it is pressed. Pedals with their own plug are a
 device of their own: skip the pedals in the wheel's steps. Leaving in the
-middle, or pulling the plug, keeps what was found. What is set here is for
-every game of the same kind, unless the row says "Only for this game". The
+middle, or pulling the plug, keeps what was found. A set-up in Settings is for
+every game of the same kind; one in Game settings is for that game alone. The
 same is kept in the files described below.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
@@ -4861,8 +4868,9 @@ has been asked.
 
 Afterwards both sticks are cards on the page and each input shows its
 binding. **Swap the two** is under Devices there. **Reset twin stick
-bindings** makes them ordinary gamepads again, and unbinds any other device
-bound by name for twin stick games. Sticks of one model can't be
+bindings** (in Settings) makes them ordinary gamepads again, and unbinds any
+other device bound by name for twin stick games. Set up from a game's own
+settings, the sticks are bound for that game alone. Sticks of one model can't be
 told apart after a restart, so the game asks once a session for a press on
 the left one. Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.

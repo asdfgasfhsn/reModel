@@ -1814,6 +1814,12 @@ impl Joy {
             }
             self.changed(Scope::Kind, b);
         }
+        self.reset_game(class, b);
+    }
+
+    /// [`reset_class`](Self::reset_class) for this game alone: its own lines
+    /// go, and the kind's stay.
+    pub fn reset_game(&mut self, class: ClassSel, b: &mut Bindings) {
         let own: Vec<Slot> = b.slots().iter().map(|s| s.0).filter(|s| Joy::own_of(class, b, *s)).collect();
         for s in own {
             Joy::reset_own(class, b, s);
@@ -2170,12 +2176,24 @@ impl Joy {
     /// looked at once, so a set is never left half bound by it. Another
     /// refusal does not stop the rest: the first is returned.
     pub fn bind_found(&mut self, key: DeviceKey, s: &cal::Summary, b: &mut Bindings) -> Result<(), JoyError> {
+        self.bind_found_at(Scope::Kind, key, s, b)
+    }
+
+    /// [`bind_found`](Self::bind_found), for the kind or for `b`'s game alone.
+    pub fn bind_found_at(
+        &mut self,
+        scope: Scope,
+        key: DeviceKey,
+        s: &cal::Summary,
+        b: &mut Bindings,
+    ) -> Result<(), JoyError> {
         self.order_open(key.model, b)?;
         let mut result = Ok(());
         for &(found, element, part) in &s.found {
             let cal::Found::Role(role) = found else { continue };
-            let at = Target { role: RoleRef::Role(role), scope: Scope::Kind };
-            if self.role_in(b, at.role).is_none() {
+            let at = Target { role: RoleRef::Role(role), scope };
+            let lacks = scope == Scope::Game && Joy::slot(b, at.role).is_none();
+            if self.role_in(b, at.role).is_none() || lacks {
                 continue;
             }
             let token = Token::Joy(JoyToken { device: key, element, part });

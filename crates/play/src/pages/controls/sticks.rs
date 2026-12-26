@@ -114,7 +114,8 @@ fn row(v: &View) -> Row {
         _ => format!("{n} gamepads connected"),
     };
     let mut row = Row::link(ROW, "Set up two sticks", &value).help(HELP);
-    row.scope_line = Some(if n < 2 { ONE_PAD } else { SCOPE }.into());
+    let scope = if v.game.is_some() { "Only for this game." } else { SCOPE };
+    row.scope_line = Some(if n < 2 { ONE_PAD } else { scope }.into());
     if n < 2 {
         row = row.unavailable(&format!("Needs two gamepads: {n} connected"));
     }
@@ -295,7 +296,7 @@ impl Controls {
                 }
             }
         }
-        v.joy.set_sticks(&list, v.b);
+        v.joy.set_sticks_at(super::writes(v.game), &list, v.b);
         save(v)
     }
 
@@ -317,7 +318,7 @@ impl Controls {
 
     /// Exchange the two, from the page or the last step.
     pub(super) fn swap_sticks(&mut self, v: &mut View) -> Vec<Outcome> {
-        match v.joy.swap_sticks(v.b) {
+        match v.joy.swap_sticks_at(super::writes(v.game), v.b) {
             Ok(()) => {
                 // (The last step lists what was pressed by side.)
                 if let Some(s) = &mut self.sticks {
@@ -490,7 +491,10 @@ impl Controls {
             _ => "One stick is set",
         }
         .into();
-        steps.lead = "For every twin stick game. In other games they stay ordinary gamepads.".into();
+        steps.lead = match v.game {
+            Some(game) => format!("Only for {game}. In other games they stay as they were."),
+            None => "For every twin stick game. In other games they stay ordinary gamepads.".into(),
+        };
         steps.columns = vec![
             vec![StepBlock::Rows(Group::new("From your presses", presses))],
             vec![StepBlock::Rows(Group::new("Filled in", filled))],

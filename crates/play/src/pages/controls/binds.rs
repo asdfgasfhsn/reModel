@@ -41,6 +41,17 @@ pub fn games(kind: Option<Cabinet>) -> &'static str {
     }
 }
 
+/// Where a kind of cabinet is set, on one game's sheet. Settings shows the
+/// kind of the game that runs behind it, and with none a driving game's.
+pub fn kind_line(kind: Option<Cabinet>) -> String {
+    let every = games(kind).strip_suffix('s').unwrap_or_default();
+    match kind {
+        Some(Cabinet::Driving) => format!("For every {every}: Settings > Controls"),
+        Some(Cabinet::Special) | None => "Only for this game.".into(),
+        Some(_) => format!("For every {every}: Settings > Controls, from one's pause menu"),
+    }
+}
+
 /// The group of what no cabinet's kind has.
 const ONLY_HERE: &str = "Only in this game";
 
@@ -122,6 +133,8 @@ pub struct Bind {
     /// In this class the game says something of its own, or its kind does.
     mine: bool,
     kinds: bool,
+    /// The game the page is over: whatever is set here is its alone.
+    here: Option<String>,
     /// The keys and pad buttons it shares with others: "Also Hold".
     also: Option<String>,
 }
@@ -229,6 +242,7 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
         cell,
         mine: slot(b, role, side).is_some_and(|s| Joy::own_of(class, b, s)),
         kinds: v.joy.kind_has(class, b, role, side),
+        here: v.game.map(str::to_string),
         also: None,
     };
     if class == ClassSel::Keyboard {
@@ -307,6 +321,7 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
             cell,
             mine: Joy::own_of(class, b, *slot),
             kinds: false,
+            here: v.game.map(str::to_string),
             also: None,
         });
     }
@@ -424,13 +439,13 @@ impl Bind {
         matches!(self.at, At::Role(RoleRef::Role(K::Gear(_) | K::Neutral), _))
     }
 
-    /// Where a change goes: every game of the kind, unless the kind has no
-    /// such input or this game says otherwise already (what is set for the
-    /// kind would then not show).
+    /// Where a change goes. Over a game: that game alone. Else every game of
+    /// the kind, unless the kind has no such input.
     pub fn target(&self) -> Option<Target> {
         let At::Role(role, _) = self.at else { return None };
         // (The game's line hides the kind's, for keys and pad buttons alike.)
-        let scope = if self.shared && self.cell.from != Source::Game { Scope::Kind } else { Scope::Game };
+        let kinds = self.shared && self.here.is_none() && self.cell.from != Source::Game;
+        let scope = if kinds { Scope::Kind } else { Scope::Game };
         Some(Target { role, scope })
     }
 
@@ -454,14 +469,12 @@ impl Bind {
 
     /// Do an option, all but [`Opt::Add`].
     pub fn act(&self, o: Opt, v: &mut View) {
-        // Over a game, putting a binding back never touches the kind's line,
-        // which the other games of the kind use.
-        let in_game = o == Opt::Default && v.game.is_some();
-        if in_game && !self.mine {
+        // Over a game, putting back what the kind set gives this game the
+        // default as its own: the other games of the kind use the kind's line.
+        if o == Opt::Default && self.here.is_some() && !self.mine {
             return self.take_default(v);
         }
-        let target = self.target().map(|t| if in_game { Target { scope: Scope::Game, ..t } } else { t });
-        match (self.at, target) {
+        match (self.at, self.target()) {
             (At::Slot(s), _) => match o {
                 Opt::Default => v.joy.reset_slot(self.class, s, v.b),
                 Opt::Clear => self.keep(s, Vec::new(), v.b),
@@ -618,7 +631,13 @@ impl Bind {
             _ => "Only for this game.".into(),
         };
         row.scope_line = Some(self.also.iter().cloned().chain([place]).collect::<Vec<_>>().join(" "));
-        row.changed = self.changed().then(|| if self.mine { "This game".into() } else { capital(games(kind)) });
+        row.changed = self.changed().then(|| match &self.here {
+            Some(game) if self.mine => format!("Only for {game}"),
+            _ if self.mine => "This game".into(),
+            _ => capital(games(kind)),
+        });
+        // (Over a game X never follows the kind's line away: it says so.)
+        row.takes = self.here.as_ref().filter(|_| row.changed.is_some()).map(|_| "Back to default".into());
         row
     }
 }
@@ -644,24 +663,44 @@ fn reset_id(class: ClassSel) -> String {
 /// The row that puts a tab's bindings back, last on it.
 fn reset_row(class: ClassSel, v: &View) -> Row {
     let kind = v.b.kind();
-    let (_, own) = v.joy.changed_of(class, v.b);
-    let also =
-        v.game.filter(|_| own && kind.is_some()).map_or(String::new(), |g| format!(", and those {g} has of its own"));
     let stays = match class {
         ClassSel::Named => "The devices' calibration and the wheel tuning stay.",
         ClassSel::Pad => "Steering feel, dead zones and rumble stay.",
         ClassSel::Keyboard => "The pad and other devices stay as they are.",
     };
-    let mut help = format!("Puts the {} for {} back to their defaults{also}. {stays}", what(class, kind), whose(kind));
+    let name = format!("Reset {}", what(class, kind));
+    if let Some(game) = v.game {
+        return reset_here(class, v, game, &name, stays);
+    }
+    let mut help = format!("Puts the {} for {} back to their defaults. {stays}", what(class, kind), whose(kind));
     if class == ClassSel::Named && super::sticks::set(v) {
         help = super::sticks::RESET_HELP.into();
     }
-    let row =
-        Row::action(&reset_id(class), &format!("Reset {}", what(class, kind)), &format!("For {}", whose(kind)), true);
-    let row = row.help(&help);
+    let row = Row::action(&reset_id(class), &name, &format!("For {}", whose(kind)), true).help(&help);
     match v.joy.changed_of(class, v.b) {
         (false, false) => row.unavailable("Nothing to reset"),
         _ => row,
+    }
+}
+
+/// [`reset_row`] over a game: it changes that game alone. A device's bindings
+/// follow the kind's again; pad and key bindings are the defaults.
+fn reset_here(class: ClassSel, v: &View, game: &str, name: &str, stays: &str) -> Row {
+    let kind = v.b.kind();
+    let what = what(class, kind);
+    let help = match kind {
+        Some(_) if class == ClassSel::Named => {
+            format!("{game} follows the {what} set for all {} again. {stays}", games(kind))
+        }
+        Some(_) => format!("Gives {game} reModel's default {what}. Other {} keep theirs. {stays}", games(kind)),
+        None => format!("Puts {game}'s {what} back to their defaults. {stays}"),
+    };
+    let row = Row::action(&reset_id(class), name, &format!("Only for {game}"), true).help(&help);
+    let kinds = class != ClassSel::Named && rows(v, class).iter().any(|r| r.kinds);
+    if kinds || v.joy.changed_of(class, v.b).1 {
+        row
+    } else {
+        row.unavailable("Nothing to reset")
     }
 }
 
@@ -690,10 +729,21 @@ impl Controls {
     /// A tab's Reset was confirmed (`id`: another row's is not ours).
     pub(super) fn reset(&mut self, id: &str, v: &mut View) -> Option<Vec<Outcome>> {
         let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].into_iter().find(|c| reset_id(*c) == id)?;
-        v.joy.reset_class(class, v.b);
+        let game = v.game.map(str::to_string);
+        if game.is_some() {
+            v.joy.reset_game(class, v.b);
+            if class != ClassSel::Named {
+                for r in rows(v, class).into_iter().filter(|r| r.kinds) {
+                    r.take_default(v);
+                }
+            }
+        } else {
+            v.joy.reset_class(class, v.b);
+        }
         let mut out = save(v);
         let kind = v.b.kind();
-        out.push(toast("reset", "Reset", format!("{}, for {}", what(class, kind), whose(kind))));
+        let who = game.map_or_else(|| format!("for {}", whose(kind)), |g| format!("only for {g}"));
+        out.push(toast("reset", "Reset", format!("{}, {who}", what(class, kind))));
         Some(out)
     }
 }
