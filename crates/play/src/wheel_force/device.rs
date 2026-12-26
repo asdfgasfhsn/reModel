@@ -149,6 +149,8 @@ pub struct Saved {
     pub tested: bool,
     pub invert: bool,
     pub strength: Option<u8>,
+    /// reModel put `strength` there, not the player: a new test sets it anew.
+    pub strength_auto: bool,
     pub min: u8,
     pub centring: Option<u8>,
     pub stop: Stop,
@@ -163,6 +165,7 @@ impl Saved {
             "wheel_tested" => self.tested = v == "yes",
             "wheel_invert" => self.invert = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
+            "wheel_strength_auto" => self.strength_auto = v == "yes",
             "wheel_min" => self.min = percent(MIN_MAX).unwrap_or(0),
             "wheel_centring" => self.centring = percent(100),
             "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),
@@ -185,6 +188,9 @@ impl Saved {
         if let Some(n) = self.strength {
             s += &format!("wheel_strength = {n}\n");
         }
+        if self.strength_auto {
+            s += "wheel_strength_auto = yes\n";
+        }
         if self.min > 0 {
             s += &format!("wheel_min = {}\n", self.min);
         }
@@ -195,6 +201,12 @@ impl Saved {
             s += &format!("wheel_stop = {v}\n");
         }
         s
+    }
+
+    /// The strength the player chose, if they did. (On Windows releases
+    /// before 0.26.3 wrote their own defaults, 5 and 30, unmarked.)
+    pub fn chosen_strength(&self, windows: bool) -> Option<u8> {
+        self.strength.filter(|n| !self.strength_auto && !(windows && [5, 30].contains(n)))
     }
 
     pub fn tune(&self) -> Tune {

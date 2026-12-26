@@ -76,6 +76,13 @@ pub trait Backend {
     fn put_back(&mut self) -> io::Result<()> {
         Ok(())
     }
+    /// The spring is sent steep, its level the most it reaches: force from a
+    /// spring grows with the distance from the centre, and at the level
+    /// itself as the slope it gets there only at the end of travel. Else the
+    /// slope is the level.
+    fn steep_spring(&self) -> bool {
+        false
+    }
     /// The backend turns autocentre off while it has the device.
     fn turns_autocentre_off(&self) -> bool {
         false

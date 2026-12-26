@@ -260,15 +260,16 @@ impl Force {
             (p.out, p.on) = (None, None);
         }
         let limits = self.limits();
-        // (A wheel never passed: the settings in its file were not chosen,
-        // and an older release's lower ones must not stay.)
-        if !saved.tested {
-            (saved.strength, saved.centring) = (None, None);
-        }
+        // (A new test: an older release's settings must not stay, but a
+        // strength the player chose does.)
+        saved.strength = saved.chosen_strength(limits != Limits::of(false));
+        (saved.strength_auto, saved.centring) = (false, None);
         // (Where the defaults are lower they are written down, so that the
         // screens and the engine agree whatever read the file.)
         if limits != Limits::of(false) {
-            saved.strength.get_or_insert(limits.default);
+            if saved.strength.is_none() {
+                (saved.strength, saved.strength_auto) = (Some(limits.default), true);
+            }
             saved.centring.get_or_insert(limits.centring);
         }
         // (Killed during the test, autocentre is put back at the next start;

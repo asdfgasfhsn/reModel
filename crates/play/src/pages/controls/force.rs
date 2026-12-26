@@ -6,7 +6,7 @@ use super::devices::{self, Card};
 use super::{toast, Controls, Outcome, View};
 use crate::kit::spec::{
     Control, DeviceInfo, Entry, Group, Listening, Meter, Meters, Page, Question, Row, Slider, StepBack, StepBlock,
-    Steps,
+    Steps, TextBlock,
 };
 use crate::kit::Value;
 use crate::wheel_force::{
@@ -209,7 +209,7 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         named_stop: None,
     };
     Row::new(STRENGTH, "Strength", Control::Slider(slider))
-        .help(&format!("How hard the game may push, of the wheel's full strength. {}% suits most.", limits.default))
+        .help("How hard the game may push, of the wheel's full strength. The test starts it where this wheel needs it.")
 }
 
 impl Controls {
@@ -404,6 +404,7 @@ impl Controls {
                     return Some(self.keep_wheel(saved, v));
                 }
                 saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
+                saved.strength_auto = false;
             }
             (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
@@ -587,6 +588,18 @@ impl Controls {
             });
         }
         self.direction = direction;
+        // (A new step starts on its first button, and the stop step, whose
+        // second turns force off, goes back there whenever its push changes:
+        // focus never comes to rest on "Turn it off" by itself.)
+        let step = v.force.run().filter(|r| r.stage != Stage::Direction).map(|r| {
+            let push = (r.stage == Stage::StopKey).then(|| std::mem::discriminant(&r.push));
+            (r.at(), push)
+        });
+        if step.is_some() && step != self.step {
+            let strength = v.force.run().is_some_and(|r| r.stage == Stage::Strength);
+            out.push(if strength { Outcome::Focus(STRENGTH.into()) } else { Outcome::FocusButton(0) });
+        }
+        self.step = step;
         out
     }
 
@@ -720,43 +733,33 @@ impl Controls {
                 } else {
                     "Opening the wheel. reModel goes on once it is open.".into()
                 };
-                let rules = [
-                    "Both hands on the rim",
-                    "Thumbs outside the spokes",
-                    "Nothing hanging from the wheel",
-                    "Children and pets well clear",
-                    "F10 stops it, here and in games",
-                ];
-                let plug = (v.force.system() == "windows").then_some("A hand near the wheel's plug");
-                let rules = rules
-                    .iter()
-                    .chain(plug.iter())
-                    .enumerate()
-                    .map(|(i, t)| info(&format!("rule{i}"), t, ""))
-                    .collect();
-                let offers = match v.force.probed() {
-                    Some(c) if c.spring => "Constant force, spring",
-                    Some(c) if c.autocentre => "Constant force, autocentre",
-                    Some(_) => "Constant force",
-                    None => "",
+                // (Three lines: what the block shows at 4:3 without scrolling.)
+                let stops = if v.force.system() == "windows" {
+                    "F10 stops it, here and in games. A hand by the plug."
+                } else {
+                    "F10 stops it, here and in games."
                 };
-                let mut wheel = vec![
-                    info("name", "Name", &run.name),
-                    info("kind", "Kind", "Gear or belt drive"),
-                    info("offers", "Offers", offers),
-                    info(
-                        "most",
-                        "Most reModel will send",
-                        &format!("{} of its strength", percent(v.force.limits().total)),
-                    ),
+                let rules = [
+                    "Both hands on the rim, thumbs outside the spokes.",
+                    "Nothing hanging on it; children and pets well clear.",
+                    stops,
                 ];
+                let rules = TextBlock {
+                    id: "wheel-rules".into(),
+                    title: "Before you go on".into(),
+                    lines: rules.map(String::from).into(),
+                };
+                // (Only what bears on safety: the whole step, its button too,
+                // has to be on a small window without scrolling.)
+                let mut wheel = vec![info(
+                    "most",
+                    "Most reModel will send",
+                    &format!("{} of its strength", percent(v.force.limits().total)),
+                )];
                 if v.force.own_pull() {
                     wheel.push(info("own", "Its own centring", "May still pull"));
                 }
-                s.columns = vec![
-                    vec![StepBlock::Rows(Group::new("Before you go on", rules))],
-                    vec![StepBlock::Rows(Group::new("This wheel", wheel))],
-                ];
+                s.columns = vec![vec![StepBlock::Text(rules)], vec![StepBlock::Rows(Group::new("This wheel", wheel))]];
                 s.buttons = buttons(&[if run.waiting() { "Opening the wheel" } else { "Go on" }, "Not now"]);
                 s.note = LEAVING.into();
                 s.also = vec![("Any wheel button", "Go on")];
@@ -791,9 +794,7 @@ impl Controls {
                         Some("The wheel hardly moved. Press a wheel button again, or choose I felt nothing.")
                     }
                     Saw::Still if top => Some("The wheel hardly moved. If you felt nothing, choose I felt nothing."),
-                    Saw::Still => {
-                        Some("The wheel hardly moved. Push again, or I felt nothing: the next push is stronger.")
-                    }
+                    Saw::Still => Some("The wheel hardly moved. Choose I felt nothing for a stronger push."),
                 });
                 s.lead = match pushes {
                     Some(p) if run.unsent => format!("{unsent} {p}"),
@@ -822,6 +823,10 @@ impl Controls {
                     ])],
                 ];
                 s.buttons = buttons(&["It went left", "It went right", "I felt nothing"]);
+                // (They answer nothing until the push has been.)
+                if !matches!(run.push, Push::Asking { .. }) {
+                    s.greyed = vec![0, 1, 2];
+                }
                 s.note = LEAVING.into();
                 s.arrows = Some("Answer");
                 // (What a wheel button does, as [`FirstRun::wheel_pressed`].)
@@ -861,8 +866,17 @@ impl Controls {
             }
             Stage::Strength => {
                 s.prompt = "Wheel force is on. How strong?".into();
+                let raised = run.test().start_strength();
+                let why = if run.saved.strength_auto
+                    && raised > v.force.limits().default
+                    && run.saved.strength == Some(raised)
+                {
+                    format!(" {raised}% to start: a 15% push was not enough for this wheel.")
+                } else {
+                    String::new()
+                };
                 s.lead = pushes.unwrap_or_else(|| {
-                    format!("Try it pushes left, then right, at this strength ({} at most).", percent(PULSE_MAX))
+                    format!("Try it pushes left, then right, at this strength ({} at most).{why}", percent(PULSE_MAX))
                 });
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 s.columns = vec![

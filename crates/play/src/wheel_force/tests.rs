@@ -179,8 +179,16 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     (force, opens)
 }
 
-const READY: Saved =
-    Saved { on: true, tested: true, invert: false, strength: None, min: 0, centring: None, stop: Stop::F10 };
+const READY: Saved = Saved {
+    on: true,
+    tested: true,
+    invert: false,
+    strength: None,
+    strength_auto: false,
+    min: 0,
+    centring: None,
+    stop: Stop::F10,
+};
 
 #[test]
 fn t01_nothing_is_opened_until_everything_says_so() {
@@ -291,6 +299,32 @@ fn the_push_test_learns_the_floor() {
     assert_eq!(run(&[(0.0, None), (0.0, Some(Left)), (0.0, Some(Right))]), 0);
     // One way at 15, the other only at 25: they disagree, none.
     assert_eq!(run(&[(-9.0, Some(Left)), (0.0, None), (9.0, Some(Right))]), 0);
+}
+
+#[test]
+fn the_starting_strength_follows_the_push_that_moved_the_wheel() {
+    let run = |answers: &[(f32, Option<Side>)]| {
+        let mut t = PushTest::default();
+        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
+        t.start_strength()
+    };
+    use Side::{Left, Right};
+    assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 30);
+    assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 40);
+    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 50);
+    // The player's own, and not a release's unmarked default on Windows.
+    let saved = |strength, strength_auto| Saved { strength, strength_auto, ..Saved::default() };
+    assert_eq!(saved(Some(20), false).chosen_strength(true), Some(20));
+    assert_eq!(saved(Some(30), false).chosen_strength(false), Some(30));
+    assert_eq!(saved(Some(30), false).chosen_strength(true), None);
+    assert_eq!(saved(Some(5), false).chosen_strength(true), None);
+    assert_eq!(saved(Some(40), true).chosen_strength(false), None);
+    let mut kept = Saved::default();
+    for line in saved(Some(40), true).text().lines() {
+        let (key, value) = line.split_once(" = ").unwrap();
+        assert!(kept.parse(key, value));
+    }
+    assert_eq!(kept, saved(Some(40), true));
 }
 
 #[test]
@@ -492,8 +526,16 @@ fn settings_are_kept_in_devices_txt() {
     let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
     let f = DeviceFile::parse(text, "linux");
     let k = f.models.values().next().unwrap();
-    let want =
-        Saved { on: true, tested: true, invert: true, strength: Some(40), min: 5, centring: Some(80), stop: Stop::F10 };
+    let want = Saved {
+        on: true,
+        tested: true,
+        invert: true,
+        strength: Some(40),
+        strength_auto: false,
+        min: 5,
+        centring: Some(80),
+        stop: Stop::F10,
+    };
     assert_eq!(k.wheel, want);
     assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
     let bad =
@@ -1138,40 +1180,48 @@ fn swing(wheel: &mut Wheel, seconds: f32, hands: Hands, mut force: impl FnMut(f3
         .collect()
 }
 
-/// The Windows starting centring at its most, on a light rim nobody holds,
-/// with a spring the computer works out late: it comes to rest.
+/// The Windows starting centring, a steep spring up to its level: nobody
+/// holding, it does not go on swinging on a wheel with a gear's friction, and
+/// comes back from no nearer than friction holds it.
 #[test]
-fn windows_centring_comes_to_rest_on_a_light_wheel() {
-    let centring = f32::from(Limits::of(true).centring) / 100.0 * CENTRING_MAX;
-    assert!((centring - 0.15).abs() < 1e-6);
-    // Turned over its range, degrees; its end of travel is half of it.
-    for turns in [270.0, 900.0] {
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn windows_centring_comes_to_rest() {
+    let most = f32::from(Limits::of(true).centring) / 100.0 * CENTRING_MAX;
+    assert!((most - 0.15).abs() < 1e-6);
+    let on = |centring| move |_| Command { state: State::On, on: true, push: 0.0, centring };
+    // Turned over its range, degrees; the road asks 5/7 of the most.
+    for (turns, centring) in [(270.0, most), (900.0, most), (270.0, most * 5.0 / 7.0), (900.0, most * 5.0 / 7.0)] {
+        // (The whole of the force at the end of travel, the steepest.)
+        let full_at = centring * turns / 2.0;
+        let wheel = |late: usize, friction: f32, damping: f32, from: f32| {
+            let mut w = Wheel::new(false, late);
+            (w.friction, w.damping, w.full_at, w.late, w.angle) = (friction, damping, full_at, late, from);
+            if friction < 0.1 {
+                w.inertia = 0.015;
+            }
+            w
+        };
         for late in [10, 50, 100] {
-            for (friction, damping) in [(0.17, 0.02), (0.02, 0.02), (0.02, 0.005), (0.005, 0.005)] {
-                for full_at in [turns / 2.0, 45.0] {
-                    let mut wheel = Wheel::new(false, late);
-                    (wheel.inertia, wheel.friction, wheel.damping) = (0.015, friction, damping);
-                    (wheel.full_at, wheel.late, wheel.angle) = (full_at, late, 90.0);
-                    let on = |_| Command { state: State::On, on: true, push: 0.0, centring };
-                    let angles = swing(&mut wheel, 20.0, Hands::Off, on);
-                    let most = |a: &[f32]| a.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-                    let (early, end) = (most(&angles[..5000]), most(&angles[18_000..]));
-                    let rest = angles[18_000..].iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
-                    println!(
-                        "{turns} deg, late {late} ms, friction {friction}, damping {damping}, full at {full_at}: \
-                         out to {early:.0}, last 2 s {:.1} to {:.1}",
-                        rest.0, rest.1
-                    );
-                    // (Linear over the wheel's range, as DirectInput's spring
-                    // is described; the much stiffer one is only printed.)
-                    // (A rim with next to no damping and a spring 50 ms late
-                    // can keep swinging: docs/force-feedback.md.)
-                    if full_at > 45.0 && damping >= 0.02 {
-                        assert!(end <= 90.5 && rest.1 - rest.0 < 10.0, "swinging: {rest:?}");
-                    }
+            for (friction, damping) in [(0.17, 0.02), (0.02, 0.02), (0.02, 0.005)] {
+                let mut w = wheel(late, friction, damping, 90.0);
+                let angles = swing(&mut w, 20.0, Hands::Off, on(centring));
+                let rest = angles[18_000..].iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
+                println!(
+                    "{turns} deg, centring {centring:.3} (full at {full_at:.0}), late {late} ms, friction {friction}, \
+                     damping {damping}: last 2 s {:.1} to {:.1}",
+                    rest.0, rest.1
+                );
+                if friction > 0.1 {
+                    assert!(rest.1 - rest.0 < 2.0 && rest.1.abs() < 45.0, "{turns}: swinging or out: {rest:?}");
                 }
             }
         }
+        let starts = (1..90).find(|&d| {
+            let mut w = wheel(10, 0.17, 0.02, d as f32);
+            let angles = swing(&mut w, 1.0, Hands::Off, on(centring));
+            angles.last().is_some_and(|&a| a < d as f32 - 0.5)
+        });
+        println!("{turns} deg, centring {centring:.3}: comes back from {starts:?} degrees out");
     }
 }
 

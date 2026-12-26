@@ -400,6 +400,9 @@ impl FirstRun {
             Step::Passed { invert } => {
                 self.saved.invert = invert;
                 self.saved.min = self.test.floor();
+                if self.saved.strength.is_none() || self.saved.strength_auto {
+                    (self.saved.strength, self.saved.strength_auto) = (Some(self.test.start_strength()), true);
+                }
                 log(&match self.saved.min {
                     0 => "weak kicks: sent as they are (no push was seen to leave the wheel still)".into(),
                     min => format!("weak kicks: start at {min}%, where this wheel begins to move"),
@@ -485,6 +488,7 @@ impl FirstRun {
     pub fn set_strength(&mut self, percent: u8) {
         if self.stage == Stage::Strength {
             self.saved.strength = Some(percent.min(super::engine::STRENGTH_MAX));
+            self.saved.strength_auto = false;
         }
     }
 

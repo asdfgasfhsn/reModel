@@ -1,7 +1,7 @@
 //! The push test: a small push each way, to learn whether the wheel turns the
 //! way it is told. No force from a game until it has passed.
 
-use super::engine::{MIN_MAX, PULSE_FIRST, PULSE_MAX};
+use super::engine::{MIN_MAX, PULSE_FIRST, PULSE_MAX, STRENGTH_DEFAULT, STRENGTH_MAX};
 
 /// A step is taken when the last moved nothing the player or the axis saw.
 const LEVELS: [f32; 3] = [PULSE_FIRST, 0.25, PULSE_MAX];
@@ -106,6 +106,17 @@ impl PushTest {
             (Some(q), Some(s)) if q < s => ((LEVELS[q] * 100.0).round() as u8).min(MIN_MAX),
             _ => 0,
         }
+    }
+
+    /// The Strength this wheel starts at, percent: higher the stronger a push
+    /// it stayed still for, so that a game's kicks move it.
+    pub fn start_strength(&self) -> u8 {
+        match self.quiet {
+            None => STRENGTH_DEFAULT,
+            Some(0) => 40,
+            Some(_) => 50,
+        }
+        .min(STRENGTH_MAX)
     }
 
     /// After a pulse: how far the axis moved (degrees, right positive) and

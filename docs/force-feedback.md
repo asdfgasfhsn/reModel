@@ -805,7 +805,11 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   of the way.
 - The device opened must have the vendor and product it was taken to have. Two connected
   wheels of one model get no force.
-- Strength 30% of full, 60% at most; centring 25% at most; both together 60% at most.
+- Strength 30% of full to start, 60% at most; centring 25% at most; both together 60% at
+  most. A passed test starts Strength higher on a stiff wheel: 40% where 15% left it still,
+  50% where 25% did, so that a game's kicks move it (on the one reported G29, indy500's
+  hardest, 4/7, is then 29% and a scraping one 24%; our own numbers). A strength the player
+  set is kept (`wheel_strength_auto` marks reModel's own).
   Force rises at 8 full forces a second at most, falls at once.
 - No force until the window has the focus, the wheel has been turned 5 degrees since the
   game started and the race clock runs.
@@ -899,13 +903,16 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   60% of its quarter, so the game's most is 15% of the wheel's full strength (the road asks
   5/7 of it, 11%). The test does not try it. Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
-- **The spring is weak near the middle** if the driver applies its coefficient as Microsoft
-  describes (force grows with the distance from the centre, the whole of it at the end of
-  travel): 11% is about 1% at 20 degrees out on a 900 degree wheel. How Logitech's driver
-  applies it is not known (no wheel). In the made-up wheel, 15% at the most comes to rest at
-  270 and 900 degrees with the spring up to 100 ms late, except on a rim with next to no
-  damping and 50 ms or more late at 270 degrees, which keeps swinging, slowly enough that
-  the swing guard may not see it.
+- **The spring is sent steep**: coefficient at its most, saturation at the centring level,
+  both sides. With the level as the coefficient, a force that grows with the distance from
+  the centre, as Microsoft describes, would reach it only at the end of travel. So it is
+  whole `level x half the rotation` out: on 900 degrees 48 for the road's 11% and 68 for
+  15%; on 270 degrees 14 and 20. How Logitech's driver applies it is not known (no wheel).
+  In the made-up wheel with a gear's friction (7.5% of full) it comes to rest with the
+  spring up to 100 ms late, and starts back from 11 degrees out (270) or 34 (900). **On a
+  rim with next to no friction it keeps swinging** when the spring is 50 ms or more late,
+  mostly at 270 degrees; no wheel we give force to is known to be like that. In a game the
+  swing guard then halves the force, which settles it at 50 ms but not always at 100.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
   wheel goes outward by a fifth of its half turn without coming back and is still out there
   1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.

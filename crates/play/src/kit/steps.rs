@@ -114,9 +114,11 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
     let mut x = left;
     let guarded = cx.time - cx.st.step_changed < STEP_GUARD;
     for (i, label) in steps.buttons.iter().enumerate() {
-        let (w, pressed) = parts::button(cx, ui, button_id(i), label, pos2(x, y), false, within);
+        let off = steps.greyed.contains(&i);
+        let ink = if off { pen::TEXT_DIM } else { pen::TEXT };
+        let (w, pressed) = parts::button_in(cx, ui, button_id(i), label, pos2(x, y), false, within, ink);
         x += w + 10.0 * s;
-        if pressed && !(guarded && i == 0) {
+        if pressed && !off && !(guarded && i == 0) {
             cx.out.push(Event::Button(i));
         }
     }
@@ -182,6 +184,7 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     }
     let x = r.left() + grid::NAME_PAD * s;
     let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
+    pen.log.headings.push(x);
     pen.text(&t.title.to_uppercase(), head, At::Left, x, r.top() + 28.0 * s, None, Role::Heading, r);
     let top = r.top() + (12.0 + line + 8.0) * s;
     let body = look(grid::TEXT, Face::Regular, pen::TEXT_2);

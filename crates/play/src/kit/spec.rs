@@ -474,6 +474,8 @@ pub struct Steps {
     pub columns: Vec<Vec<StepBlock>>,
     /// Up to 3.
     pub buttons: Vec<String>,
+    /// Those that do nothing just now: drawn dim, and a press is not sent.
+    pub greyed: Vec<usize>,
     pub note: String,
     pub back: StepBack,
     /// A press on any gamepad answers the step: none moves the page, B held

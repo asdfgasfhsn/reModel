@@ -277,7 +277,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.act(Event::Button(1));
     let s = saved(&d);
     assert!(s.on && s.tested && !s.invert && d.force.run().is_none(), "{s:?}");
-    assert!(words(&d).contains("Wheel force on for Logitech G29, at 30%. Button 8 stops it."), "{}", words(&d));
+    assert!(words(&d).contains("Wheel force on for Logitech G29, at 40%. Button 8 stops it."), "{}", words(&d));
     assert!(d.said.contains(&Outcome::SaveDevices));
 }
 
@@ -1137,4 +1137,180 @@ fn the_steady_push_and_try_it_are_no_weaker_than_what_moved_the_wheel() {
     d.force_run(3100);
     d.force_run(400);
     assert!(d.device.strongest() >= full(0.29), "{}", d.device.strongest());
+}
+
+/// A kit fed what the pages ask of the focus, as the player's loop does, and
+/// drawn at `size`.
+struct Shown {
+    ctx: egui::Context,
+    kit: crate::kit::Kit,
+    size: (f32, f32),
+    fed: usize,
+}
+
+impl Shown {
+    fn new(size: (f32, f32)) -> Shown {
+        let ctx = crate::kit::gallery::context(egui::vec2(size.0, size.1));
+        Shown { ctx, kit: Default::default(), size, fed: 0 }
+    }
+
+    fn draw(&mut self, d: &mut Desk) {
+        for out in &d.said[self.fed..] {
+            match out {
+                Outcome::Focus(id) => self.kit.focus(id),
+                Outcome::FocusButton(i) => self.kit.focus_button(*i),
+                _ => {}
+            }
+        }
+        self.fed = d.said.len();
+        let screen = d.screen();
+        // (Long enough for a scroll to the focus to have run.)
+        for n in 0..30 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n) * 0.05),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.size.0, self.size.1))),
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                self.kit.show(ui.ctx(), &screen, &Default::default());
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    /// The button of the step that has the focus.
+    fn button(&self) -> Option<usize> {
+        (0..3).find(|&i| self.kit.on() == Some(crate::kit::button_id(i)))
+    }
+}
+
+/// The first step opens at its top, all of it there to read before Go on is
+/// pressed, on small windows too.
+#[test]
+fn the_first_step_is_all_on_screen_with_go_on() {
+    for os in ["linux", "windows"] {
+        for size in [(1024.0, 768.0), (1280.0, 720.0), (1920.0, 1080.0), (852.0, 480.0)] {
+            let mut d = desk();
+            d.force.on_system(os);
+            let mut shown = Shown::new(size);
+            d.start_test();
+            d.force_run(100);
+            shown.draw(&mut d);
+            assert_eq!(shown.button(), Some(0), "{os} {size:?}: on Go on");
+            // (The bars at the top and the bottom, in design points.)
+            let s = crate::theme::scale_for(size.1);
+            let (head, foot) = (60.0 * s, size.1 - 48.0 * s);
+            let mut words = vec!["will move", "after a warning", "Both hands", "children and pets", "F10 stops it"];
+            words.extend(["Go on", "Leaving now"]);
+            if os == "windows" {
+                words.extend(["near the plug", "by the plug"]);
+            }
+            for word in words {
+                let at = format!("{os} at {size:?}: {word}");
+                let (ink, cut) = shown.kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
+                assert!(!cut, "{at}: cut short");
+                assert!(ink.top() >= head && ink.bottom() <= foot, "{at}: {ink:?} outside {head}..{foot}");
+            }
+            assert_eq!(shown.kit.cut_short(), Vec::<String>::new(), "{os} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn the_focus_never_rests_on_turn_it_off_by_itself() {
+    let mut d = desk();
+    let mut shown = Shown::new((1280.0, 720.0));
+    d.start_test();
+    d.act(Event::Button(0));
+    d.after_push();
+    d.act(Event::Button(0));
+    d.after_push();
+    shown.draw(&mut d);
+    // The second answer is given from the second button.
+    shown.kit.focus_button(1);
+    shown.draw(&mut d);
+    assert_eq!(shown.button(), Some(1));
+    d.act(Event::Button(1));
+    // The stop step: warned, pushing, ended, and pushed again.
+    let at = |d: &mut Desk, shown: &mut Shown, ms, when: &str| {
+        d.force_run(ms);
+        shown.draw(d);
+        assert_eq!(stage(d), Stage::StopKey, "{when}");
+        assert_eq!(shown.button(), Some(0), "{when}: on Next");
+    };
+    at(&mut d, &mut shown, 20, "warned");
+    at(&mut d, &mut shown, 3500, "pushing");
+    at(&mut d, &mut shown, 11_000, "ended");
+    assert_eq!(d.force.run().unwrap().push, Push::Rested);
+    // "Push again", from its button, which then goes.
+    shown.kit.focus_button(2);
+    shown.draw(&mut d);
+    d.act(Event::Button(2));
+    at(&mut d, &mut shown, 20, "pushed again");
+    at(&mut d, &mut shown, 14_000, "ended again");
+    // A stop input chosen with the focus on the third button: the last step
+    // starts on "Try it", not on the "Turn it off" now in that place.
+    shown.kit.focus_button(2);
+    shown.draw(&mut d);
+    d.wheel_button(7);
+    d.force_run(50);
+    shown.draw(&mut d);
+    assert_eq!((stage(&d), shown.button()), (Stage::Strength, None), "on the slider");
+    // Moved by the player, it stays while the try plays.
+    shown.kit.focus_button(1);
+    shown.draw(&mut d);
+    d.wheel_button(1);
+    d.force_run(3500);
+    shown.draw(&mut d);
+    assert_eq!(shown.button(), Some(1));
+}
+
+#[test]
+fn the_strength_starts_where_the_wheel_needs_it_unless_the_player_chose() {
+    let why = |d: &mut Desk| format!("{:?}", d.screen().layout).contains("a 15% push was not enough");
+    // It moved at the first push: 30, and nothing to explain.
+    let mut d = desk();
+    d.reach_strength_step();
+    assert_eq!(saved(&d).strength, Some(30));
+    assert!(!why(&mut d));
+    // Still at 15: 40, and said why.
+    let mut d = stiff_passed(Event::Button(2));
+    assert_eq!(saved(&d).strength, Some(40));
+    d.act(Event::Button(0));
+    d.force_run(50);
+    assert!(why(&mut d));
+    // Chosen by the player: kept by the next test.
+    d.act(Event::Set("wheel-strength".into(), Value::Number(35.0)));
+    assert!(!why(&mut d));
+    d.act(Event::Button(1));
+    d.force_run(20);
+    d.act(Event::Activate("wheel-test".into()));
+    d.force_run(20);
+    d.act(Event::Button(0));
+    d.force_run(100);
+    stiff_push(&mut d);
+    d.act(Event::Button(2));
+    stiff_push(&mut d);
+    d.act(Event::Button(0));
+    stiff_push(&mut d);
+    d.act(Event::Button(1));
+    d.run(20);
+    assert_eq!((stage(&d), saved(&d).strength), (Stage::StopKey, Some(35)));
+}
+
+#[test]
+fn the_answers_are_greyed_until_there_is_something_to_answer() {
+    let greyed = |d: &mut Desk| match d.screen().layout {
+        Layout::Steps(s) => s.greyed,
+        _ => panic!("no step"),
+    };
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    d.force_run(500);
+    assert_eq!(greyed(&mut d), [0, 1, 2], "warned");
+    d.force_run(2700);
+    assert_eq!(greyed(&mut d), [0, 1, 2], "pushing");
+    d.force_run(1300);
+    assert!(greyed(&mut d).is_empty(), "asked");
 }

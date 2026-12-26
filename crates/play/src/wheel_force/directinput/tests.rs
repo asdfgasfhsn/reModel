@@ -199,7 +199,8 @@ fn centring_is_the_spring_or_nothing() {
         });
         if spring {
             let Some(Shape::Spring { coefficient, saturation }) = made else { panic!("{calls:?}") };
-            assert!((coefficient - 2000).abs() <= 1 && saturation <= 2500, "{coefficient} {saturation}");
+            // (Steep, up to the centring asked and no further.)
+            assert!(coefficient == 10_000 && (saturation as i32 - 2000).abs() <= 1, "{coefficient} {saturation}");
         } else {
             assert_eq!(made, None);
         }

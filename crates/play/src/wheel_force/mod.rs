@@ -246,6 +246,9 @@ impl Backend for Box<dyn Backend> {
     fn put_back(&mut self) -> std::io::Result<()> {
         (**self).put_back()
     }
+    fn steep_spring(&self) -> bool {
+        (**self).steep_spring()
+    }
     fn turns_autocentre_off(&self) -> bool {
         (**self).turns_autocentre_off()
     }
@@ -309,6 +312,9 @@ impl Backend for Counted {
     }
     fn put_back(&mut self) -> std::io::Result<()> {
         self.inner.put_back()
+    }
+    fn steep_spring(&self) -> bool {
+        self.inner.steep_spring()
     }
     fn turns_autocentre_off(&self) -> bool {
         self.inner.turns_autocentre_off()

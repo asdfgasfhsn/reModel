@@ -136,7 +136,14 @@ impl<B: Backend> Sender<B> {
             return Ok(());
         }
         // (Both coefficients positive: a negative one would drive the wheel.)
-        let (coefficient, saturation) = (signed(centring).max(0), unsigned(room));
+        let (coefficient, saturation) = if !self.backend.steep_spring() {
+            (signed(centring).max(0), unsigned(room))
+        } else if centring > 0.0 {
+            // (As steep as it goes, up to the centring and no further.)
+            (i16::MAX, unsigned(centring.min(room)))
+        } else {
+            (0, 0)
+        };
         let weaker = self.spring && (coefficient < self.sprung.0 || saturation < self.sprung.1);
         if !weaker && self.spring_at.is_some_and(|t| now.duration_since(t) < RENEW) {
             return Ok(());
