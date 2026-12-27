@@ -16,6 +16,9 @@ use linknet::{Browser, Config, Discovery, Found, Host, HostStatus, Join, JoinSta
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
+/// The most hosts the join list shows: more would run past the foot.
+const MOST_LISTED: usize = 8;
+
 pub enum NetState {
     /// Waiting for players; `starting` once Start is pressed.
     Host { host: Box<Host>, lan: String, starting: bool },
@@ -387,7 +390,7 @@ impl NetPage {
                             } else {
                                 "Found on this network:".to_string()
                             }));
-                            for (f, why) in list.iter() {
+                            for (f, why) in list.iter().take(MOST_LISTED) {
                                 let title = format!("{} · {}", f.name, game_title(&f.game));
                                 let sub = match why {
                                     Some(w) => format!("Can't join: {w}"),
@@ -398,6 +401,10 @@ impl NetPage {
                                         found_pick = Some(f.addr.to_string());
                                     }
                                 });
+                            }
+                            if list.len() > MOST_LISTED {
+                                let more = list.len() - MOST_LISTED;
+                                ui.label(dim(format!("And {more} more: join one of those by its address.")));
                             }
                         }
                         NetState::Join { status, names, .. } => {

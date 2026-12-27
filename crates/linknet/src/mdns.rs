@@ -93,9 +93,10 @@ impl Txt {
         if get("proto")?.parse::<u8>().ok()? != PROTO {
             return None;
         }
+        let text = |k: &str| get(k).map(|s| crate::names::clean_text(&s));
         let t = Txt {
-            game: get("game")?,
-            version: get("ver")?,
+            game: text("game")?,
+            version: text("ver")?,
             rom_hash: u64::from_str_radix(&get("rom")?, 16).ok()?,
             players: get("players")?.parse().ok()?,
             max: get("max")?.parse().ok()?,
@@ -103,10 +104,17 @@ impl Txt {
             lobby: Lobby::parse(&get("state")?)?,
             name: crate::names::sanitize_name(&get("name")?),
         };
-        (t.max >= 2 && t.players <= t.max && t.max as usize <= crate::wire::MAX_HOSTS && !t.game.is_empty())
-            .then_some(t)
+        (seats_ok(t.players, t.max) && !t.game.is_empty()).then_some(t)
     }
 }
+
+/// Whether an advert's players and seats can be a game's.
+pub(crate) fn seats_ok(players: u8, max: u8) -> bool {
+    max >= 2 && players <= max && max as usize <= crate::wire::MAX_HOSTS
+}
+
+/// The most hosts kept, however many adverts are heard.
+pub(crate) const MOST_HOSTS: usize = 64;
 
 /// A host advertising itself. Dropping it withdraws the advert (a goodbye on
 /// the network), so a host that exits cleanly disappears from lists at once.
@@ -215,7 +223,10 @@ impl Browser {
                     let Some(txt) = Txt::decode(&get) else { continue };
                     let addrs: Vec<IpAddr> = r.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
                     if let Some(f) = found_from(&txt, r.get_port(), addrs) {
-                        self.hosts.insert(r.get_fullname().to_string(), f);
+                        let full = r.get_fullname();
+                        if self.hosts.len() < MOST_HOSTS || self.hosts.contains_key(full) {
+                            self.hosts.insert(full.to_string(), f);
+                        }
                     }
                 }
                 ServiceEvent::ServiceRemoved(_, full) => {
