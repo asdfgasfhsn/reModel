@@ -8453,6 +8453,10 @@ impl Play {
                 self.gpu.as_ref()?.overlay.ctx.data(|d| d.get_temp::<egui::Vec2>(kit::stand::screen_box_id()))
             });
         self.present_preview(box_.is_some());
+        // The bezel is decoded on a thread: taken here once it is there.
+        if box_.is_some() && self.refresh_frame() {
+            self.preview.drawn_size = None;
+        }
         let shown_in = box_.unwrap_or(hero.size());
         let pw = (shown_in.x * ppp).round().max(16.0) as u32;
         let ph = (shown_in.y * ppp).round().max(16.0) as u32;
