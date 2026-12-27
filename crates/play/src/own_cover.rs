@@ -14,6 +14,8 @@ use crate::look::Look;
 use egui::{Color32, ColorImage};
 use romset::Game;
 
+/// A card's picture is this wide at most.
+const CARD: usize = 256;
 const FILE: &str = "choices.txt";
 /// The endings a picture may have, in the order a `<set>.*` is taken.
 pub const ENDINGS: [&str; 4] = ["png", "webp", "jpg", "jpeg"];
@@ -183,6 +185,31 @@ pub fn cover_from(path: &Path, whole: bool) -> Result<Arc<ColorImage>, String> {
         made.truncate(KEPT);
     }
     Ok(image)
+}
+
+/// A card's picture: the player's at `path`, or (None) ours, as the cover it
+/// would be, small.
+pub fn card(game: &Game, path: Option<&Path>, title: bool, whole: bool) -> Result<ColorImage, String> {
+    let small = |image| crate::launcher::shrink(image, CARD);
+    let Some(path) = path else {
+        let ours = crate::art::poster_in(crate::look::chosen(), game);
+        let ours = ours.and_then(|(bytes, of)| crate::art::decode(bytes).map(|i| (small(i), Letter::Poster(of))));
+        let (image, letter) = ours.ok_or("no poster of ours")?;
+        return Ok(lettered(&image, game, letter).unwrap_or(image));
+    };
+    let image = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| crate::art::decode_file(&bytes));
+    let image = image.and_then(|p| crate::art::big_enough(&p).map(|()| p));
+    if let Ok(mut broken) = BROKEN.lock() {
+        match &image {
+            Ok(_) => broken.remove(path),
+            Err(_) => broken.insert(path.to_path_buf()),
+        };
+    }
+    let p = image?;
+    let behind = bars(crate::look::chosen());
+    let image = small(if whole { set_whole(&p, behind) } else { crate::art::crop_2_3(p) });
+    let letter = if title { Letter::Scrim } else { Letter::None };
+    Ok(lettered(&image, game, letter).unwrap_or(image))
 }
 
 /// All of `p` in the middle of a cover, over itself blurred and darkened, or

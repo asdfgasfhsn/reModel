@@ -222,7 +222,13 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 Layout::Side(_) if empty => "Save here",
                 _ => "Open",
             };
-            h.push(one(Press::Accept, verb.unwrap_or(what), Rank::Normal));
+            if matches!(layout, Layout::Game(g) if g.shelf.tall) {
+                h.push(change("Cover"));
+            }
+            // (A card with nothing to do says nothing.)
+            if verb != Some("") {
+                h.push(one(Press::Accept, verb.unwrap_or(what), Rank::Normal));
+            }
         }
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
@@ -245,6 +251,9 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         let at = h.len().saturating_sub(usize::from(s.arrows.is_none() && matches!(focused, Focused::Button(_))));
         h.splice(at..at, also);
         out.note.clone_from(&s.aside);
+    }
+    if matches!(layout, Layout::Game(g) if g.shelf.tall) {
+        h.push(one(Press::Extra, "More, title and fit", Rank::Normal));
     }
     let pair = |a: Press, b: Press, what: &str| hint(vec![cap(a, source), cap(b, source)], what, Some(b), Rank::First);
     if sections {

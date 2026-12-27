@@ -108,6 +108,10 @@ pub struct State {
     pub game_since: Option<f64>,
     pub game_row: super::motion::Value,
     pub game_card: usize,
+    /// How far the wheel has moved the covers' row on from the focus.
+    pub game_wheel: f32,
+    /// The covers wanting pictures: those in view and near it.
+    pub shelf_near: (usize, usize),
     /// The launcher's header and the places under it.
     pub marquee: super::marquee::State,
     pub together: super::together::State,

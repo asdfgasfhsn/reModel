@@ -2053,8 +2053,8 @@ off ("You left off 2 hours ago", with that save's picture) and the version,
 with its arrows. The hint bar stays. The preview starts half a second
 after you stop on a game, so stepping quickly through them starts none.
 
-Posters can be replaced by your own, chosen on the game's page (**Extras >
-Cover**, see [covers](bezels-reference.md#covers)). A title is lettered onto
+Posters can be replaced by your own, chosen on the game's page (the
+**Cover** tab, see [covers](bezels-reference.md#covers)). A title is lettered onto
 reModel's own posters, and onto yours only if you ask. reModel has cabinet drawings for
 27 games (none for Dead or Alive, Dynamite Baseball 97, Pilot Kids and Zero
 Gunner, whose cabinets have no confirmed source); a game without one has its
@@ -2122,15 +2122,18 @@ Below is a shelf with four tabs, turned with LB and RB (Q and E):
 - **About**: how long you have played it, then what it is, how many can play
   and how, and, for a version other than the title's main one, what sets it
   apart. How far each title is stays in [status.md](status.md).
-- **Extras**: the picture style in use, the bezel and the cover. **Cover**
-  opens its own page: a picture from the covers folder or from your photos of
-  the game, or ours; **Title** and **Fit** for yours; the cover as it will be
-  at the side ([covers](bezels-reference.md#covers)). It is here and not in
-  Game settings because it changes how the launcher shows the game, not how
-  it plays.
+- **Cover**: the covers to choose from, as pictures in one row: ours first,
+  then the pictures in the covers folder, then your photos of the game, each
+  with where it is from; the one in use says **In use** and has the focus. A
+  puts the lit one on at once. **More, title and fit** (the last tile, or Y)
+  opens the Cover page ([covers](bezels-reference.md#covers)). With none of
+  your own it says where to put them; a chosen picture that is missing or
+  cannot be read is named above the row, and ours shows. The picture style
+  and the bezel are in Game settings.
 
 The hint bar says A with what is focused, LB RB **Section** and B **Back to
-games**, and Y continues only this game. A file that cannot be read is
+games**, and Y continues only this game (on the Cover tab Y is **More, title
+and fit**; C on a keyboard). A file that cannot be read is
 named beside the picture and Play is greyed out.
 
 **Your name**, under Play together, is what others see in a network game, up

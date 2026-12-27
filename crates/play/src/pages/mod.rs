@@ -25,7 +25,6 @@ mod save;
 mod save_tests;
 mod screen;
 pub use beside::Opened;
-pub use screen::bezel_now;
 mod sound;
 mod speed;
 pub mod start;

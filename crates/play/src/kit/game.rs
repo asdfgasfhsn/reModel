@@ -10,7 +10,7 @@ use super::grid::{self, Style};
 use super::log::Role;
 use super::motion::{self, Pace};
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Entry, GameAction, GameView, Slot};
+use super::spec::{Entry, GameAction, GameView, Shelf, Slot};
 use super::state::Hit;
 use super::{detail, hints, marquee, parts, rows, Cx, Event, Source};
 use crate::look::{pal, printed};
@@ -34,6 +34,14 @@ const DRAW_AFTER: f64 = 0.26;
 /// A save's card: the most its height, and the gap between two.
 const CARD_H: f32 = 176.0;
 const CARD_GAP: f32 = 14.0;
+/// A cover's card: the most its height, its words' width and the gap before
+/// them, and the gap to the next.
+const COVER_H: f32 = 150.0;
+const WORDS: f32 = 66.0;
+const WORDS_GAP: f32 = 8.0;
+const COVER_GAP: f32 = 18.0;
+/// The tile of words that ends the covers.
+pub const MORE: &str = "cover-more";
 /// Between the picture's foot and the tabs.
 const SHELF_AIR: f32 = 14.0;
 /// The pad's drawing: the least and most its height, the room for its
@@ -425,6 +433,10 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
             _ => None,
         })
         .collect();
+    if shelf.tall {
+        row_of_covers(cx, ui, shelf, &cards, area, band);
+        return;
+    }
     if !cards.is_empty() {
         row_of_saves(cx, ui, &cards, page.poster, area, band);
         return;
@@ -506,7 +518,7 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
         let width = (right - left).min(640.0 * s);
         y = detail::paragraph(&mut pen, &shelf.lead, body, pos2(left, y), width, 4, area, Role::Other) + 8.0 * s;
     }
-    // Rows: beside the controls, or Extras' in two columns.
+    // Rows: beside the controls, else in two columns.
     let rows_ = shelf.entries.iter().filter_map(|e| match e {
         Entry::Row(row) => Some(row),
         _ => None,
@@ -613,4 +625,150 @@ fn save(cx: &mut Cx, ui: &mut Ui, card: &Slot, poster: Option<TextureId>, r: Rec
     if broken.is_empty() && (hit.accepted || hit.clicked.is_some()) {
         cx.out.push(Event::Slot(card.id.clone()));
     }
+}
+
+/// The covers, one row: each picture with its words beside it, then the tile
+/// for more. Scrolled as the saves are, and by the wheel.
+fn row_of_covers(cx: &mut Cx, ui: &mut Ui, shelf: &Shelf, cards: &[&Slot], area: Rect, tabs: Rect) {
+    let s = cx.s;
+    let h = area.height().min(COVER_H * s);
+    let w = h * 2.0 / 3.0;
+    let pitch = w + (WORDS_GAP + WORDS + COVER_GAP) * s;
+    let pictures = cards.iter().filter(|c| c.saved.is_some()).count();
+    // Every card has its words but the last, the tile.
+    let total = cards.len().saturating_sub(1) as f32 * pitch + w;
+    let lit = cards.iter().position(|c| cx.st.focus.focused() == Some(parts::slot_id(&c.id)));
+    if let Some(i) = lit {
+        // (The focus moving takes the row with it; the wheel moves it on.)
+        if i != cx.st.game_card {
+            cx.st.game_card = i;
+            cx.st.game_wheel = 0.0;
+        }
+    }
+    let at = cx.st.game_card.min(cards.len().saturating_sub(1));
+    let centre = at as f32 * pitch + w / 2.0;
+    let far = (total - area.width()).max(0.0);
+    let resting = (centre - area.width() / 2.0).clamp(0.0, far);
+    let ctx = ui.ctx().clone();
+    let over = ctx.pointer_hover_pos().is_some_and(|p| area.contains(p));
+    if over && cx.takes(false) {
+        let turned = ctx.input(|i| i.smooth_scroll_delta);
+        cx.st.game_wheel = (resting + cx.st.game_wheel - turned.x - turned.y).clamp(0.0, far) - resting;
+    }
+    let off = (resting + cx.st.game_wheel).clamp(0.0, far);
+    cx.st.game_row.travel(off, Pace::Move, cx.time, motion::reduced(&ctx));
+    let off = cx.st.game_row.drive(&ctx);
+    // (The cards in view and a view's worth each side: what wants pictures.)
+    let seen = (area.width() / pitch).ceil() as usize;
+    let first = (off / pitch) as usize;
+    cx.st.shelf_near = (first.saturating_sub(seen), (first + 2 * seen + 1).min(cards.len()));
+    {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        let base = pen.centre_baseline(tabs.center().y, grid::TEXT);
+        let count = match pictures {
+            1 => "1 cover".to_string(),
+            n if total > area.width() && at < n => format!("{} of {n} covers", at + 1),
+            n => format!("{n} covers"),
+        };
+        let said = if !shelf.note.is_empty() {
+            shelf.note.as_str()
+        } else if shelf.lead.is_empty() {
+            count.as_str()
+        } else {
+            ""
+        };
+        // (Clear of the tabs.)
+        let room = Some(tabs.width() - 420.0 * s);
+        pen.text(said, dim, At::Right, tabs.right(), base, room, Role::Other, tabs);
+    }
+    ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+        // (Room for the printed mark round the lit one.)
+        ui.set_clip_rect(area.expand2(vec2(20.0 * s, 9.0 * s)));
+        for (i, card) in cards.iter().enumerate() {
+            let min = pos2(area.left() + i as f32 * pitch - off, area.top());
+            let r = Rect::from_min_size(min, vec2(w, h));
+            cover_card(cx, ui, card, r, area);
+        }
+        if area.left() + total - off > area.right() + 1.0 {
+            let fade = Rect::from_min_max(
+                pos2(area.right() - 48.0 * s, area.top()),
+                pos2(area.right() + 20.0 * s, area.top() + h),
+            );
+            let pen = Pen::new(ui, s, cx.log);
+            pen.fade_right(fade);
+        }
+        // What there is to say of an empty row, after the tile.
+        if !shelf.lead.is_empty() {
+            let x = area.left() + total + 28.0 * s;
+            let width = (area.right() - x).min(440.0 * s);
+            if width > 120.0 * s {
+                let dim = look(grid::TEXT, Face::Regular, pal().text_2);
+                let mut pen = Pen::new(ui, s, cx.log);
+                let at = pos2(x, area.top() + h * 0.3);
+                detail::paragraph(&mut pen, &shelf.lead, dim, at, width, 5, area, Role::Other);
+            }
+        }
+    });
+}
+
+/// One cover: `r` is its picture's place.
+fn cover_card(cx: &mut Cx, ui: &mut Ui, card: &Slot, r: Rect, area: Rect) {
+    let s = cx.s;
+    let resp = ui.interact(r, parts::slot_id(&card.id), Sense::CLICK);
+    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
+    let whole = card.saved.as_ref().is_none_or(|l| l[1].is_empty());
+    if whole && (hit.accepted || hit.clicked.is_some()) {
+        cx.out.push(Event::Slot(card.id.clone()));
+    }
+    // (Far off the side: nothing to draw.)
+    if r.right() + (WORDS_GAP + WORDS) * s < area.left() - 8.0 * s || r.left() > area.right() + 8.0 * s {
+        return;
+    }
+    let picture = card.picture.and_then(|p| cx.st.pictures.get(&p).map(|p| p.0));
+    let mut pen = Pen::new(ui, s, cx.log);
+    // (Words on the picture's place: a line each, centred.)
+    let placed = |pen: &mut Pen, words: &[&str]| {
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+        let top = r.center().y - (words.len() as f32 - 1.0) * 9.0 * s;
+        for (i, line) in words.iter().enumerate() {
+            let base = pen.centre_baseline(top + i as f32 * 18.0 * s, grid::TEXT);
+            pen.text(line, dim, At::Centre, r.center().x, base, Some(r.width() - 6.0 * s), Role::Other, r);
+        }
+    };
+    let Some([line, broken]) = &card.saved else {
+        pen.fill(r, grid::RADIUS, pen::veil(120));
+        let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+        let stroke = egui::Stroke::new(1.0 * s, pal().text_dim);
+        ui.painter().extend(egui::Shape::dashed_line(&corners, stroke, 4.0 * s, 3.0 * s));
+        let mut pen = Pen::new(ui, s, cx.log);
+        match card.name.split_once(", ") {
+            Some((a, b)) => placed(&mut pen, &[&format!("{a},"), b]),
+            None => placed(&mut pen, &[&card.name]),
+        }
+        if hit.focused {
+            pen.focus(r, grid::RADIUS, !printed());
+        }
+        return;
+    };
+    pen.fill(r, grid::RADIUS, pal().card);
+    if !broken.is_empty() {
+        placed(&mut pen, &broken.split('\n').collect::<Vec<_>>());
+    } else if let Some(t) = picture {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        pen.p.image(t, r, uv, egui::Color32::WHITE);
+    } else {
+        placed(&mut pen, &["Reading"]);
+    }
+    pen.outline(r, grid::RADIUS, 1.0, pen::white(48));
+    if hit.focused {
+        pen.focus(r, grid::RADIUS, !printed());
+    }
+    let x = r.right() + WORDS_GAP * s;
+    let within = Rect::from_min_max(pos2(x, r.top()), pos2(x + WORDS * s, r.bottom() + 4.0 * s));
+    let name = look(grid::TEXT, Face::Semi, pal().text);
+    let base = r.bottom() - 50.0 * s;
+    pen.text(&card.name, name, At::Left, x, base, Some(WORDS * s), Role::Name, within);
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+    detail::paragraph(&mut pen, line, dim, pos2(x, base + 4.0 * s), WORDS * s, 2, within, Role::Other);
 }

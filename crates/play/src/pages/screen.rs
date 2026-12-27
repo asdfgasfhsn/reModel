@@ -34,15 +34,6 @@ fn auto_bezel(shown: Option<&str>, file: Option<&str>, has_art: bool) -> String 
     }
 }
 
-/// What the Bezel row of a game not running reads.
-pub fn bezel_now(on: bool, chosen: &str, files: &[String], has_art: bool) -> String {
-    match () {
-        () if !on => "Off".to_string(),
-        () if !chosen.is_empty() => frame_name(chosen),
-        () => auto_bezel(None, files.first().map(String::as_str), has_art),
-    }
-}
-
 /// [`bezel_dims`]'s reason that no setting changes.
 const NO_ART: &str = "No art found";
 

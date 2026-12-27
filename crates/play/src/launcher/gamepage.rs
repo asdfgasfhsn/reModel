@@ -4,7 +4,8 @@
 //! rest is on it.
 
 use super::channels::CHANNEL_SHAPE;
-use super::page::{Info, Level};
+use super::covershelf::{self, CoverShelf};
+use super::page::{GamePage, Info, Level};
 use super::*;
 use crate::controls::PadStyle;
 use crate::figure::{Art, Figure, Mark, Part};
@@ -19,11 +20,12 @@ use romset::{PadButton, VariantKind};
 const PICTURE: u64 = 100;
 
 /// The shelf's tabs, in order.
-const TABS: [&str; 4] = ["Saves", "Controls", "About", "Extras"];
+const TABS: [&str; 4] = ["Saves", "Controls", "About", "Cover"];
 const SAVES: usize = 0;
 const CONTROLS: usize = 1;
 #[cfg(test)]
 const ABOUT: usize = 2;
+const COVER: usize = 3;
 
 const NO_SAVES: &str = "Quick save from the pause menu while you play, and the moment shows up here as a \
                         picture. reModel also keeps your place when you leave a game.";
@@ -33,12 +35,9 @@ const NO_SAVES: &str = "Quick save from the pause menu while you play, and the m
 struct Now<'a> {
     /// Where this version can be picked up.
     place: Option<Place>,
-    picture: &'static str,
     no_preview: Option<&'a str>,
-    /// What the Bezel row says.
-    bezel: &'a str,
-    /// Whose cover the game has: "Ours", "Your picture", "Missing".
-    cover: &'static str,
+    /// The Cover tab's row.
+    covers: Shelf,
     played: Option<crate::playtime::Record>,
     /// Where Back goes: "Games", "Together".
     home: &'static str,
@@ -244,7 +243,7 @@ fn slot_entries(saves: &[SaveItem], version: &str, versions: bool) -> Vec<Entry>
 }
 
 fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
-    let row = |id: &str, name: &str, value: &str| Entry::Row(Row::link(id, name, value));
+    let row = |id: &str, name: &str| Entry::Row(Row::link(id, name, ""));
     match TABS.get(tab).copied() {
         Some("Saves") => {
             let entries = slot_entries(saves, &info.version_label, info.versions.len() > 1);
@@ -258,7 +257,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             lead: "On a gamepad, as the game comes.".into(),
             binds: pad_controls(info.game),
             drawn: true,
-            entries: vec![row("controls", "Change controls", "")],
+            entries: vec![row("controls", "Change controls")],
             ..Shelf::default()
         },
         Some("About") => {
@@ -273,14 +272,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
             let figure = record.map(|r| (time_played(r.seconds), r.last.map_or_else(String::new, last_played)));
             Shelf { figure, lines, ..Shelf::default() }
         }
-        _ => Shelf {
-            entries: vec![
-                row("picture", "Picture", now.picture),
-                row("bezel", "Bezel", now.bezel),
-                row("cover", "Cover", now.cover),
-            ],
-            ..Shelf::default()
-        },
+        _ => now.covers.clone(),
     }
 }
 
@@ -422,12 +414,12 @@ impl Launcher {
             let hands = if self.pad_used { Source::Pad } else { Source::Keys };
             let done = cover.frame(ctx, &pad, from_keys, blocked, hands);
             if done.changed {
-                page.cover_word = None;
                 self.cover_changed();
             }
             if done.close {
                 page.cover = None;
-                self.panel.focus("cover");
+                // (The row is read again, the focus on what is in use.)
+                (page.covers, page.cover_seek) = (None, true);
             }
             self.page = Some(page);
             return;
@@ -470,18 +462,15 @@ impl Launcher {
             }
         }
         let hero = self.channel_data(ctx, view);
-        let dir = self.covers_dir();
-        let cover = match page.cover_word {
-            Some((set, word)) if set == game.id => word,
-            _ => super::coverpage::word(game, &dir),
-        };
-        page.cover_word = Some((game.id, cover));
+        // The player has moved: the focus is theirs.
+        if !navs.is_empty() {
+            page.cover_seek &= !page.covers.as_ref().is_some_and(|c| !c.listed());
+        }
+        let covers = self.cover_row(ctx, &mut page, game);
         let now = Now {
-            cover,
+            covers,
             place: self.places.get(game.id).copied(),
-            picture: view.picture,
             no_preview: view.no_preview,
-            bezel: view.bezel,
             played: self.played,
             home: if self.section() == super::Section::Together { "Together" } else { "Games" },
         };
@@ -513,6 +502,8 @@ impl Launcher {
                 // (The on-screen keyboard takes every button: Start is its Done.)
                 other if on_screen => pad.push((other, false)),
                 Nav::Start | Nav::Settings if !typing => clicks.push(Click::Settings),
+                // Y on the Cover tab is its "more".
+                Nav::Continue if page.tab == COVER => pad.push((Nav::Continue, false)),
                 // Y on a game's page continues that game, never another.
                 Nav::Continue if cont => clicks.push(Click::Continue),
                 Nav::Start | Nav::Settings | Nav::Continue => {}
@@ -526,7 +517,17 @@ impl Launcher {
         for event in events.into_iter().filter(|_| !blocked) {
             match event {
                 Event::Back | Event::Close => clicks.push(Click::PageBack),
-                Event::SubTab(i) => page.tab = i,
+                Event::SubTab(i) => {
+                    page.tab = i;
+                    (page.covers, page.cover_seek) = (None, i == COVER);
+                }
+                Event::Slot(id) if id == covershelf::MORE => self.open_cover(&mut page, game),
+                Event::Activate(id) if id == covershelf::MORE => self.open_cover(&mut page, game),
+                Event::Slot(id) if page.tab == COVER => {
+                    if page.covers.as_mut().is_some_and(|c| c.take(&id)) {
+                        self.cover_changed();
+                    }
+                }
                 Event::Slot(id) => {
                     let item = slot(&page.saves, &id).filter(|item| item.info.as_ref().is_some_and(|i| i.loads));
                     clicks.extend(item.map(|item| Click::Load(item.from)));
@@ -542,15 +543,38 @@ impl Launcher {
                         self.name_edited = true;
                     }
                 }
-                Event::Activate(id) if id == "cover" => {
-                    let photos = self.photo_dir.as_deref();
-                    page.cover = Some(Box::new(super::coverpage::CoverPage::new(game, self.covers_dir(), photos)));
-                }
                 Event::Activate(id) => clicks.extend(activated(&id)),
                 _ => {}
             }
         }
         self.page = Some(page);
+    }
+
+    /// The Cover tab's row for this frame: its pictures read and given to the
+    /// kit, and the focus put where it belongs. Empty on another tab.
+    fn cover_row(&mut self, ctx: &egui::Context, page: &mut GamePage, game: &'static romset::Game) -> Shelf {
+        if page.tab != COVER {
+            page.covers = None;
+            return Shelf::default();
+        }
+        if page.covers.as_ref().is_none_or(|c| c.game.id != game.id) {
+            let (dir, photos) = (self.covers_dir(), self.photo_dir.as_deref());
+            page.covers = Some(Box::new(CoverShelf::new(game, dir, photos)));
+        }
+        let Some(covers) = &mut page.covers else { return Shelf::default() };
+        covers.frame(ctx, self.panel.shelf_near());
+        covers.give([&mut self.panel, &mut self.backing]);
+        if page.cover_seek && covers.listed() {
+            self.panel.focus(&covers.in_use_id());
+            page.cover_seek = false;
+        }
+        covers.shelf()
+    }
+
+    /// Title and fit, and the lists: the Cover page over this one.
+    fn open_cover(&mut self, page: &mut GamePage, game: &'static romset::Game) {
+        let photos = self.photo_dir.as_deref();
+        page.cover = Some(Box::new(super::coverpage::CoverPage::new(game, self.covers_dir(), photos)));
     }
 
     /// Whether the page's picture is still on its way back.
@@ -602,7 +626,7 @@ fn activated(id: &str) -> Option<Click> {
         "play" => Click::Play,
         "players" => Click::Players,
         "together" => Click::Enter(Level::Together),
-        "settings" | "picture" | "controls" | "bezel" => Click::GameSettings,
+        "settings" | "controls" => Click::GameSettings,
         "join hosted" => Click::NetJoinHosted,
         "host" => Click::NetHost,
         "join" => Click::NetJoin,
@@ -864,17 +888,9 @@ mod tests {
     fn every_action_the_shelf_s_tabs_and_the_way_back() {
         let mut r = rig("stcc");
         r.press(1, Nav::Saves);
-        for text in [
-            "Play",
-            "Play together",
-            "Game settings",
-            "Saves",
-            "Controls",
-            "About",
-            "Extras",
-            "Version",
-            "the only one",
-        ] {
+        for text in
+            ["Play", "Play together", "Game settings", "Saves", "Controls", "About", "Cover", "Version", "the only one"]
+        {
             assert!(r.l.panel.painted(text), "{text}: {:?}", r.texts());
         }
         // LB and RB turn the shelf, not the places, and stop at its ends.
@@ -924,7 +940,7 @@ mod tests {
             r.press(1, Nav::Saves);
             r.press(6, Nav::Right);
             let stage = crate::stage::of(size);
-            for text in ["Continue", "Play from the start", "Play together", "Game settings", "Extras"] {
+            for text in ["Continue", "Play from the start", "Play together", "Game settings", "Cover"] {
                 let at = r.l.panel.text_at(text).unwrap_or_else(|| panic!("{text} at {size:?}"));
                 assert!(stage.contains_rect(at), "{text} {at:?} {size:?}");
             }
@@ -1026,11 +1042,9 @@ mod tests {
         (info.links, info.link_ok, info.cabinet, info.on_screen) = (true, true, 2, 4);
         info.versions = SET.iter().map(|id| romset::games::find(id).unwrap()).collect();
         let now = Now {
-            cover: "Ours",
+            covers: CoverShelf::new(game, std::env::temp_dir().join("remodel-no-covers"), None).shelf(),
             place: Some(saved_place(Start::Resume, None)),
-            picture: "Arcade original",
             no_preview: None,
-            bezel: "Has its own art",
             played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
             home: "Games",
         };
@@ -1071,15 +1085,7 @@ mod tests {
         let info = r.l.page_info(&ctx, &mut page, card, game);
         for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
         {
-            let now = Now {
-                cover: "Ours",
-                place: None,
-                picture: "",
-                no_preview: Some(why),
-                bezel: "",
-                played: None,
-                home: "Games",
-            };
+            let now = Now { covers: Shelf::default(), place: None, no_preview: Some(why), played: None, home: "Games" };
             let (buttons, reason) = actions(&info, &now);
             assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
             assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
@@ -1088,10 +1094,8 @@ mod tests {
         // sight, greyed.
         let now = Now {
             place: Some(crate::launcher::tests::saved_place(Start::Resume, None)),
-            picture: "",
             no_preview: Some("a.63: not in stcc/, stcc.zip, stcc.7z or "),
-            bezel: "",
-            cover: "Ours",
+            covers: Shelf::default(),
             played: None,
             home: "Games",
         };
@@ -1213,7 +1217,7 @@ mod tests {
         assert!(r.l.index().is_some());
     }
 
-    fn tests_view() -> View<'static> {
+    pub(super) fn tests_view() -> View<'static> {
         View {
             preview: None,
             progress: None,
@@ -1224,8 +1228,6 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
-            picture: "",
-            bezel: "",
         }
     }
 }
@@ -1235,43 +1237,223 @@ mod cover_tests {
     use super::super::coverpage::drawn;
     use super::super::tests::{games, Rig, SET};
     use super::*;
+    use crate::own_cover::{self, Choice, Source};
 
-    /// Extras has the game's cover; choosing one there reads the launcher's
-    /// covers again and the row says so.
-    #[test]
-    fn extras_leads_to_the_cover_and_the_choice_reaches_the_launcher() {
-        let (covers, _) = drawn::folders("extras");
+    /// On `stcc`'s page, the Cover tab, everything read; its covers folder
+    /// has the drawn pictures `name` names.
+    fn on_the_tab(name: &str, covers: &std::path::Path, photos: &std::path::Path) -> Rig {
         let mut r = Rig::new(&[], &[]);
         r.l.set_games(&games(&SET), &["stcc".to_string()]);
-        r.l.covers.dir = Some(covers.clone());
+        r.l.covers.dir = Some(covers.to_path_buf());
+        r.l.photo_dir = Some(photos.to_path_buf());
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves).press(3, Nav::NextGroup);
-        assert!(r.l.panel.painted("Cover") && r.l.panel.painted("Ours"), "{:?}", r.texts());
-        for _ in 0..8 {
-            let screen_has = r.l.page.as_ref().unwrap().cover.is_some();
-            if screen_has {
-                break;
-            }
-            r.press(1, Nav::Down).press(1, Nav::Accept);
-            if r.l.page.as_ref().unwrap().cover.is_none() {
-                r.press(1, Nav::Right).press(1, Nav::Accept);
-            }
-        }
-        assert!(r.l.page.as_ref().unwrap().cover.is_some(), "the Cover row opens it: {:?}", r.texts());
-        let before = r.l.covers.changes();
-        // The folder's row, then its first picture, once it is read.
-        r.press(1, Nav::Accept);
-        for _ in 0..2000 {
+        settle(&mut r);
+        assert!(r.l.panel.painted("Ours"), "{name}: {:?}", r.texts());
+        r
+    }
+
+    fn settle(r: &mut Rig) {
+        for _ in 0..3000 {
             r.frame(&[], Vec::new());
-            if !r.l.page.as_ref().unwrap().cover.as_ref().unwrap().waiting() {
-                break;
+            let near = r.l.panel.shelf_near();
+            let page = r.l.page.as_ref().unwrap();
+            if !page.covers.as_ref().is_some_and(|c| c.waiting(near.clone())) {
+                r.frame(&[], Vec::new());
+                r.frame(&[], Vec::new());
+                return;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        r.press(1, Nav::Accept);
-        assert!(r.l.covers.changes() > before);
-        r.press(1, Nav::Back);
-        assert!(r.l.page.as_ref().unwrap().cover.is_none());
-        assert!(r.l.panel.painted("Your picture"), "{:?}", r.texts());
+        panic!("the covers never came");
     }
+
+    fn press(r: &mut Rig, nav: Nav) {
+        r.press(1, nav);
+        settle(r);
+    }
+
+    fn choice(covers: &std::path::Path) -> Choice {
+        own_cover::choice(romset::games::find("stcc").unwrap(), covers)
+    }
+
+    /// The focus starts on the cover in use; A puts the lit one on at once
+    /// and the launcher reads it; ours is back the same way.
+    #[test]
+    fn a_cover_is_put_on_from_the_row() {
+        let (covers, photos) = drawn::folders("row");
+        // (The photos are Daytona's: these are this game's.)
+        std::fs::copy(photos.join("daytona-0.png"), photos.join("stcc-0.png")).unwrap();
+        let mut r = on_the_tab("row", &covers, &photos.join("."));
+        for text in ["In use", "Yours", "Photo", "Use this cover", "More, title and fit"] {
+            assert!(r.l.panel.painted(text), "{text}: {:?}", r.texts());
+        }
+        let before = r.l.covers.changes();
+        press(&mut r, Nav::Right);
+        press(&mut r, Nav::Accept);
+        let Source::File(file) = choice(&covers).source else { panic!("{:?}", choice(&covers)) };
+        assert_eq!(file.parent(), Some(std::path::Path::new("")), "a name in the folder");
+        assert!(r.l.covers.changes() > before);
+        // Coming back to the tab, the focus is on it, and A changes nothing.
+        press(&mut r, Nav::PrevGroup);
+        press(&mut r, Nav::NextGroup);
+        let changes = r.l.covers.changes();
+        press(&mut r, Nav::Accept);
+        assert_eq!(r.l.covers.changes(), changes);
+        assert_eq!(choice(&covers).source, Source::File(file));
+        press(&mut r, Nav::Left);
+        press(&mut r, Nav::Accept);
+        assert_eq!(choice(&covers).source, Source::Named);
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    /// Y, or the last tile, is the Cover page; B comes back to the row.
+    #[test]
+    fn y_and_the_last_tile_open_the_cover_page() {
+        let (covers, photos) = drawn::folders("more");
+        let mut r = on_the_tab("more", &covers, &photos);
+        press(&mut r, Nav::Continue);
+        assert!(r.l.page.as_ref().unwrap().cover.is_some(), "Y");
+        assert!(r.played().is_empty(), "Y does not continue a game here");
+        r.press(1, Nav::Back);
+        settle(&mut r);
+        assert!(r.l.page.as_ref().unwrap().cover.is_none());
+        r.press(9, Nav::Right);
+        settle(&mut r);
+        press(&mut r, Nav::Accept);
+        assert!(r.l.page.as_ref().unwrap().cover.is_some(), "the tile: {:?}", r.texts());
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn a_click_puts_a_cover_on() {
+        let (covers, photos) = drawn::folders("click");
+        let mut r = on_the_tab("click", &covers, &photos);
+        let at = r.l.panel.text_at("Yours").unwrap();
+        // (The picture stands at the left of its words.)
+        let at = at.left_center() - vec2(30.0 * crate::theme::scale(&r.ctx), 0.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![button(true)]);
+        r.frame(&[], vec![button(false)]);
+        settle(&mut r);
+        assert!(matches!(choice(&covers).source, Source::File(_)), "{:?}", choice(&covers));
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn nothing_of_the_player_s_says_where_to_put_it() {
+        let (covers, photos) = drawn::folders("bare");
+        std::fs::remove_dir_all(&covers).unwrap();
+        std::fs::remove_dir_all(&photos).unwrap();
+        let r = on_the_tab("bare", &covers, &photos);
+        assert!(r.l.panel.painted_part("To use your own, put pictures in"), "{:?}", r.texts());
+        assert!(r.l.panel.painted("In use") && r.l.panel.painted("More,"));
+    }
+
+    #[test]
+    fn a_missing_and_a_broken_picture_are_said_and_ours_shows() {
+        let game = romset::games::find("stcc").unwrap();
+        let (covers, photos) = drawn::folders("gone");
+        let chosen = |name: &str| Choice { source: Source::File(name.into()), ..Choice::default() };
+        own_cover::set(game, &covers, chosen("gone.png")).unwrap();
+        let r = on_the_tab("gone", &covers, &photos);
+        assert!(r.l.panel.painted("Your picture is missing: gone.png"), "{:?}", r.texts());
+        std::fs::write(covers.join("broken.png"), b"not a picture").unwrap();
+        own_cover::set(game, &covers, chosen("broken.png")).unwrap();
+        let mut r = on_the_tab("broken", &covers, &photos);
+        assert!(r.l.panel.painted("Your picture can't be read: broken.png"), "{:?}", r.texts());
+        assert!(r.l.panel.painted("Can't be"));
+        // Ours is in use and has the focus.
+        let before = r.l.covers.changes();
+        press(&mut r, Nav::Accept);
+        assert_eq!(r.l.covers.changes(), before + 1, "ours chosen: the broken one is dropped");
+        assert!(!r.l.panel.painted_part("can't be read"), "{:?}", r.texts());
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    /// Hundreds of files: the row is up at once and only those near the view
+    /// are read.
+    #[test]
+    fn hundreds_of_pictures_are_read_only_near_the_view() {
+        let (covers, photos) = drawn::folders("many");
+        for i in 0..400 {
+            std::fs::write(covers.join(format!("p{i:03}.png")), png::encode_rgba(4, 6, &[99; 96])).unwrap();
+        }
+        let mut r = on_the_tab("many", &covers, &photos);
+        let near = r.l.panel.shelf_near();
+        assert!(near.len() < 30, "{near:?}");
+        assert!(r.l.panel.painted("402 covers") || r.l.panel.painted_part("of 40"), "{:?}", r.texts());
+        for _ in 0..40 {
+            press(&mut r, Nav::Right);
+        }
+        let near = r.l.panel.shelf_near();
+        assert!(near.contains(&40) && near.len() < 30, "{near:?}");
+        assert!(r.l.panel.painted_part("41 of "), "{:?}", r.texts());
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+}
+
+/// The Cover tab's states for the gallery, over a drawn covers folder.
+#[cfg(test)]
+pub fn samples() -> Vec<super::coverpage::Sample> {
+    use super::coverpage::drawn;
+    use crate::own_cover::{self, Choice, Source};
+    let game = romset::games::find("daytona").expect("in the list");
+    let mut r = super::tests::Rig::new(&[], &[]);
+    r.l.set_games(&super::tests::games(&super::tests::SET), &["daytona".to_string()]);
+    r.frame(&[], Vec::new());
+    r.l.open_page(Level::Main);
+    r.frame(&[], Vec::new());
+    let ctx = r.ctx.clone();
+    let mut page = r.l.page.take().expect("just opened");
+    let (card, version) = (r.l.cur.expect("a game"), r.l.version().expect("a version"));
+    let mut info = r.l.page_info(&ctx, &mut page, card, version);
+    (info.links, info.cabinet) = (true, 2);
+    let view = tests::tests_view();
+    let mut state = |name: &str, covers: &std::path::Path, photos: &std::path::Path, choice: Choice, read: bool| {
+        own_cover::set(game, covers, choice).expect("kept");
+        let mut shelf = CoverShelf::new(game, covers.to_path_buf(), Some(photos));
+        if read {
+            shelf.settle(&ctx, 0..12);
+        }
+        let now = Now {
+            covers: shelf.shelf(),
+            place: Some(super::tests::saved_place(Start::Resume, None)),
+            no_preview: None,
+            played: None,
+            home: "Games",
+        };
+        let hero = r.l.channel_data(&ctx, &view);
+        let mut screen = screen(COVER, &info, &now, &[], hero, Look { logo: None, poster: None }, None);
+        if let Screens::Game(g) = &mut screen.layout {
+            g.title = "Sample Racer".into();
+        }
+        (name.to_string(), screen, shelf.art())
+    };
+    let chosen = |name: &str| Choice { source: Source::File(name.into()), ..Choice::default() };
+    let (covers, photos) = drawn::folders("tab");
+    // (A title over one of them.)
+    let titled = Choice { title: true, ..chosen("tall-flyer.png") };
+    let mut out = vec![
+        state("cover-tab", &covers, &photos, Choice::default(), true),
+        state("cover-tab-theirs", &covers, &photos, titled, true),
+        state("cover-tab-missing", &covers, &photos, chosen("gone.png"), true),
+        state("cover-tab-reading", &covers, &photos, Choice::default(), false),
+    ];
+    std::fs::write(covers.join("torn.png"), b"not a picture").expect("written");
+    out.push(state("cover-tab-broken", &covers, &photos, chosen("torn.png"), true));
+    let (bare, none) = drawn::folders("tab-bare");
+    for dir in [&bare, &none] {
+        for f in std::fs::read_dir(dir).expect("made").flatten() {
+            std::fs::remove_file(f.path()).expect("removed");
+        }
+    }
+    out.push(state("cover-tab-bare", &bare, &none, Choice::default(), true));
+    out
 }

@@ -49,7 +49,7 @@ enum Done {
 }
 
 /// `image` (2:3) at `w` pixels wide, if it is wider.
-pub(super) fn shrink(image: ColorImage, w: usize) -> ColorImage {
+pub(crate) fn shrink(image: ColorImage, w: usize) -> ColorImage {
     let [from_w, from_h] = image.size;
     if from_w <= w {
         return image;
