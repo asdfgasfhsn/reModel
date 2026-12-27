@@ -38,7 +38,7 @@ const CARD_GAP: f32 = 14.0;
 /// them, and the gap to the next.
 const COVER_H: f32 = 150.0;
 const WORDS: f32 = 66.0;
-const WORDS_GAP: f32 = 8.0;
+const WORDS_GAP: f32 = 20.0;
 const COVER_GAP: f32 = 18.0;
 /// The tile of words that ends the covers.
 pub const MORE: &str = "cover-more";
