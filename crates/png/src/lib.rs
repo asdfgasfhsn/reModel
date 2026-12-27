@@ -221,8 +221,10 @@ pub fn decode(file: &[u8]) -> Result<Image, String> {
     let bits_pp = channels * depth;
     let stride = (width * bits_pp).div_ceil(8);
     let bpp = bits_pp.div_ceil(8);
-    let mut raw = zlib::decompress(&idat)?;
-    if raw.len() < (stride + 1) * height {
+    // What the header's size needs, and no more is unpacked.
+    let needed = (stride + 1).checked_mul(height).ok_or("PNG is too large for this machine")?;
+    let mut raw = zlib::decompress_within(&idat, needed)?;
+    if raw.len() < needed {
         return Err("PNG image data is too short".into());
     }
     let mut prev = vec![0u8; stride];
@@ -370,6 +372,14 @@ mod tests {
         png[29..33].copy_from_slice(&crc.to_be_bytes());
         assert!(decode(&png).unwrap_err().contains("interlaced"));
         assert!(decode(b"not a png").is_err());
+    }
+
+    #[test]
+    fn data_past_the_size_in_the_header_is_refused() {
+        // 1 x 1 by its header, a megabyte when unpacked.
+        let bomb = handmade(1, 1, 8, 2, &[], &vec![0; 1 << 20]);
+        assert!(bomb.len() < 8 << 10, "{}", bomb.len());
+        assert!(decode(&bomb).unwrap_err().contains("more than expected"));
     }
 
     /// Cross-check against ImageMagick when it is installed: decode its

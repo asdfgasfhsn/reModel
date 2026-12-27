@@ -114,7 +114,7 @@ pub(super) fn pictures(dirs: &[PathBuf], most: usize) -> Vec<(PathBuf, std::time
 
 /// All of `path` in a list's picture, on black.
 fn thumb(path: &Path) -> Result<([usize; 2], ColorImage), String> {
-    let p = crate::art::decode_file(&std::fs::read(path).map_err(|e| e.to_string())?)?;
+    let p = crate::art::decode_file(&own_cover::read_picture(path)?)?;
     crate::art::big_enough(&p)?;
     let [w, h] = p.size;
     let [tw, th] = THUMB;

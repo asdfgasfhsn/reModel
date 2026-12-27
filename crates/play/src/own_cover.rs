@@ -16,6 +16,8 @@ use romset::Game;
 
 /// A card's picture is this wide at most.
 const CARD: usize = 256;
+/// The longest picture file that is read at all.
+const MOST_BYTES: u64 = 128 << 20;
 const FILE: &str = "choices.txt";
 /// The endings a picture may have, in the order a `<set>.*` is taken.
 pub const ENDINGS: [&str; 4] = ["png", "webp", "jpg", "jpeg"];
@@ -171,6 +173,22 @@ pub fn meant(game: &Game, dir: &Path, choice: &Choice) -> Option<PathBuf> {
     }
 }
 
+/// A picture file's bytes, refused by its length before it is read.
+pub fn read_picture(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let long = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut bytes = Vec::new();
+    // (And no further, should it grow while it is read.)
+    if long <= MOST_BYTES {
+        file.take(MOST_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    }
+    if long.max(bytes.len() as u64) > MOST_BYTES {
+        return Err(format!("the file is over {} MB, too big for a cover", MOST_BYTES >> 20));
+    }
+    Ok(bytes)
+}
+
 /// Pictures that would not decode, until they next do.
 static BROKEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
@@ -179,6 +197,9 @@ pub fn problem(game: &Game, dir: &Path, choice: &Choice) -> Option<&'static str>
     let path = meant(game, dir, choice)?;
     if !path.is_file() {
         return Some("Your picture is missing");
+    }
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MOST_BYTES) {
+        return Some("Your picture's file is too big");
     }
     let broken = BROKEN.lock().is_ok_and(|b| b.contains(&path));
     broken.then_some("Your picture can't be read")
@@ -200,7 +221,7 @@ pub fn cover_from(path: &Path, whole: bool) -> Result<Arc<ColorImage>, String> {
             return Ok(image.clone());
         }
     }
-    let image = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| crate::art::decode_file(&bytes));
+    let image = read_picture(path).and_then(|bytes| crate::art::decode_file(&bytes));
     let image = image.and_then(|p| crate::art::big_enough(&p).map(|()| p));
     if let Ok(mut broken) = BROKEN.lock() {
         match &image {
@@ -227,7 +248,7 @@ pub fn card(game: &Game, path: Option<&Path>, title: bool, whole: bool) -> Resul
         let (image, letter) = ours.ok_or("no poster of ours")?;
         return Ok(lettered(&image, game, letter).unwrap_or(image));
     };
-    let image = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| crate::art::decode_file(&bytes));
+    let image = read_picture(path).and_then(|bytes| crate::art::decode_file(&bytes));
     let image = image.and_then(|p| crate::art::big_enough(&p).map(|()| p));
     if let Ok(mut broken) = BROKEN.lock() {
         match &image {
@@ -405,6 +426,27 @@ mod tests {
         );
         set(g, &dir, Choice { title: true, ..Choice::default() }).unwrap();
         assert_eq!(load(g, &dir).unwrap().1, Letter::Scrim);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_picture_that_would_fill_memory_shows_ours() {
+        let dir = folder("huge");
+        let g = game("daytona");
+        let named = dir.join("daytona.png");
+        // By its length: never read (the file has no blocks of its own).
+        std::fs::File::create(&named).unwrap().set_len(MOST_BYTES + 1).unwrap();
+        assert!(read_picture(&named).unwrap_err().contains("too big"));
+        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert_eq!(problem(g, &dir, &Choice::default()), Some("Your picture's file is too big"));
+        // By what it unpacks to: a small picture with far more data than its size.
+        let mut bomb = png::encode_rgba(64, 4096, &vec![0; 64 * 4096 * 4]);
+        bomb[20..24].copy_from_slice(&32u32.to_be_bytes());
+        let crc = png::crc32(&bomb[12..29]);
+        bomb[29..33].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&named, bomb).unwrap();
+        assert!(cover_from(&named, false).unwrap_err().contains("more than expected"));
+        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
