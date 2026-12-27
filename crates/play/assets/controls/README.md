@@ -56,11 +56,18 @@ the picture. To see the measurements over the art:
 ## Three inks (`three-inks/`)
 
 The same six objects as printed illustrations, for the Three inks look: cream
-paper, navy ink line, halftone and hatching, a thin red trim at most. Made the
+paper, navy ink line, halftone and hatching, red only on the gun's stripe and
+the wheel's hub. Made the
 same day as each other with `codex exec` image generation, 1536x1024 on a real
 transparent background, then resized to 1024 wide WebP (quality 80, alpha
 quality 80). The player takes their transparency as it is (not brightness),
 so the navy lines stay solid.
+
+The six were then brought to one set by script, moving no part: the outline
+drawn again 9 px wide in navy (at 1536x1024) from a smoothed silhouette, every
+tone mapped between the navy (`#101a3a`) and the look's cream (`#eadfc2`), the
+red trim two of them had along the edge made navy, the gun's specks removed,
+and the first pad's pale line inside its outline covered.
 
 Each keeps the canvas, outline and part places of the picture above it, so
 `figure.rs`'s crop and measured parts serve both: check a new one with
