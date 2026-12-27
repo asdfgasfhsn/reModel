@@ -54,6 +54,8 @@ pub struct Cover {
     lift: Value,
     words: Value,
     lifting: bool,
+    /// It answered a press in the launcher: its picture has come to rest.
+    rests: bool,
 }
 
 /// The cover at one moment.
@@ -77,7 +79,16 @@ impl Cover {
         grow.travel(1.0, Pace::Launch, now, reduced);
         let mut veil = Value::at_rest(0.0);
         veil.fade(1.0, Pace::Shift, now, reduced);
-        Cover { began: now, wait, grow, veil, lift: Value::at_rest(1.0), words: Value::at_rest(0.0), lifting: false }
+        Cover {
+            began: now,
+            wait,
+            grow,
+            veil,
+            lift: Value::at_rest(1.0),
+            words: Value::at_rest(0.0),
+            lifting: false,
+            rests: false,
+        }
     }
 
     /// The answer to the press, before anything is loaded: grown quickly and
@@ -87,6 +98,7 @@ impl Cover {
         cover.grow = Value::at_rest(0.0);
         cover.grow.travel(1.0, Pace::Shift, now, reduced);
         cover.words.fade(1.0, Pace::Shift, now, reduced);
+        cover.rests = true;
         cover
     }
 
@@ -103,6 +115,12 @@ impl Cover {
     /// It is a start from power-on, with a board to cover.
     pub fn holds_back(&self) -> bool {
         self.wait.is_some()
+    }
+
+    /// The picture stands clear of its words, and goes from there: a start
+    /// that is held, or one that has shown it there already.
+    pub fn rests(&self) -> bool {
+        self.rests || self.holds_back()
     }
 
     /// It holds the game back for the board's start-up: a press may lift it.
@@ -225,6 +243,7 @@ mod tests {
         assert_eq!((l.grow, l.veil, l.words), (1.0, 1.0, 1.0));
         // A long load, then nothing to wait for: it fades, it does not cut.
         c.loaded(None);
+        assert!(c.rests() && !c.holds_back(), "the picture stays where it is");
         assert!(c.at(3.0, 1, false).is_some_and(|l| l.veil > 0.9));
         assert!(c.at(3.2, 8, false).is_some_and(|l| l.veil < 1.0 && l.veil > 0.0));
         assert_eq!(c.at(3.5, 20, false), None);

@@ -384,16 +384,22 @@ fn action(cx: &mut Cx, ui: &mut Ui, a: &GameAction, first: bool, r: Rect, within
     let resp = ui.interact(r, action_id(&a.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
-    let fill = if first && !a.off { pal().plate_lit } else { pen::white(if resp.hovered() { 26 } else { 14 }) };
+    // The main button is a lit plate; in print, where a filled one is the
+    // focus, it is only that while it has it, and a whole keyline till then.
+    let printed = crate::look::printed();
+    let lit = first && !a.off && (!printed || hit.focused);
+    let fill = if lit { pal().plate_lit } else { pen::white(if resp.hovered() { 26 } else { 14 }) };
     pen.fill(r, grid::RADIUS, pen::veil(150));
     pen.fill(r, grid::RADIUS, fill);
-    pen.outline(r, grid::RADIUS, 1.0, pen::white(36));
+    match printed && first && !a.off {
+        true => pen.outline(r, grid::RADIUS, 1.5, pal().text),
+        false => pen.outline(r, grid::RADIUS, 1.0, pen::white(36)),
+    };
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);
     }
     let _lit = crate::look::lit(hit.focused);
-    // The main button is a lit plate: what is on it is that plate's text.
-    let lit = first && !a.off;
+    // (What is on a lit plate is that plate's text.)
     let ink = if a.off {
         pal().text_off
     } else if lit {

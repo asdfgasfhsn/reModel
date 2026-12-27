@@ -349,7 +349,11 @@ impl PlayersScreen {
             let step = |d: isize| navs.contains(if d < 0 { &Nav::PrevGroup } else { &Nav::NextGroup });
             for d in [-1isize, 1] {
                 if step(d) || (d < 0 && q) || (d > 0 && e) {
-                    if let Some(to) = self.sel.checked_add_signed(d) {
+                    // Of two seats either button swaps them, whichever is chosen.
+                    if self.n == 2 {
+                        let from = if seats.held(self.sel).is_some() { self.sel } else { 1 - self.sel };
+                        self.move_to(from, 1 - from, seats);
+                    } else if let Some(to) = self.sel.checked_add_signed(d) {
                         self.move_to(self.sel, to, seats);
                     }
                 }
@@ -678,7 +682,10 @@ mod tests {
         r.join(1, 2);
         r.press(Nav::NextGroup);
         assert_eq!(r.held(), [PAD, KB]);
+        // (Of two seats either button swaps them.)
         r.press(Nav::NextGroup);
+        assert_eq!(r.held(), [KB, PAD]);
+        r.key(egui::Key::Q);
         assert_eq!(r.held(), [PAD, KB]);
         r.key(egui::Key::Q);
         assert_eq!(r.held(), [KB, PAD]);
@@ -686,6 +693,11 @@ mod tests {
         r.press(Nav::Continue);
         assert_eq!(r.seats.taken(2), 2);
         r.press(Nav::Saves);
+        assert_eq!(r.held(), [None, PAD]);
+        // From the empty side too: the one player there is moves.
+        r.press(Nav::NextGroup);
+        assert_eq!(r.held(), [PAD, None]);
+        r.press(Nav::PrevGroup);
         assert_eq!(r.held(), [None, PAD]);
         r.press(Nav::Right);
         r.key(egui::Key::Delete);

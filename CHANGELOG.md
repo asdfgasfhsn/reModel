@@ -17,6 +17,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - **Game settings from a game's page is a page of its own**: the chapters are tabs along the top, the rows are at the left and what they are about at the right, with nothing dimmed behind. Over a paused game it is the sheet it was. Under Picture and sound the game runs beside the rows, as your screen would show it (picture style, shape, bezel and filter), and every change shows and sounds at once. A settings page over the launcher now rests like the rest of it: it was redrawing at the display's full rate with nothing moving.
 - **Three inks has its own controller drawings**, printed in cream and navy, on the Controls pages; the chosen part is marked in red.
+- **Three inks' loading screen has its colours back**: the game's picture and the ground behind it were tinted navy. The picture now stands in its paper frame on Showcase's own ground, with "Starting ..." on a slip. In both looks the picture also stays where it is while a continued game loads, rather than jumping to the whole window.
+- **The Players page says LB and RB swap the sides**, and with two seats either button does, whichever side is chosen.
+- In Three inks a game page's Continue is outlined, not filled, while another button is chosen.
 - **Whoever opens Play together is player 1**, on the left: the controller that chose it, or the keyboard. It used to be the keyboard until you swapped them.
 - Showcase and a game's page no longer say "Not played yet": in Showcase a game never played has nothing at the right, and a version choice on its own sits after the game's details.
 - The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.

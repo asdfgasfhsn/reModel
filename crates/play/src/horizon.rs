@@ -153,6 +153,13 @@ impl Default for Horizon {
 }
 
 impl Horizon {
+    /// Where the printed ground has come to at `now` (its phase and drift),
+    /// for a start that goes on from the launcher's.
+    pub fn on(&self, now: f64, moves: bool) -> (f32, f32) {
+        let dt = self.last.filter(|_| moves).map_or(0.0, |was| (now - was).max(0.0)) as f32;
+        ((self.phase + SCROLL * dt) % 2.0, (self.drift + SCROLL * dt * 0.022) % 1000.0)
+    }
+
     /// Where it is at `now`, on the way to `to`.
     pub fn step(&mut self, now: f64, to: &Target) {
         // (A long gap is a launcher that was not redrawn, not a long scroll.)

@@ -7456,9 +7456,9 @@ impl Play {
             let cover = self.starting.as_mut().and_then(|w| {
                 let look = w.cover.at(secs, frames, reduced)?;
                 let aspect = w.picture.as_ref().map_or(4.0 / 3.0, |p| p.art.aspect);
-                // A held start stands clear of its words; a loaded state goes
-                // straight to where the game is.
-                let to = if w.cover.holds_back() { kit::cover::rest(window, aspect) } else { picture_at };
+                // A held start stands clear of its words, and one from the
+                // launcher is there already; any other goes to where the game is.
+                let to = if w.cover.rests() { kit::cover::rest(window, aspect) } else { picture_at };
                 // (With nothing to grow from, it is simply there.)
                 let from = if w.from == egui::Rect::ZERO { to } else { w.from };
                 let at = kit::cover::between(from, to, look.grow);
@@ -7470,9 +7470,18 @@ impl Play {
             }
             // The horizon behind a held start, rushing towards the player.
             let held = self.starting.as_ref().is_some_and(|w| w.cover.holds_back());
-            let ground = cover.as_ref().filter(|_| held && self.settings.horizon != horizon::Setting::Off);
-            let ground = ground.map(|(look, _, _, kind, age)| {
+            let printed = look::variants().floor_dots;
+            let wanted = printed || (held && self.settings.horizon != horizon::Setting::Off);
+            let ground = cover.as_ref().filter(|_| wanted).map(|(look, _, _, kind, age)| {
                 let moves = !reduced && self.settings.horizon == horizon::Setting::Moving;
+                if printed {
+                    // Print's goes on from the launcher's, in the game's inks.
+                    let size = [g.config.width, g.config.height];
+                    let (phase, drift) = self.horizon.on(secs, moves);
+                    let on = self.settings.horizon != horizon::Setting::Off;
+                    let floor = (phase, drift, self.horizon.offset);
+                    return start_ground(g, &print_start(size, ppp, *kind, on, floor));
+                }
                 let (phase, flash) = if moves {
                     let rush = age * 2.2 + 3.0 * f64::from(look.grow);
                     (rush.fract() as f32, 0.45 * (look.grow * std::f32::consts::PI).sin())
@@ -7487,11 +7496,6 @@ impl Play {
                     level: 1.0,
                     tint: horizon::tint_of(Some(*kind)),
                     flash,
-                    // (Print's quiet ground stands behind a held start too.)
-                    ink: look::variants().floor_dots.then(|| backdrop::Ink {
-                        colours: horizon::roles(&look::pal(), Some(*kind), true),
-                        shift: 0.0,
-                    }),
                     ..Default::default()
                 };
                 start_ground(g, &params)
@@ -8677,7 +8681,12 @@ impl Play {
             let from = if w.from == egui::Rect::ZERO { to } else { w.from };
             let at = kit::cover::between(from, to, look.grow);
             let art = w.picture.as_ref().map(|p| (p.art, at, look.art));
-            Some((look, art, w.words.clone()))
+            Some((look, art, w.words.clone(), w.kind))
+        });
+        let print_ground = opening.as_ref().filter(|_| flat.floor_dots).map(|(.., kind)| {
+            let on = self.settings.horizon != horizon::Setting::Off;
+            let g = self.gpu.as_mut().unwrap();
+            start_ground(g, &print_start(size, ppp, *kind, on, (floor.phase, floor.drift, floor.offset)))
         });
         self.load_now = load_now;
         let covered = self.start.covers(self.games.is_empty(), self.menu.open);
@@ -8789,9 +8798,9 @@ impl Play {
                 kit::cover::paint(ctx, None, dark, Some((art, at, strength)), None);
                 ctx.request_repaint();
             }
-            if let Some((look, art, words)) = &opening {
+            if let Some((look, art, words, _)) = &opening {
                 let words = kit::cover::Words { text: words, strength: look.words, line: None };
-                kit::cover::paint(ctx, None, look.veil, *art, Some(words));
+                kit::cover::paint(ctx, print_ground, look.veil, *art, Some(words));
                 ctx.request_repaint();
             }
             splash.ui(ctx);
@@ -9616,6 +9625,30 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
 /// the window's scaling), building the UI with `ui`; returns what it
 /// returned. `clear` clears to black first (no game under it).
+/// Print's ground behind a start: the one its Showcase stands on, in the inks
+/// of the game's `kind`, `floor` its phase, drift and offset.
+fn print_start(
+    size: [u32; 2],
+    ppp: f32,
+    kind: romset::Kind,
+    on: bool,
+    (phase, drift, offset): (f32, f32, f32),
+) -> backdrop::Params {
+    let window = egui::vec2(size[0] as f32, size[1] as f32) / ppp;
+    let screen = stage::of(window);
+    backdrop::Params {
+        size: size.map(|v| v as f32),
+        horizon: (screen.top() + 0.661 * screen.height()) / window.y,
+        scale: ppp * launcher::layout(screen).u,
+        phase,
+        drift,
+        offset,
+        level: f32::from(u8::from(on)),
+        ink: Some(backdrop::Ink { colours: horizon::roles(&look::pal(), Some(kind), false), shift: 0.0 }),
+        ..Default::default()
+    }
+}
+
 /// The backdrop drawn into a window-sized picture, for egui to lay over the
 /// game (kept in `g.ground` while it is wanted).
 fn start_ground(g: &mut Gpu, params: &backdrop::Params) -> egui::TextureId {

@@ -1982,7 +1982,9 @@ fades to the game at its first picture: a warning notice, a logo or a safety
 screen already counts. This takes from half a second (`stcc`) to 13 seconds
 (`desert`, `rchase2`). The horizon runs towards you behind the picture (still
 with Menu motion reduced or Horizon Still, black with Horizon Off), and after 4
-seconds a thin line says how much of the wait is over. It is only drawing: the
+seconds a thin line says how much of the wait is over. In Three inks the picture
+stands in its paper mount on Showcase's ground, in the game's inks, and the words
+on a slip with the line along its foot. It is only drawing: the
 game runs from its first frame, and its sound is as it is (the boards are
 silent until the picture comes, but for a click in a few). A, Start, a click, a
 touch or Enter lifts the cover at once, and that press does not reach the game;
@@ -2735,7 +2737,7 @@ seat.
   or **Use the keyboard here** on an empty seat. **Leaving** (the row, X or
   Delete) frees the seat and forgets who held it; **moving** swaps the seat's
   device with another's, or moves it to an empty one (the row; LB RB and Q E go
-  to the neighbouring seat). An unplugged pad frees its seat, but it is
+  to the neighbouring seat, and with two seats either swaps them). An unplugged pad frees its seat, but it is
   remembered there.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`, `pltkids`, `rchase2`,
