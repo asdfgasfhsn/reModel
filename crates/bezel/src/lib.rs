@@ -7,6 +7,7 @@
 
 pub mod art;
 pub mod check;
+mod exif;
 pub mod follow;
 pub mod frame;
 pub mod import;

@@ -94,7 +94,9 @@ pub fn decode_file(bytes: &[u8]) -> Result<Picture, String> {
             n if n == w * h => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
             _ => return Err("JPEG: unexpected pixel layout".into()),
         };
-        return Ok(Picture { size: [w, h], rgba });
+        // Turned as it was taken, so that everything after sees it upright.
+        let (size, rgba) = crate::exif::turn(rgba, [w, h], crate::exif::orientation(bytes));
+        return Ok(Picture { size, rgba });
     }
     decode_webp(bytes).ok_or_else(|| "not a PNG, WebP or JPEG image".to_string())
 }
