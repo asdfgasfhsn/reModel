@@ -1377,6 +1377,19 @@ mod cover_tests {
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
     }
 
+    #[test]
+    fn the_tab_says_why_a_choice_can_t_be_kept() {
+        let (covers, photos) = drawn::folders("unread");
+        std::fs::write(covers.join("choices.txt"), b"caf\xe9\n").unwrap();
+        let mut r = on_the_tab("unread", &covers, &photos);
+        assert!(r.l.panel.painted_part("an't read covers/choices.txt"), "{:?}", r.texts());
+        press(&mut r, Nav::Right);
+        press(&mut r, Nav::Accept);
+        assert!(r.l.panel.painted_part("That could not be kept: can't read"), "{:?}", r.texts());
+        assert_eq!(std::fs::read(covers.join("choices.txt")).unwrap(), b"caf\xe9\n");
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
     /// Hundreds of files: the row is up at once and only those near the view
     /// are read.
     #[test]

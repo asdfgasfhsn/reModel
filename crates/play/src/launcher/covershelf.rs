@@ -170,6 +170,8 @@ impl CoverShelf {
         let meant = own_cover::meant(self.game, &self.dir, &self.choice);
         let note = match (&self.failed, problem, &meant) {
             (Some(e), ..) => format!("That could not be kept: {e}."),
+            // (Every game shows as unchosen then: say why.)
+            _ if own_cover::trouble(&self.dir).is_some() => own_cover::trouble(&self.dir).unwrap_or_default(),
             (None, Some(problem), Some(path)) => format!("{problem}: {}", file_name(path)),
             _ => String::new(),
         };

@@ -91,19 +91,47 @@ fn line(set: &str, c: &Choice) -> Option<String> {
     Some(format!("{set}\t{source}\t{title}\t{fit}\t{path}\n"))
 }
 
-fn read(dir: &Path) -> BTreeMap<String, Choice> {
-    let text = std::fs::read_to_string(dir.join(FILE)).unwrap_or_default();
-    text.lines().filter_map(parse).collect()
+/// The choices file: what of it this version reads, and the lines it does
+/// not, to be written back as they are.
+#[derive(Default)]
+struct Kept {
+    choices: BTreeMap<String, Choice>,
+    others: Vec<String>,
+}
+
+/// Only a file that is not there is empty: one that can't be read holds other
+/// games' choices, and is not to be written over.
+fn read(dir: &Path) -> Result<Kept, String> {
+    let text = match std::fs::read_to_string(dir.join(FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("can't read covers/{FILE} ({e})")),
+    };
+    let mut kept = Kept::default();
+    for line in text.strip_prefix('\u{feff}').unwrap_or(&text).lines() {
+        match parse(line) {
+            Some((set, choice)) => {
+                kept.choices.insert(set, choice);
+            }
+            None => kept.others.push(line.to_string()),
+        }
+    }
+    Ok(kept)
+}
+
+/// Why the choices can't be read, if they can't.
+pub fn trouble(dir: &Path) -> Option<String> {
+    read(dir).err()
 }
 
 /// `game`'s title's choice in the covers folder `dir`.
 pub fn choice(game: &Game, dir: &Path) -> Choice {
-    read(dir).remove(key(game)).unwrap_or_default()
+    read(dir).unwrap_or_default().choices.remove(key(game)).unwrap_or_default()
 }
 
 /// Keep `choice` for `game`'s title.
 pub fn set(game: &Game, dir: &Path, choice: Choice) -> Result<(), String> {
-    let mut all = read(dir);
+    let Kept { choices: mut all, others } = read(dir)?;
     if choice == Choice::default() {
         all.remove(key(game));
     } else {
@@ -112,7 +140,9 @@ pub fn set(game: &Game, dir: &Path, choice: Choice) -> Result<(), String> {
         }
         all.insert(key(game).to_string(), choice);
     }
-    let text: String = all.iter().filter_map(|(set, c)| line(set, c)).collect();
+    // (Theirs first: of two lines for a game, the last one counts.)
+    let mut text: String = others.iter().map(|l| format!("{l}\n")).collect();
+    text.extend(all.iter().filter_map(|(set, c)| line(set, c)));
     let part = dir.join(format!("{FILE}.part"));
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&part, text))
@@ -375,6 +405,34 @@ mod tests {
         );
         set(g, &dir, Choice { title: true, ..Choice::default() }).unwrap();
         assert_eq!(load(g, &dir).unwrap().1, Letter::Scrim);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_choices_file_that_can_t_be_read_is_left_alone() {
+        let dir = folder("unread");
+        let g = game("vf2");
+        // Not UTF-8: another game's choice is in it.
+        let held: &[u8] = b"daytona\tfile\tplain\tfill\tcaf\xe9.png\n";
+        std::fs::write(dir.join(FILE), held).unwrap();
+        let ours = Choice { source: Source::Ours, ..Choice::default() };
+        let why = set(g, &dir, ours.clone()).unwrap_err();
+        assert!(why.contains("choices.txt") && trouble(&dir).is_some(), "{why}");
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_passed_over_and_unknown_lines_are_kept() {
+        let dir = folder("bom");
+        let text = "\u{feff}daytona\tours\tplain\tfill\t\nvf2\tvideo\tplain\tfill\tnew.mp4\n# mine\n";
+        std::fs::write(dir.join(FILE), text).unwrap();
+        assert_eq!(choice(game("daytona"), &dir).source, Source::Ours);
+        set(game("stcc"), &dir, Choice { title: true, ..Choice::default() }).unwrap();
+        let now = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        for line in ["vf2\tvideo\tplain\tfill\tnew.mp4\n", "# mine\n", "daytona\tours", "stcc\tnamed\ttitle"] {
+            assert!(now.contains(line), "{line:?}: {now:?}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
