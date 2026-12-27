@@ -65,7 +65,7 @@ pub struct Front {
 
 #[derive(Clone, Debug)]
 pub enum Body {
-    Channel(Channel),
+    Channel(Box<Channel>),
     Wall(Wall),
     Together(Together),
     /// Settings: the menu's page lies here; beside it, only its edge.

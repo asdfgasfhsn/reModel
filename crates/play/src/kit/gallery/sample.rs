@@ -872,7 +872,7 @@ fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Fro
         shown: 1.0,
         ..Channel::default()
     };
-    front(0, "3 of 96".into(), Body::Channel(channel))
+    front(0, "3 of 96".into(), Body::Channel(Box::new(channel)))
 }
 
 /// The Players page as the screen itself says it, one to four seats, and the

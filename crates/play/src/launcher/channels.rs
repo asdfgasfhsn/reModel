@@ -458,7 +458,7 @@ impl Launcher {
         let (shown, of) = self.counts();
         let place = self.section().index();
         let body_of = |launcher: &mut Launcher, ctx, i| match Section::ALL[i] {
-            Section::Channels => Body::Channel(launcher.channel_data(ctx, view)),
+            Section::Channels => Body::Channel(Box::new(launcher.channel_data(ctx, view))),
             Section::Wall => Body::Wall(launcher.wall_data(ctx)),
             Section::Together => Body::Together(launcher.together_data()),
             Section::Settings => Body::Settings,
