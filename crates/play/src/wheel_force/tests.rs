@@ -512,6 +512,7 @@ fn a_pass_is_for_one_way_round() {
 /// F104: after a runaway no force until the test has been passed again, not
 /// even in the next game.
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn a_runaway_takes_the_pass_back() {
     let (mut f, opens) = counted(None);
     f.focus(true);
