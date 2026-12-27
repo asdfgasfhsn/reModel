@@ -15,6 +15,9 @@ mod directinput;
 mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
+// (Played from the next step on.)
+#[cfg_attr(not(test), allow(dead_code))]
+mod feel;
 mod mapping;
 mod output;
 mod push_test;

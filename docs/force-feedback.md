@@ -1059,6 +1059,46 @@ as before. `--ff-log` has it as `rim=`.
 With a reading of its own, Linux now has Windows' two stops as well: steering that no longer
 arrives while the wheel turns, and a wheel that cannot be read for a second.
 
+### 9.2 From motor power to the wheel
+
+`wheel_force::feel`. All of it in parts of the wheel's full force; the numbers are our own.
+
+1. The board model's force, -1 to 1 of its motor.
+2. The **curve**: `floor x ease + (strength - floor) x power`. Ease rises in a straight line from
+   0 at 2% of the motor to 1 at 10%: a force too weak for the wheel's own friction is lifted over
+   it, and one next to nothing stays that. The floor is the friction the push test measured, at
+   most 15% and at most a third of the strength.
+3. The board's **brake**, at most a third of the motor at half a turn a second (neither game
+   sends it).
+4. **Damping**, only while the board pulls to the centre: 10% of the strength for each 100 steps
+   a second (120 degrees), the board's own 5.7% included. A push is never damped, so a hit stays
+   whole.
+5. Never over the strength. It rises by 8 full forces a second at most, falls at once, and passes
+   through nothing to change sides.
+
+**Why 10%.** A spring that answers late drives a wheel on. A made-up rim (0.02, 0.04 and 0.08 kg m2,
+nothing but friction to slow it) is let go 45 degrees off the centre on the road's spring; the table
+has the damping, in 5% steps, from which all three are at rest within 2 s (0: the board's own
+is enough; -: not up to 25%), at 50% strength, by the friction as a part of 2.2 Nm.
+
+| Floor | Delay | 0% | 2% | 5% | 10% | 15% | 20% |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 30 ms | - | - | 20 | 0 | 0 | never moves far |
+| 0 | 60 ms | - | - | 25 | 0 | 0 | never moves far |
+| 8% | 30 ms | - | - | 25 | 10 | 0 | 0 |
+| 8% | 60 ms | - | - | - | 20 | 0 | 0 |
+| 15% | 30 ms | - | - | - | 15 | 0 | 0 |
+| 15% | 60 ms | - | - | - | - | 10 | 0 |
+
+A G29 whose owner reported to us stood still at 15% of its force and moved at 25%, so gear
+drives are taken to be at the right end [one wheel; the delays are guesses, no wheel has been
+measured]. A floor is only as high as the friction it stands for, which is what
+makes it safe. Wheels with less friction than 10% are the swing guard's business. A floor of a
+sixth of the strength behaves as 8% does; a rise of the whole strength in 30 ms changes nothing.
+
+Tests: `feel::tests` (the curve; `t09_...` prints the whole table, for `0x30` and the strengths 60 and 100%
+too).
+
 ## Sources
 
 Stage 1 host-side research: gilrs 0.11.2 (`ff/{mod,base_effect,effect_source,server,time}.rs`,

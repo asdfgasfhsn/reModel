@@ -103,3 +103,50 @@ impl Wheel {
         }
     }
 }
+
+/// A let go rim as the specification's tests want it: inertia (kg m2),
+/// friction (a part of a G29's 2.2 Nm) and one delay, nothing else to slow
+/// it. In the game's steps.
+pub struct Rim {
+    inertia: f32,
+    friction: f32,
+    late: usize,
+    queue: VecDeque<f32>,
+    pub at: f32,
+    pub speed: f32,
+    /// Its ends, steps each way.
+    pub end: f32,
+    /// The motor turns the other way than told.
+    pub reversed: bool,
+}
+
+const G29: f32 = 2.2;
+
+impl Rim {
+    pub fn new(inertia: f32, friction: f32, late: usize, at: f32) -> Rim {
+        Rim { inertia, friction, late, queue: VecDeque::new(), at, speed: 0.0, end: 373.0, reversed: false }
+    }
+
+    /// A millisecond under `force`, of full, right positive.
+    pub fn step(&mut self, force: f32) {
+        self.queue.push_back(if self.reversed { -force } else { force });
+        let force = if self.queue.len() > self.late { self.queue.pop_front().unwrap_or(0.0) } else { 0.0 };
+        // Steps a second, each second, for all of its force.
+        let pull = G29 / self.inertia / super::feel::STEP_DEGREES.to_radians();
+        const PARTS: usize = 4;
+        let dt = STEP / PARTS as f32;
+        for _ in 0..PARTS {
+            if self.speed == 0.0 && force.abs() <= self.friction {
+                continue;
+            }
+            let way = if self.speed != 0.0 { self.speed.signum() } else { force.signum() };
+            let next = self.speed + (force - self.friction * way) * pull * dt;
+            // (Friction stops a rim; it never turns one back.)
+            self.speed = if next * way < 0.0 && force.abs() <= self.friction { 0.0 } else { next };
+            self.at += self.speed * dt;
+            if self.at.abs() >= self.end {
+                (self.at, self.speed) = (self.end.copysign(self.at), 0.0);
+            }
+        }
+    }
+}
