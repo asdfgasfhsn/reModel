@@ -12621,3 +12621,41 @@ mod failed_start_tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 }
+
+#[cfg(test)]
+mod preview_volume_tests {
+    use super::*;
+
+    /// A change on a game's settings page is heard at once: the preview that
+    /// runs beside the rows is sent the new mix, at the preview's level.
+    #[test]
+    fn the_volume_reaches_the_presented_previews_mix() {
+        let game = romset::games::playable("daytona").unwrap();
+        let roms = romset::RomSet {
+            game,
+            program: vec![0; 0x1000],
+            chips: vec![Vec::new(); game.files.len()],
+            sources: Vec::new(),
+        };
+        let mut settings = Settings::default();
+        settings.no_write = true;
+        let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        joy.no_write = true;
+        let mut play = Play::new(default_options(), settings, None, joy, false, None);
+        let (sound, mixes) = sound::Sound::deaf();
+        let profile = play.joy.profile(game.cabinet);
+        play.session = Some(Session {
+            preview: true,
+            presented: true,
+            ..Session::new(game, model2::Machine::new(&roms), Some(sound), false, profile)
+        });
+        (play.values.sfx_db, play.values.music_db) = (-4.0, 2.0);
+        play.apply_values();
+        assert_eq!(mixes(), [(-4.0 + PREVIEW_DB, 2.0 + PREVIEW_DB)]);
+        // As the channels show it, the preview's mix is left to its fades.
+        play.session.as_mut().unwrap().presented = false;
+        play.values.sfx_db = -6.0;
+        play.apply_values();
+        assert_eq!(mixes(), []);
+    }
+}

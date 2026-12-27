@@ -647,7 +647,7 @@ pub struct Queue {
 }
 
 pub struct Sound {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     pub queue: Arc<Mutex<Queue>>,
     commands: mpsc::Sender<Command>,
     /// Output samples (44.1 kHz, since boot) the game asked for, and the
@@ -678,6 +678,34 @@ impl Drop for Sound {
 }
 
 impl Sound {
+    /// A Sound with no device and no boards behind it, and what reads the
+    /// mixes it has been sent.
+    #[cfg(test)]
+    pub fn deaf() -> (Sound, impl Fn() -> Vec<(f32, f32)>) {
+        let (commands, rx) = mpsc::channel();
+        let sound = Sound {
+            _stream: None,
+            queue: Default::default(),
+            commands,
+            asked: 0,
+            made: Default::default(),
+            rate: 48_000,
+            ratio: Default::default(),
+            pace: Default::default(),
+            aim: Aim::default(),
+            pitch: None,
+            paused: false,
+        };
+        let mixes = move || {
+            let mix = |c| match c {
+                Command::Mix(sfx, music) => Some((sfx, music)),
+                _ => None,
+            };
+            rx.try_iter().filter_map(mix).collect()
+        };
+        (sound, mixes)
+    }
+
     pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
         let mut live = model2::audio::Live::new(roms);
         live.set_mix(mix.0, mix.1);
@@ -796,7 +824,7 @@ impl Sound {
             .map_err(|e| e.to_string())?;
         watch::audio_opened();
         Ok(Sound {
-            _stream: stream,
+            _stream: Some(stream),
             queue,
             commands,
             asked: 0,
