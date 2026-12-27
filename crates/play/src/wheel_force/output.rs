@@ -6,6 +6,7 @@ use super::backend::{is_lost, is_unplugged, Backend, Caps};
 use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune, PULSE_HOLD, PULSE_RAMP};
 use super::sender::Sender;
+use super::swing::Level;
 use super::Cause;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -46,8 +47,8 @@ pub struct Inbox {
     pub paused: bool,
     pub unfocused: bool,
     pub held: Option<Cause>,
-    /// A swing halved the force earlier in this game.
-    pub halved: bool,
+    /// Where the swing guard stood in an earlier output of this game.
+    pub guard: Level,
     pub tune: Tune,
     /// The push test's pulse: a number of its own, and the push.
     pub pulse: (u32, f32),
@@ -95,7 +96,8 @@ pub struct Report {
     /// Set once the device is open.
     pub caps: Option<Caps>,
     pub state: State,
-    pub halved: bool,
+    /// Where the swing guard stands, once a game frame came.
+    pub guard: Option<Level>,
     /// The wheel has been turned enough for a game's force.
     pub armed: bool,
     /// The constant force last sent, of full, right positive.
@@ -352,14 +354,16 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         }
         let now = Instant::now();
         engine.tune = i.tune;
+        engine.guard.own_pull = sender.backend.caps().own_pull;
         engine.held = engine.held.or(i.held);
-        engine.halved |= i.halved;
         engine.unfocused = i.unfocused;
         if std::mem::replace(&mut restarts, i.restarts) != i.restarts {
             engine.restart();
         }
         if let Some(f) = i.frame.filter(|f| framed != Some(f.at)) {
-            framed = Some(f.at);
+            if framed.replace(f.at).is_none() {
+                engine.guard.carry(i.guard);
+            }
             engine.frame(f);
         }
         engine.paused = i.paused;
@@ -468,7 +472,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
-            (r.halved, r.armed) = (engine.halved, engine.armed());
+            (r.guard, r.armed) = (framed.map(|_| engine.guard.level()), engine.armed());
             r.push = pushing.as_ref().map(|p| p.0.clone());
             #[cfg(test)]
             {

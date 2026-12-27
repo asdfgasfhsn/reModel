@@ -1512,8 +1512,10 @@ starting `wheel force` with the wheel's ids, what it offers, and each error's co
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
 and when the first force was sent.
 
-A wheel that starts swinging has its force halved, then stopped until you leave the game;
-both are said on screen. If reModel is not allowed to write to the wheel, a notice says so:
+A wheel that starts swinging by itself has its force halved, then stopped; both are said on
+screen. A halved force comes back by itself once that ends; a stopped one when you turn the wheel.
+Turning the wheel back and forth yourself does not lose force: reModel lets the centring go
+for about a second now and then to see that it is you. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
