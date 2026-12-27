@@ -3,7 +3,7 @@
 Status: sections 1 to 5 are research and design (2026-12-10); stage 1, pad
 rumble, is built (section 6), and wheel force for `indy500` on Linux (section 8,
 2026-12-25, untested on any real wheel). What the commands do was worked out from the games' code and
-test menus on 2026-12-23: **section 7 replaces section 1's readings and corrects the guesses in 2
+test menus on 2026-12-23, and the steering board is modelled since 2026-12-28 (section 9): **section 7 replaces section 1's readings and corrects the guesses in 2
 and 6**. Each claim carries a confidence marker: **[observed]** from our
 own scripted runs, **[code]** read in our own code or docs, **[src]** read in
 a dependency's source at the version in `Cargo.lock`, **[doc]** from an
@@ -985,6 +985,57 @@ The one G29 reported to us felt nothing at 15%. Centring: Logitech says a game w
 feedback "takes full control of the wheel" and G HUB's centring spring then has no effect
 ([support](https://support.logi.com/hc/en-ca/articles/15583220063255-The-force-feedback-on-my-wheel-has-changed-and-I-can-no-longer-use-the-center-spring-force-setting-in-G-HUB-to-adjust-the-strength)),
 so ours has to be felt by itself. **About 15% of full at most is our own choice.**
+
+## 9. The steering board, modelled (EPR-18261: `indy500`, `stcc`)
+
+Since 2026-12-28 the steering board itself is modelled in our own code
+(`crates/model2/src/wheel_board.rs`): the game's bytes go in, one signed motor force comes
+out. No chip file is needed or read.
+
+**Where the figures come from.** Which bytes a game sends, when and for how long is from
+our own recordings. What the board makes of a byte is **second-hand and unconfirmed**: it
+comes from a checked list of facts, not from a manual, and nobody has measured a board
+with us. Where our recordings support a reading, the table says so; for strengths, curves
+and times they are silent.
+
+**Units.** Motor power runs from -63 to +63, plus is right (clockwise). A *step* is one
+unit of the 0 to 255 wheel reading, centre `0x80`; at our 135 degrees of lock (`0x10` to
+`0xF0`) it is 1.2 degrees. n is a command's low three bits.
+
+**Two halves.** `Commands` is what the game last told the board: the chosen effect, the
+offset, the centre, the vibration's settings. It changes only with the game's bytes.
+`Motion` is what follows the rim: the vibration's clock, the look at the rim's speed. It is
+stepped 500 times for each emulated second and belongs to whoever plays the force, so
+nothing a real wheel does can reach the emulated machine.
+
+A push, an outward force and a spring have the power **P = 2 x (2n + offset)**.
+
+| Bytes | What the model does (second-hand, unconfirmed) | Our recordings |
+|---|---|---|
+| `0x50`-`0x57`, `0x60`-`0x67` | push left, right at P | support the sides: `stcc` sends `0x6n` with the wheel left and `0x5n` with it right, which centres only this way round |
+| `0x30`-`0x37` | centring: 128 x sin(180 x d / 256 degrees) at d steps out, cut off at P. A rim exactly on the centre keeps the force there was | support "centring": the games' test pages call it that. Silent on the curve |
+| `0x38`-`0x3F` | the same with 512 for 256: half as steep | as above |
+| `0x40`-`0x47` | outwards at P; from the exact centre, right | `indy500` on grass only; silent |
+| `0x20`-`0x27` | a brake, half P | never sent |
+| `0xAn`, `0xBn` | a square vibration on top: left first, 32 ms x n (`0xAn`) a side, n + 1 strong (`0xBn`) and 1 more for each 8 steps from the centre. None if either n is 0. Sending it again does not restart it | silent |
+| `0x10`-`0x1F` | no force and no vibration | support "no centring": the test page's level 0 |
+| `0x01`, `0x08`-`0x0F` | everything back to its start but the centre; offset 2 | silent |
+| `0x70`-`0x7F` | offset = 2 + half the low digit | silent |
+| `0x00`, `0x02`-`0x05` | weak centring, 2 at most; the offset is 1 afterwards | silent |
+| `0x9x`, `0xCx` | the centre's high and low digit; a centre of `0xFF` is taken as `0x80` | silent |
+| `0x06`, `0x07`, `0x80`-`0x8F`, the rest | nothing | silent |
+
+- A command holds until another replaces it, never less for its age.
+- `0x70` and up never replace the running effect.
+- **Damping**: every 36 ms the model looks how far the rim has moved, and takes 1 of 63
+  against it for each step. With `0x3n` and the weak centring only. While a vibration runs,
+  one side only; which one is our choice, and no game we run sends the two together.
+- So in `indy500` the offset is 1 in the selection (`0x03`) and 3 in the race (`0x73`,
+  sent for 40 frames before the rolling start): `0x35` is a spring up to 26 of 63 (41%),
+  whole 17 steps (20 degrees) out; `0x30` up to 6; grass (`B7 A3 40 40`) is 6 outwards with 8 either way,
+  changing every 96 ms: about five times a second.
+
+Tests: `make test` (`wheel_board`): every row above, the road without a dip, the grass.
 
 ## Sources
 

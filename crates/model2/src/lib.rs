@@ -48,6 +48,7 @@ pub mod recomp;
 pub mod runahead;
 pub mod texwatch;
 pub mod timing;
+pub mod wheel_board;
 
 pub use bus::Model2Bus;
 use i960::cpu::{Cpu, Stop};
