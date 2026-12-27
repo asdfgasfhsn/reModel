@@ -8658,6 +8658,9 @@ impl Play {
         }
         let rom = self.settings.rom.clone();
         let default_rom = covered && rom == settings::default_rom();
+        // (A preview paused under a menu draws nothing new: only the one
+        // that runs on asks for redraws.)
+        let running = self.session.as_ref().is_some_and(|s| !self.menu.open || s.presented);
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
         let start = &mut self.start;
         let joy = &mut self.joy;
@@ -8665,8 +8668,7 @@ impl Play {
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
         let bindings = &mut self.launcher_bindings;
-        let animating =
-            launcher.animating() || self.session.is_some() || progress.is_some() || self.preview.window.moving();
+        let animating = launcher.animating() || running || progress.is_some() || self.preview.window.moving();
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
