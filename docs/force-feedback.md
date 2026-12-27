@@ -1102,25 +1102,41 @@ acted, `--ff-log` has `guard=TESTS/ACTIONS`.
 | Hands that wander: 243 minutes of turns without a pause | 694 tests; **wrongly acts 17 times**, 18 s in all; twice it still took the wheel for a loose one when the run's minute was over |
 | T14: 972 rims with 0 to 5% friction, 10 to 60 ms late, **half our damping**; 606 swing on by themselves | all stilled: 600 by acting, 1.2 s after the first swing at the latest, 6 by step 2's brake alone. 1.5 s later no swing is over 5 degrees (at 30% strength, one below the specification's, 7) |
 
-Half the runs read the wheel as an old one reports: 125 times a second, in steps of a fifth of
-the game's. That is why the rim's speed is taken over the time between two changes of the reading.
+Half the runs (a third in T13's first row and in T15) read the wheel as an old one reports: 125
+times a second, in steps of a fifth of the game's. That is why the rim's speed is taken over the time between two changes of the reading.
 
-**Not met to the letter**: the driver's own force is never reduced by a weave, but a moment's
-extra weight is played to find out. Nothing we found tells the two apart without it.
+Above our cap, with the strength set to 100% in the tests alone: T13 still never acts (216 runs) and
+T15 misses none (396), but T14 misses 12 of the 228 rims that swing. Raising the cap needs more work here first.
+
+**Not met to the letter**: an even weave never loses its force, but a moment's extra weight is
+played to find out, and a hand that wanders can lose half of it for a second (17 times in four
+hours without a pause). Nothing we found tells the two apart without it.
 
 ### 9.4 The runaway stop
 
 `wheel_force::runaway`. If the wheel turns the other way than the push test said, the pull to the
 middle drives it to its end. A hand holding full lock looks the same, so here too the wheel is
 asked. The rim reached its end without slowing (or its way there was not seen: a wall had pushed it)
-and has lain still there for 0.8 s, nothing but the pull playing: the pull is turned round for 0.7 s at most. A hand's wheel stays; one that is the wrong way round comes in by
-a step or more, and goes out again when the pull does. Then all force stops, the test's pass is
-taken back, and none is played until the test has been passed again.
+and has lain still there for 0.8 s, nothing but the pull playing: the pull is turned round for 0.7 s at most.
+A hand's wheel stays; one that is the wrong way round comes in by a step or more, and goes out
+again when the pull does.
 
-T15: 1278 runs with the sign reversed (25 to 60%, friction 0 to 15%): no force 1.8 s after the
-end was reached at the latest, and none after; the same for a wheel that runs away while the
-force still fades in or after a push (96 runs). The right way round, and with hands that take the wheel to its end in 0.15 to 1 s and hold it
-for 5 s, or wobble there, it never stops.
+A hand may ease off and come back just then. So a free rim is fitted to the answer, as in 9.3. If
+one explains it (98%), it is a runaway: all force stops, the test's pass is taken back (and
+`devices.txt` saved), and none is played until the test has been passed again. If not quite, the
+force only rests, until the wheel is moved in by 3 steps, which without a force only a hand can do;
+then it fades in again.
+
+| `guard_tests` | |
+|---|---|
+| T15: 1278 runs with the sign reversed, 25 to 60%, friction 0 to 15% | no force 1.8 s after the end was reached at the latest, and none after. 1049 are taken for a runaway; in 229, all but 4 of them wheels that report coarsely, the force only rests |
+| It runs while the force still fades in, or after a push (96 runs) | the same, 1.3 s |
+| The right way round | never stops |
+| A hand takes the wheel to its end in 0.15 to 1 s and holds it for 5 s, or wobbles there | never stops |
+| It holds still, eases off by 1 to 10 steps for 0.1 to 0.9 s and comes back, 7200 runs aimed at the moment of the question | never taken for a runaway; in 4326 the force rests and fades in again |
+
+So a driver who holds full lock against the wheel's own stop can feel the pull turn round for 0.7 s, once
+for each time.
 
 ## Sources
 

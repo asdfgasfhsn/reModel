@@ -76,13 +76,29 @@ pub enum State {
 
 /// A free rim that would move as the wheel did.
 #[derive(Clone, Copy, Debug, Default)]
-struct Rim {
+pub struct Rim {
     pull: f32,
     /// What friction takes, steps a second, each second.
     drag: f32,
     /// Ticks.
     late: usize,
-    fits: f32,
+    pub fits: f32,
+}
+
+impl Rim {
+    /// It is of a weight that wheels have.
+    pub fn likely(&self) -> bool {
+        PULL.contains(&self.pull)
+    }
+}
+
+/// What was sent and how the rim went, tick by tick: a tick's length, the
+/// force, the speed.
+#[derive(Clone, Debug, Default)]
+pub struct Track {
+    times: VecDeque<f32>,
+    sent: VecDeque<f32>,
+    speeds: VecDeque<f32>,
 }
 
 /// A test under way.
@@ -117,12 +133,9 @@ pub struct Guard {
     trust: f32,
     trusted: f32,
     calm: f32,
-    /// Tick by tick: its length, what was sent, the brake in it, the rim's
-    /// speed.
-    times: VecDeque<f32>,
-    sent: VecDeque<f32>,
+    track: Track,
+    /// The brake in what was sent.
     braked: VecDeque<f32>,
-    speeds: VecDeque<f32>,
 }
 
 fn keep(q: &mut VecDeque<f32>, v: f32) {
@@ -135,6 +148,79 @@ fn keep(q: &mut VecDeque<f32>, v: f32) {
 /// The value `ago` ticks before the last.
 fn back(q: &VecDeque<f32>, ago: usize) -> f32 {
     q.len().checked_sub(1 + ago).map_or(0.0, |i| q[i])
+}
+
+impl Track {
+    pub fn clear(&mut self) {
+        self.times.clear();
+        self.sent.clear();
+        self.speeds.clear();
+    }
+
+    pub fn add(&mut self, dt: f32, sent: f32, speed: f32) {
+        keep(&mut self.times, dt);
+        keep(&mut self.sent, sent);
+        keep(&mut self.speeds, speed);
+    }
+
+    /// The free rim that explains the last `n` ticks best: its speed is a
+    /// start, plus its pull times what was sent (some ticks earlier), less
+    /// its friction. Least squares, for each delay.
+    pub fn fit(&self, n: usize, friction: f64, over: usize) -> Rim {
+        let mut best = Rim::default();
+        let end = self.speeds.len();
+        let n = n.min(end.saturating_sub(LATE + 4));
+        if n < 12 {
+            return best;
+        }
+        for late in 1..=LATE {
+            // Sums over the ticks of: pushed, rubbed, speed, their products.
+            let (mut pushed, mut rubbed) = (0.0f64, 0.0f64);
+            let mut recent = VecDeque::with_capacity(over + 1);
+            let (mut p, mut r, mut v) = (0.0, 0.0, 0.0);
+            let (mut pp, mut rr, mut pr, mut pv, mut rv, mut vv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for i in end - n..end {
+                pushed += f64::from(self.sent[i - late] * self.times[i]);
+                rubbed -= f64::from(self.speeds[i].signum() * self.times[i]);
+                // (Means over the last few ticks: a coarse reading jumps.)
+                recent.push_back([pushed, rubbed, f64::from(self.speeds[i])]);
+                if recent.len() > over {
+                    recent.pop_front();
+                }
+                let [pushed, rubbed, speed] =
+                    [0, 1, 2].map(|k| recent.iter().map(|r| r[k]).sum::<f64>() / recent.len() as f64);
+                (p, r, v) = (p + pushed, r + rubbed, v + speed);
+                (pp, rr, pr) = (pp + pushed * pushed, rr + rubbed * rubbed, pr + pushed * rubbed);
+                (pv, rv, vv) = (pv + pushed * speed, rv + rubbed * speed, vv + speed * speed);
+            }
+            let n = n as f64;
+            (pp, rr, pr) = (pp - p * p / n, rr - r * r / n, pr - p * r / n);
+            (pv, rv, vv) = (pv - p * v / n, rv - r * v / n, vv - v * v / n);
+            if pp <= 1e-9 || vv <= 0.0 {
+                continue;
+            }
+            let det = pp * rr - pr * pr;
+            let (mut pull, mut drag) = (pv / pp, 0.0);
+            if det > 1e-9 * pp * rr {
+                (pull, drag) = ((pv * rr - rv * pr) / det, (rv * pp - pv * pr) / det);
+            }
+            // (Friction neither drives a rim nor is it any amount.)
+            if drag < 0.0 {
+                (pull, drag) = (pv / pp, 0.0);
+            } else if drag > friction * pull {
+                let k = friction;
+                pull = (pv + k * rv) / (pp + 2.0 * k * pr + k * k * rr);
+                drag = k * pull;
+            }
+            let left =
+                vv - 2.0 * (pull * pv + drag * rv) + pull * pull * pp + drag * drag * rr + 2.0 * pull * drag * pr;
+            let fits = (1.0 - left / vv) as f32;
+            if fits > best.fits {
+                best = Rim { pull: pull as f32, drag: drag as f32, late, fits };
+            }
+        }
+        best
+    }
 }
 
 impl Guard {
@@ -153,19 +239,15 @@ impl Guard {
     /// seen so far is old.
     pub fn forget(&mut self) {
         (self.way, self.since, self.half) = (0.0, 0, 0);
-        self.times.clear();
-        self.sent.clear();
+        self.track.clear();
         self.braked.clear();
-        self.speeds.clear();
         self.state = State::Watching;
     }
 
     /// Once a tick, `dt` seconds after the last: the rim, and all that was
     /// sent to the wheel since.
     pub fn step(&mut self, dt: f32, at: f32, speed: f32, sent: f32) {
-        keep(&mut self.times, dt);
-        keep(&mut self.sent, sent);
-        keep(&mut self.speeds, speed);
+        self.track.add(dt, sent, speed);
         self.trusted = (self.trusted - dt).max(0.0);
         self.calm += dt;
         if self.calm > CALM {
@@ -179,9 +261,9 @@ impl Guard {
         }
         match self.state {
             State::Watching if whole && self.trusted == 0.0 => {
-                let rim = self.fit();
-                if rim.fits >= FITS && PULL.contains(&rim.pull) {
-                    let half = self.speeds.iter().rev().take(self.half);
+                let rim = self.track.fit(self.half, FRICTION, 1);
+                if rim.fits >= FITS && rim.likely() {
+                    let half = self.track.speeds.iter().rev().take(self.half);
                     let most = half.fold(0.0f32, |m, v| m.max(v.abs()));
                     (self.rim, self.state) = (rim, State::Testing);
                     self.test = Test { speed, most, ..Test::default() };
@@ -209,7 +291,7 @@ impl Guard {
     /// after [`Guard::step`].
     pub fn brake(&mut self, speed: f32, strength: f32, slope: f32) -> f32 {
         // (Speed taken in a second; a tick or two for our own part.)
-        let late = (self.rim.late as f32 * back(&self.times, 0) + 0.010).clamp(0.030, 0.080);
+        let late = (self.rim.late as f32 * back(&self.track.times, 0) + 0.010).clamp(0.030, 0.080);
         let most = BRAKE / late;
         let needed = (DAMPED * (self.rim.pull * slope).sqrt()).min(most);
         let (rate, limit) = match self.state {
@@ -247,63 +329,11 @@ impl Guard {
         None
     }
 
-    /// The free rim that explains the last half swing best: its speed is a
-    /// start, plus its pull times what was sent (some ticks earlier), less
-    /// its friction. Least squares, for each delay.
-    fn fit(&self) -> Rim {
-        let mut best = Rim::default();
-        let end = self.speeds.len();
-        let n = self.half.min(end.saturating_sub(LATE + 4));
-        if n < 12 {
-            return best;
-        }
-        for late in 1..=LATE {
-            // Sums over the ticks of: pushed, rubbed, speed, their products.
-            let (mut pushed, mut rubbed) = (0.0f64, 0.0f64);
-            let (mut p, mut r, mut v) = (0.0, 0.0, 0.0);
-            let (mut pp, mut rr, mut pr, mut pv, mut rv, mut vv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-            for i in end - n..end {
-                let (speed, dt) = (f64::from(self.speeds[i]), self.times[i]);
-                pushed += f64::from(self.sent[i - late] * dt);
-                rubbed -= f64::from(self.speeds[i].signum() * dt);
-                (p, r, v) = (p + pushed, r + rubbed, v + speed);
-                (pp, rr, pr) = (pp + pushed * pushed, rr + rubbed * rubbed, pr + pushed * rubbed);
-                (pv, rv, vv) = (pv + pushed * speed, rv + rubbed * speed, vv + speed * speed);
-            }
-            let n = n as f64;
-            (pp, rr, pr) = (pp - p * p / n, rr - r * r / n, pr - p * r / n);
-            (pv, rv, vv) = (pv - p * v / n, rv - r * v / n, vv - v * v / n);
-            if pp <= 1e-9 || vv <= 0.0 {
-                continue;
-            }
-            let det = pp * rr - pr * pr;
-            let (mut pull, mut drag) = (pv / pp, 0.0);
-            if det > 1e-9 * pp * rr {
-                (pull, drag) = ((pv * rr - rv * pr) / det, (rv * pp - pv * pr) / det);
-            }
-            // (Friction neither drives a rim nor is it any amount.)
-            if drag < 0.0 {
-                (pull, drag) = (pv / pp, 0.0);
-            } else if drag > FRICTION * pull {
-                let k = FRICTION;
-                pull = (pv + k * rv) / (pp + 2.0 * k * pr + k * k * rr);
-                drag = k * pull;
-            }
-            let left =
-                vv - 2.0 * (pull * pv + drag * rv) + pull * pull * pp + drag * drag * rr + 2.0 * pull * drag * pr;
-            let fits = (1.0 - left / vv) as f32;
-            if fits > best.fits {
-                best = Rim { pull: pull as f32, drag: drag as f32, late, fits };
-            }
-        }
-        best
-    }
-
     /// A tick of the test: is the rim where the free one would be?
     fn judge(&mut self, dt: f32, speed: f32) {
         let (rim, t) = (self.rim, &mut self.test);
         t.time += dt;
-        t.speed += (rim.pull * back(&self.sent, rim.late) - rim.drag * speed.signum()) * dt;
+        t.speed += (rim.pull * back(&self.track.sent, rim.late) - rim.drag * speed.signum()) * dt;
         t.taken += rim.pull * back(&self.braked, rim.late) * dt;
         let part = t.taken.abs() / t.most.max(1.0);
         let over = t.time >= TEST_FOR;
@@ -322,13 +352,13 @@ impl Guard {
     }
 
     fn a_hand_turns_it(&self) -> bool {
-        if self.speeds.len() <= GAIN_OVER + GAIN_BEFORE {
+        if self.track.speeds.len() <= GAIN_OVER + GAIN_BEFORE {
             return false;
         }
-        let (was, now) = (back(&self.speeds, GAIN_OVER), back(&self.speeds, 0));
+        let (was, now) = (back(&self.track.speeds, GAIN_OVER), back(&self.track.speeds, 0));
         let way = now.signum();
         now.abs() - (was * way).max(0.0) >= GAIN
-            && !self.sent.iter().rev().take(GAIN_OVER + GAIN_BEFORE + 1).any(|f| f * way > 0.0)
+            && !self.track.sent.iter().rev().take(GAIN_OVER + GAIN_BEFORE + 1).any(|f| f * way > 0.0)
     }
 
     fn found_a_hand(&mut self) {

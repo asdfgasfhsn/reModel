@@ -7,7 +7,10 @@ tried on a wheel. What is built is described in [force-feedback.md](force-feedba
 
 ## Where the build departs from this
 
-The text below is the specification as written. As built:
+The text below is the specification as written. **Since 2026-12-28 the force comes from a model of the
+steering board and is a constant force only: [force-feedback.md](force-feedback.md), section 9. Where the list below
+speaks of a spring, autocentre as the centring, damping, swings or strengths, that section and section 8 hold.**
+As first built:
 
 - Direct drive wheels are refused (not 6%), and so is every wheel not on the list: listed Logitech gear and
   belt wheels only, no Thrustmaster (no ids here).

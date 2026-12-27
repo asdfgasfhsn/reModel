@@ -238,6 +238,43 @@ fn t13_a_wobbling_hand_at_full_lock_is_not_a_runaway() {
     }
 }
 
+/// Nor a hand that holds still there, eases off a little and takes it up again,
+/// whenever that falls.
+#[test]
+fn t13_a_hand_easing_off_full_lock_is_not_a_runaway() {
+    let (mut runs, mut rests, mut wrong) = (0, 0, Vec::new());
+    for end in [NEAR, FAR] {
+        for still in (700..1700).step_by(20) {
+            for depth in [1.0f32, 1.5, 2.0, 3.0, 5.0, 10.0] {
+                for ms in [60, 100, 200, 300] {
+                    for stay in [0, 100, 300] {
+                        let mut l = Loop::new(0x35, 50, 15, end, READS[0]).armed(0.0);
+                        let mut rested = false;
+                        for t in 0..300 + still + 2 * ms + stay + 1500 {
+                            let eased = t - 300 - still;
+                            let at = match eased {
+                                e if e < 0 => end * (t as f32 / 300.0).min(1.0),
+                                e if e < ms => end - depth * e as f32 / ms as f32,
+                                e if e < ms + stay => end - depth,
+                                e => (end - depth + depth * (e - ms - stay) as f32 / ms as f32).min(end),
+                            };
+                            l.step(at);
+                            rested |= l.engine.runaway.rests();
+                        }
+                        runs += 1;
+                        if l.last.state == State::Stopped(Cause::Runaway) {
+                            wrong.push((end, still, depth, ms, stay));
+                        }
+                        rests += u32::from(rested);
+                    }
+                }
+            }
+        }
+    }
+    println!("T13, easing off full lock: {runs} runs, {} taken for a runaway, {rests} rests", wrong.len());
+    assert!(wrong.is_empty(), "{:?}", &wrong[..wrong.len().min(20)]);
+}
+
 /// Whether the wheel would swing on for good without the guard: 45 degrees
 /// off, over 5 still after four seconds.
 fn hunts(byte: u8, strength: u8, min: u8, rim: &mut Rim) -> bool {
@@ -329,7 +366,7 @@ fn t14_a_wheel_that_swings_by_itself_is_stilled() {
 /// within 2 s of the rim reaching its end, and nothing after.
 #[test]
 fn t15_a_wheel_that_runs_away_is_stopped() {
-    let (mut runs, mut latest, mut missed) = (0, 0, Vec::new());
+    let (mut runs, mut rested, mut latest, mut missed) = (0, 0, 0, Vec::new());
     for byte in SPRINGS {
         for strength in [25, 30, 50, 60] {
             for min in [0, 8, 15] {
@@ -347,10 +384,13 @@ fn t15_a_wheel_that_runs_away_is_stopped() {
                                     if there.is_none() && rim.at.abs() >= end {
                                         there = Some(ms);
                                     }
-                                    if off.is_none() && l.last.state == State::Stopped(Cause::Runaway) {
+                                    // (Off for good, or resting until a hand comes.)
+                                    let stopped = l.last.state == State::Stopped(Cause::Runaway);
+                                    if off.is_none() && (stopped || l.engine.runaway.rests()) {
                                         off = Some(ms);
+                                        rested += u32::from(!stopped);
                                     }
-                                    again |= off.is_some() && force != 0.0;
+                                    again |= off.is_some_and(|o| o + 5 < ms) && force != 0.0;
                                 }
                                 // (Friction can hold it short of the end.)
                                 let Some(there) = there else { continue };
@@ -370,7 +410,7 @@ fn t15_a_wheel_that_runs_away_is_stopped() {
             }
         }
     }
-    println!("T15: {runs} runs to an end, {} missed, latest {latest} ms", missed.len());
+    println!("T15: {runs} runs to an end, {} missed, latest {latest} ms; {rested} only rest", missed.len());
     missed.iter().for_each(|m| println!("  {m}"));
     assert!(missed.is_empty());
 }
@@ -404,7 +444,8 @@ fn t15_a_runaway_while_fading_in_or_after_a_push_is_stopped() {
                             if there.is_none() && rim.at.abs() >= end && !(pushed && ms < 3000) {
                                 there = Some(ms);
                             }
-                            if off.is_none() && l.last.state == State::Stopped(Cause::Runaway) {
+                            let stopped = l.last.state == State::Stopped(Cause::Runaway);
+                            if off.is_none() && (stopped || l.engine.runaway.rests()) {
                                 off = Some(ms);
                             }
                         }

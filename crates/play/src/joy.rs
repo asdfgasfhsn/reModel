@@ -1133,6 +1133,13 @@ impl Joy {
         Ok(())
     }
 
+    /// The wheel is to do its push test again: kept at once, on disk too.
+    pub fn take_pass_back(&mut self, key: DeviceKey) -> Result<(), JoyError> {
+        let saved = crate::wheel_force::Saved { tested: false, ..self.wheel_saved(key) };
+        self.set_wheel(key, saved)?;
+        self.save()
+    }
+
     /// Take where an axis is now as its rest (a wheel's centre).
     pub fn set_rest(&mut self, key: DeviceKey, e: Element, b: &Bindings) -> Result<(), JoyError> {
         self.set_end(key, e, true, b)

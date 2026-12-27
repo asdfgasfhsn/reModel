@@ -1508,7 +1508,7 @@ game, lines starting `wheel force   game:` say whether force is on, what it wait
 and when the first force was sent.
 
 A wheel that starts swinging by itself has its force halved and braked for a moment; weaving
-yourself does not lose force. If reModel is not allowed to write to the wheel, a notice says so:
+yourself seldom loses any. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,

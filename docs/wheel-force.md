@@ -44,7 +44,10 @@ passed, and it has to be done again if that ever seems to have happened.
 
 If you weave quickly from side to side, the wheel may feel heavier for up to half a second,
 now and then. That is reModel finding out whether your hands or its own force are turning the
-wheel ("It swings by itself", below).
+wheel ("It swings by itself", below). For the same reason the pull can turn round for a moment
+when you hold the wheel against its own stop: reModel makes sure that it has not driven the wheel
+there itself. If your hands ease off in that very moment the force may stay away until you turn the wheel
+back a little, and then fades in again.
 
 ## How strong
 

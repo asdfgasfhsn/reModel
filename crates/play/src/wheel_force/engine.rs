@@ -5,7 +5,7 @@
 //! tuned (docs/force-feedback.md, sections 8 and 9).
 
 use super::feel::{floor, slew, Feel, Way, DAMPING};
-use super::runaway::Runaway;
+use super::runaway::{Play, Runaway};
 use super::swing::{self, Guard, HALVED};
 use model2::wheel_board::Commands;
 use std::time::{Duration, Instant};
@@ -295,16 +295,27 @@ impl Engine {
         // (Only the centring can swing the wheel or run away with it: what
         // else these games play does not follow the rim.)
         let centres = f.board.only_centres() && strength > 0.0;
-        if !centres {
+        // (As the wheel turns under it, not as it is written.)
+        let sent = if self.tune.invert { -self.out } else { self.out };
+        let play = if centres {
+            self.runaway.step(dt, at, speed, sent, f.steps, ramp == 1.0)
+        } else if self.runaway.rests() {
+            Play::Nothing
+        } else {
             self.runaway.forget();
-        } else if self.runaway.step(dt, at, speed, f.steps, ramp == 1.0) {
-            self.held = Some(Cause::Runaway);
-            return self.stop(State::Stopped(Cause::Runaway));
+            Play::Centring
+        };
+        match play {
+            Play::Stop => {
+                self.held = Some(Cause::Runaway);
+                return self.stop(State::Stopped(Cause::Runaway));
+            }
+            Play::Again => return self.stop(State::Waiting),
+            _ => {}
         }
-        let guarded = centres && ramp == 1.0 && !self.runaway.asks();
+        let guarded = centres && ramp == 1.0 && play == Play::Centring;
         if guarded {
-            // (As the wheel turns under it, not as it is written.)
-            self.guard.step(dt, at, speed, if self.tune.invert { -self.out } else { self.out });
+            self.guard.step(dt, at, speed, sent);
         } else {
             self.guard.forget();
         }
@@ -317,10 +328,10 @@ impl Engine {
             strength,
             floor: if self.guard.swings() { 0.0 } else { floor(measured, strength) },
             damping,
-            share: match () {
-                () if self.runaway.asks() => -1.0,
-                () if acts => HALVED,
-                () => 1.0,
+            share: match play {
+                Play::Ask => -1.0,
+                _ if acts => HALVED,
+                _ => 1.0,
             },
         };
         let mut push = self.feel.force(&f.board, dt, way);
@@ -328,6 +339,9 @@ impl Engine {
             // (Near the middle the board's spring gains so much each step.)
             let slope = f.board.slope() * strength * way.share.abs();
             push += self.guard.brake(speed, strength, slope);
+        }
+        if play == Play::Nothing {
+            push = 0.0;
         }
         // (The cap, after every sum and curve.)
         let most = strength.min(self.limits.total);
