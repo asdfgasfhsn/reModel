@@ -432,7 +432,7 @@ pub(crate) mod tests {
         // degrees.)
         let turn = std::f32::consts::FRAC_1_SQRT_2;
         let mut cells = std::collections::HashMap::<(i32, i32), [u32; 2]>::new();
-        // (The floor, clear of the horizon's rule.)
+        // (The floor, clear of the horizon's two rows of dots.)
         for y in (h as f32 * horizon) as usize + 20..h {
             for x in 0..w {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);

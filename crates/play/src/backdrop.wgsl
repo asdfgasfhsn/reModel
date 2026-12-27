@@ -126,8 +126,13 @@ fn roll(p: vec2f) -> f32 {
     return mix(0.34, tone, far);
 }
 
+// The size of a dot of the printed horizon: just short of its cell's side,
+// so that each stays a dot.
+const EDGE_TONE: f32 = 0.8;
+
 // The printed ground, "dot land": one 45 degree screen carries the floor,
-// both ridges and a flat sun; a rule runs along the horizon.
+// both ridges and a flat sun; along the horizon two rows of the screen's own
+// dots print full, so the edge is made of dots.
 fn printed(at: vec2f) -> vec3f {
     let p = from_horizon(at);
     let cell = screen_cell(at, 0.78539816, 9.0);
@@ -153,12 +158,15 @@ fn printed(at: vec2f) -> vec3f {
         }
     }
     var c = mix(pr.ground.rgb, ink, screen_dot(tone, cell));
-    let below = p.y * pr.size.y / pr.scale;
-    if below >= 0.0 && below < 3.0 {
-        c = pr.far_ink.rgb;
-    }
-    if below >= 3.0 && below < 9.0 {
-        c = pr.sun_ink.rgb;
+    // The horizon: the screen's first two rows of dots under it print full,
+    // one in each ink. A row of a 45 degree screen lies level, and the rows
+    // are counted, so the edge stays put while the land moves. (A screen too
+    // fine for dots: bands of the same two inks.)
+    let row = select(3.0 * pr.scale, cell.pitch * 0.70710678, cell.pitch > 0.0);
+    let nth = round(cell.at.y / row) - ceil(pr.horizon * pr.size.y / row);
+    if nth == 0.0 || nth == 1.0 {
+        let edge = select(pr.sun_ink.rgb, pr.far_ink.rgb, nth == 0.0);
+        c = mix(c, edge, screen_dot(EDGE_TONE, cell));
     }
     // (Horizon off: the bare ground.)
     return mix(pr.ground.rgb, c, pr.level);

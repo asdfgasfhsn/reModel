@@ -8305,7 +8305,7 @@ impl Play {
         let params = backdrop::Params {
             size: [size[0] as f32, size[1] as f32],
             // (On the stage; the floor and sky run on to the window's edges.)
-            // (The printed ground's stripe passes between the pictures and
+            // (The printed ground's horizon passes between the pictures and
             // the words under them.)
             horizon: (screen.top() + if flat.floor_dots { 0.661 } else { horizon } * screen.height()) / window.y,
             scale: ppp * l.u,

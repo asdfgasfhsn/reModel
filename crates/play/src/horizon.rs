@@ -61,7 +61,8 @@ pub fn tint_of(kind: Option<Kind>) -> [f32; 3] {
 
 /// What the printed ground's colours are for, in `Roles`' order: the ground,
 /// a second ground (kept for another pattern; dot land has no use for it),
-/// the land, the near ridge, the far ridge with the horizon's rule, and the sun.
+/// the land, the near ridge, the far ridge with the horizon's first row of dots, and the
+/// sun (the second row's ink too).
 pub const ROLES: usize = 6;
 /// The printed ground's colour for each role, 0..1.
 pub type Roles = [[f32; 3]; ROLES];

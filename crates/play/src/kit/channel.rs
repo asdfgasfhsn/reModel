@@ -886,7 +886,7 @@ fn title_block(
         if let Some(drawing) = &c.drawing {
             let side = if narrow { 112.0 } else { 140.0 } * s;
             let at = Rect::from_min_size(pos2(x, block.center().y - side / 2.0), vec2(side, side));
-            // (In print it stands clear under the stripe, its foot where it was.)
+            // (In print it stands clear under the horizon, its foot where it was.)
             let at = if crate::look::printed() {
                 Rect::from_min_max(at.min + vec2(8.0, 16.0) * s, at.max - vec2(8.0, 0.0) * s)
             } else {

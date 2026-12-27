@@ -99,7 +99,8 @@ look; go through it before calling a look done.
 
 `printed()` in `backdrop.wgsl` draws "dot land": one 45 degree dot screen
 carries a floor that rolls towards the viewer, two ridges and a flat sun, with
-a rule along the horizon. The screen is fixed to the paper: each dot takes its
+the horizon made of the screen's own first two rows of dots, full size, one in
+each of two inks. The screen is fixed to the paper: each dot takes its
 size from the tone at its own cell's centre, so a moving tone swells and
 shrinks dots where they stand and nothing crawls (tested). Under 5 real pixels
 of pitch it is a flat mix. The cell and the dot are two functions of their own
