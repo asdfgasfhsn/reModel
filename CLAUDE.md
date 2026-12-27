@@ -28,12 +28,14 @@
   `make provenance-check` (part of `make check`) fails when a file cites
   another emulator's source; a few old docs still do and are being
   re-derived (`tools/provenance-baseline.txt`, only ever lowered).
-  One exception (owner, 2026-12-25), for steering wheel force feedback
-  only (#25): one agent may read SDL, the Linux wheel drivers and the FFB
-  Arcade Plugin, and writes a spec of facts with their sources, no code.
-  Whoever implements it works from the spec and never opens those sources
-  or the reader's files (`out/scratch/ffb-reader/`); a third agent checks
-  for copying. Emulators' code stays off-limits here too.
+  One exception (owner, 2026-12-28, widening that of 2026-12-25), for
+  steering wheel force feedback and wheel setup only: agents the owner
+  approves may read other projects' source, emulators included, and write
+  down facts (behaviour, numbers, timing), never code. A separate agent
+  checks those facts for copying. Whoever writes reModel's code sees only
+  the checked spec, never the source or the readers' notes. Facts stay
+  marked unconfirmed until our own runs support them. Everything else
+  stays clean-room.
 - When the game's behaviour contradicts MAME (confirmed by running the
   game, or from the hardware), add or update an entry in
   `docs/mame-defects.md` with evidence and a way to reproduce it, so it
