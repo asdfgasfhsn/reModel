@@ -109,7 +109,7 @@ pub(super) fn ask(
     };
     (saved.tested, saved.invert, saved.min) = (true, invert, test.floor());
     if saved.chosen_strength(false).is_none() {
-        (saved.strength, saved.strength_auto) = (Some(test.start_strength()), true);
+        (saved.strength, saved.strength_auto) = (Some(super::engine::STRENGTH_DEFAULT), true);
     }
     w(to, if invert { "Passed: this wheel's forces are reversed." } else { "Passed." })?;
     w(to, "Turn wheel force on for this wheel in Indianapolis 500? y/N")?;

@@ -169,7 +169,8 @@ impl Saved {
             "wheel_invert" => self.invert = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
             "wheel_strength_auto" => self.strength_auto = v == "yes",
-            "wheel_min" => self.min = percent(MIN_MAX).unwrap_or(0),
+            // (Releases up to 0.26 went to 20.)
+            "wheel_min" => self.min = percent(20).unwrap_or(0).min(MIN_MAX),
             // (Releases up to 0.26 had a setting for the pull to the middle.)
             "wheel_centring" => {}
             "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),

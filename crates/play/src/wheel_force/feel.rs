@@ -16,7 +16,7 @@ pub const STEP_DEGREES: f32 = 135.0 / LOCK_STEPS;
 /// that a pull next to nothing stays that.
 const EASE: (f32, f32) = (0.02, 0.10);
 /// The smallest force at most, of full and of the strength.
-pub const FLOOR_MOST: f32 = 0.15;
+const FLOOR_MOST: f32 = super::engine::MIN_MAX as f32 / 100.0;
 const FLOOR_SHARE: f32 = 1.0 / 3.0;
 /// Our damping while the board pulls to its centre, of the strength for each
 /// 100 steps a second, the board's own included. (The least with which a let

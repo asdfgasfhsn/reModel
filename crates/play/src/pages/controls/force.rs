@@ -200,8 +200,9 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         unit: "%".into(),
         named_stop: None,
     };
-    Row::new(STRENGTH, "Strength", Control::Slider(slider))
-        .help("How hard the game may push, of the wheel's full strength. The test starts it where this wheel needs it.")
+    Row::new(STRENGTH, "Strength", Control::Slider(slider)).help(
+        "How hard the game may push, of the wheel's full strength. It starts low on purpose: many wheels want more.",
+    )
 }
 
 impl Controls {
@@ -832,17 +833,8 @@ impl Controls {
             }
             Stage::Strength => {
                 s.prompt = "Wheel force is on. How strong?".into();
-                let raised = run.test().start_strength();
-                let why = if run.saved.strength_auto
-                    && raised > v.force.limits().default
-                    && run.saved.strength == Some(raised)
-                {
-                    format!(" {raised}% to start: a 15% push was not enough for this wheel.")
-                } else {
-                    String::new()
-                };
                 s.lead = pushes.unwrap_or_else(|| {
-                    format!("Try it pushes left, then right, at this strength ({} at most).{why}", percent(PULSE_MAX))
+                    format!("Try it pushes left, then right, at this strength ({} at most).", percent(PULSE_MAX))
                 });
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 s.columns = vec![

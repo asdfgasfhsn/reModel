@@ -22,7 +22,7 @@ pub struct Limits {
 }
 
 /// The one place the cap is set, for every system.
-const HERE: Limits = Limits { total: 0.60, strength: 60, default: 30 };
+const HERE: Limits = Limits { total: 0.60, strength: 60, default: 50 };
 
 impl Default for Limits {
     fn default() -> Self {
@@ -35,7 +35,7 @@ pub const STRENGTH_MAX: u8 = HERE.strength;
 
 /// The "smallest force" setting at most, percent: where the push test can put
 /// a wheel's friction ([`super::push_test::PushTest::floor`]).
-pub const MIN_MAX: u8 = 20;
+pub const MIN_MAX: u8 = 15;
 /// How fast a force may rise, in full forces a second.
 pub const SLEW: f32 = 8.0;
 /// The longest one tick counts for.

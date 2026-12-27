@@ -324,9 +324,9 @@ fn the_push_test_learns_the_floor() {
         t.floor()
     };
     use Side::{Left, Right};
-    // Still at 15, moved at 25; still at 25 too, moved at 35 (20 at most).
+    // Still at 15, moved at 25; still at 25 too, moved at 35 (15 at most).
     assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 15);
-    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 20);
+    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 15);
     // Moved at the first push, or never read: none.
     assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 0);
     assert_eq!(run(&[(0.0, None), (0.0, Some(Left)), (0.0, Some(Right))]), 0);
@@ -335,16 +335,8 @@ fn the_push_test_learns_the_floor() {
 }
 
 #[test]
-fn the_starting_strength_follows_the_push_that_moved_the_wheel() {
-    let run = |answers: &[(f32, Option<Side>)]| {
-        let mut t = PushTest::default();
-        answers.iter().for_each(|&(moved, saw)| t.answer(moved, saw));
-        t.start_strength()
-    };
-    use Side::{Left, Right};
-    assert_eq!(run(&[(-9.0, Some(Left)), (9.0, Some(Right))]), 30);
-    assert_eq!(run(&[(0.0, None), (-70.0, Some(Left)), (70.0, Some(Right))]), 40);
-    assert_eq!(run(&[(0.0, None), (1.0, None), (-9.0, Some(Left))]), 50);
+fn a_chosen_strength_is_told_from_our_own() {
+    assert_eq!(Saved::default().tune().strength, 50);
     // The player's own, and not a release's unmarked default on Windows.
     let saved = |strength, strength_auto| Saved { strength, strength_auto, ..Saved::default() };
     assert_eq!(saved(Some(20), false).chosen_strength(true), Some(20));
@@ -611,7 +603,7 @@ fn the_stop_key_holds_until_resumed() {
 
 #[test]
 fn settings_are_kept_in_devices_txt() {
-    let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_tested_reversed = no\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
+    let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_tested_reversed = no\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 20\nwheel_centring = 80\n";
     let f = DeviceFile::parse(text, "linux");
     let k = f.models.values().next().unwrap();
     let want = Saved {
@@ -621,7 +613,8 @@ fn settings_are_kept_in_devices_txt() {
         invert: true,
         strength: Some(40),
         strength_auto: false,
-        min: 5,
+        // (20 in an older release's file.)
+        min: 15,
         stop: Stop::F10,
     };
     assert_eq!(k.wheel, want);
@@ -1410,7 +1403,7 @@ fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
         0x57,
         0.0,
         false,
-        "game: force is on, strength 30%: waits for the wheel to be turned and the race to run",
+        "game: force is on, strength 50%: waits for the wheel to be turned and the race to run",
     );
     until(&mut game, 0x57, 0.1, false, "waits for the race to run");
     until(&mut game, 0x57, 0.1, true, "game: first force sent: the board has Left(7), offset 2");

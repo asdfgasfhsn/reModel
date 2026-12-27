@@ -182,10 +182,10 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 }
 
 #[test]
-fn on_windows_the_settings_start_at_30() {
+fn on_windows_the_settings_start_at_50() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!(saved(&d).strength, Some(30));
+    assert_eq!(saved(&d).strength, Some(50));
     d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
     assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
 }
@@ -198,7 +198,7 @@ fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let key = d.force.here().expect("a wheel").key;
     d.rig.j.set_wheel(key, old).unwrap();
     d.reach_strength_step();
-    assert_eq!(saved(&d).strength, Some(30));
+    assert_eq!(saved(&d).strength, Some(50));
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.act(Event::Button(1));
     let s = saved(&d);
     assert!(s.on && s.tested && !s.invert && d.force.run().is_none(), "{s:?}");
-    assert!(words(&d).contains("Wheel force on for Logitech G29, at 40%. Button 8 stops it."), "{}", words(&d));
+    assert!(words(&d).contains("Wheel force on for Logitech G29, at 50%. Button 8 stops it."), "{}", words(&d));
     assert!(d.said.contains(&Outcome::SaveDevices));
 }
 
@@ -1265,22 +1265,16 @@ fn the_focus_never_rests_on_turn_it_off_by_itself() {
 }
 
 #[test]
-fn the_strength_starts_where_the_wheel_needs_it_unless_the_player_chose() {
-    let why = |d: &mut Desk| format!("{:?}", d.screen().layout).contains("a 15% push was not enough");
-    // It moved at the first push: 30, and nothing to explain.
+fn the_strength_starts_at_50_unless_the_player_chose() {
     let mut d = desk();
     d.reach_strength_step();
-    assert_eq!(saved(&d).strength, Some(30));
-    assert!(!why(&mut d));
-    // Still at 15: 40, and said why.
+    assert_eq!(saved(&d).strength, Some(50));
     let mut d = stiff_passed(Event::Button(2));
-    assert_eq!(saved(&d).strength, Some(40));
+    assert_eq!(saved(&d).strength, Some(50));
     d.act(Event::Button(0));
     d.force_run(50);
-    assert!(why(&mut d));
     // Chosen by the player: kept by the next test.
     d.act(Event::Set("wheel-strength".into(), Value::Number(35.0)));
-    assert!(!why(&mut d));
     d.act(Event::Button(1));
     d.force_run(20);
     d.act(Event::Activate("wheel-test".into()));

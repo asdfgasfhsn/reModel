@@ -807,9 +807,9 @@ and 9.4), `sender.rs` (what is written and when),
   of the way.
 - The device opened must have the vendor and product it was taken to have. Two connected
   wheels of one model get no force.
-- Strength 30% of full to start, 60% at most; that is of everything together,
-  the pull to the middle and its damping included. A passed test starts Strength higher on a stiff wheel: 40% where 15% left it still,
-  50% where 25% did, so that a game's kicks move it (our own numbers). A strength the player
+- Strength 50% of full to start, 60% at most; that is of everything together,
+  the pull to the middle and its damping included. (Until 2026-12-28
+  it started at 30 to 50% by the push the wheel first moved at.) A strength the player
   set is kept (`wheel_strength_auto` marks reModel's own).
   Force rises at 8 full forces a second at most, falls at once.
 - **The pass is for one way round**: `wheel_tested_reversed` keeps whether the steering was
@@ -899,8 +899,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   not need.
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
-- Total 60% of full, strength 30% to start and 60% at most, as on Linux (raised from 30%
-  and 5% after the report above, which felt nothing of them). Set in `engine::Limits`. A wheel never
+- Total 60% of full, strength 50% to start and 60% at most, as on Linux. Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
 - A constant force is the only effect ever made. The driver's spring is not used: how a driver
   applies one is not known, and it cannot be the board's.

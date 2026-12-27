@@ -1435,15 +1435,14 @@ your thumbs outside the spokes, and keep children and pets away from it.
      **I felt nothing**. A push that moved it is repeated at its own strength. A push that
      could not be sent is repeated, not asked about. If the wheel never moves, the test
      ends and says what to check. If it stayed still at one strength and moved at the next,
-     the game's weak kicks start at the still one (15% for 15 and 25, 20% at most), to
+     the game's weak kicks start at the still one (15% at most), to
      help them be felt; the game's strongest is still your Strength, and nothing goes over it.
    - **Stop key**: force is now on, and F10 stops it. The wheel pushes to the left at the
      strength that moved it, for ten seconds at most: press F10, or a key or wheel button
      you would rather use. **Next** keeps F10. If the game already uses what you press,
      you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work
      the menus and are not taken.
-   - **Strength**: 30% to start if the wheel moved at the first push, 40% if that 15% push
-     was not enough, 50% if it needed 35%; 60% at most. A strength you set yourself is kept
+   - **Strength**: 50% to start, 60% at most. A strength you set yourself is kept
      when you test again. **Try it** pushes each way at the strength
      chosen, but never over 35%, the test's strongest push. F10 ends a push here without
      turning force off. **Keep it on** closes the test.
@@ -1491,8 +1490,7 @@ contact the wheel only centres.
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
 switch away. It sends at most 60% of the wheel's strength, the pull to the middle included,
-and starts at **Strength 30% (40 or 50 where the test found the wheel stiff)**: raise it in small
-steps. The test does not try the pull to the middle: hands on the wheel in your first race. reModel asks the wheel's own autocentre off while it
+and starts at **Strength 50%**. The test does not try the pull to the middle: hands on the wheel in your first race. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
 killed it may stay off until reModel next starts. Force stops until reModel is restarted,
@@ -1517,7 +1515,7 @@ From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`)
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
 wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move),
+wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..15` (smallest force, percent: the test sets it to where the wheel begins to move),
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 

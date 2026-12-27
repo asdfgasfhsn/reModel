@@ -401,7 +401,7 @@ impl FirstRun {
                 self.saved.invert = invert;
                 self.saved.min = self.test.floor();
                 if self.saved.strength.is_none() || self.saved.strength_auto {
-                    (self.saved.strength, self.saved.strength_auto) = (Some(self.test.start_strength()), true);
+                    (self.saved.strength, self.saved.strength_auto) = (Some(super::engine::STRENGTH_DEFAULT), true);
                 }
                 log(&match self.saved.min {
                     0 => "weak kicks: sent as they are (no push was seen to leave the wheel still)".into(),

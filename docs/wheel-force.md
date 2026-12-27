@@ -49,8 +49,7 @@ wheel ("It swings by itself", below).
 ## How strong
 
 **Strength** is the most the wheel is ever pushed with, as a part of what it can do. It
-starts at 30%, or higher if the test found that your wheel needs more to move at all, and
-goes to 60%. The wall and the road stay under it: at 50% they are a quarter or so of what
+starts at 50% and goes to 60%. The wall and the road stay under it: at 50% they are a quarter or so of what
 the wheel can do.
 
 Gear driven wheels such as the G29 do not move at all below some 15% of their force. The
@@ -110,6 +109,6 @@ whether the force had to be reduced.
 On Linux `remodel-play --wheel-force-test` (`make wheel-test`) runs the test,
 `--wheel-force off|on` overrides the setting for one run, and `--ff-log FILE` writes what
 the wheel was sent. Settings are kept for each wheel model in `devices.txt`: `wheel_force`,
-`wheel_strength` (0 to 60), `wheel_min` (the smallest force, 0 to 20, found by the test) and
+`wheel_strength` (0 to 60), `wheel_min` (the smallest force, 0 to 15, found by the test) and
 `wheel_stop`. `wheel_centring` of earlier versions is no longer used: the pull to the
 middle is the board's own now, and Strength sets it with the rest.
