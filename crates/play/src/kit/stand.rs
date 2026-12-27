@@ -34,8 +34,23 @@ pub struct Shot {
     pub state: ShotState,
 }
 
+/// The paper round the screen in a printed look.
+pub(crate) fn screen_mount(s: f32) -> f32 {
+    if crate::look::printed() {
+        8.0 * s
+    } else {
+        0.0
+    }
+}
+
+/// The screen in the frame the game page's window has.
 pub(crate) fn screen_figure(shot: Shot) -> DrawFigure {
-    Box::new(move |p, r, _| {
+    Box::new(move |p, at, s| {
+        let printed = crate::look::printed();
+        if printed {
+            p.rect_filled(at, 0.0, pal().panel);
+        }
+        let r = at.shrink(screen_mount(s));
         p.rect_filled(r, 0.0, Color32::BLACK);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         p.image(shot.texture, r, uv, Color32::WHITE);
@@ -43,6 +58,8 @@ pub(crate) fn screen_figure(shot: Shot) -> DrawFigure {
             let clipped = p.with_clip_rect(r);
             crate::bezel::paint_at(&clipped, art, r.min, rect, pic, shot.width, shot.width / r.width());
         }
+        let edge = if printed { pal().screen_edge } else { super::pen::white(60) };
+        p.rect_stroke(r, 0.0, Stroke::new(1.0 * s, edge), egui::StrokeKind::Outside);
     })
 }
 

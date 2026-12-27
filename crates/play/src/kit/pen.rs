@@ -29,6 +29,17 @@ pub fn white(a: u8) -> Color32 {
     pal().light(a)
 }
 
+/// The ink that reads on `fill`, on a printed ground: the navy on a light
+/// one, the paper on a dark one.
+pub fn on(fill: Color32) -> Color32 {
+    let light = 0.299 * f32::from(fill.r()) + 0.587 * f32::from(fill.g()) + 0.114 * f32::from(fill.b());
+    if light > 140.0 {
+        pal().ground
+    } else {
+        pal().text
+    }
+}
+
 /// Channels: behind a picture that isn't there yet.
 pub const SCREEN_BEHIND: Color32 = Color32::BLACK;
 /// A save's own picture, drawn as it is.

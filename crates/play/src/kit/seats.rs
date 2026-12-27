@@ -8,8 +8,18 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{Page, SeatCard, SeatsPage};
 use super::{bar, hints, page, parts, rows, Cx};
-use crate::look::pal;
-use egui::{pos2, vec2, Id, Rect, Ui};
+use crate::look::{pal, printed};
+use egui::{pos2, vec2, Color32, Id, Rect, Ui};
+
+/// Seat `i`'s colour: in print one of the look's inks (red, yellow, paper
+/// and the navy's tint), its number standing in it too; else `own`.
+pub fn seat_ink(i: usize, own: Color32) -> Color32 {
+    if !printed() {
+        return own;
+    }
+    let _ground = crate::look::on_ground();
+    [pal().block, pal().yellow, pal().text, pal().text_dim][i]
+}
 
 /// The button's name, for [`super::Kit::focus`].
 pub const GO: &str = "seats-go";
@@ -81,10 +91,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, hint: hints::Bar, fu
     let n = v.seats.len();
     // The rows of every card on the same lines.
     let lines = v.seats.iter().map(|c| c.rows.len()).max().unwrap_or(0);
-    for (card, r) in v.seats.iter().zip(places(n, body, span, full.center().x, s)) {
+    for (i, (card, r)) in v.seats.iter().zip(places(n, body, span, full.center().x, s)).enumerate() {
+        // (The one card of a one-player game is no seat among several.)
+        let number = (n > 1).then_some(i + 1);
         match n {
-            1 | 2 => tall(cx, ui, card, r, lines, n == 1),
-            _ => wide(cx, ui, card, r),
+            1 | 2 => tall(cx, ui, card, number, r, lines, n == 1),
+            _ => wide(cx, ui, card, number, r),
         }
     }
     let w = Pen::new(ui, s, cx.log).width(&v.button, look(grid::TEXT, Face::Semi, pal().text)) + 40.0 * s;
@@ -103,7 +115,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, hint: hints::Bar, fu
 
 /// A card's ground, and the line that says whose it is: the seat's colour as
 /// a small square, the place, the player. `head`: how high the line is.
-fn header(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, r: Rect, head: f32) {
+fn header(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, head: f32) {
     let s = cx.s;
     let x = r.left() + grid::NAME_PAD * s;
     let edge = r.right() - grid::NAME_PAD * s;
@@ -112,12 +124,19 @@ fn header(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, r: Rect, head: f32) {
         pen.fill(r, grid::RADIUS, pen::white(10));
     }
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
-    let side = 12.0 * s;
+    // (Print's inks sit close: the seat's number is in its square too.)
+    let number = number.filter(|_| printed());
+    let side = if number.is_some() { 24.0 } else { 12.0 } * s;
     let mid = r.top() + head * s / 2.0;
     let square = Rect::from_min_size(pos2(x, mid - side / 2.0), vec2(side, side));
     pen.fill(square, grid::SMALL, card.colour);
+    if let Some(number) = number {
+        let l = look(grid::TEXT, Face::Title, pen::on(card.colour));
+        let base = pen.centre_baseline(mid, grid::TEXT);
+        pen.text(&number.to_string(), l, At::Centre, square.center().x, base, None, Role::Other, square);
+    }
     let base = pen.centre_baseline(mid, grid::NAME_SIZE);
-    let l = look(grid::NAME_SIZE, Face::Semi, pal().text);
+    let l = look(grid::NAME_SIZE, Face::heading(), pal().text);
     let room = (edge - square.right()) * 0.66;
     let end = pen.text(&card.place, l, At::Left, square.right() + 10.0 * s, base, Some(room), Role::Name, r).1;
     let l = look(grid::TEXT, Face::Regular, pal().text_dim);
@@ -172,10 +191,10 @@ fn under_name(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, x: f32, top: f32, room:
 }
 
 /// One or two seats: the device over the rows, which stand at the foot.
-fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, r: Rect, lines: usize, one: bool) {
+fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, lines: usize, one: bool) {
     let s = cx.s;
     const HEAD: f32 = 52.0;
-    header(cx, ui, card, r, HEAD);
+    header(cx, ui, card, number, r, HEAD);
     let row_h = Style::Page.height() * s;
     let gap = grid::ROW_GAP * s;
     let rows_h = lines as f32 * (row_h + gap);
@@ -200,12 +219,12 @@ const WIDE_ROW: f32 = 38.0;
 /// A card of the two-by-two: the device at the left, its name on up to two
 /// lines, and the rows stacked at the right with the first on the name's line.
 /// Cards stand above each other in any window.
-fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, r: Rect) {
+fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect) {
     let s = cx.s;
     const HEAD: f32 = 44.0;
     /// The rows' column.
     const ROWS: f32 = 252.0;
-    header(cx, ui, card, r, HEAD);
+    header(cx, ui, card, number, r, HEAD);
     let x = r.left() + grid::NAME_PAD * s;
     let rows_left = r.right() - (ROWS + 4.0) * s;
     let room = rows_left - x - 8.0 * s;

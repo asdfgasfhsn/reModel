@@ -87,10 +87,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     cx.foot = body_bottom;
     let x = list.x_range();
     let slip = crate::look::sheet();
-    if slip.is_some() {
-        let r = Rect::from_x_y_ranges(x, y - 8.0 * s..=body_bottom - 4.0 * s);
-        ui.painter().rect_filled(r, 0.0, pal().ground);
-    }
+    // (Filled once the rows are measured: a short page's sheet is short.)
+    let paper = slip.is_some().then(|| (ui.painter().add(egui::Shape::Noop), pal().ground, y - 8.0 * s));
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
         let line = Rect::from_x_y_ranges(x, y..=y + grid::SUB_H * s);
         sub_line(cx, ui, page, line);
@@ -107,6 +105,12 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         });
     });
     drop(slip);
+    if let Some((shape, colour, top)) = paper {
+        let rows = ui.data(|d| d.get_temp::<(f32, f32)>(Id::unique(("remodel-list", "kit-list"))));
+        let end = rows.map_or(body_bottom, |(content, _)| area.top() + content + 8.0 * s);
+        let r = Rect::from_x_y_ranges(x, top..=end.min(body_bottom - 4.0 * s));
+        ui.painter().set(shape, egui::epaint::RectShape::filled(r, 0.0, colour));
+    }
     if let Some(panel) = panel {
         let r = Rect::from_x_y_ranges(panel.x_range(), top + 18.0 * s..=foot);
         ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {

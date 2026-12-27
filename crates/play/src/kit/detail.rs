@@ -146,8 +146,12 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     if let Some(game) = page.from_game.as_deref() {
         if game.stage {
             let shape = game.window.max(0.5);
-            let tall = (w / shape).min((r.height() * 0.62).max(120.0 * s));
-            let at = Rect::from_min_size(pos2(r.left(), y), vec2(w.min(tall * shape), tall));
+            // (The screen is mounted as the game page's window is, its
+            // picture in the window's own shape inside the mount.)
+            let mount = if game.screen { super::stand::screen_mount(s) } else { 0.0 };
+            let tall = ((w - 2.0 * mount) / shape).min((r.height() * 0.62).max(120.0 * s));
+            let size = vec2((w - 2.0 * mount).min(tall * shape), tall) + vec2(2.0, 2.0) * mount;
+            let at = Rect::from_min_size(pos2(r.left(), y), size);
             if let Some(draw) = &cx.st.figure {
                 draw(ui.painter(), at, s);
             }
@@ -155,8 +159,8 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             // the box's size.)
             if game.screen {
                 ui.data_mut(|d| {
-                    d.insert_temp(super::stand::screen_box_id(), at.size());
-                    d.insert_temp(super::front::window_size_id(), at.size());
+                    d.insert_temp(super::stand::screen_box_id(), at.shrink(mount).size());
+                    d.insert_temp(super::front::window_size_id(), at.shrink(mount).size());
                 });
             }
             cx.figure = Some(at);

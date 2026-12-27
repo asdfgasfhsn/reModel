@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::kit::spec::{Layout, List, ListItem, Over, Row, Screen, SeatCard, SeatDevice, SeatsPage};
-use crate::kit::{Event, Input, Kit, Source};
+use crate::kit::{seat_ink, Event, Input, Kit, Source};
 use crate::seats::{self, Seats, Who};
 use std::time::Duration;
 
@@ -80,7 +80,7 @@ fn rumble_card<I: Copy + PartialEq>(seats: &Seats<I>) -> SeatCard {
     SeatCard {
         place: "Rumble".into(),
         player: String::new(),
-        colour: SEAT_COLORS[0],
+        colour: seat_ink(0, SEAT_COLORS[0]),
         device,
         ask: ("The controller in use".into(), "Press a button on one to keep the rumble there.".into()),
         rows,
@@ -217,7 +217,7 @@ impl PlayersScreen {
         SeatCard {
             place: self.place(i, view.stacked).to_string(),
             player: format!("Player {}", i + 1),
-            colour: SEAT_COLORS[i],
+            colour: seat_ink(i, SEAT_COLORS[i]),
             device,
             ask,
             rows,

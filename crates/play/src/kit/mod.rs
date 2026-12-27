@@ -60,6 +60,7 @@ mod tests;
 pub mod together;
 
 pub use event::{Event, Input, Press, Value};
+pub use seats::seat_ink;
 pub use spec::{Layout, Over, Screen, Toast};
 pub use state::{Source, HOLD_BACK};
 /// Where a test's pointer finds things.

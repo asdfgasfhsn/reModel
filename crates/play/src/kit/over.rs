@@ -24,6 +24,8 @@ pub fn answer_id(i: usize) -> Id {
 }
 
 pub(super) fn dim(ui: &Ui, screen: Rect) {
+    // (A printed page's own ground is its paper: the dim is the navy's.)
+    let _ground = crate::look::on_ground();
     let dark = pal().ground_at(153);
     crate::stage::ground(ui.painter()).rect_filled(crate::stage::to_window(ui.ctx(), screen), 0.0, dark);
 }
