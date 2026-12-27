@@ -19,6 +19,8 @@ fn frame_name(file: &str) -> String {
                 "kind-gun" => "Gun cabinet",
                 name => name,
             };
+            // (Three inks' own: "three inks driving".)
+            let name = name.replacen("three", "Three", 1);
             format!("{name} (built-in)")
         }
     }
@@ -213,8 +215,8 @@ mod tests {
             auto_bezel(None, would_take(&files, Some(Kind::Racing), look).as_deref(), true)
         };
         let driving = format!("{}kind-driving", crate::bezel_frame::BUILT_IN);
-        assert_eq!(name(&[&driving], Look::ThreeInks), "Auto: three inks driving (built-in)");
-        assert_eq!(name(&[], Look::ThreeInks), "Auto: three inks driving (built-in)");
+        assert_eq!(name(&[&driving], Look::ThreeInks), "Auto: Three inks driving (built-in)");
+        assert_eq!(name(&[], Look::ThreeInks), "Auto: Three inks driving (built-in)");
         assert_eq!(name(&["mine.png", &driving], Look::ThreeInks), "Auto: mine.png");
         assert_eq!(name(&[&driving], Look::default()), "Auto: Driving cabinet (built-in)");
         assert_eq!(name(&[], Look::default()), "Auto: side art");
