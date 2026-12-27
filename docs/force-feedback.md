@@ -37,7 +37,7 @@ board is **[unconfirmed]** throughout: nothing here was measured on a cabinet.
 | Set | Output | Rate | Observed |
 |---|---|---|---|
 | `stcc` | wheel board, reg 4 | exactly 1 write per frame (10,327 of 10,327 frames) [observed] | Boot `0x00`, then `0x30` attract/menus, `0x34` select screens, `0x38` racing and centred (about 40% of race frames). While racing `0x51`-`0x57` and `0x61`-`0x67` interleaved with `0x38`. |
-| `indy500` | wheel board, reg 4 | 1 per frame (8,470 frames; one frame with 2) [observed] | Menus: a repeating cycle `0xA0`, `0x35`, `0xB0` every 4 frames (a calibration or self-test sequence, **[unconfirmed]**), `0x30`, `0x40`. Racing: `0x50`-`0x54` and `0x60`-`0x64`. |
+| `indy500` | wheel board, reg 4 | 1 per frame (8,470 frames; one frame with 2) [observed] | Racing: a cycle of 4 frames, `0xB0`, `0xA0`, `0x35`, `0x35`, broken by `0x50`-`0x54` and `0x60`-`0x64` at walls and cars (corrected 2026-12-28: this was taken for the menus'; they send `0x01`, `0x03`, `0x07`, `0x10`, `0x30`, `0x71`). |
 | `srallyc` | reg 4, no board modelled | 1 per frame (10,275 writes) [observed] | Idle `0xC0` (most frequent in a centred race), `0x00` and `0x7E` in boot and menus, `0xC1`-`0xCF` and `0x80`-`0x91` while racing. |
 | `daytona` | reg 17, no board modelled | sparse: 62 writes in 8,986 frames, 113 in a second run [observed] | `0x01` idle, `0x03` at boot, `0x38`-`0x3C`, `0x52`/`0x53`/`0x42` around race start, then slow staircases `0x20`-`0x27` in steps of one every 8-20 frames while the wheel was held over, and `0x39`/`0x3A`/`0x53` toggles. Not per-frame, so a different kind of protocol (a queue: `docs/games/daytona.md`) |
 | `manxtt` | motion slider platform, reg 4 | 1 per frame (10,297 writes) [observed] | `0x3D` start-up check, then 1,500 changes over a run drawn from ~12 high-nibble values (`0xAB`, `0xC9`, `0xD7`, `0xDF`, `0xE?`...). This moves the cabin (lean), not a wheel. |
@@ -54,8 +54,9 @@ wheel counted as left, centre or right when written) gave, for `stcc`:
 - wheel held right (`0xE0`): `0x51`-`0x57` (`0x5x`) 601 writes, `0x38` 230;
 - centred: mostly `0x38`, with `0x34` and a few `0x6x`/`0x5x`.
 
-`indy500` is the same split: left gave `0x61`-`0x64`, right `0x51`-`0x54`
-(the 4-bit high nibble tells the side, the low 3 bits a level 0-7).
+`indy500` was read the same way here, wrongly: held at 11 positions of the wheel it sends no
+`0x5x` or `0x6x` until the car touches something (2026-12-28). The side is the wall's or the
+other car's, not the wheel's (section 7.3).
 
 Reading **[unconfirmed]**: high nibble `0x5` and `0x6` are a direction, the
 low three bits a strength, `0x38` (bit 3 set) "enabled, no force", `0x30`
@@ -538,7 +539,7 @@ picked, 0 upwards (table at `0x3CD60`; all six recorded):
 |---|---|---|
 | `0x1n` | SPRING [named] | |
 | `0x2n` | CLUTCH [named] | |
-| `0x3n` | CENTERING [named] | `stcc`'s output test: CENTERING LEVEL 1-8 sends `0x30`-`0x37`; `indy500`'s: levels 1-7 send `0x38`-`0x3E` [named] |
+| `0x3n` | CENTERING [named] | `stcc`'s output test: CENTERING LEVEL 1-8 sends `0x30`-`0x37`; `indy500`'s: level 0 sends `0x10`, 1-8 `0x38`-`0x3F` [named] |
 | `0x4n` | UNCENTERING [named] | |
 | `0x5n` | ROLL LEFT [named] | |
 | `0x6n` | ROLL RIGHT [named] | |
@@ -604,7 +605,10 @@ The cycle `0xA0`, `0x35`, `0xB0` that section 1 took for a menu's self-test is n
 There is no cornering force: only the centring and the kicks. The sides of the kicks also swap with the sign of `0x53C708`
 (always positive in these runs) [code; unconfirmed what it is]. `0xAn` and `0xBn`
 have no name anywhere; that they are a second and third layer (friction, vibration?) set beside the centring
-is [unconfirmed]. `0x73` appears for 39 frames before the race.
+is [unconfirmed]. `0x73` is sent for 40 frames
+before the rolling start, `0x71` for one frame as the selection starts, `0x07` around it, and
+`0x0A`, `0x98`, `0xC0`, `0x10` once each at boot (frames 593 to 603). What the steering board makes of them all is
+section 9.
 
 ### 7.4 Sega Rally Championship (register 4, every frame)
 
