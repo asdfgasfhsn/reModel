@@ -4,8 +4,8 @@
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{look, At, Face, Pen};
-use super::spec::{Page, Row};
-use super::{bar, detail, hints, parts, Cx, Event};
+use super::spec::{self, Page, Row};
+use super::{bar, detail, hints, marquee, parts, Cx, Event, Source};
 use crate::focus::LIST_PAD;
 use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
@@ -55,8 +55,18 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     crate::look::page_ground(&crate::stage::ground(ui.painter()), ground);
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
-    section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
-    let (mut list, mut panel) = columns(screen, s, page.stage);
+    let from_game = page.from_game.as_deref();
+    let top = match from_game {
+        Some(game) => game_bars(cx, ui, page, game, screen),
+        None => {
+            section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
+            top
+        }
+    };
+    let (mut list, mut panel) = match from_game {
+        Some(_) => game_columns(screen, s),
+        None => columns(screen, s, page.stage),
+    };
     // At 4:3 there is no panel, but a tall picture (a cover) still stands
     // beside the rows: what it shows is what they change.
     let beside = panel.is_none() && detail::tall(cx, page);
@@ -69,8 +79,11 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
     let under_tabs = page.sub_page.is_some() || !page.sub_tabs.is_empty();
     let list_top = y + if under_tabs { (grid::SUB_H + 8.0) * s } else { 0.0 };
-    let body_bottom =
-        if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, (list_top, foot)) } else { foot };
+    let body_bottom = if cx.narrow && from_game.is_none() {
+        detail::narrow_foot(cx, ui, page, row, list, screen, (list_top, foot))
+    } else {
+        foot
+    };
     cx.foot = body_bottom;
     let x = list.x_range();
     let slip = crate::look::sheet();
@@ -108,6 +121,48 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         let r = Rect::from_min_max(pos2(still.left(), foot), still.max);
         bar::hint_bar(cx, ui, r, grid::frame(still, s), hint.hints, &hint.note);
     }
+}
+
+/// The rows' column and the panel of a game's settings page: both at every
+/// width, the panel's picture being what the rows change.
+pub fn game_columns(screen: Rect, s: f32) -> (Rect, Option<Rect>) {
+    let (left, right) = grid::frame(screen, s);
+    let pad = (LIST_PAD * s).round();
+    let rows = left - grid::NAME_PAD * s;
+    let room = (right - rows) / s;
+    let list = (room * 0.47).clamp(430.0, grid::LIST_W.max(430.0)).min(room * 0.55);
+    let panel = Rect::from_x_y_ranges(rows + (list + grid::COLUMN_GAP_MIN) * s..=right, screen.y_range());
+    (Rect::from_x_y_ranges(rows - pad..=rows + list * s + pad, screen.y_range()), Some(panel))
+}
+
+/// The header "B Games > NAME > Game settings" and the chapters' tabs under
+/// it; returns where the page's body starts.
+fn game_bars(cx: &mut Cx, ui: &mut Ui, page: &Page, game: &spec::FromGame, screen: Rect) -> f32 {
+    let s = cx.s;
+    let back = match cx.st.source {
+        Source::Pad => bar::Cap::B,
+        Source::Keys => bar::Cap::Key("Esc"),
+    };
+    if marquee::crumb(cx.log, ui, s, screen, game.logo, (&back, game.home), (&game.game, Some(&page.heading))) {
+        cx.out.push(Event::Back);
+    }
+    let (left, right) = grid::frame(screen, s);
+    let under = pos2(screen.left(), screen.top() + (marquee::HEADER_H + 8.0) * s);
+    let tabs = Rect::from_min_size(under, vec2(screen.width(), grid::SUB_H * s));
+    let (_, chosen) = bar::tabs(cx, ui, "section", &page.sections, page.section, left, tabs, false);
+    if let Some(i) = chosen {
+        cx.out.push(Event::Section(i));
+    }
+    let head = Rect::from_min_size(screen.min, vec2(screen.width(), marquee::HEADER_H * s));
+    let _band = crate::look::band();
+    let mut pen = Pen::new(ui, s, cx.log);
+    let l = look(grid::TEXT, Face::Regular, pal().text_dim);
+    let base = pen.centre_baseline(head.center().y, grid::TEXT);
+    // (Where the path leaves no room for it, it goes unsaid.)
+    if !cx.narrow || page.who.len() < 16 {
+        pen.text(&page.who, l, At::Right, right, base, None, Role::Other, head);
+    }
+    tabs.bottom() - 10.0 * s
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.

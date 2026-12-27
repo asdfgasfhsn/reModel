@@ -329,7 +329,8 @@ pub(super) fn header(state: &mut State, log: &mut Log, ui: &mut Ui, s: f32, full
 }
 
 /// The header over a game's page: the logo, "B Games › Title" where the
-/// plates stand, and the rail. True when "Games" was clicked.
+/// plates stand, and the rail (`then`: a further step, "Game settings"). True
+/// when what Back goes to was clicked.
 pub(super) fn crumb(
     log: &mut Log,
     ui: &mut Ui,
@@ -337,7 +338,7 @@ pub(super) fn crumb(
     full: Rect,
     logo: Option<(TextureId, f32)>,
     (back, home): (&Cap, &str),
-    title: &str,
+    (title, then): (&str, Option<&str>),
 ) -> bool {
     let paper = pal().ground;
     let ink = pal().text;
@@ -359,7 +360,20 @@ pub(super) fn crumb(
     pen.arrow(x, mid, 1.0, pal().text_dim);
     x += 20.0 * s;
     let l = look(18.0, Face::Title, pal().text);
-    pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
+    match then {
+        None => {
+            pen.text(title, l, At::Left, x, base, Some(right - x), Role::Value, band);
+        }
+        Some(then) => {
+            // (The name gives way first, then the step.)
+            let room = (right - x - 30.0 * s - pen.width(then, l)).max(0.0);
+            let (_, end) = pen.text(title, dim, At::Left, x, base, Some(room), Role::Value, band);
+            x = end + 10.0 * s;
+            pen.arrow(x, mid, 1.0, pal().text_dim);
+            x += 20.0 * s;
+            pen.text(then, l, At::Left, x, base, Some((right - x).max(0.0)), Role::Other, band);
+        }
+    }
     let across = crate::stage::to_window(&ctx, band).x_range();
     if printed() {
         let across = crate::stage::to_window(&ctx, band).x_range();

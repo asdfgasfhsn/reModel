@@ -1,0 +1,87 @@
+//! A game's settings opened from its page: a page of its own under that
+//! page's header, the rows at the left and at the right what the chapter is
+//! about.
+
+use std::sync::Arc;
+
+use egui::TextureId;
+
+use super::{title, Section};
+use crate::drawing::Drawing;
+use crate::kit::spec::{FromGame, Page};
+use crate::kit::stand::{drawing_figure, poster_figure, seats_figure};
+use crate::kit::{poster, DrawFigure};
+use crate::menu::View;
+
+/// What the launcher knows of the page the settings were opened from.
+#[derive(Clone)]
+pub struct Opened {
+    /// The place that page goes back to: "Games", "Together".
+    pub home: &'static str,
+    /// The logo and its width over its height.
+    pub logo: Option<(TextureId, f32)>,
+    /// The window's width over its height.
+    pub window: f32,
+    /// Each of the cabinet's seats, and who holds it ("" for nobody).
+    pub seats: Vec<String>,
+    /// The game's cabinet, drawn.
+    pub drawing: Option<Arc<Drawing>>,
+}
+
+/// The settings shown are one game's, opened from its page (not over it
+/// running).
+pub(super) fn applies(view: &View) -> bool {
+    view.system.is_none() && view.playing.is_none() && !view.running && view.game.is_some()
+}
+
+/// Make `page` that page; returns what draws the box at the right (Controls
+/// keeps its own figure).
+pub(super) fn dress(
+    section: Section,
+    page: &mut Page,
+    view: &View,
+    opened: &Opened,
+    art: Option<poster::Tile>,
+    note: String,
+) -> Option<DrawFigure> {
+    let game = view.game?;
+    // (The box shows the picture, and the rows' own titles stand.)
+    page.sheet = None;
+    page.preview = None;
+    page.heading = "Game settings".into();
+    page.who = "Only this game".into();
+    for group in &mut page.groups {
+        match group.title.as_deref() {
+            Some("Style") => group.title = Some("Look".into()),
+            Some("Volume") => group.title = Some("Sound".into()),
+            _ => {}
+        }
+    }
+    let name = title(view).unwrap_or(game.title).to_string();
+    let (figure, caption): (Option<DrawFigure>, String) = match section {
+        Section::Controls => (None, String::new()),
+        Section::Cabinet => {
+            let cabinet = match game.cabinet {
+                romset::Cabinet::Special => String::new(),
+                c => format!("{} cabinet. ", c.name()),
+            };
+            let figure = match opened.drawing.clone() {
+                Some(drawing) => drawing_figure(drawing),
+                None => poster_figure(art, name.clone()),
+            };
+            (Some(figure), format!("{cabinet}{note}"))
+        }
+        Section::Players => (Some(seats_figure(opened.seats.clone())), "Who plays from where.".into()),
+        Section::Cheats => (Some(poster_figure(art, name.clone())), super::esc::CHEATS_LEAD.into()),
+        _ => (Some(poster_figure(art, name.clone())), note),
+    };
+    page.from_game = Some(Box::new(FromGame {
+        logo: opened.logo,
+        home: opened.home,
+        game: name,
+        window: opened.window,
+        stage: figure.is_some(),
+        caption,
+    }));
+    figure
+}

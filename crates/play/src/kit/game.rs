@@ -109,7 +109,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, 
         Source::Pad => Cap::B,
         Source::Keys => Cap::Key("Esc"),
     };
-    if marquee::crumb(cx.log, ui, s, screen, page.logo, (&back, page.home), &page.title) && !page.covered {
+    if marquee::crumb(cx.log, ui, s, screen, page.logo, (&back, page.home), (&page.title, None)) && !page.covered {
         cx.out.push(Event::Back);
     }
 

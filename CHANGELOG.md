@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Game settings from a game's page is a page of its own**: the chapters are tabs along the top, the rows are at the left and what they are about at the right, with nothing dimmed behind. Over a paused game it is the sheet it was.
 - **Three inks has its own controller drawings**, printed in cream and navy, on the Controls pages; the chosen part is marked in red.
 - Showcase no longer says "Not played yet": a game never played has nothing at the right, and a version choice on its own sits after the game's details.
 - The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.

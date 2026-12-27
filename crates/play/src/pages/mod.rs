@@ -14,6 +14,7 @@
 //! the game until the live dock takes over, and go away with it (stage K5).
 //! A setting's one home is its row here.
 
+mod beside;
 pub(crate) mod controls;
 mod esc;
 mod find;
@@ -23,6 +24,7 @@ mod save;
 #[cfg(test)]
 mod save_tests;
 mod screen;
+pub use beside::Opened;
 pub use screen::bezel_now;
 mod sound;
 mod speed;
@@ -624,6 +626,8 @@ pub struct Pages {
     undo: Vec<crate::settings::scoped::Saved>,
     /// The poster of the game whose settings are up, from the launcher.
     pub sheet_art: Option<poster::Tile>,
+    /// The game's page the settings were opened from, from the launcher.
+    pub opened_from: Option<beside::Opened>,
     /// An event a test hands the screen.
     #[cfg(test)]
     replay: Option<Event>,
@@ -1319,7 +1323,7 @@ impl Pages {
         if self.filters {
             screen.over = Some(Over::List(picture::filter_list(settings.shader, view.game)));
         }
-        self.kit.set_figure(figure.map(|f| {
+        let mut drawn = figure.map(|f| {
             // (The art is loaded once.)
             let art = f.art.and_then(|a| {
                 let new =
@@ -1327,14 +1331,22 @@ impl Pages {
                 self.art.entry((a, crate::look::printed())).or_insert_with(new).as_ref().map(|t| t.id())
             });
             Box::new(move |p: &egui::Painter, r, s| f.draw(p, r, s, art)) as crate::kit::DrawFigure
-        }));
+        });
         if let Layout::Page(p) = &mut screen.layout {
             note_link(self.section, p, view);
         }
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
-            sheet(self.section, p, view, self.sheet_art.clone(), self.cabinet.waits());
+            match &self.opened_from {
+                Some(opened) if beside::applies(view) => {
+                    let note = sheet_note(self.section, view, self.cabinet.waits());
+                    let box_ = beside::dress(self.section, p, view, opened, self.sheet_art.clone(), note);
+                    drawn = drawn.or(box_);
+                }
+                _ => sheet(self.section, p, view, self.sheet_art.clone(), self.cabinet.waits()),
+            }
         }
+        self.kit.set_figure(drawn);
         // Compare's divider over the picture, under the dock.
         match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
             Some(_) => {
@@ -1968,21 +1980,7 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     if !controls {
         page.groups = groups;
     }
-    let cabinet = section == Section::Cabinet;
-    let own = view.inherit.map_or(0, |i| {
-        let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
-        KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
-    });
-    let note = match own {
-        _ if cabinet && waits => "The changes are used when the game starts again.".into(),
-        _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
-        _ if cabinet => {
-            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
-        }
-        0 => "Everything here follows Settings.".into(),
-        1 => "1 setting is this game's own. The rest follow Settings.".into(),
-        n => format!("{n} settings are this game's own. The rest follow Settings."),
-    };
+    let note = sheet_note(section, view, waits);
     let banner = match section {
         Section::Cheats => esc::CHEATS_LEAD,
         _ => "",
@@ -1996,6 +1994,27 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
         note,
         banner: banner.into(),
     }));
+}
+
+/// What a game's settings say of where their values come from.
+fn sheet_note(section: Section, view: &View, waits: bool) -> String {
+    let Some(game) = view.game else { return String::new() };
+    let controls = section == Section::Controls;
+    let cabinet = section == Section::Cabinet;
+    let own = view.inherit.map_or(0, |i| {
+        let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
+        KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
+    });
+    match own {
+        _ if cabinet && waits => "The changes are used when the game starts again.".into(),
+        _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
+        _ if cabinet => {
+            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
+        }
+        0 => "Everything here follows Settings.".into(),
+        1 => "1 setting is this game's own. The rest follow Settings.".into(),
+        n => format!("{n} settings are this game's own. The rest follow Settings."),
+    }
 }
 
 /// The game the settings are for.

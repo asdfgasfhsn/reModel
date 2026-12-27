@@ -7315,6 +7315,7 @@ impl Play {
                 _ if !self.menu.open => self.menu.pages.cabinet.close(),
                 _ => {}
             }
+            self.menu.pages.opened_from = None;
             self.menu.pages.sheet_art = match (&self.gpu, playing.filter(|_| self.menu.open && !self.menu.system)) {
                 (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
                 _ => None,
@@ -8515,6 +8516,15 @@ impl Play {
         }
         self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
             (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
+            _ => None,
+        };
+        self.menu.pages.opened_from = match (&self.gpu, game.filter(|_| self.menu.open)) {
+            (Some(gpu), Some(g)) => {
+                let mut opened = self.launcher.opened_from(&gpu.overlay.ctx, g);
+                let held = |n| self.seats.describe(n).map_or_else(String::new, |d| d.0);
+                opened.seats = (0..seats::cabinet_players(&g.controls)).map(held).collect();
+                Some(opened)
+            }
             _ => None,
         };
         let mut pad = std::mem::take(&mut self.navs);

@@ -967,6 +967,20 @@ impl Launcher {
         self.small_logo.as_ref().map(|(_, t)| t.clone())
     }
 
+    /// What a page opened from the game's page shows of where it came from:
+    /// the place it goes back to, the header's logo and `game`'s cabinet.
+    pub fn opened_from(&mut self, ctx: &egui::Context, game: &'static romset::Game) -> crate::pages::Opened {
+        let tall = (crate::kit::marquee::LOGO_H * theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
+        let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
+        crate::pages::Opened {
+            home: if self.section() == Section::Together { "Together" } else { "Games" },
+            logo,
+            window: ctx.content_rect().aspect_ratio(),
+            seats: Vec::new(),
+            drawing: self.covers.drawing(game.id),
+        }
+    }
+
     /// The logo, loaded the first time: the top bar's, and the start page's.
     pub fn logo(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         if self.logo.is_none() {

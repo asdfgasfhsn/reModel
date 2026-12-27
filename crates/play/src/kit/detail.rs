@@ -141,6 +141,25 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     let mut y = r.top() + 4.0 * s;
     let w = r.width();
     let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p).copied());
+    // A game's settings page: the box in the window's shape, and what it
+    // shows said under it.
+    if let Some(game) = page.from_game.as_deref() {
+        if game.stage {
+            let shape = game.window.max(0.5);
+            let tall = (w / shape).min((r.height() * 0.62).max(120.0 * s));
+            let at = Rect::from_min_size(pos2(r.left(), y), vec2(w.min(tall * shape), tall));
+            if let Some(draw) = &cx.st.figure {
+                draw(ui.painter(), at, s);
+            }
+            cx.figure = Some(at);
+            y = at.bottom() + 12.0 * s;
+        }
+        if !game.caption.is_empty() {
+            let mut pen = Pen::new(ui, s, cx.log);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            y = paragraph(&mut pen, &game.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 14.0 * s;
+        }
+    }
     // A picture of the device comes first, and the help under it.
     if let Some(h) = page.figure {
         let at = Rect::from_min_size(pos2(r.left(), y), vec2(w, h * s)).intersect(r);

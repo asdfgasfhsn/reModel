@@ -1259,3 +1259,27 @@ fn one_player_has_a_rumble_row_with_two_pads() {
     assert!(!shown(From::Game, 1).contains("Rumble controller"));
     assert!(!shown(From::GamePage, 2).contains("Rumble controller"));
 }
+
+/// Opened from the game's page, its settings are a page of their own under
+/// that page's header; over the running game they stay a sheet.
+#[test]
+fn from_the_games_page_the_settings_are_a_page_of_their_own() {
+    let game = romset::games::playable("daytona").unwrap();
+    let scene =
+        Scene { from: From::GamePage, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let mut pages = Pages::default();
+    let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
+    let Layout::Page(mut page) = screen.layout else { panic!("a page") };
+    let opened = beside::Opened { home: "Games", logo: None, window: 16.0 / 9.0, seats: Vec::new(), drawing: None };
+    with_view(&scene, |view| {
+        assert!(beside::applies(view));
+        let drawn = beside::dress(Section::Picture, &mut page, view, &opened, None, "note".into());
+        assert!(drawn.is_some());
+    });
+    let from = page.from_game.expect("the game's header");
+    assert_eq!((from.home, from.stage, from.caption.as_str()), ("Games", true, "note"));
+    assert!(page.sheet.is_none() && page.preview.is_none());
+    assert!(page.groups.iter().any(|g| g.title.as_deref() == Some("Sound")), "the sheet's names for them");
+    let over = Scene { from: From::Game, ..scene };
+    with_view(&over, |view| assert!(!beside::applies(view)));
+}

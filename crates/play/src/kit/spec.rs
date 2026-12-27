@@ -200,6 +200,26 @@ pub struct Page {
     /// Set for one game's settings: its poster and title, and the page in a
     /// sheet over what is behind.
     pub sheet: Option<Box<Sheet>>,
+    /// Set for one game's settings opened from its page: a page of its own
+    /// under that page's header.
+    pub from_game: Option<Box<FromGame>>,
+}
+
+/// The header of one game's settings, and the box at the right.
+#[derive(Clone, Debug, Default)]
+pub struct FromGame {
+    /// The logo and its width over its height.
+    pub logo: Option<(egui::TextureId, f32)>,
+    /// The place the game's page goes back to: "Games", "Together".
+    pub home: &'static str,
+    pub game: String,
+    /// The window's width over its height.
+    pub window: f32,
+    /// The caller draws the box ([`super::Kit::set_figure`]), in the
+    /// window's shape.
+    pub stage: bool,
+    /// Under the box (empty: none).
+    pub caption: String,
 }
 
 /// Whose settings a page's sheet holds.
