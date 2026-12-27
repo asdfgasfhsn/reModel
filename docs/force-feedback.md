@@ -595,6 +595,7 @@ while the car slides. There is no command for a crash or for the ground: those o
 | When | Sends |
 |---|---|
 | Touching a wall (`0x544150`: 1 right, 0 left; pictures) | `0x5n` (right wall), `0x6n` (left), n = 4, 3, 3, 2, 2, 1, 1, 0 over 8 frames, held at 4 while the contact lasts |
+| A hit on another car (`0x5440B0` is 1), from the next frame | `0x5n` or `0x6n` fading by the same steps from a strength of the hit's own, 2 to 6 seen; or a single `0x50`, or nothing, for a light touch (2026-12-28, six drives; docs/games/indy500.md) |
 | Otherwise frame 0 of each 4 | `0xB0`, or `0xB7` with a front wheel on the grass |
 | frame 1 | `0xA0`, or `0xA3` on the grass |
 | frames 2 and 3 | `0x35` on the road, `0x40` on the grass, `0x30` standing still |
@@ -762,7 +763,7 @@ Other games and macOS get no wheel force; pad rumble is as before. Nothing touch
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
 
 **Pieces** (`crates/play/src/wheel_force/`): `mapping.rs` (the game's bytes to a push and
-a centring), `engine.rs` (limits and stops), `sender.rs` (what is written and when),
+a centring), `engine.rs` (limits and stops), `swing.rs` (the swing guard), `sender.rs` (what is written and when),
 `output.rs` (a thread of its own makes every call on the device), `evdev.rs` (Linux, the
 `evdev` crate), `device.rs` (which wheels, and their settings), `push_test.rs` and
 `cli.rs`.
@@ -831,9 +832,29 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 - Autocentre stands in where there is no spring (stock-kernel G29). It outlives a
   killed player, so a marker file (`wheel-autocentre` in the data folder) has the next
   start put it back.
-- A wheel swinging over 10 degrees, four reversals in 1.5 s with our force changing
-  sides, has the force halved (until the game is left), then stopped a second later,
-  with a notice.
+- **The swing guard** (`swing.rs`). A swing is four reversals of over 10 degrees with our
+  force changing sides. The centring always points at the middle, so a driver weaving looks
+  the same as a wheel driving itself: until 0.26.5 the guard halved a weaving driver's force
+  within two seconds, for the rest of the game (reported on #25, shown by a test). What
+  tells them apart: with none of our force on it a wheel cannot turn back by itself. So when
+  a swing within 6 s is seen under the centring, and is not dying down, the centring alone is
+  let go for 1.2 s (1.3 halves of a slow swing); kicks still play. A wheel that then turns
+  back (not by its end stop, where it may bounce) or gathers speed is in someone's hands: the
+  centring returns over 0.3 s and is not let go again for 10 s. Turned by nobody three times
+  without a rest between: halved. Halved, it is whole again after 3 s without a swing, but the
+  next time stops it. Kicks that change sides with the wheel within 1.5 s halve at once, and
+  stop a second later if it goes on, as before. Each is said on screen and in the log.
+- Stopped, the force comes back without leaving the game, but only to a hand: the same signs,
+  or a wheel moved by 3 degrees after it lay still for a second. Nothing comes back by time.
+- A wheel whose own centring could not be turned off (`own_pull`, Windows) turns back by
+  itself, so there those signs do not count: a driver weaving on one can still be halved and
+  stopped, and has the force back by letting the wheel lie for a second and turning it.
+- In the made-up wheel: weaving by 15 to 90 degrees every 0.5 to 1.4 s never halves it, with
+  the centring under its level for 7 to 9% of the time; 300 minutes of irregular weaving with
+  holds halved it once, for under 5 s. A rim with next to no friction and a spring 50 to 100
+  ms late, which swings without end unguarded, is at rest or stopped in every case tried,
+  tripping within 10 s; a loose one can still swing wide before that. **None of this was tried
+  on a real wheel.**
 - A wheel with force gets no pad rumble. Gain is never written.
 
 **A damper is needed** before any game whose force follows the wheel's angle: there is
@@ -912,7 +933,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   spring up to 100 ms late, and starts back from 11 degrees out (270) or 34 (900). **On a
   rim with next to no friction it keeps swinging** when the spring is 50 ms or more late,
   mostly at 270 degrees; no wheel we give force to is known to be like that. In a game the
-  swing guard then halves the force, which settles it at 50 ms but not always at 100.
+  swing guard then lets it go and halves it, which mostly settles it at 50 ms but not at 100.
 - Centring by the spring effect if listed, else none. If only the spring is playing and the
   wheel goes outward by a fifth of its half turn without coming back and is still out there
   1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.

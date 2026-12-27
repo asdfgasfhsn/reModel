@@ -23,6 +23,7 @@ mod screens;
 mod sender;
 #[cfg(test)]
 mod sim;
+mod swing;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -46,6 +47,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use swing::Level;
 
 /// Stops the force until reModel is restarted.
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
@@ -90,6 +92,11 @@ impl Steering {
         self.turned(ROTATION_UNKNOWN_SWING)
     }
 
+    /// The axis' end, as the swing detector counts.
+    pub fn swing_end(&self) -> f32 {
+        f32::from(self.rotation.unwrap_or(ROTATION_UNKNOWN_SWING)) / 2.0
+    }
+
     fn turned(&self, unknown: u16) -> Option<f32> {
         self.position.map(|p| p * f32::from(self.rotation.unwrap_or(unknown)) / 2.0)
     }
@@ -105,7 +112,7 @@ pub struct Status {
     pub refusal: Option<String>,
     /// Why the wheel could not be opened for force.
     pub failed: Option<String>,
-    /// A swing halved the force in this game.
+    /// The swing guard has halved the force.
     pub halved: bool,
     /// Its settings and whether it passed the push test.
     pub saved: Saved,
@@ -347,10 +354,9 @@ struct Playing {
     said: String,
     /// The path "on" was last said of.
     on: Option<PathBuf>,
-    /// A swing halved the force, or stopped it, in this game: a new output
-    /// keeps that.
-    halved: bool,
-    halved_told: bool,
+    /// Where the swing guard stands: a new output keeps that.
+    guard: Level,
+    /// The centring drove the wheel to one side in this game: the same.
     stopped: Option<Cause>,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
@@ -502,7 +508,7 @@ impl Force {
         // (A new output: it arms and ramps afresh.)
         if let Some(p) = &mut self.playing {
             (p.out, p.failed, p.on) = (None, None, None);
-            (p.halved, p.halved_told, p.stopped) = (false, false, None);
+            (p.guard, p.stopped) = (Level::Free, None);
         }
     }
 
@@ -597,18 +603,19 @@ impl Force {
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
             let (wheel, swing) = (s.degrees(), s.swing_degrees());
-            let frame = Frame { at: Instant::now(), push, centring, wheel, swing, driven };
+            let frame = Frame { at: Instant::now(), push, centring, wheel, swing, end: s.swing_end(), driven };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
-            let (halved, stopped) = (p.halved, p.stopped);
+            let (guard, stopped) = (p.guard, p.stopped);
             out.tell(|i| {
-                i.halved = halved;
+                i.guard = guard;
                 i.held = i.held.or(stopped);
                 i.frame = Some(frame);
                 i.steer = s.position;
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
             });
             let r = out.report();
-            p.halved |= r.halved;
+            let was = p.guard;
+            p.guard = r.guard.unwrap_or(was);
             if r.caps.is_some() && r.failed.is_none() && p.on.as_ref() != Some(path) {
                 println!("wheel force   on {}", s.name);
                 p.on = Some(path.clone());
@@ -657,20 +664,25 @@ impl Force {
                     if r.caps.is_some() {
                         (p.why, p.told) = (None, None);
                     }
-                    if r.halved && !p.halved_told {
-                        p.halved_told = true;
-                        *notice = Some("Wheel force reduced by half: the wheel was swinging.".into());
+                    if p.guard != was {
+                        let text = match p.guard {
+                            Level::Halved => {
+                                "Wheel force halved: the wheel was swinging by itself. It comes back once that ends."
+                            }
+                            Level::Stopped => {
+                                "Wheel force stopped: the wheel was swinging by itself. Turn the wheel to have it back."
+                            }
+                            Level::Free => "Wheel force is back to full.",
+                        };
+                        *notice = Some(text.into());
+                        run::note(&format!("game: {text}"));
                     }
                     if let State::Stopped(c @ (Cause::Swing | Cause::Drift | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
                     }
-                    let why = match r.state {
-                        State::Stopped(Cause::Swing) => Some((Cause::Swing, "the wheel was swinging")),
-                        State::Stopped(Cause::Drift) => Some((Cause::Drift, "the centring drove it to one side")),
-                        _ => None,
-                    };
-                    if let Some((cause, why)) = why.filter(|_| p.stopped.is_none()) {
-                        p.stopped = Some(cause);
+                    if r.state == State::Stopped(Cause::Drift) && p.stopped.is_none() {
+                        p.stopped = Some(Cause::Drift);
+                        let why = "the centring drove it to one side";
                         *notice = Some(format!("Wheel force stopped: {why}. Start the game again to have it back."));
                     }
                     fields = Some(format!(
@@ -703,7 +715,9 @@ impl Force {
             Some(_) if refusal.is_some() || p.why.is_some() => {
                 Some(format!("force is off: {}", refusal.as_deref().or(p.why.as_deref()).unwrap_or_default()))
             }
-            Some(_) if held.is_some() || p.stopped.is_some() => Some("force is off: it was stopped".into()),
+            Some(_) if held.is_some() || p.stopped.is_some() || p.guard == Level::Stopped => {
+                Some("force is off: it was stopped".into())
+            }
             // (Still opening: nothing to say yet.)
             Some(_) if r.caps.is_none() => None,
             Some(s) => {
@@ -736,7 +750,7 @@ impl Force {
             device: steering.map(|s| s.name.clone()),
             refusal,
             failed: p.why.clone(),
-            halved: p.halved,
+            halved: p.guard == Level::Halved,
             saved: steering.map(|s| s.saved).unwrap_or_default(),
             held: *held,
             state: r.state,

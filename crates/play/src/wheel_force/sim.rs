@@ -7,8 +7,6 @@ use std::collections::VecDeque;
 
 /// Each step, seconds.
 pub const STEP: f32 = 0.001;
-/// The end stops, degrees from the centre.
-const END: f32 = 450.0;
 /// The centring reaches what is asked this far out, degrees (stiffer than a
 /// spring of the same number, so harder to keep still).
 const CENTRING_FULL_AT: f32 = 45.0;
@@ -37,6 +35,12 @@ pub struct Wheel {
     speed: f32,
     delay: usize,
     queue: VecDeque<Command>,
+    /// The end stops, degrees from the centre, and the part of the speed the
+    /// wheel comes back from them with.
+    pub end: f32,
+    pub bounce: f32,
+    /// A spring of its own, always on, of full.
+    pub own: f32,
     /// The motor turns the other way than told.
     pub reversed: bool,
 }
@@ -57,6 +61,9 @@ impl Wheel {
             speed: 0.0,
             delay,
             queue: VecDeque::new(),
+            end: 450.0,
+            bounce: 0.0,
+            own: 0.0,
             reversed: false,
         }
     }
@@ -77,6 +84,7 @@ impl Wheel {
             let push = if self.reversed { -c.push } else { c.push };
             motor = (push - c.centring * (seen / self.full_at).clamp(-1.0, 1.0)) * self.full;
         }
+        motor -= self.own * (self.angle / 20.0).clamp(-1.0, 1.0) * self.full;
         let rad = |d: f32| d.to_radians();
         let mut torque = motor - self.damping * rad(self.speed);
         if let Hands::Light(target) = hands {
@@ -90,8 +98,8 @@ impl Wheel {
             self.speed += (torque / self.inertia).to_degrees() * STEP;
         }
         self.angle += self.speed * STEP;
-        if self.angle.abs() >= END {
-            (self.angle, self.speed) = (END.copysign(self.angle), 0.0);
+        if self.angle.abs() >= self.end {
+            (self.angle, self.speed) = (self.end.copysign(self.angle), -self.speed * self.bounce);
         }
     }
 }

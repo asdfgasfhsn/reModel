@@ -9,6 +9,7 @@ use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
+use super::swing::{Guard, Level};
 use super::*;
 use crate::joy::devices::DeviceFile;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -82,6 +83,8 @@ struct Rig {
     driven: bool,
     frames: bool,
     last: Command,
+    /// The axis' end, degrees.
+    end: f32,
 }
 
 impl Rig {
@@ -98,6 +101,7 @@ impl Rig {
             driven: true,
             frames: true,
             last: Command::default(),
+            end: 450.0,
         }
     }
 
@@ -121,6 +125,7 @@ impl Rig {
                 centring: self.centring,
                 wheel: self.wheel,
                 swing: self.wheel,
+                end: self.end,
                 driven: self.driven,
             };
             self.engine.frame(f);
@@ -410,7 +415,7 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
         ("not driven", |r| r.driven = false, Some(|r| r.driven = true)),
         ("key", |r| r.engine.held = Some(Cause::Key), None),
         ("error", |r| r.engine.held = Some(Cause::Error), None),
-        ("swing", |r| r.engine.held = Some(Cause::Swing), None),
+        ("swing", |r| r.engine.guard.carry(Level::Stopped), None),
     ];
     for (name, stop, resume) in ways {
         let mut r = Rig::on(Tune::default(), 1.0, 1.0);
@@ -490,8 +495,191 @@ fn a_swinging_wheel_is_halved_then_stopped() {
         }
     }
     assert!(halved);
-    assert_eq!(r.engine.held, Some(Cause::Swing));
+    assert_eq!(r.engine.guard.level(), Level::Stopped);
     assert_eq!(r.playing(), 0);
+}
+
+/// A driver weaving down a straight, the road's centring on: whatever the
+/// swing, no force is lost, but for the centring let go now and then to see
+/// who turns the wheel. A kick in the middle of it plays whole.
+#[test]
+fn weaving_by_hand_keeps_the_force() {
+    for (degrees, period) in [(15.0f32, 500u64), (15.0, 700), (30.0, 700), (30.0, 1000), (60.0, 1000), (90.0, 1400)] {
+        let name = format!("+-{degrees} every {period} ms");
+        let mut r = Rig::on(Tune { strength: 60, centring: 75, ..Tune::default() }, 0.0, 5.0 / 7.0);
+        let before = r.last.centring;
+        let (mut without, mut kick) = (0, 0.0f32);
+        for ms in 0..20_000u64 {
+            r.wheel = Some(degrees * (ms as f32 / period as f32 * std::f32::consts::TAU).sin());
+            // (A wall now and then, as the game sends it.)
+            r.push = if ms % 5000 > 4800 { 4.0 / 7.0 } else { 0.0 };
+            r.step();
+            assert_eq!(r.engine.guard.level(), Level::Free, "{name}, {ms} ms");
+            without += u64::from(r.last.centring < before);
+            kick = kick.max(r.last.push);
+        }
+        println!("{name}: under full centring {without} ms of 20000");
+        assert!((kick - 0.6 * 4.0 / 7.0).abs() < 1e-3, "{name}: {kick}");
+        assert!(without <= 4000, "{name}: {without}");
+    }
+}
+
+/// A driver who weaves, stops, and weaves again, with the stop at any moment.
+#[test]
+fn weaving_in_bursts_keeps_the_force() {
+    for burst in (1000..3000u64).step_by(50) {
+        let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 5.0 / 7.0);
+        for ms in 0..30_000u64 {
+            let t = ms % (burst + 2500);
+            r.wheel = Some(if t < burst { 30.0 * (t as f32 / 700.0 * std::f32::consts::TAU).sin() } else { 0.0 });
+            r.step();
+            assert_eq!(r.engine.guard.level(), Level::Free, "{burst}, {ms} ms");
+        }
+    }
+}
+
+/// Someone who throws the wheel about, never twice the same: near and far,
+/// quick and slow, with holds, for many made-up drivers.
+#[test]
+fn weaving_at_random_keeps_the_force() {
+    let (mut tripped, mut lost) = (Vec::new(), 0);
+    for (turns, seeds) in [(900.0f32, 0..150u64), (270.0, 150..300)] {
+        for seed in seeds {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut random = |from: f32, to: f32| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                from + (to - from) * ((x >> 40) as f32 / (1u64 << 24) as f32)
+            };
+            let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 5.0 / 7.0);
+            r.end = turns / 2.0;
+            let (mut at, mut side, mut ms, mut was) = (0.0f32, 1.0f32, 0, Level::Free);
+            while ms < 60_000 {
+                let to = side * random(15.0, 120.0);
+                let half = random(250.0, 1200.0) as u64;
+                let hold = if random(0.0, 1.0) < 0.15 { random(200.0, 3000.0) as u64 } else { 0 };
+                for t in 0..half + hold {
+                    let part = (t as f32 / half as f32).min(1.0);
+                    r.wheel = Some(at + (to - at) * (1.0 - (part * std::f32::consts::PI).cos()) / 2.0);
+                    r.step();
+                    lost += u64::from(r.engine.guard.level() != Level::Free);
+                    if r.engine.guard.level() != was {
+                        was = r.engine.guard.level();
+                        tripped.extend((was != Level::Free).then_some((seed, ms + t, was)));
+                    }
+                }
+                (at, side, ms) = (to, -side, ms + half + hold);
+            }
+        }
+    }
+    println!("random seed trips: {} in 300 minutes, {lost} ms under full force: {tripped:?}", tripped.len());
+    // (Someone who holds still just as the centring is let go, again and again,
+    // is taken for nobody. Rare, halved only, and back after some seconds.)
+    assert!(tripped.len() <= 3 && tripped.iter().all(|t| t.2 == Level::Halved));
+}
+
+/// The steep spring of Windows, on a wheel with next to no friction and late:
+/// with nobody holding it swings by itself, and the guard ends that for good,
+/// whether it bounces at its ends or has a spring of its own beside ours.
+#[test]
+fn a_wheel_driving_itself_is_caught_and_stays_caught() {
+    let (mut caught, mut missed) = (0, Vec::new());
+    for (bounce, own) in [(0.0f32, 0.0f32), (0.5, 0.0), (0.0, 0.08)] {
+        for turns in [270.0f32, 900.0] {
+            for late in [50, 80, 100] {
+                for damping in [0.02, 0.005] {
+                    for level in [0.6f32, 1.0] {
+                        let name = format!(
+                            "{turns} deg, {late} ms, damping {damping}, centring {level}, bounce {bounce}, own {own}"
+                        );
+                        let run = |guarded: bool| {
+                            let tune = Tune { centring: (level * 100.0) as u8, ..Tune::default() };
+                            let mut r = Rig::on(tune, 0.0, 5.0 / 7.0);
+                            let mut w = Wheel::new(false, 10);
+                            (w.friction, w.damping, w.inertia, w.late) = (0.02, damping, 0.015, late);
+                            (w.full_at, w.angle) = (CENTRING_MAX * level * 5.0 / 7.0 * turns / 2.0, 60.0);
+                            (w.end, w.bounce, w.own, r.end) = (turns / 2.0, bounce, own, turns / 2.0);
+                            let (mut tripped, mut widest, mut end) = (None, 0.0f32, 0.0f32);
+                            for ms in 0..60_000u64 {
+                                if !guarded {
+                                    r.engine.guard = Guard::default();
+                                }
+                                r.engine.guard.own_pull = own > 0.0;
+                                r.wheel = Some(w.angle);
+                                r.step();
+                                w.step(r.last, Hands::Off);
+                                assert!(!r.engine.guard.saw_a_hand(), "{name}, {ms} ms: no hand is on it");
+                                if r.engine.guard.level() != Level::Free && tripped.is_none() {
+                                    tripped = Some(ms);
+                                }
+                                widest = widest.max(w.angle.abs());
+                                if ms >= 55_000 {
+                                    end = end.max(w.angle.abs());
+                                }
+                            }
+                            (tripped, widest, end, r.engine.guard.level())
+                        };
+                        let (alone, guarded) = (run(false), run(true));
+                        println!(
+                            "{name}: unguarded +-{:.0} at the end; guarded: tripped {:?}, widest {:.0}, end {:.1}, {:?}",
+                            alone.2, guarded.0, guarded.1, guarded.2, guarded.3
+                        );
+                        caught += u32::from(alone.2 > 10.0);
+                        let ended = guarded.3 == Level::Stopped || guarded.2 < 5.0;
+                        missed.extend((alone.2 > 10.0 && !ended).then_some((name, guarded)));
+                    }
+                }
+            }
+        }
+    }
+    assert!(caught >= 12 && missed.is_empty(), "{caught}, missed {missed:#?}");
+}
+
+/// Kicks that change sides with the wheel: halved, then stopped, for as long
+/// as nobody moves it; a hand has the force back at once.
+#[test]
+fn after_a_swing_the_force_comes_back_to_a_hand() {
+    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 0.0);
+    for _ in 0..2 {
+        for i in 0.. {
+            let way = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 };
+            (r.wheel, r.push) = (Some(way * ((i % 4) as f32 * 14.0 - 20.0)), -way);
+            r.run(50);
+            if r.engine.guard.level() == Level::Stopped {
+                break;
+            }
+            assert!(i < 200);
+        }
+        (r.wheel, r.push) = (Some(0.0), 1.0);
+        r.run(30_000);
+        assert_eq!((r.engine.guard.level(), r.last.push), (Level::Stopped, 0.0), "nobody there");
+        r.wheel = Some(4.0);
+        r.run(1500);
+        assert_eq!((r.engine.guard.level(), r.last.push), (Level::Free, 0.6));
+    }
+}
+
+/// Halved, then calm: whole again. The next trip stops it.
+#[test]
+fn a_halved_force_is_whole_again_once() {
+    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 0.0);
+    let trip = |r: &mut Rig| {
+        for i in 0..200 {
+            let way = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 };
+            (r.wheel, r.push) = (Some(way * ((i % 4) as f32 * 14.0 - 20.0)), -way);
+            r.run(50);
+            if r.engine.guard.level() != Level::Free {
+                break;
+            }
+        }
+        r.wheel = Some(0.0);
+        r.engine.guard.level()
+    };
+    assert_eq!(trip(&mut r), Level::Halved);
+    r.run(4000);
+    assert_eq!(r.engine.guard.level(), Level::Free);
+    assert_eq!(trip(&mut r), Level::Stopped);
 }
 
 #[test]
@@ -773,7 +961,13 @@ impl Game {
 
     fn swing(&mut self, ms: u64) {
         for i in 0..ms / 100 {
-            self.play(0x35, if i % 2 == 0 { 0.03 } else { -0.03 }, 100);
+            // (Kicks that change sides with it.)
+            let (byte, at) = if i % 2 == 0 { (0x57, 0.03) } else { (0x67, -0.03) };
+            self.play(byte, at, 100);
+            // (With the force off a wheel does not swing on by itself.)
+            if self.force.status().state == State::Stopped(Cause::Swing) {
+                break;
+            }
         }
     }
 }
@@ -926,7 +1120,15 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     let d = device.clone();
     let out = Output::start(move || Fake::open(&d), Driver::Pid, Tune::default(), None);
     let frame = |turned| {
-        let f = Frame { at: Instant::now(), push: 1.0, centring: 0.0, wheel: Some(turned), swing: None, driven: true };
+        let f = Frame {
+            at: Instant::now(),
+            push: 1.0,
+            centring: 0.0,
+            wheel: Some(turned),
+            swing: None,
+            end: 450.0,
+            driven: true,
+        };
         out.tell(|i| i.frame = Some(f));
         std::thread::sleep(15 * MS);
     };
@@ -1002,7 +1204,7 @@ fn a_halved_force_is_said_once() {
     // Swinging, and no longer: halved, not yet stopped.
     for _ in 0..40 {
         side = -side;
-        game.play(0x35, 0.1 * side, 130);
+        game.play(if side > 0.0 { 0x57 } else { 0x67 }, 0.1 * side, 130);
         said.extend(game.force.take_notice());
         if game.force.status().halved {
             break;
@@ -1011,7 +1213,12 @@ fn a_halved_force_is_said_once() {
     game.play(0x35, 0.0, 1500);
     said.extend(game.force.take_notice());
     assert!(game.force.status().halved);
-    assert_eq!(said.iter().filter(|n| n.contains("reduced")).count(), 1, "{said:?}");
+    assert_eq!(said.iter().filter(|n| n.contains("halved")).count(), 1, "{said:?}");
+    // Still for long enough: back, and that is said too.
+    game.play(0x35, 0.0, 2500);
+    said.extend(game.force.take_notice());
+    assert!(!game.force.status().halved);
+    assert!(said.len() == 2 && said[1].contains("back"), "{said:?}");
 }
 
 #[test]
@@ -1249,19 +1456,19 @@ fn t16_hands_off_it_comes_to_rest() {
     }
 }
 
-/// Past those limits the strong wheel does swing hands off: the detector,
-/// which sees only the wheel, halves the force, and it comes to rest.
+/// Past those limits the strong wheel swings for some seconds, hands off, and
+/// comes to rest: a swing that dies down is left to, not stretched.
 #[test]
-fn t16_the_detector_halves_a_swing() {
+fn t16_a_dying_swing_is_left_alone() {
     let mut r = Rig::on(Tune { strength: STRENGTH_MAX, ..Tune::default() }, 0.0, 1.0);
     let mut wheel = Wheel::new(true, 40);
     wheel.angle = 30.0;
     for _ in 0..6000 {
         r.wheel = Some(10.0 + wheel.angle);
         r.step();
+        assert_eq!(r.last.centring, CENTRING_MAX);
         wheel.step(r.last, Hands::Off);
     }
-    assert_eq!(r.last.centring, CENTRING_MAX / 2.0);
     assert!(wheel.angle.abs() < 2.0, "{}", wheel.angle);
 }
 
@@ -1417,7 +1624,7 @@ fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)
             ms += 8;
             let now = start + Duration::from_millis(ms);
             let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
-            engine.frame(Frame { at: now, push, centring, wheel, swing: wheel, driven });
+            engine.frame(Frame { at: now, push, centring, wheel, swing: wheel, end: 450.0, driven });
             each(n, cmds, &engine.tick(now));
         }
     })

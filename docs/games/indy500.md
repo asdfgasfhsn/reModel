@@ -211,9 +211,14 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 *Confirmed (code read, and by running it):*
 
 - **Cars:** `0xAC230`, once a frame, sets `0x5440B0` to 1 while the player's car touches another and to 0
-  otherwise; the caller (`0xD78C`) then plays sound `0xAE0202`, at most once in 8 frames (`0x521B94`). Nothing goes to
-  the drive board. Looked at: frames 2837 (full gas) and 7518 (gas `0xC0`, wheel `0x7C`), both into the back of a car; from
-  the side not run.
+  otherwise; the caller (`0xD78C`) then plays sound `0xAE0202`, at most once in 8 frames (`0x521B94`). A
+  hit also sends a fading kick to the drive board, with no wall flagged (`0x544150` is `0xFF`). An earlier note here said nothing is sent;
+  that was wrong. *Confirmed (by running it, 2026-12-28, `make ff-trace`, `coin-start` and):*
+  `gas=0xc0@2300-9000,wheel=0x7c@2600-9000`, 7518: `0x56`, `56`, `55`, `55`, `54`, `54` ... `50`;
+  `gas=0xd0@2300-9000,wheel=0x86@2700-3300`, 4219: `0x64`, `64`, `63`, `63`, `62`, then a wall;
+  `gas=0xff@2300-9000,wheel=0x7a@2800-3400`, 2833: `0x63`, `62`, `62`, `61`, `61`, `60`.
+  Light touches send one `0x50` (3484 of the last) or nothing (2837 at full gas, wheel straight). The kick starts as the speed
+  drops. What sets its strength and side, and which side the car was on, is *unconfirmed*.
 - **Walls:** `0x544150` (docs/force-feedback.md, section 7.3), with sound `0xAE0208`.
 - **Ground** under a left wheel (`0x53C600`) and a right one (`0x53C634`; the left reads grass first as the car drifts left).
   Speed: the `f32` at `0x53C5AC`, metres a frame (1.884 at 254 mph). The table at `0xE8E0` takes kinds 2 to 5 as grass for the drive board, 0, 1, 6

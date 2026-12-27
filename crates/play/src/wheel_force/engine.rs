@@ -1,8 +1,8 @@
 //! The limits, and what may be sent at a moment: arming, ramp-in, slew, the
-//! silence watchdog, the stops and the swing detector. Pure: time is passed
+//! silence watchdog and the stops ([`super::swing`] is the swing guard). Pure: time is passed
 //! in. Numbers are our own, to be tuned (docs/force-feedback.md, section 8).
 
-use std::collections::VecDeque;
+use super::swing::{Guard, Level, Ours};
 use std::time::{Duration, Instant};
 
 /// How much may be sent, by system. Windows has half: its path has not met a
@@ -71,13 +71,6 @@ pub const PULSE_FIRST: f32 = 0.15;
 pub const PULSE_MAX: f32 = 0.35;
 pub const HOLD_LEASE: Duration = Duration::from_millis(300);
 
-/// A reversal counts when the wheel swung this far since the last one.
-const SWING_DEGREES: f32 = 10.0;
-const SWING_BACK: f32 = 2.0;
-const SWING_COUNT: usize = 4;
-const SWING_WINDOW: Duration = Duration::from_millis(1500);
-const SWING_GRACE: Duration = Duration::from_secs(1);
-
 /// The player's settings of one wheel, as the engine uses them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tune {
@@ -106,6 +99,8 @@ pub struct Frame {
     /// The same for the swing detector, which takes a wheel of unknown
     /// rotation to turn further.
     pub swing: Option<f32>,
+    /// Where the axis ends, as `swing` counts.
+    pub end: f32,
     pub driven: bool,
 }
 
@@ -118,7 +113,7 @@ pub enum Cause {
     Key,
     /// An upload failed: held until restart.
     Error,
-    /// The wheel was swinging: held until the game is left.
+    /// The wheel was swinging: until a hand is on it.
     Swing,
     /// The spring drove the wheel to one side: held until the game is left.
     Drift,
@@ -183,41 +178,6 @@ fn floored(push: f32, floor: f32, strength: f32) -> f32 {
 }
 
 #[derive(Default)]
-struct Swing {
-    /// The way the wheel is going, its furthest point and the one before.
-    way: f32,
-    extreme: f32,
-    before: f32,
-    /// Reversals: when, and our force's sign then.
-    turns: VecDeque<(Instant, f32)>,
-    since: Option<Instant>,
-}
-
-impl Swing {
-    /// Note where the wheel is; true when it has swung back and forth with
-    /// our force changing sides with it.
-    fn swinging(&mut self, at: f32, force: f32, now: Instant) -> bool {
-        if self.way == 0.0 {
-            (self.way, self.extreme, self.before) = (1.0, at, at);
-        }
-        if (at - self.extreme) * self.way > 0.0 {
-            self.extreme = at;
-        } else if (self.extreme - at) * self.way > SWING_BACK {
-            if (self.extreme - self.before).abs() > SWING_DEGREES {
-                self.turns.push_back((now, force));
-            }
-            (self.before, self.extreme, self.way) = (self.extreme, at, -self.way);
-        }
-        while self.turns.front().is_some_and(|t| now.duration_since(t.0) > SWING_WINDOW) {
-            self.turns.pop_front();
-        }
-        let n = self.turns.len();
-        n >= SWING_COUNT
-            && self.turns.iter().skip(n - SWING_COUNT).zip(self.turns.iter().skip(n - 3)).all(|(a, b)| a.1 * b.1 < 0.0)
-    }
-}
-
-#[derive(Default)]
 pub struct Engine {
     pub tune: Tune,
     pub limits: Limits,
@@ -231,9 +191,7 @@ pub struct Engine {
     since: Option<Instant>,
     out: f32,
     ticked: Option<Instant>,
-    swing: Swing,
-    /// A swing halved the force: until the game is left.
-    pub halved: bool,
+    pub guard: Guard,
     pulse: Option<(Instant, f32)>,
     /// A steady push: when the screen last asked for it, and how much.
     pub hold: Option<(Instant, f32)>,
@@ -338,39 +296,35 @@ impl Engine {
         let since = *self.since.get_or_insert(now);
         let ramp = (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0);
 
-        let swinging = f.swing.filter(|w| w.is_finite()).is_some_and(|w| {
+        if let Some(at) = f.swing.filter(|w| w.is_finite()) {
             // (The push as the wheel turns under it, not as it is written.)
-            let force = if self.out != 0.0 {
-                self.out.signum() * if self.tune.invert { -1.0 } else { 1.0 }
-            } else if f.centring > 0.0 {
-                -w.signum()
-            } else {
-                0.0
+            let ours = Ours {
+                kick: if self.tune.invert { -self.out } else { self.out },
+                centring: f.centring > 0.0 && self.tune.centring > 0 && self.tune.strength > 0,
             };
-            self.swing.swinging(w, force, now)
-        });
-        if swinging {
-            self.halved = true;
-            let since = *self.swing.since.get_or_insert(now);
-            if now.duration_since(since) >= SWING_GRACE {
-                self.held = Some(Cause::Swing);
-                return self.stop(State::Stopped(Cause::Swing));
-            }
-        } else if self.swing.turns.len() < SWING_COUNT {
-            self.swing.since = None;
+            self.guard.step(at, f.end, ours, now, dt);
         }
+        let share = match self.guard.level() {
+            Level::Free => 1.0,
+            Level::Halved => 0.5,
+            // (What the guard saw is kept: it is still watching.)
+            Level::Stopped => {
+                (self.since, self.out) = (None, 0.0);
+                return Command { state: State::Stopped(Cause::Swing), ..Command::default() };
+            }
+        };
 
         let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
         let min = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
         let mut push = floored(self.number(f.push).clamp(-1.0, 1.0), min.min(strength), strength);
-        push *= ramp * if self.halved { 0.5 } else { 1.0 };
+        push *= ramp * share;
         // (The cap, after every sum and curve.)
         let push = push.clamp(-strength, strength);
         // (Reversed before the rise limit: turned over under force, it drops
         // to nothing and rises again.)
         self.out = self.slew(if self.tune.invert { -push } else { push }, dt);
         let mut centring = self.number(f.centring).clamp(0.0, 1.0) * CENTRING_MAX;
-        centring *= f32::from(self.tune.centring.min(100)) / 100.0 * ramp * if self.halved { 0.5 } else { 1.0 };
+        centring *= f32::from(self.tune.centring.min(100)) / 100.0 * ramp * share * self.guard.centring();
         if strength == 0.0 {
             centring = 0.0;
         }
@@ -402,6 +356,7 @@ impl Engine {
 
     fn stop(&mut self, state: State) -> Command {
         self.restart();
+        self.guard.forget();
         Command { state, ..Command::default() }
     }
 }

@@ -294,7 +294,7 @@ fn windows_sends_60_percent_at_most_in_all() {
     for i in 0..300 {
         let wheel = Some(if i == 0 { 0.0 } else { 20.0 });
         let push = if i < 200 { 1.0 } else { 0.0 };
-        engine.frame(Frame { at: now, push, centring: 1.0, wheel, swing: None, driven: true });
+        engine.frame(Frame { at: now, push, centring: 1.0, wheel, swing: None, end: 450.0, driven: true });
         let c = engine.tick(now);
         assert!(c.push.abs() + c.centring <= 0.60001, "{c:?}");
         s.apply(&c, now).unwrap();
@@ -379,7 +379,7 @@ impl Game {
         while Instant::now() < end {
             let (turned, steer) = (self.turned, self.steer);
             let (push, centring, driven) = (self.push, self.centring, self.driven);
-            let f = Frame { at: Instant::now(), push, centring, wheel: Some(turned), swing: None, driven };
+            let f = Frame { at: Instant::now(), push, centring, wheel: Some(turned), swing: None, end: 450.0, driven };
             self.out.tell(|i| (i.frame, i.steer) = (Some(f), Some(steer)));
             std::thread::sleep(15 * MS);
         }
