@@ -925,7 +925,11 @@ fn the_first_run_by_keyboard() {
     s.key(Key::Enter);
     let saved = s.saved();
     assert!(s.pages.wheel.run().is_none() && saved.on && saved.tested, "{saved:?}");
-    assert_eq!(saved.strength, Some(35), "the slider works in a step's block");
+    assert_eq!(
+        saved.strength,
+        Some(crate::wheel_force::Limits::default().default + 5),
+        "the slider works in a step's block"
+    );
     assert_eq!(saved.stop, crate::wheel_force::Stop::Key(winit::keyboard::KeyCode::KeyK));
 }
 
