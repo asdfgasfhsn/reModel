@@ -33,6 +33,7 @@ mod skytargt;
 mod srallyc;
 mod stcc;
 mod topskatr;
+pub mod trigger_flash;
 mod variants;
 mod vcop;
 mod vcop2;

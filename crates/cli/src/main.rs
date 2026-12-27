@@ -181,6 +181,10 @@ options:
                        colour tables are a clean ramp over one (vf2, fvipers:
                        about 64 of 255), in snapshots (default on; off draws
                        the tables as they are)
+  --trigger-flash on|off
+                       the white frame vcop, vcop2 and hotd show on a shot,
+                       in snapshots and captures (default on; off draws the
+                       scene and HUD under it; the game runs the same)
   --tex-filter off|mip|2|4|8|16
                        filtering of texture pack images in snapshots and
                        gpu-check: off (default; bilinear), mipmaps
@@ -1048,6 +1052,18 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         Some("off") => TABLE_BLACK_OFF.store(true, std::sync::atomic::Ordering::Relaxed),
         Some(_) => {
             eprintln!("error: --table-black wants on or off");
+            return Err(ExitCode::FAILURE);
+        }
+    }
+    let Ok(trigger_flash) = opt("--trigger-flash") else {
+        eprint!("{USAGE}");
+        return Err(ExitCode::FAILURE);
+    };
+    match trigger_flash.as_deref() {
+        None | Some("on") => {}
+        Some("off") => TRIGGER_FLASH_OFF.store(true, std::sync::atomic::Ordering::Relaxed),
+        Some(_) => {
+            eprintln!("error: --trigger-flash wants on or off");
             return Err(ExitCode::FAILURE);
         }
     }
@@ -3309,6 +3325,9 @@ static AA: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// `--table-black off`: snapshots draw the 3D colours with the floor of the
 /// game's tables (default on: it comes off, `video::solid_floor`).
 static TABLE_BLACK_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `--trigger-flash off`: snapshots leave a light-gun game's flash out
+/// (`Model2Bus::shown_tiles`).
+static TRIGGER_FLASH_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `--tex-filter`: filtering of texture pack images.
 static TEX_FILTER: std::sync::OnceLock<model2::enhance::TexFilter> = std::sync::OnceLock::new();
 
@@ -3523,6 +3542,7 @@ static SMOOTH_TIME: std::sync::Mutex<(u64, f64, f64)> = std::sync::Mutex::new((0
 /// A machine for `roms` with the command line's geometrizer mode.
 fn machine(roms: &RomSet) -> model2::Machine {
     let mut m = model2::Machine::new(roms);
+    m.bus.hide_trigger_flash = TRIGGER_FLASH_OFF.load(std::sync::atomic::Ordering::Relaxed);
     m.bus.geo.set_mode(GEO_MODE.get().copied().unwrap_or_default());
     m.bus.set_diagnostics(!NO_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed));
     // Coverage is `run`'s report and trace files: with diagnostics off, not kept.
@@ -3726,6 +3746,7 @@ fn render(
     let view = out_view.supersampled(k);
     let depth = DEPTH.get().copied().unwrap_or(false);
     let b = &m.bus;
+    let tiles = b.shown_tiles();
     let geo = b.geo.engine();
     let (stream, z_low) = stream.map_or((&geo.stream, &geo.z_low), |d| (&d.stream, &d.z_low));
     let (xoff, yoff) = b.sync_offsets();
@@ -3749,8 +3770,8 @@ fn render(
     let own = (!std::ptr::eq(stream, &geo.stream))
         .then(|| model2::raster::build(&geo.stream, &model2::raster::Sources { z_low: &geo.z_low, ..src }));
     let own = own.as_ref().unwrap_or(&polys);
-    let view = model2::video::frame_view(b.tile_ram(), b.palette_ram(), own, &view);
-    model2::video::HudLayout::new(b.tile_ram(), b.palette_ram(), &view).anchor(&mut polys, &view);
+    let view = model2::video::frame_view(&tiles, b.palette_ram(), own, &view);
+    model2::video::HudLayout::new(&tiles, b.palette_ram(), &view).anchor(&mut polys, &view);
     let (mut rgb3d, covered) = match packs.as_mut() {
         Some(p) => {
             p.frame = m.frames;
@@ -3793,11 +3814,11 @@ fn render(
     let view = view.with_black_lift(b.black_level() > 0.0);
     let mut rgb = match packs.as_mut() {
         Some(p) => {
-            let rgb = model2::video::compose_enhanced(b.tile_ram(), b.palette_ram(), layer3d, &view, p);
+            let rgb = model2::video::compose_enhanced(&tiles, b.palette_ram(), layer3d, &view, p);
             p.finish_snapshot();
             rgb
         }
-        None => model2::video::compose(b.tile_ram(), b.palette_ram(), layer3d, &view),
+        None => model2::video::compose(&tiles, b.palette_ram(), layer3d, &view),
     };
     model2::video::lift_black(&mut rgb, b.black_level());
     (out_view, model2::video::downsample(&rgb, view.width, view.height, k))
@@ -4091,8 +4112,8 @@ fn run(
             }
             script.apply(m.frames, &mut m.bus);
             if let Some(view) = VIEW.get().filter(|v| v.is_wide()) {
-                let (tiles, palette) = (m.bus.tile_ram(), m.bus.palette_ram());
-                *PAN.lock().unwrap() = (pan.update(m.frames, tiles), pan.slides(m.frames, tiles, palette, view));
+                let (tiles, palette) = (m.bus.shown_tiles(), m.bus.palette_ram());
+                *PAN.lock().unwrap() = (pan.update(m.frames, &tiles), pan.slides(m.frames, &tiles, palette, view));
             }
             if let Some(p) = pack_log.as_mut() {
                 p.frame(&mut m);

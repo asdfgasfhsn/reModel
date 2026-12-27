@@ -283,6 +283,12 @@ fn top(cx: &Cx, out: &mut Out) {
     if over && cx.game() && !cx.docked {
         rows = vec![light_link(cx, out)];
     }
+    if cx.game() && game.is_some_and(|g| romset::games::trigger_flash::trigger_flash(g.id).is_some()) {
+        let id = ("trigger_flash", "Trigger flash");
+        let help = "The white frame the game shows on each shot, which a real light gun's sensor needs. Off shows the \
+                    scene instead: aiming and reloading are the same.";
+        rows.push(out.switch(cx, id, &["trigger_flash"], s.trigger_flash, help, |t, v| t.s.trigger_flash = v));
+    }
     out.group("Light", rows);
     super::screen::main(cx, out);
     if cx.game() {

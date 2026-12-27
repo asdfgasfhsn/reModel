@@ -422,6 +422,10 @@ usage: remodel-play [options]
                      colour tables are a clean ramp over one (vf2, fvipers:
                      about 64 of 255), so their black is black. Default on;
                      off draws the tables as they are
+  --trigger-flash on|off
+                     the white frame Virtua Cop, Virtua Cop 2 and The House
+                     of the Dead show on a shot. Off shows the scene instead;
+                     the game runs the same. Default on
   --shader NAME      the screen filter over the finished picture: off,
                      arcade-crt, studio-crt, lines-only or game-pixels
   --crt off|N        older form of --shader: any strength is arcade-crt
@@ -1250,6 +1254,15 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     _ => return Err("--table-black wants on or off".into()),
                 }
             }
+            "--trigger-flash" => {
+                let v = value()?;
+                match v.as_str() {
+                    "on" | "off" => {
+                        cli("trigger_flash", if v == "on" { "true" } else { "false" });
+                    }
+                    _ => return Err("--trigger-flash wants on or off".into()),
+                }
+            }
             "--shading" => {
                 let Some(shading) = gpu::Shading::parse(&value()?) else {
                     return Err("--shading wants flat, vertex or pixel".into());
@@ -1978,6 +1991,17 @@ impl Session {
         }
         if let Some(ra) = &mut self.run_ahead {
             ra.shadow().bus.geo.set_light(on);
+        }
+    }
+
+    /// The trigger flash shown or left out, on every machine that is drawn.
+    fn set_trigger_flash(&mut self, shown: bool) {
+        self.machine.bus.hide_trigger_flash = !shown;
+        for m in self.link.iter_mut().flat_map(|l| l.machines.iter_mut()) {
+            m.bus.hide_trigger_flash = !shown;
+        }
+        if let Some(ra) = &mut self.run_ahead {
+            ra.shadow().bus.hide_trigger_flash = !shown;
         }
     }
 
@@ -3353,6 +3377,7 @@ impl Play {
         // Smooth shading and material maps light from what the
         // geometrizer knew (run-ahead's machine is made like this one).
         machine.bus.geo.set_light(values.side_channel_on());
+        machine.bus.hide_trigger_flash = !values.trigger_flash;
         // Drawing can go ahead with the last frame's polygons when the
         // geometrizer is late (`frame`).
         machine.bus.geo.set_keep_last(true);
@@ -4141,6 +4166,11 @@ impl Play {
         if old.side_channel_on() != new.side_channel_on() && !plain {
             if let Some(s) = &mut self.session {
                 s.set_light(new.side_channel_on());
+            }
+        }
+        if old.trigger_flash != new.trigger_flash {
+            if let Some(s) = &mut self.session {
+                s.set_trigger_flash(new.trigger_flash);
             }
         }
         if old.geo_chip != new.geo_chip {

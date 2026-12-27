@@ -61,9 +61,9 @@ bezel). The second game on the original Model 2 board
   the two marks where the guns aim (raw `E8`/`7D` for player 1 at
   100, 80) and draws no mark for a gun off the screen.
 - *Confirmed (from the code, by running it):* **a shot's aim is taken two
-  frames after the trigger**: on the trigger the game fills the tile layer
-  for four frames (the flash a light gun sees) and latches the guns'
-  registers in the second (`0x585xx`, `0x151C`). A shot reloads when the
+  frames after the trigger**: on the trigger the game counts four frames,
+  the first of them white (the flash a light gun sees, below), and latches
+  the guns' registers in the second (`0x585xx`, `0x151C`). A shot reloads when the
   "sees no screen" bit is set then, so a reload needs the gun kept off the
   screen for those frames (the coin-start script's aims and off-screen
   pulses come two frames after their triggers; a player's reload control
@@ -218,6 +218,25 @@ red tint when hit, are a checkered rectangle over the frame and go on to the wid
 *Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the white
 flash of frame 1401 of a coin-start run is a flat card for one frame over the scene, and
 goes on to the wide edges.
+
+## The trigger flash
+
+*Confirmed (by running it; `vcopa`, Rev A, in a coin-start run only):* a shot turns
+the picture white for **one drawn frame**, the first that reads the trigger.
+Taps, a held trigger, taps 3 and 7 frames apart and two players all gave one
+frame a flash. It is plane A's window mask (`0x100C000`-`0x100CBFF`), filled
+with ones for that frame, which uncovers plane A's second map: one white tile
+everywhere. The routine sets a counter (`0x5B1E50`) to 4 with the fill and
+clears the mask in each of the next four frames, which is where an earlier
+"four frames" here came from. The HUD's map and the 3D scene are drawn as
+usual underneath, so leaving the mask out of the picture shows that frame
+whole, HUD included. The attract mode never fills the mask (12,000 frames),
+and the game's wipes fill part of it with the counter at 0.
+
+reModel's **Trigger flash** setting (`docs/play.md`) does that, only in what
+is drawn: the flash is the mask full of ones while the counter is 4
+(`romset::games::trigger_flash`). *Not checked:* the test menu's gun screens,
+and a real light gun, which needs the flash.
 
 ## Wide views: the sky
 

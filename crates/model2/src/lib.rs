@@ -585,6 +585,7 @@ impl Machine {
             }
         }
         self.bus.geo.configure_like(&mut src.bus.geo);
+        self.bus.hide_trigger_flash = src.bus.hide_trigger_flash;
     }
 
     /// How many times a state has been loaded into it (even partly).

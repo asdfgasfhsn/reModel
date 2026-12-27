@@ -1290,3 +1290,22 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
     let over = Scene { from: From::Game, ..scene };
     with_view(&over, |view| assert!(!beside::applies(view)));
 }
+
+/// The trigger flash's row is in the Game settings of the games that have a
+/// flash, and nowhere else: not another game's, not Settings'.
+#[test]
+fn the_trigger_flash_row_is_only_for_games_with_a_flash() {
+    let shown = |id: &str, from: From| {
+        let game = romset::games::playable(id).unwrap();
+        let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
+        wired.iter().any(|w| w.id == "trigger_flash")
+    };
+    for id in ["vcop", "vcop2", "hotd"] {
+        assert!(shown(id, From::Game), "{id}");
+    }
+    for id in ["bel", "gunblade", "rchase2", "daytona"] {
+        assert!(!shown(id, From::Game), "{id}");
+    }
+    assert!(!shown("hotd", From::Launcher));
+}

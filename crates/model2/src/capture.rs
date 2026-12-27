@@ -55,7 +55,7 @@ impl Frame {
             texture_point_ram: geo.texture_point_ram.clone(),
             render_ram: bus.render_ram().to_vec(),
             palette: bus.palette_ram().to_vec(),
-            tiles: bus.tile_ram().to_vec(),
+            tiles: bus.shown_tiles().into_owned(),
             xoff,
             yoff,
             light: geo.light_frame().map(|f| f.to_words()),

@@ -374,6 +374,10 @@ pub struct GameSettings {
     /// (`gpu::Quality::table_black`), where they are a clean ramp over one.
     /// On by default; off is the tables as they are. Not part of a style.
     pub table_black: bool,
+    /// Show a light-gun game's white flash on a shot, as the arcade does
+    /// (`romset::games::trigger_flash`; `Model2Bus::hide_trigger_flash`). Not
+    /// part of a style.
+    pub trigger_flash: bool,
     /// The look (`model2::look`, `gpu::Renderer::set_look`): ink outlines,
     /// toon lighting and halftone, from the texture pack's `look.txt` when
     /// the pack is on and has one, else `<data dir>/<set>/look.txt`, else
@@ -455,6 +459,7 @@ impl Default for GameSettings {
             gamma: 100,
             black_level: 0,
             table_black: true,
+            trigger_flash: true,
             look: false,
             look_tuning: Default::default(),
             geo_chip: false,
@@ -474,7 +479,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 73] = [
+pub const KEYS: [&str; 74] = [
     "preset",
     "wide",
     "bezel",
@@ -518,6 +523,7 @@ pub const KEYS: [&str; 73] = [
     "gamma",
     "black_level",
     "table_black",
+    "trigger_flash",
     "look",
     "look_tuning",
     "sfx_db",
@@ -618,6 +624,7 @@ impl GameSettings {
             "gamma" => format!("{:.2}", self.gamma as f32 / 100.0),
             "black_level" => self.black_level.to_string(),
             "table_black" => self.table_black.to_string(),
+            "trigger_flash" => self.trigger_flash.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
             "geo" => if self.geo_chip { "chip" } else { "native" }.to_string(),
@@ -747,6 +754,7 @@ impl GameSettings {
                 .map(|n| self.black_level = n)
                 .is_some(),
             "table_black" => flag(v).map(|x| self.table_black = x).is_some(),
+            "trigger_flash" => flag(v).map(|x| self.trigger_flash = x).is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
             "link_layout" => crate::link::Layout::parse(v).map(|x| self.link_layout = x).is_some(),

@@ -189,6 +189,14 @@ rectangle over the frame and goes on to the wide edges. (`--aspect 21:9 --hud ed
 flash of frame 1401 of a coin-start run is a flat card for one frame over the scene, and
 goes on to the wide edges.
 
+## The trigger flash
+
+*Confirmed (by running it):* as `vcop`'s (`vcop.md`, "The trigger flash"): one
+white frame a shot, plane A's window mask full of ones over an untouched HUD
+and scene, with the counter at `0x507200` at 4 in that frame alone. The red
+tint over every other frame when a player is hit is a separate effect: it
+comes with no shot fired too, and stays with **Trigger flash** off.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

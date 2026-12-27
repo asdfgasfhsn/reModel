@@ -25,6 +25,8 @@ const LINE_SCROLL: usize = 0x8000;
 const HSCROLL: usize = 0xa000;
 const VSCROLL: usize = 0xa008;
 const MASK: [usize; 2] = [0xc000, 0xd000];
+/// Plane A's window mask, a bit a cell and line of the frame (`map_for`).
+pub(crate) const MASK_A: std::ops::Range<usize> = MASK[0]..MASK[0] + HEIGHT * 8;
 
 fn rd16(ram: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([ram[off], ram[off + 1]])
