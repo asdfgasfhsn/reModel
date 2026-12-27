@@ -28,6 +28,10 @@ pub(super) fn go_id() -> Id {
     Id::unique("kit-seats-go")
 }
 
+/// From a card's edge to its rows, and to its text: a row's name starts
+/// where the text above it does.
+const INSET: f32 = 4.0;
+const PAD: f32 = INSET + grid::NAME_PAD;
 /// Between two cards: across, and down in the two-by-two.
 const GAP: f32 = 24.0;
 const GAP_DOWN: f32 = 14.0;
@@ -87,7 +91,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, hint: hints::Bar, fu
     let line = foot - (grid::BUTTON_H + 12.0) * s;
     let body = Rect::from_min_max(pos2(left, top + 52.0 * s), pos2(right, line - 12.0 * s));
     // (The cards' text stands on the frame's edges, as rows' names do.)
-    let span = (left - grid::NAME_PAD * s, right + grid::NAME_PAD * s);
+    let span = (left - PAD * s, right + PAD * s);
     let n = v.seats.len();
     // The rows of every card on the same lines.
     let lines = v.seats.iter().map(|c| c.rows.len()).max().unwrap_or(0);
@@ -117,8 +121,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, hint: hints::Bar, fu
 /// a small square, the place, the player. `head`: how high the line is.
 fn header(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, head: f32) {
     let s = cx.s;
-    let x = r.left() + grid::NAME_PAD * s;
-    let edge = r.right() - grid::NAME_PAD * s;
+    let x = r.left() + PAD * s;
+    let edge = r.right() - PAD * s;
     let mut pen = Pen::new(ui, s, cx.log);
     if card.device.is_some() {
         pen.fill(r, grid::RADIUS, pen::white(10));
@@ -141,7 +145,7 @@ fn header(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: R
     let end = pen.text(&card.place, l, At::Left, square.right() + 10.0 * s, base, Some(room), Role::Name, r).1;
     let l = look(grid::TEXT, Face::Regular, pal().text_dim);
     pen.text(&card.player, l, At::Right, edge, base, Some(edge - end - 14.0 * s), Role::Other, r);
-    pen.hline(r.x_range().shrink(grid::NAME_PAD * s), r.top() + head * s);
+    pen.hline(r.x_range().shrink(PAD * s), r.top() + head * s);
 }
 
 /// The largest of `sizes` at which `text` fits `room`.
@@ -198,15 +202,15 @@ fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
     let row_h = Style::Page.height() * s;
     let gap = grid::ROW_GAP * s;
     let rows_h = lines as f32 * (row_h + gap);
-    let rows_top = r.bottom() - 4.0 * s - rows_h;
+    let rows_top = r.bottom() - INSET * s - rows_h;
     let sizes: &[f32] = if one { &[48.0, 40.0, 32.0, 24.0] } else { &[28.0, 24.0, 20.0, 17.0] };
     let (from, to) = (r.top() + HEAD * s, rows_top);
     let content = (sizes[0] + 60.0) * s;
     let top = from + ((to - from - content) / 2.0).max(6.0 * s);
-    let x = r.left() + grid::NAME_PAD * s;
-    let room = r.width() - 2.0 * grid::NAME_PAD * s;
+    let x = r.left() + PAD * s;
+    let room = r.width() - 2.0 * PAD * s;
     device(cx, ui, card, x, top, room, sizes, r);
-    let inner = r.shrink(4.0 * s);
+    let inner = r.shrink(INSET * s);
     for (i, row) in card.rows.iter().enumerate() {
         let at = pos2(inner.left(), rows_top + i as f32 * (row_h + gap));
         rows::row(cx, ui, row, Style::Page, Rect::from_min_size(at, vec2(inner.width(), row_h)));
@@ -225,8 +229,8 @@ fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
     /// The rows' column.
     const ROWS: f32 = 252.0;
     header(cx, ui, card, number, r, HEAD);
-    let x = r.left() + grid::NAME_PAD * s;
-    let rows_left = r.right() - (ROWS + 4.0) * s;
+    let x = r.left() + PAD * s;
+    let rows_left = r.right() - (ROWS + INSET) * s;
     let room = rows_left - x - 8.0 * s;
     let name = card.device.as_ref().map_or(card.ask.0.as_str(), |d| d.name.as_str());
     // Large on one line, or smaller on two.
