@@ -983,6 +983,17 @@ mod tests {
         assert_eq!(chosen, [("daytona", "daytonase")]);
     }
 
+    /// A game never played has its empty saves said, and nothing more of it.
+    #[test]
+    fn a_game_never_played_is_not_told_so() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&["skytargt", "hotd"]), &[]);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves);
+        assert!(r.l.panel.painted_part("Sky Target"), "{:?}", r.texts());
+        assert!(!r.l.panel.painted_part("Not played"), "{:?}", r.texts());
+    }
+
     /// A game played from the page leaves a save: the page is read again,
     /// and A is on Continue, not on starting over.
     #[test]

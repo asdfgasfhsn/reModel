@@ -70,11 +70,8 @@ pub struct Live {
 /// Right of the title.
 #[derive(Clone, Debug, Default)]
 pub struct LeftOff {
-    /// "You left off 2 hours ago", "Not played yet".
+    /// "You left off 2 hours ago"; empty for a game never played.
     pub head: String,
-    /// Never played, with nothing saved: the channel says nothing of it (a
-    /// game's page still shows `head`).
-    pub unplayed: bool,
     /// "Today 14:02 · Rev A".
     pub line: String,
     /// The save's own picture.
@@ -909,10 +906,7 @@ fn title_block(
 
         // At the right: where it was left, and the version under that. A game
         // never played, with nothing saved, has nothing said of it.
-        let left_off = c
-            .left_off
-            .as_ref()
-            .filter(|l| !l.unplayed && (!l.head.is_empty() || !l.line.is_empty() || l.picture.is_some()));
+        let left_off = c.left_off.as_ref().filter(|l| !l.head.is_empty() || !l.line.is_empty() || l.picture.is_some());
         let mut taken = 0.0f32;
         let edge = block.right();
         let mut right_x = edge;

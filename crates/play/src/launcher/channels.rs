@@ -296,7 +296,7 @@ impl Launcher {
             if !version.is_empty() {
                 line = format!("{line} · {version}");
             }
-            LeftOff { head, line, picture, unplayed: false }
+            LeftOff { head, line, picture }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
         match (self.place(), self.resumed_at(game.id)) {
@@ -310,9 +310,9 @@ impl Launcher {
             },
             (None, Some(t)) => from(t, format!("You left off {}", age(t))),
             _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
-            // (Played, with nothing to say of when: nothing is said.)
-            _ if library::played_rank(&self.recent, card).is_some() => said(""),
-            _ => LeftOff { unplayed: true, ..said("Not played yet") },
+            // (Never played, or played with nothing to say of when: nothing
+            // is said, here or on the game's page.)
+            _ => LeftOff::default(),
         }
     }
 
@@ -790,7 +790,7 @@ mod tests {
         r.press(1, Nav::Right);
         let view = tests_view(&r);
         let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
-        assert!(said.unplayed);
+        assert_eq!((said.head.as_str(), said.line.as_str(), said.picture), ("", "", None));
         // (Nothing is said of a game never played.)
         settle(&mut r);
         assert!(!r.l.front.painted("Not played yet"), "{:?}", r.texts());
