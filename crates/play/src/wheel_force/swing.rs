@@ -1,343 +1,341 @@
-//! The swing guard: tells a wheel that drives itself back and forth from a
-//! driver who weaves. Both look alike while the centring plays, since it
-//! always points at the middle. What tells them apart: with none of our force
-//! on it, a wheel cannot turn back by itself. So on suspicion the centring is
-//! let go for a moment, and a wheel that still turns back is in someone's
-//! hands. Pure: time is passed in. Numbers are our own.
+//! The swing guard: it ends a swing that our own force keeps going, and
+//! leaves a driver who weaves alone.
+//!
+//! From the outside the two can look exactly alike: a hand that weaves evenly
+//! against the centring moves the rim just as a free rim of some weight would
+//! swing on it, and the rim's weight is not known (the push test is done with
+//! hands on it). So nothing is concluded from watching. Where the last half
+//! swing could be a free rim's, a brake is added for part of the next one: a
+//! free rim slows by just what the brake takes, a hand goes on as before. A
+//! weaving driver loses no force to this; for a moment the wheel is heavier.
+//!
+//! Pure: it is stepped once a tick, and time is passed in. The rim is in the
+//! game's steps, forces in parts of the wheel's full force, right positive.
+//! Numbers are our own.
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
 
-/// A reversal counts when the wheel swung this far since the last one.
-const DEGREES: f32 = 10.0;
-const BACK: f32 = 2.0;
-const COUNT: usize = 4;
-/// So many within this. (Wide, for a big swing is slow; a driver's is told
-/// apart below.)
-const WINDOW: Duration = Duration::from_secs(6);
-/// With the game's own kicks, which are not let go to find out.
-const WINDOW_KICKS: Duration = Duration::from_millis(1500);
-/// Kicks that go on with the swing this long after the halving: stopped.
-const GRACE: Duration = Duration::from_secs(1);
-/// A swing whose turns come in by this much over them is dying down by itself:
-/// letting go would only stretch it.
-const DYING: f32 = 0.8;
-/// The centring is let go this long at most, to see who turns the wheel; a
-/// slow swing's, for this many of its halves.
-const LET_GO: Duration = Duration::from_millis(1200);
-const LET_GO_HALVES: f32 = 1.3;
-/// A turn back counts as a hand's from this long after our last force (the
-/// wheel and its driver are late).
-const SETTLE: Duration = Duration::from_millis(200);
-/// And short of the axis' end by this part of it: a wheel that rolls on may
-/// bounce there.
-const NEAR_END: f32 = 0.9;
-/// Nor does a wheel gather speed with nothing on it: by this, degrees a
-/// second, measured over so long.
-const FASTER: f32 = 30.0;
-const PACE: Duration = Duration::from_millis(100);
-/// After a hand was seen the centring is not let go again for this long.
-const TRUST: Duration = Duration::from_secs(10);
-/// Nobody seen to turn it, so many times, with no rest from swinging as long as this
-/// (beside the letting go; or this many halves of the swing): it drives
-/// itself. (Once, or after a rest, is a driver who had just stopped weaving. A
-/// wheel that drives itself starts again as the centring returns.)
-const NOBODY: u8 = 3;
-const REST: Duration = Duration::from_millis(1200);
-const REST_HALVES: f32 = 2.5;
-/// A halved force is whole again when the wheel has not swung for this long
-/// (or for so many halves of a slow swing). The next trip then stops it.
-const CALM: Duration = Duration::from_secs(3);
-const CALM_HALVES: f32 = 6.0;
-/// A stopped force comes back only to a hand: a turn back, or a wheel that
-/// moves by this after it lay still for so long.
-const STILL: Duration = Duration::from_secs(1);
-const MOVED: f32 = 3.0;
-/// The centring comes back over this.
-const RETURN: Duration = Duration::from_millis(300);
+/// A turn back counts from this far out, once the rim has come back by so
+/// much.
+const WIDE: f32 = 5.0;
+const BACK: f32 = 1.0;
+/// What a free rim may be: the speed a second of full force gives it, steps a
+/// second (0.15 to 0.012 kg m2 under a G29's 2.2 Nm), its friction, of full
+/// force, and how many ticks late it follows.
+const PULL: std::ops::RangeInclusive<f32> = 700.0..=9000.0;
+const FRICTION: f64 = 0.12;
+const LATE: usize = 20;
+/// How well that must explain the half swing (1: wholly).
+const FITS: f32 = 0.93;
+/// Ticks kept: a bit more than a slow half swing.
+const KEEP: usize = 320;
+/// The test: a hand is found once the brake should have taken this part of
+/// the swing's speed and the rim is off its course by more than so much of
+/// what was taken; a free rim once it should have taken all, or after so
+/// long, with the rim still on course.
+const TAKEN: f32 = 0.3;
+const OFF_COURSE: f32 = 0.25;
+/// And by more than an old wheel's coarse readings make, steps a second.
+const COARSE: f32 = 12.0;
+const TEST_FOR: f32 = 1.0;
+/// The test's brake at most, of the strength.
+const TEST_MOST: f32 = 0.6;
+/// The guard acts this long, and this long after each wide turn.
+const ACT: f32 = 1.5;
+const ACT_ON: f32 = 0.5;
+/// After a hand was found, seconds without a test: twice as long each time.
+const TRUST: (f32, f32) = (10.0, 80.0);
+/// That is forgotten after this long without a wide turn.
+const CALM: f32 = 10.0;
+/// While it acts, a hand shows by the rim gaining this much speed, steps a
+/// second, in so many ticks with nothing of ours that way (for so many ticks
+/// before as well).
+const GAIN: f32 = 40.0;
+const GAIN_OVER: usize = 18;
+const GAIN_BEFORE: usize = 8;
+/// The brake takes this part of the speed in the rim's own delay; while it is
+/// not a test, no more than brings the rim to rest without swinging over.
+const BRAKE: f32 = 0.5;
+const DAMPED: f32 = 1.4;
+/// Once the wheel was found to swing by itself: the brake that stays, at
+/// most, of the strength for each 100 steps a second.
+const STAYS: f32 = 0.25;
+
+/// The part of the board's force that is played while the guard acts.
+pub const HALVED: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Level {
+pub enum State {
     #[default]
-    Free,
-    Halved,
-    Stopped,
+    Watching,
+    /// The brake is on to find out.
+    Testing,
+    /// The wheel swings by itself: the force is halved and braked.
+    Acting,
 }
 
-/// Our force on the wheel at a moment, before any halving.
+/// A free rim that would move as the wheel did.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Ours {
-    /// The kick, right positive as the wheel turns under it.
-    pub kick: f32,
-    pub centring: bool,
+struct Rim {
+    pull: f32,
+    /// What friction takes, steps a second, each second.
+    drag: f32,
+    /// Ticks.
+    late: usize,
+    fits: f32,
 }
 
-struct Turn {
-    at: Instant,
-    /// Which way we pushed then; 0: not at all.
-    force: f32,
-    kick: bool,
-    /// How far it came from the turn before, degrees.
-    span: f32,
+/// A test under way.
+#[derive(Clone, Copy, Debug, Default)]
+struct Test {
+    time: f32,
+    /// The speed such a rim would have now; what of it the brake took.
+    speed: f32,
+    taken: f32,
+    /// The half swing's highest.
+    most: f32,
 }
 
+#[derive(Default)]
 pub struct Guard {
-    level: Level,
-    /// When the level was last changed.
-    since: Option<Instant>,
-    /// It has been halved before, with no hand seen since.
-    again: bool,
-    /// The wheel has a centring of its own that we cannot take away: a turn
-    /// back says nothing of a hand.
-    pub own_pull: bool,
-    /// Where it was, when, and its slowest since nothing of ours acts.
-    pace: Option<(f32, Instant, f32)>,
-    /// Where it lies, and since when, with nothing of ours acting.
-    lies: Option<(f32, Instant)>,
-    /// The way the wheel is going, its furthest point, when, and the one
-    /// before.
+    state: State,
+    /// Times it tested and acted, for the log.
+    pub tested: u32,
+    pub acted: u32,
+    /// The wheel was found to swing by itself.
+    swings: bool,
+    /// The way the rim goes, its furthest point, how far out it turned
+    /// before, and ticks since; the half swing before that.
     way: f32,
     extreme: f32,
-    reached: Option<Instant>,
-    before: f32,
-    turns: VecDeque<Turn>,
-    turned: Option<Instant>,
-    /// When it was last seen swinging, or let go for it.
-    swung: Option<Instant>,
-    /// Since when nothing of ours acts.
-    idle: Option<Instant>,
-    /// The centring is let go since; whether a kick came meanwhile.
-    let_go: Option<(Instant, bool)>,
-    /// The longest half of the swing it was let go for.
-    half: Duration,
-    /// A hand turned it, at.
-    hand: Option<Instant>,
-    /// How often it was let go and nobody turned it, with no rest between.
-    nobody: u8,
-    share: f32,
+    reach: f32,
+    since: usize,
+    half: usize,
+    rim: Rim,
+    test: Test,
+    left: f32,
+    trust: f32,
+    trusted: f32,
+    calm: f32,
+    /// Tick by tick: its length, what was sent, the brake in it, the rim's
+    /// speed.
+    times: VecDeque<f32>,
+    sent: VecDeque<f32>,
+    braked: VecDeque<f32>,
+    speeds: VecDeque<f32>,
 }
 
-impl Default for Guard {
-    fn default() -> Self {
-        Guard {
-            level: Level::Free,
-            since: None,
-            again: false,
-            own_pull: false,
-            lies: None,
-            pace: None,
-            way: 0.0,
-            extreme: 0.0,
-            reached: None,
-            before: 0.0,
-            turns: VecDeque::new(),
-            turned: None,
-            swung: None,
-            idle: None,
-            let_go: None,
-            half: Duration::ZERO,
-            hand: None,
-            nobody: 0,
-            share: 1.0,
-        }
+fn keep(q: &mut VecDeque<f32>, v: f32) {
+    if q.len() == KEEP {
+        q.pop_front();
     }
+    q.push_back(v);
+}
+
+/// The value `ago` ticks before the last.
+fn back(q: &VecDeque<f32>, ago: usize) -> f32 {
+    q.len().checked_sub(1 + ago).map_or(0.0, |i| q[i])
 }
 
 impl Guard {
-    pub fn level(&self) -> Level {
-        self.level
+    pub fn state(&self) -> State {
+        self.state
     }
 
-    #[cfg(test)]
-    pub fn saw_a_hand(&self) -> bool {
-        self.hand.is_some()
+    /// The wheel was found to swing by itself in this game, and no hand has
+    /// shown since: its floor, a
+    /// stand-in for friction it has not got, stays out.
+    pub fn swings(&self) -> bool {
+        self.swings
     }
 
-    /// The part of the centring to send: none while it is let go, and rising
-    /// again after.
-    pub fn centring(&self) -> f32 {
-        self.share
-    }
-
-    /// Carried over from an earlier output of the same game.
-    pub fn carry(&mut self, level: Level) {
-        (self.level, self.since) = (level, None);
-    }
-
-    /// The game paused, jumped or stalled: what was seen of the swing is
-    /// old. The level stays.
+    /// Something else than the centring played, or time jumped: the swing
+    /// seen so far is old.
     pub fn forget(&mut self) {
-        self.turns.clear();
-        (self.way, self.idle, self.lies, self.pace) = (0.0, None, None, None);
-        (self.let_go, self.nobody) = (None, 0);
-        self.share = 1.0;
+        (self.way, self.since, self.half) = (0.0, 0, 0);
+        self.times.clear();
+        self.sent.clear();
+        self.braked.clear();
+        self.speeds.clear();
+        self.state = State::Watching;
     }
 
-    /// The wheel is at `at` (degrees, right positive, its axis ending at `end`)
-    /// with `ours` asked of it.
-    pub fn step(&mut self, at: f32, end: f32, ours: Ours, now: Instant, dt: Duration) {
-        let since = |t: Instant| now.saturating_duration_since(t);
-        let from = *self.since.get_or_insert(now);
-        let centring = ours.centring && self.let_go.is_none();
-        let acting = self.level != Level::Stopped && (ours.kick != 0.0 || centring);
-        self.idle = if acting { None } else { self.idle.or(Some(now)) };
-        let picked_up = self.picked_up(at, now);
-        let faster = self.faster(at, end, now) && !self.own_pull;
-        let hand = self.track(at, now).is_some_and(|(out, span, reached)| {
-            let hand = !self.own_pull
-                && out < end * NEAR_END
-                && self.idle.is_some_and(|t| reached.saturating_duration_since(t) >= SETTLE);
-            let force = match () {
-                () if !acting => 0.0,
-                () if ours.kick != 0.0 => ours.kick.signum(),
-                () => -at.signum(),
-            };
-            self.turns.push_back(Turn { at: now, force, kick: ours.kick != 0.0, span });
-            if self
-                .turned
-                .replace(now)
-                .is_some_and(|t| since(t) > self.let_go_for() + REST.max(self.half.mul_f32(REST_HALVES)))
-            {
-                self.nobody = 0;
+    /// Once a tick, `dt` seconds after the last: the rim, and all that was
+    /// sent to the wheel since.
+    pub fn step(&mut self, dt: f32, at: f32, speed: f32, sent: f32) {
+        keep(&mut self.times, dt);
+        keep(&mut self.sent, sent);
+        keep(&mut self.speeds, speed);
+        self.trusted = (self.trusted - dt).max(0.0);
+        self.calm += dt;
+        if self.calm > CALM {
+            self.trust = 0.0;
+        }
+        let turned = self.turned(at, speed);
+        // (From one side to the other, both ends wide.)
+        let whole = turned.is_some_and(|reach| std::mem::replace(&mut self.reach, reach) >= WIDE && reach >= WIDE);
+        if turned.is_some_and(|reach| reach >= WIDE) {
+            self.calm = 0.0;
+        }
+        match self.state {
+            State::Watching if whole && self.trusted == 0.0 => {
+                let rim = self.fit();
+                if rim.fits >= FITS && PULL.contains(&rim.pull) {
+                    let half = self.speeds.iter().rev().take(self.half);
+                    let most = half.fold(0.0f32, |m, v| m.max(v.abs()));
+                    (self.rim, self.state) = (rim, State::Testing);
+                    self.test = Test { speed, most, ..Test::default() };
+                    self.tested += 1;
+                }
             }
-            hand
-        });
-        while self.turns.front().is_some_and(|t| since(t.at) > WINDOW) {
-            self.turns.pop_front();
-        }
-        if hand
-            || (faster && (self.let_go.is_some() || self.level == Level::Stopped))
-            || (picked_up && self.level == Level::Stopped)
-        {
-            (self.hand, self.let_go, self.nobody, self.again) = (Some(now), None, 0, false);
-            self.turns.clear();
-            self.set(Level::Free, now);
-        } else if self.level == Level::Halved
-            && self.let_go.is_none()
-            && since(self.swung.map_or(from, |t| t.max(from))) >= CALM.max(self.half.mul_f32(CALM_HALVES))
-        {
-            self.set(Level::Free, now);
-        } else if self.level != Level::Stopped {
-            self.judge(ours, now);
-        }
-        self.share =
-            if self.let_go.is_some() { 0.0 } else { (self.share + dt.as_secs_f32() / RETURN.as_secs_f32()).min(1.0) };
-    }
-
-    /// With nothing of ours on it, the wheel lay still and now moves.
-    fn picked_up(&mut self, at: f32, now: Instant) -> bool {
-        if self.idle.is_none() {
-            self.lies = None;
-            return false;
-        }
-        let (was, since) = *self.lies.get_or_insert((at, now));
-        if (at - was).abs() < MOVED {
-            return false;
-        }
-        self.lies = Some((at, now));
-        now.saturating_duration_since(since) >= STILL
-    }
-
-    /// With nothing of ours on it, the wheel gathers speed. (Not by its end,
-    /// where it may bounce, and not over a turn back, which reads as slow.)
-    fn faster(&mut self, at: f32, end: f32, now: Instant) -> bool {
-        if !self.idle.is_some_and(|t| now.saturating_duration_since(t) >= SETTLE) {
-            self.pace = None;
-            return false;
-        }
-        let (was, then, slowest) = *self.pace.get_or_insert((at, now, f32::MAX));
-        let turned = self.reached.is_some_and(|t| now.saturating_duration_since(t) < PACE && self.extreme != at);
-        if turned || at.abs() >= end * NEAR_END {
-            self.pace = Some((at, now, slowest));
-            return false;
-        }
-        let time = now.saturating_duration_since(then);
-        if time < PACE {
-            return false;
-        }
-        let speed = (at - was).abs() / time.as_secs_f32();
-        self.pace = Some((at, now, slowest.min(speed)));
-        speed > slowest + FASTER
-    }
-
-    fn let_go_for(&self) -> Duration {
-        LET_GO.max(self.half.mul_f32(LET_GO_HALVES))
-    }
-
-    fn judge(&mut self, ours: Ours, now: Instant) {
-        let within = |t: Option<Instant>, d: Duration| t.is_some_and(|t| now.saturating_duration_since(t) < d);
-        let for_long = self.let_go_for();
-        if let Some((at, kicked)) = &mut self.let_go {
-            *kicked |= ours.kick != 0.0;
-            if now.saturating_duration_since(*at) < for_long {
-                return;
+            State::Watching => {}
+            State::Testing => self.judge(dt, speed),
+            State::Acting => {
+                self.left -= dt;
+                if turned.is_some_and(|reach| reach >= WIDE) {
+                    self.left = self.left.max(ACT_ON);
+                }
+                if self.a_hand_turns_it() {
+                    self.found_a_hand();
+                } else if self.left <= 0.0 {
+                    self.state = State::Watching;
+                }
             }
-            let kicked = *kicked;
-            (self.let_go, self.swung) = (None, Some(now));
-            self.turns.clear();
-            // (A kick may have held it up: nothing was learnt.)
-            if kicked {
-                return;
-            }
-            self.nobody = self.nobody.saturating_add(1);
-            // (After one trip a swing that goes on needs no more proof.)
-            if self.nobody >= NOBODY || self.again {
-                self.worse(now);
-            }
-            return;
-        }
-        let last = self.turns.len().saturating_sub(COUNT);
-        let swinging = self.turns.len() >= COUNT
-            && self.turns.iter().skip(last).zip(self.turns.iter().skip(last + 1)).all(|(a, b)| a.force * b.force < 0.0);
-        if !swinging {
-            return;
-        }
-        self.swung = self.turned;
-        // (The widest of them: the first after a start is seen in part.)
-        let widest = self.turns.iter().skip(last).map(|t| t.span).fold(0.0, f32::max);
-        let dying = self.turns.back().is_some_and(|t| t.span < widest * DYING);
-        if self.turns.iter().skip(last).all(|t| t.kick) {
-            if !within(self.turns.get(last).map(|t| t.at), WINDOW_KICKS) {
-                return;
-            }
-            // (The game's own kicks: they are not let go to find out.)
-            let went_on = |s: Instant| self.turned.is_some_and(|t| t.saturating_duration_since(s) >= GRACE / 2);
-            if self.level == Level::Free || (!within(self.since, GRACE) && self.since.is_some_and(went_on)) {
-                self.worse(now);
-            }
-        } else if !within(self.hand, TRUST) && !dying {
-            let times = self.turns.iter().skip(last).map(|t| t.at);
-            self.half = times.clone().zip(times.skip(1)).map(|(a, b)| b.duration_since(a)).max().unwrap_or_default();
-            self.let_go = Some((now, false));
         }
     }
 
-    fn worse(&mut self, now: Instant) {
-        let first = self.level == Level::Free && !self.again;
-        self.again = true;
-        self.set(if first { Level::Halved } else { Level::Stopped }, now);
+    /// The guard's own force against the rim's `speed`: the centring gains
+    /// `slope` of full force for each step near its middle. Once each tick,
+    /// after [`Guard::step`].
+    pub fn brake(&mut self, speed: f32, strength: f32, slope: f32) -> f32 {
+        // (Speed taken in a second; a tick or two for our own part.)
+        let late = (self.rim.late as f32 * back(&self.times, 0) + 0.010).clamp(0.030, 0.080);
+        let most = BRAKE / late;
+        let needed = (DAMPED * (self.rim.pull * slope).sqrt()).min(most);
+        let (rate, limit) = match self.state {
+            State::Testing => (most, TEST_MOST * strength),
+            State::Acting => (needed, strength),
+            State::Watching if self.swings => (needed, STAYS * strength * speed.abs() / 100.0),
+            State::Watching => (0.0, 0.0),
+        };
+        let brake = if limit > 0.0 { -(speed * rate / self.rim.pull).clamp(-limit, limit) } else { 0.0 };
+        keep(&mut self.braked, brake);
+        brake
     }
 
-    fn set(&mut self, level: Level, now: Instant) {
-        if self.level != level {
-            (self.level, self.since) = (level, Some(now));
-        }
+    /// The brake just played.
+    #[cfg(test)]
+    pub fn braking(&self) -> f32 {
+        back(&self.braked, 0)
     }
 
-    /// Note where the wheel is; at a turn back after a swing wide enough, how
-    /// far out it was, how far it came and when it was there.
-    fn track(&mut self, at: f32, now: Instant) -> Option<(f32, f32, Instant)> {
+    /// Follow the rim: where it turned back, how far past the centre.
+    fn turned(&mut self, at: f32, speed: f32) -> Option<f32> {
+        self.since += 1;
         if self.way == 0.0 {
-            (self.way, self.extreme, self.before, self.reached) = (1.0, at, at, Some(now));
+            self.way = if speed < 0.0 { -1.0 } else { 1.0 };
+            (self.extreme, self.reach) = (at, -at * self.way);
         }
         if (at - self.extreme) * self.way > 0.0 {
-            (self.extreme, self.reached) = (at, Some(now));
+            self.extreme = at;
         } else if (self.extreme - at) * self.way > BACK {
-            let span = (self.extreme - self.before).abs();
-            let turn = (self.extreme.abs(), span, self.reached.unwrap_or(now));
-            (self.before, self.extreme, self.reached, self.way) = (self.extreme, at, Some(now), -self.way);
-            return (span > DEGREES).then_some(turn);
+            let reach = self.extreme * self.way;
+            (self.way, self.extreme) = (-self.way, at);
+            (self.half, self.since) = (self.since, 0);
+            return Some(reach);
         }
         None
+    }
+
+    /// The free rim that explains the last half swing best: its speed is a
+    /// start, plus its pull times what was sent (some ticks earlier), less
+    /// its friction. Least squares, for each delay.
+    fn fit(&self) -> Rim {
+        let mut best = Rim::default();
+        let end = self.speeds.len();
+        let n = self.half.min(end.saturating_sub(LATE + 4));
+        if n < 12 {
+            return best;
+        }
+        for late in 1..=LATE {
+            // Sums over the ticks of: pushed, rubbed, speed, their products.
+            let (mut pushed, mut rubbed) = (0.0f64, 0.0f64);
+            let (mut p, mut r, mut v) = (0.0, 0.0, 0.0);
+            let (mut pp, mut rr, mut pr, mut pv, mut rv, mut vv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for i in end - n..end {
+                let (speed, dt) = (f64::from(self.speeds[i]), self.times[i]);
+                pushed += f64::from(self.sent[i - late] * dt);
+                rubbed -= f64::from(self.speeds[i].signum() * dt);
+                (p, r, v) = (p + pushed, r + rubbed, v + speed);
+                (pp, rr, pr) = (pp + pushed * pushed, rr + rubbed * rubbed, pr + pushed * rubbed);
+                (pv, rv, vv) = (pv + pushed * speed, rv + rubbed * speed, vv + speed * speed);
+            }
+            let n = n as f64;
+            (pp, rr, pr) = (pp - p * p / n, rr - r * r / n, pr - p * r / n);
+            (pv, rv, vv) = (pv - p * v / n, rv - r * v / n, vv - v * v / n);
+            if pp <= 1e-9 || vv <= 0.0 {
+                continue;
+            }
+            let det = pp * rr - pr * pr;
+            let (mut pull, mut drag) = (pv / pp, 0.0);
+            if det > 1e-9 * pp * rr {
+                (pull, drag) = ((pv * rr - rv * pr) / det, (rv * pp - pv * pr) / det);
+            }
+            // (Friction neither drives a rim nor is it any amount.)
+            if drag < 0.0 {
+                (pull, drag) = (pv / pp, 0.0);
+            } else if drag > FRICTION * pull {
+                let k = FRICTION;
+                pull = (pv + k * rv) / (pp + 2.0 * k * pr + k * k * rr);
+                drag = k * pull;
+            }
+            let left =
+                vv - 2.0 * (pull * pv + drag * rv) + pull * pull * pp + drag * drag * rr + 2.0 * pull * drag * pr;
+            let fits = (1.0 - left / vv) as f32;
+            if fits > best.fits {
+                best = Rim { pull: pull as f32, drag: drag as f32, late, fits };
+            }
+        }
+        best
+    }
+
+    /// A tick of the test: is the rim where the free one would be?
+    fn judge(&mut self, dt: f32, speed: f32) {
+        let (rim, t) = (self.rim, &mut self.test);
+        t.time += dt;
+        t.speed += (rim.pull * back(&self.sent, rim.late) - rim.drag * speed.signum()) * dt;
+        t.taken += rim.pull * back(&self.braked, rim.late) * dt;
+        let part = t.taken.abs() / t.most.max(1.0);
+        let over = t.time >= TEST_FOR;
+        if part < TAKEN && !over {
+            return;
+        }
+        // (As much as the brake took: as if there had been none.)
+        let off = (speed - t.speed).abs();
+        if off.is_nan() || off > OFF_COURSE * t.taken.abs() + COARSE {
+            self.found_a_hand();
+        } else if part >= 1.0 || over {
+            (self.state, self.swings, self.left) = (State::Acting, true, ACT);
+            self.trust = 0.0;
+            self.acted += 1;
+        }
+    }
+
+    fn a_hand_turns_it(&self) -> bool {
+        if self.speeds.len() <= GAIN_OVER + GAIN_BEFORE {
+            return false;
+        }
+        let (was, now) = (back(&self.speeds, GAIN_OVER), back(&self.speeds, 0));
+        let way = now.signum();
+        now.abs() - (was * way).max(0.0) >= GAIN
+            && !self.sent.iter().rev().take(GAIN_OVER + GAIN_BEFORE + 1).any(|f| f * way > 0.0)
+    }
+
+    fn found_a_hand(&mut self) {
+        // (It was no free rim after all, or is none now.)
+        self.swings = false;
+        self.state = State::Watching;
+        self.trust = (self.trust * 2.0).clamp(TRUST.0, TRUST.1);
+        self.trusted = self.trust;
     }
 }

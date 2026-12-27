@@ -70,8 +70,8 @@ impl Drop for Com {
 const AXIS_AT: u32 = 0;
 
 pub struct Win {
-    // (Dropped in this order: effects, device, DirectInput, COM.)
-    effects: [Option<IDirectInputEffect>; 2],
+    // (Dropped in this order: effect, device, DirectInput, COM.)
+    effect: Option<IDirectInputEffect>,
     device: IDirectInputDevice8W,
     _input: IDirectInput8W,
     feedback: bool,
@@ -173,13 +173,12 @@ pub fn open(usb: (u16, u16)) -> Result<DiWheel<Win>, String> {
             .map_err(|e| said("reading the axis range", e))?;
     }
     let range = (range.lMin, range.lMax);
-    Ok(DiWheel::new(Win { effects: [None, None], device, _input: input, feedback, range, _com: com }))
+    Ok(DiWheel::new(Win { effect: None, device, _input: input, feedback, range, _com: com }))
 }
 
 fn guid(e: Effect) -> &'static GUID {
     match e {
         Effect::Constant => &GUID_ConstantForce,
-        Effect::Spring => &GUID_Spring,
     }
 }
 
@@ -188,19 +187,10 @@ fn with_effect<R>(shape: Shape, lease_us: u32, f: impl FnOnce(&mut DIEFFECT) -> 
     let mut axes = [AXIS_AT];
     let mut direction = [0i32];
     let mut constant = DICONSTANTFORCE::default();
-    let mut condition = DICONDITION::default();
     let (params, len): (*mut c_void, u32) = match shape {
         Shape::Constant(magnitude) => {
             constant.lMagnitude = magnitude;
             ((&raw mut constant).cast(), size::<DICONSTANTFORCE>())
-        }
-        Shape::Spring { coefficient, saturation } => {
-            // (Centre and dead band stay 0; both sides the same.)
-            condition.lPositiveCoefficient = coefficient;
-            condition.lNegativeCoefficient = coefficient;
-            condition.dwPositiveSaturation = saturation;
-            condition.dwNegativeSaturation = saturation;
-            ((&raw mut condition).cast(), size::<DICONDITION>())
         }
     };
     let mut effect = DIEFFECT {
@@ -225,13 +215,9 @@ fn with_effect<R>(shape: Shape, lease_us: u32, f: impl FnOnce(&mut DIEFFECT) -> 
 /// An effect asked for that was never made.
 const NOT_MADE: Hr = Hr(0x8007_0015);
 
-fn slot(e: Effect) -> usize {
-    super::slot(e)
-}
-
 impl Win {
-    fn effect(&self, e: Effect) -> Result<&IDirectInputEffect, Hr> {
-        self.effects[slot(e)].as_ref().ok_or(NOT_MADE)
+    fn made(&self) -> Result<&IDirectInputEffect, Hr> {
+        self.effect.as_ref().ok_or(NOT_MADE)
     }
 
     fn autocentre_property(&self) -> DIPROPDWORD {
@@ -271,27 +257,27 @@ impl Di for Win {
         let mut made = None;
         with_effect(s, lease_us, |effect| unsafe { self.device.CreateEffect(guid(e), effect, &mut made, None) })
             .map_err(hr)?;
-        self.effects[slot(e)] = Some(made.ok_or(NOT_MADE)?);
+        self.effect = Some(made.ok_or(NOT_MADE)?);
         Ok(())
     }
 
-    fn set(&mut self, e: Effect, s: Shape) -> Result<(), Hr> {
-        let made = self.effect(e)?;
+    fn set(&mut self, _: Effect, s: Shape) -> Result<(), Hr> {
+        let made = self.made()?;
         // (Only the parameters: the length stays as made.)
         with_effect(s, super::LEASE_US, |effect| unsafe { made.SetParameters(effect, DIEP_TYPESPECIFICPARAMS) })
             .map_err(hr)
     }
 
-    fn start(&mut self, e: Effect) -> Result<(), Hr> {
-        unsafe { self.effect(e)?.Start(1, 0) }.map_err(hr)
+    fn start(&mut self, _: Effect) -> Result<(), Hr> {
+        unsafe { self.made()?.Start(1, 0) }.map_err(hr)
     }
 
-    fn stop(&mut self, e: Effect) -> Result<(), Hr> {
-        unsafe { self.effect(e)?.Stop() }.map_err(hr)
+    fn stop(&mut self, _: Effect) -> Result<(), Hr> {
+        unsafe { self.made()?.Stop() }.map_err(hr)
     }
 
-    fn unload(&mut self, e: Effect) -> Result<(), Hr> {
-        let made = self.effects[slot(e)].take().ok_or(NOT_MADE)?;
+    fn unload(&mut self, _: Effect) -> Result<(), Hr> {
+        let made = self.effect.take().ok_or(NOT_MADE)?;
         unsafe { made.Unload() }.map_err(hr)
     }
 
@@ -311,9 +297,9 @@ impl Di for Win {
         Ok(p.dwData)
     }
 
-    fn status(&mut self, e: Effect) -> Result<u32, Hr> {
+    fn status(&mut self, _: Effect) -> Result<u32, Hr> {
         let mut flags = 0u32;
-        unsafe { self.effect(e)?.GetEffectStatus(&mut flags) }.map_err(hr)?;
+        unsafe { self.made()?.GetEffectStatus(&mut flags) }.map_err(hr)?;
         Ok(flags)
     }
 

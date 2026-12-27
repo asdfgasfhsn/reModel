@@ -223,7 +223,7 @@ impl Force {
 
     /// The most sent on this system.
     pub fn limits(&self) -> Limits {
-        Limits::of(self.screens.os == "windows")
+        Limits::default()
     }
 
     /// The gallery and the tests show the other systems.
@@ -259,19 +259,10 @@ impl Force {
         if let Some(p) = &mut self.playing {
             (p.out, p.on) = (None, None);
         }
-        let limits = self.limits();
         // (A new test: an older release's settings must not stay, but a
         // strength the player chose does.)
-        saved.strength = saved.chosen_strength(limits != Limits::of(false));
-        (saved.strength_auto, saved.centring) = (false, None);
-        // (Where the defaults are lower they are written down, so that the
-        // screens and the engine agree whatever read the file.)
-        if limits != Limits::of(false) {
-            if saved.strength.is_none() {
-                (saved.strength, saved.strength_auto) = (Some(limits.default), true);
-            }
-            saved.centring.get_or_insert(limits.centring);
-        }
+        saved.strength = saved.chosen_strength(self.screens.os == "windows");
+        saved.strength_auto = false;
         // (Killed during the test, autocentre is put back at the next start;
         // a restore still going is let finish first.)
         let marker = self.marker(usb);
@@ -367,7 +358,7 @@ impl Force {
         if matches!(run.stage, Stage::Failed(_)) {
             return;
         }
-        let at = At { degrees: s.degrees(), wide: s.swing_degrees(), position: s.position };
+        let at = At { degrees: s.degrees(), wide: s.wide_degrees(), position: s.position };
         match run.poll(now, at, self.focused) {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),

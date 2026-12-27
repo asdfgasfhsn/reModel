@@ -5,23 +5,20 @@
 use super::backend::of_range;
 use super::backend::{Backend, Caps, Effect, Params, LEASE_MS};
 use evdev::raw_stream::RawDevice;
-use evdev::{
-    AbsoluteAxisCode, FFCondition, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFEnvelope, FFReplay, FFTrigger,
-};
+use evdev::{AbsoluteAxisCode, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFEnvelope, FFReplay, FFTrigger};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
 
 pub struct Evdev {
     // (Before the device: the effects are erased while it is open.)
-    effects: [Option<FFEffect>; 2],
+    effects: [Option<FFEffect>; 1],
     device: RawDevice,
 }
 
 fn slot(e: Effect) -> usize {
     match e {
         Effect::Constant => 0,
-        Effect::Spring => 1,
     }
 }
 
@@ -32,23 +29,9 @@ fn said(what: &str, e: io::Error) -> io::Error {
 }
 
 fn data(p: Params) -> FFEffectData {
-    let condition = |coefficient: i16, saturation: u16| {
-        let c = FFCondition {
-            right_saturation: saturation,
-            left_saturation: saturation,
-            right_coefficient: coefficient,
-            left_coefficient: coefficient,
-            deadband: 0,
-            center: 0,
-        };
-        [c, c]
-    };
     let none = FFEnvelope { attack_length: 0, attack_level: 0, fade_length: 0, fade_level: 0 };
     let (direction, kind) = match p {
         Params::Constant { direction, level } => (direction, FFEffectKind::Constant { level, envelope: none }),
-        Params::Spring { coefficient, saturation } => {
-            (0, FFEffectKind::Spring { condition: condition(coefficient, saturation) })
-        }
     };
     FFEffectData {
         direction,
@@ -73,7 +56,7 @@ impl Evdev {
         })?;
         let device = RawDevice::from_fd(OwnedFd::from(file)).map_err(|e| format!("{at}: {e}"))?;
         println!("wheel force   evdev: opened {at}");
-        Ok(Evdev { effects: [None, None], device })
+        Ok(Evdev { effects: [None], device })
     }
 }
 
@@ -96,7 +79,6 @@ impl Backend for Evdev {
         let has = |c| self.device.supported_ff().is_some_and(|s| s.contains(c));
         Caps {
             constant: has(FFEffectCode::FF_CONSTANT),
-            spring: has(FFEffectCode::FF_SPRING),
             autocentre: has(FFEffectCode::FF_AUTOCENTER),
             effects: self.device.max_ff_effects(),
             own_pull: false,

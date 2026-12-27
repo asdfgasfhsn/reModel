@@ -6,7 +6,7 @@ use super::backend::{is_lost, is_unplugged, Backend, Caps};
 use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune, PULSE_HOLD, PULSE_RAMP};
 use super::sender::Sender;
-use super::swing::Level;
+use super::swing;
 use super::{Axis, Cause};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-pub const TICK: Duration = Duration::from_millis(8);
+pub const TICK: Duration = Duration::from_millis(4);
 /// How long closing waits for the thread; one stuck in an upload is left (the
 /// lease frees the wheel of a player that hangs; whether it does of one that
 /// dies is unconfirmed on Windows).
@@ -47,8 +47,6 @@ pub struct Inbox {
     pub paused: bool,
     pub unfocused: bool,
     pub held: Option<Cause>,
-    /// Where the swing guard stood in an earlier output of this game.
-    pub guard: Level,
     pub tune: Tune,
     /// The push test's pulse: a number of its own, and the push.
     pub pulse: (u32, f32),
@@ -98,13 +96,14 @@ pub struct Report {
     /// Set once the device is open.
     pub caps: Option<Caps>,
     pub state: State,
-    /// Where the swing guard stands, once a game frame came.
-    pub guard: Option<Level>,
+    /// The swing guard is acting now; and how often it has tested and acted.
+    pub swinging: bool,
+    pub tested: u32,
+    pub acted: u32,
     /// The wheel has been turned enough for a game's force.
     pub armed: bool,
     /// The constant force last sent, of full, right positive.
     pub sent: f32,
-    pub centring: f32,
     /// Where the rim is, -1 to 1 of its turn, by the best reading there is.
     pub rim: Option<f32>,
     /// What the last tick's writes took.
@@ -213,44 +212,6 @@ pub const SILENT: &str = "the steering stopped arriving once reModel took the wh
 pub const UNREAD: &str = "reModel could no longer read where the wheel is";
 /// Reads of a taken wheel failing for this long: it is not watched.
 const UNREAD_FOR: Duration = Duration::from_secs(1);
-/// With the spring alone playing, a wheel that goes outward by [`OUTWARD`] (of
-/// half its turn) without coming back, and is still doing so [`DRIFTING`] after
-/// it passed [`DRIFTED`], is being driven there, not centred. (Time spent short
-/// of [`DRIFTED`] does not count: a wheel held still there, then turned, is a
-/// player's.)
-const DRIFTED: f32 = 0.6;
-const OUTWARD: f32 = 0.2;
-const CAME_BACK: f32 = 0.02;
-const DRIFTING: Duration = Duration::from_millis(1500);
-
-/// The spring's run outward: see [`DRIFTED`].
-#[derive(Clone, Copy)]
-struct Drift {
-    right: bool,
-    from: f32,
-    furthest: f32,
-    /// When it passed [`DRIFTED`].
-    past: Option<Instant>,
-}
-
-impl Drift {
-    /// The run carried on with the wheel at `at`, or begun anew there.
-    fn on(run: Option<Drift>, at: f32, now: Instant) -> Drift {
-        let (right, out) = (at > 0.0, at.abs());
-        let run = match run {
-            Some(d) if d.right == right && out >= d.furthest - CAME_BACK => {
-                Drift { furthest: d.furthest.max(out), ..d }
-            }
-            _ => Drift { right, from: out, furthest: out, past: None },
-        };
-        Drift { past: run.past.or((run.furthest >= DRIFTED).then_some(now)), ..run }
-    }
-
-    fn driven(self, now: Instant) -> bool {
-        self.furthest - self.from >= OUTWARD && self.past.is_some_and(|past| now.duration_since(past) >= DRIFTING)
-    }
-}
-
 /// Whether the player still hears the steering of a taken wheel.
 #[derive(Default)]
 pub struct Watch {
@@ -358,7 +319,7 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
     {
         // (Both at once: a failed output is never seen as on.)
         let mut r = locked(report);
-        (r.state, r.sent, r.centring) = (State::Off, 0.0, 0.0);
+        (r.state, r.sent) = (State::Off, 0.0);
         r.failed = failed;
     }
     let closed = catch_unwind(AssertUnwindSafe(|| sender.close()));
@@ -372,7 +333,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let mut engine = Engine::default();
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
-    let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<Drift>);
+    let (mut taken, mut unread, mut silent) = (false, None::<Instant>, false);
     let mut rim = Rim::default();
     // (The pulse being followed, from when, and the writes before it.)
     let mut pushing = None::<(Pushed, Instant, u32)>;
@@ -388,16 +349,13 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         }
         let now = Instant::now();
         engine.tune = i.tune;
-        engine.guard.own_pull = sender.backend.caps().own_pull;
         engine.held = engine.held.or(i.held);
         engine.unfocused = i.unfocused;
         if std::mem::replace(&mut restarts, i.restarts) != i.restarts {
             engine.restart();
         }
         if let Some(f) = i.frame.filter(|f| framed != Some(f.at)) {
-            if framed.replace(f.at).is_none() {
-                engine.guard.carry(i.guard);
-            }
+            framed = Some(f.at);
             engine.frame(f);
         }
         engine.paused = i.paused;
@@ -409,56 +367,54 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 pushing = Some((Pushed { number: i.pulse.0, ..Pushed::default() }, now, sender.uploads));
             }
         }
-        let command = engine.tick(now);
-        let mut at = i.steer;
+        // Where the rim is: read before the force that goes by it.
+        let (mut at, mut wrong, mut read) = (i.steer, None, Ok(()));
+        if taken {
+            match sender.backend.position(i.axis.map(|a| a.code)) {
+                Some(Ok(raw)) => {
+                    unread = None;
+                    let own = i.axis.map_or(raw, |a| a.read(raw));
+                    // (In a stall the player's reading goes stale.)
+                    if silent {
+                        watch = Watch::default();
+                    } else {
+                        if i.axis.is_some() {
+                            at = rim.at(i.steer, Some(own), now);
+                        }
+                        if watch.deaf(i.steer, Some(own), now) {
+                            wrong = Some(SILENT);
+                        }
+                    }
+                }
+                Some(Err(e)) if gone(&e) => return Some(Failed::Gone),
+                Some(Err(e)) if is_lost(&e) => read = Err(e),
+                Some(Err(_)) => {
+                    watch = Watch::default();
+                    if now.duration_since(*unread.get_or_insert(now)) >= UNREAD_FOR {
+                        wrong = Some(UNREAD);
+                    }
+                }
+                None => {}
+            }
+        }
+        let command = engine.tick(now, at);
+        silent = command.state == State::Stopped(Cause::Silence);
         // (A wheel is taken once something is to play. In a game it is then
         // kept through a short silence or a wait: given back and taken again
         // it could jerk. A pause, a lost focus and a stop give it back.)
         let let_go = matches!(command.state, State::Stopped(c) if c != Cause::Silence);
         let want = command.on || (!i.unfocused && (i.keep || (taken && !let_go)));
-        let mut wrong = None;
         let mut cut = match command.state {
             State::Stopped(c) => Some(c.text().to_string()),
             _ => None,
         };
-        let done = if want {
+        let done = if read.is_err() {
+            read
+        } else if want {
             match sender.backend.acquire() {
                 Ok(()) => {
                     (refused, taken) = (None, true);
-                    match sender.backend.position(i.axis.map(|a| a.code)) {
-                        Some(Ok(raw)) => {
-                            unread = None;
-                            let own = i.axis.map_or(raw, |a| a.read(raw));
-                            // (In a stall the player's reading goes stale.)
-                            if command.state == State::Stopped(Cause::Silence) {
-                                watch = Watch::default();
-                            } else {
-                                if i.axis.is_some() {
-                                    at = rim.at(i.steer, Some(own), now);
-                                }
-                                if watch.deaf(i.steer, Some(own), now) {
-                                    wrong = Some(SILENT);
-                                }
-                            }
-                            let alone = command.on
-                                && command.push == 0.0
-                                && command.centring > 0.0
-                                && sender.backend.caps().spring;
-                            drift = i.steer.filter(|_| alone).map(|p| Drift::on(drift, p, now));
-                            if drift.is_some_and(|d| d.driven(now)) {
-                                engine.held = Some(Cause::Drift);
-                            }
-                        }
-                        Some(Err(e)) if gone(&e) => return Some(Failed::Gone),
-                        Some(Err(_)) => {
-                            (watch, drift) = (Watch::default(), None);
-                            if now.duration_since(*unread.get_or_insert(now)) >= UNREAD_FOR {
-                                wrong = Some(UNREAD);
-                            }
-                        }
-                        None => {}
-                    }
-                    if wrong.is_some() || engine.held == Some(Cause::Drift) {
+                    if wrong.is_some() {
                         sender.stop()
                     } else {
                         sender.apply(&command, now)
@@ -468,7 +424,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                     cut = Some(e.to_string());
                     // (Not taken yet: fade in once it is.)
                     engine.restart();
-                    (watch, drift) = (Watch::default(), None);
+                    watch = Watch::default();
                     if now.duration_since(*refused.get_or_insert(now)) >= REFUSED {
                         return Some(Failed::Open(format!("the system will not give reModel the wheel: {e}")));
                     }
@@ -477,7 +433,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 Err(e) => Err(e),
             }
         } else {
-            (refused, watch, drift, taken) = (None, Watch::default(), None, false);
+            (refused, watch, taken) = (None, Watch::default(), false);
             if let_go {
                 unread = None;
             }
@@ -491,7 +447,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                 let _ = sender.stop();
                 let _ = sender.backend.release();
                 engine.disarm();
-                (watch, drift, taken) = (Watch::default(), None, false);
+                (watch, taken) = (Watch::default(), false);
                 Ok(())
             }
             done => done,
@@ -512,9 +468,11 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         }
         {
             let mut r = locked(report);
-            (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
+            (r.state, r.sent, r.upload_us) = (command.state, sender.sent(), upload_us);
             r.rim = at;
-            (r.guard, r.armed) = (framed.map(|_| engine.guard.level()), engine.armed());
+            r.armed = engine.armed();
+            r.swinging = engine.guard.state() == swing::State::Acting;
+            (r.tested, r.acted) = (engine.guard.tested, engine.guard.acted);
             r.push = pushing.as_ref().map(|p| p.0.clone());
             #[cfg(test)]
             {

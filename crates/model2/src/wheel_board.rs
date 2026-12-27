@@ -140,6 +140,17 @@ impl Commands {
         matches!(self.effect(), Effect::Centre(_) | Effect::Soft(_) | Effect::Weak)
     }
 
+    /// What a pull to the middle gains for each step beside it, of all the
+    /// motor's force.
+    pub fn slope(&self) -> f32 {
+        let half_turn = match self.effect() {
+            Effect::Centre(_) => 256.0,
+            Effect::Soft(_) | Effect::Weak => 512.0,
+            _ => return 0.0,
+        };
+        128.0 * std::f32::consts::PI / half_turn / FULL
+    }
+
     /// The power of a command's `n`, of [`FULL`].
     fn power(&self, n: u8) -> f32 {
         f32::from(2 * (2 * n + self.offset))
@@ -296,6 +307,10 @@ mod tests {
         // Near the centre 1.6 and 0.8 for each step.
         assert!((at(&told(&[0x37]), 1.0) + 1.57).abs() < 0.01);
         assert!((at(&told(&[0x3f]), 1.0) + 0.785).abs() < 0.01);
+        for b in [0x37, 0x3f] {
+            assert!((told(&[b]).slope() * FULL + at(&told(&[b]), 1.0)).abs() < 0.01);
+        }
+        assert_eq!(told(&[0x54]).slope(), 0.0);
         // However far a home wheel turns, never outwards.
         for out in [128.0, 200.0, 300.0, 1000.0] {
             assert!(at(&told(&[0x35]), out) <= 0.0 && at(&told(&[0x35]), -out) >= 0.0);

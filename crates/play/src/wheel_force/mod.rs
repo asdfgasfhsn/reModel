@@ -15,13 +15,13 @@ mod directinput;
 mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
-// (Played from the next step on.)
-#[cfg_attr(not(test), allow(dead_code))]
 mod feel;
-mod mapping;
+#[cfg(test)]
+mod guard_tests;
 mod output;
 mod push_test;
 pub mod run;
+mod runaway;
 mod screens;
 mod sender;
 #[cfg(test)]
@@ -43,14 +43,13 @@ pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
 use engine::Frame;
-use mapping::Indy500;
+use model2::wheel_board::Commands;
 use output::{Failed, Output};
 use romset::bindings::joy::DeviceKey;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use swing::Level;
 
 /// Stops the force until reModel is restarted.
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
@@ -59,10 +58,10 @@ const TWINS: &str = "two wheels of this kind are connected: unplug one";
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
 /// A wheel whose rotation the player has not said is taken to turn this far:
-/// the arming and the swing detector then ask for more, not less.
+/// the arming then asks for more, not less.
 const ROTATION_UNKNOWN: u16 = 270;
-/// To the swing detector it turns this far: it then trips sooner.
-const ROTATION_UNKNOWN_SWING: u16 = 900;
+/// To the push test it turns this far: a small turn then counts as one.
+const ROTATION_UNKNOWN_WIDE: u16 = 900;
 /// Left beside `devices.txt` while autocentre may be on.
 pub const MARKER: &str = "wheel-autocentre";
 
@@ -102,6 +101,8 @@ pub struct Steering {
     pub name: String,
     pub usb: Option<(u16, u16)>,
     pub rotation: Option<u16>,
+    /// Its degrees that are the game's full lock (`WheelTuning::lock`).
+    pub lock: u16,
     pub saved: Saved,
     /// The steering axis' ends and centre were measured.
     pub calibrated: bool,
@@ -120,14 +121,17 @@ impl Steering {
         self.turned(ROTATION_UNKNOWN)
     }
 
-    /// As the swing detector counts them.
-    pub fn swing_degrees(&self) -> Option<f32> {
-        self.turned(ROTATION_UNKNOWN_SWING)
+    /// The same, a wheel of unknown rotation taken to turn far.
+    pub fn wide_degrees(&self) -> Option<f32> {
+        self.turned(ROTATION_UNKNOWN_WIDE)
     }
 
-    /// The axis' end, as the swing detector counts.
-    pub fn swing_end(&self) -> f32 {
-        f32::from(self.rotation.unwrap_or(ROTATION_UNKNOWN_SWING)) / 2.0
+    /// The game's steps from the centre to the end of the axis, as
+    /// [`crate::joy::Joy::axis`] has the game's wheel: a wheel whose turn is
+    /// not known is the game's lock and no more.
+    pub fn steps(&self) -> f32 {
+        let lock = f32::from(self.lock.max(1));
+        feel::LOCK_STEPS * (self.rotation.map_or(lock, f32::from) / lock).max(1.0)
     }
 
     fn turned(&self, unknown: u16) -> Option<f32> {
@@ -156,7 +160,6 @@ pub struct Status {
     pub caps: Option<Caps>,
     /// What is being sent, of full.
     pub force: f32,
-    pub centring: f32,
 }
 
 /// The named device that `b`'s steering is bound to, by the game's own lines
@@ -286,9 +289,6 @@ impl Backend for Box<dyn Backend> {
     fn put_back(&mut self) -> std::io::Result<()> {
         (**self).put_back()
     }
-    fn steep_spring(&self) -> bool {
-        (**self).steep_spring()
-    }
     fn turns_autocentre_off(&self) -> bool {
         (**self).turns_autocentre_off()
     }
@@ -353,9 +353,6 @@ impl Backend for Counted {
     fn put_back(&mut self) -> std::io::Result<()> {
         self.inner.put_back()
     }
-    fn steep_spring(&self) -> bool {
-        self.inner.steep_spring()
-    }
     fn turns_autocentre_off(&self) -> bool {
         self.inner.turns_autocentre_off()
     }
@@ -372,7 +369,6 @@ fn marker_in(data: Option<&Path>, (v, p): (u16, u16)) -> Option<output::Marker> 
 /// A game being played.
 #[derive(Default)]
 struct Playing {
-    mapping: Indy500,
     out: Option<(PathBuf, Output)>,
     number: Option<u64>,
     restarts: u32,
@@ -387,10 +383,11 @@ struct Playing {
     said: String,
     /// The path "on" was last said of.
     on: Option<PathBuf>,
-    /// Where the swing guard stands: a new output keeps that.
-    guard: Level,
-    /// The centring drove the wheel to one side in this game: the same.
+    /// The centring drove the wheel to its end: none again until it has passed
+    /// the push test.
     stopped: Option<Cause>,
+    /// How often the swing guard had acted when the log last said so.
+    acted: u32,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
     /// What the log last said of this game's force, and whether its first
@@ -425,6 +422,8 @@ pub struct Force {
     screens: screens::Screens,
     /// Devices being opened or held, on their threads.
     busy: Arc<AtomicUsize>,
+    /// The wheel's pass is to be taken back.
+    unpassed: bool,
 }
 
 impl Default for Force {
@@ -443,6 +442,7 @@ impl Default for Force {
             status: Status::default(),
             screens: Default::default(),
             busy: Arc::default(),
+            unpassed: false,
             open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
                 Box::new(move || open(&path, usb))
@@ -541,7 +541,6 @@ impl Force {
         // (A new output: it arms and ramps afresh.)
         if let Some(p) = &mut self.playing {
             (p.out, p.failed, p.on) = (None, None, None);
-            (p.guard, p.stopped) = (Level::Free, None);
         }
     }
 
@@ -572,14 +571,21 @@ impl Force {
         }
     }
 
-    /// Once after each game frame: its number, its drive-board bytes, whether
-    /// it is being driven, and the steering device. Returns the fields for
-    /// the `--ff-log` line, if a device is open.
-    pub fn frame(&mut self, number: u64, cmds: &[u8], driven: bool, steering: Option<&Steering>) -> Option<String> {
+    /// The wheel turned out to go the other way than its test said: its pass
+    /// is to be taken back, once.
+    pub fn take_unpassed(&mut self) -> bool {
+        std::mem::take(&mut self.unpassed)
+    }
+
+    /// Once after each game frame: its number, what the game has told its
+    /// steering board, whether it is being driven, and the steering device.
+    /// Returns the fields for the `--ff-log` line, if a device is open.
+    pub fn frame(&mut self, number: u64, board: Commands, driven: bool, steering: Option<&Steering>) -> Option<String> {
         let self_run = self.screens.run.is_some();
-        let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, .. } = self;
+        let Force {
+            cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, unpassed, ..
+        } = self;
         let p = playing.as_mut()?;
-        let (push, centring) = p.mapping.frame(cmds);
         // (The screens' first run has the wheel to itself.)
         if self_run {
             p.out = None;
@@ -588,6 +594,10 @@ impl Force {
         if let Some(s) = steering {
             p.wheel = Some((s.id, s.saved.stop));
             p.name.clone_from(&s.name);
+        }
+        // (Untested, it is refused for that; tested again, it may play.)
+        if steering.is_some_and(|s| !s.saved.tested) {
+            p.stopped = None;
         }
         // (After a pause, a wheel that would not open is tried again.)
         if std::mem::take(&mut p.paused) {
@@ -635,20 +645,16 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let (wheel, swing) = (s.degrees(), s.swing_degrees());
-            let frame = Frame { at: Instant::now(), push, centring, wheel, swing, end: s.swing_end(), driven };
+            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
-            let (guard, stopped) = (p.guard, p.stopped);
+            let stopped = p.stopped;
             out.tell(|i| {
-                i.guard = guard;
                 i.held = i.held.or(stopped);
                 i.frame = Some(frame);
                 (i.steer, i.axis) = (s.position, s.axis);
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
             });
             let r = out.report();
-            let was = p.guard;
-            p.guard = r.guard.unwrap_or(was);
             if r.caps.is_some() && r.failed.is_none() && p.on.as_ref() != Some(path) {
                 println!("wheel force   on {}", s.name);
                 p.on = Some(path.clone());
@@ -697,35 +703,33 @@ impl Force {
                     if r.caps.is_some() {
                         (p.why, p.told) = (None, None);
                     }
-                    if p.guard != was {
-                        let text = match p.guard {
-                            Level::Halved => {
-                                "Wheel force halved: the wheel was swinging by itself. It comes back once that ends."
-                            }
-                            Level::Stopped => {
-                                "Wheel force stopped: the wheel was swinging by itself. Turn the wheel to have it back."
-                            }
-                            Level::Free => "Wheel force is back to full.",
-                        };
+                    if r.acted != p.acted {
+                        p.acted = r.acted;
+                        if r.acted > 0 {
+                            let text = "the wheel swung by itself: force halved and braked until that ended";
+                            println!("wheel force   {text}");
+                            run::note(&format!("game: {text}"));
+                        }
+                    }
+                    if let State::Stopped(c @ (Cause::Runaway | Cause::Key)) = r.state {
+                        said = Some(format!("stopped: {}", c.text()));
+                    }
+                    if r.state == State::Stopped(Cause::Runaway) && p.stopped.is_none() {
+                        p.stopped = Some(Cause::Runaway);
+                        *unpassed = true;
+                        let text = "Wheel force stopped: the centring drove the wheel to one side. Do the wheel's \
+                                    test again: Settings > Controls > Wheel force.";
                         *notice = Some(text.into());
                         run::note(&format!("game: {text}"));
                     }
-                    if let State::Stopped(c @ (Cause::Swing | Cause::Drift | Cause::Key)) = r.state {
-                        said = Some(format!("stopped: {}", c.text()));
-                    }
-                    if r.state == State::Stopped(Cause::Drift) && p.stopped.is_none() {
-                        p.stopped = Some(Cause::Drift);
-                        let why = "the centring drove it to one side";
-                        *notice = Some(format!("Wheel force stopped: {why}. Start the game again to have it back."));
-                    }
                     fields = Some(format!(
-                        " wheel={:.3} rim={:.4} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
+                        " wheel={:.3} rim={:.4} driven={} sent={:+.3} guard={}/{} state={} upload_us={}",
                         s.position.unwrap_or(0.0),
                         r.rim.unwrap_or(0.0),
                         if driven { "yes" } else { "no" },
-                        push,
                         r.sent,
-                        r.centring,
+                        r.tested,
+                        r.acted,
                         r.state.text().replace(' ', "-"),
                         r.upload_us,
                     ));
@@ -749,9 +753,7 @@ impl Force {
             Some(_) if refusal.is_some() || p.why.is_some() => {
                 Some(format!("force is off: {}", refusal.as_deref().or(p.why.as_deref()).unwrap_or_default()))
             }
-            Some(_) if held.is_some() || p.stopped.is_some() || p.guard == Level::Stopped => {
-                Some("force is off: it was stopped".into())
-            }
+            Some(_) if held.is_some() || p.stopped.is_some() => Some("force is off: it was stopped".into()),
             // (Still opening: nothing to say yet.)
             Some(_) if r.caps.is_none() => None,
             Some(s) => {
@@ -765,32 +767,30 @@ impl Force {
                 };
                 let floor = match tune.min {
                     0 => String::new(),
-                    min => format!(" (weak kicks from {min}%)"),
+                    min => format!(" (weak forces from {min}%)"),
                 };
-                Some(format!("force is on, strength {}%{floor}, centring {}%: {waits}", tune.strength, tune.centring))
+                Some(format!("force is on, strength {}%{floor}: {waits}", tune.strength))
             }
         };
         if let Some(line) = line.filter(|l| *l != p.logged) {
             run::note(&format!("game: {line}"));
             p.logged = line;
         }
-        if driven && (r.sent != 0.0 || r.centring != 0.0) && !std::mem::replace(&mut p.sent_logged, true) {
-            // (What the game asks, of the strength set: what was written
-            // first is only the start of a ramp.)
-            let (push, centring) = (push * 100.0, centring * 100.0);
-            run::note(&format!("game: first force sent: the game asks push {push:+.0}%, centring {centring:.0}%"));
+        if driven && r.sent != 0.0 && !std::mem::replace(&mut p.sent_logged, true) {
+            // (What was written first is only the start of a ramp.)
+            let (effect, offset) = (board.effect(), board.offset());
+            run::note(&format!("game: first force sent: the board has {effect:?}, offset {offset}"));
         }
         *status = Status {
             device: steering.map(|s| s.name.clone()),
             refusal,
             failed: p.why.clone(),
-            halved: p.guard == Level::Halved,
+            halved: r.swinging,
             saved: steering.map(|s| s.saved).unwrap_or_default(),
             held: *held,
             state: r.state,
             caps: r.caps,
             force: r.sent,
-            centring: r.centring,
         };
         fields
     }

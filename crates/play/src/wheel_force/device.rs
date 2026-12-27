@@ -152,7 +152,6 @@ pub struct Saved {
     /// reModel put `strength` there, not the player: a new test sets it anew.
     pub strength_auto: bool,
     pub min: u8,
-    pub centring: Option<u8>,
     pub stop: Stop,
 }
 
@@ -167,7 +166,8 @@ impl Saved {
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
             "wheel_strength_auto" => self.strength_auto = v == "yes",
             "wheel_min" => self.min = percent(MIN_MAX).unwrap_or(0),
-            "wheel_centring" => self.centring = percent(100),
+            // (Releases up to 0.26 had a setting for the pull to the middle.)
+            "wheel_centring" => {}
             "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),
             _ => return false,
         }
@@ -194,9 +194,6 @@ impl Saved {
         if self.min > 0 {
             s += &format!("wheel_min = {}\n", self.min);
         }
-        if let Some(n) = self.centring {
-            s += &format!("wheel_centring = {n}\n");
-        }
         if let Some(v) = self.stop.text() {
             s += &format!("wheel_stop = {v}\n");
         }
@@ -215,11 +212,6 @@ impl Saved {
 
     /// [`Saved::tune`] with a system's defaults.
     pub fn tune_for(&self, limits: Limits) -> Tune {
-        Tune {
-            strength: self.strength.unwrap_or(limits.default),
-            min: self.min,
-            centring: self.centring.unwrap_or(limits.centring),
-            invert: self.invert,
-        }
+        Tune { strength: self.strength.unwrap_or(limits.default), min: self.min, invert: self.invert }
     }
 }

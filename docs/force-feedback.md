@@ -736,8 +736,12 @@ Whether that is too strong needs a pad.
 ## 8. Wheel force (built 2026-12-25, experimental)
 
 **Nothing here has been tried on a real wheel**: direction, strength, feel, ticks and
-latency are all unknown. What was tested used a recorder, a made-up wheel and a virtual
-device made through uinput. How to use it is in docs/play.md, "Wheel force".
+latency are all unknown. What was tested used a recorder, made-up wheels and a virtual
+device made through uinput. For players: [wheel-force.md](wheel-force.md).
+
+**Since 2026-12-28 the force itself is the steering board's**, section 9: one signed motor
+force, played as a constant force, the pull to the middle included. This section is what is
+around it: which wheels, the test, the limits and stops, the two systems.
 
 **Clean room.** A separate reader took facts from the **source code** of the projects below
 and wrote [force-feedback-spec.md](force-feedback-spec.md); the implementer saw only the
@@ -755,23 +759,20 @@ crates); a third agent checked for copying.
 | libsdl-org/SDL | release-3.4.22 | Zlib |
 | Boomslangnz/FFBArcadePlugin | 85bdf2a56ff0 | GPL-3.0 |
 
-The 8 ms output tick is our own choice.
+The 4 ms output tick is our own choice (8 until the pull to the middle came to be played by
+it).
 
 **Scope**: `indy500`; Linux (evdev) and, since 2026-12-25, Windows (DirectInput, little run
 on Windows, below). Settings > Controls > Wheel force, and on Linux the command line.
 Other games and macOS get no wheel force; pad rumble is as before. Nothing touches
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
 
-**Pieces** (`crates/play/src/wheel_force/`): `mapping.rs` (the game's bytes to a push and
-a centring), `engine.rs` (limits and stops), `swing.rs` (the swing guard), `sender.rs` (what is written and when),
+**Pieces** (`crates/play/src/wheel_force/`): `feel.rs` (the board's motor to a
+force, section 9.2), `engine.rs` (limits and stops), `swing.rs` and `runaway.rs` (sections 9.3
+and 9.4), `sender.rs` (what is written and when),
 `output.rs` (a thread of its own makes every call on the device), `evdev.rs` (Linux, the
 `evdev` crate), `device.rs` (which wheels, and their settings), `push_test.rs` and
 `cli.rs`.
-
-**The game's bytes**: a kick `0x5n`/`0x6n` is a constant force n/7 away from the wall
-for that frame (but see the floor below); a scrape drops to 60% after about a second. The centring byte `0x3n`
-is held, and dropped after 8 frames without one (kick frames not counted), so grass
-feels loose. `0xAn`, `0xBn` and `0x40` are not used.
 
 **Safety**, our own numbers unless said:
 
@@ -785,12 +786,12 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   again", a wheel button or "I felt nothing": the one G29 reported moved 0 to 2.7 degrees
   at 15% of full (its friction) and 68 to 94 at 25%.
 - **The floor** (`wheel_min`): where the test saw the wheel still (under 5 degrees) at one
-  strength and move at the next, a kick of size x of the game's most is sent as floor +
-  (Strength - floor) x, floor the strength it stayed still at, 20% at most (15% for the
-  G29's 15 and 25), with the lowest 5% of x fading from nothing. A "minimum force" like
+  strength and move at the next, a force of size x of the board's most is sent as floor +
+  (Strength - floor) x, floor the strength it stayed still at, 15% and a third of Strength at
+  most, with the lowest of x fading from nothing (section 9.2). A "minimum force" like
   this is what simulator guides advise for these wheels (below); theirs are opinions, not
-  measurements. Kicks only, never the centring. It is never over Strength,
-  is halved and ramped with it, and the swing guard judges what is sent. A wheel that
+  measurements. It is never over Strength, is ramped with it, and is left out once the wheel
+  was found to swing by itself. A wheel that
   moved at the first push (15%), was never read, or answered inconsistently gets none.
   A wheel passed before this has none until it is tested again.
 - A push counts as sent once it reached its strength without the wheel being lost, and is
@@ -806,10 +807,9 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   of the way.
 - The device opened must have the vendor and product it was taken to have. Two connected
   wheels of one model get no force.
-- Strength 30% of full to start, 60% at most; centring 25% at most; both together 60% at
-  most. A passed test starts Strength higher on a stiff wheel: 40% where 15% left it still,
-  50% where 25% did, so that a game's kicks move it (on the one reported G29, indy500's
-  hardest, 4/7, is then 29% and a scraping one 24%; our own numbers). A strength the player
+- Strength 30% of full to start, 60% at most; that is of everything together,
+  the pull to the middle and its damping included. A passed test starts Strength higher on a stiff wheel: 40% where 15% left it still,
+  50% where 25% did, so that a game's kicks move it (our own numbers). A strength the player
   set is kept (`wheel_strength_auto` marks reModel's own).
   Force rises at 8 full forces a second at most, falls at once.
 - No force until the window has the focus, the wheel has been turned 5 degrees since the
@@ -829,45 +829,17 @@ feels loose. `0xAn`, `0xBn` and `0x40` are not used.
   autocentre back, and no force can be turned on again until reModel is restarted.
 - A wheel that will not open is said on screen with the reason, and tried again once the
   game has been paused (armed by a turn and faded in, as at any start).
-- Autocentre stands in where there is no spring (stock-kernel G29). It outlives a
-  killed player, so a marker file (`wheel-autocentre` in the data folder) has the next
-  start put it back.
-- **The swing guard** (`swing.rs`). A swing is four reversals of over 10 degrees with our
-  force changing sides. The centring always points at the middle, so a driver weaving looks
-  the same as a wheel driving itself: until 0.26.5 the guard halved a weaving driver's force
-  within two seconds, for the rest of the game (reported on #25, shown by a test). What
-  tells them apart: with none of our force on it a wheel cannot turn back by itself. So when
-  a swing within 6 s is seen under the centring, and is not dying down, the centring alone is
-  let go for 1.2 s (1.3 halves of a slow swing); kicks still play. A wheel that then turns
-  back (not by its end stop, where it may bounce) or gathers speed is in someone's hands: the
-  centring returns over 0.3 s and is not let go again for 10 s. Turned by nobody three times
-  without a rest between: halved. Halved, it is whole again after 3 s without a swing, but the
-  next time stops it. Kicks that change sides with the wheel within 1.5 s halve at once, and
-  stop a second later if it goes on, as before. Each is said on screen and in the log.
-- Stopped, the force comes back without leaving the game, but only to a hand: the same signs,
-  or a wheel moved by 3 degrees after it lay still for a second. Nothing comes back by time.
-- A wheel whose own centring could not be turned off (`own_pull`, Windows) turns back by
-  itself, so there those signs do not count: a driver weaving on one can still be halved and
-  stopped, and has the force back by letting the wheel lie for a second and turning it.
-- In the made-up wheel: weaving by 15 to 90 degrees every 0.5 to 1.4 s never halves it, with
-  the centring under its level for 7 to 9% of the time; 300 minutes of irregular weaving with
-  holds halved it once, for under 5 s. A rim with next to no friction and a spring 50 to 100
-  ms late, which swings without end unguarded, is at rest or stopped in every case tried,
-  tripping within 10 s; a loose one can still swing wide before that. **None of this was tried
-  on a real wheel.**
+- The wheel's own autocentre is off while we play. A marker file (`wheel-autocentre` in the
+  data folder), left before that, has the next start put it back for a killed player.
+- The swing guard and the runaway stop: sections 9.3 and 9.4.
 - A wheel with force gets no pad rumble. Gain is never written.
-
-**A damper is needed** before any game whose force follows the wheel's angle: there is
-none yet (the `evdev` crate gives a damper effect no conditions), and `indy500` has no
-such force.
 
 **Our own choices**, beyond or short of the spec (its own list is at its top):
 
 - A wheel whose old autocentre could be read (new-lg4ff's sysfs) is not read: the
   value put back is the plug-in one, off.
-- One frame with no byte keeps the push.
-- A wheel whose rotation is not set in reModel is taken to turn 270 degrees for arming
-  and 900 for the swing detector: the larger turn, the sooner it stops.
+- A wheel whose rotation is not set in reModel is taken to turn 270 degrees for arming, 900
+  in the test (a small turn then counts as one), and for the board as far as the game's lock.
 - The stop key or wheel button is the player's (F10 always works too). Esc stops like
   the menu does, not until restart.
 - The direction question is answered by turning 45 degrees and holding for 0.7 s (not on
@@ -876,14 +848,14 @@ such force.
   question; a turn against what the axis saw during the push repeats the push. After a turn that does
   not count (that one, or a wheel held over from before the question) the screen says to
   bring it back to the middle first.
-- `devices.txt` has `wheel_tested`, `wheel_centring` and `wheel_stop` beside the spec's
-  keys.
+- `devices.txt` has `wheel_tested` and `wheel_stop` beside the spec's keys. The
+  `wheel_centring` of releases up to 0.26 is read over.
 
 **Testing**: `make test` (recorder and made-up wheel), `make virtual-wheel-test` (a
 virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside it),
 `make wheel-rom-test` (the game itself), `make wheel-replay LOG=FILE`.
 
-**Not done**: other games, a damper, and everything only a wheel can settle.
+**Not done**: other games, and everything only a wheel can settle.
 
 ### Windows (experimental)
 
@@ -906,7 +878,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   there, only the arrows and the buttons. Lost (input lost, not acquired, another program has it):
   stop, release, arm and fade in again. Refused for 2 s: off with the code on screen,
   tried again after a pause.
-- **A crash or a kill:** every effect (the force and the spring) is started once for a
+- **A crash or a kill:** the effect is started once for a
   finite 300 ms and started again while wanted, and Microsoft documents that such an effect
   "stops playing when the time has elapsed" ([Effect
   Playback](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ee417540(v=vs.85))).
@@ -920,23 +892,10 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
 - Total 60% of full, strength 30% to start and 60% at most, as on Linux (raised from 30%
-  and 5% after the report above, which felt nothing of them); the centring setting starts at
-  60% of its quarter, so the game's most is 15% of the wheel's full strength (the road asks
-  5/7 of it, 11%). The test does not try it. Set in `engine::Limits`. A wheel never
+  and 5% after the report above, which felt nothing of them). Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
-- **The spring is sent steep**: coefficient at its most, saturation at the centring level,
-  both sides. With the level as the coefficient, a force that grows with the distance from
-  the centre, as Microsoft describes, would reach it only at the end of travel. So it is
-  whole `level x half the rotation` out: on 900 degrees 48 for the road's 11% and 68 for
-  15%; on 270 degrees 14 and 20. How Logitech's driver applies it is not known (no wheel).
-  In the made-up wheel with a gear's friction (7.5% of full) it comes to rest with the
-  spring up to 100 ms late, and starts back from 11 degrees out (270) or 34 (900). **On a
-  rim with next to no friction it keeps swinging** when the spring is 50 ms or more late,
-  mostly at 270 degrees; no wheel we give force to is known to be like that. In a game the
-  swing guard then lets it go and halves it, which mostly settles it at 50 ms but not at 100.
-- Centring by the spring effect if listed, else none. If only the spring is playing and the
-  wheel goes outward by a fifth of its half turn without coming back and is still out there
-  1.5 s after passing 60% of it, it is being driven, not centred: stopped for this game.
+- A constant force is the only effect ever made. The driver's spring is not used: how a driver
+  applies one is not known, and it cannot be the board's.
 - `DIPROP_AUTOCENTER` is set off before acquiring if it was on, and on again only when the
   wheel is closed (leaving the game, the end of the test, quitting): it is on or off, so
   it cannot be eased back. A marker file has the next start set it on after a killed run.
@@ -954,7 +913,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
 switch:
 
 1. Which ids the wheel shows with the switch at PS4, with and without Logitech's software,
-   and that "force feedback listed" is yes, constant force and spring.
+   and that "force feedback listed" is yes, and constant force.
 2. Does `SetCooperativeLevel` succeed from the force thread, and `Acquire` with the player
    in front (no `0x80070005` or `0x80040205` that stays)?
 3. Is autocentre reported, turned off, and back on after the game, the test and quitting?
@@ -968,7 +927,8 @@ switch:
 8. F10 and the stop button; then end the process in Task Manager while pushed: free
    within a moment? Is autocentre on after the next start?
 9. Unplug while pushed, plug in again.
-10. Spring: centres towards the middle and never away from it.
+10. The pull to the middle: towards it and never away from it, no shaking there, and hands
+    off it comes to rest.
 
 ### Public guidance on minimum force and centring (read 2026-12-26)
 
@@ -984,7 +944,7 @@ measurements**, for the G29 and G920:
 The one G29 reported to us felt nothing at 15%. Centring: Logitech says a game with force
 feedback "takes full control of the wheel" and G HUB's centring spring then has no effect
 ([support](https://support.logi.com/hc/en-ca/articles/15583220063255-The-force-feedback-on-my-wheel-has-changed-and-I-can-no-longer-use-the-center-spring-force-setting-in-G-HUB-to-adjust-the-strength)),
-so ours has to be felt by itself. **About 15% of full at most is our own choice.**
+so ours has to be felt by itself.
 
 ## 9. The steering board, modelled (EPR-18261: `indy500`, `stcc`)
 
@@ -1098,6 +1058,57 @@ sixth of the strength behaves as 8% does; a rise of the whole strength in 30 ms 
 
 Tests: `feel::tests` (the curve; `t09_...` prints the whole table, for `0x30` and the strengths 60 and 100%
 too).
+
+### 9.3 The swing guard
+
+`wheel_force::swing`. A pull to the middle that arrives late can keep a let go wheel swinging.
+Damping ends that for a wheel with some friction; the guard is for the rest.
+
+**It cannot be told by watching.** A hand that weaves evenly against the pull moves the rim
+exactly as a free rim of some weight would swing on it, and we do not know the rim's weight (the
+push test is done with hands on it). So the guard asks:
+
+1. The rim has gone from one side to the other, both ends 5 steps (6 degrees) out or more. A free rim is
+   fitted to that half swing: its weight, friction (12% at most) and delay (80 ms at most). If
+   none explains it (93%), it was a hand.
+2. Otherwise a brake is added to the force, 60% of the strength at most, for part of the
+   next half swing. A free rim slows by just what the brake takes from it. A hand goes on as it
+   meant to: found a quarter off that course, it is a hand, and is not asked again for 10 s, then
+   20, 40, 80 while the weaving goes on.
+3. A free rim: for 1.5 s, and half a second after each wide turn, the board's force is halved,
+   the floor left out and the brake kept on at what stills a rim of that weight. A rim that gains speed with nothing
+   of ours that way is in someone's hands: ended at once.
+4. After that the floor stays out and a brake of 25% of the strength for each 100 steps a second,
+   at most, stays in until the game is left or a hand is found.
+
+It runs only while the board does nothing but pull to its centre. `play.log` says each time it
+acted, `--ff-log` has `guard=TESTS/ACTIONS`.
+
+| In the made-up wheel (`guard_tests`) | |
+|---|---|
+| T13: a hand weaving 10, 45, 90 degrees each side, 0.5 to 3 times a second, 648 runs of 30 s at 30, 50 and 60% | never acts. The brake of step 2 was felt in 215 of them, 512 ms of the 30 s at most |
+| The same with a hand that gives way, 2 to 40 Nm for each radian, 360 runs | never acts |
+| Hands that wander: 243 minutes of turns without a pause | 694 tests; **wrongly acts 17 times**, 18 s in all; twice it still took the wheel for a loose one when the run's minute was over |
+| T14: 972 rims with 0 to 5% friction, 10 to 60 ms late, **half our damping**; 606 swing on by themselves | all stilled: 600 by acting, 1.2 s after the first swing at the latest, 6 by step 2's brake alone. 1.5 s later no swing is over 5 degrees (at 30% strength, one below the specification's, 7) |
+
+Half the runs read the wheel as an old one reports: 125 times a second, in steps of a fifth of
+the game's. That is why the rim's speed is taken over the time between two changes of the reading.
+
+**Not met to the letter**: the driver's own force is never reduced by a weave, but a moment's
+extra weight is played to find out. Nothing we found tells the two apart without it.
+
+### 9.4 The runaway stop
+
+`wheel_force::runaway`. If the wheel turns the other way than the push test said, the pull to the
+middle drives it to its end. A hand holding full lock looks the same, so here too the wheel is
+asked. The rim reached its end without slowing and is still there 0.8 s later, nothing but the pull playing: the pull is
+turned round for 0.7 s at most. A hand's wheel stays; one that is the wrong way round comes in by
+a step or more, and goes out again when the pull does. Then all force stops, the test's pass is
+taken back, and none is played until the test has been passed again.
+
+T15: 1278 runs with the sign reversed (25 to 60%, friction 0 to 15%): no force 1.75 s after the
+end was reached at the latest, and none after. The right way round, and with hands that take the wheel to its end in 0.15 to 1 s and hold it
+for 5 s, it never stops.
 
 ## Sources
 

@@ -7,6 +7,7 @@ use super::cli::Seat;
 use super::engine::{Frame, Tune};
 use super::evdev::Evdev;
 use super::output::{Failed, Output};
+use super::tests::told;
 use super::*;
 use ::evdev::uinput::VirtualDevice;
 use ::evdev::{
@@ -258,8 +259,8 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 /// Full strength's kick, both ways armed: the frames of a driven game.
 fn frame(out: &Output, turned: f32) {
     let wheel = Some(turned);
-    let f = Frame { at: Instant::now(), push: 1.0, centring: 5.0 / 7.0, wheel, swing: wheel, end: 450.0, driven: true };
-    out.tell(|i| (i.frame, i.paused) = (Some(f), false));
+    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true };
+    out.tell(|i| (i.frame, i.steer, i.paused) = (Some(f), wheel.map(|w| w / 450.0), false));
 }
 
 /// Frames until `done`, turning the wheel after the first.
@@ -297,9 +298,7 @@ fn v00_opened_close_on_exec() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v12_profiles_and_their_fallbacks() {
-    for (name, ff, spring, auto) in
-        [("G29", G29, false, true), ("G920", G920, true, true), ("constant only", CONSTANT_ONLY, false, false)]
-    {
+    for (name, ff, auto) in [("G29", G29, true), ("G920", G920, true), ("constant only", CONSTANT_ONLY, false)] {
         let Some(w) = Wheel::new(ff) else { return };
         let marker = scratch("v12").join(MARKER);
         let out = output(&w.node, Driver::Logitech, Some((marker.clone(), "046d:c24f".into())));
@@ -307,22 +306,14 @@ fn v12_profiles_and_their_fallbacks() {
         // Settle past the ramp, then stop.
         drive(&out, Duration::from_millis(300), || false);
         let got = w.got();
-        let springs: Vec<_> = got
-            .iter()
-            .filter_map(|g| match g.1 {
-                Got::Upload { kind: FFEffectKind::Spring { condition }, .. } => Some(condition),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(!springs.is_empty(), spring, "{name}");
-        for c in springs.iter().flatten() {
-            assert!(c.right_coefficient >= 0 && c.left_coefficient == c.right_coefficient, "{c:?}");
-            assert!(c.right_saturation <= 16384 && c.deadband == 0 && c.center == 0, "{c:?}");
-        }
-        let centred = got.iter().any(|g| matches!(g.1, Got::Auto(v) if v > 0));
-        assert_eq!(centred, auto && !spring, "{name}: autocentre stands in only without a spring");
-        assert!(got.iter().all(|g| !matches!(g.1, Got::Auto(v) if v > 16384) && !matches!(g.1, Got::Gain(_))));
-        assert_eq!(marker.exists(), auto && !spring, "{name}");
+        // Constant force is all it is ever sent, its own centring only off.
+        assert!(got.iter().all(|g| match g.1 {
+            Got::Upload { kind, .. } => matches!(kind, FFEffectKind::Constant { .. }),
+            Got::Auto(v) => v == 0,
+            Got::Gain(_) => false,
+            _ => true,
+        }));
+        assert_eq!(marker.exists(), auto, "{name}");
         // The kick's effect as the device sees it: direction fixed, 300 ms.
         assert!(got.iter().all(|g| !matches!(g.1, Got::Upload { kind: FFEffectKind::Constant { .. }, direction, length, .. } if direction != 0x4000 || length != 300)));
         drop(out);
@@ -383,6 +374,7 @@ fn v10_unplugged_and_plugged_in_again() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: ready,
         calibrated: true,
         position: Some(at),
@@ -398,7 +390,7 @@ fn v10_unplugged_and_plugged_in_again() {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             n += 1;
-            f.frame(n, &[0x57], true, s);
+            f.frame(n, told(&[0x57]), true, s);
             std::thread::sleep(Duration::from_millis(17));
         }
     };
@@ -429,6 +421,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: ready,
         calibrated: true,
         position: Some(0.0),
@@ -447,7 +440,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
             w.shared.mute.store(true, Ordering::SeqCst);
         }
         let t = Instant::now();
-        force.frame(n, &[0x57], true, Some(&s));
+        force.frame(n, told(&[0x57]), true, Some(&s));
         worst = worst.max(t.elapsed());
         std::thread::sleep(Duration::from_millis(17));
     }
@@ -756,6 +749,7 @@ fn v23_another_device_at_the_path_is_refused() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: Saved { on: true, tested: true, ..Saved::default() },
         calibrated: true,
         position: Some(0.0),
@@ -765,7 +759,7 @@ fn v23_another_device_at_the_path_is_refused() {
     };
     for n in 0..60u64 {
         s.position = Some(if n < 3 { 0.0 } else { 0.1 });
-        force.frame(n, &[0x57], true, Some(&s));
+        force.frame(n, told(&[0x57]), true, Some(&s));
         std::thread::sleep(Duration::from_millis(17));
     }
     assert!(!force.live() && w.got().is_empty(), "{:?}", w.got());

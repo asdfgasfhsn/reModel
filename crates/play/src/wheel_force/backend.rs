@@ -14,22 +14,20 @@ pub const RENEW_MS: u16 = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Constant,
-    Spring,
 }
 
-/// An effect's parameters; its length is always [`LEASE_MS`]. No damper yet: the
-/// `evdev` crate gives one no conditions.
+/// An effect's parameters; its length is always [`LEASE_MS`]. A constant
+/// force is all we ask of a wheel: what it makes of a spring, a damper or a
+/// friction differs from wheel to wheel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Params {
     Constant { direction: u16, level: i16 },
-    Spring { coefficient: i16, saturation: u16 },
 }
 
 impl Params {
     pub fn effect(self) -> Effect {
         match self {
             Params::Constant { .. } => Effect::Constant,
-            Params::Spring { .. } => Effect::Spring,
         }
     }
 }
@@ -37,7 +35,6 @@ impl Params {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     pub constant: bool,
-    pub spring: bool,
     pub autocentre: bool,
     /// Effects it can hold at once.
     pub effects: usize,
@@ -88,13 +85,6 @@ pub trait Backend {
     /// changed for as long as it was ours.
     fn put_back(&mut self) -> io::Result<()> {
         Ok(())
-    }
-    /// The spring is sent steep, its level the most it reaches: force from a
-    /// spring grows with the distance from the centre, and at the level
-    /// itself as the slope it gets there only at the end of travel. Else the
-    /// slope is the level.
-    fn steep_spring(&self) -> bool {
-        false
     }
     /// The backend turns autocentre off while it has the device.
     fn turns_autocentre_off(&self) -> bool {

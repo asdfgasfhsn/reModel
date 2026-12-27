@@ -29,6 +29,9 @@ const BOARD_DAMPS: f32 = 0.036 * 100.0 / FULL;
 const BRAKE: f32 = 0.33 / 180.0;
 /// The rim's speed is smoothed over this long, seconds.
 const SMOOTH: f32 = 0.010;
+/// A reading that has not changed for less than this is an old one, not a rim
+/// at rest: some wheels report every 8 ms only.
+const REPORTS: f32 = 0.010;
 
 /// Motor power (-1 to 1) as a force: from nothing over `floor`, what the
 /// wheel's friction lets be felt, to `strength` at the motor's most.
@@ -62,6 +65,8 @@ pub struct Feel {
     /// The board's steps owed.
     owed: f32,
     at: Option<f32>,
+    /// Seconds since the reading last changed.
+    unchanged: f32,
     /// Steps a second.
     speed: f32,
 }
@@ -71,13 +76,19 @@ impl Feel {
         self.speed
     }
 
-    /// `dt` seconds later the rim is at `at` steps: the force, not over the
-    /// strength.
-    pub fn step(&mut self, c: &Commands, at: f32, dt: f32, way: Way) -> f32 {
+    /// `dt` seconds later the rim is at `at` steps.
+    pub fn follow(&mut self, at: f32, dt: f32) {
         let was = self.at.replace(at).unwrap_or(at);
-        if dt > 0.0 {
-            self.speed += ((at - was) / dt - self.speed) * (1.0 - (-dt / SMOOTH).exp());
+        self.unchanged += dt;
+        let over = if at != was { std::mem::take(&mut self.unchanged) } else { dt };
+        if over > 0.0 && (at != was || self.unchanged > REPORTS) {
+            self.speed += ((at - was) / over - self.speed) * (1.0 - (-over / SMOOTH).exp());
         }
+    }
+
+    /// The force there, not over the strength.
+    pub fn force(&mut self, c: &Commands, dt: f32, way: Way) -> f32 {
+        let at = self.at.unwrap_or(0.0);
         self.owed += dt * RATE as f32;
         let mut power = Power::default();
         // (One step at least: there is always a force to say.)
@@ -154,6 +165,11 @@ mod tests {
         assert_eq!((slew(0.5, 0.0, 0.1), slew(-0.5, -0.55, 0.1)), (0.0, -0.55));
     }
 
+    fn step(f: &mut Feel, c: &Commands, at: f32, way: Way) -> f32 {
+        f.follow(at, TICK);
+        f.force(c, TICK, way)
+    }
+
     fn told(bytes: &[u8]) -> Commands {
         let mut c = Commands::default();
         [&[0x73], bytes].concat().iter().for_each(|&b| c.command(b));
@@ -167,7 +183,7 @@ mod tests {
         let way = Way { strength: 0.5, floor: 0.0, damping: DAMPING, share: 1.0 };
         let moving = |byte: u8, speed: f32| {
             let (c, mut f) = (told(&[byte]), Feel::default());
-            (0..50).map(|i| f.step(&c, (i - 49) as f32 * speed * TICK, TICK, way)).last().unwrap()
+            (0..50).map(|i| step(&mut f, &c, (i - 49) as f32 * speed * TICK, way)).last().unwrap()
         };
         let near = |a: f32, b: f32| assert!((a - b).abs() < 0.004, "{a} is not {b}");
         for speed in [-200.0, 0.0, 200.0] {
@@ -197,7 +213,7 @@ mod tests {
         let mut path = Vec::new();
         for ms in 0..5000 {
             if ms % 4 == 0 {
-                sent = slew(sent, feel.step(&c, rim.at, TICK, way), rise * TICK);
+                sent = slew(sent, step(&mut feel, &c, rim.at, way), rise * TICK);
             }
             rim.step(sent);
             path.push(rim.at);

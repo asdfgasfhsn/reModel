@@ -5689,10 +5689,21 @@ impl Play {
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
         let mut wheel_fields = String::new();
         if self.menu.pages.wheel.active() {
-            let steering = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g)).map(|w| w.1);
+            let mut found = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g));
+            if let Some((_, steering)) = &mut found {
+                steering.lock = self.values.wheel.lock;
+            }
             let driven = wheel_force::driven(|at, n| bus.peek(at, n));
+            let board = bus.drive.as_ref().and_then(|d| d.wheel()).copied().unwrap_or_default();
+            let force = &mut self.menu.pages.wheel;
             wheel_fields =
-                self.menu.pages.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
+                force.frame(s.machine.frames, board, driven, found.as_ref().map(|w| &w.1)).unwrap_or_default();
+            if let Some((key, steering)) = found.filter(|_| force.take_unpassed()) {
+                let saved = wheel_force::Saved { tested: false, ..steering.saved };
+                if let Err(e) = self.joy.set_wheel(key, saved) {
+                    println!("wheel force   could not keep that the test is to be done again: {}", e.0);
+                }
+            }
             if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
             }

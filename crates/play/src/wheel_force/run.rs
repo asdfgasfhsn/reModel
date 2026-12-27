@@ -508,10 +508,9 @@ impl FirstRun {
             let yes = |b| if b { "yes" } else { "no" };
             let (v, p) = self.usb;
             log(&format!(
-                "on {} {v:04x}:{p:04x}: constant {}, spring {}, autocentre {}, {} effects, open took {} ms",
+                "on {} {v:04x}:{p:04x}: constant {}, autocentre {}, {} effects, open took {} ms",
                 self.name,
                 yes(c.constant),
-                yes(c.spring),
                 yes(c.autocentre),
                 c.effects,
                 self.opened.elapsed().as_millis()

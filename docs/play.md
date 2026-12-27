@@ -1412,6 +1412,7 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 ### Wheel force
 
+**What you should feel, strength and troubleshooting: [wheel-force.md](wheel-force.md).**
 Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
 Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
 Windows, and nobody on Linux.** A powered wheel moves hard enough to hurt: keep
@@ -1466,9 +1467,7 @@ shows the wheel as 046d:c24f, not c260: both are accepted there.)
 The wheel stays free until you have turned it by a few degrees and a race is running:
 nothing happens in the attract mode or the menus. In `indy500` you feel the walls (a kick
 away from them) and the centring. There is no cornering force in this game, so outside a
-contact the wheel only centres. A wheel without a spring effect (a G29 on the stock
-kernel driver) centres with its own autocentre; if reModel is killed outright it stays
-on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
+contact the wheel only centres.
 
 **Before you try it on Windows** (hardly anyone has):
 
@@ -1491,17 +1490,15 @@ on, at a quarter at most, until reModel next starts or the wheel is plugged in a
 
 **On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
 to play and its window is in front, and gives it back when you pause, stop, leave or
-switch away. It sends at most 60% of the wheel's strength, force and centring together,
-and starts at **Strength 30% (40 or 50 where the test found the wheel stiff) and Centring
-60%** (of a quarter of the wheel's strength, so 15% of full at most): raise them in small
-steps. Centring is a force the test does not try: hands on the wheel in your first race. It needs a spring effect from the
-driver; without one there is none. reModel asks the wheel's own autocentre off while it
+switch away. It sends at most 60% of the wheel's strength, the pull to the middle included,
+and starts at **Strength 30% (40 or 50 where the test found the wheel stiff)**: raise it in small
+steps. The test does not try the pull to the middle: hands on the wheel in your first race. reModel asks the wheel's own autocentre off while it
 has it and asks for it back when you leave the game or the test. That is only asking: the
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
 killed it may stay off until reModel next starts. Force stops until reModel is restarted,
 and says why, if the steering stops arriving once the wheel is taken or if its position
-cannot be read; if the centring drives it out to one side, force stops until you leave the
-game. There is no terminal test on Windows: use the page.
+cannot be read; if the centring drives it out to one side, force stops until the test has been
+passed again. There is no terminal test on Windows: use the page.
 
 Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
 a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works
@@ -1512,17 +1509,15 @@ starting `wheel force` with the wheel's ids, what it offers, and each error's co
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
 and when the first force was sent.
 
-A wheel that starts swinging by itself has its force halved, then stopped; both are said on
-screen. A halved force comes back by itself once that ends; a stopped one when you turn the wheel.
-Turning the wheel back and forth yourself does not lose force: reModel lets the centring go
-for about a second now and then to see that it is you. If reModel is not allowed to write to the wheel, a notice says so:
+A wheel that starts swinging by itself has its force halved and braked for a moment; weaving
+yourself does not lose force. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
 wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move), `wheel_centring = 0..100`,
+wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move),
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 

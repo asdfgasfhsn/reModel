@@ -180,12 +180,12 @@ fn notices() -> (String, String) {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
-    d.force.frame(1, &[], true, Some(&wheel));
+    d.force.frame(1, Default::default(), true, Some(&wheel));
     std::thread::sleep(Duration::from_millis(60));
-    d.force.frame(2, &[], true, Some(&wheel));
+    d.force.frame(2, Default::default(), true, Some(&wheel));
     d.force.stop_key();
     let stopped = d.force.take_notice().unwrap_or_default();
-    d.force.frame(3, &[], true, None);
+    d.force.frame(3, Default::default(), true, None);
     (stopped, d.force.take_notice().unwrap_or_default())
 }
 
@@ -319,8 +319,8 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(s);
     d.force.stop_key();
     out.push(d.shot("12b-force-stopped-by-key", row("wheel-status")));
-    d.force.set_stopped(None, State::Stopped(Cause::Swing));
-    out.push(d.shot("12c-force-stopped-swinging", row("wheel-status")));
+    d.force.set_stopped(None, State::Stopped(Cause::Runaway));
+    out.push(d.shot("12c-force-stopped-runaway", row("wheel-status")));
     d.force.set_stopped(Some(Cause::Error), State::Off);
     out.push(d.shot("12d-force-off-error", row("wheel-status")));
     d.force.set_stopped(None, State::Off);

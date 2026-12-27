@@ -182,10 +182,10 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 }
 
 #[test]
-fn on_windows_the_settings_start_at_30_and_little_centring() {
+fn on_windows_the_settings_start_at_30() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
+    assert_eq!(saved(&d).strength, Some(30));
     d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
     assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
 }
@@ -194,11 +194,11 @@ fn on_windows_the_settings_start_at_30_and_little_centring() {
 fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let mut d = windows();
     let mut old = saved(&d);
-    (old.strength, old.centring) = (Some(5), Some(0));
+    old.strength = Some(5);
     let key = d.force.here().expect("a wheel").key;
     d.rig.j.set_wheel(key, old).unwrap();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
+    assert_eq!(saved(&d).strength, Some(30));
 }
 
 #[test]
@@ -453,8 +453,7 @@ fn the_pages_send_no_force_of_their_own() {
     assert!(saved(&d).on && d.force.run().is_none(), "tested: it is just turned on");
     d.act(Event::Set("wheel-strength".into(), Value::Number(60.0)));
     d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
-    d.act(Event::Set("wheel-centring".into(), Value::Number(50.0)));
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(60), Some(50)));
+    assert_eq!(saved(&d).strength, Some(60));
     d.force_run(5000);
     d.act(Event::Set("wheel-force".into(), Value::Index(0)));
     assert!(!saved(&d).on);
@@ -531,7 +530,7 @@ fn waiting_in_a_live_game() -> Desk {
 fn play(d: &mut Desk, frame: u64) {
     let wheel = d.force.here().unwrap().wheel.clone().unwrap();
     d.force.start();
-    d.force.frame(frame, &[], true, Some(&wheel));
+    d.force.frame(frame, Default::default(), true, Some(&wheel));
 }
 
 fn the_stop_button_works(d: &mut Desk, after: &str) {
@@ -674,7 +673,7 @@ fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
     for n in 1..4 {
-        d.force.frame(n, &[], true, Some(&wheel));
+        d.force.frame(n, Default::default(), true, Some(&wheel));
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
@@ -889,7 +888,7 @@ fn the_pause_menu_says_what_force_is_doing() {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     let play = |d: &mut Desk, wheel: &crate::wheel_force::Steering| {
         d.force.start();
-        d.force.frame(1, &[], true, Some(wheel));
+        d.force.frame(1, Default::default(), true, Some(wheel));
         paused(&d.force)
     };
     // (No wheel force on macOS: the row says so.)
@@ -910,7 +909,7 @@ fn force_in_a_game(d: &mut Desk) -> bool {
     d.force.leave();
     d.force.start();
     let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
-    d.force.frame(1, &[], true, Some(&wheel));
+    d.force.frame(1, Default::default(), true, Some(&wheel));
     d.force.live()
 }
 

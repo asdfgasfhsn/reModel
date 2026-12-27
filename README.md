@@ -143,6 +143,7 @@ Guides:
 - [docs/roms.md](docs/roms.md): the ROM sets, their boards and what each game needs.
 - [docs/variants.md](docs/variants.md): a survey of every clone (revision, region, hack) of the supported games, what each needs, and how they could show as versions of a title.
 - [docs/status.md](docs/status.md): the status table; what is done, in progress and planned.
+- [docs/wheel-force.md](docs/wheel-force.md): force feedback on a steering wheel, for players: what to feel, strength, stopping it, troubleshooting (experimental).
 - [docs/force-feedback.md](docs/force-feedback.md): force feedback and rumble: what the games send, pad rumble and steering wheel force.
 - [docs/force-feedback-spec.md](docs/force-feedback-spec.md): the clean-room specification wheel force was built from, and where the build departs from it.
 - [docs/raw-input.md](docs/raw-input.md): design note on raw input for several light guns (research, not implemented).

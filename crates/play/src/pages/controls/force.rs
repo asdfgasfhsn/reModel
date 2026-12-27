@@ -19,7 +19,6 @@ use romset::bindings::Input;
 /// The row on the wheel's tab that opens the page.
 pub const ROW: &str = "wheel-force";
 const STRENGTH: &str = "wheel-strength";
-const CENTRING: &str = "wheel-centring";
 const STOP: &str = "wheel-stop";
 const TEST: &str = "wheel-test";
 const STATUS: &str = "wheel-status";
@@ -75,10 +74,8 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
     let saved = force.here().map_or(status.saved, |h| h.saved);
     let text = if force.held_off() {
         "Off until restart"
-    } else if status.state == State::Stopped(Cause::Swing) {
-        "Stopped: swinging"
-    } else if status.state == State::Stopped(Cause::Drift) {
-        "Stopped: centring"
+    } else if status.state == State::Stopped(Cause::Runaway) {
+        "Stopped: test again"
     } else if force.cli == Some(false) {
         "Off for this run"
     } else if force.cli != Some(true) && !saved.on {
@@ -192,11 +189,6 @@ fn meter(value: f32) -> Meters {
     Meters { title: "What the wheel gets now".into(), meters: vec![m] }
 }
 
-/// Whether centring starts low here (Windows).
-fn low_centring(limits: Limits) -> bool {
-    limits.centring < 100
-}
-
 fn strength(saved: Saved, limits: Limits) -> Row {
     let value = f32::from(saved.tune_for(limits).strength.min(limits.strength));
     let slider = Slider {
@@ -254,28 +246,7 @@ impl Controls {
              about a minute. Leave the test at any point and wheel force stays off."
         });
         switch.scope_line = Some(scope(v.force.system()));
-        let limits = v.force.limits();
-        let centring = Slider {
-            min: 0.0,
-            max: 100.0,
-            step: if low_centring(limits) { 5.0 } else { 10.0 },
-            value: f32::from(saved.tune_for(limits).centring),
-            decimals: 0,
-            unit: "%".into(),
-            named_stop: None,
-        };
-        let centring = Row::new(CENTRING, "Centring", Control::Slider(centring)).help(if low_centring(limits) {
-            "How much of the game's pull to the middle reaches the wheel. The test does not try it: hands on \
-                 the wheel in your first race."
-        } else {
-            "How much of the game's pull to the middle reaches the wheel."
-        });
-        let no_centring =
-            matches!(offer, Offer::Ready(Some(c)) if !c.spring && !c.autocentre).then_some("No spring on this wheel");
-        p.groups.push(Group::new(
-            "Force",
-            vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off), grey(centring, off.or(no_centring))],
-        ));
+        p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off)]));
 
         let listening = self.stop_listen.then(|| Listening {
             prompt: "Press the key or wheel button".into(),
@@ -300,10 +271,8 @@ impl Controls {
             format!("Stopped with {}", v.force.stopped_by().name())
         } else if status.held == Some(Cause::Error) {
             "Off until reModel is restarted".into()
-        } else if status.state == State::Stopped(Cause::Swing) {
-            "Stopped: the wheel was swinging".into()
-        } else if status.state == State::Stopped(Cause::Drift) {
-            "Stopped: centring pulled to a side".into()
+        } else if status.state == State::Stopped(Cause::Runaway) {
+            "Stopped: it pulled to one side".into()
         } else if status.failed.is_some() {
             "Not opened".into()
         } else if status.halved {
@@ -320,9 +289,7 @@ impl Controls {
             "On · starts when you drive".into()
         };
         let caps = match offer {
-            Offer::Ready(Some(c)) if c.spring => " It offers constant force and a spring.".to_string(),
-            Offer::Ready(Some(c)) if c.autocentre => " It offers constant force and autocentre.".to_string(),
-            Offer::Ready(Some(_)) => " It offers constant force but no spring: there is no centring.".to_string(),
+            Offer::Ready(Some(_)) => " It offers constant force, which is all reModel needs.".to_string(),
             _ => String::new(),
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
@@ -381,7 +348,7 @@ impl Controls {
 
     /// A row of the page was set; false: not one of them.
     pub(super) fn set_force(&mut self, id: &str, value: &Value, v: &mut View) -> Option<Vec<Outcome>> {
-        if ![ROW, STRENGTH, CENTRING].contains(&id) {
+        if ![ROW, STRENGTH].contains(&id) {
             return None;
         }
         let Some(mut saved) = v.force.here().map(|h| h.saved) else { return Some(Vec::new()) };
@@ -406,7 +373,6 @@ impl Controls {
                 saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
                 saved.strength_auto = false;
             }
-            (CENTRING, Value::Number(n)) => saved.centring = Some((n.round() as u8).min(100)),
             _ => return Some(Vec::new()),
         }
         Some(self.keep_wheel(saved, v))

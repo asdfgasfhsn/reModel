@@ -4,12 +4,11 @@ use super::backend::{Backend, Caps, Effect, Params, DIRECTION};
 use super::cli::{ask, Seat};
 use super::device::classify_on;
 use super::engine::*;
-use super::mapping::Indy500;
+use super::feel::{shaped, slew};
 use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::sender::Sender;
 use super::sim::{Hands, Wheel, STEP};
-use super::swing::{Guard, Level};
 use super::*;
 use crate::joy::devices::DeviceFile;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -17,7 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MS: Duration = Duration::from_millis(1);
-const TICK_MS: u64 = 8;
+const TICK_MS: u64 = 4;
+/// The rig's wheel: 900 degrees, 270 of them the game's.
+const HALF_TURN: f32 = 450.0;
+const STEPS: f32 = 112.0 * 900.0 / 270.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Call {
@@ -35,8 +37,8 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn new(spring: bool, autocentre: bool) -> Recorder {
-        let caps = Caps { constant: true, spring, autocentre, effects: 4, own_pull: false };
+    fn new() -> Recorder {
+        let caps = Caps { constant: true, autocentre: true, effects: 4, own_pull: false };
         Recorder { caps, now: Instant::now(), calls: Vec::new() }
     }
     fn note(&mut self, c: Call) -> std::io::Result<()> {
@@ -76,41 +78,38 @@ struct Rig {
     sender: Sender<Recorder>,
     now: Instant,
     ms: u64,
-    /// What the game asks, sent as a frame every 17 ms while `frames`.
-    push: f32,
-    centring: f32,
+    /// What the game told its board, sent as a frame every 17 ms while
+    /// `frames`.
+    board: Commands,
+    /// Degrees.
     wheel: Option<f32>,
     driven: bool,
     frames: bool,
     last: Command,
-    /// The axis' end, degrees.
-    end: f32,
 }
 
 impl Rig {
-    fn new(tune: Tune, spring: bool, driver: Driver) -> Rig {
-        let recorder = Recorder::new(spring, true);
+    fn new(tune: Tune, driver: Driver) -> Rig {
+        let recorder = Recorder::new();
         Rig {
             engine: Engine::new(tune),
             now: recorder.now,
             sender: Sender::new(recorder, driver),
             ms: 0,
-            push: 0.0,
-            centring: 0.0,
+            board: told(&[0x73]),
             wheel: Some(0.0),
             driven: true,
             frames: true,
             last: Command::default(),
-            end: 450.0,
         }
     }
 
-    /// Turned, driven and ramped in, pushing `push`.
-    fn on(tune: Tune, push: f32, centring: f32) -> Rig {
-        let mut r = Rig::new(tune, false, Driver::Logitech);
+    /// Turned, driven and ramped in, the game's last byte being `byte`.
+    fn on(tune: Tune, byte: u8) -> Rig {
+        let mut r = Rig::new(tune, Driver::Logitech);
         r.run(20);
         r.wheel = Some(10.0);
-        (r.push, r.centring) = (push, centring);
+        r.board.command(byte);
         r.run(1500);
         r
     }
@@ -119,19 +118,11 @@ impl Rig {
         self.ms += 1;
         self.now += MS;
         if self.frames && self.ms.is_multiple_of(17) {
-            let f = Frame {
-                at: self.now,
-                push: self.push,
-                centring: self.centring,
-                wheel: self.wheel,
-                swing: self.wheel,
-                end: self.end,
-                driven: self.driven,
-            };
+            let f = Frame { at: self.now, board: self.board, wheel: self.wheel, steps: STEPS, driven: self.driven };
             self.engine.frame(f);
         }
         if self.ms.is_multiple_of(TICK_MS) {
-            self.last = self.engine.tick(self.now);
+            self.last = self.engine.tick(self.now, self.wheel.map(|w| w / HALF_TURN));
             self.sender.backend.now = self.now;
             self.sender.apply(&self.last, self.now).unwrap();
         }
@@ -155,12 +146,25 @@ impl Rig {
     }
 }
 
+pub(crate) fn told(bytes: &[u8]) -> Commands {
+    let mut c = Commands::default();
+    bytes.iter().for_each(|&b| c.command(b));
+    c
+}
+
+/// A push of the motor's `power` (of 63) at `strength` percent, no floor, as
+/// a level.
+fn level_of(power: f32, strength: u8) -> i16 {
+    (shaped(power / 63.0, 0.0, f32::from(strength) / 100.0) * 32767.0).round() as i16
+}
+
 fn steering(saved: Saved) -> Steering {
     Steering {
         id: 1,
         name: "Test wheel".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved,
         calibrated: true,
         position: Some(0.0),
@@ -229,16 +233,8 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     (force, opens)
 }
 
-const READY: Saved = Saved {
-    on: true,
-    tested: true,
-    invert: false,
-    strength: None,
-    strength_auto: false,
-    min: 0,
-    centring: None,
-    stop: Stop::F10,
-};
+const READY: Saved =
+    Saved { on: true, tested: true, invert: false, strength: None, strength_auto: false, min: 0, stop: Stop::F10 };
 
 #[test]
 fn t01_nothing_is_opened_until_everything_says_so() {
@@ -260,26 +256,24 @@ fn t01_nothing_is_opened_until_everything_says_so() {
         let (mut f, opens) = counted(cli);
         f.start();
         for n in 0..3 {
-            f.frame(n, &[0x54], true, s.as_ref());
+            f.frame(n, told(&[0x54]), true, s.as_ref());
         }
         assert_eq!((opens.load(Ordering::SeqCst), f.live()), (0, false), "case {i}");
     }
     let (mut f, opens) = counted(None);
-    f.frame(0, &[0x54], true, Some(&base));
+    f.frame(0, told(&[0x54]), true, Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), 0, "no game started");
     f.start();
-    f.frame(0, &[0x54], true, Some(&base));
+    f.frame(0, told(&[0x54]), true, Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), usize::from(supported()));
 }
 
 fn pushes(invert: bool) -> Vec<i16> {
-    let tune = Tune { invert, ..Tune::default() };
-    let mut game = Indy500::default();
-    let mut r = Rig::on(tune, 0.0, 0.0);
+    let mut r = Rig::on(Tune { invert, ..Tune::default() }, 0x10);
     [0x54u8, 0x64]
         .iter()
         .map(|&b| {
-            (r.push, r.centring) = game.frame(&[b]);
+            r.board.command(b);
             r.run(100);
             r.playing()
         })
@@ -290,8 +284,8 @@ fn pushes(invert: bool) -> Vec<i16> {
 fn t02_kicks_go_the_right_way() {
     let v = pushes(false);
     assert!(v[0] > 0 && v[1] == -v[0], "{v:?}");
-    assert_eq!(v[0], (4.0f32 / 7.0 * 0.3 * 32767.0).round() as i16);
-    let r = Rig::on(Tune::default(), 0.5, 0.0);
+    assert_eq!(v[0], level_of(22.0, STRENGTH_DEFAULT));
+    let r = Rig::on(Tune::default(), 0x54);
     let directions = r.calls().iter().filter_map(|c| match c.1 {
         Call::Upload(Params::Constant { direction, .. }) => Some(direction),
         _ => None,
@@ -303,34 +297,6 @@ fn t02_kicks_go_the_right_way() {
 fn t03_reversed_is_the_exact_negative() {
     let (a, b) = (pushes(false), pushes(true));
     assert_eq!(b, a.iter().map(|v| -v).collect::<Vec<_>>());
-}
-
-#[test]
-fn weak_kicks_start_where_the_wheel_moves() {
-    let sent = |strength: u8, min: u8, push: f32| {
-        let r = Rig::on(Tune { strength, min, ..Tune::default() }, push, 0.0);
-        r.last.push
-    };
-    let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} is not {b}");
-    // The stiff wheel: still at 15, at Strength 30.
-    near(sent(30, 15, 1.0), 0.30);
-    near(sent(30, 15, 0.5), 0.225);
-    near(sent(30, 15, -0.5), -0.225);
-    near(sent(30, 15, 1.0 / 7.0), 0.15 + 0.15 / 7.0);
-    near(sent(30, 0, 0.5), 0.15);
-    // From nothing, with no step.
-    near(sent(30, 15, 0.0), 0.0);
-    near(sent(30, 15, 0.001), 0.15 * 0.02 + 0.00015);
-    // Nothing to chatter on: what a kick's end or a stray value near nothing
-    // sends is near nothing, either way, and a change of side passes through it.
-    for push in [-0.002, -0.001, 0.001, 0.002] {
-        assert!(sent(30, 20, push).abs() < 0.01, "{push}");
-    }
-    // Never over Strength.
-    for push in [0.01, 0.5, 1.0, 7.0] {
-        assert!(sent(15, 20, push) <= 0.15 + 1e-4);
-    }
-    near(sent(0, 20, 1.0), 0.0);
 }
 
 #[test]
@@ -379,46 +345,34 @@ fn the_starting_strength_follows_the_push_that_moved_the_wheel() {
 
 #[test]
 fn t04_nothing_passes_the_cap() {
-    let cap = (0.6f32 * 32767.0).round() as i16;
-    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -7.0, 1.0, -1.0];
+    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -7.0, 450.0, -450.0];
     for strength in [0, 30, 60, 61, 200, 255] {
-        for spring in [false, true] {
-            let tune = Tune { strength, min: 255, centring: 255, invert: false };
-            let mut r = Rig::new(tune, spring, Driver::Logitech);
-            r.run(20);
-            r.wheel = Some(10.0);
-            let mut game = Indy500::default();
-            for b in 0..=255u8 {
-                (r.push, r.centring) = game.frame(&[b]);
-                r.run(17);
-            }
-            for v in odd {
-                (r.push, r.centring, r.wheel) = (v, v, Some(v));
-                r.run(1200);
-            }
-            let limit = if strength < 60 { (f32::from(strength) / 100.0 * 32767.0).round() as i16 } else { cap };
-            for &(_, c) in r.calls() {
-                match c {
-                    Call::Upload(Params::Constant { level, .. }) => {
-                        assert!(level.abs() <= limit, "{strength}: {level}")
-                    }
-                    Call::Upload(Params::Spring { coefficient, saturation }) => {
-                        assert!((0..=8192).contains(&coefficient), "{coefficient}");
-                        assert!(saturation <= 16384);
-                    }
-                    Call::Auto(v) => assert!(v <= 16384, "{v}"),
-                    _ => {}
-                }
-            }
+        let mut r = Rig::new(Tune { strength, min: 255, invert: false }, Driver::Logitech);
+        r.run(20);
+        r.wheel = Some(10.0);
+        r.run(1200);
+        for b in 0..=255u8 {
+            r.board.command(b);
+            r.wheel = Some(f32::from(b) * 3.0 - 380.0);
+            r.run(17);
         }
+        r.board = told(&[0x7f, 0x67, 0xa7, 0xb7]);
+        for v in odd {
+            r.wheel = Some(v);
+            r.run(1200);
+        }
+        let limit = (f32::from(strength.min(60)) / 100.0 * 32767.0).round() as i16;
+        let levels: Vec<i16> = r.calls().iter().filter_map(|c| level(c.1)).collect();
+        assert!(levels.iter().all(|l| l.abs() <= limit), "{strength}");
+        assert!(strength == 0 || levels.iter().any(|l| l.abs() > limit / 2), "{strength}");
+        assert!(r.calls().iter().all(|c| !matches!(c.1, Call::Auto(v) if v != 0)));
     }
 }
 
 #[test]
 fn t05_random_targets_keep_the_slew_and_the_rates() {
-    for (driver, most) in [(Driver::Logitech, 125), (Driver::HidPp, 58)] {
-        let tune = Tune { strength: 60, ..Tune::default() };
-        let mut r = Rig::new(tune, false, driver);
+    for (driver, most) in [(Driver::Logitech, 251), (Driver::HidPp, 60)] {
+        let mut r = Rig::new(Tune { strength: 60, ..Tune::default() }, driver);
         r.run(20);
         r.wheel = Some(10.0);
         let mut seed = 0x2545_f491u32;
@@ -428,14 +382,12 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
-                r.push = (seed % 2001) as f32 / 1000.0 - 1.0;
+                r.board.command((seed % 256) as u8);
             }
             r.step();
             if ms.is_multiple_of(TICK_MS) {
                 let v = r.last.push;
-                // (A change of side starts from nothing.)
-                let from = if v * before < 0.0 { 0.0 } else { before.abs() };
-                assert!(v.abs() - from <= SLEW * 0.008 + 1e-4, "{before} to {v}");
+                assert_eq!(v, slew(before, v, SLEW * 0.004 + 1e-4), "{before} to {v}");
                 before = v;
             }
         }
@@ -454,18 +406,17 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
 #[test]
 fn t06_every_stop_is_quick_and_resuming_ramps() {
     type Way = (&'static str, fn(&mut Rig), Option<fn(&mut Rig)>);
-    let ways: [Way; 6] = [
+    let ways: [Way; 5] = [
         ("pause", |r| (r.frames, r.engine.paused) = (false, true), Some(|r| r.frames = true)),
         ("focus", |r| r.engine.unfocused = true, Some(|r| r.engine.unfocused = false)),
         ("not driven", |r| r.driven = false, Some(|r| r.driven = true)),
         ("key", |r| r.engine.held = Some(Cause::Key), None),
         ("error", |r| r.engine.held = Some(Cause::Error), None),
-        ("swing", |r| r.engine.guard.carry(Level::Stopped), None),
     ];
     for (name, stop, resume) in ways {
-        let mut r = Rig::on(Tune::default(), 1.0, 1.0);
+        let mut r = Rig::on(Tune::default(), 0x67);
         let full = r.playing();
-        assert!(full != 0 && r.calls().iter().any(|c| matches!(c.1, Call::Auto(v) if v > 0)), "{name}");
+        assert!(full != 0, "{name}");
         let (mark, at) = (r.calls().len(), r.now);
         stop(&mut r);
         r.run(50);
@@ -474,7 +425,6 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
         assert!(after[zero].0 - at <= 50 * MS, "{name}");
         let stopped = after.iter().position(|c| c.1 == Call::Stop(Effect::Constant));
         assert!(stopped.is_some_and(|s| s > zero), "{name}");
-        assert_eq!(after.iter().rfind(|c| matches!(c.1, Call::Auto(_))).map(|c| c.1), Some(Call::Auto(0)), "{name}");
         r.run(500);
         assert_eq!(r.playing(), 0, "{name}: it stays stopped");
         let Some(resume) = resume else { continue };
@@ -490,19 +440,28 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
 
 #[test]
 fn t07_no_frames_stops_it() {
-    let mut r = Rig::on(Tune::default(), 1.0, 1.0);
-    assert!(r.playing() != 0);
+    let mut r = Rig::on(Tune::default(), 0x53);
+    // T3: told once, then 1,400 frames without a word.
+    assert_eq!(r.playing(), level_of(18.0, STRENGTH_DEFAULT));
+    let mark = r.calls().len();
+    r.run(24_000);
+    assert!(r.calls()[mark..].iter().all(|c| level(c.1).is_none_or(|l| l == level_of(18.0, STRENGTH_DEFAULT))));
     r.frames = false;
     let (mark, at) = (r.calls().len(), r.now);
     r.run(400);
     let zero = r.calls()[mark..].iter().find(|c| level(c.1) == Some(0)).expect("stopped");
     assert!(zero.0 - at <= 210 * MS, "{:?}", zero.0 - at);
     assert_eq!(r.last.state, State::Stopped(Cause::Silence));
+    r.frames = true;
+    r.run(500);
+    assert!(r.playing() > 0 && r.playing() < level_of(18.0, STRENGTH_DEFAULT) * 2 / 3);
+    r.run(700);
+    assert_eq!(r.playing(), level_of(18.0, STRENGTH_DEFAULT));
 }
 
 #[test]
 fn the_lease_is_renewed_by_upload_and_play() {
-    let r = Rig::on(Tune::default(), 0.5, 0.0);
+    let r = Rig::on(Tune::default(), 0x54);
     let times = |want: &dyn Fn(Call) -> bool| r.calls().iter().filter(|c| want(c.1)).map(|c| c.0).collect::<Vec<_>>();
     for t in [times(&|c| c == Call::Play(Effect::Constant)), times(&|c| level(c).is_some())] {
         assert!(t.len() > 10);
@@ -512,8 +471,8 @@ fn the_lease_is_renewed_by_upload_and_play() {
 
 #[test]
 fn no_force_before_the_wheel_is_turned_and_the_game_driven() {
-    let mut r = Rig::new(Tune::default(), false, Driver::Logitech);
-    (r.push, r.centring) = (1.0, 1.0);
+    let mut r = Rig::new(Tune::default(), Driver::Logitech);
+    r.board.command(0x67);
     for (wheel, driven) in [(None, true), (Some(100.0), false), (Some(104.0), true)] {
         (r.wheel, r.driven) = (wheel, driven);
         r.run(2000);
@@ -525,211 +484,8 @@ fn no_force_before_the_wheel_is_turned_and_the_game_driven() {
 }
 
 #[test]
-fn a_swinging_wheel_is_halved_then_stopped() {
-    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 0.0);
-    let mut halved = false;
-    for i in 0..200 {
-        // Back and forth by 40 degrees every 0.2 s, pushed along.
-        let way = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 };
-        let phase = (i % 4) as f32;
-        (r.wheel, r.push) = (Some(way * (phase * 14.0 - 20.0)), -way);
-        r.run(50);
-        halved |= r.last.on && r.last.push.abs() <= 0.31 && r.last.push != 0.0 && i > 30;
-        if r.last.state == State::Stopped(Cause::Swing) {
-            break;
-        }
-    }
-    assert!(halved);
-    assert_eq!(r.engine.guard.level(), Level::Stopped);
-    assert_eq!(r.playing(), 0);
-}
-
-/// A driver weaving down a straight, the road's centring on: whatever the
-/// swing, no force is lost, but for the centring let go now and then to see
-/// who turns the wheel. A kick in the middle of it plays whole.
-#[test]
-fn weaving_by_hand_keeps_the_force() {
-    for (degrees, period) in [(15.0f32, 500u64), (15.0, 700), (30.0, 700), (30.0, 1000), (60.0, 1000), (90.0, 1400)] {
-        let name = format!("+-{degrees} every {period} ms");
-        let mut r = Rig::on(Tune { strength: 60, centring: 75, ..Tune::default() }, 0.0, 5.0 / 7.0);
-        let before = r.last.centring;
-        let (mut without, mut kick) = (0, 0.0f32);
-        for ms in 0..20_000u64 {
-            r.wheel = Some(degrees * (ms as f32 / period as f32 * std::f32::consts::TAU).sin());
-            // (A wall now and then, as the game sends it.)
-            r.push = if ms % 5000 > 4800 { 4.0 / 7.0 } else { 0.0 };
-            r.step();
-            assert_eq!(r.engine.guard.level(), Level::Free, "{name}, {ms} ms");
-            without += u64::from(r.last.centring < before);
-            kick = kick.max(r.last.push);
-        }
-        println!("{name}: under full centring {without} ms of 20000");
-        assert!((kick - 0.6 * 4.0 / 7.0).abs() < 1e-3, "{name}: {kick}");
-        assert!(without <= 4000, "{name}: {without}");
-    }
-}
-
-/// A driver who weaves, stops, and weaves again, with the stop at any moment.
-#[test]
-fn weaving_in_bursts_keeps_the_force() {
-    for burst in (1000..3000u64).step_by(50) {
-        let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 5.0 / 7.0);
-        for ms in 0..30_000u64 {
-            let t = ms % (burst + 2500);
-            r.wheel = Some(if t < burst { 30.0 * (t as f32 / 700.0 * std::f32::consts::TAU).sin() } else { 0.0 });
-            r.step();
-            assert_eq!(r.engine.guard.level(), Level::Free, "{burst}, {ms} ms");
-        }
-    }
-}
-
-/// Someone who throws the wheel about, never twice the same: near and far,
-/// quick and slow, with holds, for many made-up drivers.
-#[test]
-fn weaving_at_random_keeps_the_force() {
-    let (mut tripped, mut lost) = (Vec::new(), 0);
-    for (turns, seeds) in [(900.0f32, 0..150u64), (270.0, 150..300)] {
-        for seed in seeds {
-            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-            let mut random = |from: f32, to: f32| {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                from + (to - from) * ((x >> 40) as f32 / (1u64 << 24) as f32)
-            };
-            let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 5.0 / 7.0);
-            r.end = turns / 2.0;
-            let (mut at, mut side, mut ms, mut was) = (0.0f32, 1.0f32, 0, Level::Free);
-            while ms < 60_000 {
-                let to = side * random(15.0, 120.0);
-                let half = random(250.0, 1200.0) as u64;
-                let hold = if random(0.0, 1.0) < 0.15 { random(200.0, 3000.0) as u64 } else { 0 };
-                for t in 0..half + hold {
-                    let part = (t as f32 / half as f32).min(1.0);
-                    r.wheel = Some(at + (to - at) * (1.0 - (part * std::f32::consts::PI).cos()) / 2.0);
-                    r.step();
-                    lost += u64::from(r.engine.guard.level() != Level::Free);
-                    if r.engine.guard.level() != was {
-                        was = r.engine.guard.level();
-                        tripped.extend((was != Level::Free).then_some((seed, ms + t, was)));
-                    }
-                }
-                (at, side, ms) = (to, -side, ms + half + hold);
-            }
-        }
-    }
-    println!("random seed trips: {} in 300 minutes, {lost} ms under full force: {tripped:?}", tripped.len());
-    // (Someone who holds still just as the centring is let go, again and again,
-    // is taken for nobody. Rare, halved only, and back after some seconds.)
-    assert!(tripped.len() <= 3 && tripped.iter().all(|t| t.2 == Level::Halved));
-}
-
-/// The steep spring of Windows, on a wheel with next to no friction and late:
-/// with nobody holding it swings by itself, and the guard ends that for good,
-/// whether it bounces at its ends or has a spring of its own beside ours.
-#[test]
-fn a_wheel_driving_itself_is_caught_and_stays_caught() {
-    let (mut caught, mut missed) = (0, Vec::new());
-    for (bounce, own) in [(0.0f32, 0.0f32), (0.5, 0.0), (0.0, 0.08)] {
-        for turns in [270.0f32, 900.0] {
-            for late in [50, 80, 100] {
-                for damping in [0.02, 0.005] {
-                    for level in [0.6f32, 1.0] {
-                        let name = format!(
-                            "{turns} deg, {late} ms, damping {damping}, centring {level}, bounce {bounce}, own {own}"
-                        );
-                        let run = |guarded: bool| {
-                            let tune = Tune { centring: (level * 100.0) as u8, ..Tune::default() };
-                            let mut r = Rig::on(tune, 0.0, 5.0 / 7.0);
-                            let mut w = Wheel::new(false, 10);
-                            (w.friction, w.damping, w.inertia, w.late) = (0.02, damping, 0.015, late);
-                            (w.full_at, w.angle) = (CENTRING_MAX * level * 5.0 / 7.0 * turns / 2.0, 60.0);
-                            (w.end, w.bounce, w.own, r.end) = (turns / 2.0, bounce, own, turns / 2.0);
-                            let (mut tripped, mut widest, mut end) = (None, 0.0f32, 0.0f32);
-                            for ms in 0..60_000u64 {
-                                if !guarded {
-                                    r.engine.guard = Guard::default();
-                                }
-                                r.engine.guard.own_pull = own > 0.0;
-                                r.wheel = Some(w.angle);
-                                r.step();
-                                w.step(r.last, Hands::Off);
-                                assert!(!r.engine.guard.saw_a_hand(), "{name}, {ms} ms: no hand is on it");
-                                if r.engine.guard.level() != Level::Free && tripped.is_none() {
-                                    tripped = Some(ms);
-                                }
-                                widest = widest.max(w.angle.abs());
-                                if ms >= 55_000 {
-                                    end = end.max(w.angle.abs());
-                                }
-                            }
-                            (tripped, widest, end, r.engine.guard.level())
-                        };
-                        let (alone, guarded) = (run(false), run(true));
-                        println!(
-                            "{name}: unguarded +-{:.0} at the end; guarded: tripped {:?}, widest {:.0}, end {:.1}, {:?}",
-                            alone.2, guarded.0, guarded.1, guarded.2, guarded.3
-                        );
-                        caught += u32::from(alone.2 > 10.0);
-                        let ended = guarded.3 == Level::Stopped || guarded.2 < 5.0;
-                        missed.extend((alone.2 > 10.0 && !ended).then_some((name, guarded)));
-                    }
-                }
-            }
-        }
-    }
-    assert!(caught >= 12 && missed.is_empty(), "{caught}, missed {missed:#?}");
-}
-
-/// Kicks that change sides with the wheel: halved, then stopped, for as long
-/// as nobody moves it; a hand has the force back at once.
-#[test]
-fn after_a_swing_the_force_comes_back_to_a_hand() {
-    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 0.0);
-    for _ in 0..2 {
-        for i in 0.. {
-            let way = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 };
-            (r.wheel, r.push) = (Some(way * ((i % 4) as f32 * 14.0 - 20.0)), -way);
-            r.run(50);
-            if r.engine.guard.level() == Level::Stopped {
-                break;
-            }
-            assert!(i < 200);
-        }
-        (r.wheel, r.push) = (Some(0.0), 1.0);
-        r.run(30_000);
-        assert_eq!((r.engine.guard.level(), r.last.push), (Level::Stopped, 0.0), "nobody there");
-        r.wheel = Some(4.0);
-        r.run(1500);
-        assert_eq!((r.engine.guard.level(), r.last.push), (Level::Free, 0.6));
-    }
-}
-
-/// Halved, then calm: whole again. The next trip stops it.
-#[test]
-fn a_halved_force_is_whole_again_once() {
-    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0.0, 0.0);
-    let trip = |r: &mut Rig| {
-        for i in 0..200 {
-            let way = if (i / 4) % 2 == 0 { 1.0 } else { -1.0 };
-            (r.wheel, r.push) = (Some(way * ((i % 4) as f32 * 14.0 - 20.0)), -way);
-            r.run(50);
-            if r.engine.guard.level() != Level::Free {
-                break;
-            }
-        }
-        r.wheel = Some(0.0);
-        r.engine.guard.level()
-    };
-    assert_eq!(trip(&mut r), Level::Halved);
-    r.run(4000);
-    assert_eq!(r.engine.guard.level(), Level::Free);
-    assert_eq!(trip(&mut r), Level::Stopped);
-}
-
-#[test]
 fn a_pulse_is_small_and_ends() {
-    let mut r = Rig::new(Tune::default(), false, Driver::Logitech);
+    let mut r = Rig::new(Tune::default(), Driver::Logitech);
     (r.frames, r.engine.paused) = (false, true);
     r.engine.pulse(5.0, r.now);
     r.run(550);
@@ -743,12 +499,12 @@ fn the_stop_key_holds_until_resumed() {
     let (mut f, _) = counted(None);
     f.start();
     f.stop_key();
-    f.frame(0, &[0x54], true, Some(&steering(READY)));
+    f.frame(0, told(&[0x54]), true, Some(&steering(READY)));
     assert!(!f.live());
     assert_eq!(f.status().held, Some(Cause::Key));
     f.leave();
     f.start();
-    f.frame(0, &[0x54], true, Some(&steering(READY)));
+    f.frame(0, told(&[0x54]), true, Some(&steering(READY)));
     assert!(!f.live(), "held over games");
     f.resume();
     assert_eq!(f.status().held, None);
@@ -766,10 +522,11 @@ fn settings_are_kept_in_devices_txt() {
         strength: Some(40),
         strength_auto: false,
         min: 5,
-        centring: Some(80),
         stop: Stop::F10,
     };
     assert_eq!(k.wheel, want);
+    // (The centring setting of older releases is read over, and not kept.)
+    assert!(!f.text("linux").contains("wheel_centring") && !f.text("linux").contains("80"));
     assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
     let bad =
         DeviceFile::parse("os = linux\n[046d:c24f]\nwheel_strength = 90\nwheel_min = 50\nwheel_force = yes\n", "linux");
@@ -866,13 +623,7 @@ impl Fake {
 impl Backend for Fake {
     fn caps(&self) -> Caps {
         let constant = !self.device.mute.load(Ordering::SeqCst);
-        Caps {
-            constant,
-            spring: false,
-            autocentre: true,
-            effects: 4,
-            own_pull: self.device.pull.load(Ordering::SeqCst),
-        }
+        Caps { constant, autocentre: true, effects: 4, own_pull: self.device.pull.load(Ordering::SeqCst) }
     }
     fn upload(&mut self, p: Params) -> std::io::Result<()> {
         self.write(Call::Upload(p))
@@ -960,6 +711,7 @@ struct Game {
     device: Arc<Device>,
     wheel: Steering,
     number: u64,
+    board: Commands,
 }
 
 impl Game {
@@ -975,7 +727,7 @@ impl Game {
             ..Force::default()
         };
         force.start();
-        Game { force, device, wheel: steering(READY), number: 0 }
+        Game { force, device, wheel: steering(READY), number: 0, board: told(&[0x73]) }
     }
 
     /// Game frames for `ms`, the kick byte and the wheel at `at`.
@@ -995,25 +747,14 @@ impl Game {
 
     fn frame(&mut self, byte: u8) {
         self.number += 1;
-        self.force.frame(self.number, &[byte], true, Some(&self.wheel));
+        self.board.command(byte);
+        self.force.frame(self.number, self.board, true, Some(&self.wheel));
     }
 
     /// Turned and ramped in.
     fn on(&mut self) {
         self.play(0x57, 0.0, 100);
         self.play(0x57, 0.1, 400);
-    }
-
-    fn swing(&mut self, ms: u64) {
-        for i in 0..ms / 100 {
-            // (Kicks that change sides with it.)
-            let (byte, at) = if i % 2 == 0 { (0x57, 0.03) } else { (0x67, -0.03) };
-            self.play(byte, at, 100);
-            // (With the force off a wheel does not swing on by itself.)
-            if self.force.status().state == State::Stopped(Cause::Swing) {
-                break;
-            }
-        }
     }
 }
 
@@ -1105,46 +846,14 @@ fn a_replug_while_paused_recovers() {
 }
 
 #[test]
-#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
-fn a_replug_does_not_lift_a_swing_stop() {
-    let mut game = Game::new();
-    game.force.focus(true);
-    game.play(0x35, 0.0, 100);
-    game.play(0x35, 0.1, 1100);
-    game.swing(4000);
-    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
-    assert!(game.force.take_notice().is_some_and(|n| n.contains("swinging")));
-    assert_eq!(game.force.take_notice(), None, "said once");
-    // Plugged in again as another node: a new output.
-    game.device.plug.fetch_add(1, Ordering::SeqCst);
-    game.wheel.path = Some("/elsewhere".into());
-    game.play(0x57, 0.0, 200);
-    game.play(0x57, 0.1, 200);
-    game.device.forget();
-    game.play(0x57, 0.2, 500);
-    assert!(!game.device.pushed());
-    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
-    // Leaving the game lifts it.
-    game.force.leave();
-    game.force.start();
-    game.on();
-    assert!(game.device.pushed());
-}
-
-#[test]
-#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
-fn an_unset_rotation_counts_wider_for_swings() {
+fn an_unset_rotation_is_the_game_s_lock_and_counts_wide_for_the_test() {
     let mut s = steering(READY);
+    assert!((s.steps() - STEPS).abs() < 1e-3);
     (s.rotation, s.position) = (None, Some(0.1));
-    assert_eq!((s.degrees(), s.swing_degrees()), (Some(13.5), Some(45.0)));
-    // 4 degrees each way at 270, 13 at 900.
-    let mut game = Game::new();
-    game.wheel.rotation = None;
-    game.force.focus(true);
-    game.play(0x35, 0.0, 100);
-    game.play(0x35, 0.1, 1100);
-    game.swing(4000);
-    assert_eq!(game.force.status().state, State::Stopped(Cause::Swing));
+    assert_eq!((s.degrees(), s.wide_degrees(), s.steps()), (Some(13.5), Some(45.0), 112.0));
+    // A wheel that turns less than the game's lock reaches it at its end.
+    (s.rotation, s.lock) = (Some(200), 270);
+    assert_eq!(s.steps(), 112.0);
 }
 
 #[test]
@@ -1165,16 +874,8 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     let d = device.clone();
     let out = Output::start(move || Fake::open(&d), Driver::Pid, Tune::default(), None);
     let frame = |turned| {
-        let f = Frame {
-            at: Instant::now(),
-            push: 1.0,
-            centring: 0.0,
-            wheel: Some(turned),
-            swing: None,
-            end: 450.0,
-            driven: true,
-        };
-        out.tell(|i| i.frame = Some(f));
+        let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel: Some(turned), steps: STEPS, driven: true };
+        out.tell(|i| (i.frame, i.steer) = (Some(f), Some(turned / HALF_TURN)));
         std::thread::sleep(15 * MS);
     };
     opened(&out);
@@ -1238,71 +939,16 @@ fn a_wheel_that_will_not_open_is_said_once_and_tried_again_after_a_pause() {
 }
 
 #[test]
-#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
-fn a_halved_force_is_said_once() {
-    let mut game = Game::new();
-    game.force.focus(true);
-    game.play(0x35, 0.0, 100);
-    game.play(0x35, 0.1, 1100);
-    let mut said = Vec::new();
-    let mut side = 1.0;
-    // Swinging, and no longer: halved, not yet stopped.
-    for _ in 0..40 {
-        side = -side;
-        game.play(if side > 0.0 { 0x57 } else { 0x67 }, 0.1 * side, 130);
-        said.extend(game.force.take_notice());
-        if game.force.status().halved {
-            break;
-        }
-    }
-    game.play(0x35, 0.0, 1500);
-    said.extend(game.force.take_notice());
-    assert!(game.force.status().halved);
-    assert_eq!(said.iter().filter(|n| n.contains("halved")).count(), 1, "{said:?}");
-    // Still for long enough: back, and that is said too.
-    game.play(0x35, 0.0, 2500);
-    said.extend(game.force.take_notice());
-    assert!(!game.force.status().halved);
-    assert!(said.len() == 2 && said[1].contains("back"), "{said:?}");
-}
-
-#[test]
 fn turning_the_direction_over_under_force_does_not_step_across() {
-    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 1.0, 0.0);
+    let mut r = Rig::on(Tune { strength: 60, ..Tune::default() }, 0x67);
     let before = r.last.push;
-    assert!(before > 0.5);
+    assert!(before > 0.3);
     r.engine.tune.invert = true;
     r.run(TICK_MS);
     let most = SLEW * TICK_MS as f32 / 1000.0;
     assert!(r.last.push <= 0.0 && r.last.push >= -most, "{}", r.last.push);
     r.run(500);
     assert_eq!(r.last.push, -before);
-}
-
-#[test]
-fn all_forces_together_stay_under_the_cap() {
-    for spring in [false, true] {
-        let mut r = Rig::new(Tune { strength: 60, ..Tune::default() }, spring, Driver::Logitech);
-        r.run(20);
-        r.wheel = Some(10.0);
-        r.centring = 1.0;
-        for push in [0.0, 1.0, 0.0, 0.7, -1.0, 0.3, 1.0] {
-            r.push = push;
-            r.run(1500);
-        }
-        let (mut constant, mut other, mut most) = (0.0_f32, 0.0_f32, 0.0_f32);
-        for &(_, c) in r.calls() {
-            match c {
-                Call::Upload(Params::Constant { level, .. }) => constant = f32::from(level).abs() / 32767.0,
-                Call::Upload(Params::Spring { saturation, .. }) => other = f32::from(saturation) / 65535.0,
-                Call::Stop(Effect::Spring) => other = 0.0,
-                Call::Auto(v) => other = f32::from(v) / 65535.0,
-                _ => {}
-            }
-            most = most.max(constant + other);
-        }
-        assert!(most > 0.59 && most <= 0.601, "spring {spring}: {most}");
-    }
 }
 
 #[test]
@@ -1379,44 +1025,6 @@ fn a_retest_clears_the_pass_and_warns_before_every_push() {
     assert!(seat.kept.is_empty());
 }
 
-// `indy500` as its bytes have it (docs/force-feedback.md, section 7.3).
-
-const ROAD: [u8; 4] = [0xb0, 0xa0, 0x35, 0x35];
-const GRASS: [u8; 4] = [0xb7, 0xa3, 0x40, 0x40];
-
-fn hit(side: u8) -> Vec<u8> {
-    [4, 3, 3, 2, 2, 1, 1, 0].iter().map(|n| side | n).collect()
-}
-
-#[test]
-fn t14_indy500_a_hit_a_scrape_and_a_lap() {
-    let mut game = Indy500::default();
-    let lap: Vec<(f32, f32)> = (0..400).map(|i| game.frame(&[ROAD[i % 4]])).collect();
-    assert!(lap.iter().skip(2).all(|&v| v == (0.0, 5.0 / 7.0)), "centring never flickers");
-    let shape: Vec<f32> = hit(0x50).iter().map(|&b| game.frame(&[b]).0).collect();
-    let sevenths = |s: f32| [4.0, 3.0, 3.0, 2.0, 2.0, 1.0, 1.0, 0.0].map(|n| s * n / 7.0);
-    assert_eq!(shape, sevenths(-1.0), "a wall on the right pushes left");
-    let shape: Vec<f32> = hit(0x60).iter().map(|&b| game.frame(&[b]).0).collect();
-    assert_eq!(shape, sevenths(1.0));
-    // Kicks don't count against the centring.
-    assert_eq!(game.frame(&[0x35]).1, 5.0 / 7.0);
-    let grass: Vec<f32> = (0..24).map(|i| game.frame(&[GRASS[i % 4]]).1).collect();
-    assert!(grass[..6].iter().all(|&c| c > 0.0) && grass[8..].iter().all(|&c| c == 0.0), "{grass:?}");
-    assert_eq!(game.frame(&[0x30]), (0.0, 0.0));
-    (0..30).for_each(|i| {
-        game.frame(&[ROAD[i % 4]]);
-    });
-    // A scrape: 24 kicks of every 28.
-    let scrape: Vec<f32> = (0..280).map(|i| game.frame(&[if i % 28 < 24 { 0x54 } else { ROAD[i % 4] }]).0).collect();
-    assert_eq!(scrape[0], -4.0 / 7.0);
-    let late: Vec<f32> = scrape[112..].iter().copied().filter(|&p| p != 0.0).collect();
-    assert!(late.iter().all(|&p| p == -4.0 / 7.0 * 0.6), "{late:?}");
-    // One missed byte keeps the push; two do not.
-    game.frame(&[0x64]);
-    assert!(game.frame(&[]).0 > 0.0);
-    assert_eq!(game.frame(&[]).0, 0.0);
-}
-
 /// Run the wheel under `force` for `seconds`, `force` given the wheel's angle
 /// every game frame; returns the angles each millisecond.
 fn swing(wheel: &mut Wheel, seconds: f32, hands: Hands, mut force: impl FnMut(f32) -> Command) -> Vec<f32> {
@@ -1432,96 +1040,10 @@ fn swing(wheel: &mut Wheel, seconds: f32, hands: Hands, mut force: impl FnMut(f3
         .collect()
 }
 
-/// The Windows starting centring, a steep spring up to its level: nobody
-/// holding, it does not go on swinging on a wheel with a gear's friction, and
-/// comes back from no nearer than friction holds it.
-#[test]
-#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
-fn windows_centring_comes_to_rest() {
-    let most = f32::from(Limits::of(true).centring) / 100.0 * CENTRING_MAX;
-    assert!((most - 0.15).abs() < 1e-6);
-    let on = |centring| move |_| Command { state: State::On, on: true, push: 0.0, centring };
-    // Turned over its range, degrees; the road asks 5/7 of the most.
-    for (turns, centring) in [(270.0, most), (900.0, most), (270.0, most * 5.0 / 7.0), (900.0, most * 5.0 / 7.0)] {
-        // (The whole of the force at the end of travel, the steepest.)
-        let full_at = centring * turns / 2.0;
-        let wheel = |late: usize, friction: f32, damping: f32, from: f32| {
-            let mut w = Wheel::new(false, late);
-            (w.friction, w.damping, w.full_at, w.late, w.angle) = (friction, damping, full_at, late, from);
-            if friction < 0.1 {
-                w.inertia = 0.015;
-            }
-            w
-        };
-        for late in [10, 50, 100] {
-            for (friction, damping) in [(0.17, 0.02), (0.02, 0.02), (0.02, 0.005)] {
-                let mut w = wheel(late, friction, damping, 90.0);
-                let angles = swing(&mut w, 20.0, Hands::Off, on(centring));
-                let rest = angles[18_000..].iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
-                println!(
-                    "{turns} deg, centring {centring:.3} (full at {full_at:.0}), late {late} ms, friction {friction}, \
-                     damping {damping}: last 2 s {:.1} to {:.1}",
-                    rest.0, rest.1
-                );
-                if friction > 0.1 {
-                    assert!(rest.1 - rest.0 < 2.0 && rest.1.abs() < 45.0, "{turns}: swinging or out: {rest:?}");
-                }
-            }
-        }
-        let starts = (1..90).find(|&d| {
-            let mut w = wheel(10, 0.17, 0.02, d as f32);
-            let angles = swing(&mut w, 1.0, Hands::Off, on(centring));
-            angles.last().is_some_and(|&a| a < d as f32 - 0.5)
-        });
-        println!("{turns} deg, centring {centring:.3}: comes back from {starts:?} degrees out");
-    }
-}
-
-#[test]
-fn t16_hands_off_it_comes_to_rest() {
-    for strong in [false, true] {
-        for delay in [10, 30, 50] {
-            // `indy500` at its most: full centring, and after a kick. (The
-            // strong wheel is a direct drive's numbers, so at its limits.)
-            let (most, centring) = if strong { (0.15, 0.05) } else { (STRENGTH_MAX as f32 / 100.0, CENTRING_MAX) };
-            for push in [0.0, most] {
-                let mut wheel = Wheel::new(strong, delay);
-                wheel.angle = 20.0;
-                let mut frames = 0;
-                let angles = swing(&mut wheel, 4.0, Hands::Off, |_| {
-                    frames += 1;
-                    let push = if frames < 8 { push } else { 0.0 };
-                    Command { state: State::On, on: true, push, centring }
-                });
-                let rest = &angles[3000..];
-                let (lo, hi) = rest.iter().fold((f32::MAX, f32::MIN), |a, &v| (a.0.min(v), a.1.max(v)));
-                assert!(hi - lo < 2.0, "strong {strong}, delay {delay}, push {push}: {lo} to {hi}");
-            }
-        }
-    }
-}
-
-/// Past those limits the strong wheel swings for some seconds, hands off, and
-/// comes to rest: a swing that dies down is left to, not stretched.
-#[test]
-fn t16_a_dying_swing_is_left_alone() {
-    let mut r = Rig::on(Tune { strength: STRENGTH_MAX, ..Tune::default() }, 0.0, 1.0);
-    let mut wheel = Wheel::new(true, 40);
-    wheel.angle = 30.0;
-    for _ in 0..6000 {
-        r.wheel = Some(10.0 + wheel.angle);
-        r.step();
-        assert_eq!(r.last.centring, CENTRING_MAX);
-        wheel.step(r.last, Hands::Off);
-    }
-    assert!(wheel.angle.abs() < 2.0, "{}", wheel.angle);
-}
-
 #[test]
 fn t17_a_wrong_sign_is_caught_and_would_run_away() {
     // A stand-in for a game whose force follows the wheel back to the centre.
-    let servo =
-        |angle: f32| Command { state: State::On, on: true, push: (-angle / 90.0).clamp(-0.3, 0.3), centring: 0.0 };
+    let servo = |angle: f32| Command { state: State::On, on: true, push: (-angle / 90.0).clamp(-0.3, 0.3) };
     for reversed in [false, true] {
         let mut wheel = Wheel::new(false, 10);
         (wheel.angle, wheel.reversed) = (20.0, reversed);
@@ -1535,12 +1057,7 @@ fn t17_a_wrong_sign_is_caught_and_would_run_away() {
             let mut wheel = Wheel::new(false, 10);
             wheel.reversed = reversed;
             let push = if side == Side::Left { -level } else { level };
-            let angles = swing(&mut wheel, 0.8, Hands::Light(0.0), |_| Command {
-                state: State::On,
-                on: true,
-                push,
-                centring: 0.0,
-            });
+            let angles = swing(&mut wheel, 0.8, Hands::Light(0.0), |_| Command { state: State::On, on: true, push });
             let moved = angles.last().copied().unwrap();
             test.answer(moved, (moved.abs() > 2.0).then_some(if moved > 0.0 { Side::Right } else { Side::Left }));
         }
@@ -1567,13 +1084,13 @@ fn the_push_test_refuses() {
 
 #[test]
 fn t18_light_hands_in_a_corner() {
-    for push in [1.0, -1.0] {
+    for push in [0x57, 0x67] {
         for delay in [10, 50] {
-            let mut r = Rig::on(Tune { strength: STRENGTH_MAX, ..Tune::default() }, 0.0, 1.0);
+            let mut r = Rig::on(Tune { strength: STRENGTH_MAX, ..Tune::default() }, 0x35);
             let mut wheel = Wheel::new(false, delay);
             let mut frames = Vec::new();
             for ms in 0..3000u64 {
-                r.push = if ms > 200 { push } else { 0.0 };
+                r.board.command(if ms > 200 { push } else { 0x35 });
                 r.wheel = Some(10.0 + wheel.angle);
                 r.step();
                 wheel.step(r.last, Hands::Light(0.0));
@@ -1583,28 +1100,26 @@ fn t18_light_hands_in_a_corner() {
             }
             assert!(frames.last().unwrap().abs() > 5.0, "it does turn");
             let most = frames.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
-            assert!(most < 5.0, "{push} {delay}: {most} degrees in a frame");
+            assert!(most < 5.0, "{push:02x} {delay}: {most} degrees in a frame");
         }
     }
 }
 
-/// A `--ff-log` of `indy500` through the mapping and the made-up wheel:
+/// A `--ff-log` of `indy500` through the board model, the engine and the made-up wheel:
 /// `REMODEL_WHEEL_REPLAY=FILE`. Logs from before the wheel fields work too.
 #[test]
 #[ignore = "give it a log: REMODEL_WHEEL_REPLAY=FILE"]
 fn replay_a_log() {
     let path = std::env::var("REMODEL_WHEEL_REPLAY").expect("REMODEL_WHEEL_REPLAY");
     let text = std::fs::read_to_string(&path).expect("the log");
-    let mut game = Indy500::default();
-    let mut r = Rig::new(Tune::default(), false, Driver::Logitech);
+    let mut r = Rig::new(Tune::default(), Driver::Logitech);
     r.run(20);
     let mut wheel = Wheel::new(false, 20);
     let (mut lines, mut most, mut furthest) = (0, 0.0f32, 0.0f32);
     for line in text.lines() {
         let field = |name: &str| line.split(' ').find_map(|f| f.strip_prefix(name));
         let Some(raw) = field("raw=") else { continue };
-        let cmds: Vec<u8> = raw.split(',').filter_map(|b| u8::from_str_radix(b, 16).ok()).collect();
-        (r.push, r.centring) = game.frame(&cmds);
+        raw.split(',').filter_map(|b| u8::from_str_radix(b, 16).ok()).for_each(|b| r.board.command(b));
         r.driven = field("driven=") != Some("no");
         for _ in 0..17 {
             r.wheel = Some(10.0 + wheel.angle);
@@ -1621,7 +1136,7 @@ fn replay_a_log() {
 /// Run `indy500` for `frames` with `script`, each frame's bytes and whether
 /// it is driven given to `each` when `tapped`; returns the state hash. None
 /// (with a line) without the ROM.
-fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8], bool)) -> Option<u64> {
+fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8], Commands, bool)) -> Option<u64> {
     let game = romset::games::find(GAME).unwrap();
     let rom = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../rom"));
     let roms = match romset::RomSet::load(game, rom, false) {
@@ -1649,28 +1164,27 @@ fn play(script: &str, frames: u64, tapped: bool, mut each: impl FnMut(u64, &[u8]
         if tapped {
             let cmds = m.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
             let driven = driven(|at, n| m.bus.peek(at, n));
-            each(last, &cmds, driven);
+            let board = *m.bus.drive.as_ref().and_then(|d| d.wheel()).expect("its board");
+            each(last, &cmds, board, driven);
         }
         script.apply(last, &mut m.bus);
     }
     Some(m.bus.state_hash())
 }
 
-/// The game's frames through the mapping and the engine, the wheel turned at
-/// the start so that only the game decides.
+/// The game's frames through the engine, the wheel turned at the start and
+/// held 10 degrees off, so that only the game decides.
 fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)) -> Option<u64> {
-    let mut game = Indy500::default();
     let mut engine = Engine::new(Tune { strength: STRENGTH_MAX, ..Tune::default() });
     let start = Instant::now();
     let mut ms = 0;
-    play(script, frames, true, |n, cmds, driven| {
-        let (push, centring) = game.frame(cmds);
-        for _ in 0..2 {
-            ms += 8;
+    play(script, frames, true, |n, cmds, board, driven| {
+        for _ in 0..4 {
+            ms += TICK_MS;
             let now = start + Duration::from_millis(ms);
             let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
-            engine.frame(Frame { at: now, push, centring, wheel, swing: wheel, end: 450.0, driven });
-            each(n, cmds, &engine.tick(now));
+            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven });
+            each(n, cmds, &engine.tick(now, wheel.map(|w| w / HALF_TURN)));
         }
     })
 }
@@ -1687,19 +1201,18 @@ fn t15_attract_and_the_test_menu_say_nothing() {
     }
     let mut frames = 0;
     let done = through(&script, 45_000, |n, _, c| {
-        assert!(!c.on && c.push == 0.0 && c.centring == 0.0, "frame {n}: {c:?}");
+        assert!(!c.on && c.push == 0.0, "frame {n}: {c:?}");
         frames = n;
     });
     assert!(done.is_none() || frames >= 44_999);
 }
 
-/// A race: a clean stretch, then into the walls. The bytes and the forces.
 #[test]
 #[ignore = "needs the ROM: make wheel-rom-test"]
 fn t14_indy500_the_game_itself() {
     let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
-    let (mut walls, mut centred, mut flicker, mut last) = (0, 0, 0, 0.0);
-    let (mut left, mut right) = (false, false);
+    let (mut walls, mut centred, mut dips) = (0, 0, 0);
+    let (mut left, mut right, mut road) = (false, false, 0);
     let done = through(script, 9000, |n, cmds, c| {
         for &b in cmds {
             match b >> 4 {
@@ -1708,14 +1221,17 @@ fn t14_indy500_the_game_itself() {
                 6 if b & 7 > 0 && n > 2600 => (walls, right) = (walls + 1, right || c.push > 0.0),
                 _ => {}
             }
+            // On the road the centring stands whatever comes between.
+            road = if matches!(b, 0xb0 | 0xa0 | 0x35) { road + 1 } else { 0 };
         }
-        centred += u32::from(c.centring > 0.0);
-        flicker += u32::from(c.centring > 0.0 && last == 0.0 && n > 3000);
-        last = c.centring;
+        // (A whole round after a kick: the spring is back with its first byte.)
+        if road > 16 && n > 3000 && c.state == State::On {
+            (centred, dips) = (centred + 1, dips + u32::from(c.push > -0.10));
+        }
     });
     if done.is_some() {
-        println!("kick frames {walls}, centred ticks {centred}, centring came back {flicker} times; left {left}, right {right}");
-        assert!(walls > 0 && centred > 1000 && (left || right) && flicker < 20);
+        println!("kick frames {walls}, centred ticks {centred}, dips {dips}; left {left}, right {right}");
+        assert!(walls > 0 && centred > 1000 && dips == 0 && (left || right));
     }
 }
 
@@ -1725,7 +1241,7 @@ fn t19_the_machine_is_the_same_with_and_without() {
     let script = "coin-start,gas=0xff@2300-9000,wheel=0x20@3600-3900";
     let mut forces = 0;
     let with = through(script, 5000, |_, _, c| forces += u32::from(c.on));
-    let without = play(script, 5000, false, |_, _, _| {});
+    let without = play(script, 5000, false, |_, _, _, _| {});
     assert_eq!(with, without);
     if with.is_some() {
         assert!(forces > 100, "it did play");
@@ -1778,7 +1294,7 @@ fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
             assert!(from.elapsed() < Duration::from_secs(60), "{line:?} not in {:?}", LOGGED.with_borrow(Clone::clone));
             n += 1;
             game.wheel.position = Some(at);
-            game.force.frame(n, &[byte], driven, Some(&game.wheel));
+            game.force.frame(n, told(&[byte]), driven, Some(&game.wheel));
             std::thread::sleep(17 * MS);
         }
     };
@@ -1787,10 +1303,10 @@ fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
         0x57,
         0.0,
         false,
-        "game: force is on, strength 30%, centring 100%: waits for the wheel to be turned and the race to run",
+        "game: force is on, strength 30%: waits for the wheel to be turned and the race to run",
     );
     until(&mut game, 0x57, 0.1, false, "waits for the race to run");
-    until(&mut game, 0x57, 0.1, true, "game: first force sent: the game asks push -100%");
+    until(&mut game, 0x57, 0.1, true, "game: first force sent: the board has Left(7), offset 2");
     until(&mut game, 0x57, 0.1, true, ": ready");
     game.wheel.saved.on = false;
     until(&mut game, 0x57, 0.1, true, "game: force is off: turned off in the settings");

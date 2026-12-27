@@ -60,7 +60,6 @@ impl std::fmt::Display for Hr {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Constant(i32),
-    Spring { coefficient: i32, saturation: u32 },
 }
 
 /// The calls on one device, and nothing more.
@@ -138,7 +137,6 @@ thread_local!(static LOGGED: std::cell::RefCell<Vec<String>> = const { std::cell
 pub struct DiWheel<D: Di> {
     pub(super) di: D,
     constant: bool,
-    spring: bool,
     /// Autocentre as it was when the device was opened; None: not reported.
     was: Option<bool>,
     /// We turned autocentre off and have not put it back.
@@ -146,24 +144,17 @@ pub struct DiWheel<D: Di> {
     /// Turning it off failed.
     stuck: bool,
     held: bool,
-    /// The effects made and not yet unloaded: constant, spring.
-    made: [bool; 2],
+    /// The effect is made and not yet unloaded.
+    made: bool,
     /// The last failure logged, so that each is said once.
     said: Option<Hr>,
-    /// What was last logged of each playing effect.
-    told: [Option<String>; 2],
-}
-
-fn slot(e: Effect) -> usize {
-    match e {
-        Effect::Constant => 0,
-        Effect::Spring => 1,
-    }
+    /// What was last logged of the playing effect.
+    told: Option<String>,
 }
 
 impl<D: Di> DiWheel<D> {
     pub fn new(mut di: D) -> DiWheel<D> {
-        let (constant, spring) = (di.offers(Effect::Constant), di.offers(Effect::Spring));
+        let constant = di.offers(Effect::Constant);
         let was = di.autocentre();
         let yes = |b| if b { "yes" } else { "no" };
         let centre = match was {
@@ -171,18 +162,17 @@ impl<D: Di> DiWheel<D> {
             Ok(false) => "off".into(),
             Err(e) => format!("not reported ({e})"),
         };
-        log(&format!("offers constant force: {}, spring: {}; autocentre {centre}", yes(constant), yes(spring)));
+        log(&format!("offers constant force: {}; autocentre {centre}", yes(constant)));
         DiWheel {
             di,
             constant,
-            spring,
             was: was.ok(),
             changed: false,
             stuck: false,
             held: false,
-            made: [false; 2],
+            made: false,
             said: None,
-            told: [None, None],
+            told: None,
         }
     }
 
@@ -200,14 +190,10 @@ impl<D: Di> DiWheel<D> {
             Ok(flags) => status_words(flags).to_string(),
             Err(hr) => format!("status not read ({hr})"),
         };
-        let name = match e {
-            Effect::Constant => "constant force",
-            Effect::Spring => "spring",
-        };
-        let line = format!("{name}: {status}; force feedback state {}", self.state_said());
-        if self.told[slot(e)].as_ref() != Some(&line) {
+        let line = format!("constant force: {status}; force feedback state {}", self.state_said());
+        if self.told.as_ref() != Some(&line) {
             log(&line);
-            self.told[slot(e)] = Some(line);
+            self.told = Some(line);
         }
     }
 
@@ -247,15 +233,10 @@ impl<D: Di> DiWheel<D> {
 }
 
 impl<D: Di> Backend for DiWheel<D> {
-    fn steep_spring(&self) -> bool {
-        true
-    }
-
     fn caps(&self) -> Caps {
-        // (DirectInput says nothing of how many it holds: our two, if both
-        // are listed. Autocentre is on or off only: not our centring.)
+        // (DirectInput says nothing of how many it holds: our one.)
         let own_pull = self.was.is_none() || self.stuck;
-        Caps { constant: self.constant, spring: self.spring, autocentre: false, effects: 2, own_pull }
+        Caps { constant: self.constant, autocentre: false, effects: 1, own_pull }
     }
 
     fn acquire(&mut self) -> io::Result<()> {
@@ -296,19 +277,17 @@ impl<D: Di> Backend for DiWheel<D> {
     /// off until [`Backend::put_back`]. All is tried whatever fails.
     fn release(&mut self) -> io::Result<()> {
         let was_held = self.held;
-        let used = was_held || self.made != [false; 2];
+        let used = was_held || self.made;
         if !used {
             return Ok(());
         }
-        for e in [Effect::Constant, Effect::Spring] {
-            if std::mem::take(&mut self.made[slot(e)]) {
-                // (After the wheel was lost these fail: said, not handed on.)
-                if let Err(hr) = self.di.stop(e) {
-                    let _ = self.failed("Stop", hr);
-                }
-                if let Err(hr) = self.di.unload(e) {
-                    let _ = self.failed("Unload", hr);
-                }
+        if std::mem::take(&mut self.made) {
+            // (After the wheel was lost these fail: said, not handed on.)
+            if let Err(hr) = self.di.stop(Effect::Constant) {
+                let _ = self.failed("Stop", hr);
+            }
+            if let Err(hr) = self.di.unload(Effect::Constant) {
+                let _ = self.failed("Unload", hr);
             }
         }
         if was_held {
@@ -320,7 +299,7 @@ impl<D: Di> Backend for DiWheel<D> {
             let _ = self.failed("Unacquire", hr);
         }
         self.held = false;
-        self.told = [None, None];
+        self.told = None;
         log("stopped, unloaded and released");
         Ok(())
     }
@@ -337,17 +316,12 @@ impl<D: Di> Backend for DiWheel<D> {
         let shape = match p {
             // (Positive pushes left, as the level does: the sign is kept.)
             Params::Constant { level, .. } => Shape::Constant(to_di(level.into(), 32767).clamp(-DI_MAX, DI_MAX)),
-            // (Never a negative coefficient: it would drive the wheel.)
-            Params::Spring { coefficient, saturation } => Shape::Spring {
-                coefficient: to_di(coefficient.max(0).into(), 32767),
-                saturation: to_di(saturation.into(), 65535) as u32,
-            },
         };
         let e = p.effect();
-        let done = if self.made[slot(e)] { self.di.set(e, shape) } else { self.di.create(e, shape, LEASE_US) };
+        let done = if self.made { self.di.set(e, shape) } else { self.di.create(e, shape, LEASE_US) };
         match done {
             Ok(()) => {
-                self.made[slot(e)] = true;
+                self.made = true;
                 Ok(())
             }
             Err(hr) => Err(self.failed("sending an effect", hr)),
@@ -362,10 +336,10 @@ impl<D: Di> Backend for DiWheel<D> {
     }
 
     fn stop(&mut self, e: Effect) -> io::Result<()> {
-        if !self.made[slot(e)] {
+        if !self.made {
             return Ok(());
         }
-        self.told[slot(e)] = None;
+        self.told = None;
         self.di.stop(e).map_err(|hr| self.failed("Stop", hr))
     }
 
