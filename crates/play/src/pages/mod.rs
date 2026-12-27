@@ -593,7 +593,7 @@ pub struct Pages {
     chapter: Option<Section>,
     toasts: Vec<Toast>,
     /// The device pictures drawn so far (None: it would not load).
-    /// (By art, and by whether it was inked for a printed look.)
+    /// (By art, and by whether it is the printed look's.)
     art: std::collections::HashMap<(crate::figure::Art, bool), Option<egui::TextureHandle>>,
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.

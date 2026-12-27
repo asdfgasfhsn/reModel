@@ -56,6 +56,20 @@ impl Art {
         }
     }
 
+    /// The same object drawn for a printed look, in cream and navy on real
+    /// transparency: the same canvas, outline and part places, so the crop
+    /// and the measured parts serve both.
+    pub fn printed_bytes(self) -> &'static [u8] {
+        match self {
+            Art::PadOffset => include_bytes!("../assets/controls/three-inks/pad-1.webp"),
+            Art::PadSide => include_bytes!("../assets/controls/three-inks/pad-2.webp"),
+            Art::Gun => include_bytes!("../assets/controls/three-inks/art-G.webp"),
+            Art::Wheel => include_bytes!("../assets/controls/three-inks/art-W.webp"),
+            Art::Twin => include_bytes!("../assets/controls/three-inks/art-T.webp"),
+            Art::Arcade => include_bytes!("../assets/controls/three-inks/art-S.webp"),
+        }
+    }
+
     /// The part of the image worth showing (the originals have wide black
     /// margins): left, top, right and bottom as fractions.
     pub fn crop(self) -> [f32; 4] {
@@ -102,9 +116,12 @@ impl Art {
 /// The art as an image for a texture. The originals are drawn on pure
 /// black: that becomes see-through (a pixel's brightness is its opacity,
 /// its colour premultiplied), so the picture sits on the card, glow and
-/// all. A printed look takes the same picture as one ink: the lit lines
-/// come out dark and the body a tint.
+/// all. A printed look has pictures of its own, taken as they are: their
+/// navy lines are dark and must stay solid.
 pub fn load(art: Art) -> Option<egui::ColorImage> {
+    if crate::look::printed() {
+        return crate::art::decode(art.printed_bytes());
+    }
     let img = crate::art::decode(art.bytes())?;
     let pixels = img
         .pixels
@@ -113,7 +130,6 @@ pub fn load(art: Art) -> Option<egui::ColorImage> {
             let a = p.r().max(p.g()).max(p.b());
             egui::Color32::from_rgba_premultiplied(p.r(), p.g(), p.b(), a)
         })
-        .map(crate::look::inked)
         .collect();
     Some(egui::ColorImage { size: img.size, source_size: img.source_size, pixels })
 }
@@ -567,10 +583,11 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
     let rect = Rect::from_center_size(c, size + vec2(6.0, 6.0) * s);
     let radius =
         (rect.width().min(rect.height()) / 2.0).min(if (size.x - size.y).abs() < 1.0 { 999.0 } else { 14.0 * s });
+    let (hot, faint) = marks();
     let (fill, stroke) = if lit {
-        (pal().accent_at(70), Stroke::new(3.5 * s, pal().accent))
+        (at_alpha(hot, 70), Stroke::new(3.5 * s, hot))
     } else {
-        (pal().accent_at(18), Stroke::new(1.5 * s, pal().accent_at(120)))
+        (at_alpha(faint, 18), Stroke::new(1.5 * s, at_alpha(faint, 120)))
     };
     match sp.shape {
         Shape::Round => {
@@ -578,7 +595,7 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
                 p.rect_stroke(
                     rect.expand(5.0 * s),
                     radius + 5.0 * s,
-                    Stroke::new(6.0 * s, pal().accent_at(60)),
+                    Stroke::new(6.0 * s, at_alpha(hot, 60)),
                     egui::StrokeKind::Outside,
                 );
             }
@@ -588,22 +605,56 @@ pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) 
         Shape::Ring => {
             let r = rect.width() / 2.0 - 2.0 * s;
             if lit {
-                p.circle_stroke(c, r, Stroke::new(12.0 * s, pal().accent_at(60)));
+                p.circle_stroke(c, r, Stroke::new(12.0 * s, at_alpha(hot, 60)));
             }
             p.circle_stroke(c, r, stroke);
         }
     }
 }
 
+/// What a lit and an unlit part are marked in. Over the printed art, whatever
+/// the page's ground: the print's red and its navy.
+fn marks() -> (Color32, Color32) {
+    if crate::look::printed() {
+        // (Read once: the look's file is parsed each time it is asked for.)
+        static INKS: std::sync::OnceLock<(Color32, Color32)> = std::sync::OnceLock::new();
+        *INKS.get_or_init(|| {
+            let ink = crate::look::Look::ThreeInks.palette();
+            (ink.mark, ink.accent)
+        })
+    } else {
+        (pal().accent, pal().accent)
+    }
+}
+
+/// `c` (opaque) at `a` of 255.
+fn at_alpha(c: Color32, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
+}
+
 /// The labels beside a picture and their leader lines.
 pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
     for pl in placed {
         let tag = &tags[pl.index];
-        let colour = if tag.lit { pal().accent } else { pal().accent_at(110) };
+        let printed = crate::look::printed();
+        let colour = match (tag.lit, printed) {
+            (true, true) => marks().0,
+            (true, false) => pal().accent,
+            (false, true) => pal().accent,
+            (false, false) => pal().accent_at(110),
+        };
         let stub = pl.stub(s);
-        let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
-        p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
-        p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
+        let width = if tag.lit { 2.0 * s } else { 1.2 * s };
+        let dot = if tag.lit { 4.5 * s } else { 3.0 * s };
+        if printed {
+            // (A navy casing, so a line reads where it crosses the cream art
+            // as well as on the ground.)
+            let casing = marks().1;
+            p.add(egui::Shape::line(vec![pl.from, stub, pl.to], Stroke::new(width + 2.0 * s, casing)));
+            p.circle_filled(pl.to, dot + 1.5 * s, casing);
+        }
+        p.add(egui::Shape::line(vec![pl.from, stub, pl.to], Stroke::new(width, colour)));
+        p.circle_filled(pl.to, dot, colour);
         let font = semibold(s, TEXT_SIZE);
         let ink = match (tag.lit, tag.set) {
             (true, _) => pal().text,
@@ -835,6 +886,23 @@ mod tests {
     }
 
     #[test]
+    fn a_printed_look_has_pictures_of_its_own() {
+        for art in Art::ALL {
+            let img = crate::art::decode(art.printed_bytes()).unwrap_or_else(|| panic!("{art:?}"));
+            assert_eq!(img.size, [1024, 683], "{art:?}");
+            assert_eq!(img.pixels[0].a(), 0, "{art:?}: the corner is clear");
+            // (A part's middle is solid: navy ink is not see-through.)
+            for s in spots(art) {
+                let (x, y) = s.pin();
+                let at = (y * 683.0) as usize * 1024 + (x * 1024.0) as usize;
+                assert!(img.pixels[at].a() > 200, "{art:?} {:?}", s.part);
+            }
+        }
+        let total: usize = Art::ALL.iter().map(|a| a.printed_bytes().len()).sum();
+        assert!(total < 1_000_000, "{total} bytes");
+    }
+
+    #[test]
     fn the_images_are_small_and_every_part_is_on_its_art() {
         let total: usize = Art::ALL.iter().map(|a| a.bytes().len()).sum();
         assert!(total < 400_000, "{total} bytes");
@@ -970,8 +1038,8 @@ mod tests {
     #[ignore = "writes pictures: FIGURE_OUT=DIR"]
     fn parts_over_the_art() {
         let dir = std::env::var("FIGURE_OUT").expect("FIGURE_OUT: the folder to write to");
-        for art in Art::ALL {
-            let img = crate::art::decode(art.bytes()).unwrap();
+        for (art, printed) in Art::ALL.into_iter().flat_map(|a| [(a, false), (a, true)]) {
+            let img = crate::art::decode(if printed { art.printed_bytes() } else { art.bytes() }).unwrap();
             let [w, h] = img.size;
             let mut px: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
             let mut dot = |x: f32, y: f32, c: [u8; 3]| {
@@ -991,7 +1059,8 @@ mod tests {
                 let (x, y) = s.pin();
                 (0..100).for_each(|i| dot(x + (i % 10) as f32 / 1536.0, y + (i / 10) as f32 / 1024.0, [255, 60, 60]));
             }
-            std::fs::write(format!("{dir}/{art:?}.png"), png::encode_rgba(w, h, &px)).unwrap();
+            let ink = if printed { "-ink" } else { "" };
+            std::fs::write(format!("{dir}/{art:?}{ink}.png"), png::encode_rgba(w, h, &px)).unwrap();
         }
     }
 }

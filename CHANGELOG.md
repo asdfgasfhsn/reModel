@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Three inks has its own controller drawings**, printed in cream and navy, on the Controls pages; the chosen part is marked in red.
 - Showcase no longer says "Not played yet": a game never played has nothing at the right, and a version choice on its own sits after the game's details.
 - The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.
 - **A filter now only affects the Library**: Showcase always has every game. If the Library's filter leaves out the game you were on, the header says which one was chosen instead.

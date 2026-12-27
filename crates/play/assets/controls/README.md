@@ -52,3 +52,41 @@ the picture. To see the measurements over the art:
 `art-S`:
 
 > Generate an image: A generic arcade fighting stick controller seen straight from above in flat orthographic view: a wide rectangular case with rounded corners, one joystick with a plain round ball top on the left, eight plain round face buttons on the right in two slightly curved rows of four, all clearly separated, and two small plain oval menu buttons near the top right edge. No other buttons, no screen, no cable, no artwork on the case. Centred with generous margin on a pure flat black background (#000000), 1536x1024 landscape. Crisp flat vector illustration with soft shading: dark graphite body, slightly lighter graphite sticks and buttons, a thin cyan neon edge highlight around the outline, subtle electric-blue accent. All buttons plain and blank. Absolutely no text, letters, numbers, symbols, icons, logos or brand marks anywhere. A generic original design, not resembling any specific real product. Save it as art-S.png in the current directory. Reply with the file path only.
+
+## Three inks (`three-inks/`)
+
+The same six objects as printed illustrations, for the Three inks look: cream
+paper, navy ink line, halftone and hatching, a thin red trim at most. Made the
+same day as each other with `codex exec` image generation, 1536x1024 on a real
+transparent background, then resized to 1024 wide WebP (quality 80, alpha
+quality 80). The player takes their transparency as it is (not brightness),
+so the navy lines stay solid.
+
+Each keeps the canvas, outline and part places of the picture above it, so
+`figure.rs`'s crop and measured parts serve both: check a new one with
+`FIGURE_OUT=DIR cargo test -p remodel-play parts_over_the_art -- --ignored`
+(the `-ink` files).
+
+Each was given two images with `-i`: the picture above (as PNG, at
+1536x1024) and a Three inks poster
+(`assets/looks/three-inks/posters/daytona.webp`), for the printing technique
+only. The prompt, followed by the object's line:
+
+```
+Redraw the object in the FIRST attached image as a printed two-ink illustration from a 1990s game magazine, in the printing style of the SECOND attached image (use the second image only for its printing technique: halftone dot screen, hatching, flat inks, paper grain; never its subject).
+Geometry is the most important requirement: same canvas (landscape 3:2, 1536x1024), same straight front view, same outline, same size and position on the canvas, and every part (each button, stick, d-pad, pedal, lever, trigger) at exactly the same place and size as in the first image. Do not add, remove, move or restyle the shape of any part. It is used as a control diagram with labels pointing at fixed coordinates.
+Colours: the body is flat cream paper (#eadfc2), lines and shadows are navy ink (#101a3a), shading is navy halftone dots and hatching, raised buttons and caps are a lighter cream with a bold navy outline so each stands out clearly. At most one small accent of red (#e2301c), only as a thin trim where the first image has its coloured glow lines; no red on buttons. No cyan, no blue glow, no gradients, no glossy 3D rendering.
+Background: a real transparent background (alpha channel), nothing outside the object, no drop shadow, no frame.
+Generic design: absolutely no text, letters, numbers, symbols, icons, logos or brand marks, and not resembling any specific real product.
+```
+
+| File | The object's line |
+|---|---|
+| `pad-1`, `pad-2` | The object is a game controller. |
+| `art-G` | The object is a toy-like arcade light gun. |
+| `art-W` | The object is an arcade steering wheel with pedals. |
+| `art-T` | The object is a pair of arcade control sticks. |
+| `art-S` | The object is an arcade joystick panel with eight buttons. |
+
+Each line ended "Save it as NAME.png in the current directory. Reply with the
+file path only."
