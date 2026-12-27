@@ -347,6 +347,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, screen: Rect) {
             if lit {
                 pen.focus(k, grid::RADIUS, true);
             }
+            // (A printed look's focused key is ink, its letter paper.)
+            let _lit = crate::look::lit(lit);
             match b.key((row, col)) {
                 Pressed::Char(c) => {
                     let base = pen.centre_baseline(k.center().y, KEY_SIZE);
