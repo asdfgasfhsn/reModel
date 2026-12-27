@@ -2432,6 +2432,10 @@ struct Play {
     /// keys it names for the keyboard's line.
     players: Option<launcher::PlayersScreen>,
     players_keys: String,
+    /// The seats before whoever opened it was made player 1: Back puts them back.
+    players_led: Option<seats::Led<gilrs::GamepadId>>,
+    /// The gamepad whose button was pressed last.
+    pressed_pad: Option<gilrs::GamepadId>,
     /// Real time that emulated frame 0 corresponds to.
     epoch: Instant,
     /// Smooth motion: when the newest game frame was first drawn.
@@ -5334,6 +5338,9 @@ impl Play {
             self.last_input = now;
         }
         for (ev, scripted, src) in events {
+            if let (pad::Event::Pressed(_), Src::Pad(id) | Src::Seat(_, id)) = (ev, src) {
+                self.pressed_pad = Some(id);
+            }
             if let (true, pad::Event::Pressed(b) | pad::Event::Released(b)) = (scripted, ev) {
                 let down = matches!(ev, pad::Event::Pressed(_));
                 match b {
@@ -8168,6 +8175,25 @@ impl Play {
             None => launcher::PlayersGoes::Play(set.to_string()),
         };
         self.show_players(game, link, goes);
+        self.lead_players();
+    }
+
+    /// Whoever chose Play together is player 1 (the mouse is nobody).
+    fn lead_players(&mut self) {
+        let Some(n) = self.players.as_ref().map(|p| p.n) else { return };
+        let who = if self.launcher.pad_used {
+            self.pressed_pad.filter(|&id| !self.hub.is_claimed(id)).map(seats::Who::Pad)
+        } else {
+            self.launcher.keys_used.then_some(seats::Who::Keyboard)
+        };
+        self.players_led = who.and_then(|w| self.seats.lead(w, n));
+        // (A pad that has a seat now is no longer one of the loose ones.)
+        if let (Some(_), Some(seats::Who::Pad(id))) = (&self.players_led, who) {
+            self.hub.forget(id);
+            if self.pad == Some(id) {
+                self.pad = None;
+            }
+        }
     }
 
     /// Open it over the menu of the running game (to swap who plays P1, say).
@@ -8836,6 +8862,7 @@ impl Play {
         // The Players screen's way out: Start plays the game it was opened for.
         if let Some(out) = players_out {
             self.players = None;
+            let led = self.players_led.take();
             if let launcher::PlayersOutcome::Go(goes) = out {
                 match goes {
                     launcher::PlayersGoes::Play(set) => {
@@ -8846,6 +8873,8 @@ impl Play {
                     }
                     launcher::PlayersGoes::Done => {}
                 }
+            } else if let Some(led) = led {
+                self.seats.unlead(led);
             }
             self.seats.save();
         }
@@ -10662,6 +10691,8 @@ impl Play {
             cabinet: cabinet::Cabinet::default(),
             players: None,
             players_keys: String::new(),
+            players_led: None,
+            pressed_pad: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),
             game_fade: None,

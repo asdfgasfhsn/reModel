@@ -2723,6 +2723,11 @@ seat.
   gives it back to the keyboard. It is reached over a paused one-player game
   with two or more pads connected (Game settings > Players > Rumble
   controller); starting a one-player game asks nothing.
+- **Whoever opens it is player 1.** Play together (and Players) from a game's
+  page puts the gamepad that chose it in P1, or the keyboard if its keys did and
+  it holds one of the seats; whoever was P1 swaps with it, or takes the next free
+  seat. Back puts the seats back if nothing else was changed. The mouse, a
+  one-player game and the paused game's Players row move nobody.
 - **Joining.** On the Players screen, and in a link game, the first button press
   of a pad that holds no seat takes the next free one (the seat it had if it is
   free); that press is the join, never the game's or the screen's. The

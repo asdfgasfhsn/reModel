@@ -64,6 +64,15 @@ pub struct Seats<I> {
     dirty: bool,
 }
 
+/// What [`Seats::lead`] changed, to take back.
+#[derive(Clone, Debug)]
+pub struct Led<I> {
+    held: [Option<Who<I>>; MAX],
+    memory: Vec<(PadKey, usize)>,
+    kb_pref: Option<usize>,
+    after: [Option<Who<I>>; MAX],
+}
+
 impl<I: Copy + PartialEq> Default for Seats<I> {
     fn default() -> Self {
         Seats {
@@ -175,6 +184,59 @@ impl<I: Copy + PartialEq> Seats<I> {
         }
     }
 
+    /// Whoever chose to play together on `n` seats is player 1. The one who
+    /// was swaps with them, or takes the next free seat if they had none. A
+    /// keyboard that holds none of the seats is left out (its owner took it
+    /// out). None: nothing changed.
+    pub fn lead(&mut self, who: Who<I>, n: usize) -> Option<Led<I>> {
+        let n = n.min(MAX);
+        let at = self.seat_of(who);
+        let seated = at.is_some_and(|s| s < n);
+        let known = match who {
+            Who::Keyboard => seated,
+            Who::Pad(id) => self.knows(id),
+        };
+        if n < 2 || at == Some(0) || !known {
+            return None;
+        }
+        let (held, memory, kb_pref) = (self.held, self.memory.clone(), self.kb_pref);
+        if self.held[0].is_some() && !seated {
+            match (1..MAX).find(|&s| self.held[s].is_none()) {
+                Some(free) => {
+                    self.move_seat(0, free, MAX);
+                }
+                None if at.is_none() => {
+                    self.leave(0);
+                }
+                None => {}
+            }
+        }
+        match at {
+            Some(at) => {
+                self.move_seat(at, 0, MAX);
+            }
+            None => {
+                self.held[0] = Some(who);
+                self.remember(who, 0);
+            }
+        }
+        Some(Led { held, memory, kb_pref, after: self.held })
+    }
+
+    /// Take [`Seats::lead`] back, unless the seats have changed since.
+    pub fn unlead(&mut self, led: Led<I>) -> bool {
+        let here = |w: &Who<I>| match w {
+            Who::Keyboard => self.kb_enabled,
+            Who::Pad(id) => self.knows(*id),
+        };
+        if self.held != led.after || !led.held.iter().flatten().all(here) {
+            return false;
+        }
+        (self.held, self.memory, self.kb_pref) = (led.held, led.memory, led.kb_pref);
+        self.dirty = true;
+        true
+    }
+
     /// How many gamepads are connected.
     pub fn pads(&self) -> usize {
         self.live.len()
@@ -232,10 +294,10 @@ impl<I: Copy + PartialEq> Seats<I> {
                 let Some(key) = self.live.iter().find(|l| l.id == id).map(|l| l.key.clone()) else { return };
                 // The seat's old claimant goes, and this pad's old seat.
                 let old = self.memory.iter().position(|(k, s)| *k == key && self.held[*s] != Some(Who::Pad(id)));
-                self.memory.retain(|&(_, s)| s != seat);
-                if let Some(i) = old.filter(|&i| i < self.memory.len()) {
+                if let Some(i) = old {
                     self.memory.remove(i);
                 }
+                self.memory.retain(|&(_, s)| s != seat);
                 self.memory.push((key, seat));
             }
         }
@@ -533,6 +595,57 @@ mod tests {
         assert!(!s.move_seat(3, 4, 4) && !s.move_seat(3, 2, 2), "outside the seats");
         assert!(!s.move_seat(2, 0, 4), "nobody there");
         assert_eq!(s.keyboard_seat(), Some(3));
+    }
+
+    #[test]
+    fn whoever_opens_play_together_is_player_one() {
+        let (kb, a, b) = (Some(Who::Keyboard), Some(Who::Pad(1)), Some(Who::Pad(2)));
+        let held = |s: &Seats<u32>| [s.held(0), s.held(1), s.held(2), s.held(3)];
+        let mut s = model();
+        s.sight(1, pad("a"), String::new());
+        s.sight(2, pad("b"), String::new());
+        // A new pad: the keyboard is player 2.
+        assert!(s.lead(Who::Pad(1), 2).is_some());
+        assert_eq!(held(&s), [a, kb, None, None]);
+        assert!(s.lead(Who::Pad(1), 2).is_none(), "it is already");
+        // Both seats taken: the one who was player 1 makes room.
+        assert!(s.lead(Who::Pad(2), 2).is_some());
+        assert_eq!(held(&s), [b, kb, a, None]);
+        // Seated: they swap. A seat past these is as good as none.
+        assert!(s.lead(Who::Keyboard, 2).is_some());
+        assert_eq!(held(&s), [kb, b, a, None]);
+        s.leave(1);
+        assert!(s.lead(Who::Pad(1), 2).is_some());
+        assert_eq!(held(&s), [a, kb, None, None]);
+        // It is remembered there, and nowhere else.
+        assert_eq!(s.to_text().matches("uuid-a").count(), 1, "{}", s.to_text());
+        // A keyboard that was taken out stays out, and one seat has no sides.
+        s.leave(1);
+        assert!(s.lead(Who::Keyboard, 2).is_none());
+        assert!(s.lead(Who::Pad(2), 1).is_none());
+        assert!(s.lead(Who::Pad(9), 2).is_none(), "not a pad it knows");
+    }
+
+    #[test]
+    fn going_back_leaves_the_seats_as_they_were() {
+        let mut s = model();
+        s.sight(1, pad("a"), String::new());
+        let before = s.to_text();
+        let led = s.lead(Who::Pad(1), 2).unwrap();
+        assert!(s.unlead(led));
+        assert_eq!((s.held(0), s.held(1)), (Some(Who::Keyboard), None));
+        assert_eq!(s.to_text(), before);
+        // A change made since is the player's own, and is kept.
+        let led = s.lead(Who::Pad(1), 2).unwrap();
+        s.leave(1);
+        assert!(!s.unlead(led));
+        assert_eq!((s.held(0), s.held(1)), (Some(Who::Pad(1)), None));
+        // As is a pad that went away.
+        let mut s = model();
+        s.sight(1, pad("a"), String::new());
+        let led = s.lead(Who::Pad(1), 2).unwrap();
+        s.unplug(1);
+        assert!(!s.unlead(led));
     }
 
     /// An unplugged pad frees its seat; the same pad (name and UUID) plugged in again

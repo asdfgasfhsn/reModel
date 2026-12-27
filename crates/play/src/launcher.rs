@@ -349,7 +349,7 @@ pub struct Launcher {
     /// The last input came from a gamepad (or none yet: the couch's
     /// buttons are the default).
     pub pad_used: bool,
-    keys_used: bool,
+    pub keys_used: bool,
     /// The selected game's page, when it is open.
     page: Option<page::GamePage>,
     /// The player's name was edited on the page this frame.
