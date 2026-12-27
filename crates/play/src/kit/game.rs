@@ -518,7 +518,7 @@ fn shelf(cx: &mut Cx, ui: &mut Ui, page: &GameView, (left, right): (f32, f32), t
         let width = (right - left).min(640.0 * s);
         y = detail::paragraph(&mut pen, &shelf.lead, body, pos2(left, y), width, 4, area, Role::Other) + 8.0 * s;
     }
-    // Rows: beside the controls, or Extras' in two columns.
+    // Rows: beside the controls, else in two columns.
     let rows_ = shelf.entries.iter().filter_map(|e| match e {
         Entry::Row(row) => Some(row),
         _ => None,
