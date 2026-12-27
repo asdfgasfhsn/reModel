@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_that_would_fill_memory_shows_ours() {
+    fn a_picture_that_would_fill_memory_does_not() {
         let dir = folder("huge");
         let g = game("daytona");
         let named = dir.join("daytona.png");
@@ -439,14 +439,15 @@ mod tests {
         assert!(read_picture(&named).unwrap_err().contains("too big"));
         assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
         assert_eq!(problem(g, &dir, &Choice::default()), Some("Your picture's file is too big"));
-        // By what it unpacks to: a small picture with far more data than its size.
+        // With far more data than its size: its own pixels, and no more is
+        // unpacked (the png crate's tests see to that).
         let mut bomb = png::encode_rgba(64, 4096, &vec![0; 64 * 4096 * 4]);
         bomb[20..24].copy_from_slice(&32u32.to_be_bytes());
         let crc = png::crc32(&bomb[12..29]);
         bomb[29..33].copy_from_slice(&crc.to_be_bytes());
         std::fs::write(&named, bomb).unwrap();
-        assert!(cover_from(&named, false).unwrap_err().contains("more than expected"));
-        assert_eq!(load(g, &dir).unwrap().1, Letter::Poster(Look::Default));
+        assert!(cover_from(&named, false).is_ok());
+        assert_eq!(load(g, &dir).unwrap().1, Letter::None, "theirs");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
