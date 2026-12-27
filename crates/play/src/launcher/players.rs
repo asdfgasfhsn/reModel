@@ -56,6 +56,8 @@ pub struct PlayersScreen {
     pub goes: Goes,
     /// The seat the shortcuts act on: the one whose rows had the focus last.
     sel: usize,
+    /// The focus is on the start button, on no seat's row.
+    on_go: bool,
     /// The seat whose new place is being asked.
     moving: Option<usize>,
     /// A line at the foot (who joined) and when it goes.
@@ -104,7 +106,17 @@ impl PlayersScreen {
         kit.set_source(if pad_used { Source::Pad } else { Source::Keys });
         // One press starts.
         kit.focus(crate::kit::seats::GO);
-        PlayersScreen { game, kit, n: n.clamp(1, seats::MAX), link, goes, sel: 0, moving: None, note: None }
+        PlayersScreen {
+            game,
+            kit,
+            n: n.clamp(1, seats::MAX),
+            link,
+            goes,
+            sel: 0,
+            on_go: true,
+            moving: None,
+            note: None,
+        }
     }
 
     /// Say something at the foot for a moment.
@@ -248,7 +260,10 @@ impl PlayersScreen {
         if seats.move_seat(from, to, self.n) {
             let name = seats.describe(to).map_or(String::new(), |d| d.0);
             self.sel = to;
-            self.kit.focus(&row_id(to, "move"));
+            // (On the start button it stays there: A still starts.)
+            if !self.on_go {
+                self.kit.focus(&row_id(to, "move"));
+            }
             self.note(format!("{name} is now player {}", to + 1));
         }
     }
@@ -380,9 +395,9 @@ impl PlayersScreen {
         }
         let events = self.kit.show(ctx, &screen, &Input { pad: &pad, ..Input::default() }).events;
         ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. })));
-        if let Some((i, _)) = self.kit.focused_row(&screen).and_then(row_of_seat) {
-            self.sel = i;
-        }
+        let row = self.kit.focused_row(&screen).and_then(row_of_seat).map(|r| r.0);
+        self.on_go = row.is_none();
+        self.sel = row.unwrap_or(self.sel);
         if (0..self.n).any(|i| seats.lit(i)) {
             ctx.request_repaint_after(seats::LAMP);
         }
@@ -704,6 +719,16 @@ mod tests {
         assert_eq!(r.seats.taken(2), 0);
         r.key(egui::Key::J);
         assert_eq!(r.seats.taken(2), 1);
+    }
+
+    /// A swap from the start button leaves the focus there.
+    #[test]
+    fn a_swap_does_not_take_the_start_away() {
+        let mut r = Rig::new(screen("vf2", 2, false));
+        r.join(1, 2);
+        r.press(Nav::NextGroup);
+        assert_eq!(r.held(), [PAD, KB]);
+        assert!(matches!(r.key(egui::Key::Enter), Some(Outcome::Go(_))), "one press starts it still");
     }
 
     /// With one seat the box is the rumble's: a press on a pad takes it,
