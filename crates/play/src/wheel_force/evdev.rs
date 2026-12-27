@@ -2,9 +2,12 @@
 //! close-on-exec (as every `std` file is), so closing it, however the player
 //! ends, erases our effects. Gain is never written.
 
+use super::backend::of_range;
 use super::backend::{Backend, Caps, Effect, Params, LEASE_MS};
 use evdev::raw_stream::RawDevice;
-use evdev::{FFCondition, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFEnvelope, FFReplay, FFTrigger};
+use evdev::{
+    AbsoluteAxisCode, FFCondition, FFEffect, FFEffectCode, FFEffectData, FFEffectKind, FFEnvelope, FFReplay, FFTrigger,
+};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
@@ -121,5 +124,16 @@ impl Backend for Evdev {
 
     fn autocentre(&mut self, value: u16) -> io::Result<()> {
         self.device.set_ff_autocenter(value)
+    }
+
+    /// The kernel's present value (`EVIOCGABS`): no event is taken from
+    /// anyone else reading the device.
+    fn position(&mut self, code: Option<u16>) -> Option<io::Result<f32>> {
+        let code = code?;
+        let has = self.device.supported_absolute_axes().is_some_and(|a| a.contains(AbsoluteAxisCode(code)));
+        has.then(|| {
+            let axis = self.device.get_abs_state()?[usize::from(code)];
+            Ok(of_range(axis.value, axis.minimum, axis.maximum))
+        })
     }
 }

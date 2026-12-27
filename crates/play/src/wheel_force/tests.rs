@@ -164,9 +164,54 @@ fn steering(saved: Saved) -> Steering {
         saved,
         calibrated: true,
         position: Some(0.0),
+        axis: None,
         path: Some("/nowhere".into()),
         twins: false,
     }
+}
+
+/// The axis read by the player and by the output thread is the same to a
+/// count, but for the player's band of noise around the centre.
+#[test]
+fn the_device_s_own_reading_is_the_player_s_without_its_noise() {
+    use super::backend::of_range;
+    use crate::joy::cal::{AxisCal, Range};
+    use romset::bindings::joy::Part;
+    assert_eq!([0, 127, 255].map(|v| of_range(v, 0, 255)), [-0.9921875, 0.0, 1.0]);
+    assert_eq!(of_range(-1, -32768, 32767), 0.0);
+    assert_eq!([0, 512, 1024].map(|v| of_range(v, 0, 1024)), [-1.0, 0.0, 1.0]);
+    let (min, max, centre) = (-0.98, 0.9, 0.05);
+    let player = AxisCal::new(Range::Steer { min, max, centre }, 0.002);
+    for (inverted, part) in [(false, Part::Whole), (true, Part::Inverted)] {
+        let axis = Axis { code: 0, min, max, centre, inverted };
+        let mut last = f32::NAN;
+        for count in (0..65536).step_by(7) {
+            let raw = of_range(count, 0, 65535);
+            let own = axis.read(raw);
+            assert!((own - player.read(part, raw)).abs() < 0.004, "{raw}");
+            last = own;
+        }
+        assert_eq!(last, if inverted { -1.0 } else { 1.0 });
+        // One count off the centre is seen.
+        let near = |n: i32| axis.read(of_range(34405 + n, 0, 65535));
+        assert!(near(1) != near(0) && near(-1) != near(0) && near(1).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn the_rim_is_the_device_s_reading_while_it_agrees_with_the_player_s() {
+    let (from, mut r) = (Instant::now(), output::Rim::default());
+    let mut at = |p, d, ms: u32| r.at(p, d, from + ms * MS);
+    assert_eq!(at(Some(0.1), None, 0), Some(0.1));
+    assert_eq!(at(None, Some(0.5), 0), None, "nothing until the player reads it too");
+    // A quick turn: a frame behind for a moment.
+    assert_eq!(at(Some(0.1), Some(0.3), 10), Some(0.3));
+    assert_eq!(at(Some(0.3), Some(0.31), 30), Some(0.31));
+    // Another axis: the player's from then on.
+    assert_eq!(at(Some(0.3), Some(-1.0), 40), Some(-1.0));
+    assert_eq!(at(Some(0.3), Some(-1.0), 1050), Some(0.3));
+    assert_eq!(at(Some(0.4), Some(0.4), 1060), Some(0.4));
+    assert_eq!(at(Some(0.4), Some(0.41), 1070), Some(0.4));
 }
 
 /// A `Force` whose opens are counted and fail.

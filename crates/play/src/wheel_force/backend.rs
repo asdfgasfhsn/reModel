@@ -46,6 +46,17 @@ pub struct Caps {
     pub own_pull: bool,
 }
 
+/// An axis' value as -1 to 1 of its range, as gilrs makes it: a range with an
+/// even number of values has its middle at the lower of the two, 127 of 255.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+pub fn of_range(value: i32, min: i32, max: i32) -> f32 {
+    let (mut at, mut span) = (i64::from(value) - i64::from(min), i64::from(max) - i64::from(min));
+    if span % 2 == 1 {
+        (at, span) = (at + 1, span + 1);
+    }
+    ((at as f64 / span.max(1) as f64) * 2.0 - 1.0) as f32
+}
+
 /// A device held open. Dropping it erases its effects.
 pub trait Backend {
     fn caps(&self) -> Caps;
@@ -66,9 +77,11 @@ pub trait Backend {
     fn release(&mut self) -> io::Result<()> {
         Ok(())
     }
-    /// The steering as the taken device itself reads it, -1 to 1; None: it
-    /// is not one that reads it.
-    fn position(&mut self) -> Option<io::Result<f32>> {
+    /// The steering as the taken device itself reads it now, -1 to 1 of the
+    /// axis' own range, with nothing filtered; `code`: the axis, by the
+    /// system's number, if it is known. None: nothing to read it by.
+    fn position(&mut self, code: Option<u16>) -> Option<io::Result<f32>> {
+        let _ = code;
         None
     }
     /// The device is being closed (released already): hand back what was

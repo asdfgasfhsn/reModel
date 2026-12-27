@@ -63,6 +63,34 @@ const ROTATION_UNKNOWN_SWING: u16 = 900;
 /// Left beside `devices.txt` while autocentre may be on.
 pub const MARKER: &str = "wheel-autocentre";
 
+/// How the steering axis' own values are read: by its calibration, with
+/// neither its noise band nor the player's tuning, so that nothing is lost
+/// near the centre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Axis {
+    /// The system's number for it.
+    pub code: u16,
+    /// Its ends and centre, of its own range.
+    pub min: f32,
+    pub max: f32,
+    pub centre: f32,
+    pub inverted: bool,
+}
+
+impl Axis {
+    /// -1 to 1 of its turn, right positive as the game has it.
+    fn read(&self, raw: f32) -> f32 {
+        let out = raw - self.centre;
+        let v = if out > 0.0 { out / (self.max - self.centre) } else { out / (self.centre - self.min) };
+        let v = v.clamp(-1.0, 1.0);
+        if self.inverted {
+            -v
+        } else {
+            v
+        }
+    }
+}
+
 /// The named device that steers player 1, as the player reads it.
 #[derive(Clone, Debug)]
 pub struct Steering {
@@ -76,6 +104,8 @@ pub struct Steering {
     pub calibrated: bool,
     /// Its steering axis, -1 to 1 of its whole turn; None: nothing read yet.
     pub position: Option<f32>,
+    /// To read that axis on the device itself, once it is calibrated.
+    pub axis: Option<Axis>,
     /// Its event device.
     pub path: Option<PathBuf>,
     /// Another device of the same model is connected.
@@ -247,8 +277,8 @@ impl Backend for Box<dyn Backend> {
     fn release(&mut self) -> std::io::Result<()> {
         (**self).release()
     }
-    fn position(&mut self) -> Option<std::io::Result<f32>> {
-        (**self).position()
+    fn position(&mut self, code: Option<u16>) -> Option<std::io::Result<f32>> {
+        (**self).position(code)
     }
     fn put_back(&mut self) -> std::io::Result<()> {
         (**self).put_back()
@@ -314,8 +344,8 @@ impl Backend for Counted {
     fn release(&mut self) -> std::io::Result<()> {
         self.inner.release()
     }
-    fn position(&mut self) -> Option<std::io::Result<f32>> {
-        self.inner.position()
+    fn position(&mut self, code: Option<u16>) -> Option<std::io::Result<f32>> {
+        self.inner.position(code)
     }
     fn put_back(&mut self) -> std::io::Result<()> {
         self.inner.put_back()
@@ -610,7 +640,7 @@ impl Force {
                 i.guard = guard;
                 i.held = i.held.or(stopped);
                 i.frame = Some(frame);
-                i.steer = s.position;
+                (i.steer, i.axis) = (s.position, s.axis);
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
             });
             let r = out.report();
@@ -686,8 +716,9 @@ impl Force {
                         *notice = Some(format!("Wheel force stopped: {why}. Start the game again to have it back."));
                     }
                     fields = Some(format!(
-                        " wheel={:.3} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
+                        " wheel={:.3} rim={:.4} driven={} target={:+.3} sent={:+.3} centring={:.3} state={} upload_us={}",
                         s.position.unwrap_or(0.0),
+                        r.rim.unwrap_or(0.0),
                         if driven { "yes" } else { "no" },
                         push,
                         r.sent,

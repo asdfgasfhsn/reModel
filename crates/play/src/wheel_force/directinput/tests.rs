@@ -614,7 +614,7 @@ fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
         };
         assert!(wanted.iter().all(|w| log.contains(w)), "{log}");
         assert_eq!(log.matches("\nconstant force:").count(), 1, "said once: {log}");
-        assert!(wheel.position().is_some_and(|p| p.is_ok()), "still ours");
+        assert!(wheel.position(None).is_some_and(|p| p.is_ok()), "still ours");
     }
 }
 

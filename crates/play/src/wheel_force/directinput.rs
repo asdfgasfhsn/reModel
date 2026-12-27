@@ -374,7 +374,7 @@ impl<D: Di> Backend for DiWheel<D> {
         Ok(())
     }
 
-    fn position(&mut self) -> Option<io::Result<f32>> {
+    fn position(&mut self, _code: Option<u16>) -> Option<io::Result<f32>> {
         if !self.held {
             return Some(Err(lost("the wheel is not taken")));
         }

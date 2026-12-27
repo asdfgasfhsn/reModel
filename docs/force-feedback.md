@@ -1044,6 +1044,21 @@ A push, an outward force and a spring have the power **P = 2 x (2n + offset)**.
 
 Tests: `make test` (`wheel_board`): every row above, the road without a dip, the grass.
 
+### 9.1 Where the rim is
+
+The byte the game reads is too coarse and a frame old for a force that follows the rim, so
+the output thread reads the axis itself in every tick (`wheel_force::Axis`, `output::Rim`): on
+Linux the kernel's present value (`EVIOCGABS`, which takes no event from anyone), on Windows
+DirectInput's state of the taken wheel. It is read by the wheel's own calibration (ends,
+centre, inversion), without the noise band and the player's dead zone and curve. If it
+differs from the player's reading by more than 15% of the turn for a second, it is another
+axis (a mapping between the two, say): the thread then goes by the player's until the wheel
+is opened again, and the log says so. The game never sees this reading; its own byte is made
+as before. `--ff-log` has it as `rim=`.
+
+With a reading of its own, Linux now has Windows' two stops as well: steering that no longer
+arrives while the wheel turns, and a wheel that cannot be read for a second.
+
 ## Sources
 
 Stage 1 host-side research: gilrs 0.11.2 (`ff/{mod,base_effect,effect_source,server,time}.rs`,

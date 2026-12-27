@@ -386,6 +386,7 @@ fn v10_unplugged_and_plugged_in_again() {
         saved: ready,
         calibrated: true,
         position: Some(at),
+        axis: None,
         path: Some(node.to_path_buf()),
         twins: false,
     };
@@ -431,6 +432,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
         saved: ready,
         calibrated: true,
         position: Some(0.0),
+        axis: None,
         path: Some(w.node.clone()),
         twins: false,
     };
@@ -726,6 +728,21 @@ fn v21_the_push_test_from_a_terminal() {
     assert!(ask("yes\nl\nl\n").is_err(), "both ways the same");
 }
 
+/// The thread's own reading of the axis: to a count, and an axis it has not.
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v24_the_axis_is_read_to_a_count() {
+    use super::backend::{of_range, Backend};
+    let Some(w) = Wheel::g29(G29) else { return };
+    let mut e = Evdev::open(&w.node).unwrap();
+    for v in [0, 1, -1, 12345, -32768, 32767] {
+        w.shared.steer.lock().unwrap().push(v);
+        let want = of_range(v, -32768, 32767);
+        assert!(wait(Duration::from_secs(1), || e.position(Some(0)).unwrap().unwrap() == want), "{v}");
+    }
+    assert!(e.position(Some(5)).is_none() && e.position(None).is_none());
+}
+
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v23_another_device_at_the_path_is_refused() {
@@ -742,6 +759,7 @@ fn v23_another_device_at_the_path_is_refused() {
         saved: Saved { on: true, tested: true, ..Saved::default() },
         calibrated: true,
         position: Some(0.0),
+        axis: None,
         path: Some(w.node.clone()),
         twins: false,
     };

@@ -1085,6 +1085,13 @@ impl Joy {
         let calibrated = self.cal(d.key, t.element).is_some_and(|c| !c.provisional);
         let heard = calibrated && d.raw.contains_key(&t.element);
         let position = heard.then(|| self.axis(t, AxisUse::TwoWay, WheelTuning::default(), Tuning::default()));
+        let axis = self.cal(d.key, t.element).filter(|c| !c.provisional).and_then(|c| match c.range {
+            cal::Range::Steer { min, max, centre } => {
+                let inverted = t.part == Part::Inverted;
+                Some(crate::wheel_force::Axis { code: t.element.n, min, max, centre, inverted })
+            }
+            _ => None,
+        });
         Some((
             d.id,
             crate::wheel_force::Steering {
@@ -1095,6 +1102,7 @@ impl Joy {
                 saved: known.map(|k| k.wheel).unwrap_or_default(),
                 calibrated,
                 position,
+                axis,
                 path: None,
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.id != d.id),
             },

@@ -7,7 +7,7 @@ use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune, PULSE_HOLD, PULSE_RAMP};
 use super::sender::Sender;
 use super::swing::Level;
-use super::Cause;
+use super::{Axis, Cause};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -60,6 +60,8 @@ pub struct Inbox {
     pub keep: bool,
     /// The steering as the player reads it, -1 to 1 of its turn.
     pub steer: Option<f32>,
+    /// How to read that on the device itself.
+    pub axis: Option<Axis>,
     /// Test hook: the thread hangs.
     #[cfg(test)]
     pub freeze: bool,
@@ -103,6 +105,8 @@ pub struct Report {
     /// The constant force last sent, of full, right positive.
     pub sent: f32,
     pub centring: f32,
+    /// Where the rim is, -1 to 1 of its turn, by the best reading there is.
+    pub rim: Option<f32>,
     /// What the last tick's writes took.
     pub upload_us: u64,
     pub failed: Option<Failed>,
@@ -289,6 +293,35 @@ impl Watch {
     }
 }
 
+/// The device's reading and the player's this far apart, for this long: the
+/// device's is not the axis the player steers with (a mapping of the system's
+/// between them, say).
+const APART: f32 = 0.15;
+const APART_FOR: Duration = Duration::from_secs(1);
+
+/// Where the rim is: the device's own reading of this tick while it agrees
+/// with the player's, which is a game frame old and has a band of noise taken
+/// out of its middle.
+#[derive(Default)]
+pub struct Rim {
+    apart: Option<Instant>,
+    /// They did not agree: the player's, for as long as the device is open.
+    off: bool,
+}
+
+impl Rim {
+    pub fn at(&mut self, player: Option<f32>, device: Option<f32>, now: Instant) -> Option<f32> {
+        let (Some(p), Some(d)) = (player, device) else { return player };
+        if (p - d).abs() < APART {
+            self.apart = None;
+        } else if !self.off && now.duration_since(*self.apart.get_or_insert(now)) >= APART_FOR {
+            self.off = true;
+            println!("wheel force   the wheel reads {d:.2} and the steering {p:.2}: going by the steering");
+        }
+        Some(if self.off { p } else { d })
+    }
+}
+
 /// Whether an error says the device is no longer there.
 fn gone(e: &std::io::Error) -> bool {
     if is_unplugged(e) {
@@ -340,6 +373,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
     let (mut taken, mut unread, mut drift) = (false, None::<Instant>, None::<Drift>);
+    let mut rim = Rim::default();
     // (The pulse being followed, from when, and the writes before it.)
     let mut pushing = None::<(Pushed, Instant, u32)>;
     loop {
@@ -376,6 +410,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             }
         }
         let command = engine.tick(now);
+        let mut at = i.steer;
         // (A wheel is taken once something is to play. In a game it is then
         // kept through a short silence or a wait: given back and taken again
         // it could jerk. A pause, a lost focus and a stop give it back.)
@@ -390,14 +425,20 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             match sender.backend.acquire() {
                 Ok(()) => {
                     (refused, taken) = (None, true);
-                    match sender.backend.position() {
-                        Some(Ok(at)) => {
+                    match sender.backend.position(i.axis.map(|a| a.code)) {
+                        Some(Ok(raw)) => {
                             unread = None;
+                            let own = i.axis.map_or(raw, |a| a.read(raw));
                             // (In a stall the player's reading goes stale.)
                             if command.state == State::Stopped(Cause::Silence) {
                                 watch = Watch::default();
-                            } else if watch.deaf(i.steer, Some(at), now) {
-                                wrong = Some(SILENT);
+                            } else {
+                                if i.axis.is_some() {
+                                    at = rim.at(i.steer, Some(own), now);
+                                }
+                                if watch.deaf(i.steer, Some(own), now) {
+                                    wrong = Some(SILENT);
+                                }
                             }
                             let alone = command.on
                                 && command.push == 0.0
@@ -408,7 +449,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
                                 engine.held = Some(Cause::Drift);
                             }
                         }
-                        Some(Err(e)) if is_unplugged(&e) => return Some(Failed::Gone),
+                        Some(Err(e)) if gone(&e) => return Some(Failed::Gone),
                         Some(Err(_)) => {
                             (watch, drift) = (Watch::default(), None);
                             if now.duration_since(*unread.get_or_insert(now)) >= UNREAD_FOR {
@@ -472,6 +513,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
         {
             let mut r = locked(report);
             (r.state, r.sent, r.centring, r.upload_us) = (command.state, sender.sent(), command.centring, upload_us);
+            r.rim = at;
             (r.guard, r.armed) = (framed.map(|_| engine.guard.level()), engine.armed());
             r.push = pushing.as_ref().map(|p| p.0.clone());
             #[cfg(test)]
