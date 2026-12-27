@@ -683,7 +683,8 @@ fn row_of_covers(cx: &mut Cx, ui: &mut Ui, shelf: &Shelf, cards: &[&Slot], area:
         pen.text(said, dim, At::Right, tabs.right(), base, room, Role::Other, tabs);
     }
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-        ui.set_clip_rect(area.expand(5.0 * s));
+        // (Room for the printed mark round the lit one.)
+        ui.set_clip_rect(area.expand2(vec2(20.0 * s, 9.0 * s)));
         for (i, card) in cards.iter().enumerate() {
             let min = pos2(area.left() + i as f32 * pitch - off, area.top());
             let r = Rect::from_min_size(min, vec2(w, h));
@@ -692,7 +693,7 @@ fn row_of_covers(cx: &mut Cx, ui: &mut Ui, shelf: &Shelf, cards: &[&Slot], area:
         if area.left() + total - off > area.right() + 1.0 {
             let fade = Rect::from_min_max(
                 pos2(area.right() - 48.0 * s, area.top()),
-                pos2(area.right() + 5.0 * s, area.top() + h),
+                pos2(area.right() + 20.0 * s, area.top() + h),
             );
             let pen = Pen::new(ui, s, cx.log);
             pen.fade_right(fade);
