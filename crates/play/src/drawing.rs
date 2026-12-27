@@ -239,7 +239,8 @@ mod tests {
         assert_eq!(find(game("daytona"), &dir).unwrap().side, 480.0);
         assert_eq!(find(game("srallyc"), &dir).unwrap().side, 240.0);
         assert_eq!(find(game("vf2"), &dir), ours(game("vf2")), "no file of the player's: reModel's own");
-        assert_eq!(find(game("doa"), &dir), None, "a game without one has none");
+        let undrawn = romset::Game { id: "undrawn", parent: None, ..game("vf2").clone() };
+        assert!(find(&undrawn, &dir).is_none(), "a game without one has none");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
