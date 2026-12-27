@@ -387,6 +387,9 @@ impl NetPage {
                             ui.add_space(14.0 * s);
                             ui.label(dim(if list.is_empty() {
                                 "Looking for hosts on this network...".to_string()
+                            } else if list.len() > MOST_LISTED {
+                                // (Any other is joined by its address, above.)
+                                format!("Found on this network, {MOST_LISTED} of {}:", list.len())
                             } else {
                                 "Found on this network:".to_string()
                             }));
@@ -401,10 +404,6 @@ impl NetPage {
                                         found_pick = Some(f.addr.to_string());
                                     }
                                 });
-                            }
-                            if list.len() > MOST_LISTED {
-                                let more = list.len() - MOST_LISTED;
-                                ui.label(dim(format!("And {more} more: join one of those by its address.")));
                             }
                         }
                         NetState::Join { status, names, .. } => {
