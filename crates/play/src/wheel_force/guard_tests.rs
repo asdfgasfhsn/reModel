@@ -219,6 +219,25 @@ fn t13_a_hand_at_full_lock_is_not_a_runaway() {
     }
 }
 
+/// Nor a hand that wobbles there while it holds.
+#[test]
+fn t13_a_wobbling_hand_at_full_lock_is_not_a_runaway() {
+    for byte in SPRINGS {
+        for end in [FAR, NEAR] {
+            for wide in [0.3f32, 0.6, 1.0, 2.0] {
+                for hz in [0.5f32, 1.0, 2.0, 3.0, 5.0] {
+                    let mut l = Loop::new(byte, 50, 15, end, READS[0]).armed(0.0);
+                    for ms in 0..20_000 {
+                        let wobble = wide * (1.0 + (ms as f32 / 1000.0 * hz * std::f32::consts::TAU).sin());
+                        l.step(end * (ms as f32 / 400.0).min(1.0) - wobble);
+                        assert_eq!(l.last.state, State::On, "{byte:02x} {end} {wide} {hz}: {ms}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Whether the wheel would swing on for good without the guard: 45 degrees
 /// off, over 5 still after four seconds.
 fn hunts(byte: u8, strength: u8, min: u8, rim: &mut Rim) -> bool {
@@ -354,6 +373,55 @@ fn t15_a_wheel_that_runs_away_is_stopped() {
     println!("T15: {runs} runs to an end, {} missed, latest {latest} ms", missed.len());
     missed.iter().for_each(|m| println!("  {m}"));
     assert!(missed.is_empty());
+}
+
+/// The same from the start: let go as soon as it is armed, so that it runs
+/// while the force fades in; and with a push that takes it to its end.
+#[test]
+fn t15_a_runaway_while_fading_in_or_after_a_push_is_stopped() {
+    let (mut runs, mut latest) = (0, 0);
+    for byte in SPRINGS {
+        for strength in [25, 50, 60] {
+            for (inertia, friction) in [(0.02, 0.0), (0.04, 0.0), (0.04, 0.05), (0.08, 0.0)] {
+                for end in [NEAR, FAR] {
+                    for pushed in [false, true] {
+                        let mut l = Loop::new(byte, strength, 8, end, READS[0]);
+                        let mut rim = Rim::new(inertia, friction, 30, 0.0);
+                        (rim.reversed, rim.end) = (true, end);
+                        let (mut there, mut off) = (None, None);
+                        for ms in 0..15_000 {
+                            if ms < 200 {
+                                rim.at = ms as f32 / 20.0;
+                            }
+                            if pushed && ms == 1500 {
+                                l.board.command(0x57);
+                            }
+                            if pushed && ms == 3000 {
+                                l.board.command(byte);
+                            }
+                            rim.step(l.step(rim.at));
+                            // (Its end under the centring, once that plays.)
+                            if there.is_none() && rim.at.abs() >= end && !(pushed && ms < 3000) {
+                                there = Some(ms);
+                            }
+                            if off.is_none() && l.last.state == State::Stopped(Cause::Runaway) {
+                                off = Some(ms);
+                            }
+                        }
+                        let (Some(there), Some(off)) = (there, off) else {
+                            assert!(there.is_none(), "{byte:02x} {strength} {inertia} {friction} {end} {pushed}");
+                            continue;
+                        };
+                        runs += 1;
+                        latest = latest.max(off - there.min(off));
+                        assert_eq!(l.last.push, 0.0);
+                    }
+                }
+            }
+        }
+    }
+    println!("T15, fading in or pushed there: {runs} runs, latest {latest} ms");
+    assert!(runs > 40 && latest <= 2000, "{latest}");
 }
 
 /// The same wheels the right way round: never stopped.

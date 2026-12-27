@@ -294,22 +294,19 @@ impl Engine {
         let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
         // (Only the centring can swing the wheel or run away with it: what
         // else these games play does not follow the rim.)
-        let centres = f.board.only_centres() && ramp == 1.0 && strength > 0.0;
-        if centres {
+        let centres = f.board.only_centres() && strength > 0.0;
+        if !centres {
+            self.runaway.forget();
+        } else if self.runaway.step(dt, at, speed, f.steps, ramp == 1.0) {
+            self.held = Some(Cause::Runaway);
+            return self.stop(State::Stopped(Cause::Runaway));
+        }
+        let guarded = centres && ramp == 1.0 && !self.runaway.asks();
+        if guarded {
             // (As the wheel turns under it, not as it is written.)
-            let sent = if self.tune.invert { -self.out } else { self.out };
-            if self.runaway.step(dt, at, speed, f.steps) {
-                self.held = Some(Cause::Runaway);
-                return self.stop(State::Stopped(Cause::Runaway));
-            }
-            if self.runaway.asks() {
-                self.guard.forget();
-            } else {
-                self.guard.step(dt, at, speed, sent);
-            }
+            self.guard.step(dt, at, speed, if self.tune.invert { -self.out } else { self.out });
         } else {
             self.guard.forget();
-            self.runaway.forget();
         }
         let acts = self.guard.state() == swing::State::Acting;
         let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
@@ -327,7 +324,7 @@ impl Engine {
             },
         };
         let mut push = self.feel.force(&f.board, dt, way);
-        if centres {
+        if guarded {
             // (Near the middle the board's spring gains so much each step.)
             let slope = f.board.slope() * strength * way.share.abs();
             push += self.guard.brake(speed, strength, slope);

@@ -1112,14 +1112,15 @@ extra weight is played to find out. Nothing we found tells the two apart without
 
 `wheel_force::runaway`. If the wheel turns the other way than the push test said, the pull to the
 middle drives it to its end. A hand holding full lock looks the same, so here too the wheel is
-asked. The rim reached its end without slowing and is still there 0.8 s later, nothing but the pull playing: the pull is
-turned round for 0.7 s at most. A hand's wheel stays; one that is the wrong way round comes in by
+asked. The rim reached its end without slowing (or its way there was not seen: a wall had pushed it)
+and has lain still there for 0.8 s, nothing but the pull playing: the pull is turned round for 0.7 s at most. A hand's wheel stays; one that is the wrong way round comes in by
 a step or more, and goes out again when the pull does. Then all force stops, the test's pass is
 taken back, and none is played until the test has been passed again.
 
-T15: 1278 runs with the sign reversed (25 to 60%, friction 0 to 15%): no force 1.75 s after the
-end was reached at the latest, and none after. The right way round, and with hands that take the wheel to its end in 0.15 to 1 s and hold it
-for 5 s, it never stops.
+T15: 1278 runs with the sign reversed (25 to 60%, friction 0 to 15%): no force 1.8 s after the
+end was reached at the latest, and none after; the same for a wheel that runs away while the
+force still fades in or after a push (96 runs). The right way round, and with hands that take the wheel to its end in 0.15 to 1 s and hold it
+for 5 s, or wobble there, it never stops.
 
 ## Sources
 

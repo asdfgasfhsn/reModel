@@ -9,12 +9,16 @@
 /// Out from this part of the axis' travel on is its end.
 const END: f32 = 0.98;
 /// The rim came there on its own if it was still at this part of its highest
-/// speed of the way out, close before.
+/// speed of the way out, close before. (Or if its way there was not seen: a
+/// push may have taken it there.)
 const CLOSE: f32 = 0.95;
 const UNSLOWED: f32 = 0.85;
 /// There for this long, seconds: asked. So long each way, and what counts as
 /// an answer, steps.
 const THERE: f32 = 0.8;
+/// All that time it lies still, as only a stop holds a wheel: within so much.
+/// (More than an old wheel's readings jump.)
+const STILL: f32 = 0.3;
 const ASK: f32 = 0.7;
 const ANSWER: f32 = 1.0;
 
@@ -39,6 +43,8 @@ pub struct Runaway {
     /// Its highest speed on this way out, and its last short of the end.
     most: f32,
     last: f32,
+    /// Where it lies at its end.
+    lies: f32,
 }
 
 impl Runaway {
@@ -47,12 +53,13 @@ impl Runaway {
         *self = Runaway::default();
     }
 
-    /// The rim is `at`, of an axis that ends at `end`: true once it runs away.
-    pub fn step(&mut self, dt: f32, at: f32, speed: f32, end: f32) -> bool {
+    /// The rim is `at`, of an axis that ends at `end`; `whole`: the force is
+    /// not fading in. True once it runs away.
+    pub fn step(&mut self, dt: f32, at: f32, speed: f32, end: f32, whole: bool) -> bool {
         let (out, outward) = (at.abs(), speed * at.signum());
         self.at = match self.at {
             At::Underway if out >= end * END => {
-                if self.last >= self.most * UNSLOWED && self.most > 0.0 {
+                if self.last >= self.most * UNSLOWED {
                     At::End(0.0)
                 } else {
                     At::Held
@@ -73,7 +80,12 @@ impl Runaway {
                 (self.most, self.last) = (0.0, 0.0);
                 At::Underway
             }
-            At::End(t) if t >= THERE => At::Asking(0.0),
+            At::End(_) if (at - self.lies).abs() > STILL => {
+                self.lies = at;
+                At::End(0.0)
+            }
+            // (Half a force may not move a wheel: no answer then.)
+            At::End(t) if t >= THERE && whole => At::Asking(0.0),
             At::End(t) => At::End(t + dt),
             At::Asking(_) if out <= end - ANSWER => At::Answered(out, 0.0),
             At::Asking(t) if t >= ASK => At::Held,
