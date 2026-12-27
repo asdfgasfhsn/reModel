@@ -87,6 +87,16 @@ screen says ©SEGA 1996.
   stops at 3400, a frame later (1). From 3910 and 4510 nothing changed for
   16 frames (between scenes).
 
+## The trigger flash
+
+*Confirmed (by running it):* as `vcop`'s (`vcop.md`, "The trigger flash"): one
+white frame a shot, plane A's window mask full of ones over an untouched HUD
+and scene, with the counter (a byte, `0x51EF6C`) at 4 in that frame alone.
+With two guns fired close together the second one's flash can come up to three
+frames after its trigger. The game fills the same mask for its story card
+(frames 1259-1260 of a coin-start run, white) with the counter not at 4, so
+the **Trigger flash** setting leaves that card as it is.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6129 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

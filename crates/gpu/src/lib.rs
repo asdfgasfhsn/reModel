@@ -3566,7 +3566,7 @@ impl Renderer {
         let (smooth, light) = (e.smooth_frame(), e.light_frame());
         let engine = (&e.stream[..], &e.texture_point_ram[..]);
         let own = Own { engine, z_low: &e.z_low, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
-        self.present_ref(BoardRef::of(bus), own, geo, None, view, target, format, origin);
+        self.present_ref(BoardRef::of(bus, &bus.shown_tiles()), own, geo, None, view, target, format, origin);
     }
 
     /// [`Renderer::present_bus`] with the polygons of the geometrizer's
@@ -3588,7 +3588,7 @@ impl Renderer {
             light: g.last_light(),
             late: true,
         };
-        self.present_ref(BoardRef::of(bus), own, None, None, view, target, format, origin);
+        self.present_ref(BoardRef::of(bus, &bus.shown_tiles()), own, None, None, view, target, format, origin);
     }
 
     /// [`Renderer::present_bus`] with motion data for temporal
@@ -3618,7 +3618,7 @@ impl Renderer {
         let (smooth, light) = (e.smooth_frame(), e.light_frame());
         let engine = (&e.stream[..], &e.texture_point_ram[..]);
         let own = Own { engine, z_low: &e.z_low, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
-        self.present_ref(BoardRef::of(bus), own, geo, Some(motion), view, target, format, origin);
+        self.present_ref(BoardRef::of(bus, &bus.shown_tiles()), own, geo, Some(motion), view, target, format, origin);
     }
 
     /// Draw a frame copied from a bus ([`BoardFrame::capture`]) as the

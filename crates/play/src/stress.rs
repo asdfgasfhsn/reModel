@@ -24,6 +24,7 @@ pub const CHOICES: &[(&str, &[&str])] = &[
     ("edge_glow", &["auto", "on", "off"]),
     ("lighting", &["auto", "off", "subtle", "cabinet", "showroom"]),
     ("hud_edges", &["true", "false"]),
+    ("trigger_flash", &["true", "false"]),
     ("exact", &["true", "false"]),
     ("smooth", &["true", "false"]),
     ("run_ahead", &["0", "1", "2", "3"]),

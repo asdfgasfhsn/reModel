@@ -15,6 +15,7 @@ wgpu = "30.0.1"
 pollster = "1.0.1"
 
 [dev-dependencies]
+i960.workspace = true
 # Already in the tree through wgpu: validates the shader without a GPU.
 naga = { version = "30.0.1", features = ["wgsl-in"] }
 remodel-png.workspace = true

@@ -2823,6 +2823,7 @@ dependencies = [
 name = "remodel-gpu"
 version = "0.26.5"
 dependencies = [
+ "i960",
  "naga",
  "pollster",
  "remodel-model2",

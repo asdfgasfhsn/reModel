@@ -83,6 +83,8 @@ the wire test the game runs at boot.
   in two coins. (Holding ports 0's bits 0, 1, 4, 5, 6 and 7 all at once in
   the input test left the screen frozen on the last values in one run; each
   alone is fine. *Unconfirmed* why; not looked into.)
+- *Confirmed (by running it):* a shot shows **no white frame**, unlike `vcop`,
+  `vcop2` and `hotd`: the sticks are potentiometers and need none.
 - *Confirmed (by running it):* `coin-start` (two coins, start, then a shot
   every 20 frames, stick centred) goes through the mode select into the
   first stage: the factory yard, the mine tunnels and the collapsing

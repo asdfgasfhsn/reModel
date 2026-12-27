@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Trigger flash**, in the Game settings of Virtua Cop, Virtua Cop 2 and The House of the Dead: Off leaves out the white frame these games show on each shot. Only the picture changes; the game runs the same. On, as the arcade, unless you change it.
 - **Game settings from a game's page is a page of its own**: the chapters are tabs along the top, the rows are at the left and what they are about at the right, with nothing dimmed behind. Over a paused game it is the sheet it was. Under Picture and sound the game runs beside the rows, as your screen would show it (picture style, shape, bezel and filter), and every change shows and sounds at once. A settings page over the launcher now rests like the rest of it: it was redrawing at the display's full rate with nothing moving.
 - **Three inks has its own controller drawings**, printed in cream and navy, on the Controls pages; the chosen part is marked in red.
 - **Wheel force: turning the wheel back and forth by hand no longer halves the force**, and a force stopped for a swinging wheel comes back when you turn it (#25).

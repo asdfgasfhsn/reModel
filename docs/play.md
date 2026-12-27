@@ -428,6 +428,17 @@ setting `table_black` (`--table-black off` for one run; the browser build
 always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
 
+**Trigger flash** (setting `trigger_flash`; `--trigger-flash on|off` for one
+run; On by default) is in the Game settings of Virtua Cop, Virtua Cop 2 and
+The House of the Dead, in the Light group of Picture and sound. Those games show one white
+frame on each shot, which the cabinet's light gun needs to see where it
+points. Off shows the scene and HUD the game drew under it instead. Only the
+picture changes: the game runs the same, so aiming, reloading, replays, save
+states and network play are too, and the two sides of a network game can set
+it differently. Other white frames (explosions, fades, cards) and red hit
+tints stay. Leave it On for a light gun that reads the screen's light. The
+browser build has no such setting and always shows the flash.
+
 **Render resolution** (setting `render`, below; `--render
 screen|75|67|50|board1|board2|...` for one run; `screen` by default).
 How many pixels the 3D layer is drawn with before it is scaled up to the
@@ -4197,7 +4208,8 @@ the game has a use for it:
   the last two need the game running, and say so from its page).
 - **Picture and sound**: over a game, **Tune the picture**; the picture
   style, screen filter and texture pack; brightness, gamma and black level;
-  screen shape and bezel; the sound levels.
+  the trigger flash (three light-gun games); screen shape and bezel; the
+  sound levels.
 - **Controls**: the pages above, for this game, on a sheet as wide as
   Settings' page, for its device picture and meters.
 - **Cheats** (from the Esc menu; not in a network or link game).

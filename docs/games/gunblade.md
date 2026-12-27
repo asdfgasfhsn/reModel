@@ -50,6 +50,10 @@ players; on the 2B board model it needed nothing new.
   TEST, C.R.T. TEST, GAME ASSIGNMENTS, COIN ASSIGNMENTS, AIM SET,
   BOOKKEEPING, BACKUP DATA CLEAR, EXIT): service moves the cursor, test
   selects. One coin a credit by default.
+- *Confirmed (by running it):* a shot shows **no white frame**, unlike `vcop`,
+  `vcop2` and `hotd`: the guns are potentiometers and need none. Its
+  full white frames (2480, 2585 and 3118 of a coin-start run) are 3D polygons,
+  the game's explosions.
 - *Confirmed (by running it):* **aiming.** With a fresh EEPROM's
   calibration the crosshair moves right as X grows and down as Y grows;
   its centre, measured from pictures with the gun at 17 positions, is
