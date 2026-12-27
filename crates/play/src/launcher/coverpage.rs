@@ -1,4 +1,4 @@
-//! The cover of one game, chosen: a page over the game's page (its Extras),
+//! The cover of one game, chosen: a page over the game's page (its Cover tab),
 //! the kit's settings page with the cover as it will be at the side. It
 //! lives there, not in Game settings: those are how a game plays and follows
 //! Settings, and this is how the launcher shows it.
@@ -78,16 +78,6 @@ pub(super) struct Done {
     pub changed: bool,
 }
 
-/// What the game's page says of its cover.
-pub(super) fn word(game: &Game, dir: &Path) -> &'static str {
-    let choice = own_cover::choice(game, dir);
-    match own_cover::problem(game, dir, &choice) {
-        Some(_) => "Missing",
-        None if own_cover::meant(game, dir, &choice).is_some() => "Your picture",
-        None => "Ours",
-    }
-}
-
 /// The folders photo mode writes this title's pictures to.
 pub(super) fn photo_dirs(game: &Game, over: Option<&Path>) -> Vec<PathBuf> {
     let title = own_cover::key(game);
@@ -99,8 +89,8 @@ pub(super) fn photo_dirs(game: &Game, over: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
-/// The pictures in `dirs`, the newest first.
-fn pictures(dirs: &[PathBuf]) -> Vec<(PathBuf, std::time::SystemTime)> {
+/// The `most` newest pictures in `dirs`, the newest first.
+pub(super) fn pictures(dirs: &[PathBuf], most: usize) -> Vec<(PathBuf, std::time::SystemTime)> {
     let ours = |p: &Path| {
         let ending = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
         ending.is_some_and(|e| own_cover::ENDINGS.contains(&e.as_str()))
@@ -118,7 +108,7 @@ fn pictures(dirs: &[PathBuf]) -> Vec<(PathBuf, std::time::SystemTime)> {
         })
         .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out.truncate(MOST);
+    out.truncate(most);
     out
 }
 
@@ -140,7 +130,7 @@ fn thumb(path: &Path) -> Result<([usize; 2], ColorImage), String> {
     Ok((p.size, out))
 }
 
-fn file_name(path: &Path) -> String {
+pub(super) fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
@@ -370,7 +360,7 @@ impl CoverPage {
             From::Folder => vec![self.dir.clone()],
             From::Photos => self.photos.clone(),
         };
-        let found = pictures(&dirs);
+        let found = pictures(&dirs, MOST);
         let entries: Vec<Listed> = found
             .iter()
             .map(|(path, when)| {
@@ -680,7 +670,6 @@ mod tests {
         assert_eq!(r.changed, 1);
         assert!(r.painted("Back to ours") && !r.painted("Needs a picture of yours"));
         assert_eq!(own_cover::load(r.page.game, &r.covers).unwrap().1, own_cover::Letter::None);
-        assert_eq!(word(r.page.game, &r.covers), "Your picture");
         // Back to ours, past the two ways to choose.
         r.press(Nav::Down);
         r.press(Nav::Down);
@@ -722,7 +711,6 @@ mod tests {
         let game = romset::games::find("daytona").unwrap();
         let gone = Choice { source: Source::File("gone.png".into()), ..Choice::default() };
         own_cover::set(game, &covers, gone).unwrap();
-        assert_eq!(word(game, &covers), "Missing");
         let mut r = Rig::new("missing-page");
         own_cover::set(game, &r.covers, Choice { source: Source::File("gone.png".into()), ..Choice::default() })
             .unwrap();

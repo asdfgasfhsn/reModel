@@ -228,20 +228,22 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
         })
     };
     let scenes = &move || -> Vec<Scene> {
-        let covers = crate::launcher::cover_samples().into_iter().map(|(name, screen, art)| Scene {
-            name,
-            screen,
-            focus: None,
-            source: crate::kit::Source::Pad,
-            armed: None,
-            typing: None,
-            board: None,
-            open: None,
-            toasts: Vec::new(),
-            figure: None,
-            front: None,
-            art,
-        });
+        let covers = crate::launcher::cover_samples().into_iter().chain(crate::launcher::cover_tab_samples()).map(
+            |(name, screen, art)| Scene {
+                focus: in_use(&screen),
+                name,
+                screen,
+                source: crate::kit::Source::Pad,
+                armed: None,
+                typing: None,
+                board: None,
+                open: None,
+                toasts: Vec::new(),
+                figure: None,
+                front: None,
+                art,
+            },
+        );
         scenes().into_iter().chain(covers).chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
     };
     if scenes().is_empty() {
@@ -252,6 +254,17 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     std::thread::scope(|threads| {
         let sizes: Vec<_> = SIZES.map(|size| threads.spawn(move || one_size(gpu, scenes, dir, size))).into();
         sizes.into_iter().try_fold(0, |n, t| Ok(n + t.join().map_err(|_| "a size failed to draw".to_string())??))
+    })
+}
+
+/// The card of the game page's shelf that says it is in use.
+fn in_use(screen: &crate::kit::Screen) -> Option<egui::Id> {
+    let crate::kit::Layout::Game(g) = &screen.layout else { return None };
+    g.shelf.entries.iter().find_map(|e| match e {
+        crate::kit::spec::Entry::Slot(s) if s.saved.as_ref().is_some_and(|l| l[0] == "In use") => {
+            Some(crate::kit::parts::slot_id(&s.id))
+        }
+        _ => None,
     })
 }
 

@@ -8424,12 +8424,6 @@ impl Play {
         let folder = format!("{}{}", self.settings.rom.display(), std::path::MAIN_SEPARATOR);
         let failed = selected.and_then(|g| self.preview.failed.why(g.id)).map(|e| e.replace(&folder, ""));
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
-        let shown = self.menu.visible();
-        let bezel = selected.map_or_else(String::new, |g| {
-            let files = self.surround.files(Some(romset::scopes::GameKey::of(g)), shown);
-            let has_art = bezel::art_set(g).is_some();
-            pages::bezel_now(self.values.bezel, &self.values.bezel_frame, &files, has_art)
-        });
         let fallback = [pw as f32 / ppp, ph as f32 / ppp].into();
         let window = self.preview_window(preview_view.as_ref(), failed.is_some(), fallback, ppp);
         let view = launcher::View {
@@ -8442,8 +8436,6 @@ impl Play {
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
-            picture: self.values.preset.label(),
-            bezel: &bezel,
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).

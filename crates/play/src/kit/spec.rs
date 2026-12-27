@@ -71,6 +71,12 @@ pub struct Shelf {
     /// (An input, what it does), in two columns.
     pub binds: Vec<(String, String)>,
     pub lines: Vec<String>,
+    /// The cards are covers, 2:3, their words beside them: `saved` is the
+    /// line under the name and what stands in place of a picture that can't
+    /// be shown; None is a tile of words. Y is the tab's "more".
+    pub tall: bool,
+    /// Covers: a plain line at the right of the tabs, in place of the count.
+    pub note: String,
 }
 
 /// L6: a game's page.

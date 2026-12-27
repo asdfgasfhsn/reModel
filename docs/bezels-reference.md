@@ -1070,7 +1070,9 @@ draws none) the surround reads no game signals and makes no frame lookup.
 ## Covers
 
 *Covers* are separate artwork: a picture of your own in place of reModel's
-poster, wherever one is drawn (Showcase, the Library, the game's page). Chosen on the game's page, **Extras > Cover**:
+poster, wherever one is drawn (Showcase, the Library, the game's page). Chosen on the game's page, on the **Cover**
+tab: a row of the covers there are (ours, the folder's, your photos), where A puts the lit one on. Its last tile,
+**More, title and fit** (or Y), opens the Cover page:
 
 - **Choose from the covers folder**: any PNG, WebP or JPEG in
   `<data>/covers/`, whatever its name. **Choose from your photos**: the

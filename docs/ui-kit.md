@@ -380,7 +380,10 @@ picture is at the left from 76 points down, 396 high (336 in a narrow window);
 the title, facts, a row of 44-point buttons, the version and where the player
 stands are beside it, with the cabinet's drawing at the right on the picture's
 foot line (the poster where there is no drawing; both from 1500 points wide).
-Below is the shelf. Saves are one row of 4:3 pictures that scrolls to keep the
+Below is the shelf. The Cover tab's covers (`Shelf::tall`) are a row of the
+same kind: 2:3 pictures with their words beside them and a dashed tile of words
+at the end, scrolled by the focus or the wheel; Y is the tile, and
+`Kit::shelf_near` says which want pictures. Saves are one row of 4:3 pictures that scrolls to keep the
 lit one near the middle. The picture grows from where the player came from
 (`GameView::from`) as a `Scene` and goes back there on leaving; the words come
 in from the right and the shelf from below; reduced motion shows it all in

@@ -451,6 +451,11 @@ impl Kit {
         self.st.marquee.rests_at(ctx.input(|i| i.time), place)
     }
 
+    /// The covers in the last frame's row and near it.
+    pub fn shelf_near(&self) -> std::ops::Range<usize> {
+        self.st.shelf_near.0..self.st.shelf_near.1
+    }
+
     /// The focused save slot's id.
     pub fn focused_slot<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
         let on = self.st.focus.focused()?;
@@ -1240,6 +1245,9 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             }
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
+        (Press::Extra | Press::Tune, Layout::Game(g)) if g.shelf.tall => {
+            cx.out.push(Event::Activate(game::MORE.into()));
+        }
         // X or S: a game's own value is handed back to what it follows.
         (Press::SaveFor, _) => {
             if let Some(r) = row.filter(|r| r.changed.is_some()) {

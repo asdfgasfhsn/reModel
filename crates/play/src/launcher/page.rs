@@ -39,8 +39,11 @@ pub struct GamePage {
     pub(super) broken: bool,
     /// Choosing the cover, over the page.
     pub(super) cover: Option<Box<super::coverpage::CoverPage>>,
-    /// What the page says of the cover, and of which version.
-    pub(super) cover_word: Option<(&'static str, &'static str)>,
+    /// The Cover tab's row, while it is up.
+    pub(super) covers: Option<Box<super::covershelf::CoverShelf>>,
+    /// The Cover tab has just been come to: the focus goes to the cover in
+    /// use, once the folders are read and unless the player moves first.
+    pub(super) cover_seek: bool,
     /// The host whose game "Join" means: its set, address and name. Set on
     /// the card that was chosen, or when the row first shows, and kept: the
     /// row and the join never turn to another host of the same game.
@@ -59,7 +62,8 @@ impl GamePage {
             placed: false,
             broken: false,
             cover: None,
-            cover_word: None,
+            covers: None,
+            cover_seek: false,
             host: None,
         }
     }
@@ -68,6 +72,8 @@ impl GamePage {
     /// page starts over on its first row.
     pub(super) fn back_from_game(&mut self) {
         self.saves_for = None;
+        // (A photo may have been taken.)
+        self.covers = None;
         (self.level, self.seek) = (Level::Main, None);
     }
 
