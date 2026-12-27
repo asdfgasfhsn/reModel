@@ -339,6 +339,11 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
         // All of it in view (a list scrolls to it).
         let (item, clip) = log.focused[0];
         assert!(clip.expand(0.6).contains_rect(item), "{at}: the focused item {item:?} is cut by {clip:?}");
+        // (A cover's edge is outside it, in the frame's margin.)
+        if scene.name.starts_with("launcher-wall") {
+            let edge = clip.x_range().contains(item.left() - 2.0) && clip.x_range().contains(item.right() + 2.0);
+            assert!(edge, "{at}: the edge of {item:?} is cut by {clip:?}");
+        }
         if let Layout::Page(p) = &scene.screen.layout {
             for tab in &p.sections {
                 assert!(log.texts.iter().any(|t| t.text == tab.label && !t.elided), "{at}: {}", tab.label);

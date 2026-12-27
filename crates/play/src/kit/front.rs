@@ -25,6 +25,8 @@ const FILTER_H: f32 = 43.0;
 /// Above the Wall's tiles and below them.
 const WALL_AIR: f32 = 12.0;
 const LINE_H: f32 = 44.0;
+/// What the chosen tile's edge takes beside it, print's corner marks too.
+const TILE_EDGE: f32 = 20.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
 const DIM_ALPHA: u8 = 150;
@@ -202,7 +204,9 @@ impl Kit {
                     continue;
                 }
                 ui.scope(|ui| {
-                    ui.set_clip_rect(r.intersect(full));
+                    // (The edge of a tile grown into the margin is seen whole.)
+                    let more = if current && matches!(body, Body::Wall(_)) { TILE_EDGE * s } else { 0.0 };
+                    ui.set_clip_rect(r.expand2(vec2(more, 0.0)).intersect(full));
                     ui.set_opacity(shown);
                     let edges = (left + dx, right + dx);
                     if current {
@@ -489,7 +493,7 @@ fn wall(cx: &mut Cx, ui: &mut Ui, w: &Wall, full: Rect, (left, right): (f32, f32
     // (A row cut off at an edge; the focus ring has its little room.)
     // (At the sides the chosen tile's growth goes into the frame's margin.)
     let margin = poster::FOCUS_MORE / 2.0 * s;
-    pen.p = whole.with_clip_rect(area.expand2(vec2(margin + 4.0 * s, 4.0 * s)).intersect(whole.clip_rect()));
+    pen.p = whole.with_clip_rect(area.expand2(vec2(margin + TILE_EDGE * s, 4.0 * s)).intersect(whole.clip_rect()));
     // The focused one is drawn last, over its neighbours, inside the area.
     let big = (n > 0).then(|| {
         let r = rect_of(cursor);
