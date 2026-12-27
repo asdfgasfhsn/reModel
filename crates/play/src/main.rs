@@ -550,6 +550,9 @@ fn hud_mask(game: &romset::Game) -> u64 {
     model2::light::window_mask(game.hud_windows)
 }
 
+/// How long print's ground takes to step aside and back, in seconds.
+const PRINT_STEP: f64 = 0.18;
+
 /// What is left of a fade `total` long, `elapsed` into it: 1 falling to 0
 /// (and below, once it is over).
 fn fade_left(elapsed: Duration, total: Duration) -> f32 {
@@ -8341,8 +8344,9 @@ impl Play {
             let side = if at > self.print_step.0 { 1.0 } else { -1.0 };
             self.print_step = (at, secs, side);
         }
-        let back = ((secs - self.print_step.1) / 0.18).clamp(0.0, 1.0) as f32;
-        let shift = if self.reduced_motion() { 0.0 } else { 16.0 * self.print_step.2 * (1.0 - back).powi(3) };
+        let back = ((secs - self.print_step.1) / PRINT_STEP).clamp(0.0, 1.0) as f32;
+        let moves = self.settings.horizon == horizon::Setting::Moving && !self.reduced_motion();
+        let shift = if !moves { 0.0 } else { 16.0 * self.print_step.2 * (1.0 - back).powi(3) };
         self.horizon.step(secs, &target_floor);
         let floor = self.horizon;
         let g = self.gpu.as_mut().unwrap();
@@ -9121,7 +9125,7 @@ impl Play {
         self.launcher_calm = calm && idle;
         // (A horizon at rest asks for nothing.)
         let secs = self.started.elapsed().as_secs_f64();
-        let still = self.horizon.at_rest(secs);
+        let still = self.horizon.at_rest(secs) && secs - self.print_step.1 > PRINT_STEP;
         let next = idle_gap(self.launcher_rested, still, repaint);
         self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
         self.idle_redraw_at = idle.then(|| now + next);

@@ -537,7 +537,9 @@ fn cast(p: &egui::Painter, screen: Rect, foot: f32, s: f32, texture: TextureId, 
 /// `centre`; `strength`: how far it has come.
 pub(super) fn turned(p: &egui::Painter, centre: Pos2, height: f32, s: f32, texture: TextureId, strength: f32) {
     let size = vec2(height * 2.0 / 3.0, height);
-    let slot = Slot { centre, size, turn: 16f32.to_radians(), bright: PLACES[0].1, alpha: strength };
+    // (Print dims nothing.)
+    let bright = if crate::look::printed() { 1.0 } else { PLACES[0].1 };
+    let slot = Slot { centre, size, turn: 16f32.to_radians(), bright, alpha: strength };
     let outline = slot.corners(EYE * s);
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let shade = tone(slot.bright, strength);
@@ -770,8 +772,9 @@ pub(super) fn draw(
                 ctx.request_repaint();
             }
         }
-        // The screen's light on the near side of a poster beside it.
-        if closeness < 1.0 && o.abs() <= 1.5 {
+        // The screen's light on the near side of a poster beside it. (Print
+        // has no light.)
+        if !crate::look::printed() && closeness < 1.0 && o.abs() <= 1.5 {
             let strength = (1.0 - closeness) * slot.alpha * (2.0 - o.abs()).clamp(0.0, 1.0);
             let right_of = o > 0.0;
             let span = if right_of { (0.0, 0.65) } else { (0.35, 1.0) };

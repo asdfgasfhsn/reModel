@@ -1950,8 +1950,8 @@ or **Three inks**, changed at once. Three inks draws the same launcher and
 menus flat, in navy, red, yellow and cream, with its own posters. Its horizon
 is a floor, hills and sun printed in halftone dots, in inks that change with the
 kind of game; the other places and pages stand on the same scene printed faintly,
-and it follows the **Horizon** setting below. The bezel beside a
-game is the same in both ([launcher-looks.md](launcher-looks.md)).
+and it follows the **Horizon** setting below. A game with no
+bezel of yours gets one printed in the same inks ([launcher-looks.md](launcher-looks.md)).
 
 
 The launcher has four places, named on plates along the top: **Showcase**,

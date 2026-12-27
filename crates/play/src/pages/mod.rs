@@ -558,7 +558,7 @@ pub struct Pages {
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
     /// stands for it, and how many games that was made from.
-    kinds: (Vec<&'static romset::Game>, usize),
+    kinds: (Vec<&'static romset::Game>, Vec<&'static str>),
     /// The kind Settings > Controls was set to, and the kind last played.
     kind: Option<romset::Cabinet>,
     last_kind: Option<romset::Cabinet>,
@@ -666,8 +666,8 @@ impl Pages {
     /// The games found, and the kind of the one last played: what Settings >
     /// Controls offers and starts on.
     pub fn offer_kinds(&mut self, games: &[&'static romset::Game], last: Option<romset::Cabinet>) {
-        if self.kinds.1 != games.len() {
-            self.kinds = (controls::kinds_of(games), games.len());
+        if !self.kinds.1.iter().copied().eq(games.iter().map(|g| g.id)) {
+            self.kinds = (controls::kinds_of(games), games.iter().map(|g| g.id).collect());
         }
         self.last_kind = last;
     }

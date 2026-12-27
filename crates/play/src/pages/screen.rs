@@ -34,6 +34,17 @@ fn auto_bezel(shown: Option<&str>, file: Option<&str>, has_art: bool) -> String 
     }
 }
 
+/// The frame Auto would take from `files` (the player's own, then the built-in
+/// ones) for a game of `kind`: Three inks has its own in place of the built-in.
+fn would_take(files: &[String], kind: Option<romset::Kind>, look: crate::look::Look) -> Option<String> {
+    let first = files.first();
+    let own = first.is_some_and(|f| !f.starts_with(crate::bezel_frame::BUILT_IN));
+    match kind.filter(|_| !own && look == crate::look::Look::ThreeInks) {
+        Some(kind) => Some(crate::bezel_frame::ink_name(kind)),
+        None => first.cloned(),
+    }
+}
+
 /// [`bezel_dims`]'s reason that no setting changes.
 const NO_ART: &str = "No art found";
 
@@ -105,8 +116,8 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     }
     // (With no game on screen, what the game would take.)
     let would = view.playing.is_none() || view.frame_loading || !s.bezel;
-    let file = view.bezel_files.first().map(String::as_str).filter(|_| would);
-    let auto = auto_bezel(view.frame_name, file, view.has_bezel);
+    let file = would.then(|| would_take(view.bezel_files, view.game.map(|g| g.kind), crate::look::chosen())).flatten();
+    let auto = auto_bezel(view.frame_name, file.as_deref(), view.has_bezel);
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
     let at = match (s.bezel, files.iter().position(|f| *f == s.bezel_frame)) {
         (false, _) => 0,
@@ -187,4 +198,25 @@ pub(super) fn fine(cx: &Cx, out: &mut Out) {
         }
     });
     out.group("Bezel", rows);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::Look;
+    use romset::Kind;
+
+    #[test]
+    fn auto_names_the_look_s_own_bezel_unless_the_player_has_one() {
+        let name = |files: &[&str], look| {
+            let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+            auto_bezel(None, would_take(&files, Some(Kind::Racing), look).as_deref(), true)
+        };
+        let driving = format!("{}kind-driving", crate::bezel_frame::BUILT_IN);
+        assert_eq!(name(&[&driving], Look::ThreeInks), "Auto: three inks driving (built-in)");
+        assert_eq!(name(&[], Look::ThreeInks), "Auto: three inks driving (built-in)");
+        assert_eq!(name(&["mine.png", &driving], Look::ThreeInks), "Auto: mine.png");
+        assert_eq!(name(&[&driving], Look::default()), "Auto: Driving cabinet (built-in)");
+        assert_eq!(name(&[], Look::default()), "Auto: side art");
+    }
 }

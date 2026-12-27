@@ -527,6 +527,17 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
 }
 
+/// What the Three inks frame of a kind of game is called.
+pub fn ink_name(kind: romset::Kind) -> String {
+    let what = match kind {
+        romset::Kind::Racing => "driving",
+        romset::Kind::Fighting => "fighting",
+        romset::Kind::Shooting => "gun",
+        romset::Kind::Sports => "sport",
+    };
+    format!("{BUILT_IN}three inks {what}")
+}
+
 /// The Three inks frame for `game`: its kind of cabinet's, drawn here in the
 /// look's inks (`ink_bezel`), with no lamps and no live lighting.
 fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
@@ -540,13 +551,7 @@ fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
         yellow: rgb(pal.floor_line),
     };
     let art = crate::ink_bezel::paint(kind, inks);
-    let what = match kind {
-        romset::Kind::Racing => "driving",
-        romset::Kind::Fighting => "fighting",
-        romset::Kind::Shooting => "gun",
-        romset::Kind::Sports => "sport",
-    };
-    let name = format!("{BUILT_IN}three inks {what}");
+    let name = ink_name(kind);
     let text = "lighting = off\nwide = wings\nwing = both side.png seamless\n";
     let (sidecar, _) = Sidecar::parse(text);
     let wings = [0, 1].map(|i| {
