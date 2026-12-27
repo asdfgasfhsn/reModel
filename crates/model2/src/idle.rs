@@ -496,6 +496,44 @@ mod tests {
         assert!(other.load_state(&newer).unwrap_err().contains("newer reModel"));
     }
 
+    /// A game with a steering board writes its own format and reads the one
+    /// before; no other game's states changed.
+    #[test]
+    fn a_state_from_before_the_steering_board_still_loads() {
+        for (set, offset) in [("indy500", 3), ("stcc", 1)] {
+            let mut m = machine(set, &BYTE, &[], false);
+            m.run_slice(1000).unwrap();
+            [0x76, 0xa3, 0xb7, 0x64].into_iter().for_each(|b| m.bus.drive.as_mut().unwrap().command(b));
+            let settled = crate::wheel_board::Commands::with_offset(offset);
+            let state = m.save_state();
+            assert!(state.starts_with(b"REMODEL-STATE-4\n"), "{set}");
+            let mut now = machine(set, &BYTE, &[], false);
+            now.load_state(&state).unwrap();
+            assert!(now.save_state() == state, "{set}: saved, loaded and saved again");
+
+            // The old layout: without the commands, which follow the count.
+            let d = m.bus.drive.as_ref().unwrap();
+            let (whole, commands) = (state::to_bytes(d), state::to_bytes(d.wheel().unwrap()));
+            let at = state.windows(whole.len()).position(|w| w == whole).unwrap() + whole.len() - commands.len();
+            let old = [b"REMODEL-STATE-2\n", &state[16..at], &state[at + commands.len()..]].concat();
+            let mut then = machine(set, &BYTE, &[], false);
+            then.load_state(&old).unwrap();
+            assert_eq!(then.bus.drive.as_ref().unwrap().wheel(), Some(&settled), "{set}");
+            assert_eq!(then.bus.state_hash(), m.bus.state_hash(), "{set}");
+            // It only said so for that one load.
+            then.load_state(&state).unwrap();
+            assert!(then.save_state() == state, "{set}");
+
+            let cut = then.load_state(&old[..at]);
+            assert!(cut.is_err(), "{set}: cut short");
+            then.load_state(&state).unwrap();
+            assert!(then.save_state() == state, "{set}: after a load that failed");
+            let other = |n: u8| [b"REMODEL-STATE-", &[n][..], b"\n", &state[16..]].concat();
+            assert!(then.load_state(&other(b'3')).unwrap_err().contains("older"), "{set}: 2A's number");
+            assert!(then.load_state(&other(b'5')).unwrap_err().contains("newer reModel"), "{set}");
+        }
+    }
+
     /// Time, the cached lines and the TGP's clock (all in a state) are the
     /// same on the JIT as interpreted at stops anywhere, and go on the same
     /// from a state loaded and from a copy.

@@ -456,11 +456,26 @@ impl Machine {
 
     /// The layout this machine's states have (`REMODEL-STATE-<n>`).
     fn state_format(&self) -> u32 {
-        if bus::costs_of(self.bus.board).flat == 0 {
+        if self.bus.drive.as_ref().is_some_and(|d| d.wheel().is_some()) {
+            STATE_FORMAT_WHEEL
+        } else {
+            self.board_format()
+        }
+    }
+
+    /// The same, without a steering board's commands: what such a game's
+    /// states were before those were kept.
+    fn board_format(&self) -> u32 {
+        if self.timed_states() {
             STATE_FORMAT_2A
         } else {
             STATE_FORMAT
         }
+    }
+
+    /// Whether its states carry Model 2A's timing.
+    fn timed_states(&self) -> bool {
+        bus::costs_of(self.bus.board).flat == 0
     }
 
     /// The CPU's state and, where the format has them (the opt-in cost model
@@ -468,7 +483,7 @@ impl Machine {
     fn save_cpu(&self, w: &mut state::Writer) {
         use state::State as _;
         self.cpu.save(w);
-        if self.state_format() == STATE_FORMAT_2A {
+        if self.timed_states() {
             self.cpu.tags.save(w);
         }
     }
@@ -476,7 +491,7 @@ impl Machine {
     fn load_cpu(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
         use state::State as _;
         self.cpu.load(r)?;
-        if self.state_format() == STATE_FORMAT_2A {
+        if self.timed_states() {
             self.cpu.tags.load(r)?;
         }
         Ok(())
@@ -488,16 +503,14 @@ impl Machine {
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
         use state::State as _;
         let format = self.state_format();
-        let mut r = state::Reader::new(data);
-        match split_header(data, STATE_PREFIX) {
-            None => return Err("not a reModel save state".into()),
-            Some((n, _)) if n > format => return Err(too_new("machine state", None, n, format)),
-            Some((n, _)) if n < format && format == STATE_FORMAT_2A => return Err(OLDER_TIMING.into()),
-            Some((n, _)) if n < format => {
-                return Err(format!("machine state format {n} is older than this build's {format}"))
-            }
-            Some(_) => r.bytes(STATE_PREFIX.len() + format.to_string().len() + 1).map_err(|e| e.to_string())?,
-        };
+        let (n, body) = split_header(data, STATE_PREFIX).ok_or("not a reModel save state")?;
+        match n {
+            n if n > format => return Err(too_new("machine state", None, n, format)),
+            n if n == format || n == self.board_format() => {}
+            _ if self.timed_states() => return Err(OLDER_TIMING.into()),
+            n => return Err(format!("machine state format {n} is older than this build's {format}")),
+        }
+        let mut r = state::Reader::new(body);
         let mut hash = 0u64;
         hash.load(&mut r).map_err(|e| e.to_string())?;
         if hash != self.program_hash {
@@ -505,7 +518,10 @@ impl Machine {
         }
         self.loads += 1;
         self.load_cpu(&mut r).map_err(|e| e.to_string())?;
-        self.bus.load(&mut r).map_err(|e| e.to_string())?;
+        self.expect_old_drive(n != format);
+        let loaded = self.bus.load(&mut r);
+        self.expect_old_drive(false);
+        loaded.map_err(|e| e.to_string())?;
         if !r.done() {
             return Err("save state has trailing data".into());
         }
@@ -514,6 +530,12 @@ impl Machine {
         self.bus.view.forget();
         self.forget_ram_code();
         Ok(())
+    }
+
+    fn expect_old_drive(&mut self, old: bool) {
+        if let Some(d) = &mut self.bus.drive {
+            d.expect_old(old);
+        }
     }
 
     /// Make this machine's state `src`'s, as `load_state(&src.save_state())`
@@ -602,6 +624,10 @@ pub const STATE_FORMAT: u32 = 2;
 /// Model 2A's, whose timing (docs/hw/i960-timing-design.md) is part of the
 /// state: 3. The other boards still write and read 2.
 pub const STATE_FORMAT_2A: u32 = 3;
+/// A game's with a steering board (`stcc`, `indy500`), whose commands are
+/// part of the state: 4. Its board's own number, the layout without them, is
+/// still read ([`drive::Drive::expect_old`]).
+pub const STATE_FORMAT_WHEEL: u32 = 4;
 
 /// The refusal of a Model 2A state from before its timing changed.
 pub const OLDER_TIMING: &str = "this save was made by an older reModel, before this game's timing was corrected, \

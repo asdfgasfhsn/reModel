@@ -1008,6 +1008,13 @@ offset, the centre, the vibration's settings. It changes only with the game's by
 stepped 500 times for each emulated second and belongs to whoever plays the force, so
 nothing a real wheel does can reach the emulated machine.
 
+`Commands` is kept by the machine's drive board (`model2::drive`), wheel or no wheel, and is
+in the save state of `stcc` and `indy500` (`REMODEL-STATE-4`, docs/usage.md). States of
+those games from before are still read: they have no commands, so the model takes the offset
+the game races at (3 in `indy500`, 1 in `stcc`) and waits for the next command, which comes a
+frame later. The board's reply to the game is still always `0xFF`; the state hash does not
+cover the board and is the same as before. `Motion` is in no save state.
+
 A push, an outward force and a spring have the power **P = 2 x (2n + offset)**.
 
 | Bytes | What the model does (second-hand, unconfirmed) | Our recordings |

@@ -33,7 +33,7 @@ pub static INDY500: Game = Game {
     hud_element_windows: &[],
     sky: None,
     controls: CONTROLS,
-    drive_board: Some(DriveBoard::Wheel),
+    drive_board: Some(DriveBoard::Wheel { old_offset: 3 }),
     force_feedback: Some(crate::FfProtocol::Indy500),
     link_board: None,
     parent: None,

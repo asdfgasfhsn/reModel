@@ -536,7 +536,9 @@ of the game: it is for Top Skater (Japan), this is Top Skater (USA)"). A file wi
 ("this save state was made by reModel X with format N; this build reads
 format M"), not loaded. The machine state is format 3 on Model 2A, whose
 timing changed (docs/hw/i960-timing-design.md), and 2 on the other boards: an
-older Model 2A save is refused, and has no converter. States only load into the same program ROMs (and the same variant). A state carries everything the
+older Model 2A save is refused, and has no converter. In `stcc` and `indy500` it is
+format 4, which adds what their steering board was last told (docs/force-feedback.md,
+section 9); their format 2 states are still read. States only load into the same program ROMs (and the same variant). A state carries everything the
 machine holds that later behaviour depends on, including the native
 geometrizer's halt (a command it loops on for ever) when it is in one;
 that is a trailing record, present only then, so a state without one reads
