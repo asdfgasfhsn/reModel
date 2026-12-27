@@ -785,6 +785,11 @@ impl Pages {
 
     /// The launcher's header stands over the page: see
     /// [`crate::kit::Kit::set_below_header`].
+    /// The settings up are the ones the game's screen stands beside.
+    pub fn shows_screen(&self) -> bool {
+        self.section == Section::Picture
+    }
+
     pub fn set_below_header(&mut self, at: Option<f32>) {
         self.below = at.is_some();
         self.kit.set_below_header(at);

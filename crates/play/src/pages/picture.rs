@@ -204,7 +204,11 @@ fn top(cx: &Cx, out: &mut Out) {
             }
         }
     });
-    let (value, help) = filter_words(cx, s.shader);
+    let (value, mut help) = filter_words(cx, s.shader);
+    // (Beside its settings the game is shown small.)
+    if super::beside::applies(cx.view) {
+        help.push_str(" A filter can't be judged in the small picture: see it in the game.");
+    }
     let row = Row::link(FILTER, FILTER_NAME, &value).help(&help);
     let filter = out.row(cx, row, filter_row_keys(s.shader), |t, did| match did {
         Did::Activate => t.filters = true,

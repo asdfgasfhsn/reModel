@@ -1545,6 +1545,9 @@ struct Session {
     /// The launcher's attract mode preview: no input, quieter, never saved
     /// (its EEPROM isn't the player's).
     preview: bool,
+    /// A preview drawn as the screen would show the game: a game's settings
+    /// stand beside it.
+    presented: bool,
     /// Run-ahead, when it's on: what's drawn is its frames ahead of
     /// `machine`, which stays on the game's real timeline (sound, saves).
     run_ahead: Option<model2::runahead::RunAhead>,
@@ -1696,7 +1699,8 @@ macro_rules! scene {
             photo: $app.photo.is_some(),
             // The streaks and bound values stand still while the game is (the menu
             // over it, photo mode); a network game runs on under its menu.
-            paused: ($app.menu.open && !net_game) || $app.paused_at.is_some() || $app.photo.is_some(),
+            paused: (($app.menu.open && !net_game) || $app.paused_at.is_some() || $app.photo.is_some())
+                && !$app.session.as_ref().is_some_and(|s| s.presented),
             shot_frames: $app.opts.shot_frames.is_some(),
             still: $app.opts.shot.is_some() || $app.opts.shot_frames.is_some(),
             copy_offered: $app.gpu.as_ref().is_some_and(|g| g.copy_src_offered),
@@ -1716,7 +1720,13 @@ fn draws_surround(preview: bool, same_screen_link: bool) -> bool {
 impl Session {
     /// `draws_surround` for this session.
     fn draws_surround(&self) -> bool {
-        draws_surround(self.preview, self.link.is_some())
+        draws_surround(self.plain_preview(), self.link.is_some())
+    }
+
+    /// The launcher's preview as its channels show it: flat, with nothing
+    /// round it.
+    fn plain_preview(&self) -> bool {
+        self.preview && !self.presented
     }
 
     /// `runs_alone` for this session.
@@ -1741,6 +1751,7 @@ impl Session {
             eeprom_factory: Vec::new(),
             bindings: settings::load_bindings(game, profile),
             preview: false,
+            presented: false,
             run_ahead: None,
             ahead: Default::default(),
             run_ahead_dropped: false,
@@ -2068,7 +2079,7 @@ fn live_slot(
         });
         let tv = texture.create_view(&Default::default());
         let id = egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
-        *slot = Some(PreviewTarget { _texture: texture, view: tv, id, size });
+        *slot = Some(PreviewTarget { texture, view: tv, id, size });
     }
     let (w, h) = (size[0] as f32, size[1] as f32);
     let at = egui::pos2(origin.0 as f32 / w, origin.1 as f32 / h);
@@ -2082,7 +2093,7 @@ fn live_slot(
 
 /// The launcher's preview: the game drawn into a texture egui shows.
 struct PreviewTarget {
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     id: egui::TextureId,
     size: [u32; 2],
@@ -2671,12 +2682,26 @@ struct Bezel {
 }
 
 impl Bezel {
-    /// Paint it at `rect` beside the picture (left and right edges).
-    fn paint(&mut self, ctx: &egui::Context, rect: [f32; 4], pic: (f32, f32), window_w: f32, scale: f32) {
+    fn new(image: egui::ColorImage) -> Self {
+        Self {
+            size: image.size,
+            strip: bezel_frame::Image::fresh(Arc::new(image.clone())),
+            image: Some(image),
+            texture: None,
+        }
+    }
+
+    /// The art as egui holds it, loaded the first time.
+    fn texture(&mut self, ctx: &egui::Context) -> Option<&egui::TextureHandle> {
         if let Some(image) = self.image.take() {
             self.texture = Some(ctx.load_texture("bezel", image, egui::TextureOptions::LINEAR));
         }
-        if let Some(tex) = &self.texture {
+        self.texture.as_ref()
+    }
+
+    /// Paint it at `rect` beside the picture (left and right edges).
+    fn paint(&mut self, ctx: &egui::Context, rect: [f32; 4], pic: (f32, f32), window_w: f32, scale: f32) {
+        if let Some(tex) = self.texture(ctx) {
             bezel::paint(ctx, tex, rect, pic, window_w, scale);
         }
     }
@@ -3666,12 +3691,7 @@ impl Play {
         match started {
             Ok(mut s) => {
                 self.reset_cost();
-                self.bezel = bezel::image(s.game).map(|image| Bezel {
-                    size: image.size,
-                    strip: bezel_frame::Image::fresh(Arc::new(image.clone())),
-                    image: Some(image),
-                    texture: None,
-                });
+                self.bezel = bezel::image(s.game).map(Bezel::new);
                 // A crosshair pointer over gun games.
                 if let Some(g) = &mut self.gpu {
                     let gun = !s.game.controls.guns.is_empty();
@@ -3824,6 +3844,21 @@ impl Play {
             loaded.as_secs_f64() * 1000.0,
             t.elapsed().as_secs_f64() * 1000.0,
         );
+    }
+
+    /// Draw the preview as the screen would show the game (its settings
+    /// stand beside it), or as the launcher shows it again.
+    fn present_preview(&mut self, on: bool) {
+        let light = on && self.values.side_channel_on();
+        let Some(s) = self.session.as_mut().filter(|s| s.preview && s.presented != on) else { return };
+        s.presented = on;
+        s.set_light(light);
+        self.bezel = on.then(|| bezel::image(s.game)).flatten().map(Bezel::new);
+        self.preview.drawn_size = None;
+        if let Some(g) = &mut self.gpu {
+            g.drawer.core().forget_frame();
+        }
+        self.refresh_frame();
     }
 
     fn save_slot(&mut self, slot: u8) {
@@ -4073,6 +4108,14 @@ impl Play {
         let (old, new) = (self.applied.clone(), self.values.clone());
         self.applied = new.clone();
         let preview = self.session.as_ref().is_some_and(|s| s.preview);
+        let plain = self.session.as_ref().is_some_and(|s| s.plain_preview());
+        if preview && !plain {
+            // (Beside its settings the preview answers at once.)
+            self.preview.drawn_size = None;
+            if let Some(snd) = self.session.as_ref().and_then(|s| s.sound.as_ref()) {
+                snd.set_mix(new.sfx_db + PREVIEW_DB, new.music_db + PREVIEW_DB);
+            }
+        }
         if (old.sfx_db, old.music_db) != (new.sfx_db, new.music_db) && !preview {
             if let Some(snd) = self.session.as_ref().and_then(|s| s.sound.as_ref()) {
                 snd.set_mix(new.sfx_db, new.music_db);
@@ -4088,7 +4131,7 @@ impl Play {
                 s.set_run_ahead(frames, smooth, None, &rom);
             }
         }
-        if old.side_channel_on() != new.side_channel_on() && !preview {
+        if old.side_channel_on() != new.side_channel_on() && !plain {
             if let Some(s) = &mut self.session {
                 s.set_light(new.side_channel_on());
             }
@@ -4102,7 +4145,7 @@ impl Play {
                 self.menu.notify("The geometrizer changes when the game next starts");
             }
         }
-        let frame_changed = !preview && self.refresh_frame();
+        let frame_changed = !plain && self.refresh_frame();
         self.sync_surface_copy();
         if frame_changed
             || old.hud_edges != new.hud_edges
@@ -4463,7 +4506,7 @@ impl Play {
     /// changes, so an edit shows at once, and the player's tuning
     /// (`GameSettings::look_tuning`) goes over it.
     fn look_current(&mut self) -> Option<Arc<model2::look::Look>> {
-        let s = self.session.as_ref().filter(|s| !s.preview)?;
+        let s = self.session.as_ref().filter(|s| !s.plain_preview())?;
         if !self.values.look {
             return None;
         }
@@ -4521,7 +4564,7 @@ impl Play {
     fn sync_pack(&mut self) {
         let linked = self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.link.as_ref()).map(|l| l.n());
         let dir = match &self.session {
-            Some(s) if !s.preview && self.values.pack => {
+            Some(s) if !s.plain_preview() && self.values.pack => {
                 Some(self.opts.texture_pack.clone().unwrap_or_else(|| pack::game_dir(s.game)))
             }
             _ => None,
@@ -6236,7 +6279,8 @@ impl Play {
         // A network game doesn't pause for the menu: the others would wait for
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-        if (self.menu.open && !net_game) || self.session.is_none() || self.net_paused_now() {
+        let presented = self.session.as_ref().is_some_and(|s| s.presented);
+        if (self.menu.open && !net_game && !presented) || self.session.is_none() || self.net_paused_now() {
             // A network game keeps its link alive while paused (the others wait for it): its
             // pacer, paused, does that on its timer.
             if net_game {
@@ -6835,7 +6879,7 @@ impl Play {
         // rules): the game's settings, not the launcher preview's (flat).
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
-        let mut quality = if s.preview {
+        let mut quality = if s.plain_preview() {
             preview_quality()
         } else {
             game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game)
@@ -6844,7 +6888,7 @@ impl Play {
         // Linked and network machines draw without temporal anti-aliasing (no
         // motion data: their recording is never on) and smooth motion.
         let linked = s.link.is_some();
-        if !s.alone() {
+        if !s.alone() || s.preview {
             quality.temporal = 0;
         }
         let preview = s.preview;
@@ -7971,7 +8015,7 @@ impl Play {
                 }
                 None => core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear),
             };
-            w.target = Some(PreviewTarget { _texture: texture, view, id, size });
+            w.target = Some(PreviewTarget { texture, view, id, size });
             w.drawn = None;
         }
         let target = w.target.as_ref()?;
@@ -8337,8 +8381,19 @@ impl Play {
         // A channel's preview is as large as the window holds at 4:3; the
         // page's is drawn smaller.
         let hero = self.launcher.hero(&l);
-        let pw = (hero.width() * ppp).round().max(16.0) as u32;
-        let ph = (hero.height() * ppp).round().max(16.0) as u32;
+        // (A game's settings show it in a box of the window's own shape.)
+        let box_ = (self.menu.open && !self.menu.system && !self.menu.quitting() && self.menu.on_pages())
+            .then(|| self.menu.pages.shows_screen())
+            .filter(|&shows| shows)
+            .and_then(|_| {
+                self.gpu.as_ref()?.overlay.ctx.data(|d| d.get_temp::<egui::Vec2>(kit::stand::screen_box_id()))
+            });
+        self.present_preview(box_.is_some());
+        let shown_in = box_.unwrap_or(hero.size());
+        let pw = (shown_in.x * ppp).round().max(16.0) as u32;
+        let ph = (shown_in.y * ppp).round().max(16.0) as u32;
+        let presented = self.session.as_ref().is_some_and(|s| s.presented);
+        let mut strips = None;
         let mut preview_view = None;
         if self.session.as_ref().is_some_and(|s| s.preview) {
             let (view, origin) = self.fit(pw, ph);
@@ -8353,7 +8408,11 @@ impl Play {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    // (Copied from, as the window is, for what spills beside
+                    // the picture.)
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                 });
                 let view = texture.create_view(&Default::default());
@@ -8365,7 +8424,7 @@ impl Play {
                     }
                     None => core.egui.register_native_texture(device, &view, wgpu::FilterMode::Linear),
                 };
-                g.preview = Some(PreviewTarget { _texture: texture, view, id, size: [pw, ph] });
+                g.preview = Some(PreviewTarget { texture, view, id, size: [pw, ph] });
             }
             let pt = g.preview.as_ref().unwrap();
             let (pview, id) = (pt.view.clone(), pt.id);
@@ -8382,8 +8441,17 @@ impl Play {
                     self.stats.smooth += 1;
                     self.stats.smoothing += t;
                 }
+                if presented {
+                    let pic = [origin.0, origin.1, view.width as u32, view.height as u32];
+                    if let Some(sj) = self.surround_job(pw, ph, pic, view.pad, false) {
+                        let g = self.gpu.as_mut().unwrap();
+                        let texture = &g.preview.as_ref().unwrap().texture;
+                        let core = g.drawer.core();
+                        core.surround.draw(core.renderer.device(), core.renderer.queue(), texture, &sj);
+                    }
+                }
                 // Its light, from a small copy of what was just drawn.
-                if self.launcher.lights_the_picture() {
+                if !presented && self.launcher.lights_the_picture() {
                     let set = self.session.as_ref().map_or("", |s| s.game.id);
                     let pic = [
                         origin.0 as f32 / pw as f32,
@@ -8406,17 +8474,30 @@ impl Play {
             let fade_out = self.preview.leaving.map_or(1.0, |t| fade_left(now - t, FADE_OUT));
             let set = self.session.as_ref().map_or("", |s| s.game.id);
             let light = self.gpu.as_ref().and_then(|g| g.glow.as_ref()).and_then(|g| g.of(set));
+            // The strips beside it, as the game's window paints them.
+            if presented && self.frame_plan(pw, ph).is_none() {
+                let at = self.bezel_at(&view, origin, pw, false);
+                let ctx = self.gpu.as_ref().map(|g| g.overlay.ctx.clone());
+                strips = at.and_then(|(rect, pic)| {
+                    let tex = self.bezel.as_mut()?.texture(&ctx?)?.id();
+                    Some((tex, rect, pic))
+                });
+            }
             preview_view = Some(launcher::PreviewView {
                 light,
                 set,
                 texture: id,
                 alpha: (fade_in * fade_out).clamp(0.0, 1.0),
-                picture: [
-                    origin.0 as f32 / pw as f32,
-                    origin.1 as f32 / ph as f32,
-                    view.width as f32 / pw as f32,
-                    view.height as f32 / ph as f32,
-                ],
+                picture: if presented {
+                    [0.0, 0.0, 1.0, 1.0]
+                } else {
+                    [
+                        origin.0 as f32 / pw as f32,
+                        origin.1 as f32 / ph as f32,
+                        view.width as f32 / pw as f32,
+                        view.height as f32 / ph as f32,
+                    ]
+                },
             });
         }
         let selected = self.launcher.selected();
@@ -8427,6 +8508,18 @@ impl Play {
         let cont = library::quick_resume(&self.games, &self.settings.recent, |set| self.launcher.saved(set));
         let fallback = [pw as f32 / ppp, ph as f32 / ppp].into();
         let window = self.preview_window(preview_view.as_ref(), failed.is_some(), fallback, ppp);
+        // What the box beside the settings shows: the window's loading
+        // picture, then the game.
+        let screen_shot = box_.and_then(|_| {
+            let state = match (&window, preview_view.filter(|_| self.preview.drawn_size.is_some())) {
+                _ if failed.is_some() => kit::stand::ShotState::NoPreview,
+                (Some(_), _) | (None, None) => kit::stand::ShotState::Loading,
+                (None, Some(_)) => kit::stand::ShotState::Running,
+            };
+            let texture = window.as_ref().map(|w| w.texture).or_else(|| preview_view.map(|p| p.texture))?;
+            let strips = strips.filter(|_| window.is_none());
+            Some(kit::stand::Shot { texture, width: pw as f32, strips, state })
+        });
         let view = launcher::View {
             window,
             preview: preview_view,
@@ -8513,6 +8606,7 @@ impl Play {
         self.menu.pages.opened_from = match (&self.gpu, game.filter(|_| self.menu.open)) {
             (Some(gpu), Some(g)) => {
                 let mut opened = self.launcher.opened_from(&gpu.overlay.ctx, g);
+                opened.screen = screen_shot;
                 let held = |n| self.seats.describe(n).map_or_else(String::new, |d| d.0);
                 opened.seats = (0..seats::cabinet_players(&g.controls)).map(held).collect();
                 Some(opened)
@@ -8615,11 +8709,15 @@ impl Play {
             let pad = if start.busy() { Vec::new() } else { pad };
             let navs = presses(&pad);
             launcher.settings_open = menu.open && menu.system && !menu.quitting();
+            // (Start on a game's page opens Settings over that page, which
+            // must not be drawn through it either.)
+            let on_page = launcher.on_game_page();
+            launcher.beneath_settings = menu.open && !menu.quitting() && (!menu.system || on_page);
             key_cue = typed_cue(ctx).or_else(|| menu_cue_of(&navs));
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             // Settings is the fourth place: its page stands under the header
             // and slides in.
-            let under = launcher.settings_open;
+            let under = launcher.settings_open && !on_page;
             menu.pages.set_below_header(under.then(|| launcher.settings_offset(ctx)));
             menu.toasts_high = true;
             let prefs =
@@ -9537,7 +9635,7 @@ fn ground_target(g: &mut Gpu, kept: Option<PreviewTarget>, label: &str) -> Previ
     });
     let view = texture.create_view(&Default::default());
     let id = core.egui.register_native_texture(core.renderer.device(), &view, wgpu::FilterMode::Linear);
-    PreviewTarget { _texture: texture, view, id, size: [w, h] }
+    PreviewTarget { texture, view, id, size: [w, h] }
 }
 
 /// The menu's sound for a press.

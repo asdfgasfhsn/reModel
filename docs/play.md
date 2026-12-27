@@ -4106,6 +4106,14 @@ plate, and from the Esc menu's **Settings**. **Game settings** is one
 game: it opens from the game's page and from the Esc menu's **Game settings**,
 and what you change there is that game's alone.
 
+Opened from the game's page, Game settings is a page of its own, "Games >
+NAME > Game settings", with Cabinet, Picture and sound, Controls and Players
+along the top. Under **Picture and sound** the game runs beside the rows in a
+box of your window's shape, drawn as your screen would show it (picture style,
+light, shape, bezel and filter), so a change shows and sounds at once. A filter
+can't be judged that small: look at it in the game. Over a paused game, Game
+settings is a sheet instead.
+
 The pages run along the top (LB and RB, Q and E, or a click change page). The
 focused row's description is in the panel beside the list. Left and right
 change a row, and a list opens with A. A game's row whose value is set for that

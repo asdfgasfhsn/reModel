@@ -151,6 +151,14 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             if let Some(draw) = &cx.st.figure {
                 draw(ui.painter(), at, s);
             }
+            // (The player composes the screen, and its loading picture, at
+            // the box's size.)
+            if game.screen {
+                ui.data_mut(|d| {
+                    d.insert_temp(super::stand::screen_box_id(), at.size());
+                    d.insert_temp(super::front::window_size_id(), at.size());
+                });
+            }
             cx.figure = Some(at);
             y = at.bottom() + 12.0 * s;
         }

@@ -9,7 +9,7 @@ use egui::TextureId;
 use super::{title, Section};
 use crate::drawing::Drawing;
 use crate::kit::spec::{FromGame, Page};
-use crate::kit::stand::{drawing_figure, poster_figure, seats_figure};
+use crate::kit::stand::{drawing_figure, poster_figure, screen_figure, seats_figure, Shot, ShotState};
 use crate::kit::{poster, DrawFigure};
 use crate::menu::View;
 
@@ -26,6 +26,8 @@ pub struct Opened {
     pub seats: Vec<String>,
     /// The game's cabinet, drawn.
     pub drawing: Option<Arc<Drawing>>,
+    /// The window in small, while the picture and sound are up.
+    pub screen: Option<Shot>,
 }
 
 /// The settings shown are one game's, opened from its page (not over it
@@ -73,6 +75,19 @@ pub(super) fn dress(
         }
         Section::Players => (Some(seats_figure(opened.seats.clone())), "Who plays from where.".into()),
         Section::Cheats => (Some(poster_figure(art, name.clone())), super::esc::CHEATS_LEAD.into()),
+        Section::Picture => match opened.screen {
+            Some(shot) => {
+                let caption = match shot.state {
+                    ShotState::Running => format!("{name}, running now. This is your screen, small. {note}"),
+                    ShotState::Loading => format!("Starting {name}. {note}"),
+                    ShotState::NoPreview => {
+                        "No preview can be made. Changes are kept and show when the game runs.".into()
+                    }
+                };
+                (Some(screen_figure(shot)), caption)
+            }
+            None => (Some(poster_figure(art, name.clone())), note),
+        },
         _ => (Some(poster_figure(art, name.clone())), note),
     };
     page.from_game = Some(Box::new(FromGame {
@@ -81,6 +96,7 @@ pub(super) fn dress(
         game: name,
         window: opened.window,
         stage: figure.is_some(),
+        screen: section == Section::Picture,
         caption,
     }));
     figure

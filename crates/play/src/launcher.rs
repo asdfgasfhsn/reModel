@@ -335,6 +335,9 @@ pub struct Launcher {
     together_entered: bool,
     /// The menu over the launcher is its Settings (the fourth place).
     pub settings_open: bool,
+    /// A game's settings are up as a page of their own: nothing of the
+    /// launcher is drawn beneath it.
+    pub beneath_settings: bool,
     /// Where each set can be picked up ([`Launcher::read_places`]).
     places: HashMap<&'static str, Place>,
     /// When each set's resume state was saved, read with them.
@@ -425,6 +428,7 @@ impl Default for Launcher {
             together_moved: None,
             together_entered: false,
             settings_open: false,
+            beneath_settings: false,
             places: HashMap::new(),
             resumes: HashMap::new(),
             pictures: HashMap::new(),
@@ -966,6 +970,11 @@ impl Launcher {
         self.small_logo.as_ref().map(|(_, t)| t.clone())
     }
 
+    /// A game's page is up.
+    pub fn on_game_page(&self) -> bool {
+        self.page.is_some()
+    }
+
     /// What a page opened from the game's page shows of where it came from:
     /// the place it goes back to, the header's logo and `game`'s cabinet.
     pub fn opened_from(&mut self, ctx: &egui::Context, game: &'static romset::Game) -> crate::pages::Opened {
@@ -977,6 +986,7 @@ impl Launcher {
             window: ctx.content_rect().aspect_ratio(),
             seats: Vec::new(),
             drawing: self.covers.drawing(game.id),
+            screen: None,
         }
     }
 
@@ -1031,7 +1041,8 @@ impl Launcher {
         let mut clicks = Vec::new();
         self.poll_lan(ctx);
         let before = self.heard_state();
-        if self.page.is_some() {
+        if self.beneath_settings {
+        } else if self.page.is_some() {
             let page_navs = if blocked { Vec::new() } else { all.clone() };
             let from_keys = navs.is_empty() && !keys.is_empty();
             self.game_frame(ctx, view, page_navs, from_keys, blocked, &mut clicks);

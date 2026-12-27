@@ -226,6 +226,8 @@ pub struct FromGame {
     pub stage: bool,
     /// Under the box (empty: none).
     pub caption: String,
+    /// The box shows the game's screen.
+    pub screen: bool,
 }
 
 /// Whose settings a page's sheet holds.

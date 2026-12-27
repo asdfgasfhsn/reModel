@@ -1270,7 +1270,14 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
     let mut pages = Pages::default();
     let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
     let Layout::Page(mut page) = screen.layout else { panic!("a page") };
-    let opened = beside::Opened { home: "Games", logo: None, window: 16.0 / 9.0, seats: Vec::new(), drawing: None };
+    let opened = beside::Opened {
+        home: "Games",
+        logo: None,
+        window: 16.0 / 9.0,
+        seats: Vec::new(),
+        drawing: None,
+        screen: None,
+    };
     with_view(&scene, |view| {
         assert!(beside::applies(view));
         let drawn = beside::dress(Section::Picture, &mut page, view, &opened, None, "note".into());
