@@ -178,10 +178,18 @@ impl Drop for Advert {
 
 /// The advert's instance name, which the network tells services apart by (it
 /// is never shown). Two hosts nobody named are both "Player", so it carries the
-/// responder's own tag too.
+/// responder's own tag too. It is one DNS label, so the name is cut where the
+/// whole would not fit (the TXT record has it in full).
 fn instance_name(t: &Txt, port: u16, host: &str) -> String {
+    /// The most bytes a DNS label holds.
+    const LABEL: usize = 63;
     let tag = host.trim_start_matches("remodel-").trim_end_matches(".local.");
-    format!("{} {} {port} {tag}", t.name, t.game)
+    let rest = format!(" {} {port} {tag}", t.game);
+    let mut end = t.name.len().min(LABEL.saturating_sub(rest.len()));
+    while !t.name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{rest}", &t.name[..end])
 }
 
 /// Looking for adverts.
@@ -342,6 +350,22 @@ mod tests {
         let b = instance_name(&txt(), 47890, "remodel-0000bbbb.local.");
         assert_ne!(a, b);
         assert!(a.ends_with(" 47890 0000aaaa"), "{a}");
+    }
+
+    #[test]
+    fn a_long_name_still_fits_one_label() {
+        // The longest name of three-byte and of four-byte characters.
+        for c in ['\u{65e5}', '\u{1f3ce}'] {
+            let name = c.to_string().repeat(crate::names::MAX_NAME);
+            let t = Txt { game: "daytonase".into(), name: name.clone(), ..txt() };
+            let a = instance_name(&t, u16::MAX, "remodel-0000aaaa.local.");
+            let b = instance_name(&t, u16::MAX, "remodel-0000bbbb.local.");
+            assert!(a.len() <= 63, "{} bytes: {a}", a.len());
+            assert!(a.starts_with(c) && a.ends_with(" daytonase 65535 0000aaaa"), "{a}");
+            assert_ne!(a, b);
+            // The record keeps all of it.
+            assert!(t.encode().into_iter().any(|(k, v)| k == "name" && v == name));
+        }
     }
 
     fn txt() -> Txt {

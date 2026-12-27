@@ -28,6 +28,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **A covers choices file that can't be read is left alone** instead of being written over, and the Cover tab says why.
 - **A damaged or oversized picture can't run the machine out of memory**: a PNG is unpacked no further than its size needs, and a cover file over 128 MB is not read.
 - **Phone photos stand upright**: a JPEG's orientation is followed, for covers and for your bezel pictures.
+- **A host with a long name in non-Latin letters or emoji shows in the list** of games on the network; before, it was left out without a word.
 - **The Players screen is laid out like the seats**: one large card for one player, two side by side, three or four two by two where their pictures are. Each card has the controller's name in large letters and rows to move it, leave the seat or take it with the keyboard; one press still starts. Its hint bar lists only A and B; LB RB, X and J still work.
 - **Choosing which controller rumbles** in a one-player game: with two or more pads connected, Game settings > Players over the paused game.
 - **Your name can be typed with a pad**: A on it brings up an on-screen keyboard with letters, symbols and accented letters. A real keyboard and the mouse work on it too.
