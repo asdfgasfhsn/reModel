@@ -296,7 +296,7 @@ impl Launcher {
             if !version.is_empty() {
                 line = format!("{line} · {version}");
             }
-            LeftOff { head, line, picture }
+            LeftOff { head, line, picture, unplayed: false }
         };
         let said = |head: &str| LeftOff { head: head.into(), ..LeftOff::default() };
         match (self.place(), self.resumed_at(game.id)) {
@@ -312,7 +312,7 @@ impl Launcher {
             _ if versions.iter().any(|v| self.places.contains_key(v.id)) => said("No saved place for this version"),
             // (Played, with nothing to say of when: nothing is said.)
             _ if library::played_rank(&self.recent, card).is_some() => said(""),
-            _ => said("Not played yet"),
+            _ => LeftOff { unplayed: true, ..said("Not played yet") },
         }
     }
 
@@ -704,13 +704,16 @@ mod tests {
     #[test]
     fn the_title_block_keeps_the_frame_s_edges() {
         let mut r = rig(&SET, &["stcc"]);
+        for id in SET {
+            r.l.places.insert(id, crate::launcher::tests::saved_place(Start::Resume, None));
+        }
         r.press(1, Nav::Right);
         for size in [egui::vec2(1280.0, 720.0), egui::vec2(3440.0, 1440.0)] {
             r.size = size;
             settle(&mut r);
             let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
             let (_, right) = crate::kit::front::frame(screen, theme::scale_for(size.y));
-            let said = r.l.front.inked("You left off").or_else(|| r.l.front.inked("Not played yet"));
+            let said = r.l.front.inked("You left off");
             let end = said.unwrap().right();
             assert!((end - right).abs() < 3.0, "{size:?}: {end} for {right}");
         }
@@ -787,7 +790,10 @@ mod tests {
         r.press(1, Nav::Right);
         let view = tests_view(&r);
         let said = r.l.channel_data(&ctx, &view).left_off.unwrap();
-        assert_eq!(said.head, "Not played yet");
+        assert!(said.unplayed);
+        // (Nothing is said of a game never played.)
+        settle(&mut r);
+        assert!(!r.l.front.painted("Not played yet"), "{:?}", r.texts());
         // And the kit's layer for pages is ready before one is opened.
         assert!(egui::AreaState::load(&ctx, egui::Id::unique("kit")).is_some());
     }

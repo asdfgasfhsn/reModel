@@ -72,6 +72,9 @@ pub struct Live {
 pub struct LeftOff {
     /// "You left off 2 hours ago", "Not played yet".
     pub head: String,
+    /// Never played, with nothing saved: the channel says nothing of it (a
+    /// game's page still shows `head`).
+    pub unplayed: bool,
     /// "Today 14:02 · Rev A".
     pub line: String,
     /// The save's own picture.
@@ -901,11 +904,16 @@ fn title_block(
         }
         let mut pen = Pen::new(ui, s, log);
 
-        // At the right: where it was left, and the version under that.
+        // At the right: where it was left, and the version under that. A game
+        // never played, with nothing saved, has nothing said of it.
+        let left_off = c
+            .left_off
+            .as_ref()
+            .filter(|l| !l.unplayed && (!l.head.is_empty() || !l.line.is_empty() || l.picture.is_some()));
         let mut taken = 0.0f32;
         let edge = block.right();
         let mut right_x = edge;
-        if let Some(left_off) = &c.left_off {
+        if let Some(left_off) = left_off {
             if let Some(picture) = left_off.picture {
                 let r = Rect::from_min_size(pos2(edge - 76.0 * s, block.top() + 10.0 * s), vec2(76.0, 57.0) * s);
                 pen.p.image(picture, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), pen::PICTURE);
@@ -950,24 +958,17 @@ fn title_block(
                 taken = taken.max(edge - a);
             }
         }
-        if let Some((of, name)) = &c.version {
-            let base = block.top() + 92.0 * s;
-            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-            let (a, _) = pen.text(of, dim, At::Right, edge, base, None, Role::Other, within);
-            let name_l = look(18.0, Face::Semi, pal().text);
-            let (a, _) = pen.text(name, name_l, At::Right, a - 10.0 * s, base, Some(200.0 * s), Role::Value, within);
-            let ax = a - 14.0 * s;
-            let mid = base - 6.0 * s;
-            for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
-                let side = if up { -1.0 } else { 1.0 };
-                pen.arrow_upright(ax, mid + side * 5.0 * s, up, pal().mark);
-                let hit = Rect::from_two_pos(pos2(ax - 14.0 * s, mid), pos2(ax + 14.0 * s, mid + side * 18.0 * s));
-                if !inert && ui.interact(hit, Id::unique(("channel-version", up)), Sense::CLICK).clicked() {
-                    navs.push(nav);
-                }
-            }
-            let (a, _) = pen.text("Version", dim, At::Right, ax - 16.0 * s, base, None, Role::Other, within);
-            taken = taken.max(edge - a);
+        // A version on its own goes after the game's facts, where the line has
+        // room for it; else it stays at the right.
+        let facts = look(if narrow { 16.0 } else { 18.0 }, Face::Regular, pal().text_2);
+        let inline = left_off.is_none()
+            && c.version.as_ref().is_some_and(|(of, name)| {
+                x + pen.width(&c.facts, facts) + 28.0 * s + version_width(&pen, s, of, name) <= edge
+            });
+        if let Some(version) = c.version.as_ref().filter(|_| !inline) {
+            let at = pos2(edge - version_width(&pen, s, &version.0, &version.1), block.top() + 92.0 * s);
+            version_line(&mut pen, ui, s, version, at, within, inert, navs);
+            taken = taken.max(edge - at.x);
         }
 
         // The title, as large as the room allows.
@@ -982,9 +983,13 @@ fn title_block(
         }
         let mut said =
             pen.text(&c.title, title, At::Left, x, block.top() + 50.0 * s, Some(room), Role::Other, within).1;
-        let facts = look(if narrow { 16.0 } else { 18.0 }, Face::Regular, pal().text_2);
         let base = block.top() + 82.0 * s;
-        let (_, end) = pen.text(&c.facts, facts, At::Left, x, base, Some(room), Role::Other, within);
+        let (_, mut end) = pen.text(&c.facts, facts, At::Left, x, base, Some(room), Role::Other, within);
+        if let Some(version) = c.version.as_ref().filter(|_| inline) {
+            let at = pos2(end + 28.0 * s, base);
+            version_line(&mut pen, ui, s, version, at, within, inert, navs);
+            end = at.x + version_width(&pen, s, &version.0, &version.1);
+        }
         if !c.state.is_empty() {
             // Under them: what is wrong may be long.
             let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
@@ -998,14 +1003,17 @@ fn title_block(
         }
         if let Some([left, right]) = slips {
             let across = |from: f32, to: f32| Rect::from_x_y_ranges(from..=to, block.top()..=block.bottom());
-            // (The right one is as tall as what it holds: its last line stands
-            // at the foot of the block, so with a version it is the whole of it.)
-            let holds = match (&c.version, &c.left_off) {
-                (None, Some(l)) if l.picture.is_some() => 80.0,
-                (None, Some(l)) if !l.line.is_empty() => 68.0,
-                (None, _) => 46.0,
-                (Some(_), _) => f32::INFINITY,
+            // (The right one is as tall as what it holds: the version's line is
+            // at the foot of the block, so with one it reaches down there, and
+            // with nothing else it is that line's height.)
+            let (from, holds) = match (left_off, &c.version) {
+                (None, _) => (68.0, f32::INFINITY),
+                (Some(_), Some(_)) => (0.0, f32::INFINITY),
+                (Some(l), None) if l.picture.is_some() => (0.0, 80.0),
+                (Some(l), None) if !l.line.is_empty() => (0.0, 68.0),
+                (Some(_), None) => (0.0, 46.0),
             };
+            let head = block.top() + from * s;
             let foot = block.bottom().min(block.top() + holds * s);
             let slip = |r: Rect| {
                 let edge = Stroke::new(1.5 * s, pal().panel_edge);
@@ -1015,10 +1023,48 @@ fn title_block(
             ui.painter().set(left, slip(across(block.left() - pad, said.max(end) + pad)));
             if taken > 0.0 {
                 let r = across(block.right() - taken - pad, block.right() + pad);
-                ui.painter().set(right, slip(r.with_max_y(foot)));
+                ui.painter().set(right, slip(r.with_min_y(head).with_max_y(foot)));
             }
         }
     });
+}
+
+/// How wide [`version_line`] is.
+fn version_width(pen: &Pen, s: f32, of: &str, name: &str) -> f32 {
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+    let name_w = pen.width(name, look(18.0, Face::Semi, pal().text)).min(200.0 * s);
+    pen.width("Version", dim) + name_w + pen.width(of, dim) + 40.0 * s
+}
+
+/// "Version", its two arrows, the version's name and "1 of 3", from `at` (the
+/// left end of the baseline).
+#[allow(clippy::too_many_arguments)]
+fn version_line(
+    pen: &mut Pen,
+    ui: &Ui,
+    s: f32,
+    (of, name): &(String, String),
+    at: Pos2,
+    within: Rect,
+    inert: bool,
+    navs: &mut Vec<Nav>,
+) {
+    let base = at.y;
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+    let (_, end) = pen.text("Version", dim, At::Left, at.x, base, None, Role::Other, within);
+    let ax = end + 16.0 * s;
+    let mid = base - 6.0 * s;
+    for (nav, up) in [(Nav::Up, true), (Nav::Down, false)] {
+        let side = if up { -1.0 } else { 1.0 };
+        pen.arrow_upright(ax, mid + side * 5.0 * s, up, pal().mark);
+        let hit = Rect::from_two_pos(pos2(ax - 14.0 * s, mid), pos2(ax + 14.0 * s, mid + side * 18.0 * s));
+        if !inert && ui.interact(hit, Id::unique(("channel-version", up)), Sense::CLICK).clicked() {
+            navs.push(nav);
+        }
+    }
+    let name_l = look(18.0, Face::Semi, pal().text);
+    let (_, end) = pen.text(name, name_l, At::Left, ax + 14.0 * s, base, Some(200.0 * s), Role::Value, within);
+    pen.text(of, dim, At::Left, end + 10.0 * s, base, None, Role::Other, within);
 }
 
 #[cfg(test)]

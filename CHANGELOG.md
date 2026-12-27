@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Showcase no longer says "Not played yet": a game never played has nothing at the right, and a version choice on its own sits after the game's details.
 - The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.
 - **A filter now only affects the Library**: Showcase always has every game. If the Library's filter leaves out the game you were on, the header says which one was chosen instead.
 - In the host's lobby the header no longer says who is hosting under the panel, and your own open lobby is not offered back to you.

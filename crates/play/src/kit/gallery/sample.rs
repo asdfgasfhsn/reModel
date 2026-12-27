@@ -866,6 +866,7 @@ fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Fro
             head: "You left off 2 hours ago".into(),
             line: "Today 14:02 · Revision B".into(),
             picture: Some(picture),
+            unplayed: false,
         }),
         version: Some(("1 of 3".into(), "Revision B · Prototype".into())),
         shown: 1.0,

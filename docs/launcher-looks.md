@@ -122,7 +122,8 @@ Three inks and no fourth: the kind of game says which ink does which job
 On a red ground the block behind a focus is yellow.
 
 **Cream is only behind what is read.** Showcase has the full scene, and its
-words stand on two slips of paper. Library, Together, Settings, the game page and
+words stand on slips of paper (the right one only where there is something to
+say there). Library, Together, Settings, the game page and
 the pause menu stand on navy with the same scene barely printed (land at 24%
 of the kind's ink, sun at 20%), and set their words straight on it in paper
 (`[ground]` in `look.txt`; tested to 4.5 to 1 against the brightest pixel the
