@@ -1599,7 +1599,8 @@ impl Settings {
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
-                // (A view of the old carousel launcher opens Showcase.)
+                // (The old launcher's grid opens the Library, its carousel Showcase.)
+                "view" if v == "grid" => s.launcher_view = Some(crate::library::ViewMode::Wall),
                 "view" => s.launcher_view = Some(crate::library::ViewMode::parse(v).unwrap_or_default()),
                 // (The old choice of launcher: taken out by the next save.)
                 "launcher" => {}
@@ -3546,20 +3547,21 @@ mod tests {
         assert_eq!(Settings::parse("rom = x\n").launcher_view, None);
     }
 
-    /// A file from the carousel and grid launcher loads, opens Showcase and
-    /// loses the old keys when next saved.
+    /// A file from the carousel and grid launcher loads, opens the view most
+    /// like the one it chose and loses the old keys when next saved.
     #[test]
-    fn a_classic_launcher_s_file_opens_showcase_and_is_cleaned_by_a_save() {
-        for view in ["carousel", "grid"] {
+    fn a_classic_launcher_s_file_opens_the_nearest_view_and_is_cleaned_by_a_save() {
+        use crate::library::ViewMode;
+        for (view, opens) in [("carousel", ViewMode::Channels), ("grid", ViewMode::Wall)] {
             let dir = std::env::temp_dir().join(format!("remodel-old-launcher-{view}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("play-settings.txt"), format!("launcher = classic\nview = {view}\n")).unwrap();
             let s = Settings::for_test_in(&dir);
-            assert_eq!(s.launcher_view, Some(crate::library::ViewMode::Channels), "{view}");
+            assert_eq!(s.launcher_view, Some(opens), "{view}");
             s.save();
             let text = std::fs::read_to_string(dir.join("play-settings.txt")).unwrap();
             assert!(!text.contains("launcher"), "{text}");
-            assert_eq!(Settings::parse(&text).launcher_view, Some(crate::library::ViewMode::Channels), "{text}");
+            assert_eq!(Settings::parse(&text).launcher_view, Some(opens), "{text}");
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
