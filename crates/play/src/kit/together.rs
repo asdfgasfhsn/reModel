@@ -518,7 +518,7 @@ fn shelf(
         let (on, back) = (!lit && more > 0.0 && r.right() > from, !lit && before > 0.0 && r.left() < to);
         let fades = on || back;
         let mut pen = Pen::new(ui, s, log);
-        // (Crop marks stand outside a printed row's frame.)
+        // (A printed poster's block of ink stands outside the row's frame.)
         let frame = if lit && printed { view.expand(8.0 * s) } else { view };
         let clip = frame.intersect(pen.p.clip_rect());
         let lo = if back { to.max(clip.left()) } else { clip.left() };
@@ -544,7 +544,7 @@ fn shelf(
             poster::draw(&mut pen, r, tile);
         }
         if lit && printed {
-            pen.marked(r);
+            pen.keyed(r);
         } else if lit {
             pen.outline(r.expand(2.0 * s), 4.0, 2.0, pal().accent);
         } else {

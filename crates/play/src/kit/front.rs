@@ -27,6 +27,8 @@ const WALL_AIR: f32 = 12.0;
 const LINE_H: f32 = 44.0;
 /// What the chosen tile's edge takes beside it, print's corner marks too.
 const TILE_EDGE: f32 = 20.0;
+/// What a heading's soft shade takes beside it.
+const SHADE_EDGE: f32 = 40.0;
 /// What is behind the text over a moving picture: see-through, and dark
 /// enough that the dimmest text reads over pure white (tested).
 const DIM_ALPHA: u8 = 150;
@@ -204,8 +206,13 @@ impl Kit {
                     continue;
                 }
                 ui.scope(|ui| {
-                    // (The edge of a tile grown into the margin is seen whole.)
-                    let more = if current && matches!(body, Body::Wall(_)) { TILE_EDGE * s } else { 0.0 };
+                    // (The edge of a tile grown into the margin is seen whole,
+                    // and the shade behind a heading fades out there.)
+                    let more = match body {
+                        Body::Wall(_) if current => TILE_EDGE * s,
+                        Body::Together(_) if current => SHADE_EDGE * s,
+                        _ => 0.0,
+                    };
                     ui.set_clip_rect(r.expand2(vec2(more, 0.0)).intersect(full));
                     ui.set_opacity(shown);
                     let edges = (left + dx, right + dx);

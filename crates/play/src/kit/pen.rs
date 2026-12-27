@@ -403,8 +403,7 @@ impl<'a> Pen<'a> {
     /// A printed focused picture: a keyline, the block and crop marks.
     pub(super) fn marked(&mut self, r: Rect) {
         let s = self.s;
-        self.block(r.expand(3.0 * s), 6.0 * s);
-        self.p.rect_stroke(r, 0.0, Stroke::new(3.0 * s, pal().text), StrokeKind::Outside);
+        self.keyed(r);
         let (long, gap, line) = (12.0 * s, 7.0 * s, Stroke::new(1.5 * s, pal().text));
         for (corner, out) in [
             (r.left_top(), vec2(-1.0, -1.0)),
@@ -417,6 +416,14 @@ impl<'a> Pen<'a> {
             let down = [corner.y + out.y * gap, corner.y + out.y * (gap + long)];
             self.p.line_segment([pos2(corner.x, down[0]), pos2(corner.x, down[1])], line);
         }
+    }
+
+    /// [`marked`](Self::marked) without the corner marks, for where words
+    /// stand close by.
+    pub(super) fn keyed(&mut self, r: Rect) {
+        let s = self.s;
+        self.block(r.expand(3.0 * s), 6.0 * s);
+        self.p.rect_stroke(r, 0.0, Stroke::new(3.0 * s, pal().text), StrokeKind::Outside);
     }
 
     /// The bar at a focused row's left.
