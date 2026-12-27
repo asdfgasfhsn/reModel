@@ -1170,7 +1170,7 @@ colour are pure functions with tests.
 ### Variable refresh
 
 For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Settings >
-Speed and input lag > Variable refresh (saved as `vrr = true` in the settings file, which
+Display > Variable refresh (saved as `vrr = true` in the settings file, which
 an older file without it loads as Off), or `--vrr [on|off]` for one run
 (`--vrr` alone is on; the flag is not saved). It is player-wide.
 
@@ -1945,7 +1945,7 @@ The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
 aren't there), one card a title.
 
-System > Games > **Launcher look** (`launcher_look = three-inks`): **reModel**
+System > Launcher > **Launcher look** (`launcher_look = three-inks`): **reModel**
 or **Three inks**, changed at once. Three inks draws the same launcher and
 menus flat, in navy, red, yellow and cream, with its own posters. Its horizon
 is a floor, hills and sun printed in halftone dots, in inks that change with the
@@ -1969,7 +1969,7 @@ game and choose Play together.
 It slides a step with each game, takes the colour of the game's kind (racing
 cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
 7 seconds after the last press, eases to a stop, after which it asks for no
-redraws. Settings > System > Games > **Horizon**: Moving (the default), Still
+redraws. Settings > System > Launcher > **Horizon**: Moving (the default), Still
 or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
 is still.
 
@@ -1988,7 +1988,7 @@ silent until the picture comes, but for a click in a few). A, Start, a click, a
 touch or Enter lifts the cover at once, and that press does not reach the game;
 every other press does. Opening the menu or the operator
 test mode takes the cover away, and it never stays longer than 20 seconds.
-Settings > System > Games > **Start-up screens**: Covered (the default) or
+Settings > System > Launcher > **Start-up screens**: Covered (the default) or
 Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
 have no start-up to cover. The frame each game's first picture comes at is in
 `crates/romset/src/games/first_picture.rs`; a network game is not covered.
@@ -5040,7 +5040,7 @@ follow the game's speed and cabinet lamps. Settings > Picture has their rows:
 Screen shape, and under Frame the frame, its lighting, the edge glow, frame fit and side fill.
 Screen shape is the one row that sets a shape (the same key as Settings, Picture's shape row) and the frame
 follows it. Its row's line says when what is drawn differs (a frame with no extend spans stays 4:3,
-a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Display adds
+a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Picture adds
 that sentence to the row's help. Frames for Top Skater, Rail Chase 2, Virtua Fighter 2, driving cabinets and
 light-gun games are built in and drawn by default, with a smaller picture inside them; Frame Off gives the
 full-window picture.

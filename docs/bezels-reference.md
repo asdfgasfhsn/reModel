@@ -62,11 +62,11 @@ lighting**, and the Advanced page has a Frame group with **Frame fit** and
 **Side fill**. The rows are always there and always in this order, so that on a
 pad each row is always where it was.
 
-- **Screen shape** (also first on Settings, Display): 4:3, 16:9 or Fill the
+- **Screen shape** (also under Settings, Picture): 4:3, 16:9 or Fill the
   screen, the shape of the game's picture and so of the frame ("Picture
   shapes", below). Key `wide` (`false`, `16:9`, `true`), `--aspect
   4:3|16:9|fit`. On the Picture page a line under the row says when what is drawn
-  differs; Settings, Display adds that sentence to the row's help.
+  differs; Settings, Picture adds that sentence to the row's help.
 - **Frame**: Off, Auto (the lookup in "Which frame is used"), one of the
   files found that apply to this game, or one of the built-in frames that do
   (`built-in: NAME`). Auto's value says what it found: "Auto (daytona.png)",

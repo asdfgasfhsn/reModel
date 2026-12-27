@@ -15,7 +15,7 @@ artwork with an image generator and the tools that cut, wire and check it, see
 The Picture page of the Esc menu (and of System settings, for every game) has
 a Shape and frame group with four rows, in this order:
 
-1. **Screen shape** (also first on Settings, Display): 4:3, 16:9 or Fill the
+1. **Screen shape** (also under Settings, Picture): 4:3, 16:9 or Fill the
    screen. A frame with `extend` spans widens to follow it; a line under the
    row says when what is drawn differs.
 2. **Frame**: Off, Auto, one of your frame files or a built-in frame. Auto

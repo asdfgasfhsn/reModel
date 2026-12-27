@@ -346,7 +346,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         off: false,
     };
     let rows = vec![
-        found("smooth", "In-between frames", "Speed and input lag"),
+        found("smooth", "In-between frames", "Display"),
         found("temporal", "Shimmer reduction", "Picture · Fine tuning"),
     ];
     let find = Find { query: "smooth".into(), rows };
