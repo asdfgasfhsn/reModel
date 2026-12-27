@@ -530,7 +530,7 @@ fn waiting_in_a_live_game() -> Desk {
 fn play(d: &mut Desk, frame: u64) {
     let wheel = d.force.here().unwrap().wheel.clone().unwrap();
     d.force.start();
-    d.force.frame(frame, Default::default(), true, Some(&wheel));
+    d.force.frame(frame, Default::default(), (true, true), Some(&wheel));
 }
 
 fn the_stop_button_works(d: &mut Desk, after: &str) {
@@ -673,7 +673,7 @@ fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
     for n in 1..4 {
-        d.force.frame(n, Default::default(), true, Some(&wheel));
+        d.force.frame(n, Default::default(), (true, true), Some(&wheel));
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
@@ -888,7 +888,7 @@ fn the_pause_menu_says_what_force_is_doing() {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     let play = |d: &mut Desk, wheel: &crate::wheel_force::Steering| {
         d.force.start();
-        d.force.frame(1, Default::default(), true, Some(wheel));
+        d.force.frame(1, Default::default(), (true, true), Some(wheel));
         paused(&d.force)
     };
     // (No wheel force on macOS: the row says so.)
@@ -909,7 +909,7 @@ fn force_in_a_game(d: &mut Desk) -> bool {
     d.force.leave();
     d.force.start();
     let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
-    d.force.frame(1, Default::default(), true, Some(&wheel));
+    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
     d.force.live()
 }
 

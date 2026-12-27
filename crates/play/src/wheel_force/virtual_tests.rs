@@ -259,7 +259,7 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 /// Full strength's kick, both ways armed: the frames of a driven game.
 fn frame(out: &Output, turned: f32) {
     let wheel = Some(turned);
-    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true };
+    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true, present: true };
     out.tell(|i| (i.frame, i.steer, i.paused) = (Some(f), wheel.map(|w| w / 450.0), false));
 }
 
@@ -390,7 +390,7 @@ fn v10_unplugged_and_plugged_in_again() {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             n += 1;
-            f.frame(n, told(&[0x57]), true, s);
+            f.frame(n, told(&[0x57]), (true, true), s);
             std::thread::sleep(Duration::from_millis(17));
         }
     };
@@ -440,7 +440,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
             w.shared.mute.store(true, Ordering::SeqCst);
         }
         let t = Instant::now();
-        force.frame(n, told(&[0x57]), true, Some(&s));
+        force.frame(n, told(&[0x57]), (true, true), Some(&s));
         worst = worst.max(t.elapsed());
         std::thread::sleep(Duration::from_millis(17));
     }
@@ -759,7 +759,7 @@ fn v23_another_device_at_the_path_is_refused() {
     };
     for n in 0..60u64 {
         s.position = Some(if n < 3 { 0.0 } else { 0.1 });
-        force.frame(n, told(&[0x57]), true, Some(&s));
+        force.frame(n, told(&[0x57]), (true, true), Some(&s));
         std::thread::sleep(Duration::from_millis(17));
     }
     assert!(!force.live() && w.got().is_empty(), "{:?}", w.got());

@@ -203,7 +203,8 @@ fn run(input: &mut impl BufRead, to: &mut impl Write) -> Result<(), String> {
     writeln!(to, "Wheel: {} ({})", wheel.name, path.display()).map_err(|e| e.to_string())?;
     let usb = wheel.usb.unwrap_or_default();
     let out = Output::start(move || open(&path, usb), driver, wheel.saved.tune(), None);
-    let saved = ask(&out, wheel.saved, &mut seat, input, to)?;
+    let saved = Saved { reversed: wheel.axis.map(|a| a.inverted), ..wheel.saved };
+    let saved = ask(&out, saved, &mut seat, input, to)?;
     drop(out);
     seat.keep(saved)
 }

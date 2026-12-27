@@ -84,6 +84,7 @@ struct Rig {
     /// Degrees.
     wheel: Option<f32>,
     driven: bool,
+    present: bool,
     frames: bool,
     last: Command,
 }
@@ -99,6 +100,7 @@ impl Rig {
             board: told(&[0x73]),
             wheel: Some(0.0),
             driven: true,
+            present: true,
             frames: true,
             last: Command::default(),
         }
@@ -118,7 +120,14 @@ impl Rig {
         self.ms += 1;
         self.now += MS;
         if self.frames && self.ms.is_multiple_of(17) {
-            let f = Frame { at: self.now, board: self.board, wheel: self.wheel, steps: STEPS, driven: self.driven };
+            let f = Frame {
+                at: self.now,
+                board: self.board,
+                wheel: self.wheel,
+                steps: STEPS,
+                driven: self.driven,
+                present: self.present,
+            };
             self.engine.frame(f);
         }
         if self.ms.is_multiple_of(TICK_MS) {
@@ -233,8 +242,16 @@ fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     (force, opens)
 }
 
-const READY: Saved =
-    Saved { on: true, tested: true, invert: false, strength: None, strength_auto: false, min: 0, stop: Stop::F10 };
+const READY: Saved = Saved {
+    on: true,
+    tested: true,
+    reversed: None,
+    invert: false,
+    strength: None,
+    strength_auto: false,
+    min: 0,
+    stop: Stop::F10,
+};
 
 #[test]
 fn t01_nothing_is_opened_until_everything_says_so() {
@@ -256,15 +273,15 @@ fn t01_nothing_is_opened_until_everything_says_so() {
         let (mut f, opens) = counted(cli);
         f.start();
         for n in 0..3 {
-            f.frame(n, told(&[0x54]), true, s.as_ref());
+            f.frame(n, told(&[0x54]), (true, true), s.as_ref());
         }
         assert_eq!((opens.load(Ordering::SeqCst), f.live()), (0, false), "case {i}");
     }
     let (mut f, opens) = counted(None);
-    f.frame(0, told(&[0x54]), true, Some(&base));
+    f.frame(0, told(&[0x54]), (true, true), Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), 0, "no game started");
     f.start();
-    f.frame(0, told(&[0x54]), true, Some(&base));
+    f.frame(0, told(&[0x54]), (true, true), Some(&base));
     assert_eq!(opens.load(Ordering::SeqCst), usize::from(supported()));
 }
 
@@ -438,6 +455,88 @@ fn t06_every_stop_is_quick_and_resuming_ramps() {
     }
 }
 
+/// F76: a state loaded or a reset: nothing at once, then faded in, from a
+/// board whose movement starts anew.
+#[test]
+fn t11_a_loaded_state_fades_in_again() {
+    let mut r = Rig::on(Tune::default(), 0x35);
+    let full = r.playing();
+    assert!(full != 0);
+    r.engine.restart();
+    r.run(8);
+    assert!(r.playing().abs() < full.abs() / 20, "{}", r.playing());
+    r.run(500);
+    assert!(r.playing().abs() < full.abs() * 2 / 3);
+    r.run(700);
+    assert_eq!(r.playing(), full);
+}
+
+/// F89: nobody there: out over a second, and back over one.
+#[test]
+fn nobody_at_the_pedals_fades_the_force_out() {
+    let mut r = Rig::on(Tune::default(), 0x57);
+    let full = r.playing();
+    r.present = false;
+    r.run(500);
+    assert!(r.playing() > full / 3 && r.playing() < full * 2 / 3, "{}", r.playing());
+    // (Back before it is gone: from there.)
+    r.present = true;
+    r.run(600);
+    assert_eq!(r.playing(), full);
+    r.present = false;
+    r.run(1100);
+    assert_eq!((r.playing(), r.last.state), (0, State::Stopped(Cause::Away)));
+    r.present = true;
+    r.run(200);
+    assert!(r.playing() > 0 && r.playing() < full / 2);
+    r.run(1000);
+    assert_eq!(r.playing(), full);
+}
+
+#[test]
+fn a_minute_without_pedals_or_buttons_is_nobody() {
+    let mut p = Presence::default();
+    let idle = |p: &mut Presence, frames: u32, at: u8| {
+        (0..frames).all(|i| p.frame([(at + i as u8 % 2, 0)].into_iter(), [0xff; 4]))
+    };
+    assert!(idle(&mut p, 3400, 0));
+    // A trembling pedal is nobody; a held or moved one, or a button, is.
+    assert!(!idle(&mut p, 100, 0));
+    assert!(p.frame([(8, 0)].into_iter(), [0xff; 4]));
+    assert!(idle(&mut p, 3400, 8) && !idle(&mut p, 100, 8));
+    assert!(p.frame([(8, 0)].into_iter(), [0xff, 0xfe, 0xff, 0xff]));
+    assert!(idle(&mut p, 10_000, 200), "held");
+}
+
+/// F69: a pass is for the steering as it was tested.
+#[test]
+fn a_pass_is_for_one_way_round() {
+    let passed = |reversed| Saved { reversed, ..READY };
+    assert!(passed(None).turned(Some(true)).tested && passed(Some(true)).turned(None).tested);
+    assert!(passed(Some(true)).turned(Some(true)).tested);
+    assert!(!passed(Some(true)).turned(Some(false)).tested && !passed(Some(false)).turned(Some(true)).tested);
+}
+
+/// F104: after a runaway no force until the test has been passed again, not
+/// even in the next game.
+#[test]
+fn a_runaway_takes_the_pass_back() {
+    let (mut f, opens) = counted(None);
+    f.focus(true);
+    f.start();
+    let mut wheel = steering(READY);
+    let stopped = |f: &mut Force| f.playing.as_mut().unwrap().stopped = Some(Cause::Runaway);
+    stopped(&mut f);
+    f.resume();
+    assert!(f.playing.as_ref().unwrap().stopped.is_some(), "turning it on again is not enough");
+    wheel.saved.tested = false;
+    f.frame(1, told(&[0x54]), (true, true), Some(&wheel));
+    assert!(f.status().refusal.is_some() && opens.load(Ordering::SeqCst) == 0);
+    wheel.saved.tested = true;
+    f.frame(2, told(&[0x54]), (true, true), Some(&wheel));
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn t07_no_frames_stops_it() {
     let mut r = Rig::on(Tune::default(), 0x53);
@@ -499,12 +598,12 @@ fn the_stop_key_holds_until_resumed() {
     let (mut f, _) = counted(None);
     f.start();
     f.stop_key();
-    f.frame(0, told(&[0x54]), true, Some(&steering(READY)));
+    f.frame(0, told(&[0x54]), (true, true), Some(&steering(READY)));
     assert!(!f.live());
     assert_eq!(f.status().held, Some(Cause::Key));
     f.leave();
     f.start();
-    f.frame(0, told(&[0x54]), true, Some(&steering(READY)));
+    f.frame(0, told(&[0x54]), (true, true), Some(&steering(READY)));
     assert!(!f.live(), "held over games");
     f.resume();
     assert_eq!(f.status().held, None);
@@ -512,12 +611,13 @@ fn the_stop_key_holds_until_resumed() {
 
 #[test]
 fn settings_are_kept_in_devices_txt() {
-    let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
+    let text = "os = linux\n\n[046d:c24f]\nname = G29\nwheel_force = on\nwheel_tested = yes\nwheel_tested_reversed = no\nwheel_invert = yes\nwheel_strength = 40\nwheel_min = 5\nwheel_centring = 80\n";
     let f = DeviceFile::parse(text, "linux");
     let k = f.models.values().next().unwrap();
     let want = Saved {
         on: true,
         tested: true,
+        reversed: Some(false),
         invert: true,
         strength: Some(40),
         strength_auto: false,
@@ -748,7 +848,7 @@ impl Game {
     fn frame(&mut self, byte: u8) {
         self.number += 1;
         self.board.command(byte);
-        self.force.frame(self.number, self.board, true, Some(&self.wheel));
+        self.force.frame(self.number, self.board, (true, true), Some(&self.wheel));
     }
 
     /// Turned and ramped in.
@@ -874,7 +974,14 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
     let d = device.clone();
     let out = Output::start(move || Fake::open(&d), Driver::Pid, Tune::default(), None);
     let frame = |turned| {
-        let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel: Some(turned), steps: STEPS, driven: true };
+        let f = Frame {
+            at: Instant::now(),
+            board: told(&[0x67]),
+            wheel: Some(turned),
+            steps: STEPS,
+            driven: true,
+            present: true,
+        };
         out.tell(|i| (i.frame, i.steer) = (Some(f), Some(turned / HALF_TURN)));
         std::thread::sleep(15 * MS);
     };
@@ -1183,7 +1290,7 @@ fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)
             ms += TICK_MS;
             let now = start + Duration::from_millis(ms);
             let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
-            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven });
+            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven, present: true });
             each(n, cmds, &engine.tick(now, wheel.map(|w| w / HALF_TURN)));
         }
     })
@@ -1294,7 +1401,7 @@ fn a_race_s_log_says_what_force_waits_for_and_when_it_is_first_sent() {
             assert!(from.elapsed() < Duration::from_secs(60), "{line:?} not in {:?}", LOGGED.with_borrow(Clone::clone));
             n += 1;
             game.wheel.position = Some(at);
-            game.force.frame(n, told(&[byte]), driven, Some(&game.wheel));
+            game.force.frame(n, told(&[byte]), (driven, true), Some(&game.wheel));
             std::thread::sleep(17 * MS);
         }
     };

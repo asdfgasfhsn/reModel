@@ -78,6 +78,8 @@ pub struct Frame {
     /// The game's steps from the centre to the axis' end.
     pub steps: f32,
     pub driven: bool,
+    /// Someone is at the pedals or buttons ([`super::Presence`]).
+    pub present: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +91,8 @@ pub enum Cause {
     Key,
     /// An upload failed: held until restart.
     Error,
+    /// Nobody at the pedals or buttons for a minute: until someone is.
+    Away,
     /// The centring drove the wheel to its end: held until the push test has
     /// been passed again.
     Runaway,
@@ -102,6 +106,7 @@ impl Cause {
             Cause::Silence => "no game frames",
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
+            Cause::Away => "nobody is driving",
             Cause::Runaway => "the centring drove the wheel to one side",
         }
     }
@@ -155,6 +160,8 @@ pub struct Engine {
     since: Option<Instant>,
     out: f32,
     ticked: Option<Instant>,
+    /// How far the force has faded as nobody is there, 0 to 1.
+    away: f32,
     feel: Feel,
     /// Less than [`DAMPING`], to make a wheel swing.
     #[cfg(test)]
@@ -264,8 +271,20 @@ impl Engine {
         if !f.driven || !self.armed {
             return self.stop(State::Waiting);
         }
+        // (Out over as long as it comes in. All the way out it comes back as
+        // after any stop.)
+        let faded = dt.as_secs_f32() / RAMP_IN.as_secs_f32();
+        if !f.present {
+            self.away = (self.away + faded).min(1.0);
+            if self.away == 1.0 {
+                return self.stop(State::Stopped(Cause::Away));
+            }
+        } else {
+            self.away = if self.away == 1.0 { 0.0 } else { (self.away - faded).max(0.0) };
+        }
         let since = *self.since.get_or_insert(now);
-        let ramp = (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0);
+        let ramp =
+            (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0) * (1.0 - self.away);
 
         // (A force that follows the rim needs to know where it is.)
         let Some(at) = rim.map(|r| r * f.steps).filter(|at| at.is_finite()) else { return self.stop(State::Waiting) };

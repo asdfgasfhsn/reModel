@@ -255,6 +255,7 @@ impl Force {
         let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
         let mut saved = s.saved;
         (saved.on, saved.tested) = (false, false);
+        saved.reversed = s.axis.map(|a| a.inverted);
         // (A game under the menu gives the wheel up.)
         if let Some(p) = &mut self.playing {
             (p.out, p.on) = (None, None);

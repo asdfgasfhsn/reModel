@@ -147,6 +147,9 @@ pub struct Saved {
     pub on: bool,
     /// The push test passed.
     pub tested: bool,
+    /// The steering was reversed in reModel when it did: passed for that way
+    /// round only. (None: a pass from before this was kept.)
+    pub reversed: Option<bool>,
     pub invert: bool,
     pub strength: Option<u8>,
     /// reModel put `strength` there, not the player: a new test sets it anew.
@@ -162,6 +165,7 @@ impl Saved {
         match key {
             "wheel_force" => self.on = v == "on",
             "wheel_tested" => self.tested = v == "yes",
+            "wheel_tested_reversed" => self.reversed = Some(v == "yes"),
             "wheel_invert" => self.invert = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
             "wheel_strength_auto" => self.strength_auto = v == "yes",
@@ -182,6 +186,9 @@ impl Saved {
         if self.tested {
             s += "wheel_tested = yes\n";
         }
+        if let Some(v) = self.reversed.filter(|_| self.tested) {
+            s += &format!("wheel_tested_reversed = {}\n", if v { "yes" } else { "no" });
+        }
         if self.invert {
             s += "wheel_invert = yes\n";
         }
@@ -198,6 +205,13 @@ impl Saved {
             s += &format!("wheel_stop = {v}\n");
         }
         s
+    }
+
+    /// As it counts with the steering this way round: a pass is for the way it
+    /// was tested.
+    pub fn turned(self, reversed: Option<bool>) -> Saved {
+        let same = self.reversed.zip(reversed).is_none_or(|(was, is)| was == is);
+        Saved { tested: self.tested && same, ..self }
     }
 
     /// The strength the player chose, if they did. (On Windows releases

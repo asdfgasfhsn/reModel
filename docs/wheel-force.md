@@ -69,7 +69,8 @@ around the middle, lower it.
 | Esc, the menu, photo mode, another window | stops it until you are back; it then fades in |
 
 It also stops by itself when the game stands still, when the wheel can no longer be read,
-and when the race ends. If reModel crashes the wheel should let go within about a third of a
+and when the race ends. If no pedal or button is used for a minute it fades out until one
+is. If reModel crashes the wheel should let go within about a third of a
 second: every push is started for that long only and has to be renewed. (That is how the
 systems describe it; it has not been tried on a wheel.)
 

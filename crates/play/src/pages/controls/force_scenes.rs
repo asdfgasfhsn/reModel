@@ -180,12 +180,12 @@ fn notices() -> (String, String) {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
-    d.force.frame(1, Default::default(), true, Some(&wheel));
+    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
     std::thread::sleep(Duration::from_millis(60));
-    d.force.frame(2, Default::default(), true, Some(&wheel));
+    d.force.frame(2, Default::default(), (true, true), Some(&wheel));
     d.force.stop_key();
     let stopped = d.force.take_notice().unwrap_or_default();
-    d.force.frame(3, Default::default(), true, None);
+    d.force.frame(3, Default::default(), (true, true), None);
     (stopped, d.force.take_notice().unwrap_or_default())
 }
 

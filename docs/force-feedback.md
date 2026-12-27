@@ -812,9 +812,17 @@ and 9.4), `sender.rs` (what is written and when),
   50% where 25% did, so that a game's kicks move it (our own numbers). A strength the player
   set is kept (`wheel_strength_auto` marks reModel's own).
   Force rises at 8 full forces a second at most, falls at once.
+- **The pass is for one way round**: `wheel_tested_reversed` keeps whether the steering was
+  reversed in reModel when the wheel was tested. The other way round it counts as not
+  tested. (A pass from an earlier release has no such line and stays good; the runaway stop,
+  9.4, is behind it.)
+- Nobody there: no pedal held (16 of 255 off its rest) or moved and no button changed for a
+  minute of game frames: out over a second, back over a second once there is
+  (`wheel_force::Presence`). The steering does not count: our own force can turn it.
 - No force until the window has the focus, the wheel has been turned 5 degrees since the
   game started and the race clock runs.
-- Ramped in over a second after any stop, jump or replug.
+- Ramped in over a second after any stop, jump, loaded state, reset or replug, the board's
+  movement (`Motion`) from its start; its commands come from the state.
 - Stops: pause, menu, photo mode, state load, leaving, quitting, lost focus, 150 ms
   without a game frame (judged by the output thread's clock), F10 or the stop key (until
   turned on again from the pause menu) and an upload error (until restart). No force in

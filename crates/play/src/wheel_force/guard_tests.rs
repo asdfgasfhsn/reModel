@@ -50,7 +50,14 @@ impl Loop {
         let at = self.read;
         if self.ms.is_multiple_of(17) {
             let wheel = Some(at * STEP_DEGREES);
-            self.engine.frame(Frame { at: now, board: self.board, wheel, steps: self.end, driven: true });
+            self.engine.frame(Frame {
+                at: now,
+                board: self.board,
+                wheel,
+                steps: self.end,
+                driven: true,
+                present: true,
+            });
         }
         if self.ms.is_multiple_of(4) {
             self.last = self.engine.tick(now, Some(at / self.end));

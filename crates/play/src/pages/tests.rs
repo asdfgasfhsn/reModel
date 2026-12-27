@@ -1036,7 +1036,7 @@ impl Player {
     fn play(&mut self) {
         let wheel = self.pages.wheel.here().unwrap().wheel.clone().unwrap();
         self.pages.wheel.start();
-        self.pages.wheel.frame(1, Default::default(), true, Some(&wheel));
+        self.pages.wheel.frame(1, Default::default(), (true, true), Some(&wheel));
         assert!(self.pages.wheel.live());
     }
 

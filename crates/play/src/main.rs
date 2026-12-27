@@ -5695,9 +5695,13 @@ impl Play {
             }
             let driven = wheel_force::driven(|at, n| bus.peek(at, n));
             let board = bus.drive.as_ref().and_then(|d| d.wheel()).copied().unwrap_or_default();
+            let pedals = s.game.controls.analogs.iter().filter(|a| !a.steering);
+            let pedals = pedals.map(|a| (bus.analog[a.channel as usize], a.centre));
             let force = &mut self.menu.pages.wheel;
-            wheel_fields =
-                force.frame(s.machine.frames, board, driven, found.as_ref().map(|w| &w.1)).unwrap_or_default();
+            let present = force.presence.frame(pedals, bus.inputs);
+            wheel_fields = force
+                .frame(s.machine.frames, board, (driven, present), found.as_ref().map(|w| &w.1))
+                .unwrap_or_default();
             if let Some((key, steering)) = found.filter(|_| force.take_unpassed()) {
                 let saved = wheel_force::Saved { tested: false, ..steering.saved };
                 if let Err(e) = self.joy.set_wheel(key, saved) {

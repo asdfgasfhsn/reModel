@@ -162,6 +162,41 @@ pub struct Status {
     pub force: f32,
 }
 
+/// Whether somebody is driving: a pedal held or moved, or a button, within the
+/// last minute of the game. Not the steering: our own force can turn that.
+#[derive(Default)]
+pub struct Presence {
+    /// The pedals and the buttons as they last changed, and the frames since.
+    pedals: Vec<u8>,
+    buttons: [u8; 4],
+    quiet: u32,
+}
+
+/// A minute of the game's 57.5 frames a second.
+const AWAY_FRAMES: u32 = 60 * 575 / 10;
+/// A pedal this far from its rest is held, and one that moves by so much is moved.
+const HELD: u8 = 16;
+const MOVED: u8 = 3;
+
+impl Presence {
+    /// Once a frame: where each pedal is and rests, and the button ports.
+    pub fn frame(&mut self, pedals: impl Iterator<Item = (u8, u8)>, buttons: [u8; 4]) -> bool {
+        let mut here = self.buttons != buttons;
+        self.buttons = buttons;
+        for (i, (at, rest)) in pedals.enumerate() {
+            if self.pedals.len() == i {
+                self.pedals.push(at);
+            }
+            here |= at.abs_diff(rest) >= HELD || at.abs_diff(self.pedals[i]) >= MOVED;
+            if at.abs_diff(self.pedals[i]) >= MOVED {
+                self.pedals[i] = at;
+            }
+        }
+        self.quiet = if here { 0 } else { self.quiet.saturating_add(1) };
+        self.quiet < AWAY_FRAMES
+    }
+}
+
 /// The named device that `b`'s steering is bound to, by the game's own lines
 /// or its kind of cabinet's.
 fn bound(joy: &Joy, b: &romset::Bindings) -> Option<(DeviceKey, crate::joy::source::Id, Steering)> {
@@ -424,6 +459,8 @@ pub struct Force {
     busy: Arc<AtomicUsize>,
     /// The wheel's pass is to be taken back.
     unpassed: bool,
+    /// Whether the player has gone.
+    pub presence: Presence,
 }
 
 impl Default for Force {
@@ -443,6 +480,7 @@ impl Default for Force {
             screens: Default::default(),
             busy: Arc::default(),
             unpassed: false,
+            presence: Presence::default(),
             open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
                 Box::new(move || open(&path, usb))
@@ -578,9 +616,16 @@ impl Force {
     }
 
     /// Once after each game frame: its number, what the game has told its
-    /// steering board, whether it is being driven, and the steering device.
+    /// steering board, whether it is being driven and by someone who is there
+    /// ([`Presence`]), and the steering device.
     /// Returns the fields for the `--ff-log` line, if a device is open.
-    pub fn frame(&mut self, number: u64, board: Commands, driven: bool, steering: Option<&Steering>) -> Option<String> {
+    pub fn frame(
+        &mut self,
+        number: u64,
+        board: Commands,
+        (driven, present): (bool, bool),
+        steering: Option<&Steering>,
+    ) -> Option<String> {
         let self_run = self.screens.run.is_some();
         let Force {
             cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, unpassed, ..
@@ -645,7 +690,7 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven };
+            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven, present };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
             let stopped = p.stopped;
             out.tell(|i| {

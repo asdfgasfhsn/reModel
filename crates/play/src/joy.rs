@@ -1100,7 +1100,7 @@ impl Joy {
                 usb: d.usb,
                 rotation: known.and_then(|k| k.rotation),
                 lock: WheelTuning::default().lock,
-                saved: known.map(|k| k.wheel).unwrap_or_default(),
+                saved: known.map(|k| k.wheel).unwrap_or_default().turned(axis.map(|a| a.inverted)),
                 calibrated,
                 position,
                 axis,
