@@ -1,6 +1,6 @@
 """The cabinets, one function each, and the table of games at the end.
 Each was drawn after looking at photographs and flyers of that game's own
-cabinet (GAMES says which). Nothing is traced: each is rebuilt from
+cabinet (GAMES says which, and which are a general upright standing in). Nothing is traced: each is rebuilt from
 proportions and its telling parts, in centimetres, and drawn by kit.py.
 See CABINETS.md.
 x across, y from the cabinet's back towards the player, z up."""
@@ -267,12 +267,12 @@ def von():
 
 
 # ---- the American upright, and the guns that hang on one --------------
-def sticks(c, xs=(20, 56)):
+def sticks(c, xs=(20, 56), buttons=3):
     for x in xs:
         with c.one():
             c.tube([(x - 6, 70, 101.2), (x - 6, 71, 109)], 2.2)
             c.ball((x - 6, 71, 111), 3.2)
-        for i in range(3):
+        for i in range(buttons):
             c.disc((x + 3 + i * 6, 72 + (i % 2), 100.8), (0, 0.2, 1), 2.1, fill=False, fine=True)
 
 
@@ -292,12 +292,17 @@ def coin_door(c, z0=22):
                 (x - 2.5, 64.2, z0 + 26, 1)], fill=False, fine=True)
 
 
-def upright():
+def upright(buttons=3):
     c = Cab()
     upright_body(c)
-    sticks(c)
+    sticks(c, buttons=buttons)
     coin_door(c)
     return c
+
+
+def general():
+    """A general upright, two buttons a player: for games with no cabinet of their own."""
+    return upright(buttons=2)
 
 
 
@@ -608,6 +613,7 @@ def skytargt():
 
 MUSEUM = "the International Arcade Museum's page for the game (arcade-museum.com)"
 COMMONS = 'Wikimedia Commons'
+STAND_IN = 'a stand-in, not a record of the cabinet'
 
 # game id: (title, drawing, what is drawn, where it was looked up, how sure)
 GAMES = {
@@ -666,14 +672,11 @@ GAMES = {
     'dynamcop': ('Dynamite Cop', upright, 'American upright', 'cabinet photographs, ' + MUSEUM,
                  'fairly sure: the pictures show uprights, one of them a converted cabinet'),
     'vstriker': ('Virtua Striker', upright, 'American upright', 'one cabinet photograph, ' + MUSEUM, 'fairly sure: one small picture'),
-}
-
-# games with no drawing, and why (the launcher shows none)
-NONE = {
-    'doa': ('Dead or Alive', 'no picture of a cabinet found; sold as a kit for general cabinets'),
-    'dynabb97': ("Dynamite Baseball '97", 'no picture of a cabinet found'),
-    'pltkids': ('Pilot Kids', 'no picture of a cabinet found'),
-    'zerogun': ('Zero Gunner', 'the one picture found shows a general cabinet, not one made for the game'),
+    # no cabinet of their own that we know of: a general upright with the game's stick and buttons
+    'doa': ('Dead or Alive', upright, 'general upright', 'no picture of a cabinet found; sold as a kit for general cabinets', STAND_IN),
+    'dynabb97': ("Dynamite Baseball '97", general, 'general upright', 'no picture of a cabinet found', STAND_IN + '; its bat levers are left out'),
+    'pltkids': ('Pilot Kids', general, 'general upright', 'no picture of a cabinet found', STAND_IN),
+    'zerogun': ('Zero Gunner', general, 'general upright', 'the one picture found shows a general cabinet, not one made for the game', STAND_IN),
 }
 
 WIDTHS = {'full': [1.5, 0.85, 0.55], 'small': [2.6, 1.5, 0]}

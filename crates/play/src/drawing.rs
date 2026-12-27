@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn every_built_in_drawing_reads_and_is_a_games() {
-        assert!(CABINETS.len() >= 27);
+        assert!(CABINETS.len() >= 31);
         for (set, text) in CABINETS {
             assert!(parse(text).is_some(), "{set}");
             assert!(romset::games::find(set).is_ok(), "{set}: no such game");

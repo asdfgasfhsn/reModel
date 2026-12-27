@@ -2070,10 +2070,10 @@ after you stop on a game, so stepping quickly through them starts none.
 
 Posters can be replaced by your own, chosen on the game's page (the
 **Cover** tab, see [covers](bezels-reference.md#covers)). A title is lettered onto
-reModel's own posters, and onto yours only if you ask. reModel has cabinet drawings for
-27 games (none for Dead or Alive, Dynamite Baseball 97, Pilot Kids and Zero
-Gunner, whose cabinets have no confirmed source); a game without one has its
-title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
+reModel's own posters, and onto yours only if you ask. reModel has a cabinet drawing for
+every game (a general upright for Dead or Alive, Dynamite Baseball 97, Pilot
+Kids and Zero Gunner, whose own cabinets have no confirmed source); a game
+without one would have its title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
 (`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
 replaces reModel's. The format is in `crates/play/src/drawing.rs`.
 

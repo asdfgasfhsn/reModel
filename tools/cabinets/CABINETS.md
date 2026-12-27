@@ -17,10 +17,14 @@ checking; the player draws the files itself. Never edit a `.cab.json` by hand.
 ## The rule: no confirmed source, no drawing
 
 A game gets a drawing only after someone has looked at a photograph, a flyer
-or a manual figure of **that game's own cabinet**. If none can be found, or
-the only pictures show a general-purpose cabinet the game was fitted into,
-the game gets no drawing and the launcher leaves the space out. An invented
-cabinet is worse than none.
+or a manual figure of **that game's own cabinet**. An invented cabinet is
+worse than none.
+
+One exception: a stick-and-button game with no cabinet of its own that we
+know of gets the **general upright** (`upright`, or `general` with two buttons
+a player) and is listed as a stand-in below. It shows no feature that would
+claim to be the game's own. Any other game without a source gets no drawing
+and the launcher leaves the space out.
 
 ## Finding and looking at sources
 
@@ -140,8 +144,9 @@ Games that share a cabinet get identical files, one per game id.
 
 ## Adding a cabinet for a new game
 
-1. Find and look at pictures of the game's own cabinet (above). None: stop,
-   and add the game to `NONE` in `cabs.py` with the reason.
+1. Find and look at pictures of the game's own cabinet (above). None: a
+   stick-and-button game gets the general upright, listed as a stand-in; for
+   any other, stop.
 2. If it shipped in a cabinet that is already drawn (the American upright,
    for one), add a line to `GAMES` pointing at that function. Done.
 3. Otherwise write one function in `cabs.py` that returns a `Cab`. Start from
@@ -194,11 +199,13 @@ also came as single-seat or deluxe cabinets; the twin is drawn because it is
 the one in the pictures. Hand guns are drawn over life size so that they
 still read when small.
 
-### No drawing
+### Stand-ins: a general upright
+
+Not a record of how these games were sold.
 
 | Game id | Title | Why |
 |---|---|---|
-| `doa` | Dead or Alive | No picture of a cabinet found; sold as a kit for general cabinets |
-| `dynabb97` | Dynamite Baseball '97 | No picture of a cabinet found |
+| `doa` | Dead or Alive | No picture of a cabinet found; sold as a kit for general cabinets. Three buttons, the same drawing as Virtua Fighter 2 |
+| `dynabb97` | Dynamite Baseball '97 | No picture of a cabinet found. The bat levers the game reads are left out: how they looked is not known |
 | `pltkids` | Pilot Kids | No picture of a cabinet found |
 | `zerogun` | Zero Gunner | The one picture found shows a general cabinet, not one made for the game |
