@@ -102,7 +102,7 @@ fn mount(p: &Painter, r: Rect, s: f32, strength: f32) {
     p.rect_stroke(paper, 0.0, Stroke::new(1.5 * s, c.panel_edge.gamma_multiply(strength)), StrokeKind::Outside);
 }
 
-/// Print's words: on a slip of paper, with the wait along its foot.
+/// Print's words: on a slip of paper, with the wait along its foot, inside.
 fn slip(p: &Painter, full: Rect, s: f32, words: &Words) {
     let c = pal();
     let ink = |colour: Color32| colour.gamma_multiply(words.strength);
@@ -113,10 +113,12 @@ fn slip(p: &Painter, full: Rect, s: f32, words: &Words) {
     p.rect_stroke(r, 0.0, Stroke::new(1.5 * s, ink(c.panel_edge)), StrokeKind::Inside);
     p.galley(r.center() - g.size() / 2.0, g, ink(c.text));
     if let Some(part) = words.line {
-        let track = Rect::from_min_max(pos2(r.left(), r.bottom()), pos2(r.right(), r.bottom() + 5.0 * s));
-        p.rect_filled(track, 0.0, ink(c.floor));
+        // (Within the keyline, on the paper: the ground has every ink.)
+        let foot = r.shrink(1.5 * s);
+        let track = foot.with_min_y(foot.bottom() - 5.0 * s);
+        p.rect_filled(track, 0.0, ink(c.well));
         let done = track.with_max_x(track.left() + track.width() * part.clamp(0.0, 1.0));
-        p.rect_filled(done, 0.0, ink(c.floor_line));
+        p.rect_filled(done, 0.0, ink(c.block));
     }
 }
 
