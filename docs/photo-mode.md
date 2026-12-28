@@ -281,7 +281,7 @@ Supersampling and memory: as many times the photo's size a side (up to
 4) as keeps the drawn picture under about 36 million pixels, within the
 GPU's largest texture and within a budget of about 1.4 GB. The photo pass
 keeps about 28 bytes a drawn pixel (measured with the driver allocator's
-report on an RTX 2080 SUPER: the picture, its depth and depth test, the 3D
+report on an NVIDIA desktop GPU: the picture, its depth and depth test, the 3D
 layer and its depth buffer, the 16-bit float picture the look works on, the
 bloom chain), 8 more each with the HUD and with motion blur (their
 pictures and the sum). 1080p is drawn at 4x (7680x4320), 1440p at 3x, 4K at
@@ -308,7 +308,7 @@ the budget allows, then 1x alone. A photo fails only if even that does not
 fit. The draw runs in a wgpu error scope, so an out-of-memory error is
 caught and not the player's panic.
 
-Measured (2026-11-17, RTX 2080 SUPER 8 GB, Vulkan, daytona, `res=4k`; the
+Measured (2026-11-17, an NVIDIA desktop GPU with 8 GB, Vulkan, daytona, `res=4k`; the
 desktop held 6.3 GB of the 8 GB before the player started): before, a 4K
 photo drew at 7680x4320 with 4x MSAA (16 samples a pixel; the multisampled
 colour and depth alone 1 GB, 1.8 GB or more with the rest) and failed with
@@ -372,7 +372,7 @@ pictures looked at):
 
 ## Costs
 
-Measured on the development machine (16-core desktop, RTX 2080 SUPER):
+Measured on the development desktop:
 
 - **History, while playing**: a save state every 60 frames, 2.4 to 3.9 ms
   on the game's thread (`topskatr`, `lastbrnx`, `stcc`; 10 to 12 ms on a

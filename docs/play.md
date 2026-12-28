@@ -967,7 +967,7 @@ targets, for measuring. Photo mode is not changed: it draws a cached
 picture and does no GPU work to keep up. *Unconfirmed:* that this is what the
 reporter on a real display saw.
 
-What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
+What it did (60 Hz display, 1280x720 window, the development desktop, interpreted
 i960, native geometrizer, coin-start runs, mean of the status lines from
 45 to 66 s, with a build that never drops run-ahead, for measuring; Original is the defaults,
 heavy is `--temporal taa --shading pixel --shading-fine on --bloom 50`):
@@ -1640,8 +1640,8 @@ when the setting changes or the game starts (`Renderer::warm`,
 once, side by side, and the rest at the draw after; a draw that needs one
 sooner waits for that build and does not start a second. With a cold
 driver cache `srallyc`'s first lit frame (1363 of the coin-start run)
-took 158 to 525 ms to draw on an Iris Xe and 363 to 449 ms on an RTX
-A2000, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
+took 158 to 525 ms to draw on a laptop's integrated GPU and 363 to 449 ms on its
+NVIDIA one, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
 offers one only on Vulkan, whose drivers keep their own (a second start
 builds everything in 1 to 7 ms here).
 
@@ -1660,8 +1660,8 @@ frame; see "Drawing a repeat"). The draw times
 are then those of a draw with warm caches on an idle GPU: not what a
 vsynced 4K window pays when the GPU is the slower side.
 
-What it costs (Top Skater in a race, an 1800x1350 window, Ryzen 7 3700X and
-RTX 2080 Super under `REMODEL_PRESENT=immediate`; ms of the draw thread per
+What it costs (Top Skater in a race, an 1800x1350 window, the development
+desktop under `REMODEL_PRESENT=immediate`; ms of the draw thread per
 draw, medians of a minute's `draw phases` lines, the machine shared with
 other work, so a few tenths either way). About 87% of those draws repeat a
 game frame, which is what a window drawing far faster than the game does,
@@ -1786,7 +1786,7 @@ builds, `warm=off` leaves the pipelines to the first draw that needs them
 and `csv=FILE` keeps every frame.
 
 GPU milliseconds a frame, frames 2400 to 3000 of the scripted runs, 1080p,
-Default settings, on a laptop's Intel Iris Xe (a shared machine, whose GPU
+Default settings, on a laptop's integrated GPU (a shared machine, whose GPU
 clock moves with its load: compare the two columns, not the games), before and after the texture filter stopped
 reading each texel's word twice (the same pictures, bit for bit):
 
@@ -1801,11 +1801,11 @@ from 2400): Default 6.1 (720p 3.0, 1440p 10.4, 4K 14.6), 75% internal
 resolution 2.4, 50% 1.6, Sharp 5.3, the former CRT style 8.5, Smooth modern 12 to 14, Comic
 15.5. So on an integrated GPU of this kind Default holds 60 at 1080p, Smooth
 modern and Comic are at the limit, and a lower internal resolution is
-what buys room. An RTX A2000 laptop GPU takes 0.6 ms for Default and 2.0
+what buys room. An NVIDIA laptop GPU takes 0.6 ms for Default and 2.0
 for Smooth modern or Comic. `make perf-check` measures the same on another
 machine (`docs/usage.md`, "Performance check").
 
-The screen filters on an RTX 2080 SUPER, `daytona` frames 2400 to 2700 with
+The screen filters on an NVIDIA desktop GPU, `daytona` frames 2400 to 2700 with
 4x anti-aliasing and mipmaps, each picture drawn 10 times running
 (`draws=10`, so the GPU does not drop its clock between), GPU milliseconds a
 draw, the median of three runs:
@@ -1848,8 +1848,8 @@ frame:
 Drawing is extra, once per shown frame whatever the run-ahead: 2 to 4.6
 ms (Original, the three games) and 8 to 10.5 ms (4 to 8 sample
 anti-aliasing 8, temporal anti-aliasing and fine pixel shading), on the
-same thread as the emulation (a `--run-ahead 0` player run on an RTX
-2080 Super, default window; the figure includes waiting for
+same thread as the emulation (a `--run-ahead 0` player run on an NVIDIA
+desktop GPU, default window; the figure includes waiting for
 the GPU). With the heavy settings `srallyc` needs 7.7 + 8 ms before
 run-ahead adds anything, which is why the player drops run-ahead there.
 (That was before the draw thread: now the drawing runs alongside the
@@ -2619,7 +2619,7 @@ only, in one process and over loopback.
 
 ### What link play costs
 
-Measured on the development machine (16 threads, RTX 2080 Super; the machine
+Measured on the development desktop (the machine
 was shared with other work, load average 3 to 10, so read the milliseconds as
 within about 1 ms), Sega Rally, JIT, coin-start script into a race, status
 lines of the last 15 seconds of a 4,300 frame run (frames 3,100 on are the
@@ -5356,7 +5356,7 @@ changes. GPU memory, threads and open files go up and down without a trend. A ru
 few minutes sees only the rise. daytona was run for 15 minutes only, where its
 growth was still slowing; other games and drivers were not measured.
 
-*Result (2026-12-06, an RTX 2080 SUPER on NVIDIA's Vulkan driver, Hyprland on
+*Result (2026-12-06, an NVIDIA desktop GPU on NVIDIA's Vulkan driver, Hyprland on
 Wayland, the JIT on):* no hang, crash or panic. 40 runs and about 16,000
 changes: 250 ms apart, 60 s each, three seeds of srallyc, daytona, topskatr,
 vf2, vcop2 and lastbrnx (4,000 changes); 50 ms apart, 45 s each, two seeds of

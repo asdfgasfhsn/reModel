@@ -643,7 +643,7 @@ couldn't; at full size the same machinery is anti-aliasing.
 
 **What it costs.** GPU time per frame (`temporal-check SEQ --bench 30`:
 30 frames with 3D, each drawn 8 times, wall time of a `present` into an
-offscreen target, waited for; medians in ms; NVIDIA RTX A2000 Laptop,
+offscreen target, waited for; medians in ms; an NVIDIA laptop GPU,
 Vulkan). Measured before the clip slack and the C = 0.75 cubic went in
 and not measured again since; neither adds work to the default path (the
 cubic uses the same 5 taps, and the sharpening and inspection passes run
@@ -678,7 +678,7 @@ supersampled plain frame (mean difference per channel; lower is better;
 in brackets the share of pixels over 16 levels). `naive` is the plain
 frame drawn at that scale and enlarged bilinearly. The last column is the
 frame-to-frame change of still 3D pixels (reprojected, outside blended
-checkerboard, over every frame), off against TAA; lower is steadier. GPU: the RTX A2000. Measured with the clip slack and the
+checkerboard, over every frame), off against TAA; lower is steadier. GPU: the same laptop's. Measured with the clip slack and the
 C = 0.75 cubic, and again with the thin-polygon handling (2026-11-11:
 `topskatr`'s race gained 0.03-0.06, TAA's still-pixel change there rose
 1.33 to 1.37, the other sequences moved by at most 0.01; `topskatr`
@@ -871,7 +871,7 @@ it fits the output poorly: no coverage alpha, colours from the games'
 lookup tables rather than linear light, and several 3D windows with no
 single camera.
 
-(The development machine's RTX 2080 Super supports DLSS upscaling and Ray
+(The development desktop's NVIDIA GPU supports DLSS upscaling and Ray
 Reconstruction, not frame generation, which needs a 40-series card.)
 
 ### Model replacement
@@ -1085,7 +1085,7 @@ pixels of untextured lit polygons; H, I cost and counts. Unit tests
 without ROMs in `model2::light`, `model2::raster` (including
 `fine_levels_blend_adjacent_columns`, `fine_levels_draw_between_columns`)
 and the GPU's `shading_off_path_and_lit_pipelines`. Results of the last
-run (2026-11-11, all 18 games, 21 frames each, RTX A2000 Laptop):
+run (2026-11-11, all 18 games, 21 frames each, an NVIDIA laptop GPU):
 
 - `vertex`, `pixel`, `vertex` with finer levels and `pixel` with finer
   levels: 72 of 72 runs pass (A, B, D, E, G, J; J 0 pixels everywhere).
@@ -1330,7 +1330,7 @@ nothing the machine does, and no state hash. The filter's GPU time is
 measured with timestamp queries where the device has them (a few frames
 behind). Tests: `screen_tests.rs` (needs a GPU).
 
-Cost on an integrated GPU (Intel Iris Xe, 1920x1080), in million GPU cycles
+Cost on a laptop's integrated GPU (1920x1080), in million GPU cycles
 a draw, not milliseconds, since its clock wanders: Off 0.31, the former CRT
 look 1.57, Arcade CRT 1.43, Studio CRT 1.38, Lines only 1.23, Game pixels
 1.09. All run at full speed there.
@@ -1375,7 +1375,7 @@ snapshots have none (like anisotropic filtering).
   (`gpu::temporal_supported`): without them the row isn't offered and the
   renderer clamps it to off. WebGPU has them.
 - **Cost** (`temporal-check SEQ --bench 30`, wall time of a `present`,
-  mean ms, RTX 2080 SUPER, Vulkan, bloom at 50%; `sgt24h` / `srallyc`):
+  mean ms, an NVIDIA desktop GPU, Vulkan, bloom at 50%; `sgt24h` / `srallyc`):
 
 | | off | bloom | MSAA 4x | 4x + bloom | TAA | TAA + bloom |
 |---|---|---|---|---|---|---|
@@ -1494,7 +1494,7 @@ byte for byte the same).
 - **Browser:** these are WGSL passes in the shared renderer and run in
   WebGPU unchanged (rg32uint and r32float are renderable in core WebGPU);
   the web build has no look file or picker yet, so it draws none.
-- **Cost** (RTX 2080 SUPER, Top Skater frame 3600, 1858 polygons, pack on,
+- **Cost** (an NVIDIA desktop GPU, Top Skater frame 3600, 1858 polygons, pack on,
   4x MSAA, time per draw without read-back, `make look-render
   LOOK_OPTS="--bench 30"`, which draws as the player does: RAM unchanged
   between draws): toon and halftone alone nothing measurable; the ID and
