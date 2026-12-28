@@ -2343,7 +2343,8 @@ the joined line goes by the third its centre is in, so its words are not pulled
 apart when they fall in different thirds. A line across the whole screen has its
 centre in the middle and stays put. A taller piece (two stacked lines, a gauge,
 a frame) takes a word beside it only across at most two blank cells, and two
-tall pieces never join. A table keeps its columns: when joining would leave two
+tall pieces never join. A label in the space inside a taller panel, in the panel's
+colours, goes with the panel (`topskatr`'s "Total Score"). A table keeps its columns: when joining would leave two
 pieces of one column (one above the other, overlapping across, at most three
 blank rows apart) in different thirds although each alone was in the same
 third, as in `daytona`'s ranking where a row scrolling in is cut short, those

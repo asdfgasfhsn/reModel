@@ -120,7 +120,10 @@ impl Band {
         };
         let sliding = ramp(self.middle as f32 / 2.0);
         let from = self.from as f32;
-        view.pad * (from + (sliding - from) * self.begun as f32 / BEGIN as f32)
+        let thirds = from + (sliding - from) * self.begun as f32 / BEGIN as f32;
+        // (The right third's shift is [`third_offset`]'s, rounded up.)
+        let right = (2.0 * view.pad).ceil() - view.pad;
+        view.pad * thirds.min(1.0) + right * (thirds - 1.0).max(0.0)
     }
 
     /// [`Band::offset`] for what would have the shift `standing`, which it

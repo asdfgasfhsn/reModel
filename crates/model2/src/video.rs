@@ -2855,6 +2855,14 @@ fn join_by_style(
             let stacked =
                 stacks && b.2 > a.3 && b.2 - a.3 - 1 <= COLUMN_GAP && 2 * over >= (a.1 - a.0 + 1).min(b.1 - b.0 + 1);
             let pair = mirrored(boxes[i], boxes[k]);
+            // A label in a panel's own style, in the space inside it.
+            let inside = stacks && !tall(i) && tall(k) && {
+                let within = a.0 >= b.0 && a.1 <= b.1 && a.2 >= b.2 && a.3 <= b.3;
+                within && b.1 - b.0 < FULL_WIDTH_CELLS
+            };
+            if inside && colour_share(&ink.piece(&pieces[i]), &ink.piece(&pieces[k])) >= STACK_SHARE {
+                join_groups(&mut group, i, k);
+            }
             if stacked || pair {
                 for p in [i, k] {
                     colours[p].get_or_insert_with(|| ink.piece(&pieces[p]));
@@ -3182,14 +3190,16 @@ fn join_text_lines(
 
 /// Where the extended layer puts original game pixel x for a HUD element
 /// centred at game x `mid` (edges): `x + offset`, whole pixels. Left third
-/// 0, right third `2 * pad`, middle `pad`. The tile HUD and the polygons
+/// 0, right third `2 * pad` (rounded up, so that what ends at the screen's
+/// side covers the layer's last column: rounded down it left a line of the
+/// scene beside `topskatr`'s credits at 1920x1080), middle `pad`. The tile HUD and the polygons
 /// that go with it (`HudLayout::anchor`) both take it from here, so a
 /// polygon frame and the tiles round the same way and stay together.
 fn third_offset(view: &View, mid: f32) -> usize {
     match third_of(mid) {
         0 => 0,
         1 => view.pad.round() as usize,
-        _ => (2.0 * view.pad).round() as usize,
+        _ => (2.0 * view.pad).ceil() as usize,
     }
 }
 
@@ -3886,7 +3896,7 @@ mod tests {
         let mut view = View::new(768, 16.0 / 9.0, Hud::Edges);
         view.hud_element_windows = 1 << SCREEN_POLYS;
         // The tile HUD's effective shift for the right third: whole pixels.
-        let pad = (2.0 * view.pad).round() - view.pad.round();
+        let pad = (2.0 * view.pad).ceil() - view.pad.round();
         // A map on the right, its marker and an outline piece; a scene
         // polygon of the same place and a textured depth-0 one.
         let mut p = vec![
@@ -4123,7 +4133,7 @@ mod tests {
         let split = hud_elements(&hud, &view);
         assert_eq!(split.len(), 2);
         // Both are in the right third: each goes out by 2 * pad.
-        assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).round() as usize));
+        assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).ceil() as usize));
     }
 
     /// A split far outside the screen is clamped, not indexed past the grid.
@@ -4173,7 +4183,7 @@ mod tests {
         assert!(low.0.contains(&(30 * CELLS_X + 50)));
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
         // Text that runs across the column (a title) is not cut: with a
         // cell of it in the column, the pieces stay one element.
         let mut crossing = hud.clone();
@@ -4214,7 +4224,7 @@ mod tests {
         let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
         let els = hud_elements(&hud, &view);
         assert_eq!(els.len(), 1);
-        assert_eq!(els[0].1, (2.0 * view.pad).round() as usize);
+        assert_eq!(els[0].1, (2.0 * view.pad).ceil() as usize);
     }
 
     /// A table (Daytona's ranking: rank, name, time in columns) keeps its
@@ -4267,7 +4277,7 @@ mod tests {
             }
         };
         let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
-        let (mid, far) = (view.pad.round() as usize, (2.0 * view.pad).round() as usize);
+        let (mid, far) = (view.pad.round() as usize, (2.0 * view.pad).ceil() as usize);
         let shifts = |hud: &Vec<Option<[u8; 3]>>, view: &View| -> Vec<usize> {
             let mut v: Vec<usize> = hud_elements(hud, view).iter().map(|e| e.1).collect();
             v.sort();
@@ -4466,6 +4476,28 @@ mod tests {
         // Two lines are no table: a race's labels on both sides.
         let two = [([2, 8, 2, 3], RED), ([2, 8, 8, 9], RED), ([50, 58, 2, 3], RED), ([50, 58, 8, 9], RED)];
         assert_eq!(word_moves(&two), [-1, -1, 1, 1]);
+    }
+
+    /// A label inside a panel, in its style, goes with it: `topskatr`'s
+    /// "Total Score", four cells from a total in another colour that hangs
+    /// under the rows above. One in other colours stays on its own.
+    #[test]
+    fn a_label_inside_a_panel_goes_with_it() {
+        let panel = [([3, 40, 12, 17], RED), ([28, 40, 18, 23], GOLD)];
+        let with = |c| word_moves(&[panel[0], panel[1], ([3, 23, 21, 22], c)]);
+        assert_eq!(with(RED), [0, 0, 0]);
+        assert_eq!(with(BLUE), [0, 0, -1]);
+    }
+
+    /// What stands at the screen's right side reaches the last column of a
+    /// wide picture, at any shape: no line of the scene beside it.
+    #[test]
+    fn the_right_side_is_covered_at_every_shape() {
+        for w in (1300..2600).step_by(7) {
+            let view = View::new(720, w as f32 / 720.0, Hud::Edges);
+            let last = view.hud_x((view.width as f32 - 0.5) / view.sx) as usize;
+            assert!(last < WIDTH + third_offset(&view, 480.0), "{w}: column {last}");
+        }
     }
 
     /// Two panels that mirror each other close to the middle are a pair
@@ -4821,7 +4853,7 @@ mod tests {
         assert_eq!(els.len(), 2);
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
     }
 
     /// Text that crosses the split column (a message under the gauge)
@@ -4850,7 +4882,7 @@ mod tests {
         let els = hud_elements(&hud, &view);
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(5 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
     }
 
     /// The radar's polygons (the dark square, the map) move by exactly what
