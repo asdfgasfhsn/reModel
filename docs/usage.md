@@ -134,6 +134,7 @@ make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby
 make wheel-test            # steering wheel push test (experimental, Linux only): the wheel moves by itself; needed before --wheel-force (docs/play.md, "Wheel force")
 make virtual-wheel-test    # wheel force's device tests on a virtual wheel made through uinput (never a real one)
 make wheel-rom-test        # wheel force against indy500 itself (needs the ROM)
+make wheel-sim             # wheel force on made-up wheels let go, held, reversed and driven, against its limits (docs/force-feedback.md, 9.4)
 make wheel-replay LOG=FILE # an --ff-log of indy500 through the mapping and a made-up wheel
 make joy-dump              # print every raw event of the connected controllers (wheels and pedals included) with native code and value for JOY_SECS= seconds (default 20), no game and no window (docs/play.md, "Controller check")
 make joy-replay DUMP=FILE GAME=daytona  # play with a joy-dump's controllers as if they were connected (docs/play.md, "Wheels, pedals and other devices")

@@ -28,8 +28,9 @@ As first built:
   test is refused; reading the axis through DirectInput checks that the steering still arrives. In a game
   it is kept through a short silence and given back on a pause, a lost focus, a stop or leaving; the test
   keeps it throughout; autocentre comes back when it is closed. Strength starts at 5% and centring at 0.
-- A swing halves the force until the game is left; the detector takes a wheel of unset rotation to turn 900
-  degrees (arming takes it as 270).
+- A swing fades the force out until the wheel is calm, and so does a run outwards or a wheel that lies still: one
+  rule that goes by the movement alone and does not tell a weaving hand from a swing
+  ([force-feedback.md](force-feedback.md), 9.3 and 9.4, with what it misses). Arming takes a wheel of unset rotation as 270 degrees.
 - Two connected wheels of one model: neither gets force.
 - The push test never passes on the axis alone: a push that moved the axis and was not felt is repeated.
 - The virtual wheel carries a G29's ids where the player checks them (its name says it is a test).

@@ -752,6 +752,8 @@ and wrote [force-feedback-spec.md](force-feedback-spec.md); the implementer saw 
 spec (with our repo, official documents and the source of the `evdev` and `windows`
 crates); a third agent checked for copying.
 
+The projects in this table are those read for the **first build** (2026-12-25), not for section 9:
+
 | Project | Version | Licence |
 |---|---|---|
 | Linux kernel (input and HID drivers, uapi headers, documentation) | commit 569b416e5104 | GPL-2.0, most files or-later; uapi headers with the syscall note |
@@ -772,8 +774,7 @@ Other games and macOS get no wheel force; pad rumble is as before. Nothing touch
 emulation: the state hashes are the same with it on (`make wheel-rom-test`).
 
 **Pieces** (`crates/play/src/wheel_force/`): `feel.rs` (the board's motor to a
-force, section 9.2), `engine.rs` (limits and stops), `swing.rs` and `runaway.rs` (sections 9.3
-and 9.4), `sender.rs` (what is written and when),
+force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 and 9.4), `sender.rs` (what is written and when),
 `output.rs` (a thread of its own makes every call on the device), `evdev.rs` (Linux, the
 `evdev` crate), `device.rs` (which wheels, and their settings), `push_test.rs` and
 `cli.rs`.
@@ -794,8 +795,7 @@ and 9.4), `sender.rs` (what is written and when),
   (Strength - floor) x, floor the strength it stayed still at, 15% and a third of Strength at
   most, with the lowest of x fading from nothing (section 9.2). A "minimum force" like
   this is what simulator guides advise for these wheels (below); theirs are opinions, not
-  measurements. It is never over Strength, is ramped with it, and is left out once the wheel
-  was found to swing by itself. A wheel that
+  measurements. It is never over Strength and is ramped with it. A wheel that
   moved at the first push (15%), was never read, or answered inconsistently gets none.
   A wheel passed before this has none until it is tested again.
 - A push counts as sent once it reached its strength without the wheel being lost, and is
@@ -818,8 +818,8 @@ and 9.4), `sender.rs` (what is written and when),
   Force rises at 8 full forces a second at most, falls at once.
 - **The pass is for one way round**: `wheel_tested_reversed` keeps whether the steering was
   reversed in reModel when the wheel was tested. The other way round it counts as not
-  tested. (A pass from an earlier release has no such line and stays good; the runaway stop,
-  9.4, is behind it.)
+  tested. A pass without that line, from an earlier release, counts for steering that is not
+  reversed.
 - Nobody there: no pedal held (16 of 255 off its rest) or moved and no button changed for a
   minute of game frames: out over a second, back over a second once there is
   (`wheel_force::Presence`). The steering does not count: our own force can turn it.
@@ -843,7 +843,7 @@ and 9.4), `sender.rs` (what is written and when),
   game has been paused (armed by a turn and faded in, as at any start).
 - The wheel's own autocentre is off while we play. A marker file (`wheel-autocentre` in the
   data folder), left before that, has the next start put it back for a killed player.
-- The swing guard and the runaway stop: sections 9.3 and 9.4.
+- The guard against a wheel that swings, runs away or is not moved: sections 9.3 and 9.4.
 - A wheel with force gets no pad rumble. Gain is never written.
 
 **Our own choices**, beyond or short of the spec (its own list is at its top):
@@ -865,7 +865,7 @@ and 9.4), `sender.rs` (what is written and when),
 
 **Testing**: `make test` (recorder and made-up wheel), `make virtual-wheel-test` (a
 virtual device: profiles, unplugging, a hung and a killed player, `gilrs` beside it),
-`make wheel-rom-test` (the game itself), `make wheel-replay LOG=FILE`.
+`make wheel-rom-test` (the game itself), `make wheel-sim` (9.4), `make wheel-replay LOG=FILE`.
 
 **Not done**: other games, and everything only a wheel can settle.
 
@@ -915,6 +915,8 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   off, the page says the wheel may pull by itself and that the cap is of what reModel
   sends.
 - If DirectInput cannot read the wheel's position for 1 s, off until restart.
+- Only its X axis is read, so a wheel that steers by another axis than its first gets no force. That the first
+  axis reModel numbers is X on every wheel is unconfirmed.
 - Steering check: DirectInput's own reading of the axis is compared with the steering
   reModel reads (`gilrs`, Windows.Gaming.Input). If the first turns a tenth of its half
   range while the second stays exactly where it was for half a second, the wheel is
@@ -965,8 +967,8 @@ out. No chip file is needed or read.
 
 **Where the figures come from.** Which bytes a game sends, when and for how long is from
 our own recordings. What the board makes of a byte is **second-hand and unconfirmed**: it
-comes from a checked list of facts, not from a manual, and nobody has measured a board
-with us. Where our recordings support a reading, the table says so; for strengths, curves
+comes from a checked list of facts that a separate reader found in other people's programs, not
+from a manual, and nobody has measured a board with us. Where our recordings support a reading, the table says so; for strengths, curves
 and times they are silent.
 
 **Units.** Motor power runs from -63 to +63, plus is right (clockwise). A *step* is one
@@ -1024,7 +1026,8 @@ DirectInput's state of the taken wheel. It is read by the wheel's own calibratio
 centre, inversion), without the noise band and the player's dead zone and curve. If it
 differs from the player's reading by more than 15% of the turn for a second, it is another
 axis (a mapping between the two, say): the thread then goes by the player's until the wheel
-is opened again, and the log says so. The game never sees this reading; its own byte is made
+is opened again, and the log says so. The same if, three times running, the player's has moved by 3% of the
+turn and the device's went the other way or hardly at all. The game never sees this reading; its own byte is made
 as before. `--ff-log` has it as `rim=`.
 
 With a reading of its own, Linux now has Windows' two stops as well: steering that no longer
@@ -1064,79 +1067,93 @@ is enough; -: not up to 25%), at 50% strength, by the friction as a part of 2.2 
 A G29 whose owner reported to us stood still at 15% of its force and moved at 25%, so gear
 drives are taken to be at the right end [one wheel; the delays are guesses, no wheel has been
 measured]. A floor is only as high as the friction it stands for, which is what
-makes it safe. Wheels with less friction than 10% are the swing guard's business. A floor of a
+makes it safe. Wheels with less friction than 10% are the guard's business (9.3). A floor of a
 sixth of the strength behaves as 8% does; a rise of the whole strength in 30 ms changes nothing.
 
 Tests: `feel::tests` (the curve; `t09_...` prints the whole table, for `0x30` and the strengths 60 and 100%
 too).
 
-### 9.3 The swing guard
+### 9.3 The guard
 
-`wheel_force::swing`. A pull to the middle that arrives late can keep a let go wheel swinging.
-Damping ends that for a wheel with some friction; the guard is for the rest.
+`wheel_force::guard`, one rule: **if the wheel keeps swinging from side to side, runs away outwards
+while the force pushes it outwards, or lies still under force where nobody holds it, the force fades out and the
+player is told why.** It goes by the rim's movement and the force alone. It does not try to tell a
+hand from the motor and never turns the force round to find something out. So it also cuts the
+force of a driver who weaves hard; a cut too many was preferred to a miss.
 
-**It cannot be told by watching.** A hand that weaves evenly against the pull moves the rim
-exactly as a free rim of some weight would swing on it, and we do not know the rim's weight (the
-push test is done with hands on it). So the guard asks:
+| Cut | When | Back |
+|---|---|---|
+| Swings | the rim turned back at least 4 steps (5 degrees) out on one side of the middle, then the other: 3 turns or more, each within 3 s of the last, over 2.5 s or more (5 s if one of them was under 7 steps out). Only while the board does nothing but pull to its middle | slower than 40 steps a second for 1 s |
+| Runs | outwards against the pull over 4 stretches of 17 steps, each at least 1.12 times quicker than the one before | the same, and no longer beyond the lock or near the end |
+| Lies still | under 5% of force or more: beyond the game's lock by 8 steps, within 2 steps for 1 s; in the last tenth of the axis, within 2 steps for 6 s; elsewhere a reading that does not change at all for 5 s | the same, and moved |
 
-1. The rim has gone from one side to the other, both ends 5 steps (6 degrees) out or more. A free rim is
-   fitted to that half swing: its weight, friction (12% at most) and delay (80 ms at most). If
-   none explains it (93%), it was a hand.
-2. Otherwise a brake is added to the force, 60% of the strength at most, for part of the
-   next half swing. A free rim slows by just what the brake takes from it. A hand goes on as it
-   meant to: found a quarter off that course, it is a hand, and is not asked again for 10 s, then
-   20, 40, 80 while the weaving goes on.
-3. A free rim: for 1.5 s, and half a second after each wide turn, the board's force is halved,
-   the floor left out and the brake kept on at what stills a rim of that weight. A rim that gains speed with nothing
-   of ours that way is in someone's hands: ended at once.
-4. After that the floor stays out and a brake of 25% of the strength for each 100 steps a second,
-   at most, stays in until the game is left or a hand is found.
+Out over 0.15 s for swings and 0.03 s for the others; back in over 1 s. **Three** cuts for swings, each within
+60 s of the one before: off until the player turns it on (pause, Wheel force) or the next game. A
+**second** run in a game: off for good, and the push test's pass is taken back. A middle that the board moves starts the
+counts again.
 
-It runs only while the board does nothing but pull to its centre. `play.log` says each time it
-acted, `--ff-log` has `guard=TESTS/ACTIONS`.
+What the player sees: "Wheel force faded out: the wheel kept swinging. It comes back once it is
+calm." once for each kind in a game, "Faded out: ..." on the Wheel force page while it lasts, and a
+notice when it stays off. `play.log` has every cut, `--ff-log` has `cuts=SWINGS/RUNS/STILL` and `tick_ms=`.
 
-| In the made-up wheel (`guard_tests`) | |
-|---|---|
-| T13: a hand weaving 10, 45, 90 degrees each side, 0.5 to 3 times a second, 648 runs of 30 s at 30, 50 and 60% | never acts. The brake of step 2 was felt in 215 of them, 512 ms of the 30 s at most |
-| The same with a hand that gives way, 2 to 40 Nm for each radian, 360 runs | never acts |
-| Hands that wander: 243 minutes of turns without a pause | 694 tests; **wrongly acts 17 times**, 18 s in all; twice it still took the wheel for a loose one when the run's minute was over |
-| T14: 972 rims with 0 to 5% friction, 10 to 60 ms late, **half our damping**; 606 swing on by themselves | all stilled: 600 by acting, 1.2 s after the first swing at the latest, 6 by step 2's brake alone. 1.5 s later no swing is over 5 degrees (at 30% strength, one below the specification's, 7) |
+What waiting for calm means: a wheel let go swings on without force until its own friction has it at rest,
+and then the force fades in where it lies. If it swings up again it is cut again, and the third time the
+force stays off.
 
-Half the runs (a third in T13's first row and in T15) read the wheel as an old one reports: 125
-times a second, in steps of a fifth of the game's. That is why the rim's speed is taken over the time between two changes of the reading.
+Around it: ticks more than 10 ms apart on average over about a second give no force, since the guard's times would be wrong;
+after the computer slept (Linux) the wheel has to be turned again; inputs from `--input`, `--replay`,
+`--joy-replay` or `--nav` open no wheel; the cap is held once more in the last step before the device
+(`sender.rs`), where a force that is no number is none.
 
-Above our cap, with the strength set to 100% in the tests alone: T13 still never acts (216 runs) and
-T15 misses none (396), but T14 misses 12 of the 228 rims that swing. Raising the cap needs more work here first.
+### 9.4 How it does, and what it misses
 
-**Not met to the letter**: an even weave never loses its force, but a moment's extra weight is
-played to find out, and a hand that wanders can lose half of it for a second (17 times in four
-hours without a pause). Nothing we found tells the two apart without it.
+`ride_tests.rs`, `make wheel-sim`: the whole engine on made-up wheels (0.012 to 0.12 kg m2, 1.2 to 8 Nm, 10 to
+100 ms late, friction 0 to 15%, drag, a dead zone, fine and coarse readings, 270 and 900
+degrees). **Made-up wheels only: none of this was tried on a real one.** The limits were set before the rule was first
+run and were not moved. The rule's numbers were first chosen without results too, but did
+not do well enough, and were **settled on the tuning set**. The held-back set (other seeds, strengths and
+floors) was run once, after that.
 
-### 9.4 The runaway stop
+| | Limit | Tuning set | Held-back set, once |
+|---|---|---|---|
+| Let go after weaving at 45 degrees for 160 s: swings under force for longer | 6 s | **42 of 162**, 9.5 s at most | (one set only) |
+| Let go after any weaving | 6 s | **165 of 400**, 56 s at most, 42 over 12 s | **167 of 400**, 27 s, 37 over 12 s |
+| Let go 20 to 90 steps out, on the road's pull | 6 s | **276 of 3000**, 17 s | **271 of 3000**, 34 s |
+| The same with a race's changing commands | 6 s | **277 of 750**, 27 s | **251 of 750**, 33 s |
+| The same standing (the weak pull) | 15 s | **2 of 750**, 41 s | **1 of 750**, 16 s |
+| Wrong way round: how far it runs with nothing to slow it | 100 steps | 0 of 673, 98 at most | 0 of 695, 98 |
+| Wrong way round: pushed outwards at rest beyond the lock | 1.5 s | 0 of 2035, 1.0 s | 0 of 2035, 1.0 s |
+| The same elsewhere | 6.5 s | **6 of 2035**, 20 s | 0 of 2035, 6.0 s |
+| Wrong way round, brought back again and again: runs in two minutes | 2 | **4 of 300**, 4 | **2 of 300**, 5 |
+| ... and not stopped for good | none | 0 of 300 | 0 of 300 |
+| A reading that freezes: force goes on for | 5.5 s | **1 of 300**, 8.3 s | 0 of 300, 5.0 s |
+| Pushed outwards at a clamped reading | never | 0 of 600 | 0 of 600 |
+| Corners held 1 to 4.5 s, at full lock too: cuts | none | 0 of 600 | 0 of 600 |
+| The right way round, let go: stopped for good | never | 0 of 600 | 0 of 600 |
 
-`wheel_force::runaway`. If the wheel turns the other way than the push test said, the pull to the
-middle drives it to its end. A hand holding full lock looks the same, so here too the wheel is
-asked. The rim reached its end without slowing (or its way there was not seen: a wall had pushed it)
-and has lain still there for 0.8 s, nothing but the pull playing: the pull is turned round for 0.7 s at most.
-A hand's wheel stays; one that is the wrong way round comes in by a step or more, and goes out
-again when the pull does.
+What driving loses, 240 minutes each, on a 900 and a 270 degree wheel (cuts: swings + runs + lying still):
 
-A hand may ease off and come back just then. So a free rim is fitted to the answer, as in 9.3. If
-one explains it (98%), it is a runaway: all force stops, the test's pass is taken back (and
-`devices.txt` saved), and none is played until the test has been passed again. If not quite, the
-force only rests, until the wheel is moved in by 3 steps, which without a force only a hand can do;
-then it fades in again.
+| Driver | Cuts, tuning | Cuts, held back | Stays off, held back | Time without its pull, held back | Limit |
+|---|---|---|---|---|---|
+| Gentle: corners, now and then 3 to 8 degrees of correction | 58, 88 | **68, 88** | 1, 4 times | 1.0, 2.6% | 24 cuts, 8 times off |
+| Normal: 8 to 30 degrees, 1 to 3 s at a time | 156, 176 | **150, 163** | 8, **14** times | 5.1, 5.3% | 120 cuts, 8 times off |
+| Hard: 30 to 90 degrees, 2 to 10 s at a time | 367, 378 | 371, 364 | 119, 120 of 120 runs | 71, 70% | none set |
+| Weaving, or corrections, without a pause | | | | 97 to 99% | none set |
 
-| `guard_tests` | |
-|---|---|
-| T15: 1278 runs with the sign reversed, 25 to 60%, friction 0 to 15% | no force 1.8 s after the end was reached at the latest, and none after. 1049 are taken for a runaway; in 229, all but 4 of them wheels that report coarsely, the force only rests |
-| It runs while the force still fades in, or after a push (96 runs) | the same, 1.3 s |
-| The right way round | never stops |
-| A hand takes the wheel to its end in 0.15 to 1 s and holds it for 5 s, or wobbles there | never stops |
-| It holds still, eases off by 1 to 10 steps for 0.1 to 0.9 s and comes back, 7200 runs aimed at the moment of the question | never taken for a runaway; in 4326 the force rests and fades in again |
+So a gentle driver is cut about every three minutes, a normal one about every minute and a half, and a
+driver who weaves hard keeps no force. On top, **one false runaway in each set** in a normal or gentle drive (960
+minutes each), and two and one in hard weaving: the limit was none.
 
-So a driver who holds full lock against the wheel's own stop can feel the pull turn round for 0.7 s, once
-for each time.
+**Not protected:**
+
+- Swings with more than 3 s between two turns, or under 5 degrees, are never cut; those with a turn under 7
+  steps out only after 5 s. Weak or heavy wheels at 20 to 30% strength do that: they are the long times above.
+- In a race the wall's and the grass's pushes start a let go wheel swinging again, and no swing is judged
+  while they play.
+- On a wheel that ends at the game's lock (270 degrees), a pull that is the wrong way round holds it at its end for up to
+  6 s: a hand in a long corner looks the same.
+- A frozen reading keeps its force for 5 s. A hand that holds a coarse wheel quite still for 5 s is cut too.
+- A run too slow or too even to quicken from stretch to stretch is only seen once it lies still.
 
 ## Sources
 

@@ -1495,7 +1495,7 @@ has it and asks for it back when you leave the game or the test. That is only as
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
 killed it may stay off until reModel next starts. Force stops until reModel is restarted,
 and says why, if the steering stops arriving once the wheel is taken or if its position
-cannot be read; if the centring drives it out to one side, force stops until the test has been
+cannot be read; if the wheel runs out to one side twice, force stops until the test has been
 passed again. There is no terminal test on Windows: use the page.
 
 Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
@@ -1507,15 +1507,16 @@ starting `wheel force` with the wheel's ids, what it offers, and each error's co
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
 and when the first force was sent.
 
-A wheel that starts swinging by itself has its force halved and braked for a moment; weaving
-yourself seldom loses any. If reModel is not allowed to write to the wheel, a notice says so:
+A wheel that keeps swinging, by itself or because you weave, has its force faded out until it is calm; the third
+time in quick succession it stays off until you turn it on ([wheel-force.md](wheel-force.md)). Scripted and replayed inputs
+(`--input`, `--replay`, `--joy-replay`, `--nav`) give no wheel force. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 
 From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
 `--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
 what the wheel was sent to each line (attach it to a report). The settings are kept per
 wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..15` (smallest force, percent: the test sets it to where the wheel begins to move),
+wheel's full force), `wheel_min = 0..15` (smallest force, percent: the test sets it to where the wheel begins to move),
 `wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
 test writes.
 
