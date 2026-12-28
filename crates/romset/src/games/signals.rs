@@ -881,19 +881,7 @@ mod tests {
 
     /// The versions whose own addresses are still to be found: their bezels
     /// follow the controls (docs/bezels-reference.md, "Versions of a game").
-    const NO_TABLE: [&str; 11] = [
-        "dayton93",
-        "daytonagtx",
-        "daytonam",
-        "dyndek2b",
-        "dynmcopb",
-        "dynmcopc",
-        "indy500d",
-        "indy500to",
-        "stcca",
-        "stccb",
-        "vstrikro",
-    ];
+    const NO_TABLE: [&str; 5] = ["daytonagtx", "daytonam", "dyndek2b", "dynmcopb", "dynmcopc"];
 
     /// A version either has a table or is known to lack one, so that a bezel
     /// never stops reacting to the game unnoticed.
@@ -915,7 +903,8 @@ mod tests {
             (0x20_0000..=0x24_0000).contains(&(w.addr as usize)) && end <= 0x24_0000
                 || (0x50_0000..=0x60_0000).contains(&(w.addr as usize)) && end <= 0x60_0000
         };
-        for g in crate::games::ALL {
+        let versions = crate::variants::all().iter().map(|v| crate::games::find(v.id).unwrap());
+        for g in crate::games::ALL.iter().copied().chain(versions) {
             let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g)))
                 .unwrap_or_else(|e| panic!("{}: {e}", g.id));
             // Every word a table reads (a level's, its `over` maximum or `field` word, a gate's) is in the two work RAMs a game keeps its variables in.

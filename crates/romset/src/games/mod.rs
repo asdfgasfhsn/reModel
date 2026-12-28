@@ -148,10 +148,14 @@ pub fn values(game: &Game) -> &'static str {
 pub fn signals_text(game: &crate::scopes::GameKey) -> &'static str {
     match game.id {
         "daytona" | "daytonas" | "daytonase" | "daytonat" | "daytonata" => include_str!("signals/daytona.txt"),
+        "dayton93" => include_str!("signals/dayton93.txt"),
         "srallyp" => include_str!("signals/srallyp.txt"),
         "srallyc" | "srallycb" => include_str!("signals/srallyc.txt"),
         "indy500" => include_str!("signals/indy500.txt"),
+        "indy500d" => include_str!("signals/indy500d.txt"),
+        "indy500to" => include_str!("signals/indy500to.txt"),
         "stcc" => include_str!("signals/stcc.txt"),
+        "stcca" | "stccb" => include_str!("signals/stcca.txt"),
         "sgt24h" => include_str!("signals/sgt24h.txt"),
         "overrev" | "overrevb" => include_str!("signals/overrev.txt"),
         "segawski" => include_str!("signals/segawski.txt"),
@@ -176,6 +180,7 @@ pub fn signals_text(game: &crate::scopes::GameKey) -> &'static str {
         "von" | "vonj" => include_str!("signals/von.txt"),
         "dynabb97" => include_str!("signals/dynabb97.txt"),
         "vstriker" => include_str!("signals/vstriker.txt"),
+        "vstrikro" => include_str!("signals/vstrikro.txt"),
         "dynamcop" | "dyndeka2" => include_str!("signals/dynamcop.txt"),
         "topskatr" | "topskatrj" | "topskatru" => include_str!("signals/topskatr.txt"),
         _ => "",

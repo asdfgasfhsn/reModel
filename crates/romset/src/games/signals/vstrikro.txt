@@ -1,0 +1,4 @@
+# Virtua Striker (the older version): the parent's clock, and its three states 0xF0 lower. Read on coin-start and on
+# 9,000 frames of attract from power-on, every 200 frames (2026-12-28).
+gate|0x5143C0:l|eq 7 & 0x513B90:l eq 3 & 0x513B94:l ne 0|As in vstriker.txt: the main state is 7 for a player's game (2, 3 and 5 in attract), the game state 1 at the select and 3 for a match, and the third is 0 while one loads. Never all three in the attract run
+game.time_left|0x50158C:l|0 3600|The match clock, as in vstriker.txt: 3600 at the start, one a game step

@@ -863,12 +863,14 @@ table's words read every 25 or 40 frames).
   `vf2b`, `doaa`, `lastbrnxj`, `lastbrnxu`, `sfight`: the gauges have the
   parent's full value, and a win is counted as the other gauge runs out.
   `vonj`: the gate is the parent's, and the gauges start full and fall.
-- `srallyp` has a table of its own: the parent's without the place, which
-  does not read the same there.
-- *No table yet, so their bezels follow the controls:* `dayton93` (its clock is the
-  parent's; its speed and place are not), `stcca` and `stccb` (the clock is, the
-  speed is not), `daytonagtx`, `daytonam`, `indy500d`, `indy500to`, `dynmcopb`,
-  `dyndek2b`, `dynmcopc` and `vstrikro` (the parent's words do not follow the game).
+- *Tables of their own (confirmed by running them):* `srallyp`, the parent's
+  without the place, which does not read the same there; `dayton93`, `stcca`
+  and `stccb`, the parent's clock with the speed at another address;
+  `indy500d`, `indy500to` and `vstrikro`, their clock or states at other
+  addresses. `dayton93` has no place and no cabinet lamps yet.
+- *No table, so their bezels follow the controls:* `daytonagtx`, `daytonam`,
+  `dynmcopb`, `dyndek2b` and `dynmcopc`. They do not play yet
+  ([variants](variants.md)), so there is nothing to read.
   A test (`every_version_has_a_table_or_is_listed_without_one`) keeps this list.
 
 To see what a game offers, read its table in
