@@ -1415,7 +1415,7 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 **What you should feel, strength and troubleshooting: [wheel-force.md](wheel-force.md).**
 Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
 Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
-Windows, and nobody on Linux.** A powered wheel moves hard enough to hurt: keep
+Windows, with earlier versions, and nobody on Linux.** A powered wheel moves hard enough to hurt: keep
 your thumbs outside the spokes, and keep children and pets away from it.
 
 1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
@@ -1495,8 +1495,8 @@ has it and asks for it back when you leave the game or the test. That is only as
 wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
 killed it may stay off until reModel next starts. Force stops until reModel is restarted,
 and says why, if the steering stops arriving once the wheel is taken or if its position
-cannot be read; if the wheel runs out to one side twice, force stops until the test has been
-passed again. There is no terminal test on Windows: use the page.
+cannot be read; if the wheel runs out to one side twice, force stops until you turn it on again or
+start the next game. There is no terminal test on Windows: use the page.
 
 Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
 a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works
@@ -1507,8 +1507,8 @@ starting `wheel force` with the wheel's ids, what it offers, and each error's co
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
 and when the first force was sent.
 
-A wheel that keeps swinging while no pedal is pressed has its force faded out until you press one or it is calm.
-**With a foot on a pedal a wheel you let go may swing until you hold it** ([wheel-force.md](wheel-force.md)). Scripted and replayed inputs
+**A wheel you let go may swing until you hold it; if it does, turn Strength down** ([wheel-force.md](wheel-force.md)).
+All force ends after a minute with no pedal or button used. Scripted and replayed inputs
 (`--input`, `--replay`, `--joy-replay`, `--nav`) give no wheel force. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 

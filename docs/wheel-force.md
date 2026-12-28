@@ -6,7 +6,9 @@ wrong. Setting the wheel up as a controller is in `docs/wheels.md`; how it all w
 is in [force-feedback.md](force-feedback.md).
 
 **It is experimental and off until you turn it on.** Nobody has yet driven with this version
-on a real wheel: what it should feel like, below, comes from the commands the game sends, from
+on a real wheel. Earlier versions were driven with one G29 on Windows: the walls' kicks were felt and good at 60%
+strength, and the pull to the middle was not felt at all. That pull is now sent the way the kicks are, and **whether
+you feel it is what we most want to know**. What it should feel like, below, comes from the commands the game sends, from
 a description of the cabinet's board that is second-hand and unconfirmed, and from calculations. Please tell us what you do feel.
 
 ## Before you start
@@ -19,11 +21,13 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
 - **A G29's switch**: PS3 on Linux and the Steam Deck, PS4 on Windows. Set it before you
   plug the wheel in.
 - Two connected wheels of the same model get no force: unplug one.
-- **For the first try**: set Strength to 20 or 25%. Keep your hands clear of the spokes and one of
-  them near the plug. Check the direction first, in the test. In the race let go of the wheel at the middle: it
-  should stay there. Then, with your feet off the pedals, turn it a quarter and let go: it should come to rest, or the
-  force fade out within some seconds ("Wheel force faded out", below). Do the same with a foot on the gas, a hand ready to
-  catch it: **it may swing until you hold it**. If it does, lower Strength. Only when it comes to rest raise Strength.
+- **For the first try**, in this order:
+  1. Set Strength to 20 or 25%. Hands clear of the spokes, one of them near the plug.
+  2. Check the direction, in the test.
+  3. In the race, let go of the wheel at the middle: it should stay there.
+  4. Weave a little and let go: it should come to rest. **It may swing until you hold it.** If it does, lower Strength.
+  5. Only when it comes to rest raise Strength, by 5 at a time. (At 20 or 25% a stiff wheel such as the G29 may not
+     move by itself at all; try steps 3 and 4 again at each new strength.)
 - Tell reModel how far your wheel turns (its setup asks): the force goes by it.
 
 ## Turning it on
@@ -34,7 +38,7 @@ stops the force, and the strength. Hands on the wheel, loosely.
 
 The test is there for your safety. If reModel had left and right the wrong way round, a pull
 to the middle would become a push to the end. So no game plays any force until it is
-passed, and it has to be done again if that ever seems to have happened.
+passed. If the wheel ever pulls away from the middle in a race, do it again.
 
 ## What you should feel in Indy 500
 
@@ -47,10 +51,9 @@ passed, and it has to be done again if that ever seems to have happened.
 | On grass | the pull is gone and the wheel shakes, about five times a second, and is pushed lightly away from the middle |
 | Touching a wall | a push away from it for as long as you touch it, about as strong as the road's pull at its most |
 
-**Keep a hand on the wheel while you drive.** A wheel let go with a foot on a pedal may swing from side to side
-until you hold it: reModel does not cut the force for swinging while you press the gas or the brake, so that it does not cut it in the
-middle of a corner. Holding the wheel or pressing F10 ends it. With both feet off, a wheel that keeps
-swinging has its force faded out after some seconds; it can start again until all force ends, after a minute.
+**Keep a hand on the wheel while you drive. A wheel you let go may swing from side to side until you hold it**:
+nothing in reModel stops that but some damping. Hold it, or press F10. If it swings, **turn Strength down**. With nobody
+at the pedals or buttons all force ends after a minute.
 
 ## How strong
 
@@ -64,7 +67,7 @@ test notices, and small forces are then lifted over that point, so that a light 
 light and not lost.
 
 If all of it is too weak, raise Strength by 5 at a time. If the wheel shakes or feels rough
-around the middle, lower it.
+around the middle, or swings when you let go, lower it.
 
 ## Stopping it
 
@@ -74,10 +77,10 @@ around the middle, lower it.
 | Pause, then **Wheel force** | turns a stopped force on again |
 | Esc, the menu, photo mode, another window | stops it until you are back; it then fades in |
 
-It also fades out when the wheel keeps swinging with no pedal pressed, runs out to one side or is not moved at all (below). It
+It also fades out when the wheel runs out to one side by itself or lies still at its end (below). It
 stops by itself when the game stands still, when the computer is too slow to watch the wheel, when the wheel can no longer be read,
 and when the race ends. If no pedal or button is used for a minute it fades out until one
-is. If reModel crashes the wheel should let go within about a third of a
+is. (A pedal that never comes back to its rest counts as used: set it up again.) If reModel crashes the wheel should let go within about a third of a
 second: every push is started for that long only and has to be renewed. (That is how the
 systems describe it; it has not been tried on a wheel.)
 
@@ -88,25 +91,21 @@ not started yet, the wheel has not been turned since it did, it was stopped with
 the test has not been passed. On Linux, "not allowed" means you should log in at the
 computer itself and plug the wheel in again.
 
-**Walls are felt, but no pull to the middle.** It is weaker than your wheel's own friction.
+**Walls are felt, but no pull to the middle.** It is weaker than your wheel's own friction. Tell us at which Strength.
 Do the test again, answering **I felt nothing** if you did, and raise Strength.
 
 **"Wheel force faded out: ..."** The message says why:
 
-- *the wheel kept swinging*: it went from side to side for five seconds or more with no pedal pressed, by itself or in your
-  hands. Press the gas or the brake and the force fades back in over a second; it also does once the wheel is calm. If your
-  wheel swings when you let go, lower Strength and send us a report. In calculations it also happens once or twice an hour to a normal driver
-  who coasts. **No pedals set up?** Then reModel takes them as not pressed: weaving can fade the
-  force out at any time, and it fades out after a minute without a pedal or a button. A pedal that never comes back to its rest counts as
-  pressed: then swinging is never stopped, nor does the force fade out after a minute. Set the pedal up again.
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
   force returns. The second time it stops, see next.
-- *the wheel did not move*: it lay at one spot for some seconds under force, at its end say, or its
-  readings froze. Turn it a little.
+- *the wheel did not move*: it lay still for some seconds at its end or far out, under force. Turn it back.
 
-**It stopped and asks for the test again.** The wheel ran out to one side twice, so left and right are
-probably the wrong way round. This happens if the test's question was answered the wrong way; now and then hard
-weaving looks the same. Do the test again. (After "reverse steering" was changed it is asked for at once.)
+**It stopped after the wheel ran out to one side twice.** The force stays off until you turn it on again (pause, then
+**Wheel force**) or start the next game. If the wheel pulls away from the middle, left and right are the wrong way
+round: do the test again, on the Wheel force page. If it does not, turn the force on and drive on: now and then hard
+weaving looks the same. (After "reverse steering" was changed the test is asked for at once.)
+
+**The wheel swings when you let go.** Hold it. Then lower Strength, and send us a report.
 
 **"Steering on another axis" (Windows).** reModel can watch only the wheel's first axis there, so a wheel that steers by
 another gets no force.

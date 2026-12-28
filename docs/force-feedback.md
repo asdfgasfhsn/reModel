@@ -739,9 +739,12 @@ Whether that is too strong needs a pad.
 
 ## 8. Wheel force (built 2026-12-25, experimental)
 
-**Nothing here has been tried on a real wheel**: direction, strength, feel, ticks and
-latency are all unknown. What was tested used a recorder, made-up wheels and a virtual
-device made through uinput. For players: [wheel-force.md](wheel-force.md).
+**What this version sends has not been tried on a real wheel.** Releases before the board model (section 9)
+were, on one G29 on Windows, in the push test and in races: the kicks, a constant force, were felt and
+called good at 60% strength; the swing guard of that time cut the force by mistake while the player weaved; the
+pull to the middle, sent as the wheel's own spring effect, was not felt at all, even at 100%. So **the pull as a
+constant force is the untested part that matters most**. What else was tested used a recorder, made-up wheels and a
+virtual device made through uinput. For players: [wheel-force.md](wheel-force.md).
 
 **Since 2026-12-28 the force itself is the steering board's**, section 9: one signed motor
 force, played as a constant force, the pull to the middle included. This section is what is
@@ -843,7 +846,8 @@ force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 an
   game has been paused (armed by a turn and faded in, as at any start).
 - The wheel's own autocentre is off while we play. A marker file (`wheel-autocentre` in the
   data folder), left before that, has the next start put it back for a killed player.
-- The guard against a wheel that swings, runs away or is not moved: sections 9.3 and 9.4.
+- The guard against a wheel that takes left for right: sections 9.3 and 9.4. A let go wheel that swings has only
+  the damping (9.4).
 - A wheel with force gets no pad rumble. Gain is never written.
 
 **Our own choices**, beyond or short of the spec (its own list is at its top):
@@ -1027,8 +1031,7 @@ DirectInput's state of the taken wheel. It is read by the wheel's own calibratio
 centre, inversion), without the noise band and the player's dead zone and curve. If it
 differs from the player's reading by more than 15% of the turn for a second, it is another
 axis (a mapping between the two, say): the thread then goes by the player's until the wheel
-is opened again, and the log says so. The same if, three times running, the player's has moved by 3% of the
-turn and the device's went the other way or hardly at all. The game never sees this reading; its own byte is made
+is opened again, and the log says so. The game never sees this reading; its own byte is made
 as before. `--ff-log` has it as `rim=`.
 
 With a reading of its own, Linux now has Windows' two stops as well: steering that no longer
@@ -1068,96 +1071,94 @@ is enough; -: not up to 25%), at 50% strength, by the friction as a part of 2.2 
 A G29 whose owner reported to us stood still at 15% of its force and moved at 25%, so gear
 drives are taken to be at the right end [one wheel; the delays are guesses, no wheel has been
 measured]. A floor is only as high as the friction it stands for, which is what
-makes it safe. Wheels with less friction than 10% are the guard's business (9.3). A floor of a
+makes it safe. Wheels with less friction than 10% may swing when let go (9.4). A floor of a
 sixth of the strength behaves as 8% does; a rise of the whole strength in 30 ms changes nothing.
+
+**The pull to the middle in numbers**, on the road (`0x35`), wheel held still, parts of the wheel's full force. It goes
+out through the same constant force as the kicks, on Linux and on Windows; nothing depends on a spring effect or on the
+wheel's autocentre.
+
+| Strength | Smallest force | 5 degrees out | 10 | 20 and more | A wall (`0x57`) |
+|--:|--:|--:|--:|--:|--:|
+| 30% | 0 | 3.1% | 6.2% | 12.3% | 16.2% |
+| 30% | 15% (10% used) | 12.1% | 14.1% | 18.2% | 20.8% |
+| 50% | 0 | 5.2% | 10.3% | 20.5% | 27.0% |
+| 50% | 15% | 18.6% | 22.2% | 29.4% | 33.9% |
+| 60% | 0 | 6.2% | 12.4% | 24.7% | 32.4% |
+| 60% | 15% | 19.7% | 24.3% | 33.5% | 39.3% |
+
+A wheel that stands still at 15% therefore feels no pull at 30% strength until some 10 degrees out, and without
+the smallest force none at all there. Standing (`0x30`) it is 4.8% at 50% strength, 17.4% with the smallest force.
 
 Tests: `feel::tests` (the curve; `t09_...` prints the whole table, for `0x30` and the strengths 60 and 100%
 too).
 
 ### 9.3 The guard
 
-`wheel_force::guard`, one rule: **if the wheel keeps swinging from side to side while no pedal is pressed,
-runs away outwards while the force pushes it outwards, or lies still under force where nobody holds it, the
-force fades out and the player is told why.** It goes by the rim's movement, the force and the pedals. It does
-not try to tell a hand from the motor and never turns the force round to find something out.
+`wheel_force::guard`, for a wheel that takes left for right, so that the pull to the middle drives it out: **if the wheel
+runs away outwards while the force pushes it outwards, or lies still far out under force, the force fades out and
+the player is told why.** It goes by the rim's movement and the force. It does not try to tell a hand from the
+motor and never turns the force round to find something out.
 
 | Cut | When | Back |
 |---|---|---|
-| Swings | no pedal pressed; the rim turned back at least 4 steps (5 degrees) out on one side of the middle, then the other, each turn within 4.5 s of the last, and 5 s have passed since the first. Only while the board does nothing but pull to its middle | slower than 40 steps a second for 1 s, or **at once a pedal is pressed** |
-| Runs | outwards against the pull over 4 stretches of 17 steps, each at least 1.12 times quicker than the one before | the same calm, and no longer beyond the lock or near the end |
-| Lies still | under 5% of force or more: beyond the game's lock by 8 steps, within 2 steps for 1 s; in the last tenth of the axis, within 2 steps for 6 s; elsewhere a reading that does not change at all for 5 s | the same, and moved |
+| Runs | outwards against the pull over 4 stretches of 17 steps, each at least 1.12 times quicker than the one before | slower than 40 steps a second for 1 s, and no longer beyond the lock or near the end |
+| Lies still | under 5% of force or more: beyond the game's lock by 8 steps, within 2 steps for 1 s; in the last tenth of the axis, within 2 steps for 6 s | the same |
 
-Out over 0.15 s for swings and 0.03 s for the others; back in over 1 s. A **second** run in a game: off for
-good, and the push test's pass is taken back. A middle that the board moves starts the counts again.
+Out over 0.03 s, back in over 1 s. After a **second** run in a game the force stays off until the player turns it on again
+(pause, Wheel force) or the next game starts. The push test's pass stays; the message suggests the test if the
+wheel pulls away from the middle. A middle that the board moves starts the counts again.
 
-**Pressed** is the game's own gas or brake value 16 or more of 255 from its rest, whatever device it comes
-from. A press wipes the count of turns, so only swinging with both feet off counts. **A pedal whose state is not known counts
-as not pressed**: with no pedal set up, the swing cut can act at any time, in driving too. (All force
-fades after a minute without a pedal or a button anyway.) A pedal that rests at 16 or more counts as pressed all the time,
-and then no swing is ever cut and the minute without a pedal never ends: calibrate it. One that trembles by 3 or more
-but stays under 16 is not pressed, but keeps the minute from ending, so swing cuts can go on repeating.
+What the player sees: "Wheel force faded out: the wheel ran out to one side. It comes back once it is turned back." once for
+each kind in a game, "Faded out: ..." on the Wheel force page while it lasts, and a notice when it stays off.
+`play.log` has every cut, `--ff-log` has `cuts=RUNS/STILL`.
 
-There is no limit on the number of swing cuts. Staying off after the third was dropped: with nobody at the
-pedals, and these quiet, all force ends after a minute, and with somebody there it would only have punished the driver.
+**A wheel that really is the wrong way round**, let go 10 degrees off the middle (made-up 2.2 Nm wheel, 50% strength, friction and
+smallest force 15%): it goes outwards by itself; after 0.6 s, 83 degrees out and at 300 degrees a second, the force is cut, and
+it coasts on to 220 degrees, or to its end. Brought back and calm for a second, it has its force back, outwards again. Let go
+again, the same, and the force stays off. Turned on again, or in the next game, all of this repeats: two runs each time,
+until the test is done again. A wheel whose friction holds against the outward push (some 10 degrees out, say) does not run and
+is not cut: it only pulls the wrong way.
 
-What the player sees: "Wheel force faded out: the wheel kept swinging. It comes back once you press a pedal,
-or the wheel is calm." once for each kind in a game, "Faded out: ..." on the Wheel force page while it lasts,
-and a notice when it stays off after a second run. `play.log` has every cut, `--ff-log` has
-`cuts=SWINGS/RUNS/STILL` and `tick_ms=`.
+Around it: ticks more than 10 ms apart on average over about a second give no force until a pause, since the guard's times
+would be wrong; inputs from `--input`, `--replay`, `--joy-replay` or `--nav` open no wheel; the cap is held once more
+in the last step before the device (`sender.rs`), where a force that is no number is none.
 
-What waiting for calm means: a wheel let go swings on without force until it is slow, and then the force
-fades in where it is. A heavy wheel is slow near each turning point, so the force can return while it still swings, and start it
-again: up to 10 times in the minute until all force ends.
-
-Around it: ticks more than 10 ms apart on average over about a second give no force until a pause, since the guard's times would be wrong;
-after the computer slept (Linux) the wheel has to be turned again; inputs from `--input`, `--replay`,
-`--joy-replay` or `--nav` open no wheel; the cap is held once more in the last step before the device
-(`sender.rs`), where a force that is no number is none.
+**There is no swing cut** (there was one until 2026-12-28): it could not tell a weaving driver from a wheel that swings.
 
 ### 9.4 How it does, and what it misses
 
 `ride_tests.rs`, `make wheel-sim`: the whole engine on made-up wheels (0.012 to 0.12 kg m2, 1.2 to 8 Nm, 10 to
 100 ms late, friction 0 to 15%, drag, a dead zone, fine and coarse readings, 270 and 900
 degrees). **Made-up wheels and made-up drivers only: none of this was tried on a real one.** The limits were set
-first and were not moved. The rule's numbers were **settled on the tuning set**: of the swing rule's, the 5 s was 4 s
-at first and was raised after both had been run, because 4 s cut gentle and normal drivers more often than the limit. That raised the misses of a let go
-wheel, the first five rows, from 349 to 561 of 5062. The held-back set (new seeds, strengths and floors) was run once, after that.
+first and were not moved. The rule's numbers were settled on the first set; the second has other seeds, strengths and floors.
 
-| | Limit | Tuning set | Held-back set, once |
+| | Limit | First set | Second set |
 |---|---|---|---|
-| **No pedal**, let go after weaving at 45 degrees for 160 s: swings under force for longer | 6 s | **3 of 162**, 6.2 s at most | (one set only) |
-| No pedal, let go after any weaving | 6 s | **76 of 400**, 17 s | **61 of 400**, 17 s |
-| No pedal, let go 20 to 90 steps out, on the road's pull | 6 s | **116 of 3000**, 13 s | **126 of 3000**, 10 s |
-| The same with a race's changing commands | 6 s | **291 of 750**, 17 s | **272 of 750**, 17 s |
-| The same standing (the weak pull) | 6 s | **75 of 750**, 15 s | **91 of 750**, 11 s |
 | Wrong way round: how far it runs with nothing to slow it | 100 steps | 0 of 673, 98 at most | 0 of 669, 97 |
 | Wrong way round: pushed outwards at rest beyond the lock | 1.5 s | 0 of 2035, 1.0 s | 0 of 2035, 1.0 s |
-| The same elsewhere | 6.5 s | **6 of 2035**, 20 s | 0 of 2035, 6.0 s |
+| The same near the end of the axis | 6.5 s | 0 of 2035, 6.0 s | 0 of 2035, 6.0 s |
 | Wrong way round, brought back again and again: runs in two minutes | 2 | **4 of 300**, 4 | **1 of 300**, 3 |
-| ... and not stopped for good | none | 0 of 300 | 0 of 300 |
-| A reading that freezes: force goes on for | 5.5 s | **1 of 300**, 8.3 s | 0 of 300, 5.0 s |
+| ... and not stopped | none | 0 of 300 | 0 of 300 |
 | Pushed outwards at a clamped reading | never | 0 of 600 | 0 of 600 |
 | Corners held 1 to 4.5 s, at full lock too: cuts | none | 0 of 600 | 0 of 600 |
-| The right way round, let go: stopped for good as a runaway | never | **4 of 600** | **2 of 600** |
+| The right way round, let go for a minute: stopped as a runaway | never | **3 of 600** | **6 of 600** |
 
-What driving loses, 240 minutes each, on a 900 and a 270 degree wheel. The driver holds the gas for 2 to 12 s,
-lifts for most corners and coasts into them for 0.1 to 1 s (one lift in ten 2 to 6 s), and brakes for some:
+What driving loses, 240 minutes each, on a 900 and a 270 degree wheel:
 
-| Driver | Swing cuts, tuning | Swing cuts, held back | Limit | Runs + lying still, held back | Stopped as a runaway, held back | Time without its pull, held back |
-|---|---|---|---|---|---|---|
-| Gentle: corners, now and then 3 to 8 degrees of correction | 1, 2 | 3, **6** | 4 | 1, 5 | 0, 0 | 0.2, 0.3% |
-| Normal: 8 to 30 degrees, 1 to 3 s at a time | 2, **5** | **7, 6** | 4 | 9, 12 | **1, 1** | 0.6, 0.5% |
-| Hard: 30 to 90 degrees, 2 to 10 s at a time | 14, 11 | 15, 13 | none set | 32, 34 | **4, 4** | 3.3, 3.9% |
-| Weaving without a pause | 22, 22 | 28, 31 | none set | 0, 0 | 0, 0 | 1.7, 1.7% |
-| Corrections without a pause | 23, 18 | 27, 28 | none set | 0, 0 | 0, 0 | 0.2, 0.2% |
+| Driver | Runs + lying still, first set | Second set | Stopped as a runaway, first set | Second set | Time without its pull, second set |
+|---|---|---|---|---|---|
+| Gentle: corners, now and then 3 to 8 degrees of correction | 2, 10 | 0, 5 | 0, **1** | 0, 0 | 0.2, 0.2% |
+| Normal: 8 to 30 degrees, 1 to 3 s at a time | 6, 14 | 7, 9 | 0, 0 | **1, 1** | 0.5, 0.5% |
+| Hard: 30 to 90 degrees, 2 to 10 s at a time | 25, 43 | 32, 32 | **3, 5** | **4, 4** | 3.3, 3.8% |
+| Weaving without a pause | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 1.6, 1.6% |
+| Corrections without a pause | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0.2, 0.2% |
 
-So the limit of one swing cut an hour for gentle and normal drivers is **missed**: on the held-back set they get
-0.75 to 1.75 an hour (the rule before cut them about every minute and a half to three minutes). A driver the right way round should never be stopped for
-a runaway, and is: twice in 16 hours of gentle and normal driving, eight times in 8 hours of hard weaving.
-That rule was not changed here, but it stops more drivers than before: in hard weaving 3 and 5 on the tuning set (1 and 1
-with the old swing rule), and let go wheels 4 of 600 (0). Probably the swing cut used to come first; that was not confirmed.
+A driver the right way round should never be stopped for a runaway, and is: on the second set twice in 16 hours of gentle and
+normal driving, eight times in 8 hours of hard weaving. Turning the force on again is then enough.
 
-**Let go with a foot on a pedal**, nothing but the damping stills the wheel. Let go at 45 degrees on a 2.2 Nm wheel of 900 degrees, of 18
+**Let go**, nothing but the damping stills the wheel; force ends after a minute with no pedal or button, and Strength is what to turn
+down. Let go at 45 degrees on a 2.2 Nm wheel of 900 degrees, of 18
 settings each (0.02 to 0.08 kg m2, 30 and 60 ms late, floor 0 to 15%), how many still swing over 5 degrees after 6 / 20 / 60 s,
 and how wide the worst swings after a minute, degrees each side:
 
@@ -1176,18 +1177,23 @@ and how wide the worst swings after a minute, degrees each side:
 | 0.12 | 0.1 | none | none | 1 / 1 / 0, 32 s at most |
 | 0.12 | 0.4 | none | none | none |
 
+
 **Not protected:**
 
-- **A wheel let go with a foot on a pedal may swing until it is held** (the table above). F10 or a pause
-  ends it; with the foot off the pedal the swing cut acts, after 5 s.
-- With no pedal pressed: swings with more than 4.5 s between two turns, or under 5 degrees, are never cut; the
-  others go on for 5 s from the first turn, and can start again when the force returns.
-- In a race the wall's and the grass's pushes start a let go wheel swinging again, and no swing is judged
-  while they play.
+- **A wheel let go may swing until it is held** (the table above). F10 or a pause ends it, and a minute with no
+  pedal or button.
 - On a wheel that ends at the game's lock (270 degrees), a pull that is the wrong way round holds it at its end for up to
   6 s: a hand in a long corner looks the same.
-- A frozen reading keeps its force for 5 s. A hand that holds a coarse wheel quite still for 5 s is cut too.
-- A run too slow or too even to quicken from stretch to stretch is only seen once it lies still.
+- A wheel the wrong way round that lies still anywhere else, held by a hand or its friction, keeps its outward push.
+- A run too slow or too even to quicken from stretch to stretch is only seen once it lies still at the end.
+- **A reading that freezes** keeps its force: the last pull stays, until a pause, F10 or the minute without a pedal. A reading that
+  fails, or a steering that stops arriving while the wheel turns, still stops it (9.1).
+- **A reading that is mirrored** or stands still, but stays within 15% of the turn of the player's, is gone by.
+- **Waking from sleep on Linux**: the clock that is used stands still meanwhile, so neither the 150 ms stop nor the fade-in
+  sees the sleep. If the window kept the focus, the game was not paused and the wheel was not plugged in anew by the
+  system, the force goes on as it was, with no turn of the wheel first. A wheel that comes back as a new device has to be turned
+  and fades in; so it is after a pause or a lost focus, without the turn. On Windows the clock is taken to go on: the tick
+  after the sleep comes late, and the force fades in. [By reading; no computer was put to sleep.]
 
 ## Sources
 
