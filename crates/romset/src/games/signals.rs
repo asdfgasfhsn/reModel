@@ -824,6 +824,34 @@ mod tests {
         }
     }
 
+    /// The versions whose own addresses are still to be found: their bezels
+    /// follow the controls (docs/bezels-reference.md, "Versions of a game").
+    const NO_TABLE: [&str; 11] = [
+        "dayton93",
+        "daytonagtx",
+        "daytonam",
+        "dyndek2b",
+        "dynmcopb",
+        "dynmcopc",
+        "indy500d",
+        "indy500to",
+        "stcca",
+        "stccb",
+        "vstrikro",
+    ];
+
+    /// A version either has a table or is known to lack one, so that a bezel
+    /// never stops reacting to the game unnoticed.
+    #[test]
+    fn every_version_has_a_table_or_is_listed_without_one() {
+        for v in crate::variants::all() {
+            let g = crate::games::find(v.id).unwrap();
+            let text = crate::games::signals_text(&crate::scopes::GameKey::of(g));
+            assert_eq!(text.is_empty(), NO_TABLE.contains(&v.id), "{}", v.id);
+            assert_eq!(parse(text).unwrap().provided().is_empty(), text.is_empty(), "{}", v.id);
+        }
+    }
+
     /// Every game's shipped table parses and says where it was found.
     #[test]
     fn shipped_tables_parse() {

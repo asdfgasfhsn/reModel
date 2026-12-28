@@ -849,6 +849,28 @@ demo, while the Touring Car's and Indy 500's runs saw no demo race at all
 (their notes say so). A gate is still shown only for
 the courses and stages run; a demo on another course is not covered.
 
+**Versions of a game.** A version (a clone) may keep a value at another
+address, so it shares its parent's table only where running both showed the
+addresses to hold the same thing (2026-12-28: one input script on each, the
+table's words read every 25 or 40 frames).
+
+- *Confirmed (by running it), the same values at the same frames:* `topskatrj`,
+  `topskatru`, `srallycb`, `vcopa`, `manxttc`, `zeroguna`.
+- *Confirmed (by running it), the same clocks or lives, with other values a
+  little apart because the run differs:* `daytonas`, `daytonase`, `daytonat`,
+  `daytonata`, `overrevb`, `zerogunj`, `zerogunaj`, `pltkidsa`, `dyndeka2`.
+- *Confirmed (by running it), though the fights go differently:* `vf2o`, `vf2a`,
+  `vf2b`, `doaa`, `lastbrnxj`, `lastbrnxu`, `sfight`: the gauges have the
+  parent's full value, and a win is counted as the other gauge runs out.
+  `vonj`: the gate is the parent's, and the gauges start full and fall.
+- `srallyp` has a table of its own: the parent's without the place, which
+  does not read the same there.
+- *No table yet, so their bezels follow the controls:* `dayton93` (its clock is the
+  parent's; its speed and place are not), `stcca` and `stccb` (the clock is, the
+  speed is not), `daytonagtx`, `daytonam`, `indy500d`, `indy500to`, `dynmcopb`,
+  `dyndek2b`, `dynmcopc` and `vstrikro` (the parent's words do not follow the game).
+  A test (`every_version_has_a_table_or_is_listed_without_one`) keeps this list.
+
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the
 note of how it was found), or its "Surround signals" section. A signal not

@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **Bezel lights react to the game in 24 more versions of the games**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo. Before, only each title's main version had them, and the others' lights followed your controls alone. Eleven versions still do.
+- **Your name can be changed in the lobby** when you host a network game. Those who have joined see the new name.
+
 ## 0.30.0-rc1 (2026-12-28): a new launcher
 
 A release candidate, for trying out before 0.30.0. These are the changes since 0.26.5. The new launcher has been used by hand on Linux only; the Windows and Mac files pass the automatic tests, but nobody has sat down with them yet.
