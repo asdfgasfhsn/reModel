@@ -324,11 +324,11 @@ pub fn scenes() -> Vec<PageScene> {
     d.force.set_stopped(Some(Cause::Error), State::Off);
     out.push(d.shot("12d-force-off-error", row("wheel-status")));
     d.force.set_stopped(None, State::Off);
-    d.force.set_reported(Some(NOT_ALLOWED.into()), false);
+    d.force.set_reported(Some(NOT_ALLOWED.into()), None);
     out.push(d.shot("12e-force-not-opened", row("wheel-status")));
-    d.force.set_reported(None, true);
+    d.force.set_reported(None, Some(crate::wheel_force::Cut::Swings));
     out.push(d.shot("12f-force-reduced", row("wheel-status")));
-    d.force.set_reported(None, false);
+    d.force.set_reported(None, None);
     d.rig.unplug(WHEEL);
     d.run(40);
     out.push(d.shot("16-force-unplugged", row("wheel-status")));

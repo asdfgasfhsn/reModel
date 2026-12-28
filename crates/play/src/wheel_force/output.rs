@@ -5,8 +5,8 @@
 use super::backend::{is_lost, is_unplugged, Backend, Caps};
 use super::device::Driver;
 use super::engine::{Engine, Frame, State, Tune, PULSE_HOLD, PULSE_RAMP};
+use super::guard::Cut;
 use super::sender::Sender;
-use super::swing;
 use super::{Axis, Cause};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -96,16 +96,18 @@ pub struct Report {
     /// Set once the device is open.
     pub caps: Option<Caps>,
     pub state: State,
-    /// The swing guard is acting now; and how often it has tested and acted.
-    pub swinging: bool,
-    pub tested: u32,
-    pub acted: u32,
+    /// Why the force is cut now ([`super::guard`]), and how often it was for
+    /// each reason.
+    pub cut: Option<Cut>,
+    pub cuts: [u32; 3],
     /// The wheel has been turned enough for a game's force.
     pub armed: bool,
     /// The constant force last sent, of full, right positive.
     pub sent: f32,
     /// Where the rim is, -1 to 1 of its turn, by the best reading there is.
     pub rim: Option<f32>,
+    /// The ticks are this far apart of late.
+    pub tick_ms: f32,
     /// What the last tick's writes took.
     pub upload_us: u64,
     pub failed: Option<Failed>,
@@ -259,6 +261,11 @@ impl Watch {
 /// between them, say).
 const APART: f32 = 0.15;
 const APART_FOR: Duration = Duration::from_secs(1);
+/// Or each time the player's has moved this far the device's went the other
+/// way, or hardly at all, so many times running.
+const MOVED: f32 = 0.03;
+const LITTLE: f32 = 0.25;
+const AGAINST: u32 = 3;
 
 /// Where the rim is: the device's own reading of this tick while it agrees
 /// with the player's, which is a game frame old and has a band of noise taken
@@ -268,19 +275,61 @@ pub struct Rim {
     apart: Option<Instant>,
     /// They did not agree: the player's, for as long as the device is open.
     off: bool,
+    /// Both when the player's movement was last compared, and how often
+    /// running they did not go together.
+    were: Option<(f32, f32)>,
+    against: u32,
 }
 
 impl Rim {
     pub fn at(&mut self, player: Option<f32>, device: Option<f32>, now: Instant) -> Option<f32> {
         let (Some(p), Some(d)) = (player, device) else { return player };
-        if (p - d).abs() < APART {
+        let (p0, d0) = *self.were.get_or_insert((p, d));
+        if (p - p0).abs() >= MOVED {
+            self.against = if (d - d0) / (p - p0) < LITTLE { self.against + 1 } else { 0 };
+            self.were = Some((p, d));
+        }
+        let apart = if (p - d).abs() < APART {
             self.apart = None;
-        } else if !self.off && now.duration_since(*self.apart.get_or_insert(now)) >= APART_FOR {
+            false
+        } else {
+            now.duration_since(*self.apart.get_or_insert(now)) >= APART_FOR
+        };
+        if !self.off && (apart || self.against >= AGAINST) {
             self.off = true;
             println!("wheel force   the wheel reads {d:.2} and the steering {p:.2}: going by the steering");
         }
         Some(if self.off { p } else { d })
     }
+}
+
+/// The computer slept: Linux' monotonic clock, ours, stands still for that,
+/// so nothing else here would see it. (Windows' goes on: a long tick.)
+#[derive(Default)]
+pub struct Slept(Option<Duration>);
+
+impl Slept {
+    /// `ahead`: how far the clock that goes on is before ours.
+    pub fn see(&mut self, ahead: Option<Duration>) -> bool {
+        let was = std::mem::replace(&mut self.0, ahead);
+        was.zip(ahead).is_some_and(|(was, is)| is > was + Duration::from_millis(500))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ahead() -> Option<Duration> {
+    let read = |clock| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `t` is a timespec of ours to be written.
+        (unsafe { libc::clock_gettime(clock, &mut t) } == 0).then(|| Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    };
+    let ours = read(libc::CLOCK_MONOTONIC)?;
+    Some(read(libc::CLOCK_BOOTTIME)?.saturating_sub(ours))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ahead() -> Option<Duration> {
+    None
 }
 
 /// Whether an error says the device is no longer there.
@@ -334,7 +383,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let (mut restarts, mut pulses, mut framed) = (0, 0, None);
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
     let (mut taken, mut unread, mut silent) = (false, None::<Instant>, false);
-    let mut rim = Rim::default();
+    let (mut rim, mut slept) = (Rim::default(), Slept::default());
     // (The pulse being followed, from when, and the writes before it.)
     let mut pushing = None::<(Pushed, Instant, u32)>;
     loop {
@@ -348,6 +397,10 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             continue;
         }
         let now = Instant::now();
+        if slept.see(ahead()) {
+            println!("wheel force   the computer slept: the wheel is to be turned again");
+            engine.disarm();
+        }
         engine.tune = i.tune;
         engine.held = engine.held.or(i.held);
         engine.unfocused = i.unfocused;
@@ -471,8 +524,8 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             (r.state, r.sent, r.upload_us) = (command.state, sender.sent(), upload_us);
             r.rim = at;
             r.armed = engine.armed();
-            r.swinging = engine.guard.state() == swing::State::Acting;
-            (r.tested, r.acted) = (engine.guard.tested, engine.guard.acted);
+            r.tick_ms = engine.apart() * 1000.0;
+            (r.cut, r.cuts) = (engine.guard.cut, engine.guard.cuts);
             r.push = pushing.as_ref().map(|p| p.0.clone());
             #[cfg(test)]
             {

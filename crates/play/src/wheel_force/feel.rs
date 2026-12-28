@@ -53,8 +53,6 @@ pub struct Way {
     pub floor: f32,
     /// [`DAMPING`], or another.
     pub damping: f32,
-    /// The part of the board's force to play.
-    pub share: f32,
 }
 
 /// The rim's speed and the board's movement, afresh for each stretch of
@@ -99,7 +97,7 @@ impl Feel {
         }
         self.owed = (self.owed - steps as f32).max(0.0);
 
-        let mut force = shaped(power.force / FULL, way.floor, way.strength) * way.share;
+        let mut force = shaped(power.force / FULL, way.floor, way.strength);
         let braked = (self.speed.abs() * STEP_DEGREES * BRAKE).min(power.brake / FULL);
         force -= (braked * way.strength).copysign(self.speed);
         if c.damps() {
@@ -111,8 +109,11 @@ impl Feel {
 }
 
 /// Down at once, up by `most` at the most; a change of side passes through
-/// nothing.
+/// nothing. What is no number is nothing.
 pub fn slew(from: f32, to: f32, most: f32) -> f32 {
+    if !from.is_finite() || !to.is_finite() {
+        return 0.0;
+    }
     let from = if from * to < 0.0 { 0.0 } else { from.abs() };
     let v = to.abs().min(from + most);
     if v == 0.0 {
@@ -180,7 +181,7 @@ mod tests {
     /// is damped.
     #[test]
     fn only_a_spring_is_damped() {
-        let way = Way { strength: 0.5, floor: 0.0, damping: DAMPING, share: 1.0 };
+        let way = Way { strength: 0.5, floor: 0.0, damping: DAMPING };
         let moving = |byte: u8, speed: f32| {
             let (c, mut f) = (told(&[byte]), Feel::default());
             (0..50).map(|i| step(&mut f, &c, (i - 49) as f32 * speed * TICK, way)).last().unwrap()
@@ -234,7 +235,7 @@ mod tests {
         const FRICTION: [f32; 6] = [0.0, 0.02, 0.05, 0.10, 0.15, 0.20];
         let rests = |byte, friction, late, strength: f32, floor, damping, rise| {
             [0.02, 0.04, 0.08].into_iter().all(|inertia| {
-                let way = Way { strength, floor, damping, share: 1.0 };
+                let way = Way { strength, floor, damping };
                 at_rest(byte, Let { inertia, friction, late }, way, rise).is_some_and(|t| t <= 2.0)
             })
         };

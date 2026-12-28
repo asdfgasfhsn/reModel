@@ -9817,6 +9817,10 @@ fn main() {
     let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
     play.menu.pages.wheel.cli = play.opts.wheel_force;
     play.menu.pages.wheel.keep_in(settings::data_dir());
+    if play.opts.input.is_some() || play.opts.replay.is_some() || play.joy_replay.is_some() || !play.opts.nav.is_empty()
+    {
+        play.menu.pages.wheel.scripted();
+    }
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);

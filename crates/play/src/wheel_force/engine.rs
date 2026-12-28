@@ -1,13 +1,12 @@
 //! The limits, and what may be sent at a moment: arming, ramp-in, slew, the
-//! silence watchdog and the stops, with the swing guard ([`super::swing`]) and
-//! the runaway stop ([`super::runaway`]). The force itself is
-//! [`super::feel`]'s. Pure: time is passed in. Numbers are our own, to be
-//! tuned (docs/force-feedback.md, sections 8 and 9).
+//! silence watchdog and the stops, and the guard that cuts the force
+//! ([`super::guard`]). The force itself is [`super::feel`]'s. Pure: time is
+//! passed in. Numbers are our own, to be tuned (docs/force-feedback.md,
+//! sections 8 and 9).
 
 use super::feel::{floor, slew, Feel, Way, DAMPING};
-use super::runaway::{Play, Runaway};
-use super::swing::{self, Guard, HALVED};
-use model2::wheel_board::Commands;
+use super::guard::{Cut, Guard, Tick};
+use model2::wheel_board::{Commands, MIDDLE};
 use std::time::{Duration, Instant};
 
 /// How much may be sent, by system (the same on both at present).
@@ -38,8 +37,13 @@ pub const STRENGTH_MAX: u8 = HERE.strength;
 pub const MIN_MAX: u8 = 15;
 /// How fast a force may rise, in full forces a second.
 pub const SLEW: f32 = 8.0;
-/// The longest one tick counts for.
+/// The longest one tick counts for. Ticks that are further apart than this for
+/// about a second give no force: every time here and in the guard would be
+/// wrong.
 const TICK_MOST: Duration = Duration::from_millis(10);
+/// How much of a tick counts for how far apart they are of late: one stall
+/// says little of that.
+const STALL: Duration = Duration::from_millis(40);
 pub const RAMP_IN: Duration = Duration::from_secs(1);
 /// No game frame for this long: stop.
 pub const SILENCE: Duration = Duration::from_millis(150);
@@ -87,13 +91,18 @@ pub enum Cause {
     Paused,
     Focus,
     Silence,
+    /// The ticks come too slowly to watch the wheel by.
+    Slow,
     /// The stop key: held until restart.
     Key,
     /// An upload failed: held until restart.
     Error,
     /// Nobody at the pedals or buttons for a minute: until someone is.
     Away,
-    /// The centring drove the wheel to its end: held until the push test has
+    /// The wheel kept swinging again and again: held until the player turns it
+    /// on again.
+    Swings,
+    /// The centring drove the wheel out twice: held until the push test has
     /// been passed again.
     Runaway,
 }
@@ -104,9 +113,11 @@ impl Cause {
             Cause::Paused => "paused",
             Cause::Focus => "window not focused",
             Cause::Silence => "no game frames",
+            Cause::Slow => "the computer is too slow to watch the wheel",
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
             Cause::Away => "nobody is driving",
+            Cause::Swings => "the wheel kept swinging",
             Cause::Runaway => "the centring drove the wheel to one side",
         }
     }
@@ -160,14 +171,12 @@ pub struct Engine {
     since: Option<Instant>,
     out: f32,
     ticked: Option<Instant>,
+    /// How far apart the ticks are of late, seconds.
+    apart: f32,
     /// How far the force has faded as nobody is there, 0 to 1.
     away: f32,
     feel: Feel,
-    /// Less than [`DAMPING`], to make a wheel swing.
-    #[cfg(test)]
-    pub damping: Option<f32>,
     pub guard: Guard,
-    pub runaway: Runaway,
     pulse: Option<(Instant, f32)>,
     /// A steady push: when the screen last asked for it, and how much.
     pub hold: Option<(Instant, f32)>,
@@ -193,6 +202,10 @@ impl Engine {
         self.armed
     }
 
+    pub fn apart(&self) -> f32 {
+        self.apart
+    }
+
     /// A game frame ran (a frame clears the pause).
     pub fn frame(&mut self, f: Frame) {
         if let Some(at) = f.wheel.filter(|w| w.is_finite()) {
@@ -209,7 +222,6 @@ impl Engine {
         (self.since, self.out) = (None, 0.0);
         self.feel = Feel::default();
         self.guard.forget();
-        self.runaway.forget();
     }
 
     /// The push test's pulse: `push` signed, of full. It plays while the game
@@ -228,11 +240,14 @@ impl Engine {
                 if gap > SILENCE {
                     self.restart();
                 }
+                let gone = gap.min(STALL).as_secs_f32();
+                self.apart += (gone - self.apart) * gone;
                 gap.min(TICK_MOST)
             }
             None => TICK_MOST,
         };
-        let stop = self.held.or(self.unfocused.then_some(Cause::Focus));
+        let slow = self.apart > TICK_MOST.as_secs_f32();
+        let stop = self.held.or(self.unfocused.then_some(Cause::Focus)).or(slow.then_some(Cause::Slow));
         if let Some(c) = stop {
             (self.pulse, self.hold, self.holding) = (None, None, None);
             return self.stop(State::Stopped(c));
@@ -292,57 +307,27 @@ impl Engine {
         self.feel.follow(at, dt);
         let speed = self.feel.speed();
         let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
-        // (Only the centring can swing the wheel or run away with it: what
-        // else these games play does not follow the rim.)
-        let centres = f.board.only_centres() && strength > 0.0;
-        // (As the wheel turns under it, not as it is written.)
-        let sent = if self.tune.invert { -self.out } else { self.out };
-        let play = if centres {
-            self.runaway.step(dt, at, speed, sent, f.steps, ramp == 1.0)
-        } else if self.runaway.rests() {
-            Play::Nothing
-        } else {
-            self.runaway.forget();
-            Play::Centring
-        };
-        match play {
-            Play::Stop => {
-                self.held = Some(Cause::Runaway);
-                return self.stop(State::Stopped(Cause::Runaway));
+        let middle = f32::from(f.board.centre()) - f32::from(MIDDLE);
+        let part = self.guard.step(Tick {
+            dt,
+            at: at - middle,
+            speed,
+            end: f.steps,
+            // (As the wheel turns under it, not as it is written.)
+            sent: if self.tune.invert { -self.out } else { self.out },
+            centres: f.board.only_centres(),
+        });
+        let part = match part {
+            Ok(part) => part,
+            Err(why) => {
+                let cause = if why == Cut::Swings { Cause::Swings } else { Cause::Runaway };
+                self.held = Some(cause);
+                return self.stop(State::Stopped(cause));
             }
-            Play::Again => return self.stop(State::Waiting),
-            _ => {}
-        }
-        let guarded = centres && ramp == 1.0 && play == Play::Centring;
-        if guarded {
-            self.guard.step(dt, at, speed, sent);
-        } else {
-            self.guard.forget();
-        }
-        let acts = self.guard.state() == swing::State::Acting;
-        let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
-        let damping = DAMPING;
-        #[cfg(test)]
-        let damping = self.damping.unwrap_or(damping);
-        let way = Way {
-            strength,
-            floor: if self.guard.swings() { 0.0 } else { floor(measured, strength) },
-            damping,
-            share: match play {
-                Play::Ask => -1.0,
-                _ if acts => HALVED,
-                _ => 1.0,
-            },
         };
-        let mut push = self.feel.force(&f.board, dt, way);
-        if guarded {
-            // (Near the middle the board's spring gains so much each step.)
-            let slope = f.board.slope() * strength * way.share.abs();
-            push += self.guard.brake(speed, strength, slope);
-        }
-        if play == Play::Nothing {
-            push = 0.0;
-        }
+        let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
+        let way = Way { strength, floor: floor(measured, strength), damping: DAMPING };
+        let push = self.feel.force(&f.board, dt, way) * part;
         // (The cap, after every sum and curve.)
         let most = strength.min(self.limits.total);
         let push = push.clamp(-most, most) * ramp;

@@ -4,7 +4,7 @@
 
 use super::backend::{Backend, Caps, Effect, Params, DIRECTION, RENEW_MS};
 use super::device::Driver;
-use super::engine::Command;
+use super::engine::{Command, Limits};
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -14,9 +14,16 @@ const HIDPP_GAP: Duration = Duration::from_millis(17);
 /// A strong autocentre comes back over this long.
 const RESTORE_RAMP: Duration = Duration::from_millis(500);
 
-/// A part of full force as the kernel's level.
+/// A part of full force as the kernel's level: the last step before the
+/// device, so the cap is held here whatever came before. What is no number is
+/// no force.
 fn signed(v: f32) -> i16 {
-    (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
+    let most = Limits::default().total;
+    if v.is_finite() {
+        (v.clamp(-most, most) * 32767.0).round() as i16
+    } else {
+        0
+    }
 }
 
 pub struct Sender<B: Backend> {

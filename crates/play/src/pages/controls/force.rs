@@ -107,8 +107,8 @@ pub fn row(v: &View) -> Option<Row> {
         Some(_) if here.saved.on && here.saved.tested => "On",
         Some(_) => "Off · experimental",
     };
-    let help = "The game's steering forces, played by the wheel's motor: the pull to the middle and the knocks from \
-                walls and kerbs. Off until you turn it on and pass a short test.";
+    let help = "The game's steering forces, played by the wheel's motor: the pull to the middle and the pushes \
+                from walls. Off until you turn it on and pass a short test.";
     let mut row = Row::link(ROW, "Wheel force", value).help(help);
     row.scope_line = Some(scope(v.force.system()));
     Some(row)
@@ -157,6 +157,12 @@ fn refused(why: &Why, os: &str) -> (String, String, String) {
             "Set up the steering first",
             "Steering not measured",
             "The test needs to know where the wheel's centre is. Go back and set the wheel up.",
+        ),
+        Why::NotX => (
+            "Not with this steering axis",
+            "Steering on another axis",
+            "On Windows reModel can watch only the wheel's first axis, X, while it plays forces, and this wheel \
+             steers by another. Steering itself works as before.",
         ),
         Why::NoForce if os == "windows" => (
             "This wheel offers no force",
@@ -270,14 +276,16 @@ impl Controls {
             "Wheel not connected".to_string()
         } else if status.held == Some(Cause::Key) {
             format!("Stopped with {}", v.force.stopped_by().name())
+        } else if status.held == Some(Cause::Swings) {
+            "Off: the wheel kept swinging".into()
         } else if status.held == Some(Cause::Error) {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Runaway) {
             "Stopped: it pulled to one side".into()
         } else if status.failed.is_some() {
             "Not opened".into()
-        } else if status.halved {
-            "Reduced: the wheel was swinging".into()
+        } else if let Some(why) = status.cut {
+            format!("Faded out: {}", why.text())
         } else if v.force.cli == Some(false) {
             "Off for this run".into()
         } else if !saved.tested {

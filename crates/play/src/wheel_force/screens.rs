@@ -33,6 +33,8 @@ pub enum Why {
     Model(Refusal),
     Twins,
     Uncalibrated,
+    /// Windows: the steering is not on the axis that is read for it.
+    NotX,
     /// Its driver offers no constant force.
     NoForce,
     /// The system would not open it.
@@ -158,6 +160,9 @@ impl Force {
         }
         if !s.calibrated {
             return Offer::Not(Why::Uncalibrated);
+        }
+        if s.not_x(self.screens.os == "windows") {
+            return Offer::Not(Why::NotX);
         }
         let Some(path) = s.path.clone() else { return Offer::NotConnected };
         if self.screens.probe.as_ref().is_none_or(|p| p.0 != path) {
@@ -340,10 +345,10 @@ impl Force {
         (self.held, self.status.held, self.status.state) = (held, held, state);
     }
 
-    /// The last frame's state with a wheel that would not open, or halved.
+    /// The last frame's state with a wheel that would not open, or cut.
     #[cfg(test)]
-    pub fn set_reported(&mut self, failed: Option<String>, halved: bool) {
-        (self.status.failed, self.status.halved) = (failed, halved);
+    pub fn set_reported(&mut self, failed: Option<String>, cut: Option<super::Cut>) {
+        (self.status.failed, self.status.cut) = (failed, cut);
     }
 
     /// Once a frame while the screens are up, after [`Force::look`].
@@ -414,7 +419,7 @@ impl Force {
 
     /// The stop key or button stopped the force in this game.
     pub fn stopped(&self) -> bool {
-        self.held == Some(Cause::Key) && !self.broken()
+        matches!(self.held, Some(Cause::Key | Cause::Swings)) && !self.broken()
     }
 
     /// The direction step waits to be told which way the wheel went.

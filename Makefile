@@ -511,6 +511,10 @@ wheel-rom-test: ## Wheel force against indy500 itself: silent in attract and the
 	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
 	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test -p remodel-play wheel_force::tests::t1 -- --ignored --nocapture
 
+wheel-sim: ## Wheel force on made-up wheels let go, held, reversed and driven: how often it misses its limits (docs/force-feedback.md, 9.4; SET=last the held-back set, not to be tuned to)
+	$(LOCK_TEST) $(CARGO) test --release --no-run -p remodel-play
+	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test --release -p remodel-play wheel_force::ride_tests::$(or $(SET),long)_sweeps -- --ignored --nocapture
+
 wheel-replay: ## Play an --ff-log of indy500 (LOG=FILE) through wheel force's mapping and a made-up wheel: the most force and how far it turned
 	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
 	$(LOCK_TEST) env REMODEL_WHEEL_REPLAY=$(abspath $(LOG)) MEMCAP=4G $(CAP) timeout 300 $(CARGO) test -p remodel-play wheel_force::tests::replay_a_log -- --ignored --nocapture

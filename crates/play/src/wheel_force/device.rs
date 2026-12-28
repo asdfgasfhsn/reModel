@@ -209,9 +209,10 @@ impl Saved {
     }
 
     /// As it counts with the steering this way round: a pass is for the way it
-    /// was tested.
+    /// was tested. (One that does not say is of before reModel could reverse
+    /// the steering.)
     pub fn turned(self, reversed: Option<bool>) -> Saved {
-        let same = self.reversed.zip(reversed).is_none_or(|(was, is)| was == is);
+        let same = reversed.is_none_or(|is| self.reversed.unwrap_or(false) == is);
         Saved { tested: self.tested && same, ..self }
     }
 

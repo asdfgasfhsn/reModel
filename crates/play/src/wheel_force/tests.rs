@@ -227,6 +227,110 @@ fn the_rim_is_the_device_s_reading_while_it_agrees_with_the_player_s() {
     assert_eq!(at(Some(0.4), Some(0.41), 1070), Some(0.4));
 }
 
+/// Finding 8: a device's reading that goes the other way or stands still
+/// while the steering moves is not gone by, however near they are.
+#[test]
+fn a_mirrored_or_stuck_reading_is_not_the_rim_s() {
+    for (what, part) in [("mirrored", -1.0), ("stuck", 0.0)] {
+        let (from, mut r) = (Instant::now(), output::Rim::default());
+        let mut last = None;
+        for i in 0..100 {
+            let p = i as f32 * 0.0014;
+            last = r.at(Some(p), Some(p * part), from + i * 17 * MS);
+        }
+        let p = 99.0 * 0.0014;
+        assert_eq!(last, Some(p), "{what}");
+    }
+    // The right one, read a frame earlier, stays through quick weaving.
+    let (from, mut r) = (Instant::now(), output::Rim::default());
+    for i in 0..5000u32 {
+        let at = |i: u32| (i as f32 * 0.004 * 9.0).sin() * 0.3;
+        let (p, d) = (at((i / 4 * 4).saturating_sub(4)), at(i));
+        assert_eq!(r.at(Some(p), Some(d), from + i * 4 * MS), Some(d), "{i}");
+    }
+}
+
+/// Finding 9: the last step before the device holds the cap by itself.
+#[test]
+fn the_sender_keeps_the_cap_and_sends_no_nonsense() {
+    let cap = (0.6f32 * 32767.0).round() as i16;
+    let sent = |push: f32| {
+        let mut s = Sender::new(Recorder::new(), Driver::Logitech);
+        s.apply(&Command { state: State::On, on: true, push }, Instant::now()).unwrap();
+        s.backend.calls.iter().rev().find_map(|c| level(c.1)).unwrap()
+    };
+    assert_eq!([0.3, 0.7, 5.0, -5.0].map(sent), [-9830, -cap, -cap, cap]);
+    assert_eq!([f32::NAN, f32::INFINITY, f32::NEG_INFINITY].map(sent), [0, 0, 0]);
+    let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    for v in odd {
+        assert_eq!((slew(0.1, v, 0.1), slew(v, 0.1, 0.1)), (0.0, 0.0), "{v}");
+    }
+}
+
+/// Finding 9: Linux' clock of ours stands still while the computer sleeps.
+#[test]
+fn waking_from_sleep_asks_for_the_wheel_to_be_turned_again() {
+    let (s, mut slept) = (|n| Some(Duration::from_millis(n)), output::Slept::default());
+    assert_eq!(
+        [s(9000), s(9000), s(9001), s(12_000), s(12_000)].map(|a| slept.see(a)),
+        [false, false, false, true, false]
+    );
+    assert!(!slept.see(None) && !slept.see(None));
+}
+
+/// Finding 9: a script or a recording has no wheel, whoever's settings say so.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn played_back_inputs_open_no_wheel() {
+    let (mut f, opens) = counted(None);
+    f.scripted();
+    f.focus(true);
+    f.start();
+    let end = Instant::now() + 500 * MS;
+    for n in 0.. {
+        f.frame(n, told(&[0x54]), (true, true), Some(&steering(READY)));
+        std::thread::sleep(5 * MS);
+        if f.status().failed.is_some() || Instant::now() > end {
+            break;
+        }
+    }
+    assert!(f.status().failed.as_ref().is_some_and(|e| e.contains("played back")), "{:?}", f.status().failed);
+    assert_eq!(opens.load(Ordering::SeqCst), 0);
+}
+
+/// Finding 8: only the axis that is read is steered by.
+#[test]
+fn windows_reads_the_first_axis_only() {
+    let on = |code| Steering {
+        axis: Some(Axis { code, min: -1.0, max: 1.0, centre: 0.0, inverted: false }),
+        ..steering(READY)
+    };
+    assert!(on(1).not_x(true) && !on(0).not_x(true) && !on(1).not_x(false));
+}
+
+/// Finding 9: ticks so slow that the guard's times are wrong: no force, and
+/// back once they are not.
+#[test]
+fn slow_ticks_give_no_force() {
+    let (mut now, mut e) = (Instant::now(), Engine::new(Tune::default()));
+    let mut run = |ms: u32, times: u32| {
+        let mut last = Command::default();
+        for i in 0..times {
+            now += ms * MS;
+            let wheel = Some(if i == 0 { 0.0 } else { 40.0 });
+            let board = told(&[0x35]);
+            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true });
+            last = e.tick(now, Some(0.1 + (i % 2) as f32 * 0.001));
+        }
+        last
+    };
+    assert!(run(4, 500).push < -0.05);
+    assert!(run(8, 250).push < -0.05);
+    let slow = run(20, 150);
+    assert!(!slow.on && slow.push == 0.0, "{slow:?}");
+    assert!(run(4, 800).push < -0.05);
+}
+
 /// A `Force` whose opens are counted and fail.
 fn counted(cli: Option<bool>) -> (Force, Arc<AtomicUsize>) {
     let opens = Arc::new(AtomicUsize::new(0));
@@ -504,7 +608,9 @@ fn a_minute_without_pedals_or_buttons_is_nobody() {
 #[test]
 fn a_pass_is_for_one_way_round() {
     let passed = |reversed| Saved { reversed, ..READY };
-    assert!(passed(None).turned(Some(true)).tested && passed(Some(true)).turned(None).tested);
+    assert!(passed(None).turned(Some(false)).tested && passed(Some(true)).turned(None).tested);
+    // (A pass of before the way round was kept.)
+    assert!(!passed(None).turned(Some(true)).tested);
     assert!(passed(Some(true)).turned(Some(true)).tested);
     assert!(!passed(Some(true)).turned(Some(false)).tested && !passed(Some(false)).turned(Some(true)).tested);
 }
@@ -536,7 +642,11 @@ fn t07_no_frames_stops_it() {
     // T3: told once, then 1,400 frames without a word.
     assert_eq!(r.playing(), level_of(18.0, STRENGTH_DEFAULT));
     let mark = r.calls().len();
-    r.run(24_000);
+    // (A hand's small movements; quite still, it would be [`super::guard`]'s.)
+    for i in 0..24 {
+        r.wheel = Some(10.0 + (i % 2) as f32 * 0.5);
+        r.run(1000);
+    }
     assert!(r.calls()[mark..].iter().all(|c| level(c.1).is_none_or(|l| l == level_of(18.0, STRENGTH_DEFAULT))));
     r.frames = false;
     let (mark, at) = (r.calls().len(), r.now);

@@ -93,22 +93,40 @@ pub struct Rim {
     pub reversed: bool,
     /// What a hand on it pushes with, of the motor's full force.
     pub hand: f32,
+    /// The motor's full force, Nm, and what it takes to move at all, of that.
+    pub motor: f32,
+    pub dead: f32,
+    /// What slows it more the faster it goes, of full for 1000 steps a second.
+    pub drag: f32,
 }
 
 const G29: f32 = 2.2;
 
 impl Rim {
     pub fn new(inertia: f32, friction: f32, late: usize, at: f32) -> Rim {
-        Rim { inertia, friction, late, queue: VecDeque::new(), at, speed: 0.0, end: 373.0, reversed: false, hand: 0.0 }
+        Rim {
+            inertia,
+            friction,
+            late,
+            queue: VecDeque::new(),
+            at,
+            speed: 0.0,
+            end: 373.0,
+            reversed: false,
+            hand: 0.0,
+            motor: G29,
+            dead: 0.0,
+            drag: 0.0,
+        }
     }
 
     /// A millisecond under `force`, of full, right positive.
     pub fn step(&mut self, force: f32) {
         self.queue.push_back(if self.reversed { -force } else { force });
         let force = if self.queue.len() > self.late { self.queue.pop_front().unwrap_or(0.0) } else { 0.0 };
-        let force = force + self.hand;
+        let force = if force.abs() <= self.dead { 0.0 } else { force } + self.hand;
         // Steps a second, each second, for all of its force.
-        let pull = G29 / self.inertia / super::feel::STEP_DEGREES.to_radians();
+        let pull = self.motor / self.inertia / super::feel::STEP_DEGREES.to_radians();
         const PARTS: usize = 4;
         let dt = STEP / PARTS as f32;
         for _ in 0..PARTS {
@@ -116,7 +134,7 @@ impl Rim {
                 continue;
             }
             let way = if self.speed != 0.0 { self.speed.signum() } else { force.signum() };
-            let next = self.speed + (force - self.friction * way) * pull * dt;
+            let next = self.speed + (force - self.friction * way - self.drag * self.speed / 1000.0) * pull * dt;
             // (Friction stops a rim; it never turns one back.)
             self.speed = if next * way < 0.0 && force.abs() <= self.friction { 0.0 } else { next };
             self.at += self.speed * dt;

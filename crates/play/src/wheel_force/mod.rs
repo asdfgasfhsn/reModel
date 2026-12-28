@@ -16,17 +16,16 @@ mod engine;
 #[cfg(target_os = "linux")]
 mod evdev;
 mod feel;
-#[cfg(test)]
-mod guard_tests;
+mod guard;
 mod output;
 mod push_test;
+#[cfg(test)]
+mod ride_tests;
 pub mod run;
-mod runaway;
 mod screens;
 mod sender;
 #[cfg(test)]
 mod sim;
-mod swing;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -43,6 +42,7 @@ pub use screens::{Ended, Offer, Why};
 
 use crate::joy::Joy;
 use engine::Frame;
+pub use guard::Cut;
 use model2::wheel_board::Commands;
 use output::{Failed, Output};
 use romset::bindings::joy::DeviceKey;
@@ -54,6 +54,7 @@ use std::time::{Duration, Instant};
 /// Stops the force until reModel is restarted.
 pub const STOP_KEY: winit::keyboard::KeyCode = winit::keyboard::KeyCode::F10;
 /// Two alike cannot be told apart, so neither gets force.
+const NOT_X: &str = "on Windows the steering must be on the wheel's first axis (X)";
 const TWINS: &str = "two wheels of this kind are connected: unplug one";
 /// The one game with wheel force.
 pub const GAME: &str = "indy500";
@@ -117,6 +118,13 @@ pub struct Steering {
 }
 
 impl Steering {
+    /// DirectInput is read for its X axis only (`directinput.rs`), and
+    /// this wheel steers by another: its force could not be watched. (That
+    /// number 0 is X on every wheel is unconfirmed.)
+    fn not_x(&self, windows: bool) -> bool {
+        windows && self.axis.is_some_and(|a| a.code != 0)
+    }
+
     pub fn degrees(&self) -> Option<f32> {
         self.turned(ROTATION_UNKNOWN)
     }
@@ -149,8 +157,8 @@ pub struct Status {
     pub refusal: Option<String>,
     /// Why the wheel could not be opened for force.
     pub failed: Option<String>,
-    /// The swing guard has halved the force.
-    pub halved: bool,
+    /// Why the force is cut for the moment ([`guard`]).
+    pub cut: Option<Cut>,
     /// Its settings and whether it passed the push test.
     pub saved: Saved,
     /// The stop key or an error holds the force off.
@@ -263,6 +271,9 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
     }
     if !s.calibrated {
         return Err(Some("set the wheel's steering up first (Settings > Controls)".into()));
+    }
+    if s.not_x(cfg!(windows)) {
+        return Err(Some(NOT_X.into()));
     }
     if !s.saved.tested {
         return Err(Some("do the test first: Settings > Controls > Wheel force".into()));
@@ -421,8 +432,9 @@ struct Playing {
     /// The centring drove the wheel to its end: none again until it has passed
     /// the push test.
     stopped: Option<Cause>,
-    /// How often the swing guard had acted when the log last said so.
-    acted: u32,
+    /// Why the force was cut a frame ago, and what was put on screen of that.
+    cut: Option<Cut>,
+    cuts_told: [bool; 3],
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
     /// What the log last said of this game's force, and whether its first
@@ -490,6 +502,12 @@ impl Default for Force {
 }
 
 impl Force {
+    /// The inputs come from a script or a recording: no wheel is opened, for a
+    /// game's force or for the push test.
+    pub fn scripted(&mut self) {
+        self.open = Box::new(|_, _| Box::new(|| Err("the inputs are played back, so nobody may be there".into())));
+    }
+
     /// Devices being opened or held.
     #[cfg(test)]
     pub fn busy(&self) -> usize {
@@ -504,6 +522,10 @@ impl Force {
     /// A game that has wheel force started (not a preview, a link or a
     /// network game, or `--fast`).
     pub fn start(&mut self) {
+        // (It swung in the last race.)
+        if self.held == Some(Cause::Swings) {
+            self.held = None;
+        }
         self.playing = Some(Playing::default());
     }
 
@@ -748,34 +770,44 @@ impl Force {
                     if r.caps.is_some() {
                         (p.why, p.told) = (None, None);
                     }
-                    if r.acted != p.acted {
-                        p.acted = r.acted;
-                        if r.acted > 0 {
-                            let text = "the wheel swung by itself: force halved and braked until that ended";
-                            println!("wheel force   {text}");
-                            run::note(&format!("game: {text}"));
+                    if let Some(why) = r.cut.filter(|_| r.cut != p.cut) {
+                        let back = if why == Cut::Swings { "calm" } else { "turned back" };
+                        let text = format!("Wheel force faded out: {}. It comes back once it is {back}.", why.text());
+                        run::note(&format!("game: {text}"));
+                        // (Once each in a game: the page and the log have the rest.)
+                        if !std::mem::replace(&mut p.cuts_told[why as usize], true) {
+                            *notice = Some(text);
                         }
                     }
-                    if let State::Stopped(c @ (Cause::Runaway | Cause::Key)) = r.state {
+                    p.cut = r.cut;
+                    if r.state == State::Stopped(Cause::Swings) && held.is_none() {
+                        *held = Some(Cause::Swings);
+                        let text = "Wheel force off: the wheel kept swinging again and again. Lower Strength. To have \
+                                    it back: pause, then Wheel force.";
+                        *notice = Some(text.into());
+                        run::note(&format!("game: {text}"));
+                    }
+                    if let State::Stopped(c @ (Cause::Runaway | Cause::Swings | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
                     }
                     if r.state == State::Stopped(Cause::Runaway) && p.stopped.is_none() {
                         p.stopped = Some(Cause::Runaway);
                         *unpassed = true;
-                        let text = "Wheel force stopped: the centring drove the wheel to one side. Do the wheel's \
+                        let text =
+                            "Wheel force stopped: the centring drove the wheel to one side twice. Do the wheel's \
                                     test again: Settings > Controls > Wheel force.";
                         *notice = Some(text.into());
                         run::note(&format!("game: {text}"));
                     }
                     fields = Some(format!(
-                        " wheel={:.3} rim={:.4} driven={} sent={:+.3} guard={}/{} state={} upload_us={}",
+                        " wheel={:.3} rim={:.4} driven={} sent={:+.3} cuts={} state={} tick_ms={:.1} upload_us={}",
                         s.position.unwrap_or(0.0),
                         r.rim.unwrap_or(0.0),
                         if driven { "yes" } else { "no" },
                         r.sent,
-                        r.tested,
-                        r.acted,
+                        r.cuts.map(|n| n.to_string()).join("/"),
                         r.state.text().replace(' ', "-"),
+                        r.tick_ms,
                         r.upload_us,
                     ));
                 }
@@ -830,7 +862,7 @@ impl Force {
             device: steering.map(|s| s.name.clone()),
             refusal,
             failed: p.why.clone(),
-            halved: r.swinging,
+            cut: r.cut,
             saved: steering.map(|s| s.saved).unwrap_or_default(),
             held: *held,
             state: r.state,
