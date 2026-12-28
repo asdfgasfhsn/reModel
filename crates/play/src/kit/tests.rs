@@ -62,8 +62,9 @@ fn rows_in_a_column_share_name_mark_value_edges_and_one_baseline() {
             let pad = r.name_left - r.rect.left();
             let end = r.rect.right() - r.value_end;
             if r.kind != "slot" {
-                let page = close(pad, grid::NAME_PAD * s) && close(end, grid::VALUE_PAD * s);
-                let side = close(pad, grid::SIDE_NAME_PAD * s) && close(end, grid::SIDE_VALUE_PAD * s);
+                let slot = grid::SLOT * s;
+                let page = close(pad, grid::NAME_PAD * s) && close(end, grid::VALUE_PAD * s + slot);
+                let side = close(pad, grid::SIDE_NAME_PAD * s) && close(end, grid::SIDE_VALUE_PAD * s + slot);
                 let step = close(pad, 4.0 * s) && close(end, 4.0 * s);
                 assert!(page || side || step, "{at}: {} ({}) is off the grid: name {pad}, value {end}", r.id, r.kind);
                 assert!(close(r.name_baseline, r.rect.center().y + grid::BASELINE * s), "{at}: {}", r.id);
@@ -185,7 +186,8 @@ fn a_pages_text_shares_one_left_and_one_right_edge() {
         }
         if narrow && narrow_values && !log.rows.is_empty() {
             let end = log.rows.iter().map(|r| r.value_end).fold(0.0, f32::max);
-            assert!(close(end, right), "{at}: values end at {end}, not {right}");
+            let edge = right - grid::SLOT * s;
+            assert!(close(end, edge), "{at}: values end at {end}, not {edge}");
         }
         if let (Layout::Page(p), false) = (&scene.screen.layout, narrow) {
             let panel = page::columns(screen, s, p.stage).1.expect("a detail panel");
@@ -210,7 +212,7 @@ fn every_value_width_ends_on_the_same_line() {
         assert_eq!(log.rows.len(), 8, "{size:?}");
         for r in &log.rows {
             assert!(close(r.value_end, log.rows[0].value_end), "{size:?}: {}", r.kind);
-            assert!(close(r.value_end, r.rect.right() - grid::VALUE_PAD * s), "{size:?}: {}", r.kind);
+            assert!(close(r.value_end, r.rect.right() - (grid::VALUE_PAD + grid::SLOT) * s), "{size:?}: {}", r.kind);
         }
     }
 }
@@ -337,6 +339,11 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
         // All of it in view (a list scrolls to it).
         let (item, clip) = log.focused[0];
         assert!(clip.expand(0.6).contains_rect(item), "{at}: the focused item {item:?} is cut by {clip:?}");
+        // (A cover's edge is outside it, in the frame's margin.)
+        if scene.name.starts_with("launcher-wall") {
+            let edge = clip.x_range().contains(item.left() - 2.0) && clip.x_range().contains(item.right() + 2.0);
+            assert!(edge, "{at}: the edge of {item:?} is cut by {clip:?}");
+        }
         if let Layout::Page(p) = &scene.screen.layout {
             for tab in &p.sections {
                 assert!(log.texts.iter().any(|t| t.text == tab.label && !t.elided), "{at}: {}", tab.label);
@@ -431,9 +438,12 @@ fn scene_of(layout: Layout) -> Scene {
         source: Source::Keys,
         armed: None,
         typing: None,
+        board: None,
         open: None,
         toasts: Vec::new(),
         figure: None,
+        front: None,
+        art: Vec::new(),
     }
 }
 
@@ -485,7 +495,7 @@ impl Rig {
         let mut got = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
             let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, *repeat)).collect();
-            let input = Input { pad: &pad, back_held: *held, triggers: *triggers };
+            let input = Input { pad: &pad, back_held: *held, triggers: *triggers, from_keys: false, deaf: false };
             got = kit.show(ui.ctx(), screen, &input).events;
         });
         out.textures_delta.clear();
@@ -708,7 +718,7 @@ fn every_pad_action_has_a_key() {
     let mut r = Rig::page(vec![changed]);
     let shift = egui::Modifiers::SHIFT;
     let ctrl = egui::Modifiers::COMMAND;
-    let save = vec![Event::SaveFor("s".into())];
+    let save = vec![Event::Remove("s".into())];
     assert_eq!(r.pad(Nav::Saves), save);
     assert_eq!(r.press(egui::Key::S), save);
     assert_eq!(r.pad(Nav::NextGroup), vec![Event::Section(1)]);
@@ -725,32 +735,17 @@ fn every_pad_action_has_a_key() {
 }
 
 #[test]
-fn a_pads_x_opens_save_for_or_takes_back_what_cant_be_saved() {
-    let mut binding = Row::switch("d", "Bound", ["Off", "On"], 0).changed("This game");
-    binding.scope = super::spec::Scope::None;
+fn x_hands_back_a_games_own_value_and_is_named_only_then() {
     let mut r = Rig::page(vec![
         Row::switch("a", "Every", ["Off", "On"], 0).every_game(),
-        Row::switch("b", "Off", ["Off", "On"], 0).saved_per_game().unavailable("No"),
-        Row::switch("c", "Changed", ["Off", "On"], 0).changed("Driving games"),
-        binding,
+        Row::switch("c", "Changed", ["Off", "On"], 0).changed("This game"),
     ]);
-    let hinted = |r: &Rig, what: &str| r.kit.log.texts.iter().any(|t| t.text == what);
-    let neither = |r: &Rig| !hinted(r, "Remove") && !hinted(r, "Save for…");
+    let hinted = |r: &Rig| r.kit.log.texts.iter().any(|t| t.text == "Follow Settings");
     assert_eq!(r.pad(Nav::Saves), vec![]);
-    assert!(neither(&r));
+    assert!(!hinted(&r));
     r.pad(Nav::Down);
-    assert_eq!(r.pad(Nav::Saves), vec![]);
-    assert_eq!(r.pad(Nav::Right), vec![]);
-    assert!(neither(&r));
-    r.pad(Nav::Down);
-    assert!(hinted(&r, "Save for…"));
-    assert_eq!(r.pad(Nav::Saves), vec![Event::SaveFor("c".into())]);
-    // The keyboard's note names where the value is set.
-    r.press(egui::Key::ArrowLeft);
-    assert!(hinted(&r, "Del: remove driving games' setting"));
-    r.pad(Nav::Down);
-    assert!(hinted(&r, "Remove") && !hinted(&r, "Save for…"));
-    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("d".into())]);
+    assert!(hinted(&r));
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("c".into())]);
 }
 
 #[test]
@@ -892,7 +887,7 @@ fn device_buttons_slots_and_toasts() {
             state: DeviceState::NotSetUp,
         },
     };
-    let slot = Slot { id: "s".into(), name: "Slot 1".into(), saved: None, picture: None };
+    let slot = Slot { id: "s".into(), name: "Slot 1".into(), saved: None, picture: None, accept: None };
     let groups = vec![Group::new("", vec![Entry::Device(device)])];
     let mut r = Rig::new(Screen { layout: Layout::Page(Page { groups, ..Page::default() }), over: None });
     assert_eq!(r.pad(Nav::Accept), vec![Event::Device("d".into(), 0)]);
@@ -999,6 +994,63 @@ fn folded_meters_leave_room_for_rows() {
     };
     assert!(whole(true) >= whole(false) + 2, "{} and {}", whole(true), whole(false));
     assert!(whole(true) >= 7, "{}", whole(true));
+}
+
+/// On a short window meters nobody waits on give way, on a page and in a
+/// game's sheet: four rows of the list are there to see.
+#[test]
+fn a_short_window_keeps_four_rows_over_the_meters() {
+    let meter = Meter { label: "Axis".into(), value: 0.0, centred: true, reading: "0".into(), watched: false };
+    let meters = Meters { title: "Now".into(), meters: vec![meter; 6] };
+    let rows = (0..30).map(|i| Row::info(&format!("r{i}"), &format!("Row {i}"), "").help("Help.")).map(Entry::Row);
+    let groups = vec![Group::new("Rows", rows.collect())];
+    let sheet = Sheet { title: "A game".into(), facts: "Only this game".into(), ..Sheet::default() };
+    let bannered = Sheet { banner: "These are the cabinet's own settings.".into(), ..sheet.clone() };
+    for (sheet, needed) in [(None, false), (Some(sheet.clone()), false), (Some(bannered), false), (None, true)] {
+        let what = format!("sheet {}, needed {needed}", sheet.is_some());
+        let page = Page {
+            groups: groups.clone(),
+            meters: Some(meters.clone()),
+            meters_needed: needed,
+            sections: vec![Tab::new("One"), Tab::new("Two")],
+            sub_tabs: vec![Tab::new("A"), Tab::new("B")],
+            sheet: sheet.map(Box::new),
+            ..Page::default()
+        };
+        let (log, _, _) = lay(&scene_of(Layout::Page(page)), (852, 480));
+        assert_eq!(log.texts.iter().any(|t| t.text == "Axis"), needed, "{what}");
+        if !needed {
+            let help = log.texts.iter().filter(|t| t.role == Role::Help);
+            let foot = help.map(|t| t.ink.top()).fold(f32::MAX, f32::min);
+            let seen = log.rows.iter().filter(|r| r.rect.bottom() < foot).count();
+            assert!(seen >= 4, "{what}: {seen} rows");
+        }
+    }
+}
+
+/// A page under the launcher's header that is only seen leaving has no hint
+/// bar of its own: the next place's stands still below it.
+#[test]
+fn a_leaving_page_draws_no_hint_bar() {
+    let row = Row::info("r", "A row", "").help("Help.");
+    let page = Page { groups: vec![Group::new("Rows", vec![Entry::Row(row)])], ..Page::default() };
+    let screen = Screen { layout: Layout::Page(page), over: None };
+    let ctx = gallery::context(vec2(1280.0, 720.0));
+    let mut kit = Kit::default();
+    let mut bar = |leaving: bool| {
+        kit.set_below_header(Some(0.0));
+        kit.set_leaving(leaving);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            kit.show(ui.ctx(), &screen, &Input::default());
+        });
+        out.textures_delta.clear();
+        kit.log.texts.iter().any(|t| t.ink.top() > 672.0)
+    };
+    assert!(bar(false) && !bar(true));
 }
 
 // ---- who has the keys ----
@@ -1146,7 +1198,7 @@ fn several_presses_in_a_frame_act_in_order() {
     let mut r = Rig::page(kinds_rows());
     assert_eq!(r.frame(&[Nav::Down, Nav::Accept], Vec::new()), set("switch", 1));
     r.idle();
-    assert_eq!(r.frame(&[Nav::Up, Nav::Saves], Vec::new()), vec![Event::SaveFor("stepper".into())]);
+    assert_eq!(r.frame(&[Nav::Up, Nav::Accept], Vec::new()), set("stepper", 0));
 }
 
 #[test]
@@ -1475,19 +1527,6 @@ fn a_opens_a_long_list_in_the_dock() {
     assert!(!r.kit.holds_keys(), "B closes the list, not the dock");
 }
 
-/// N7: "Save for…" is about the focused cell, from the pad and keys alike.
-#[test]
-fn x_in_the_dock_is_about_the_focused_cell() {
-    let mut r = dock_rig();
-    r.pad(Nav::Right);
-    let save = vec![Event::SaveFor("b".into())];
-    assert_eq!(r.pad(Nav::Saves), save);
-    assert_eq!(r.press(egui::Key::S), save);
-    let hint = r.find("Save for…");
-    assert_eq!(r.click(hint), save);
-    assert_eq!(r.on(), "b");
-}
-
 /// N8: a tap on a trigger is Compare on or off, a hold sweeps the divider,
 /// from any cell.
 #[test]
@@ -1621,10 +1660,11 @@ fn a_cell_that_cant_change_takes_the_focus_and_does_nothing() {
     let off = Row::stepper("o", "Off cell", &["a", "b"], 0).saved_per_game().unavailable("Frame is off");
     let mut r = Rig::new(dock_screen(dock_of(vec![off.changed("This game")])));
     assert_eq!(r.on(), "o");
-    for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::Accept, Nav::Saves] {
+    for nav in [Nav::Left, Nav::Right, Nav::Up, Nav::Down, Nav::Accept] {
         assert_eq!(r.pad(nav), vec![], "{nav:?}");
     }
-    assert!(!r.kit.painted("Save for…"));
+    // (X still hands back the game's own value.)
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("o".into())]);
     assert!(r.kit.painted_part("Frame is off."), "the help says why");
 }
 
@@ -1723,7 +1763,7 @@ fn rows_have_the_same_edges_in_every_layout() {
                 assert!(close(r.name_left - r.rect.left(), grid::SIDE_NAME_PAD * s), "{at}: {}", r.id);
             } else if !side {
                 assert!(close(r.name_left - r.rect.left(), grid::NAME_PAD * s), "{at}: {}", r.id);
-                assert!(close(r.rect.right() - r.value_end, grid::VALUE_PAD * s), "{at}: {}", r.id);
+                assert!(close(r.rect.right() - r.value_end, (grid::VALUE_PAD + grid::SLOT) * s), "{at}: {}", r.id);
             }
         }
         // One place for the changed square.
@@ -1806,4 +1846,47 @@ fn the_side_panel_s_last_row_has_room_for_its_box() {
     let (item, clip) = r.kit.log.focused[0];
     let ring = item.expand(crate::focus::LIST_PAD * theme::scale_for(r.size.y) - 0.6);
     assert!(ring.bottom() <= clip.bottom() + 0.6 && ring.top() >= clip.top() - 0.6, "{item:?} in {clip:?}");
+}
+
+/// The pause menu at its fullest (a stopped wheel force shown): every row on
+/// screen at 720 high, and a focused first row's ring clear of the heading.
+#[test]
+fn a_full_side_panel_needs_no_scrolling() {
+    for (rows, version) in [([6, 3, 4], true), ([6, 4, 4], false)] {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut n = 0;
+        let mut block = |len: usize| {
+            (0..len)
+                .map(|_| {
+                    n += 1;
+                    Entry::Row(Row::action(&format!("r{n}"), "Row", "", false))
+                })
+                .collect::<Vec<_>>()
+        };
+        let panel = SidePanel {
+            game: "Game".into(),
+            heading: "Paused".into(),
+            lead: String::new(),
+            blocks: rows.iter().map(|&len| block(len)).collect(),
+            version: "reModel 0.0.0".into(),
+            back: BackTo::Resume,
+        };
+        let screen = Screen { layout: Layout::Side(panel), over: None };
+        let mut kit = Kit::default();
+        let size = egui::vec2(1280.0, 720.0);
+        for _ in 0..3 {
+            crate::theme::sync(&ctx, size.y);
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+            let input = egui::RawInput { screen_rect, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                kit.show(ui.ctx(), &screen, &Input::default());
+            });
+            out.textures_delta.clear();
+        }
+        let (first, last) = (kit.row_rect("r1").unwrap(), kit.row_rect(&format!("r{n}")).unwrap());
+        assert!(first.top() >= 86.0, "{first:?}");
+        assert!(last.bottom() <= size.y - grid::HINT_H - if version { 30.0 } else { 0.0 }, "{rows:?}: {last:?}");
+        assert_eq!(kit.painted("reModel 0.0.0"), version, "{rows:?}");
+    }
 }

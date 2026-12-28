@@ -88,9 +88,9 @@ rather than through commands, so the model serves both from `model2::gun`.
 The game maps a position through a calibration in its settings (bytes
 `0x24`-`0x33` of the record below; the defaults X 131-630 and Y 36-425
 for player 1, X 128-627 and Y 39-425 for player 2) to the 496x384 view.
-On a shot it fills the tile layer for four frames (the flash the gun
-sees) and takes the position latched in the middle of it (`0x585xx`,
-`0x15xx`). *Unconfirmed:* what the registers hold while a gun sees nothing
+On a shot it shows one white frame of the tile layer (the flash the gun
+sees; `docs/games/vcop.md`, "The trigger flash") and takes the position
+latched in the frame after (`0x585xx`, `0x15xx`). *Unconfirmed:* what the registers hold while a gun sees nothing
 (the model reports 0), and the timing hardware behind them.
 
 The buffer commands (*confirmed*, the routines at ROM `0x28D40` and

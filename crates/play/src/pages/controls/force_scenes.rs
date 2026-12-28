@@ -95,6 +95,8 @@ impl Desk {
 
     /// Open the page and turn wheel force on: the first run's first step.
     pub fn open_force(&mut self) {
+        // (The page is in Settings, which names no game.)
+        self.game = None;
         self.act(Event::Activate(super::force::ROW.into()));
         self.force_run(100);
     }
@@ -155,6 +157,8 @@ fn row(id: &str) -> On {
 fn desk() -> Desk {
     let mut d = Desk::new("indy500");
     d.force_wheel(G29, "Logitech G29");
+    // (Its page is in Settings, which names no game.)
+    d.game = None;
     d
 }
 
@@ -300,7 +304,7 @@ pub fn scenes() -> Vec<PageScene> {
     d.act(Event::Button(0));
     d.force_run(3100);
     d.force_run(31_000);
-    out.push(d.shot("10c-run-3-push-ended", On::Button(1)));
+    out.push(d.shot("10c-run-3-push-ended", On::Button(0)));
 
     let mut d = desk();
     d.reach_strength_step();
@@ -335,6 +339,8 @@ pub fn scenes() -> Vec<PageScene> {
 
     let (stopped, unplugged) = notices();
     out.push(over_game("13-game-stopped", stopped));
+    out.push(over_game("13b-game-faded-out", crate::wheel_force::cut_notice(crate::wheel_force::Cut::Runs)));
+    out.push(over_game("13c-game-stopped-runaway", crate::wheel_force::RAN_OUT.into()));
     out.push(PageScene {
         name: "controls-force-14-pause-resume-force".into(),
         screen: crate::pages::stopped_panel(),

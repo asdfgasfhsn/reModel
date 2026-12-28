@@ -43,8 +43,16 @@ pub struct Open {
 
 #[derive(Default)]
 pub struct State {
+    /// How far across a page under the header stands from its place, and
+    /// whether it is only seen leaving.
+    pub shift: f32,
+    pub leaving: bool,
+    /// The Wall's focused tile, as it was last drawn.
+    pub tile: Option<egui::Rect>,
     /// Draws the page's device figure where the panel keeps room, at a scale.
     pub figure: Option<super::DrawFigure>,
+    /// The art of [`super::Kit::pad_drawing`].
+    pub pad_art: Option<((crate::figure::Art, bool), egui::TextureHandle)>,
     pub focus: Focus,
     /// The overlay's own focus, so the page keeps its place beneath.
     pub over: Focus,
@@ -54,6 +62,8 @@ pub struct State {
     pub armed: Option<(String, f64)>,
     /// The Text row being typed into, and what it holds.
     pub typing: Option<(String, String)>,
+    /// The on-screen keyboard, while it is up.
+    pub board: Option<super::keyboard::Board>,
     /// When typing last heard a key.
     pub typed: f64,
     /// The Text row asked to be typed into ([`super::Kit::edit`]).
@@ -92,6 +102,19 @@ pub struct State {
     pub trigger: Option<Trigger>,
     /// The slider the mouse is dragging.
     pub drag: Option<String>,
+    /// The game's page: how far its picture has grown, when it opened, and
+    /// its row of saves (where it is scrolled to, the card last lit).
+    pub game_grow: super::motion::Value,
+    pub game_since: Option<f64>,
+    pub game_row: super::motion::Value,
+    pub game_card: usize,
+    /// How far the wheel has moved the covers' row on from the focus.
+    pub game_wheel: f32,
+    /// The covers wanting pictures: those in view and near it.
+    pub shelf_near: (usize, usize),
+    /// The launcher's header and the places under it.
+    pub marquee: super::marquee::State,
+    pub together: super::together::State,
     /// A row, device or slot the caller asked to focus.
     pub seek: Option<String>,
     /// Search's field: what the caller last said, and what it holds.

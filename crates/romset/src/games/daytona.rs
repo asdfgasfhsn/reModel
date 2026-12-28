@@ -153,8 +153,8 @@ const CONTROLS: Controls = Controls {
         button("gear4", 1, 0x20, &["KeyR"], &[]).labelled("Gear 4"),
         // Virtual buttons (no bits): neutral and stepping through the gate.
         button("neutral", 1, 0x00, &["KeyX"], &[]).labelled("Neutral"),
-        button("shiftup", 1, 0x00, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
-        button("shiftdown", 1, 0x00, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+        button("shiftup", 1, 0x00, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x00, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
     ],
     roles: &[
         role("nextview", 1, K::NextView),

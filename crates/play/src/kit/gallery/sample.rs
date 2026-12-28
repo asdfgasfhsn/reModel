@@ -1,9 +1,13 @@
 //! Made-up sample screens. None of it is a real game, device or setting.
 
+use super::super::front::{Body, Cap, Channel, Front, Hint as FrontHint, Item, LeftOff, Wall};
+use super::super::keyboard::Board;
+use super::super::poster::Tile;
 use super::super::spec::*;
 use super::super::{parts, rows, steps, Press, Source};
 use super::{Scene, PICTURE};
-use egui::Id;
+use crate::launcher::Nav;
+use egui::{Id, TextureId};
 
 const GAME: &str = "Sample Racer";
 
@@ -15,9 +19,12 @@ fn scene(name: &str, layout: Layout) -> Scene {
         source: Source::Pad,
         armed: None,
         typing: None,
+        board: None,
         open: None,
         toasts: Vec::new(),
         figure: None,
+        front: None,
+        art: Vec::new(),
     }
 }
 
@@ -85,7 +92,7 @@ fn presets() -> Row {
     let cards = vec![
         Card::new("Arcade original", "as the cabinet"),
         Card::new("Sharp", ""),
-        Card::new("Smooth modern", "recommended"),
+        Card::new("Smooth modern", "Tuned per game"),
         Card::new("Comic", ""),
         Card::new("Custom", "your fine tuning"),
     ];
@@ -368,15 +375,13 @@ fn esc() -> Layout {
                 act("qsave", "Quick save", "F5"),
                 act("qload", "Quick load", "F9"),
                 Row::link("slots", "Save slots", "3 used"),
-                act("photo", "Photo mode", "F8"),
-                Row::link("cheats", "Cheats", "1 on"),
             ]),
             entries(vec![
-                Row::stepper("style", "Picture style", &["Sharp", "Smooth modern", "Comic"], 1),
+                act("photo", "Photo mode", "F8"),
                 Row::new("volume", "Volume", Control::Slider(volume)),
-                Row::link("settings", "Settings", ""),
+                Row::link("settings", "Game settings", ""),
             ]),
-            entries(vec![Row::action("reset", "Reset game", "", true), act("games", "Back to games", "")]),
+            entries(vec![Row::link("system", "Settings", ""), act("games", "Back to games", "")]),
         ],
     )
 }
@@ -388,6 +393,7 @@ fn save_slots() -> Layout {
             name: format!("Slot {n}"),
             saved: saved.map(|s| s.map(String::from)),
             picture: saved.map(|_| PICTURE),
+            accept: None,
         })
     };
     side(
@@ -618,7 +624,9 @@ fn controls() -> Vec<Scene> {
 /// Every scene.
 pub fn scenes() -> Vec<Scene> {
     let mut out = controls();
+    out.extend(launcher());
     out.extend(samples_of_everything());
+    out.extend(players());
     out
 }
 
@@ -642,7 +650,7 @@ fn samples_of_everything() -> Vec<Scene> {
             "Longest names",
             vec![
                 Row::switch("a", "Reduce flashing in bright scenes", ["Off", "On"], 0)
-                    .unavailable("Only when the game is run at the arcade's own speed"),
+                    .unavailable("Only at the arcade's own speed"),
                 Row::switch("b", "Variable refresh rate (VRR)", ["Off", "On"], 1).every_game(),
                 Row::list("c", "Cabinet frame for wide screens", &["A frame with a very long name from the folder"], 0)
                     .changed("This game"),
@@ -674,7 +682,7 @@ fn samples_of_everything() -> Vec<Scene> {
         scene("devices-2", Layout::Page(controls_page(&["ignored", "other", "unknown"])))
             .at(parts::device_button_id("unknown", 1)),
     );
-    out.push(scene("side-esc", esc()).on("style"));
+    out.push(scene("side-esc", esc()).on("volume"));
     out.push(scene("side-slots", save_slots()).at(parts::slot_id("slot1")));
     out.push(scene("side-cheats", cheats()).on("time"));
     out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
@@ -703,7 +711,34 @@ fn samples_of_everything() -> Vec<Scene> {
         toast("Failed:", "the folder could not be written.", None),
     ];
     out.push(toasts);
+    out.extend(keyboards());
     out
+}
+
+/// The on-screen keyboard over a side panel: its three pages, the old name
+/// selected, capitals pressed and a name at the limit.
+fn keyboards() -> Vec<Scene> {
+    let up = |name: &str, page: usize, text: &str, selected: bool, shift: bool| {
+        let row = Row::text("name", "Your name", "Sample").keyboard(16);
+        let panel = SidePanel {
+            game: GAME.into(),
+            heading: "Play together".into(),
+            blocks: vec![entries(vec![Row::link("host", "Host a network game", "")]), entries(vec![row])],
+            ..SidePanel::default()
+        };
+        let mut s = scene(name, Layout::Side(panel)).on("name");
+        let mut board = Board::new("name", "Your name", text, 16);
+        (board.page, board.selected, board.shift) = (page, selected, shift);
+        s.board = Some(board);
+        s
+    };
+    vec![
+        up("keyboard-letters", 0, "Alex", false, false),
+        up("keyboard-capitals", 0, "Sample", true, false),
+        up("keyboard-symbols", 1, "Alex ", false, false),
+        up("keyboard-accents", 2, "Zoë", false, true),
+        up("keyboard-full", 0, "WWWWWWWWWWWWWWWW", false, false).keys(),
+    ]
 }
 
 fn start_page(scanning: bool) -> StartPage {
@@ -717,6 +752,7 @@ fn start_page(scanning: bool) -> StartPage {
     };
     StartPage {
         logo: Some(PICTURE),
+        open: !scanning,
         heading: if scanning { "Looking for games" } else { "Where are your games?" }.into(),
         lead: vec![("In ".into(), false), ("/home/you/games".into(), true)],
         rows,
@@ -740,4 +776,125 @@ fn folders_page() -> Page {
         actions: vec![(Press::SaveFor, "Use this folder".into()), (Press::Extra, "Type a path".into())],
         ..Page::default()
     }
+}
+
+/// The launcher's views, on made-up games.
+fn launcher() -> Vec<Scene> {
+    let of = |name: &str, front: fn(TextureId) -> Front| {
+        let mut s = scene(name, Layout::Under);
+        s.front = Some(front);
+        s
+    };
+    vec![
+        of("launcher-channel", |t| channel(t, true, "Sample Racer", None)),
+        of("launcher-channel-preparing", |t| channel(t, true, "Sample Racer", Some(0.4))),
+        of("launcher-channel-no-artwork", |t| {
+            channel(t, false, "Sample Speedway Championship: The Very Long Twin Edition", None)
+        }),
+        of("launcher-wall-100", |t| wall(t, 100, 100, 0)),
+        of("launcher-wall-filtered", |t| wall(t, 27, 100, 2)),
+        of("launcher-wall-8", |t| wall(t, 8, 8, 0)),
+        of("launcher-wall-3", |t| wall(t, 3, 3, 0)),
+        of("launcher-wall-1", |t| wall(t, 1, 1, 0)),
+        of("launcher-wall-scrolling", |t| wall(t, 400, 400, 0)),
+    ]
+}
+
+fn front(tab: usize, who: String, body: Body) -> Front {
+    let hint = |cap, what: &str| FrontHint { cap, what: what.into(), spare: false, press: Nav::Accept };
+    let mut hints = vec![
+        hint(Cap::Key("D-pad"), "Move"),
+        hint(Cap::A, "Play"),
+        hint(Cap::X, "More"),
+        hint(Cap::Y, "Continue Sample Racer"),
+        hint(Cap::Key("Start"), "Settings"),
+        hint(Cap::B, "Quit"),
+    ];
+    hints[0].spare = true;
+    let beside = Vec::new();
+    Front {
+        logo: None,
+        place: tab,
+        who,
+        filtered: false,
+        banner: None,
+        hints,
+        covered: false,
+        dim: false,
+        body,
+        beside,
+    }
+}
+
+/// Every third game has no cover.
+fn wall(picture: TextureId, shown: usize, of: usize, filter: usize) -> Front {
+    let tile = |i: usize| match i % 3 {
+        2 => Tile { art: Some(picture), title: Some(format!("Sample Speedway Championship {i}")), note: "1996".into() },
+        _ => Tile { art: Some(picture), ..Tile::default() },
+    };
+    let who = match shown == of {
+        true => format!("{of} game{}", if of == 1 { "" } else { "s" }),
+        false => format!("{shown} of {of} games"),
+    };
+    let wall = Wall {
+        filters: ["All", "Recent", "Racing", "Fighting", "Shooting", "Sports"].map(String::from).into(),
+        filter,
+        tiles: (0..shown).map(tile).collect(),
+        cursor: 2.min(shown - 1),
+        line: ("Sample Speedway Championship".into(), "Model 2A · 1996 · Racing · 3 versions".into()),
+        first_row: 0,
+        away: false,
+    };
+    front(1, who, Body::Wall(wall))
+}
+
+fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Front {
+    let item = |title: &str| Item {
+        set: "sample",
+        title: title.into(),
+        poster: art.then_some(picture),
+        titled: art.then_some(picture),
+        blur: art.then_some(picture),
+        stand_in: !art,
+    };
+    let channel = Channel {
+        aspect: 4.0 / 3.0,
+        row: vec![(-1, item("Sample Fighter")), (0, item(title)), (1, item("Sample Gunner"))],
+        progress: busy,
+        title: title.into(),
+        facts: "Model 2A · 1996 · Racing · Wheel and pedals".into(),
+        left_off: Some(LeftOff {
+            head: "You left off 2 hours ago".into(),
+            line: "Today 14:02 · Revision B".into(),
+            picture: Some(picture),
+        }),
+        version: Some(("1 of 3".into(), "Revision B · Prototype".into())),
+        shown: 1.0,
+        ..Channel::default()
+    };
+    front(0, "3 of 96".into(), Body::Channel(Box::new(channel)))
+}
+
+/// The Players page as the screen itself says it, one to four seats, and the
+/// question a move asks.
+fn players() -> Vec<Scene> {
+    let one = Some(("8BitDo Ultimate 2C", "Wireless · 80%"));
+    let two = Some(("Xbox Wireless Controller", "Wired"));
+    let keys = Some(("Keyboard", ""));
+    let scene = |name: &str, n: usize, held: &[Option<(&str, &str)>], moving: Option<usize>| {
+        let screen = crate::launcher::players_sample(n, held, moving);
+        let mut s = scene(name, screen.layout);
+        s.screen.over = screen.over;
+        s.focus = Some(super::super::seats::go_id());
+        s
+    };
+    vec![
+        scene("players-1", 1, &[one], None),
+        scene("players-1-empty", 1, &[keys], None),
+        scene("players-2", 2, &[one, keys], None),
+        scene("players-2-waiting", 2, &[keys, None], None),
+        scene("players-3", 3, &[one, two, keys], None),
+        scene("players-4", 4, &[one, two, keys, None], None),
+        scene("players-move", 3, &[one, two, None], Some(0)),
+    ]
 }

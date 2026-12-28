@@ -1,5 +1,6 @@
-//! The component kit for settings screens and in-game menus: 4 layouts, 8
-//! rows and 21 parts, and no others (docs/ui-kit.md). A page is data
+//! The component kit for settings screens and in-game menus: 7 layouts, 8
+//! rows and 24 parts, and no others (docs/ui-kit.md). The launcher's two
+//! views ([`front`]) are drawn here too. A page is data
 //! ([`spec`]); the kit draws it, moves the focus, writes the hint bar and
 //! reports what the player did as [`Event`]s. It knows nothing about
 //! settings keys, games or devices.
@@ -17,32 +18,49 @@
 #![allow(dead_code)]
 
 mod bar;
+mod channel;
+pub mod cover;
 mod detail;
 mod dock;
 mod event;
 #[cfg(test)]
 mod example;
 mod field;
+pub mod front;
+use crate::look::pal;
+#[cfg(test)]
+pub use front::line_shade;
 #[cfg(test)]
 pub mod gallery;
+pub mod game;
 mod grid;
 pub(crate) mod hints;
+mod keyboard;
 pub mod limits;
 mod log;
+pub(crate) mod marks;
+pub mod marquee;
+pub mod motion;
 mod over;
 mod page;
 mod parts;
 mod pen;
+pub mod poster;
 mod rows;
+pub mod seats;
+mod sheet;
 mod side;
 pub mod spec;
+pub(crate) mod stand;
 mod start;
 mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
+pub mod together;
 
 pub use event::{Event, Input, Press, Value};
+pub use seats::seat_ink;
 pub use spec::{Layout, Over, Screen, Toast};
 pub use state::{Source, HOLD_BACK};
 /// Where a test's pointer finds things.
@@ -58,10 +76,17 @@ use state::{Open, State, WAIT};
 use std::borrow::Cow;
 
 /// The kit's own state between frames. One per screen stack.
+/// Under a picture that does not fill its box.
+pub const PICTURE_GROUND: egui::Color32 = egui::Color32::BLACK;
+
 #[derive(Default)]
 pub struct Kit {
     st: State,
     log: log::Log,
+    /// See [`Kit::set_below_header`].
+    below_header: Option<f32>,
+    /// See [`Kit::on_top`].
+    on_top: bool,
 }
 
 /// Draws a figure in a rectangle at a scale.
@@ -97,6 +122,12 @@ struct Cx<'a> {
     typed: Option<bool>,
     dock: Option<Rect>,
     foot_rect: Option<Rect>,
+    /// Drawn only to be seen: it reads no pointer.
+    inert: bool,
+    /// Under the launcher's Marquee header: a page has no heading of its own.
+    under_header: bool,
+    /// A game's sheet is up: its colour, for the focus and the marks.
+    accent: Option<egui::Color32>,
 }
 
 impl Cx<'_> {
@@ -158,10 +189,12 @@ fn row_of(entry: &Entry) -> Option<&Row> {
 fn rows_of(layout: &Layout) -> Vec<&Row> {
     match layout {
         Layout::Under => Vec::new(),
+        Layout::Game(g) => g.version.iter().chain(g.shelf.entries.iter().filter_map(row_of)).collect(),
         Layout::Start(p) => p.rows.iter().filter_map(row_of).collect(),
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
         Layout::Dock(d) => d.cells.iter().collect(),
+        Layout::Seats(p) => p.seats.iter().flat_map(|s| &s.rows).collect(),
         Layout::Steps(s) => s
             .columns
             .iter()
@@ -182,6 +215,7 @@ fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
         Layout::Page(p) => Box::new(p.groups.iter().flat_map(|g| &g.entries)),
         Layout::Side(p) => Box::new(p.blocks.iter().flatten()),
         Layout::Start(p) => Box::new(p.rows.iter()),
+        Layout::Game(g) => Box::new(g.shelf.entries.iter()),
         _ => Box::new(std::iter::empty()),
     }
 }
@@ -194,8 +228,16 @@ fn target_id(layout: &Layout, target: &str) -> Option<Id> {
     if let (Layout::Steps(_), Some(i)) = (layout, target.strip_prefix(ACTION)) {
         return i.parse().ok().map(steps::button_id);
     }
+    if matches!(layout, Layout::Seats(_)) && target == seats::GO {
+        return Some(seats::go_id());
+    }
     if rows_of(layout).iter().any(|r| r.id == target) {
         return Some(rows::row_id(target, false));
+    }
+    if let Layout::Game(g) = layout {
+        if g.actions.iter().any(|a| a.id == target) {
+            return Some(game::action_id(target));
+        }
     }
     entries_of(layout).find_map(|e| match e {
         Entry::Slot(s) if s.id == target => Some(parts::slot_id(target)),
@@ -221,8 +263,20 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
                     }
                 }
             }
-            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot,
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => {
+                return Focused::Slot { empty: s.saved.is_none(), verb: s.accept };
+            }
             _ => {}
+        }
+    }
+    if let Layout::Game(g) = layout {
+        if let Some(a) = g.actions.iter().find(|a| game::action_id(&a.id) == on) {
+            return Focused::Button(&a.label);
+        }
+    }
+    if let Layout::Seats(p) = layout {
+        if on == seats::go_id() {
+            return Focused::Button(&p.button);
         }
     }
     if let Layout::Steps(s) = layout {
@@ -242,11 +296,14 @@ fn key(layout: &Layout) -> String {
         Layout::Under => "under".into(),
         Layout::Start(p) => format!("start {}", p.heading),
         Layout::Page(p) => format!("page {} {} {:?}", p.section, p.sub_tab, p.sub_page),
+        // (One screen whatever its shelf shows.)
+        Layout::Game(g) => format!("game {}", g.title),
         Layout::Side(p) => format!("side {}", p.heading),
         // Hidden, it starts on Show and is not remembered.
         Layout::Dock(d) if d.hidden => "hidden".into(),
         Layout::Dock(d) => format!("dock {}", d.tab),
         Layout::Steps(s) => format!("steps {} {}", s.heading, s.at),
+        Layout::Seats(_) => "seats".into(),
     }
 }
 
@@ -268,6 +325,11 @@ fn overlay<'a>(layout: &Layout, over: Option<&'a Over>, open: Option<&Open>) -> 
 }
 
 impl Kit {
+    /// A kit whose screen stands over another kit's (the Players page).
+    pub fn on_top() -> Kit {
+        Kit { on_top: true, ..Kit::default() }
+    }
+
     /// The picture for the handle `id` (a preview, a save slot).
     pub fn set_picture(&mut self, id: u64, texture: TextureId) {
         let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
@@ -297,10 +359,22 @@ impl Kit {
         self.log.texts.iter().any(|t| t.text == text)
     }
 
+    /// Where the last frame's first text starting with `head` was inked.
+    #[cfg(test)]
+    pub fn inked(&self, head: &str) -> Option<Rect> {
+        self.log.texts.iter().find(|t| t.text.starts_with(head)).map(|t| t.ink)
+    }
+
     /// Whether any text of the last frame holds `part`.
     #[cfg(test)]
     pub fn painted_part(&self, part: &str) -> bool {
         self.log.texts.iter().any(|t| t.text.contains(part))
+    }
+
+    /// Where the last frame painted `text`.
+    #[cfg(test)]
+    pub fn text_at(&self, text: &str) -> Option<Rect> {
+        self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
     }
 
     /// Where the last frame's painted text holding `part` is, and whether it
@@ -308,12 +382,6 @@ impl Kit {
     #[cfg(test)]
     pub fn drawn(&self, part: &str) -> Option<(Rect, bool)> {
         self.log.texts.iter().find(|t| t.text.contains(part)).map(|t| (t.ink, t.elided))
-    }
-
-    /// Where the last frame painted `text`.
-    #[cfg(test)]
-    pub fn text_at(&self, text: &str) -> Option<Rect> {
-        self.log.texts.iter().find(|t| t.text == text).map(|t| t.ink)
     }
 
     /// The texts the last frame cut short: names, values, reasons, help and
@@ -346,12 +414,58 @@ impl Kit {
         self.st.focus.focused()
     }
 
+    /// The focus is on the game page's button `id`, or nowhere yet.
+    pub fn on_action_or_nothing(&self, id: &str) -> bool {
+        self.st.focus.focused().is_none_or(|on| on == game::action_id(id))
+    }
+
     /// The focused row's id.
     pub fn focused_row<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
         match focused_of(&screen.layout, self.st.focus.focused()) {
             Focused::Row(r) => Some(&r.id),
             _ => None,
         }
+    }
+
+    /// The launcher's Marquee header stands over settings pages (by how far
+    /// across the page still is from its place), or none does.
+    pub fn set_below_header(&mut self, at: Option<f32>) {
+        self.below_header = at;
+    }
+
+    /// Where the place `i` stands in that row.
+    pub fn marquee_slot(&self, i: usize) -> Option<f32> {
+        self.st.marquee.slot(i)
+    }
+
+    /// The page under the header has been left and is only seen going: its
+    /// hint bar is not drawn, and it stops above where the next one's is.
+    pub fn set_leaving(&mut self, leaving: bool) {
+        self.st.leaving = leaving;
+    }
+
+    /// Where the row of places under the header is, as a place's number.
+    pub fn marquee_at(&self, ctx: &Context) -> f32 {
+        self.st.marquee.at(ctx.input(|i| i.time))
+    }
+
+    /// Whether the places stand still at `place`: none beside it is drawn.
+    pub fn marquee_rests_at(&self, ctx: &Context, place: usize) -> bool {
+        self.st.marquee.rests_at(ctx.input(|i| i.time), place)
+    }
+
+    /// The covers in the last frame's row and near it.
+    pub fn shelf_near(&self) -> std::ops::Range<usize> {
+        self.st.shelf_near.0..self.st.shelf_near.1
+    }
+
+    /// The focused save slot's id.
+    pub fn focused_slot<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
+        let on = self.st.focus.focused()?;
+        entries_of(&screen.layout).find_map(|e| match e {
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => Some(s.id.as_str()),
+            _ => None,
+        })
     }
 
     /// Focus the row, save slot or device card `target` when the screen
@@ -389,6 +503,13 @@ impl Kit {
         self.st.holds
     }
 
+    /// The on-screen keyboard is up: it has the keys, and every press of the
+    /// pad's, Start included, is to be passed to it.
+    pub fn keyboard_up(&self, ctx: &Context) -> bool {
+        // (A screen that was put away keeps no keyboard.)
+        self.st.board.is_some() && self.st.frame.is_some_and(|f| f + 1 >= ctx.cumulative_frame_nr())
+    }
+
     /// The screen was put away: the next [`Kit::show`] is a first frame
     /// again. Needed only where egui runs no frames in between; the kit
     /// notices the others itself.
@@ -398,6 +519,12 @@ impl Kit {
         self.st.drag = None;
     }
 
+    /// What the on-screen keyboard holds, while it is up.
+    #[cfg(test)]
+    pub fn typed(&self) -> Option<&str> {
+        self.st.board.as_ref().map(|b| b.text.as_str())
+    }
+
     /// Show a toast (one with the same id is replaced).
     pub fn toast(&mut self, ctx: &Context, toast: Toast) {
         let now = ctx.input(|i| i.time);
@@ -405,6 +532,21 @@ impl Kit {
         self.st.toasts.push((toast, now));
         let extra = self.st.toasts.len().saturating_sub(3);
         self.st.toasts.drain(..extra);
+    }
+
+    /// The labelled drawing of a pad that the next screens may show (None:
+    /// no drawing). Its art is loaded once.
+    pub fn pad_drawing(&mut self, ctx: &egui::Context, figure: Option<crate::figure::Figure>) {
+        let Some(figure) = figure else { return self.set_figure(None) };
+        let art = figure.art.and_then(|a| {
+            let key = (a, crate::look::printed());
+            if self.st.pad_art.as_ref().is_none_or(|p| p.0 != key) {
+                let image = crate::figure::load(a)?;
+                self.st.pad_art = Some((key, ctx.load_texture("game-pad", image, Default::default())));
+            }
+            self.st.pad_art.as_ref().map(|p| p.1.id())
+        });
+        self.set_figure(Some(Box::new(move |p, r, s| figure.draw(p, r, s, art))));
     }
 
     /// What draws the page's figure ([`spec::Page::figure`]) from now on.
@@ -424,9 +566,17 @@ impl Kit {
 
     /// Draw `screen` over the whole window and say what the player did.
     pub fn show(&mut self, ctx: &Context, screen: &Screen, input: &Input) -> Frame {
-        let full = ctx.content_rect();
+        let mut full = ctx.content_rect();
         let s = theme::scale(ctx);
+        // Under the header a settings page starts below it, and slides in
+        // from the side it stands on.
+        let under_header = self.below_header.is_some() && matches!(screen.layout, Layout::Page(_));
+        if let Some(dx) = self.below_header.filter(|_| under_header) {
+            full.min.y += marquee::HEADER_H * s;
+            full = full.translate(egui::vec2(dx, 0.0));
+        }
         let time = ctx.input(|i| i.time);
+        self.st.shift = self.below_header.filter(|_| under_header).unwrap_or(0.0);
         self.log = log::Log::default();
         self.st.picture_box = false;
         let narrow = full.width() / s < grid::NARROW;
@@ -445,6 +595,7 @@ impl Kit {
             self.st.armed = None;
             self.st.typing = None;
             self.st.open = None;
+            self.st.board = None;
             self.st.listening = None;
             self.st.drag = None;
             self.st.trigger = None;
@@ -468,6 +619,7 @@ impl Kit {
             self.st.armed = None;
             self.st.typing = None;
             self.st.open = None;
+            self.st.board = None;
             self.st.drag = None;
             if was_step {
                 self.st.step_changed = time;
@@ -511,6 +663,8 @@ impl Kit {
             }
         }
 
+        // (The keyboard lies over the page for the whole of the frame it closes on.)
+        let board = self.st.board.is_some();
         let mut cx = Cx {
             st: &mut self.st,
             log: &mut self.log,
@@ -518,33 +672,40 @@ impl Kit {
             s,
             narrow,
             time,
-            covered: shown.is_some(),
+            covered: shown.is_some() || board,
             figure: None,
             dock: None,
             foot_rect: None,
             foot: full.bottom() - grid::HINT_H * s,
             typed: None,
+            inert: false,
+            accent: None,
+            under_header,
         };
         let over = shown.as_deref();
         presses(&mut cx, ctx, layout, over, input, fresh);
 
         // Lay the screen out.
-        let area = egui::Area::new(Id::unique("kit"))
-            .order(egui::Order::Middle)
-            .fixed_pos(full.min)
-            .constrain(false)
-            .fade_in(false);
+        let (name, order) = match self.on_top {
+            true => ("kit-top", egui::Order::Tooltip),
+            false => ("kit", egui::Order::Middle),
+        };
+        let area = egui::Area::new(Id::unique(name)).order(order).fixed_pos(full.min).constrain(false).fade_in(false);
         area.show(ctx, |ui| {
             // Under the dock and beside the panel the game shows through and
             // keeps the pointer.
             match layout {
-                Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => {
+                Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Game(_) | Layout::Steps(_) => {
                     ui.allocate_rect(full, Sense::hover());
                 }
                 Layout::Side(_) => {
                     ui.allocate_rect(side::panel_rect(full, s), Sense::hover());
                 }
                 Layout::Dock(_) => {}
+                // Over whatever is behind, which gets no click.
+                Layout::Seats(_) => {
+                    ui.allocate_rect(full, Sense::click_and_drag());
+                }
             }
             draw(&mut cx, ui, layout, over, full);
         });
@@ -563,18 +724,23 @@ impl Kit {
             }
         }
         let covered = shown.is_some();
+        let board_up = self.st.board.is_some();
         let listens = rows_of(layout).iter().any(|r| matches!(r.control, Control::Binding { listening: Some(_), .. }));
-        self.st.holds =
-            covered || self.st.open.is_some() || listens || self.st.typing.is_some() || self.st.armed.is_some();
+        self.st.holds = covered
+            || board_up
+            || self.st.open.is_some()
+            || listens
+            || self.st.typing.is_some()
+            || self.st.armed.is_some();
         let before = (self.st.focus.focused(), self.st.over.focused());
         // A covered page registers nothing: ending its focus would lose it.
         if covered {
             self.st.over.end();
-        } else {
+        } else if !board && !board_up {
             self.st.focus.end();
         }
         let waiting = self.st.armed.is_some() || self.st.listening.is_some();
-        let changed = before != (self.st.focus.focused(), self.st.over.focused());
+        let changed = before != (self.st.focus.focused(), self.st.over.focused()) || board != board_up;
         if changed || !out.is_empty() || !self.st.queued.is_empty() || self.st.open.is_some() != covered {
             ctx.request_repaint();
         }
@@ -623,14 +789,19 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         _ => None,
     };
     // While something lies over the page, the hint bar is drawn over it.
-    let under = if over.is_some() { hints::Bar::default() } else { bar.clone() };
+    let under = if over.is_some() || cx.st.board.is_some() { hints::Bar::default() } else { bar.clone() };
     match layout {
         Layout::Under => {}
         Layout::Start(p) => start::show(cx, ui, p, under, full),
         Layout::Side(p) => side::show(cx, ui, p, under, full),
-        Layout::Page(p) => page::show(cx, ui, p, row, under, full),
+        Layout::Page(p) => match &p.sheet {
+            Some(game) => sheet::show(cx, ui, p, game, row, under, full),
+            None => page::show(cx, ui, p, row, under, full),
+        },
+        Layout::Game(g) => game::show(cx, ui, g, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full, row, under),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
+        Layout::Seats(p) => seats::show(cx, ui, p, under, full),
     }
     if let Some(over) = over {
         match over {
@@ -639,9 +810,13 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) | Layout::Dock(_) => {
-                Some((full, grid::frame(full, cx.s)))
-            }
+            Layout::Under
+            | Layout::Start(_)
+            | Layout::Page(_)
+            | Layout::Game(_)
+            | Layout::Steps(_)
+            | Layout::Seats(_)
+            | Layout::Dock(_) => Some((full, grid::frame(full, cx.s))),
             Layout::Side(_) => {
                 let r = side::panel_rect(full, cx.s);
                 let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
@@ -652,16 +827,20 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
             if matches!(layout, Layout::Under) {
                 // (The caller's own bar would show through this one.)
-                ui.painter().rect_filled(foot, 0.0, pen::BG);
+                let under = crate::stage::to_window(ui.ctx(), foot);
+                crate::stage::ground(ui.painter()).rect_filled(under, 0.0, pal().ground);
             }
             bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
+    if cx.st.board.is_some() {
+        keyboard::show(cx, ui, full);
+    }
     let top = match layout {
         // (Under the sub-tabs, or the sub-page's title.)
         Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
-        Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
-        Layout::Dock(_) | Layout::Side(_) => grid::TOAST_PAD,
+        Layout::Under | Layout::Start(_) | Layout::Page(_) | Layout::Steps(_) | Layout::Seats(_) => grid::BAR_H + 10.0,
+        Layout::Dock(_) | Layout::Side(_) | Layout::Game(_) => grid::TOAST_PAD,
     };
     let page = matches!(layout, Layout::Page(_));
     // (The page's and the dock's stand on the frame's edge.)
@@ -728,7 +907,7 @@ pub(crate) fn cut_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
 fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Press, bool)>, bool) {
     let mut presses: Vec<(Press, bool)> = std::mem::take(&mut cx.st.queued).into_iter().map(|p| (p, false)).collect();
     if !input.pad.is_empty() {
-        cx.st.source = Source::Pad;
+        cx.st.source = if input.from_keys { Source::Keys } else { Source::Pad };
         presses.extend(input.pad.iter().map(|&(n, repeat)| (Press::from_nav(n), repeat)));
     }
     let (mut heard, mut keys) = (false, false);
@@ -764,6 +943,14 @@ fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Pres
 fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, input: &Input, fresh: bool) {
     cx.st.focus.begin(&[]);
     cx.st.over.begin(&[]);
+    if input.deaf {
+        cx.st.queued.clear();
+        cx.st.armed = None;
+        if let Some((id, _)) = cx.st.typing.take() {
+            ctx.memory_mut(|m| m.surrender_focus(field::field_id(&id)));
+        }
+        return;
+    }
     let query = matches!(over, Some(Over::List(l)) if l.query.is_some());
     // A click elsewhere ends typing into a row, and disarms one; so does the
     // row becoming unavailable.
@@ -779,6 +966,10 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
     // The press that brought the screen up, and any left over from before.
     if fresh {
+        return;
+    }
+    if cx.st.board.is_some() {
+        keyboard::input(cx, ctx, input);
         return;
     }
     let typing = cx.st.typing.is_some() || query;
@@ -881,6 +1072,7 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
             }
         } else if let Some(d) = dock {
             dock_press(cx, d, p, repeat);
+        } else if seats_press(cx, layout, p) {
         } else {
             match p.focus_nav() {
                 Some(n) => {
@@ -895,6 +1087,43 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     } else {
         cx.st.trigger = None;
     }
+}
+
+/// A move from a row of a seat's card: left and right go to the card beside
+/// it, up and down through its rows, then to the card above or below, and
+/// past the last to the button. (The cards' rows need not stand on one line,
+/// so where they are drawn does not say.) False: not that; the focus's own.
+fn seats_press(cx: &mut Cx, layout: &Layout, p: Press) -> bool {
+    let Layout::Seats(page) = layout else { return false };
+    let Some(on) = cx.st.focus.focused() else { return false };
+    let at = page
+        .seats
+        .iter()
+        .enumerate()
+        .find_map(|(i, seat)| seat.rows.iter().position(|r| rows::row_id(&r.id, false) == on).map(|k| (i, k)));
+    let Some((i, k)) = at else { return false };
+    let n = page.seats.len();
+    let columns = if n > 2 { 2 } else { n };
+    let row = |seat: usize, k: usize| page.seats.get(seat)?.rows.get(k.min(page.seats[seat].rows.len().max(1) - 1));
+    let rows = page.seats[i].rows.len();
+    let to = match p {
+        Press::Left if i % columns > 0 => row(i - 1, k),
+        Press::Right if i % columns + 1 < columns => row(i + 1, k),
+        Press::Left | Press::Right => None,
+        Press::Up if k > 0 => row(i, k - 1),
+        Press::Up if i >= columns => row(i - columns, usize::MAX),
+        Press::Down if k + 1 < rows => row(i, k + 1),
+        Press::Down if i + columns < n => row(i + columns, 0),
+        Press::Up | Press::Down => {
+            cx.st.focus.focus_to(seats::go_id());
+            return true;
+        }
+        _ => return false,
+    };
+    if let Some(r) = to {
+        cx.st.focus.focus_to(rows::row_id(&r.id, false));
+    }
+    true
 }
 
 /// A press on the dock, whose cells read as a row: left and right walk them
@@ -958,6 +1187,20 @@ fn sweep(cx: &mut Cx, ctx: &Context, input: &Input) {
 
 /// A press that is not a move, on the page itself.
 fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
+    if let Layout::Game(game) = layout {
+        let d = match p {
+            Press::SectionPrev | Press::SubPrev => -1,
+            Press::SectionNext | Press::SubNext => 1,
+            _ => 0,
+        };
+        if d != 0 {
+            let to = rows::step(game.tab, d, game.tabs.len(), true);
+            if to != game.tab {
+                cx.out.push(Event::SubTab(to));
+            }
+            return;
+        }
+    }
     if let Layout::Page(page) = layout {
         let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
         if let Some(i) = page.actions.iter().position(|a| same(a.0)) {
@@ -975,6 +1218,21 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
     match (p, layout) {
         (Press::Back, Layout::Steps(s)) if s.back == StepBack::PreviousStep => cx.out.push(Event::PreviousStep),
         (Press::Back, _) => cx.out.push(Event::Back),
+        // Under the header LB and RB walk the tabs without coming round: past
+        // the first is the place before.
+        (Press::SectionPrev | Press::SectionNext, Layout::Page(page))
+            if cx.under_header && !page.sections.is_empty() =>
+        {
+            match (page.section, d) {
+                (0, -1) => cx.out.push(Event::Before),
+                (at, _) => {
+                    let to = rows::step(at, d, page.sections.len(), true);
+                    if to != at {
+                        cx.out.push(Event::Section(to));
+                    }
+                }
+            }
+        }
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
             cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))
         }
@@ -990,14 +1248,12 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             }
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
-        // X or S: "Save for…", whose last line removes. On a row that can't
-        // be saved, the pad's X takes a changed value back, as Del does.
+        (Press::Extra | Press::Tune, Layout::Game(g)) if g.shelf.tall => {
+            cx.out.push(Event::Activate(game::MORE.into()));
+        }
+        // X or S: a game's own value is handed back to what it follows.
         (Press::SaveFor, _) => {
-            if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
-                cx.out.push(Event::SaveFor(r.id.clone()));
-            } else if let Some(r) =
-                row.filter(|r| r.changed.is_some() && cx.st.source == Source::Pad && !matches!(layout, Layout::Dock(_)))
-            {
+            if let Some(r) = row.filter(|r| r.changed.is_some()) {
                 cx.out.push(Event::Remove(r.id.clone()));
             }
         }

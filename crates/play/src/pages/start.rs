@@ -34,6 +34,8 @@ pub struct Facts<'a> {
     pub rom: &'a Path,
     /// It is the one the player never chose.
     pub default_rom: bool,
+    /// There are no games: the launcher's horizon is behind, and nothing else.
+    pub open: bool,
     /// The launcher's logo.
     pub logo: Option<&'a egui::TextureHandle>,
 }
@@ -57,6 +59,8 @@ struct Chooser {
     typing: Option<bool>,
     /// The folder to come back to, once it is listed.
     from: Option<PathBuf>,
+    /// The row with focus, which names what "Use" takes.
+    focused: Option<String>,
 }
 
 /// List `dir`, then count its folders (for the ROM folder). `from`, the
@@ -143,6 +147,7 @@ impl Chooser {
             counts: HashMap::new(),
             typing: None,
             from,
+            focused: None,
         }
     }
 
@@ -203,19 +208,27 @@ impl Chooser {
         !self.listed || self.places_job.is_some()
     }
 
-    fn screen(&self, pad: bool) -> Screen {
-        let key = if pad { "X" } else { "S" };
-        let use_it = match self.purpose {
-            Folder::Roms => {
-                format!("Press {key} to use this folder. reModel only reads it: nothing in it is changed.")
+    /// What "Use" takes, by name: the focused row's folder, else the one
+    /// shown.
+    fn target_name(&self) -> String {
+        let row = self.focused.as_deref().and_then(|id| {
+            let at = id.get(1..)?.parse::<usize>().ok()?;
+            match id.get(..1)? {
+                "d" => Some(self.listing.as_ref()?.dirs.get(at)?.0.clone()),
+                "p" => self.places.get(at).map(|p| place_words(p).0.to_string()),
+                _ => None,
             }
-            _ => format!("Press {key} to use this folder."),
-        };
+        });
+        let here = || self.dir.file_name().map_or_else(|| shown(&self.dir, 18), |n| n.to_string_lossy().into_owned());
+        cut(&row.unwrap_or_else(here), 18)
+    }
+
+    fn screen(&self) -> Screen {
         let roms = self.purpose == Folder::Roms;
         let folder = |id: String, name: &str, value_text: &str, help: String| {
             let mut row = Row::link(&id, &cut(name, 40), value_text);
             row.help = help;
-            row.scope_line = Some(use_it.clone());
+            row.scope_line = roms.then(|| "reModel only reads the folder: nothing in it is changed.".into());
             Entry::Row(row)
         };
         let mut rows = Vec::new();
@@ -230,10 +243,18 @@ impl Chooser {
         };
         let here = self.dir.file_name().map_or_else(|| shown(&self.dir, 32), |n| n.to_string_lossy().into_owned());
         let help = match roms {
-            true => format!("This folder, {}: {}", cut(&here, 30), about(self.counts.get(&self.dir))),
-            false => format!("This folder is {}.", cut(&here, 30)),
+            true => format!("In {} now: {}", cut(&here, 30), about(self.counts.get(&self.dir))),
+            false => format!("You are in {}.", cut(&here, 30)),
         };
-        rows.push(folder(id.into(), &name, "", help));
+        if id == "up" {
+            let mut up = folder(id.into(), &name, "", "Go up one folder.".into());
+            if let Entry::Row(row) = &mut up {
+                row.scope_line = Some(help);
+            }
+            rows.push(up);
+        } else {
+            rows.push(folder(id.into(), &name, "", help));
+        }
         let info = |id: &str, name: &str| Entry::Row(Row::info(id, name, "").help(name));
         match &self.listing {
             None => rows.push(info("wait", "Reading the folder…")),
@@ -257,20 +278,28 @@ impl Chooser {
         if !roms {
             rows.push(Entry::Row(Row::link("default", "Use the default", "").help("Back to reModel's own folder.")));
         }
-        let places = self
-            .places
-            .iter()
-            .enumerate()
-            .map(|(i, p)| folder(format!("p{i}"), &p.name, &cut(&p.value, 24), "Open it to look inside.".into()));
+        let places = self.places.iter().enumerate().map(|(i, p)| {
+            let (name, value) = place_words(p);
+            folder(format!("p{i}"), &cut(name, 24), value, "Open it to look inside.".into())
+        });
         let heading = match self.purpose {
-            Folder::Roms => "Choose the ROM folder",
-            Folder::Packs => "Choose the texture packs folder",
-            Folder::Photos => "Choose the photos folder",
+            Folder::Roms => "Choose your games folder",
+            Folder::Packs => "Choose your texture packs folder",
+            Folder::Photos => "Choose your photos folder",
         };
         let page = Page {
             heading: heading.into(),
-            groups: vec![Group::new(&shown(&self.dir, 40), rows), Group::new("Places", places.collect())],
-            actions: vec![(Press::SaveFor, "Use this folder".into()), (Press::Extra, "Type a path".into())],
+            // (The path as typed: a group's heading is set in capitals.)
+            // (Home in full: "~" says nothing here.)
+            who: match shown(&self.dir, 40) {
+                home if home == "~" => self.dir.display().to_string(),
+                path => path,
+            },
+            groups: vec![Group::new("In this folder", rows), Group::new("Places", places.collect())],
+            actions: vec![
+                (Press::SaveFor, format!("Use {}", self.target_name())),
+                (Press::Extra, "Type a path".into()),
+            ],
             ..Page::default()
         };
         Screen { layout: Layout::Page(page), over: None }
@@ -302,6 +331,18 @@ pub struct Start {
     /// "Which games work?" is open.
     which: bool,
     quitting: bool,
+    /// When "Look again" was last pressed.
+    looked: Option<std::time::SystemTime>,
+}
+
+/// What a place is called, and the small word beside it: a drive goes by its
+/// own name.
+fn place_words(p: &Place) -> (&str, &str) {
+    if p.value.is_empty() {
+        (&p.name, "")
+    } else {
+        (&p.value, &p.name)
+    }
 }
 
 impl Start {
@@ -363,7 +404,7 @@ impl Start {
     }
 
     fn start_page(&self, facts: &Facts) -> Screen {
-        let mut page = StartPage { logo: Some(LOGO), ..StartPage::default() };
+        let mut page = StartPage { logo: Some(LOGO), open: facts.open, ..StartPage::default() };
         if let Some(scan) = &self.scan {
             // (Nothing but the logo until it has taken a moment.)
             if !self.quiet() {
@@ -408,11 +449,18 @@ impl Start {
             page.lead.push((format!(" {why}"), false));
         }
         page.heading = if asked { "Where are your games?" } else { "No games found here" }.into();
-        let choose = if asked { "Choose folder" } else { "Choose another folder" };
+        let choose = if asked { "Choose a folder" } else { "Choose another folder" };
         let mut rows = vec![
             Row::link("choose", choose, ""),
-            Row::link("again", "Look again", &shown(facts.rom, 28)),
-            Row::link("quit", "Quit", ""),
+            match self.looked {
+                // (That it did look, where it would else seem to do nothing.)
+                Some(at) => {
+                    let said = format!("Still nothing, {}", crate::saves::day_and_time(at));
+                    Row::action("again", "Look again", &said, false)
+                }
+                None => Row::action("again", "Look again", &shown(facts.rom, 28), false),
+            },
+            Row::action("quit", "Quit", "", false),
         ];
         if !asked {
             rows.insert(2, Row::link("which", "Which games work?", ""));
@@ -420,7 +468,7 @@ impl Start {
         page.rows = rows.into_iter().map(Entry::Row).collect();
         page.back = "Quit".into();
         let over = match () {
-            () if self.quitting => Some(esc::quit_list("")),
+            () if self.quitting => Some(esc::quit_list()),
             () if self.which => Some(Over::List(List {
                 title: "Games that work".into(),
                 items: romset::games::ALL.iter().map(|g| ListItem::choice(g.title, "", false)).collect(),
@@ -444,7 +492,7 @@ impl Start {
             c.poll(&mut self.kit);
         }
         let screen = match &self.chooser {
-            Some(c) if !scanning => c.screen(self.kit.source() == Source::Pad),
+            Some(c) if !scanning => c.screen(),
             _ => self.start_page(facts),
         };
         let events = self.kit.show(ctx, &screen, &Input { pad, ..Input::default() }).events;
@@ -478,7 +526,10 @@ impl Start {
                         self.choose(Folder::Roms, now, pad);
                         ctx.request_repaint();
                     }
-                    "again" => out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf()))),
+                    "again" => {
+                        self.looked = Some(std::time::SystemTime::now());
+                        out.push(Out::Use(Folder::Roms, Some(facts.rom.to_path_buf())));
+                    }
                     "which" => self.which = true,
                     "quit" => self.quitting = true,
                     _ => {}
@@ -493,6 +544,10 @@ impl Start {
         let Some(c) = &mut self.chooser else { return };
         let focused = self.kit.focused_row(screen).map(String::from);
         let highlighted = focused.as_deref().and_then(|id| c.folder_of(id)).map(Path::to_path_buf);
+        if c.focused != focused {
+            c.focused = focused;
+            ctx.request_repaint();
+        }
         let mut close = false;
         for event in events {
             match event {

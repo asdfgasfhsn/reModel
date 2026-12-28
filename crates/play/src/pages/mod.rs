@@ -14,6 +14,7 @@
 //! the game until the live dock takes over, and go away with it (stage K5).
 //! A setting's one home is its row here.
 
+mod beside;
 pub(crate) mod controls;
 mod esc;
 mod find;
@@ -23,6 +24,7 @@ mod save;
 #[cfg(test)]
 mod save_tests;
 mod screen;
+pub use beside::Opened;
 mod sound;
 mod speed;
 pub mod start;
@@ -35,6 +37,7 @@ pub use tests::{gallery_screens, stopped_panel};
 
 use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
+use crate::kit::poster;
 use crate::kit::spec::Scope as Scoping;
 use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
@@ -51,54 +54,63 @@ use tune::Tune;
 
 use crate::thumbs::Thumbs;
 pub use esc::Panel;
+pub(crate) use esc::PHOTO;
 use find::{Find, Found};
-use save::{Line, SaveList, Todo};
+use save::Todo;
 
-/// The sections, in their order.
+/// The pages of the two places: Settings (reModel and this machine) and Game
+/// settings (one game).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
+    /// A game's first chapter.
+    Cabinet,
+    /// Settings' Picture; a game's "Picture and sound".
     #[default]
     Picture,
-    Screen,
+    Display,
     Controls,
     Sound,
-    Speed,
-    Game,
     System,
+    Cheats,
+    Players,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
-        Section::Picture,
-        Section::Screen,
-        Section::Controls,
-        Section::Sound,
-        Section::Speed,
-        Section::Game,
-        Section::System,
-    ];
+    /// Settings' pages.
+    pub const SETTINGS: [Section; 5] =
+        [Section::Picture, Section::Display, Section::Controls, Section::Sound, Section::System];
 
-    /// The sections that have something to do here: no System over a game
-    /// (the Esc panel has Report a problem), and Game only over a game or for
-    /// one that plays linked.
+    /// Game settings' chapters.
+    pub const GAME: [Section; 5] =
+        [Section::Cabinet, Section::Picture, Section::Controls, Section::Cheats, Section::Players];
+
+    /// The pages here: Settings' five, or the game's chapters that have
+    /// something in them.
     fn shown(view: &View) -> Vec<Section> {
+        if view.system.is_some() {
+            return Section::SETTINGS.to_vec();
+        }
         let show = |s: &Section| match s {
-            Section::Game => game::has_own_rows(view),
-            Section::System => view.playing.is_none(),
+            Section::Cabinet => game::has_cabinet(view),
+            Section::Cheats => !view.cheats.is_empty() && view.link.is_none() && !view.running,
+            Section::Players => game::has_players(view),
             _ => true,
         };
-        Section::ALL.into_iter().filter(show).collect()
+        Section::GAME.into_iter().filter(show).collect()
     }
 
-    pub fn label(self) -> &'static str {
+    /// The page's name; `game`: as a chapter of Game settings.
+    pub fn label(self, game: bool) -> &'static str {
         match self {
+            Section::Cabinet => "Cabinet",
+            Section::Picture if game => "Picture and sound",
             Section::Picture => "Picture",
-            Section::Screen => "Screen",
+            Section::Display => "Display",
             Section::Controls => "Controls",
             Section::Sound => "Sound",
-            Section::Speed => "Speed and input lag",
-            Section::Game => "Game",
             Section::System => "System",
+            Section::Cheats => "Cheats",
+            Section::Players => "Players",
         }
     }
 }
@@ -117,13 +129,22 @@ struct Cx<'a> {
     vrr: Option<bool>,
     /// Where in the section: Picture's Fine tuning and its tab.
     fine: Option<usize>,
+    /// The rows are read for the dock's cells.
+    docked: bool,
     /// There is a picture of the running game to show.
     live: bool,
     /// The screen filters turned off for being too slow.
     slow: &'a [Slow],
+    /// The game's own cabinet settings.
+    cabinet: &'a crate::cabset::Cabinet,
 }
 
 impl Cx<'_> {
+    /// Game settings, not Settings.
+    fn game(&self) -> bool {
+        self.view.system.is_none()
+    }
+
     /// The game shown, and whether it can be played linked.
     fn can_link(&self) -> bool {
         self.view.game.is_none_or(|g| crate::link::play_for(g.id).is_some())
@@ -183,7 +204,8 @@ struct Target<'a, 'p> {
     fine: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
-    ask_quit: bool,
+    /// A cabinet setting was chosen: its row and choice.
+    cab: Option<(&'static str, usize)>,
     /// Open the screen filters' list.
     filters: bool,
     /// A screen filter was chosen (one turned off as too slow is tried
@@ -193,7 +215,7 @@ struct Target<'a, 'p> {
     /// Report a problem.
     panel: Option<Panel>,
     settings: bool,
-    report: bool,
+    system: bool,
 }
 
 impl Target<'_, '_> {
@@ -234,18 +256,49 @@ impl Out {
             // The mark and the line name the place the value comes from.
             let place = if cx.own(keys) { Some("This game".to_string()) } else { cx.wider(keys).map(place_name) };
             row.changed = place;
+            // (Over a game's own settings X only ever changes this game.)
+            if let Some(i) = cx.view.inherit.filter(|_| row.changed.is_some()) {
+                let under = keys.iter().find_map(|k| i.wider(k));
+                row.takes = match () {
+                    // Its own goes: what lies under it counts again.
+                    _ if cx.own(keys) => {
+                        let differs = |k: &&str| i.system.get(k) != i.plain.get(k);
+                        under
+                            .filter(|_| keys.iter().any(differs))
+                            .map(|s| format!("Follow {}", place_name(s).to_lowercase()))
+                    }
+                    _ => Some("Use Settings' value here".to_string()),
+                };
+            }
         }
-        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
+        // (A row only a game has follows nothing: there is no line for it.)
+        let only_games = keys.iter().all(|k| GAME_ONLY.contains(k));
+        if cx.view.inherit.is_some() && !only_games && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = match () {
-                _ if cx.own(keys) => "Kept for this game.".to_string(),
+                _ if cx.own(keys) => format!("Only for {}.", title(cx.view).unwrap_or("this game")),
                 _ if cx.wider(keys).is_some() => {
                     format!("Set for {}.", row.changed.as_deref().unwrap_or_default().to_lowercase())
                 }
                 _ if cx.styled(keys) => "From the picture style.".to_string(),
                 _ if cx.kept_for_all(keys) => "Set for every game.".to_string(),
-                _ => "Not changed for this game.".to_string(),
+                _ => "Follows Settings.".to_string(),
             };
             row.scope_line = Some(line);
+        }
+        // A game's sheet says it beside the name.
+        if let Some(game) = title(cx.view).filter(|_| cx.view.inherit.is_some()) {
+            // (Coins are the cabinet's: Settings has no such row.)
+            let coins = keys == ["free_play"];
+            let follows = keys.iter().any(|k| !GAME_ONLY.contains(k)) || cx.own(keys);
+            if !keys.is_empty() && !coins && follows && row.unavailable.is_none() {
+                row.beside = Some(match () {
+                    _ if cx.own(keys) => (true, format!("Only for {game}")),
+                    _ => match cx.wider(keys) {
+                        Some(place) => (true, format!("Set for {}", place_name(place).to_lowercase())),
+                        None => (false, "Follows Settings".to_string()),
+                    },
+                });
+            }
         }
         self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
         Entry::Row(row)
@@ -340,7 +393,9 @@ impl Out {
         for group in &mut self.page.groups {
             for entry in &mut group.entries {
                 if let Entry::Row(row) = entry {
-                    let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. });
+                    // (A row no game can set has nothing to say of games.)
+                    let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. })
+                        && row.scope != Scoping::EveryGame;
                     if setting && row.scope_line.is_none() && row.unavailable.is_none() {
                         row.scope_line = Some(note.to_string());
                     }
@@ -349,6 +404,9 @@ impl Out {
         }
     }
 }
+
+/// The settings Settings has no row for: a game's alone.
+const GAME_ONLY: [&str; 6] = ["pack", "trigger_flash", "link_layout", "link_audio", "link_pack", "net_delay"];
 
 /// How the mark names a kind's or a board's scope.
 fn place_name(scope: Scope) -> String {
@@ -407,7 +465,7 @@ fn style_cards() -> Vec<Card> {
             let note = match p {
                 Preset::Original => "As the cabinet",
                 Preset::Sharp => "Clean and crisp",
-                Preset::Enhanced => "Recommended",
+                Preset::Enhanced => "Tuned per game",
                 Preset::Comic => "Ink and dots",
                 Preset::Custom => "Your own mix",
             };
@@ -422,7 +480,8 @@ pub enum Leave {
     Back,
     /// From the Esc panel to the settings screen, or to Report a problem.
     Settings,
-    Report,
+    /// From the Esc panel to Settings, reModel's own.
+    System,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -473,18 +532,13 @@ impl ViewTap {
     }
 }
 
-/// Where "Quit reModel?" was asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Quitting {
-    /// From the Esc panel's row, over the game.
-    Game,
-    /// From the launcher's first page, which shows underneath.
-    Launcher,
-}
-
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
+    /// The page stands under the launcher's header, and the last one drawn
+    /// there, to be seen leaving.
+    below: bool,
+    ghost: Option<Screen>,
     kit: Kit,
     /// The player's wheel force: the screens show it and the game drives it.
     pub wheel: crate::wheel_force::Force,
@@ -497,8 +551,16 @@ pub struct Pages {
     /// The slot whose list is open, and the save slots' thumbnails.
     slot: Option<u8>,
     thumbs: Thumbs,
+    /// The row the panel opens on next, when it isn't the first.
+    returning: Option<&'static str>,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
+    /// The kinds of cabinet among the games found, each by the game that
+    /// stands for it, and how many games that was made from.
+    kinds: (Vec<&'static romset::Game>, Vec<&'static str>),
+    /// The kind Settings > Controls was set to, and the kind last played.
+    kind: Option<romset::Cabinet>,
+    last_kind: Option<romset::Cabinet>,
     /// Picture's Fine tuning is open, on this tab.
     fine: Option<usize>,
     /// The screen filters' list is up.
@@ -507,8 +569,12 @@ pub struct Pages {
     slow: Vec<Slow>,
     /// Factory settings is asking.
     asking: bool,
+    /// The game's cabinet settings: the caller reads and writes them.
+    pub cabinet: crate::cabset::Cabinet,
+    /// A change to them is asking, the first time.
+    cab_ask: Option<(&'static str, usize)>,
     /// "Quit reModel?" is up.
-    quitting: Option<Quitting>,
+    quitting: bool,
     /// The pad's presses for the next frame, each with whether it repeats.
     pad: Vec<(Nav, bool)>,
     controls: Controls,
@@ -523,9 +589,12 @@ pub struct Pages {
     stale: bool,
     /// The section the player last went to.
     chosen: Section,
+    /// The chapter of Game settings last gone to.
+    chapter: Option<Section>,
     toasts: Vec<Toast>,
     /// The device pictures drawn so far (None: it would not load).
-    art: std::collections::HashMap<crate::figure::Art, Option<egui::TextureHandle>>,
+    /// (By art, and by whether it is the printed look's.)
+    art: std::collections::HashMap<(crate::figure::Art, bool), Option<egui::TextureHandle>>,
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.
     pub kept: Vec<&'static str>,
@@ -547,20 +616,21 @@ pub struct Pages {
     pub has_game: bool,
     /// The page shown has room for it (not at 4:3).
     room: bool,
-    /// The "Save for…" list, the search, and what waits for [`Pages::commit`].
-    save: Option<SaveList>,
     find: Option<Find>,
     todo: Option<Todo>,
     /// What `undo` would take back, as the dock's tab line names it.
     undo_of: &'static str,
-    /// The place of the save that waits, for what is said of it.
-    picked: Option<save::Place>,
     /// What the last save or removal did, for Undo.
     undo: Vec<crate::settings::scoped::Saved>,
+    /// The poster of the game whose settings are up, from the launcher.
+    pub sheet_art: Option<poster::Tile>,
+    /// The game's page the settings were opened from, from the launcher.
+    pub opened_from: Option<beside::Opened>,
+    /// An event a test hands the screen.
+    #[cfg(test)]
+    replay: Option<Event>,
     /// What Controls said it removed, for the toast with Undo.
     removed_text: Option<String>,
-    /// An event for the next frame (the list's Remove).
-    replay: Option<Event>,
     /// The live dock, when tuning over the game.
     tune: Option<Tune>,
     /// LT and RT are down (the dock tells a tap from a hold).
@@ -585,10 +655,32 @@ impl Pages {
         self.tune = None;
         (self.panel, self.slot) = (None, None);
         (self.fine, self.filters) = (None, false);
-        (self.asking, self.quitting) = (false, None);
+        (self.asking, self.quitting) = (false, false);
         self.controls.fresh();
+        self.kind = None;
         (self.stand_in, self.stale) = (None, true);
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+    }
+
+    /// The games found, and the kind of the one last played: what Settings >
+    /// Controls offers and starts on.
+    pub fn offer_kinds(&mut self, games: &[&'static romset::Game], last: Option<romset::Cabinet>) {
+        if !self.kinds.1.iter().copied().eq(games.iter().map(|g| g.id)) {
+            self.kinds = (controls::kinds_of(games), games.iter().map(|g| g.id).collect());
+        }
+        self.last_kind = last;
+    }
+
+    /// The game that stands for the kind Settings > Controls shows.
+    pub fn controls_game(&self) -> &'static romset::Game {
+        let want = self.kind.or(self.last_kind).unwrap_or(controls::STAND_IN);
+        let found = self.kinds.0.iter().find(|g| g.cabinet == want).or(self.kinds.0.first());
+        found.copied().unwrap_or(&romset::games::DAYTONA)
+    }
+
+    /// The kind Settings > Controls shows.
+    pub fn controls_kind(&self) -> romset::Cabinet {
+        self.controls_game().cabinet
     }
 
     /// The Esc panel is what shows: as it was left, or with `fresh` (the menu
@@ -596,11 +688,16 @@ impl Pages {
     pub fn show_panel(&mut self, fresh: bool, pad: bool) {
         if fresh {
             self.tune = None;
-            (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, None);
-            self.kit.focus(esc::RESUME);
+            (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, false);
+            self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
         self.panel.get_or_insert(Panel::Esc);
+    }
+
+    /// The panel about to open has its focus on `row`, not the first.
+    pub fn return_to(&mut self, row: &'static str) {
+        self.returning = Some(row);
     }
 
     /// `filter` was too slow: it stays off until it is chosen again.
@@ -652,7 +749,7 @@ impl Pages {
 
     #[cfg(test)]
     pub fn texture(&self, art: crate::figure::Art) -> Option<egui::TextureId> {
-        self.art.get(&art)?.as_ref().map(|t| t.id())
+        self.art.get(&(art, crate::look::printed()))?.as_ref().map(|t| t.id())
     }
 
     #[cfg(test)]
@@ -678,24 +775,61 @@ impl Pages {
     /// Ask "Quit reModel?" over the launcher, which shows underneath.
     pub fn ask_quit(&mut self, pad: bool) {
         self.open(Section::System, pad);
-        self.quitting = Some(Quitting::Launcher);
+        self.quitting = true;
+    }
+
+    pub fn quitting(&self) -> bool {
+        self.quitting
+    }
+
+    /// The launcher's header stands over the page: see
+    /// [`crate::kit::Kit::set_below_header`].
+    /// The settings up are the ones the game's screen stands beside.
+    pub fn shows_screen(&self) -> bool {
+        self.section == Section::Picture
+    }
+
+    pub fn set_below_header(&mut self, at: Option<f32>) {
+        self.below = at.is_some();
+        self.kit.set_below_header(at);
+    }
+
+    /// Draw the page that was left, `at` across, on its way out.
+    pub fn show_leaving(&mut self, ctx: &egui::Context, at: f32) {
+        let Some(screen) = &self.ghost else { return };
+        self.kit.set_below_header(Some(at));
+        self.kit.set_leaving(true);
+        self.kit.show(ctx, screen, &Input::default());
+        self.kit.set_leaving(false);
+        ctx.request_repaint();
+    }
+
+    /// The page that was left is gone from the window.
+    pub fn drop_leaving(&mut self) {
+        if self.ghost.take().is_some() {
+            self.kit.hide();
+        }
     }
 
     /// The screen is put away (and [`Pages::show`] not run again until it is
     /// opened).
     pub fn hide(&mut self) {
-        self.kit.hide();
+        // (A page still to be seen leaving keeps its focus and scroll.)
+        if self.ghost.is_none() {
+            self.kit.hide();
+        }
         self.wheel.listen(false);
         (self.panel, self.slot) = (None, None);
         self.tune = None;
         self.thumbs.clear();
         self.pad.clear();
-        (self.asking, self.quitting) = (false, None);
+        (self.asking, self.quitting) = (false, false);
+        self.cab_ask = None;
         self.caught.clear();
         self.back = None;
         self.held = None;
         (self.live, self.has_game, self.room) = (None, false, false);
-        (self.save, self.find, self.todo, self.picked, self.replay) = (None, None, None, None, None);
+        (self.find, self.todo) = (None, None);
         self.filters = false;
         self.forget_undo();
     }
@@ -782,6 +916,18 @@ impl Pages {
         self.chosen
     }
 
+    /// Where Game settings opens: the chapter it was left on, the first
+    /// time the first (one that isn't there for the game gives way).
+    pub fn chapter(&self) -> Section {
+        self.chapter.unwrap_or(Section::Cabinet)
+    }
+
+    /// The same, opened over a running game: the first time on Picture and
+    /// sound, which is what one is after there.
+    pub fn chapter_in_play(&self) -> Section {
+        self.chapter.unwrap_or(Section::Picture)
+    }
+
     /// Whether a device noticed waits to be looked at.
     pub fn has_noticed(&self) -> bool {
         self.controls.has_noticed()
@@ -791,6 +937,7 @@ impl Pages {
     /// `set`: the game the settings are for.
     pub fn refresh(&mut self, settings: &mut Settings, set: Option<&str>) {
         if self.section == Section::Controls && std::mem::take(&mut self.stale) {
+            self.controls.kind = Some(self.controls_kind());
             self.controls.refresh(settings, set);
         }
     }
@@ -813,7 +960,13 @@ impl Pages {
     /// What the side panel does with `event` itself; false: it is for a row.
     fn panel_event(&mut self, event: &Event, view: &View, actions: &mut Vec<Action>) -> bool {
         match event {
-            Event::Slot(id) => self.slot = esc::slot_of(id),
+            // (A list of one line is not asked: an empty slot is saved to.)
+            Event::Slot(id) => match esc::slot_of(id) {
+                Some(n) if view.saves.get(n as usize).and_then(Option::as_ref).is_none() => {
+                    actions.push(Action::Save(n));
+                }
+                slot => self.slot = slot,
+            },
             Event::Choose(i) if self.slot.is_some() => {
                 let n = self.slot.take().expect("just looked");
                 let info = view.saves.get(n as usize).and_then(Option::as_ref);
@@ -841,12 +994,10 @@ impl Pages {
 
     /// Open the live dock on `tab` with the cell `on` focused; Back returns to
     /// the row `from`, with Compare on if it opened that way.
-    fn open_tune(&mut self, tab: usize, on: &str, from: &str, compare: bool) {
-        let mut tune = Tune::new(tab, from, self.panel.is_none());
-        tune.compare = compare;
+    fn open_tune(&mut self, tab: usize, on: &str, from: &str) {
+        let tune = Tune::new(tab, from, self.panel.is_none());
         self.tune = Some(tune);
-        // (The Esc panel's row lands on the cell last left.)
-        if from != tune::PANEL {
+        if !on.is_empty() {
             self.kit.focus(on);
         }
     }
@@ -878,40 +1029,6 @@ impl Pages {
         true
     }
 
-    /// The dock saved `keys` as `now` has them: they are no longer changes.
-    /// `all`: every change of the visit was.
-    fn saved_in_dock(&mut self, keys: &[&'static str], now: &GameSettings, all: bool) {
-        let Some(t) = &mut self.tune else { return };
-        t.before_save = t.start.clone();
-        if let Some(start) = &mut t.start {
-            for k in keys {
-                start.set(k, &now.get(k));
-            }
-        }
-        if all {
-            t.visit.clear();
-        }
-        t.undo = None;
-    }
-
-    /// A save is being undone: what it saved is a change again.
-    fn unsaved_in_dock(&mut self) {
-        if let Some(t) = &mut self.tune {
-            if let Some(start) = t.before_save.take() {
-                t.start = Some(start);
-            }
-        }
-    }
-
-    /// The dock removed all it changed: the values are read again, and the
-    /// visit starts over from them.
-    fn removed_in_dock(&mut self) {
-        if let Some(t) = &mut self.tune {
-            t.visit.clear();
-            (t.undo, t.start, t.before_save) = (None, None, None);
-        }
-    }
-
     /// View: the last value changed in the dock is put back.
     fn take_back(&mut self, u: tune::Undo, settings: &mut GameSettings, prefs: &Prefs, view: &View) {
         for (key, was) in &u.was {
@@ -940,9 +1057,11 @@ impl Pages {
             fullscreen: *prefs.fullscreen,
             overlay: None,
             vrr: None,
+            docked: false,
             fine: None,
             live: false,
             slow: &self.slow,
+            cabinet: &self.cabinet,
         };
         let mut rows = Vec::new();
         for tab in 0..tune::TAB_COUNT {
@@ -986,9 +1105,11 @@ impl Pages {
             fullscreen: *prefs.fullscreen,
             overlay: prefs.overlay.as_deref().copied(),
             vrr: prefs.vrr.as_deref().copied(),
+            docked: false,
             fine: self.fine,
             live: self.has_game,
             slow: &self.slow,
+            cabinet: &self.cabinet,
         };
         let mut out = Out::default();
         if let Some(t) = &self.tune {
@@ -999,47 +1120,62 @@ impl Pages {
             }
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
-        if self.quitting == Some(Quitting::Launcher) {
-            return (Screen { layout: Layout::Under, over: Some(esc::quit_list("")) }, out.wired);
+        if self.quitting {
+            return (Screen { layout: Layout::Under, over: Some(esc::quit_list()) }, out.wired);
         }
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
             let stopped = self.wheel.stopped();
             let wheel = controls::force_paused(&self.wheel);
-            let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel };
+            let keys = self.kit.source() == Source::Keys;
+            let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
             let side = esc::build(&cx, panel, &facts, &mut out);
-            let over = match self.quitting {
-                Some(_) => Some(esc::quit_list(esc::leaving(view))),
-                None => self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0),
-            };
+            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
             return (Screen { layout: Layout::Side(side), over }, out.wired);
         }
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
-            Section::Screen => screen::build(&cx, &mut out),
+            Section::Display => speed::build(&cx, &mut out),
             // (Its page is its own: `Pages::show`.)
             Section::Controls => {}
-            Section::Sound => sound::build(&cx, &mut out),
-            Section::Speed => speed::build(&cx, &mut out),
-            Section::Game => game::build(&cx, &mut out),
+            Section::Sound => sound::page(&cx, &mut out),
             Section::System => system::build(&cx, &mut out),
+            Section::Cabinet => game::cabinet(&cx, &mut out),
+            Section::Cheats => esc::cheat_page(&cx, &mut out),
+            Section::Players => game::players(&cx, &mut out),
         }
         // Which games keep their own values, on the defaults every game
         // starts from.
         if let Some(sv) = view.system {
             let note = match self.section {
-                Section::Picture => Some(sv.picture_note()),
-                Section::Screen => Some(sv.keepers_note(1)),
-                Section::Speed => Some(sv.keepers_note(2)),
-                Section::Sound => Some(sv.keepers_note(3)),
-                Section::Game => Some(sv.keepers_note(4)),
-                Section::Controls | Section::System => None,
+                // (The shape and the bezel are on Picture too.)
+                Section::Picture => Some([sv.picture_note(), sv.keepers_note(1)]),
+                Section::Display => Some([sv.keepers_note(2), String::new()]),
+                Section::Sound => Some([sv.keepers_note(3), String::new()]),
+                _ => None,
             };
-            if let Some(note) = note.filter(|n| !n.is_empty()) {
-                out.note(&note);
+            if let Some([first, second]) = note {
+                // (One sentence for both where they say the same.)
+                let second = Some(second).filter(|n| *n != first).unwrap_or_default();
+                let note = format!("{first} {second}");
+                if !note.trim().is_empty() {
+                    out.note(note.trim());
+                }
             }
         }
         let Out { page, wired } = out;
+        let cab = self.cab_ask.map(|_| {
+            let sentence = match view.playing {
+                Some(_) => "This setting only works from a fresh start, so your place is lost. Your save slots stay.",
+                None => "This setting only works from a fresh start. Your save slots stay.",
+            };
+            Over::Question(Question {
+                title: format!("Lose your place in {}?", title(view).unwrap_or("this game")),
+                sentence: sentence.into(),
+                buttons: ["Change it".into(), "Cancel".into()],
+                safe: 1,
+            })
+        });
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
@@ -1048,7 +1184,13 @@ impl Pages {
                 safe: 1,
             })
         });
-        (Screen { layout: Layout::Page(page), over }, wired)
+        (Screen { layout: Layout::Page(page), over: over.or(cab) }, wired)
+    }
+
+    /// Why the save of the focused slot's card can't be loaded, if it can't.
+    fn cannot_load(&self, screen: &Screen, view: &View) -> Option<&'static str> {
+        let n = esc::slot_of(self.kit.focused_slot(screen)?)?;
+        view.saves.get(n as usize)?.as_ref().and_then(crate::saves::cannot_load)
     }
 
     /// One frame: draw the page, apply what the player did to `settings` and
@@ -1100,13 +1242,24 @@ impl Pages {
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
         }
-        let (built, wired) = self.build(settings, prefs, view);
+        let (mut built, wired) = self.build(settings, prefs, view);
+        // The foot says why the focused slot can't be loaded.
+        if let Some(why) = self.cannot_load(&built, view) {
+            if let Layout::Side(panel) = &mut built.layout {
+                panel.version = why.to_string();
+            }
+        }
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
         // (Held here, so that the pages can still be built meanwhile.)
         let mut stand_in = self.stand_in.take();
+        let of_kind = self.controls_game();
+        self.controls.kinds = self.kinds.0.iter().map(|g| g.cabinet).collect();
         if let (Some(joy), None) = (&joy, &bindings) {
-            bindings = Some(stand_in.get_or_insert_with(|| controls::stand_in(joy)));
+            if stand_in.as_ref().is_some_and(|b| b.kind() != Some(of_kind.cabinet)) {
+                stand_in = None;
+            }
+            bindings = Some(stand_in.get_or_insert_with(|| controls::stand_in_for(joy, of_kind)));
         }
         let focused = self.focused.take();
         let was_on = focused.clone();
@@ -1118,6 +1271,7 @@ impl Pages {
                         b,
                         settings: $settings,
                         game: title(view),
+                        running: view.playing.is_some(),
                         pad: view.pad,
                         rumble: Rumble {
                             pad: view.rumble.pad.as_ref().map(|p| p.name.clone()),
@@ -1154,9 +1308,6 @@ impl Pages {
             waiting = Controls::attention(v.joy, v.b);
         }
         let mut screen = screen.unwrap_or(built);
-        if on_controls {
-            players_row(&mut screen, view);
-        }
         // Only the settings' own rows can be saved: a binding is not one.
         if on_controls {
             if let Layout::Page(p) = &mut screen.layout {
@@ -1169,55 +1320,36 @@ impl Pages {
                 }
             }
         }
-        // What each place of the list holds, in the row's own words.
-        if let Some(list) = self.save.as_ref().filter(|l| l.places.is_some() && l.worded.is_none()) {
-            let places = list.places.clone().unwrap_or_default();
-            let id = list.row.clone();
-            let mut worded = Vec::new();
-            for place in &places {
-                let text = match SaveList::held(place, settings, view.game) {
-                    None => "Not set".to_string(),
-                    Some(mut v) => {
-                        let shown = if on_controls {
-                            lent!(&mut v).map(|v| self.controls.screen(&v))
-                        } else {
-                            Some(self.build(&v, prefs, view).0)
-                        };
-                        shown.as_ref().and_then(|s| row_of(s, &id)).map_or("Set".into(), save::value_of)
-                    }
-                };
-                worded.push(text);
-            }
-            if let Some(list) = &mut self.save {
-                list.worded = Some(worded);
-            }
-        }
-        let mut lines = Vec::new();
-        if let Some((list, l)) = self.save.as_ref().and_then(SaveList::list) {
-            screen.over = Some(Over::List(list));
-            lines = l;
-        }
         if let Some(find) = &self.find {
             screen.over = Some(Over::List(find.list()));
         }
         if self.filters {
             screen.over = Some(Over::List(picture::filter_list(settings.shader, view.game)));
         }
-        self.kit.set_figure(figure.map(|f| {
+        let mut drawn = figure.map(|f| {
             // (The art is loaded once.)
             let art = f.art.and_then(|a| {
                 let new =
                     || Some(ctx.load_texture(format!("figure-{a:?}"), crate::figure::load(a)?, Default::default()));
-                self.art.entry(a).or_insert_with(new).as_ref().map(|t| t.id())
+                self.art.entry((a, crate::look::printed())).or_insert_with(new).as_ref().map(|t| t.id())
             });
             Box::new(move |p: &egui::Painter, r, s| f.draw(p, r, s, art)) as crate::kit::DrawFigure
-        }));
+        });
         if let Layout::Page(p) = &mut screen.layout {
             note_link(self.section, p, view);
         }
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
+            match &self.opened_from {
+                Some(opened) if beside::applies(view) => {
+                    let note = sheet_note(self.section, view, self.cabinet.waits());
+                    let box_ = beside::dress(self.section, p, view, opened, self.sheet_art.clone(), note);
+                    drawn = drawn.or(box_);
+                }
+                _ => sheet(self.section, p, view, self.sheet_art.clone(), self.cabinet.waits()),
+            }
         }
+        self.kit.set_figure(drawn);
         // Compare's divider over the picture, under the dock.
         match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
             Some(_) => {
@@ -1241,9 +1373,6 @@ impl Pages {
         for t in self.toasts.drain(..) {
             self.kit.toast(ctx, t);
         }
-        if let Some(t) = &mut self.tune {
-            t.start.get_or_insert_with(|| Box::new(settings.clone()));
-        }
         let mut pad = std::mem::take(&mut self.pad);
         // The pad's View undoes only while something offers it: a toast, or
         // the dock's tab line.
@@ -1256,7 +1385,7 @@ impl Pages {
             pad.retain(|p| p.0 != Nav::View);
         }
         // Left and right answer which way the wheel pushed.
-        if on_controls && self.save.is_none() && self.wheel.asks_side() {
+        if on_controls && self.wheel.asks_side() {
             let mut side = None;
             pad.retain(|p| match p.0 {
                 Nav::Left | Nav::Right => {
@@ -1285,14 +1414,16 @@ impl Pages {
                 }
             }
         }
+        self.ghost = self.below.then(|| screen.clone());
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-        let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers });
+        let shown =
+            self.kit.show(ctx, &screen, &Input { pad: &pad, back_held, triggers: self.triggers, ..Input::default() });
         self.focused = self.kit.focused_row(&screen).map(String::from);
         if let Some(u) = self.tune.as_mut().and_then(|t| t.undo.as_mut()) {
             u.open &= self.focused.as_deref() == Some(u.id.as_str());
         }
         // (A list over the dock takes all of the window; so does nothing else.)
-        picture.over = if self.save.is_some() || self.filters || self.kit.holds_keys() {
+        picture.over = if self.filters || self.kit.holds_keys() {
             Some(ctx.content_rect())
         } else {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
@@ -1307,25 +1438,29 @@ impl Pages {
         if on_controls {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
+        #[cfg(test)]
+        let shown = {
+            let mut shown = shown;
+            shown.events.extend(self.replay.take());
+            shown
+        };
         let acted = !shown.events.is_empty();
 
         // What Controls makes of it; the rest is for the rows below.
         let mut events = Vec::new();
-        let over_ours = self.save.is_some() || self.find.is_some() || self.filters;
-        for event in shown.events.into_iter().chain(self.replay.take()) {
+        let over_ours = self.find.is_some() || self.filters;
+        for event in shown.events {
             // The question has all there is to do while it is up.
-            if let Some(over) = self.quitting {
+            if self.quitting {
                 match event {
                     // Its first item is Quit; Stay, B and Esc close it.
                     Event::Choose(0) => actions.push(Action::Quit),
                     Event::Choose(_) | Event::Close | Event::Back => {
-                        if over == Quitting::Launcher {
-                            leave = Some(Leave::Back);
-                        }
+                        leave = Some(Leave::Back);
                     }
                     _ => continue,
                 }
-                self.quitting = None;
+                self.quitting = false;
                 continue;
             }
             if event == Event::Activate(PLAYERS.into()) {
@@ -1367,6 +1502,21 @@ impl Pages {
                     self.dropped.extend(keys.into_iter().map(|k| (scope, k)));
                     self.stale = true;
                 }
+                Outcome::Own(keys) => {
+                    if let Some(inherit) = view.inherit {
+                        let mut values = Box::new(settings.clone());
+                        for k in &keys {
+                            values.set(k, &inherit.plain.get(k));
+                        }
+                        self.todo = Some(Todo::Own { values, keys });
+                        self.stale = true;
+                    }
+                }
+                Outcome::Kind(kind) => {
+                    self.kind = Some(kind);
+                    self.stale = true;
+                    ctx.request_repaint();
+                }
                 Outcome::SaveDevices => self.save_devices = true,
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
@@ -1386,70 +1536,8 @@ impl Pages {
                     self.filters = false;
                 }
                 Event::Close | Event::Back if self.filters => self.filters = false,
-                Event::Close if self.save.is_some() || self.find.is_some() => (self.save, self.find) = (None, None),
-                Event::SaveFor(id) => {
-                    let Some(row) = row_of(&screen, &id) else { continue };
-                    let keys = keys_of(&wired, &id, on_controls);
-                    if keys.is_empty() {
-                        continue;
-                    }
-                    let mut changed = (Vec::new(), 0);
-                    let mut visit = Vec::new();
-                    match &self.tune {
-                        // What was changed since the dock opened, on any tab.
-                        Some(tune) => {
-                            let (keys, names) = tune.differing(settings);
-                            if names.len() > 1 {
-                                (changed, visit) = ((keys, names.len()), names);
-                            }
-                        }
-                        None => {
-                            for r in settings_rows(&screen) {
-                                let k = keys_of(&wired, &r.id, on_controls);
-                                if r.changed.is_some() && r.scope == Scoping::PerGame && !k.is_empty() {
-                                    changed.0.extend(k);
-                                    changed.1 += 1;
-                                }
-                            }
-                        }
-                    }
-                    changed.0.sort_unstable();
-                    changed.0.dedup();
-                    let name = row.name.clone();
-                    let marked = row.changed.clone();
-                    let (places, worded, all) = (None, None, !visit.is_empty());
-                    self.save = Some(SaveList { row: id, name, keys, changed, all, visit, marked, places, worded });
-                }
-                Event::Set(id, value) if self.save.is_some() && id == save::ALL => {
-                    if let Some(list) = &mut self.save {
-                        list.all = value == Value::Index(1);
-                    }
-                }
-                Event::Choose(i) if self.save.is_some() => {
-                    let list = self.save.as_ref().expect("just looked");
-                    match lines.get(i) {
-                        Some(Line::Remove) if list.all && !list.visit.is_empty() => {
-                            let keys = list.changed.0.clone();
-                            let what = format!("this game's own {} settings", list.changed.1);
-                            self.todo = Some(Todo::Remove { scope: None, keys, what });
-                            self.removed_in_dock();
-                        }
-                        Some(Line::Remove) => self.replay = Some(Event::Remove(list.row.clone())),
-                        Some(line @ Line::Place(at)) => {
-                            self.todo = list.save(line, settings);
-                            self.picked = list.places.as_ref().and_then(|p| p.get(*at).cloned());
-                            let all = list.all;
-                            let keys = if all { list.changed.0.clone() } else { list.keys.clone() };
-                            self.saved_in_dock(&keys, settings, all);
-                        }
-                        _ => continue,
-                    }
-                    self.save = None;
-                }
-                Event::Undo if !self.undo.is_empty() => {
-                    self.todo = Some(Todo::Undo);
-                    self.unsaved_in_dock();
-                }
+                Event::Close if self.find.is_some() => self.find = None,
+                Event::Undo if !self.undo.is_empty() => self.todo = Some(Todo::Undo),
                 Event::Undo if self.tune.is_some() => {
                     let undo = self.tune.as_mut().and_then(|t| t.undo.take());
                     if let Some(u) = undo {
@@ -1458,9 +1546,8 @@ impl Pages {
                 }
                 Event::ToastButton(id) if id == save::UNDO => {
                     self.todo = Some(Todo::Undo);
-                    self.unsaved_in_dock();
                 }
-                Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking => {
+                Event::Find if matches!(screen.layout, Layout::Page(_)) && !self.asking && self.cab_ask.is_none() => {
                     let (section, fine) = (self.section, self.fine);
                     // Over a game, what the dock has is found there.
                     let mut rows = Vec::new();
@@ -1472,15 +1559,20 @@ impl Pages {
                         rows = self.dock_index(settings, prefs, view);
                     }
                     for s in sections.iter().filter(|s| **s != Section::Controls) {
-                        let tabs: &[Option<usize>] =
-                            if *s == Section::Picture { &[None, Some(0), Some(1), Some(2), Some(3)] } else { &[None] };
+                        // (Fine tuning is Settings'.)
+                        let tabs: &[Option<usize>] = if *s == Section::Picture && view.system.is_some() {
+                            &[None, Some(0), Some(1), Some(2), Some(3), Some(4)]
+                        } else {
+                            &[None]
+                        };
                         for tab in tabs {
                             (self.section, self.fine) = (*s, *tab);
                             let built = self.build(settings, prefs, view).0;
                             let Layout::Page(p) = built.layout else { continue };
+                            let label = s.label(view.system.is_none());
                             let place = match &p.sub_page {
-                                Some(sub) => format!("{} · {sub}", s.label()),
-                                None => s.label().to_string(),
+                                Some(sub) => format!("{label} · {sub}"),
+                                None => label.to_string(),
                             };
                             for e in p.groups.iter().flat_map(|g| &g.entries) {
                                 let Entry::Row(r) = e else { continue };
@@ -1505,19 +1597,6 @@ impl Pages {
                         }
                     }
                     (self.section, self.fine) = (section, fine);
-                    if seated(view) {
-                        rows.push(Found {
-                            id: PLAYERS.into(),
-                            name: "Players".into(),
-                            help: PLAYERS_HELP.into(),
-                            section: Section::Controls,
-                            fine: None,
-                            controls: Some((0, None)),
-                            place: "Controls".into(),
-                            dock: false,
-                            off: false,
-                        });
-                    }
                     if let Some(v) = lent!(settings) {
                         rows.extend(self.controls.index(&v).into_iter().map(|r| Found {
                             id: r.id,
@@ -1555,10 +1634,14 @@ impl Pages {
                             }
                             false => to.id.clone(),
                         };
-                        self.open_tune(tab, &on, &from, false);
+                        self.open_tune(tab, &on, &from);
                         continue;
                     }
-                    (self.section, self.chosen, self.fine) = (to.section, to.section, to.fine);
+                    (self.section, self.fine) = (to.section, to.fine);
+                    match view.system {
+                        Some(_) => self.chosen = to.section,
+                        None => self.chapter = Some(to.section),
+                    }
                     if let Some(at) = to.controls {
                         if let Some(joy) = joy.as_deref_mut() {
                             self.controls.close(joy);
@@ -1588,16 +1671,16 @@ impl Pages {
             goto: None,
             fine: false,
             ask_factory: false,
-            ask_quit: false,
+            cab: None,
             filters: false,
             chose: None,
             tune: None,
             panel: None,
             settings: false,
-            report: false,
+            system: false,
         };
         let mut changed = false;
-        // What the dock changes, for View and "Save for…".
+        // What the dock changes, for View.
         let before = self.tune.is_some().then(|| target.s.clone());
         let mut set = None;
         if let Some(f) = picked_filter {
@@ -1609,6 +1692,17 @@ impl Pages {
                 // (B or Esc on the question closes it: the kit says Close.)
                 Event::Back | Event::Close if self.asking => {
                     self.asking = false;
+                    continue;
+                }
+                Event::Back | Event::Close if self.cab_ask.is_some() => {
+                    self.cab_ask = None;
+                    continue;
+                }
+                Event::Button(i) if self.cab_ask.is_some() => {
+                    if let (Some((id, n)), 0) = (self.cab_ask.take(), i) {
+                        self.cabinet.agreed = true;
+                        target.actions.push(Action::Cabinet(id, n));
+                    }
                     continue;
                 }
                 Event::Back if self.fine.is_some() => {
@@ -1627,9 +1721,16 @@ impl Pages {
                     }
                     continue;
                 }
+                Event::Before => {
+                    target.actions.push(Action::PreviousPlace);
+                    continue;
+                }
                 Event::Section(i) => {
                     self.section = sections[i.min(sections.len() - 1)];
-                    self.chosen = self.section;
+                    match view.system {
+                        Some(_) => self.chosen = self.section,
+                        None => self.chapter = Some(self.section),
+                    }
                     self.stale = true;
                     self.fine = None;
                     continue;
@@ -1649,15 +1750,30 @@ impl Pages {
                         let keys = if w.keys.first() == Some(&"preset") { &w.keys[..1] } else { w.keys };
                         keys.iter().find_map(|k| inherit.wider(k))
                     };
-                    let what = match wider {
-                        Some(s) => format!("the setting for {}", place_name(s).to_lowercase()),
-                        None => "this game's own setting".into(),
-                    };
+                    // A value the kind of cabinet (or the board) sets is
+                    // the other games' too: this game gets Settings' as
+                    // its own instead.
+                    if wider.is_some() {
+                        let keys = if w.keys.first() == Some(&"preset") { &w.keys[..1] } else { w.keys };
+                        let mut values = Box::new(target.s.clone());
+                        for k in keys {
+                            if *k == "look_tuning" {
+                                match inherit.plain.look_tuning.get(&id) {
+                                    Some(v) => values.look_tuning.insert(id.clone(), v.clone()),
+                                    None => values.look_tuning.remove(&id),
+                                };
+                            } else {
+                                values.set(k, &inherit.plain.get(k));
+                            }
+                        }
+                        self.todo = Some(Todo::Own { values, keys: keys.to_vec() });
+                        continue;
+                    }
                     match w.keys {
                         [] => continue,
                         // One key holds every value of the look: only this
                         // row's goes back.
-                        ["look_tuning"] if wider.is_none() => {
+                        ["look_tuning"] => {
                             let mut values = Box::new(target.s.clone());
                             match inherit.system.look_tuning.get(&id) {
                                 Some(v) => values.look_tuning.insert(id.clone(), v.clone()),
@@ -1668,7 +1784,10 @@ impl Pages {
                         }
                         // Taken out, not written back: the value is then
                         // what the layers under it give.
-                        keys => self.todo = Some(Todo::Remove { scope: wider, keys: keys.to_vec(), what }),
+                        keys => {
+                            let what = "this game's own setting".into();
+                            self.todo = Some(Todo::Remove { scope: None, keys: keys.to_vec(), what });
+                        }
                     }
                     continue;
                 }
@@ -1695,15 +1814,12 @@ impl Pages {
                 target.picture.base = Some(was);
             }
         }
-        if let (Some(before), Some((id, keys)), Some(t)) = (before, set, &mut self.tune) {
+        if let (Some(before), Some((id, _)), Some(t)) = (before, set, &mut self.tune) {
             let now = &*target.s;
             let was: Vec<_> =
                 KEYS.into_iter().filter(|k| before.get(k) != now.get(k)).map(|k| (k, before.get(k))).collect();
             if !was.is_empty() {
                 let name = row_of(&screen, &id).map_or_else(|| id.clone(), |r| r.name.clone());
-                if !t.visit.iter().any(|c| c.id == id) {
-                    t.visit.push(tune::Changed { id: id.clone(), name: name.clone(), keys: keys.to_vec() });
-                }
                 // While the same cell is being set, the value it had before
                 // that is the one View returns to.
                 match &mut t.undo {
@@ -1737,10 +1853,6 @@ impl Pages {
             self.filters = true;
             ctx.request_repaint();
         }
-        if target.ask_quit {
-            self.quitting = Some(Quitting::Game);
-            ctx.request_repaint();
-        }
         let open = target.tune.take();
         if let Some(panel) = target.panel {
             self.panel = Some(panel);
@@ -1748,18 +1860,27 @@ impl Pages {
         if target.settings {
             leave = Some(Leave::Settings);
         }
-        if target.report {
-            leave = Some(Leave::Report);
+        if target.system {
+            leave = Some(Leave::System);
         }
         self.asking |= target.ask_factory;
+        if let Some((id, n)) = target.cab {
+            // Asked once, where there is something to lose: a game in
+            // progress, or a place to Continue from.
+            if !self.cabinet.agreed && (view.playing.is_some() || self.cabinet.place) {
+                self.cab_ask = Some((id, n));
+                ctx.request_repaint();
+            } else {
+                target.actions.push(Action::Cabinet(id, n));
+            }
+        }
         // The next frame shows what changed. With nothing done, egui rests.
         if acted || changed {
             ctx.request_repaint();
         }
         let leave = target.goto.map(Leave::To).or(leave);
         if let Some((tab, on, from)) = open {
-            let compare = from == tune::COMPARE;
-            self.open_tune(tab, &on, &from, compare);
+            self.open_tune(tab, &on, &from);
             ctx.request_repaint();
         }
         // A slider being dragged changes its value many times a second: it is
@@ -1800,7 +1921,7 @@ impl Pages {
 /// row of a section that lost some says so.
 fn note_link(section: Section, page: &mut Page, view: &View) {
     let fixed = view.running || view.link.is_some();
-    if !fixed || !matches!(section, Section::Speed | Section::Game) {
+    if !fixed || !matches!(section, Section::Display | Section::Cabinet | Section::Players) {
         return;
     }
     let first = page.groups.iter_mut().flat_map(|g| &mut g.entries).find_map(|e| match e {
@@ -1820,44 +1941,86 @@ const PLAYERS_HELP: &str = "Who plays which seat.";
 /// Whether there are seats to hand out: over a game with more than one (not
 /// a network game's).
 fn seated(view: &View) -> bool {
-    let many = view.link.is_some() || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
+    // A one-player game asks only when there is a controller to choose.
+    let many = view.link.is_some()
+        || view.pads > 1
+        || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
     view.playing.is_some() && !view.running && many
-}
-
-/// Who plays which seat, on Controls' This device: over a game with more than
-/// one seat (not a network game's).
-fn players_row(screen: &mut Screen, view: &View) {
-    let Layout::Page(page) = &mut screen.layout else { return };
-    if !seated(view) {
-        return;
-    }
-    // (With no device to list, the group is Players' own.)
-    if page.groups.is_empty() {
-        page.groups.push(Group::new("This device", Vec::new()));
-    }
-    let Some(group) = page.groups.iter_mut().find(|g| matches!(g.title.as_deref(), Some("This device" | "Devices")))
-    else {
-        return;
-    };
-    let row = Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP);
-    if group.entries.len() < crate::kit::limits::GROUP_ROWS {
-        group.entries.push(Entry::Row(row));
-    } else {
-        page.groups.push(Group::new("", vec![Entry::Row(row)]));
-    }
 }
 
 /// The heading, the sections and who the settings are for.
 fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
-    page.heading = "Settings".into();
-    let tab = |s: &Section| Tab { label: s.label().into(), attention: waiting.filter(|_| *s == Section::Controls) };
+    let game = view.system.is_none();
+    page.heading = if game { "Game settings" } else { "Settings" }.into();
+    let tab = |s: &Section| Tab { label: s.label(game).into(), attention: waiting.filter(|_| *s == Section::Controls) };
     let shown = Section::shown(view);
     page.sections = shown.iter().map(tab).collect();
     page.section = shown.iter().position(|x| *x == section).unwrap_or(0);
-    page.who = title(view).unwrap_or("Every game").into();
+    // (Settings never names a game.)
+    page.who = if game { title(view).unwrap_or_default() } else { "reModel and this machine" }.into();
+}
+
+/// One game's settings stand in a sheet with its poster and title.
+fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Tile>, waits: bool) {
+    let Some(game) = view.game.filter(|_| view.system.is_none()) else { return };
+    let controls = section == Section::Controls;
+    // A sheet is short: its rows stand together, and only the sound is set
+    // off with a title.
+    // (Controls has its own groups and titles.)
+    let mut groups: Vec<Group> = Vec::new();
+    let merged = if controls { Vec::new() } else { std::mem::take(&mut page.groups) };
+    for mut group in merged {
+        match group.title.as_deref() {
+            Some("Volume") => group.title = Some("Sound".into()),
+            Some("Style" | "Light" | "Shape and bezel") => group.title = None,
+            _ => {}
+        }
+        match groups.last_mut() {
+            Some(last) if group.title.is_none() => last.entries.append(&mut group.entries),
+            _ => groups.push(group),
+        }
+    }
+    if !controls {
+        page.groups = groups;
+    }
+    let note = sheet_note(section, view, waits);
+    let banner = match section {
+        Section::Cheats => esc::CHEATS_LEAD,
+        _ => "",
+    };
+    let name = title(view).unwrap_or(game.title);
+    page.sheet = Some(Box::new(crate::kit::spec::Sheet {
+        title: name.into(),
+        facts: format!("Game settings · {} · {} · only this game", game.board.name(), game.year),
+        accent: crate::titled::accent(game),
+        poster: art.unwrap_or_else(|| poster::Tile { art: None, title: Some(name.into()), note: String::new() }),
+        note,
+        banner: banner.into(),
+    }));
+}
+
+/// What a game's settings say of where their values come from.
+fn sheet_note(section: Section, view: &View, waits: bool) -> String {
+    let Some(game) = view.game else { return String::new() };
+    let controls = section == Section::Controls;
+    let cabinet = section == Section::Cabinet;
+    let own = view.inherit.map_or(0, |i| {
+        let style = KEYS.iter().position(|k| *k == "preset").is_some_and(|p| i.own[p]);
+        KEYS.iter().zip(i.own).filter(|(k, own)| *own && !(style && PRESET_KEYS.contains(*k))).count()
+    });
+    match own {
+        _ if cabinet && waits => "The changes are used when the game starts again.".into(),
+        _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
+        _ if cabinet => {
+            "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
+        }
+        0 => "Everything here follows Settings.".into(),
+        1 => "1 setting is this game's own. The rest follow Settings.".into(),
+        n => format!("{n} settings are this game's own. The rest follow Settings."),
+    }
 }
 
 /// The game the settings are for.
 fn title<'a>(view: &View<'a>) -> Option<&'a str> {
-    view.playing.or(view.game.map(|g| g.title))
+    view.playing.or(view.game.map(|g| g.title)).filter(|_| view.system.is_none())
 }

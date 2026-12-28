@@ -6,6 +6,7 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::Tab;
 use super::{Cx, Press, Source};
+use crate::look::{pal, printed, variants};
 use egui::{pos2, vec2, Id, Rect, Sense, Stroke, Ui};
 
 /// A key cap's height.
@@ -52,6 +53,8 @@ pub fn cap(press: Press, source: Source) -> Cap {
         Press::Undo => Cap::Key("Ctrl+Z"),
         Press::Remove => Cap::Key("Del"),
         Press::Find => Cap::Key("/"),
+        Press::Done if pad => Cap::Key("Start"),
+        Press::Done => Cap::Key("Enter"),
         Press::Up | Press::Down => Cap::UpDown,
         Press::Left | Press::Right => Cap::Arrows,
     }
@@ -62,7 +65,7 @@ impl Pen<'_> {
         match c {
             Cap::A | Cap::B | Cap::X | Cap::Y => self.px(CAP_H),
             Cap::Key(k) => {
-                let w = self.width(k, look(grid::CAP_SIZE, Face::Semi, pen::TEXT));
+                let w = self.width(k, look(grid::CAP_SIZE, Face::Semi, pal().text));
                 (w + self.px(14.0)).max(self.px(28.0))
             }
             Cap::Arrows => self.px(32.0),
@@ -76,31 +79,31 @@ impl Pen<'_> {
         let r = Rect::from_min_size(pos2(x, y - h / 2.0), vec2(w, h));
         let base = self.centre_baseline(y, grid::CAP_SIZE);
         let face = match c {
-            Cap::A => Some(("A", crate::theme::GREEN)),
-            Cap::B => Some(("B", egui::Color32::from_rgb(255, 77, 94))),
-            Cap::X => Some(("X", egui::Color32::from_rgb(58, 160, 255))),
-            Cap::Y => Some(("Y", pen::YELLOW)),
+            Cap::A => Some(("A", pal().cap_a)),
+            Cap::B => Some(("B", pal().cap_b)),
+            Cap::X => Some(("X", pal().cap_x)),
+            Cap::Y => Some(("Y", pal().cap_y)),
             _ => None,
         };
         if let Some((letter, fill)) = face {
             self.p.circle_filled(r.center(), h / 2.0, fill);
             self.painted(r);
-            let l = look(grid::CAP_SIZE, Face::Bold, pen::INK);
+            let l = look(grid::CAP_SIZE, Face::Bold, pal().ink);
             self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             return w;
         }
-        self.outline(r, 6.0, 1.0, pen::white(102));
+        self.outline(r, grid::SMALL, 1.0, pen::white(102));
         let c_ = r.center();
         let tri = |a: egui::Vec2, b: egui::Vec2, d: egui::Vec2| {
             egui::Shape::convex_polygon(
                 vec![c_ + a * self.s, c_ + b * self.s, c_ + d * self.s],
-                pen::TEXT,
+                pal().text,
                 Stroke::NONE,
             )
         };
         match c {
             Cap::Key(k) => {
-                let l = look(grid::CAP_SIZE, Face::Semi, pen::TEXT);
+                let l = look(grid::CAP_SIZE, Face::Semi, pal().text);
                 self.text(k, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             }
             Cap::Arrows => {
@@ -126,21 +129,39 @@ pub(super) fn tabs(
     id: &str,
     tabs: &[Tab],
     on: usize,
+    x: f32,
+    band: Rect,
+    sub: bool,
+) -> (f32, Option<usize>) {
+    let (prev, next) = if sub { (Press::SubPrev, Press::SubNext) } else { (Press::SectionPrev, Press::SectionNext) };
+    let caps = [cap(prev, cx.st.source), cap(next, cx.st.source)];
+    tabs_with(cx, ui, id, tabs, on, x, band, sub, caps)
+}
+
+/// [`tabs`] with the caps at their ends named by the caller (the launcher's
+/// keys are not the settings').
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tabs_with(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: &str,
+    tabs: &[Tab],
+    on: usize,
     mut x: f32,
     band: Rect,
     sub: bool,
+    caps: [Cap; 2],
 ) -> (f32, Option<usize>) {
     let s = cx.s;
     let pad = if cx.narrow { 8.0 } else { 12.0 } * s;
     let (prev, next) = if sub { (Press::SubPrev, Press::SubNext) } else { (Press::SectionPrev, Press::SectionNext) };
-    let source = cx.st.source;
     let live = cx.takes(false) && cx.st.listening.is_none();
     let mut chosen = None;
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
     let y = band.center().y;
     let mut end_cap = |pen: &mut Pen, x: f32, press: Press| {
-        let c = cap(press, source);
+        let c = caps[usize::from(press == next)].clone();
         let w = pen.cap(&c, x, y, band);
         let r = Rect::from_min_max(pos2(x, band.top()), pos2(x + w, band.bottom()));
         if ui.interact(r, Id::unique(("kit-tabcap", id, press == next)), Sense::CLICK).clicked() {
@@ -151,18 +172,27 @@ pub(super) fn tabs(
     x = end_cap(&mut pen, x, prev) + 6.0 * s;
     for (i, tab) in tabs.iter().enumerate() {
         let lit = i == on;
-        let l = look(grid::TEXT, Face::Semi, if lit { pen::TEXT } else { pen::TEXT_DIM });
+        // (Printed, the chosen tab is reversed, in the headings' face.)
+        let l = if printed() {
+            look(grid::TEXT, Face::Title, if lit { pal().ground } else { pal().text })
+        } else {
+            look(grid::TEXT, Face::Semi, if lit { pal().text } else { pal().text_dim })
+        };
         let tw = pen.width(&tab.label, l);
         let aw = tab.attention.map_or(0.0, |n| pen.attention_width(n) + 7.0 * s);
         let r = Rect::from_min_size(pos2(x, band.top()), vec2(tw + aw + 2.0 * pad, band.height()));
         let base = pen.centre_baseline(y, grid::TEXT);
+        if printed() && lit {
+            let slip = Rect::from_center_size(r.center(), vec2(r.width(), 30.0 * s));
+            pen.fill(slip, 2.0, pal().text);
+        }
         pen.text(&tab.label, l, At::Left, x + pad, base, None, Role::Value, band);
         if let Some(n) = tab.attention {
             pen.attention(x + pad + tw + 7.0 * s, y, n, band);
         }
-        if lit {
+        if lit && !printed() {
             let line = Rect::from_min_max(pos2(r.left(), band.bottom() - 3.0 * s), r.right_bottom());
-            pen.fill(line, 0.0, if sub { pen::TEXT_2 } else { pen::CYAN });
+            pen.fill(line, 0.0, if sub { pal().text_2 } else { cx.accent.unwrap_or(pal().accent) });
         }
         if ui.interact(r, Id::unique(("kit-tab", id, i)), Sense::CLICK).clicked() && live {
             chosen = Some(i);
@@ -183,16 +213,16 @@ pub(super) fn step_header(cx: &mut Cx, ui: &mut Ui, steps: &[String], at: usize,
     let mut pen = Pen::new(ui, s, cx.log);
     for (i, name) in steps.iter().enumerate() {
         let ink = match i.cmp(&at) {
-            std::cmp::Ordering::Less => pen::TEXT_2,
-            std::cmp::Ordering::Equal => pen::TEXT,
-            std::cmp::Ordering::Greater => pen::TEXT_DIM,
+            std::cmp::Ordering::Less => pal().text_2,
+            std::cmp::Ordering::Equal => pal().text,
+            std::cmp::Ordering::Greater => pal().text_dim,
         };
         let face = if i == at { Face::Semi } else { Face::Regular };
         let base = pen.centre_baseline(band.center().y, grid::TEXT);
         let text = format!("{} {name}", i + 1);
         let (left, right) = pen.text(&text, look(grid::TEXT, face, ink), At::Left, x, base, None, Role::Value, band);
         if i == at {
-            pen.fill(Rect::from_min_max(pos2(left, base + 10.0 * s), pos2(right, base + 13.0 * s)), 0.0, pen::CYAN);
+            pen.fill(Rect::from_min_max(pos2(left, base + 10.0 * s), pos2(right, base + 13.0 * s)), 0.0, pal().accent);
         }
         x = right + if narrow { 14.0 } else { 22.0 } * s;
     }
@@ -224,14 +254,22 @@ pub const HINTS: usize = 6;
 /// The hint bar across `r`, its entries from `left` to `right`; `note` at the
 /// right if there is room. Every entry is a click target.
 pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f32), mut hints: Vec<Hint>, note: &str) {
+    let _band = crate::look::band();
     let s = cx.s;
     let narrow = cx.narrow;
     let live = cx.takes(false) || cx.takes(true);
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.p.rect_filled(r, 0.0, pen::PANEL);
-    pen.hline(r.x_range(), r.top() + 0.5);
-    let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+    // (Its fill and rule run on past the stage.)
+    let under = crate::stage::to_window(pen.p.ctx(), r);
+    let beyond = crate::stage::ground(&pen.p);
+    beyond.rect_filled(under, 0.0, pal().panel);
+    if variants().flat_plate {
+        beyond.hline(under.x_range(), r.top() + pen.s, egui::Stroke::new(2.0 * pen.s, pal().panel_edge));
+    } else {
+        beyond.hline(under.x_range(), r.top() + 0.5, egui::Stroke::new(1.0, pen::line()));
+    }
+    let l = look(grid::TEXT, Face::Regular, pal().text_2);
     let gap = if r.width() < 500.0 * s { 16.0 } else { 20.0 } * s;
     let width = |pen: &Pen, h: &Hint| {
         let caps: f32 = h.caps.iter().map(|c| pen.cap_width(c) + 4.0 * pen.s).sum();
@@ -270,7 +308,7 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f
         x += gap;
     }
     if !note.is_empty() && !narrow {
-        let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let l = look(grid::TEXT, Face::Regular, pal().text_dim);
         let w = pen.width(note, l);
         let at = right - w;
         if at >= x {

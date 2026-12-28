@@ -111,8 +111,8 @@ pub(super) const CONTROLS: Controls = Controls {
         button("service", 0, 0x08, &[], &[]),
         button("start", 0, 0x40, &["Enter", "Digit1", "KeyV"], &[PadButton::Start, PadButton::North])
             .labelled("Start / View"),
-        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Shift up"),
-        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Shift down"),
+        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
     ],
     roles: &[role("shiftup", 1, K::ShiftUp), role("shiftdown", 1, K::ShiftDown)],
     analogs: &[

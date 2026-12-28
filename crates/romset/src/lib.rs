@@ -20,6 +20,7 @@ pub mod kept;
 pub mod link_port;
 pub mod locate;
 pub mod operator;
+pub mod opsettings;
 pub mod pokes;
 pub mod scopes;
 #[cfg(not(target_arch = "wasm32"))]

@@ -85,8 +85,8 @@ const CONTROLS: Controls = Controls {
         // Sequential shifter, used with the manual gearbox (pick MT with the
         // wheel on the gear select screen). Bits 6 and 7 of the same port
         // are two more lever positions the input test doesn't show.
-        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
-        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+        button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear up"),
+        button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear down"),
         // Cycles the camera views. (VIEW 2, bit 1, is
         // listed only for I/O types B and D.)
         button("view", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),

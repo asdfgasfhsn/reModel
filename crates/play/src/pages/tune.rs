@@ -1,19 +1,18 @@
 //! Tuning over the game: the kit's live dock with the settings that are judged
 //! on the picture. A cell is the settings screen's own row (same id), so
-//! changing, marking and "Save for…" work as they do there; Edge smoothing is
+//! changing, marking and "Undo" work as they do there; Edge smoothing is
 //! one cell for the two keys only one of which can be on.
 
 use super::{picture, screen, Cx, Did, Keys, Out};
 use crate::kit::spec::{self, Control, Entry, Row};
 use crate::kit::Value;
-use crate::settings::GameSettings;
 
 /// Each tab and its cells.
 const TABS: [(&str, &[&str]); 5] = [
     ("Look", &["preset", "shader", "scanlines", "mask", "curve", "screen_glow"]),
     ("Light", &["brightness", "gamma", "black_level"]),
     ("Shape", &["wide", "hud_edges"]),
-    ("Frame", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
+    ("Bezel", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
     ("Rendering", &["render", SMOOTHING, "shading", "bloom", "depth"]),
 ];
 
@@ -26,8 +25,6 @@ const SMOOTHING_KEYS: Keys = &["aa", "temporal"];
 pub(super) const OVER: &str = "tune-over";
 /// The Rendering tab's place.
 pub(super) const RENDERING: usize = 4;
-pub(super) const COMPARE: &str = "compare";
-pub(super) const PANEL: &str = "picture";
 
 /// A change the dock made, for View to take back.
 pub(super) struct Undo {
@@ -40,13 +37,6 @@ pub(super) struct Undo {
     pub open: bool,
 }
 
-/// A setting changed since the dock was opened.
-pub(super) struct Changed {
-    pub id: String,
-    pub name: String,
-    pub keys: Vec<&'static str>,
-}
-
 /// The dock while it is up.
 pub(super) struct Tune {
     pub tab: usize,
@@ -56,43 +46,12 @@ pub(super) struct Tune {
     /// on the Esc panel).
     pub from: String,
     pub from_page: bool,
-    /// The cells changed since the dock opened. Which of them still differ
-    /// is for [`Tune::differing`].
-    pub visit: Vec<Changed>,
     pub undo: Option<Undo>,
-    /// The settings as the dock opened, but for what was saved since.
-    pub start: Option<Box<GameSettings>>,
-    /// `start` as it was before the last save, for its Undo.
-    pub before_save: Option<Box<GameSettings>>,
 }
 
 impl Tune {
     pub fn new(tab: usize, from: &str, from_page: bool) -> Tune {
-        Tune {
-            tab,
-            hidden: false,
-            compare: false,
-            from: from.into(),
-            from_page,
-            visit: Vec::new(),
-            undo: None,
-            start: None,
-            before_save: None,
-        }
-    }
-
-    /// The keys and names of the visit's cells that are not as they were: a
-    /// change taken back is none.
-    pub fn differing(&self, now: &GameSettings) -> (Vec<&'static str>, Vec<String>) {
-        let (mut keys, mut names) = (Vec::new(), Vec::new());
-        let Some(start) = &self.start else { return (keys, names) };
-        for c in &self.visit {
-            if c.keys.iter().any(|k| now.get(k) != start.get(k)) {
-                keys.extend(c.keys.iter().copied());
-                names.push(c.name.clone());
-            }
-        }
-        (keys, names)
+        Tune { tab, hidden: false, compare: false, from: from.into(), from_page, undo: None }
     }
 }
 
@@ -177,7 +136,7 @@ fn cell(mut row: Row) -> Row {
     }
     let whose = match row.id.as_str() {
         "frame" => "this game",
-        "lighting" => "this frame",
+        "lighting" => "this bezel",
         "bezel_fill" => "here",
         _ => return row,
     };
@@ -186,7 +145,7 @@ fn cell(mut row: Row) -> Row {
         if let Some(auto) = c.strip_prefix("Auto: ") {
             let auto = auto.to_string();
             row.help = match whose {
-                _ if auto == "strips" => format!("{} Auto is the built-in side art for this game.", row.help),
+                _ if auto == "side art" => format!("{} Auto is the built-in side art for this game.", row.help),
                 "here" => format!("{} Auto is {auto} here.", row.help),
                 _ => format!("{} Auto is {auto} for {whose}.", row.help),
             };
@@ -203,6 +162,7 @@ fn cell(mut row: Row) -> Row {
 
 /// The cells of `tab`, from the settings screen's own pages.
 pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
+    let cx = &Cx { docked: true, ..*cx };
     let (name, ids) = TABS[tab];
     let rows = match name {
         "Look" => {
@@ -229,7 +189,7 @@ pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
             rows
         }
         _ => {
-            screen::build(cx, out);
+            screen::dock(cx, out);
             take_rows(out)
         }
     };
@@ -253,8 +213,8 @@ pub(super) fn dock(cx: &Cx, tune: &Tune, out: &mut Out) -> spec::Dock {
     // Compare is one machine's: a linked game has none.
     let compare = if tune.compare { "Compare: on" } else { "Compare" };
     spec::Dock {
-        scope: format!("{game} · kept for this game"),
-        scope_narrow: "Kept for this game".into(),
+        scope: format!("Only for {game}"),
+        scope_narrow: "Only for this game".into(),
         undo: tune.undo.as_ref().map(|u| u.name.clone()),
         tabs: TABS.iter().map(|t| t.0.to_string()).collect(),
         tab: tune.tab,

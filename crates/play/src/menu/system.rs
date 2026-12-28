@@ -77,6 +77,11 @@ pub struct SystemView {
     /// The ROM folder, and how many games are in it.
     pub rom: String,
     pub games: usize,
+    pub look: crate::look::Look,
+    pub horizon: crate::horizon::Setting,
+    pub startup: crate::starting::Setting,
+    /// How much the menus move.
+    pub motion: crate::kit::motion::Choice,
     /// The texture packs and photos folders chosen, and where they are
     /// without (the default); how many games have a pack folder.
     pub packs: Option<String>,

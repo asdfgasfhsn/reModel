@@ -202,7 +202,8 @@ pub fn decode(file: &[u8]) -> Result<Image, String> {
     let Some(h) = header else { return Err("PNG has no IHDR".into()) };
     let (width, height) = (be32(&h[0..4]) as usize, be32(&h[4..8]) as usize);
     let (depth, colour, interlace) = (h[8] as usize, h[9], h[12]);
-    if width == 0 || height == 0 || width > 1 << 16 || height > 1 << 16 {
+    // (16384 x 16384 is the most a graphics card takes, and 1 GB unpacked.)
+    if width == 0 || height == 0 || width > 1 << 16 || height > 1 << 16 || width * height > 1 << 28 {
         return Err(format!("unsupported PNG size {width}x{height}"));
     }
     if interlace != 0 {
@@ -221,8 +222,10 @@ pub fn decode(file: &[u8]) -> Result<Image, String> {
     let bits_pp = channels * depth;
     let stride = (width * bits_pp).div_ceil(8);
     let bpp = bits_pp.div_ceil(8);
-    let mut raw = zlib::decompress(&idat)?;
-    if raw.len() < (stride + 1) * height {
+    // What the header's size needs, and no more is unpacked.
+    let needed = (stride + 1).checked_mul(height).ok_or("PNG is too large for this machine")?;
+    let mut raw = zlib::decompress_within(&idat, needed)?;
+    if raw.len() < needed {
         return Err("PNG image data is too short".into());
     }
     let mut prev = vec![0u8; stride];
@@ -370,6 +373,17 @@ mod tests {
         png[29..33].copy_from_slice(&crc.to_be_bytes());
         assert!(decode(&png).unwrap_err().contains("interlaced"));
         assert!(decode(b"not a png").is_err());
+    }
+
+    #[test]
+    fn data_past_the_size_in_the_header_is_left_packed() {
+        // 1 x 1 by its header, a megabyte when unpacked: its pixel, and the
+        // rest is never made.
+        let mut data = vec![0; 1 << 20];
+        data[1..4].copy_from_slice(&[10, 20, 30]);
+        let spare = decode(&handmade(1, 1, 8, 2, &[], &data)).unwrap();
+        assert_eq!((spare.width, spare.height), (1, 1));
+        assert_eq!(spare.rgba[..3], [10, 20, 30]);
     }
 
     /// Cross-check against ImageMagick when it is installed: decode its

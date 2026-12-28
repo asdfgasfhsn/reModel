@@ -77,6 +77,9 @@ fn response(prefix: &str, name: &str, r: Response, help: &str) -> Vec<Row> {
     ]
 }
 
+/// The keys that switch full screen (`crate::fullscreen_key`).
+const FULLSCREEN: &str = if cfg!(target_os = "macos") { "Ctrl+Cmd+F / F11" } else { "F11" };
+
 /// The player's own shortcuts: what, the key, the pad's buttons, help.
 const FIXED: [(&str, &str, &[P], &str); 9] = [
     ("Esc menu", "Esc", &[P::Select, P::Start], "Pause the game and open the menu."),
@@ -87,7 +90,7 @@ const FIXED: [(&str, &str, &[P], &str); 9] = [
     ("Performance overlay", "F7", &[], "Show how fast the game runs."),
     ("Service and Test", "F1 / F2", &[], "The cabinet's own service and test buttons."),
     ("Operator menu", "", &[P::Select, P::West], "The cabinet's own settings."),
-    ("Full screen", "F11", &[], "Fill the screen, or go back to a window."),
+    ("Full screen", FULLSCREEN, &[], "Fill the screen, or go back to a window."),
 ];
 
 pub fn shortcuts(style: PadStyle) -> Vec<Group> {
@@ -170,6 +173,17 @@ impl Controls {
         if *key == "steer_feel" {
             keys.extend(["steer_turn", "steer_back"].into_iter().filter(|k| same(k)));
         }
+        if self.of_game {
+            use Scope::{BoardFamily, BoardRevision, Cabinet};
+            match place.scope {
+                Scope::Game(_) => {}
+                Cabinet(_) | BoardRevision(_) | BoardFamily(_) => {
+                    let what = "Settings' value, for this game only";
+                    return vec![Outcome::Own(keys), toast("own", "Saved:", what)];
+                }
+                _ => return Vec::new(),
+            }
+        }
         let what = match place.scope {
             Scope::Game(_) => "this game's own setting".into(),
             Scope::Cabinet(kind) => format!("the setting for {}", super::binds::games(Some(kind))),
@@ -181,7 +195,13 @@ impl Controls {
     /// A row marked as set for this game, or its kind, and one that can be.
     fn kept(&self, r: Row) -> Row {
         match self.places.get(r.id.as_str()) {
-            Some(place) => r.changed(&place.label),
+            Some(place) => {
+                let mut r = r.changed(&place.label);
+                if self.of_game && !matches!(place.scope, Scope::Game(_)) {
+                    r.takes = Some("Use Settings' value here".into());
+                }
+                r
+            }
             None => r.saved_per_game(),
         }
     }

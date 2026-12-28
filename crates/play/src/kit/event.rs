@@ -35,6 +35,8 @@ pub enum Press {
     Undo,
     /// "/".
     Find,
+    /// Start or Enter on the on-screen keyboard.
+    Done,
 }
 
 impl Press {
@@ -100,10 +102,16 @@ pub struct Input<'a> {
     /// [`Nav::view_as_back`], or View could not undo. Each says whether it
     /// is a held direction repeating, which stops at the ends.
     pub pad: &'a [(Nav, bool)],
+    /// `pad`'s presses are the keyboard's, read by the caller: the caps
+    /// shown stay the keys'.
+    pub from_keys: bool,
     /// How long B has been held, seconds (0: not held).
     pub back_held: f32,
     /// LT and RT are down.
     pub triggers: [bool; 2],
+    /// The screen is seen under something else and takes nothing: no key,
+    /// no press, and typing into a row ends. Its focus stays where it is.
+    pub deaf: bool,
 }
 
 /// What a row was set to.
@@ -131,10 +139,11 @@ pub enum Event {
     Back,
     /// Back on a step that leads to the one before it.
     PreviousStep,
+    /// LB at the first tab of a page under the Marquee header.
+    Before,
     /// A section or a sub-tab chosen.
     Section(usize),
     SubTab(usize),
-    SaveFor(String),
     /// Remove this game's own value.
     Remove(String),
     Undo,

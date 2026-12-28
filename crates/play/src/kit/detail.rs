@@ -7,6 +7,7 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::{DeviceInfo, Meters, Page, Row};
 use super::Cx;
 use crate::focus::LIST_PAD;
+use crate::look::pal;
 use egui::{pos2, vec2, Color32, Rect, Ui};
 
 /// The meters' box: height for `n` meters, design points.
@@ -17,6 +18,9 @@ pub fn meters_h(n: usize) -> f32 {
 /// How many meters stand in one column at 4:3, before they go two abreast so
 /// as to leave the list its room.
 const NARROW_METERS: usize = 3;
+/// What the list keeps at the least, design points: four rows and a group's
+/// heading. Meters nobody is waiting on give way to it.
+const LIST_LEAST: f32 = 4.0 * grid::ROW_H + 34.0;
 
 /// Live meters in a box across `width` from `at`, in `columns` filled row by
 /// row; returns the box.
@@ -27,15 +31,16 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
     let x = r.left() + grid::NAME_PAD * s;
     let mut y = r.top() + 12.0 * s;
-    let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
+    let head = look(grid::TEXT, Face::Semi, pal().text_dim);
     let base = r.top() + grid::STEP_TITLE_BASE * s;
-    pen.text(&m.title.to_uppercase(), head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
+    let title = if crate::look::printed() { m.title.clone() } else { m.title.to_uppercase() };
+    pen.text(&title, head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
     if cfg!(test) {
         pen.log.headings.push(x);
     }
     y += (grid::TEXT * grid::LINE + 10.0) * s;
-    let label = look(grid::TEXT, Face::Regular, pen::TEXT_2);
-    let reading = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let label = look(grid::TEXT, Face::Regular, pal().text_2);
+    let reading = look(grid::TEXT, Face::Regular, pal().text_dim);
     let longest =
         |pen: &Pen, texts: &mut dyn Iterator<Item = &str>, l| texts.fold(0.0f32, |w, t| w.max(pen.width(t, l)));
     // A column and the space between two.
@@ -53,7 +58,7 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
         pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
         let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
         pen.fill(bar, 3.0, pen::white(20));
-        let ink = if meter.watched { pen::YELLOW } else { pen::CYAN };
+        let ink = if meter.watched { pal().yellow } else { pal().accent };
         let v = meter.value.clamp(-1.0, 1.0);
         let (from, to) = if meter.centred {
             let mid = bar.center().x;
@@ -104,12 +109,12 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
     let x = r.left() + grid::NAME_PAD * s;
     let room = r.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s;
     let grey = d.state.greyed();
-    let ink = |c| if grey { pen::OFF } else { c };
+    let ink = |c| if grey { pal().text_off } else { c };
     let mut y = r.top() + 10.0 * s;
     let within = r;
-    let name = look(17.0, Face::Semi, ink(pen::TEXT));
+    let name = look(17.0, Face::Semi, ink(pal().text));
     y = paragraph(pen, &d.name, name, pos2(x, y), room, 2, within, Role::Other);
-    let dim = look(grid::TEXT, Face::Regular, ink(pen::TEXT_DIM));
+    let dim = look(grid::TEXT, Face::Regular, ink(pal().text_dim));
     for text in [&d.kind, &d.used_for].into_iter().filter(|t| !t.is_empty()) {
         y = paragraph(pen, text, dim, pos2(x, y), room, 2, within, Role::Other);
     }
@@ -117,12 +122,18 @@ fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
     if d.state.waits() {
         at += pen.attention(x, y + 12.0 * s, 0, within) + 8.0 * s;
     }
-    let state = look(grid::TEXT, Face::Regular, ink(pen::TEXT_2));
+    let state = look(grid::TEXT, Face::Regular, ink(pal().text_2));
     paragraph(pen, &d.state.line(), state, pos2(at, y + 1.0 * s), r.right() - 16.0 * s - at, 2, within, Role::Other);
 }
 
 /// How tall a detail panel's device box is, design points.
 const DEVICE_H: f32 = 132.0;
+
+/// Whether the page's picture is taller than it is wide.
+pub(super) fn tall(cx: &Cx, page: &Page) -> bool {
+    let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p));
+    picture.is_some_and(|p| p.2 > 0.0 && p.2 < 1.0)
+}
 
 /// The detail panel in `r`.
 pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r: Rect) {
@@ -130,6 +141,37 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     let mut y = r.top() + 4.0 * s;
     let w = r.width();
     let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p).copied());
+    // A game's settings page: the box in the window's shape, and what it
+    // shows said under it.
+    if let Some(game) = page.from_game.as_deref() {
+        if game.stage {
+            let shape = game.window.max(0.5);
+            // (The screen is mounted as the game page's window is, its
+            // picture in the window's own shape inside the mount.)
+            let mount = if game.screen { super::stand::screen_mount(s) } else { 0.0 };
+            let tall = ((w - 2.0 * mount) / shape).min((r.height() * 0.62).max(120.0 * s));
+            let size = vec2((w - 2.0 * mount).min(tall * shape), tall) + vec2(2.0, 2.0) * mount;
+            let at = Rect::from_min_size(pos2(r.left(), y), size);
+            if let Some(draw) = &cx.st.figure {
+                draw(ui.painter(), at, s);
+            }
+            // (The player composes the screen, and its loading picture, at
+            // the box's size.)
+            if game.screen {
+                ui.data_mut(|d| {
+                    d.insert_temp(super::stand::screen_box_id(), at.shrink(mount).size());
+                    d.insert_temp(super::front::window_size_id(), at.shrink(mount).size());
+                });
+            }
+            cx.figure = Some(at);
+            y = at.bottom() + 12.0 * s;
+        }
+        if !game.caption.is_empty() {
+            let mut pen = Pen::new(ui, s, cx.log);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+            y = paragraph(&mut pen, &game.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 14.0 * s;
+        }
+    }
     // A picture of the device comes first, and the help under it.
     if let Some(h) = page.figure {
         let at = Rect::from_min_size(pos2(r.left(), y), vec2(w, h * s)).intersect(r);
@@ -146,7 +188,17 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
     }
     if let Some(preview) = &page.preview {
         let mut pen = Pen::new(ui, s, cx.log);
-        let pic = Rect::from_min_size(pos2(r.left(), y), vec2(w, w * 9.0 / 16.0));
+        // A tall picture (a cover) is shown tall, the rest in a screen's
+        // shape.
+        let tall = picture.map(|p| p.2).filter(|a| *a > 0.0 && *a < 1.0);
+        let size = match tall {
+            Some(a) => {
+                let h = (w / a).min(r.bottom() - y - 170.0 * s).max(w * 9.0 / 16.0);
+                vec2(h * a, h)
+            }
+            None => vec2(w, w * 9.0 / 16.0),
+        };
+        let pic = Rect::from_min_size(pos2(r.left(), y), size);
         pen.p.rect_filled(pic, 0.0, Color32::BLACK);
         cx.st.picture_box = true;
         if let Some((t, uv, aspect)) = picture {
@@ -159,21 +211,21 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         }
         pen.outline(pic, 0.0, 1.0, pen::line());
         y = pic.bottom() + 6.0 * s;
-        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
         y = paragraph(&mut pen, &preview.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 16.0 * s;
     }
     if let Some(row) = row {
         let mut pen = Pen::new(ui, s, cx.log);
         if !row.help.is_empty() {
-            let title = look(19.0, Face::Bold, pen::TEXT);
+            let title = look(19.0, Face::heading(), pal().text);
             y = paragraph(&mut pen, &row.name, title, pos2(r.left(), y), w, 2, r, Role::Other) + 6.0 * s;
-            let text = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+            let text = look(grid::TEXT, Face::Regular, pal().text_2);
             y = paragraph(&mut pen, &row.help, text, pos2(r.left(), y), w, 4, r, Role::Help) + 12.0 * s;
         }
         if let Some(caption) = &row.pattern {
             let strip = Rect::from_min_size(pos2(r.left(), y), vec2(w, 24.0 * s));
             grey_strip(&pen, strip);
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             y = paragraph(&mut pen, caption, dim, pos2(r.left(), strip.bottom() + 6.0 * s), w, 2, r, Role::Other)
                 + 16.0 * s;
         }
@@ -182,7 +234,7 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             if row.changed.is_some() {
                 x = pen.square(x + grid::SQUARE * s, y + 10.0 * s).right() + 8.0 * s;
             }
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
             y = paragraph(&mut pen, line, dim, pos2(x, y), r.right() - x, 3, r, Role::Other) + 16.0 * s;
         }
     }
@@ -224,8 +276,8 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
     y
 }
 
-/// At 4:3: the meters, then two lines of help, above `bottom`. Returns
-/// where it starts.
+/// At 4:3: the meters, then two lines of help, above `bottom`, under a list
+/// that starts at `list_top`. Returns where it starts.
 pub(super) fn narrow_foot(
     cx: &mut Cx,
     ui: &mut Ui,
@@ -233,18 +285,22 @@ pub(super) fn narrow_foot(
     row: Option<&Row>,
     list: Rect,
     screen: Rect,
-    bottom: f32,
+    (list_top, bottom): (f32, f32),
 ) -> f32 {
     let s = cx.s;
     let help = row.filter(|r| !r.help.is_empty());
     let shown = page.meters.as_ref().filter(|_| !page.meters_folded_narrow);
     let columns = shown.map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
-    let meters_h = shown.map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
+    let tall = |m: &Meters| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s;
     // Always three lines, whatever has focus: the list above must not move
     // as the focus does. Two of help, and what a marked row's square says.
     let line_h = grid::TEXT * grid::LINE * s;
     let help_h = 3.0 * line_h;
-    let top = bottom - meters_h - help_h - 20.0 * s;
+    // (By the window's size alone, not by the row with focus: the list must
+    // not move as that does.)
+    let left = |m: &Meters| bottom - tall(m) - help_h - 24.0 * s - list_top;
+    let shown = shown.filter(|m| page.meters_needed || left(m) >= LIST_LEAST * s);
+    let top = bottom - shown.map_or(0.0, tall) - help_h - 20.0 * s;
     // On the list's column: the rows' edges, and their names' for the text.
     let edge = LIST_PAD * s;
     let inner = Rect::from_min_max(pos2(list.left() + edge, top), pos2(list.right() - edge, bottom));
@@ -258,16 +314,25 @@ pub(super) fn narrow_foot(
     }
     if let Some(row) = help {
         let mut pen = Pen::new(ui, s, cx.log);
-        let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pen::TEXT));
-        job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
+        let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pal().text));
+        job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pal().text_2)));
         let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
         let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
-        if let Some(line) = row.scope_line.as_ref().filter(|_| row.changed.is_some()) {
-            let x = pen.square(inner.left() + (grid::NAME_PAD + grid::SQUARE) * s, under + line_h / 2.0).right();
-            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-            let to = inner.right() - grid::VALUE_PAD * s;
-            paragraph(&mut pen, line, dim, pos2(x + 8.0 * s, under), to - x - 8.0 * s, 1, inner, Role::Other);
+        if let Some(line) = &row.scope_line {
+            let mut x = inner.left() + grid::NAME_PAD * s;
+            let marked = row.changed.is_some();
+            // (A row changed here has its square before the line.)
+            if marked {
+                x = pen.square(x + grid::SQUARE * s, under + line_h / 2.0).right() + 8.0 * s;
+            }
+            let width = inner.right() - grid::VALUE_PAD * s - x;
+            let g = pen.wrapped(pen.job(line, look(grid::TEXT, Face::Regular, pal().text_dim)), width, 1);
+            // There is one line for it here: a changed row's is always said,
+            // another's only if it is whole, not as a stump.
+            if marked || !g.elided {
+                pen.put(g, pos2(x, under), Role::Other, grid::TEXT, inner);
+            }
         }
     }
     top

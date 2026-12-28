@@ -1,33 +1,27 @@
-//! The Esc menu on the kit's side panel, and its two short pages: Save slots
-//! and Cheats.
+//! The Esc menu on the kit's side panel, and its short page, Save slots
+//! (and the rows of Game settings' Cheats chapter).
 
-use super::{sound, tune, Cx, Did, Keys, Out, Target, Wired};
+use super::{sound, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
-use crate::menu::{Action, View, SLOTS};
+use crate::menu::{Action, SLOTS};
 use crate::saves::{self, SlotInfo};
 
 /// The kit's picture handles for the slots' thumbnails start here.
 pub(super) const SLOT_PICTURE: u64 = 10;
 /// The rows the panel's focus is put on.
 pub(super) const RESUME: &str = "resume";
-const QUIT: &str = "quit";
+/// The row to photo mode.
+pub(crate) const PHOTO: &str = "photo";
+/// The row to Settings.
+pub(super) const SYSTEM: &str = "remodel-settings";
 
-/// "Quit reModel?" and what becomes of a game by leaving it (`lead`, empty
-/// with none). Focus starts on Stay, so B twice never quits.
-pub(super) fn quit_list(lead: &str) -> Over {
+/// "Quit reModel?", over the launcher. Focus starts on Stay, so B twice never
+/// quits.
+pub(super) fn quit_list() -> Over {
     let items = vec![ListItem::choice("Quit", "", false), ListItem::choice("Stay", "", false)];
-    let list = List { title: "Quit reModel?".into(), lead: lead.into(), items, start: Some(1), ..List::default() };
+    let list = List { title: "Quit reModel?".into(), items, start: Some(1), ..List::default() };
     Over::List(list)
-}
-
-/// The line under [`quit_list`]'s title over a game.
-pub(super) fn leaving(view: &View) -> &'static str {
-    match view {
-        v if v.running => "The other players go on without you.",
-        v if v.kept => "Your place is kept: Continue picks it up.",
-        _ => "",
-    }
 }
 
 /// Which of the side panel's pages shows.
@@ -36,7 +30,6 @@ pub enum Panel {
     #[default]
     Esc,
     Slots,
-    Cheats,
 }
 
 /// What the panel says besides what the view does.
@@ -49,6 +42,8 @@ pub(super) struct Facts {
     pub stopped: bool,
     /// What the game's wheel force is doing otherwise.
     pub wheel: Option<String>,
+    /// The keyboard was last used: the rows name their keys.
+    pub keys: bool,
 }
 
 /// The row that turns a stopped wheel force on again; there only then.
@@ -57,8 +52,6 @@ pub(super) const WHEEL: &str = crate::kit::limits::SIDE_EXTRA;
 /// What the cheats' page says about their lifetime.
 pub(super) const CHEATS_LEAD: &str = "Cheats are off each time a game starts. Saves made with one on are \
      marked. A cheat never changes the game's own settings or EEPROM.";
-/// What the Cheats row says in a network game.
-const NET: &str = "Not in a network game";
 
 fn slot_id(slot: u8) -> String {
     format!("slot{slot}")
@@ -143,81 +136,51 @@ fn borrowed(cx: &Cx, out: &mut Out, build: fn(&Cx, &mut Out), ids: &[&str]) -> V
     vec![Entry::Row(row)]
 }
 
-/// What the Cheats row says.
-pub(super) fn cheats_value(cx: &Cx) -> String {
-    match cx.view.cheats.iter().filter(|c| c.on).count() {
-        0 => "off".into(),
-        n => format!("{n} on"),
-    }
-}
-
 fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
-    let mut top = vec![
-        act(out, Row::action(RESUME, "Resume", "Esc", false), || Action::Resume),
-        act(out, Row::action("qsave", "Quick save", "F5", false), || Action::Save(0)),
-        act(out, Row::action("qload", "Quick load", "F9", false), || Action::Load(0)),
+    let key = |name: &'static str| if facts.keys { name } else { "" };
+    let top = vec![
+        act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume),
+        act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)),
+        match view.saves.first().is_some_and(Option::is_some) {
+            true => act(out, Row::action("qload", "Quick load", key("F9"), false), || Action::Load(0)),
+            false => Entry::Row(Row::action("qload", "Quick load", key("F9"), false).unavailable("None yet")),
+        },
         to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots),
     ];
+    let mut middle = Vec::new();
     // Not in link play (one machine's picture) or a network game (the others
     // would wait).
     if view.link.is_none() && !view.running {
-        top.push(act(out, Row::action("photo", "Photo mode", "F8", false), || Action::Photo));
+        middle.push(act(out, Row::action(PHOTO, "Photo mode", key("F8"), false), || Action::Photo));
     }
-    // Not in link play, whose machines are one window's.
-    if !view.cheats.is_empty() && view.link.is_none() {
-        top.push(if view.running {
-            Entry::Row(Row::link("cheats", "Cheats", "").unavailable(NET))
-        } else {
-            to(out, Row::link("cheats", "Cheats", &cheats_value(cx)), Panel::Cheats)
-        });
-    }
-    let mut middle = Vec::new();
     if facts.stopped {
         middle.push(Entry::Row(Row::switch(WHEEL, "Wheel force", ["Stopped", "On"], 0)));
     } else if let Some(state) = &facts.wheel {
         middle.push(Entry::Row(Row::info(WHEEL, "Wheel force", state)));
     }
-    let picture = Row::link(tune::PANEL, "Picture", cx.s.preset.label());
-    out.wired.push(Wired {
-        id: tune::PANEL.into(),
-        keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| {
-            if matches!(did, Did::Activate) {
-                t.tune = Some((0, "preset".into(), tune::PANEL.into()));
-            }
-        }),
-    });
-    middle.push(Entry::Row(picture));
     // (A game with a music board has the effects' level here.)
     middle.extend(borrowed(cx, out, sound::build, &["sfx_db"]));
-    let mut settings = Row::link("settings", "Settings", "");
-    if let Some(n) = facts.waiting.filter(|n| *n > 0) {
-        settings.control =
-            Control::Link { value: "to set up".into(), chevron: true, confirm: false, attention: Some(n) };
-    }
+    let game = Row::link("settings", "Game settings", "");
     out.wired.push(Wired {
         id: "settings".into(),
         keys: &[],
         act: Box::new(|t: &mut Target, did: &Did| t.settings |= matches!(did, Did::Activate)),
     });
-    middle.push(Entry::Row(settings));
-    let mut last = vec![act(out, Row::action("reset", "Reset game", "", true), || Action::Reset)];
+    middle.push(Entry::Row(game));
+    let mut settings = Row::link(SYSTEM, "Settings", "");
+    if let Some(n) = facts.waiting.filter(|n| *n > 0) {
+        settings.control =
+            Control::Link { value: "to set up".into(), chevron: true, confirm: false, attention: Some(n) };
+    }
     out.wired.push(Wired {
-        id: "report".into(),
+        id: SYSTEM.into(),
         keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| t.report |= matches!(did, Did::Activate)),
+        act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
-    last.push(Entry::Row(Row::link("report", "Report a problem", "")));
-    last.push(act(out, Row::action("games", "Back to games", "", false), || Action::Games));
-    out.wired.push(Wired {
-        id: QUIT.into(),
-        keys: &[],
-        act: Box::new(|t: &mut Target, did: &Did| t.ask_quit |= matches!(did, Did::Activate)),
-    });
-    last.push(Entry::Row(Row::link(QUIT, "Quit reModel", "")));
-    vec![top, middle, last]
+    let games = act(out, Row::action("games", "Back to games", "", false), || Action::Games);
+    vec![top, middle, vec![Entry::Row(settings), games]]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
@@ -228,6 +191,7 @@ fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
             name: slot_name(n),
             saved: info.map(|i| [saves::when_line(i), saves::meta(i)]),
             picture: facts.pictures[n as usize].then_some(SLOT_PICTURE + u64::from(n)),
+            accept: None,
         })
     });
     vec![cards.collect()]
@@ -251,6 +215,18 @@ fn cheats(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
     vec![rows.collect()]
 }
 
+/// Game settings' Cheats chapter: the panel's rows as a page.
+pub(super) fn cheat_page(cx: &Cx, out: &mut Out) {
+    let mut rows: Vec<Entry> = cheats(cx, out).into_iter().flatten().collect();
+    for entry in &mut rows {
+        if let Entry::Row(r) = entry {
+            r.help = "On until the game is started again.".into();
+        }
+    }
+    out.group("", rows);
+    out.note(CHEATS_LEAD);
+}
+
 /// The panel's page `panel`, its rows wired into `out`.
 pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> SidePanel {
     let view = cx.view;
@@ -258,14 +234,40 @@ pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> Side
         // (A network game runs on underneath.)
         Panel::Esc => (if view.running { "Menu" } else { "Paused" }, main_blocks(cx, facts, out), ""),
         Panel::Slots => ("Save slots", slots(cx, facts), ""),
-        Panel::Cheats => ("Cheats", cheats(cx, out), CHEATS_LEAD),
     };
     SidePanel {
         game: super::title(view).unwrap_or("reModel").into(),
         heading: heading.into(),
         lead: lead.into(),
         blocks,
-        version: format!("reModel {}", remodel_version::VERSION),
+        version: format!("reModel {}", release(remodel_version::VERSION)),
         back: if panel == Panel::Esc { BackTo::Resume } else { BackTo::Back },
+    }
+}
+
+/// The release a build's version string is of (`v0.25.0-rc1-26-gabc-dirty`:
+/// `0.25.0-rc1`), for the foot of the panel; a problem report has it all.
+fn release(version: &str) -> &str {
+    let v = version.strip_prefix('v').unwrap_or(version);
+    let mut ends = v.match_indices('-').map(|(i, _)| i);
+    let first = ends.next();
+    match first {
+        Some(i) if v[i + 1..].starts_with("rc") => &v[..ends.next().unwrap_or(v.len())],
+        Some(i) => &v[..i],
+        None => v,
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::release;
+
+    #[test]
+    fn the_foot_names_the_release_and_not_the_build() {
+        assert_eq!(release("v0.25.0"), "0.25.0");
+        assert_eq!(release("v0.25.0-rc1"), "0.25.0-rc1");
+        assert_eq!(release("v0.25.0-rc1-26-g26bef2b4-dirty"), "0.25.0-rc1");
+        assert_eq!(release("v0.24.0-3-gabc1234"), "0.24.0");
+        assert_eq!(release("0.25.0"), "0.25.0");
     }
 }

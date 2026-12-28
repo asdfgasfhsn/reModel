@@ -754,8 +754,7 @@ impl Force {
                         (p.why, p.told) = (None, None);
                     }
                     if let Some(why) = r.cut.filter(|_| r.cut != p.cut) {
-                        let text =
-                            format!("Wheel force faded out: {}. It comes back once it is turned back.", why.text());
+                        let text = cut_notice(why);
                         run::note(&format!("game: {text}"));
                         // (Once each in a game: the page and the log have the rest.)
                         if !std::mem::replace(&mut p.cuts_told[why as usize], true) {
@@ -773,11 +772,8 @@ impl Force {
                     }
                     if r.state == State::Stopped(Cause::Runaway) && held.is_none() {
                         *held = Some(Cause::Runaway);
-                        let text = "Wheel force stopped: the wheel ran out to one side twice. To have it back: pause, \
-                                    then Wheel force. If it pulls away from the middle, do its test again: \
-                                    Settings > Controls > Wheel force.";
-                        *notice = Some(text.into());
-                        run::note(&format!("game: {text}"));
+                        *notice = Some(RAN_OUT.into());
+                        run::note(&format!("game: {RAN_OUT}"));
                     }
                     fields = Some(format!(
                         " wheel={:.3} rim={:.4} driven={} sent={:+.3} cuts={} state={} upload_us={}",
@@ -900,6 +896,14 @@ fn open_notice(why: &str) -> String {
     let mut rest = first.chars();
     let first: String = rest.next().into_iter().flat_map(char::to_lowercase).chain(rest).collect();
     format!("Wheel force is off: {first}. See Settings > Controls.")
+}
+
+/// The second runaway in a game. (Short enough to be read while it shows.)
+pub const RAN_OUT: &str = "Wheel force stopped: the wheel ran out to one side twice. To have it back: pause, then \
+                           Wheel force. If it pulls the wrong way, redo its test.";
+
+pub fn cut_notice(why: Cut) -> String {
+    format!("Wheel force faded out: {}. It comes back once it is turned back.", why.text())
 }
 
 /// Whether `indy500` is being driven, as its ground table says: the drive

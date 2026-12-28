@@ -223,7 +223,12 @@ pub fn load_image(path: &Path) -> Result<crate::art::Picture, String> {
 /// decoded at. The player and `remodel bezel check --placement` both load them here.
 pub fn load_extra(dir: &Path, name: &str, shape: [f32; 2]) -> Result<(crate::art::Picture, [u32; 2]), String> {
     let bytes = std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
-    let pic = crate::art::decode_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
+    load_extra_bytes(name, &bytes, shape)
+}
+
+/// [`load_extra`] of a picture already in memory, `name` for what is said of it.
+pub fn load_extra_bytes(name: &str, bytes: &[u8], shape: [f32; 2]) -> Result<(crate::art::Picture, [u32; 2]), String> {
+    let pic = crate::art::decode_file(bytes).map_err(|e| format!("{name}: {e}"))?;
     let ar = pic.size[0] as f32 / pic.size[1].max(1) as f32;
     if !(shape[0]..=shape[1]).contains(&ar) {
         return Err(format!(

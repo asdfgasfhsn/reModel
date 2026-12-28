@@ -15,7 +15,7 @@ artwork with an image generator and the tools that cut, wire and check it, see
 The Picture page of the Esc menu (and of System settings, for every game) has
 a Shape and frame group with four rows, in this order:
 
-1. **Screen shape** (also first on Settings, Display): 4:3, 16:9 or Fill the
+1. **Screen shape** (also under Settings, Picture): 4:3, 16:9 or Fill the
    screen. A frame with `extend` spans widens to follow it; a line under the
    row says when what is drawn differs.
 2. **Frame**: Off, Auto, one of your frame files or a built-in frame. Auto
@@ -228,10 +228,12 @@ the ROM folder is scanned again, so a new cover shows up then
   Off alone saves little ([Costs and limits](bezels-reference.md#costs-and-limits)).
 - **Restart the game after editing a file.** Files are read when a game
   starts or when the Frame setting changes, not when they change.
-- **No frame in a same-screen link, the launcher's previews, photo mode or
-  the web build.** Frames are drawn for a game you play alone or over the
-  network (`--host`, `--join`): each machine reads its own game and nothing is
-  sent.
+- **No frame in a same-screen link, photo mode or the web build.** Frames
+  are drawn for a game you play alone or over the network (`--host`,
+  `--join`): each machine reads its own game and nothing is sent. The
+  launcher's Showcase shows the game's bezel art beside its preview, as a
+  plain picture: no light, lamps or your own frame files (and nothing with
+  Frame set to Off). Its other previews have none.
 - **Very large files.** A picture over 16384 pixels on a side or 64 million
   pixels in all is refused with a message, and one over 4096 a side is
   scaled down when it loads ([Costs and limits](bezels-reference.md#costs-and-limits)).

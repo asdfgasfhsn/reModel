@@ -647,7 +647,7 @@ pub struct Queue {
 }
 
 pub struct Sound {
-    _stream: cpal::Stream,
+    _stream: Option<cpal::Stream>,
     pub queue: Arc<Mutex<Queue>>,
     commands: mpsc::Sender<Command>,
     /// Output samples (44.1 kHz, since boot) the game asked for, and the
@@ -678,7 +678,43 @@ impl Drop for Sound {
 }
 
 impl Sound {
+    /// A Sound with no device and no boards behind it, and what reads the
+    /// mixes it has been sent.
+    #[cfg(test)]
+    pub fn deaf() -> (Sound, impl Fn() -> Vec<(f32, f32)>) {
+        let (commands, rx) = mpsc::channel();
+        let sound = Sound {
+            _stream: None,
+            queue: Default::default(),
+            commands,
+            asked: 0,
+            made: Default::default(),
+            rate: 48_000,
+            ratio: Default::default(),
+            pace: Default::default(),
+            aim: Aim::default(),
+            pitch: None,
+            paused: false,
+        };
+        let mixes = move || {
+            let mix = |c| match c {
+                Command::Mix(sfx, music) => Some((sfx, music)),
+                _ => None,
+            };
+            rx.try_iter().filter_map(mix).collect()
+        };
+        (sound, mixes)
+    }
+
     pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
+        let mut live = model2::audio::Live::new(roms);
+        live.set_mix(mix.0, mix.1);
+        Sound::with_boards(live)
+    }
+
+    /// The device opened for boards made elsewhere (a preview's, already at
+    /// their state: `at` then says where the machine is).
+    pub fn with_boards(mut live: model2::audio::Live) -> Result<Sound, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         crate::log::step("audio");
         let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
@@ -730,9 +766,7 @@ impl Sound {
         stream.play().map_err(|e| format!("audio: {e}"))?;
 
         let (commands, rx) = mpsc::channel::<Command>();
-        let made = Arc::new(AtomicU64::new(0));
-        let mut live = model2::audio::Live::new(roms);
-        live.set_mix(mix.0, mix.1);
+        let made = Arc::new(AtomicU64::new(live.samples()));
         let ratio = Arc::new(AtomicU64::new(1f64.to_bits()));
         let (q, m, r) = (queue.clone(), made.clone(), ratio.clone());
         std::thread::Builder::new()
@@ -790,7 +824,7 @@ impl Sound {
             .map_err(|e| e.to_string())?;
         watch::audio_opened();
         Ok(Sound {
-            _stream: stream,
+            _stream: Some(stream),
             queue,
             commands,
             asked: 0,
@@ -957,6 +991,11 @@ impl Sound {
         let (tx, rx) = mpsc::channel();
         let _ = self.commands.send(Command::Save(tx));
         rx.recv().unwrap_or_default()
+    }
+
+    /// The boards are at the state of a machine loaded at `bus`.
+    pub fn at(&mut self, bus: &model2::Model2Bus) {
+        self.asked = (bus.now as u128 * model2::audio::RATE as u128 / model2::bus::CPU_HZ as u128) as u64;
     }
 
     /// Restore the boards (for a machine just loaded at `bus`).

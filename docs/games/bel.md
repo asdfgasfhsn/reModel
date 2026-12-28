@@ -36,6 +36,8 @@ says 1998). The sound program is EPL's (`docs/hw/sound.md` §7).
   located at front of gun"). The guns are potentiometers on the ADC:
   channel 0 player 1's yaw, 1 player 2's yaw, 2 player 1's pitch, 3
   player 2's pitch (`GunSource::Analog`). One coin a credit by default.
+- *Confirmed (by running it):* a shot shows **no white frame**, unlike `vcop`,
+  `vcop2` and `hotd`: the guns are potentiometers and need none.
 - *Confirmed (from the test menu):* GUN CALIBRATION asks for each gun at
   its lower-left then upper-right stops: yaw grows to the right and pitch
   upwards. With the stops calibrated to the ADC's whole range (0 to 255)

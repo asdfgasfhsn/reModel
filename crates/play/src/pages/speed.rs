@@ -1,4 +1,4 @@
-//! Speed and input lag: the game's pace, what takes lag off, and the overlay
+//! Display: the window, the game's pace, what takes lag off, and the overlay
 //! that shows both.
 
 use super::{Cx, Out};
@@ -15,6 +15,8 @@ fn every_game(mut entry: Entry) -> Entry {
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
+    let full = super::screen::fullscreen(cx, out);
+    out.group("Window", vec![full]);
     // A link or network game keeps what it started with: no rows for those.
     let fixed = view.running || view.link.is_some();
     let mut rows = Vec::new();
@@ -47,7 +49,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
     }
     if let Some(vrr) = cx.vrr {
-        let help = "For a G-Sync or FreeSync display, fullscreen: the display follows the game.";
+        let help = "For a G-Sync or FreeSync display, full screen: the display follows the game.";
         let row = out.switch(cx, ("vrr", "Variable refresh"), &[], vrr, help, |t, v| {
             if let Some(to) = t.prefs.vrr.as_deref_mut() {
                 *to = v;

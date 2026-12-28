@@ -235,9 +235,7 @@ fn check(o: &Options) -> Result<(), String> {
             if let Some(p) = &o.present {
                 c.args(["--present", p]);
             }
-            if !o.windowed {
-                c.arg("--fullscreen");
-            }
+            c.arg(if o.windowed { "--windowed" } else { "--fullscreen" });
             c.arg("--perf-log").arg(&log);
             let (said, ok) = timed(&mut c, data, &work.join("said.txt"), Duration::from_secs(u64::from(o.secs) + 60));
             let perf = std::fs::read_to_string(&log).unwrap_or_default();

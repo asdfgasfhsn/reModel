@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, Scope, StepBack, Steps};
+use super::spec::{BackTo, Control, Dock, Ends, Layout, ListItem, Over, Row, StepBack, Steps};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -18,7 +18,12 @@ pub enum Focused<'a> {
     Row(&'a Row),
     /// A Device card's button, by its words.
     Device(&'static str),
-    Slot,
+    /// A save slot's card: with or without a save in it, and what the page
+    /// says A does with it.
+    Slot {
+        empty: bool,
+        verb: Option<&'static str>,
+    },
     Button(&'a str),
     Text,
     Nothing,
@@ -36,8 +41,17 @@ fn hint(caps: Vec<Cap>, what: &str, press: Option<Press>, rank: Rank) -> Hint {
     Hint { caps, what: what.into(), press, rank }
 }
 
+/// What X does to a changed row.
+fn taking(row: &Row) -> &str {
+    row.takes.as_deref().unwrap_or("Follow Settings")
+}
+
 /// What Del does to a row set at `place` ("This game", "Driving games").
-fn remove_note(place: &str) -> String {
+fn remove_note(row: &Row, place: &str) -> String {
+    if let Some(what) = &row.takes {
+        let mut c = what.chars();
+        return format!("Del: {}{}", c.next().map(|x| x.to_ascii_lowercase()).unwrap_or_default(), c.as_str());
+    }
     let p = place.to_lowercase();
     match p.as_str() {
         "this game" => "Del: remove this game's setting".into(),
@@ -98,6 +112,21 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         out.note = "Stops by itself after 10 s".into();
         return out;
     }
+    if let (Layout::Seats(v), None) = (layout, over) {
+        let what = match focused {
+            Focused::Button(label) => label,
+            _ => "Choose",
+        };
+        h.push(one(Press::Accept, what, Rank::Normal));
+        // (The shoulders move the chosen seat's player; of two they swap them.)
+        if v.seats.len() > 1 && v.seats.iter().any(|s| s.device.is_some()) {
+            let caps = if pad { ["LB", "RB"] } else { ["Q", "E"] };
+            let what = if v.seats.len() == 2 { "Swap sides" } else { "Move player" };
+            h.push(hint(caps.map(Cap::Key).to_vec(), what, None, Rank::Normal));
+        }
+        h.push(back("Back"));
+        return out;
+    }
     if let (Layout::Dock(d), None) = (layout, over) {
         return dock(d, focused, source);
     }
@@ -129,7 +158,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     if let Layout::Start(page) = layout {
         if matches!(focused, Focused::Row(_)) {
-            h.push(one(Press::Accept, "Select", Rank::Normal));
+            h.push(one(Press::Accept, "Choose", Rank::Normal));
         }
         if !page.back.is_empty() {
             h.push(back(&page.back));
@@ -138,6 +167,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     let (sections, sub_tabs) = match layout {
         Layout::Page(p) => (p.sections.len() > 1, p.sub_tabs.len() > 1),
+        Layout::Game(g) => (g.tabs.len() > 1, false),
         _ => (false, false),
     };
     if matches!(layout, Layout::Page(_)) {
@@ -151,14 +181,14 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                     h.push(change("Change"));
                     // The Esc panel names A too: most of its rows use it.
                     if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
-                        h.push(one(Press::Accept, "Select", Rank::Normal));
+                        h.push(one(Press::Accept, "Choose", Rank::Normal));
                     }
                 }
                 Control::List { .. } => h.push(one(Press::Accept, "Choose", Rank::Normal)),
                 // (Only the dock has one, and it shows no hint bar.)
                 Control::Strip { .. } => {}
                 Control::Link { chevron, .. } => {
-                    let usual = if *chevron { "Open" } else { "Select" };
+                    let usual = if *chevron { "Open" } else { "Choose" };
                     h.push(one(Press::Accept, row.accept_hint.as_deref().unwrap_or(usual), Rank::Normal))
                 }
                 Control::Binding { options, .. } => {
@@ -168,35 +198,52 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                         h.push(one(press, "Options", Rank::Normal));
                     }
                 }
-                Control::Text { .. } if pad => {
+                Control::Text { .. } if pad && row.keyboard == 0 => {
                     h.push(hint(vec![Cap::Key("Keyboard")], "Needs a keyboard", None, Rank::Normal))
                 }
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),
                 Control::Info { .. } | Control::Nothing => {}
             }
-            if row.scope == Scope::PerGame {
-                h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
-            } else if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, taking(row), Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
-                out.note = remove_note(place);
+                out.note = remove_note(row, place);
             }
         }
         // (One that can't be changed now can still be taken back.)
         Focused::Row(row) => {
-            if row.changed.is_some() && pad {
-                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
+            if row.changed.is_some() {
+                h.push(one(Press::SaveFor, taking(row), Rank::Normal));
             }
             if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
-                out.note = remove_note(place);
+                out.note = remove_note(row, place);
             }
         }
         Focused::Nothing => {}
-        Focused::Device(_) | Focused::Slot => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        Focused::Device(_) => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+        // (An empty slot of the panel is saved to at once.)
+        Focused::Slot { empty, verb } => {
+            let what = match layout {
+                Layout::Side(_) if empty => "Save here",
+                _ => "Open",
+            };
+            if matches!(layout, Layout::Game(g) if g.shelf.tall) {
+                h.push(change("Cover"));
+            }
+            // (A card with nothing to do says nothing.)
+            if verb != Some("") {
+                h.push(one(Press::Accept, verb.unwrap_or(what), Rank::Normal));
+            }
+        }
         Focused::Button(label) => match layout {
             // (Arrows that answer are no way between the buttons.)
             Layout::Steps(Steps { arrows: Some(what), .. }) => h.push(change(what)),
+            // (Nothing to say for an action that is off.)
+            Layout::Game(g) if !g.actions.iter().any(|a| a.off && a.label == label) => {
+                h.push(one(Press::Accept, label, Rank::Normal));
+            }
+            Layout::Game(_) => {}
             _ => {
                 h.push(one(Press::Accept, label, Rank::Normal));
                 h.push(change("Button"));
@@ -211,6 +258,9 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         h.splice(at..at, also);
         out.note.clone_from(&s.aside);
     }
+    if matches!(layout, Layout::Game(g) if g.shelf.tall) {
+        h.push(one(Press::Extra, "More, title and fit", Rank::Normal));
+    }
     let pair = |a: Press, b: Press, what: &str| hint(vec![cap(a, source), cap(b, source)], what, Some(b), Rank::First);
     if sections {
         h.push(pair(Press::SectionPrev, Press::SectionNext, "Section"));
@@ -220,10 +270,18 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     }
     match layout {
         Layout::Dock(_) => h.push(back("Back")),
-        Layout::Side(s) => h.push(back(if s.back == BackTo::Resume { "Resume" } else { "Back" })),
+        Layout::Side(s) => h.push(back(match s.back {
+            BackTo::Back => "Back",
+            BackTo::Resume => "Resume",
+            BackTo::Games => "Back to games",
+        })),
         Layout::Steps(s) => h.push(back(match s.back {
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
+        })),
+        Layout::Game(g) => h.push(back(match g.home {
+            "Together" => "Back to Together",
+            _ => "Back to games",
         })),
         Layout::Page(p) => {
             for (press, what) in &p.actions {
@@ -231,7 +289,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
             h.push(back("Back"));
         }
-        Layout::Start(_) | Layout::Under => {}
+        Layout::Start(_) | Layout::Under | Layout::Seats(_) => {}
     }
     out
 }
@@ -267,14 +325,14 @@ fn dock(d: &Dock, focused: Focused, source: Source) -> Bar {
     let button = row.is_some_and(|r| matches!(r.control, Control::Link { .. }));
     match &d.accept {
         Some(what) if !button => h.push(one(Press::Accept, what, Rank::Normal)),
-        _ if button => h.push(one(Press::Accept, "Select", Rank::Normal)),
+        _ if button => h.push(one(Press::Accept, "Choose", Rank::Normal)),
         _ if row.is_some_and(|r| matches!(r.control, Control::List { .. })) => {
             h.push(one(Press::Accept, "List", Rank::Normal))
         }
         _ => {}
     }
-    if row.is_some_and(|r| r.scope == Scope::PerGame) {
-        h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+    if let Some(row) = row.filter(|r| r.changed.is_some()) {
+        h.push(one(Press::SaveFor, taking(row), Rank::Normal));
     }
     if let Some(what) = &d.triggers {
         let caps = vec![cap(Press::SubPrev, source), cap(Press::SubNext, source)];

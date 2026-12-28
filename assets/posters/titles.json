@@ -1,0 +1,574 @@
+{
+ "note": "Titles are set by the launcher as text over the art, never drawn into it. One cut of Saira per kind of game for the default look, one for the ink look (fonts/, SIL OFL 1.1). Sizes are fitted: the widest line fills `fit` of the poster's width, capped at `max_height` (of the width) for the whole block.",
+ "cuts": {
+  "racing": {
+   "file": "Saira-Racing.ttf",
+   "family": "Saira Racing",
+   "is": "Saira Expanded ExtraBold (width 125, weight 800)",
+   "tracking": "-0.01em"
+  },
+  "fighting": {
+   "file": "Saira-Fighting.ttf",
+   "family": "Saira Fighting",
+   "is": "Saira Condensed Black (width 75, weight 900)",
+   "tracking": "0"
+  },
+  "shooting": {
+   "file": "Saira-Shooting.ttf",
+   "family": "Saira Shooting",
+   "is": "Saira SemiCondensed SemiBold (width 87.5, weight 600)",
+   "tracking": "0.04em"
+  },
+  "sports": {
+   "file": "Saira-Sports.ttf",
+   "family": "Saira Sports",
+   "is": "Saira Bold (width 100, weight 700)",
+   "tracking": "0"
+  },
+  "ink": {
+   "file": "Saira-Ink.ttf",
+   "family": "Saira Ink",
+   "is": "Saira ExtraCondensed ExtraBold (width 62.5, weight 800)",
+   "tracking": "0.01em"
+  }
+ },
+ "default": {
+  "place": "bottom left of the black band (the poster's bottom 24%), margins 6% of the width; a bar 14% wide and 1.4% high in the game's accent above the text",
+  "colour": "#f4f6fa",
+  "case": "sentence",
+  "fit": 0.86,
+  "max_height": 0.27,
+  "line_height": 0.94
+ },
+ "ink": {
+  "place": "the bare fifth of the paper, top or bottom as each game says, left, margins 7% of the width",
+  "case": "upper",
+  "fit": 0.8,
+  "max_height": 0.2,
+  "line_height": 0.9
+ },
+ "games": {
+  "daytona": {
+   "title": "Daytona USA",
+   "kind": "racing",
+   "lines": [
+    "Daytona USA"
+   ],
+   "accent": "#ff2a2a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Daytona USA"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#031444"
+   }
+  },
+  "indy500": {
+   "title": "Indianapolis 500",
+   "kind": "racing",
+   "lines": [
+    "Indianapolis",
+    "500"
+   ],
+   "accent": "#ffd21a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Indianapolis",
+     "500"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#30140b"
+   }
+  },
+  "srallyc": {
+   "title": "Sega Rally Championship",
+   "kind": "racing",
+   "lines": [
+    "Sega Rally",
+    "Championship"
+   ],
+   "accent": "#d9a05c",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega Rally",
+     "Championship"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#122612"
+   }
+  },
+  "stcc": {
+   "title": "Sega Touring Car Championship",
+   "kind": "racing",
+   "lines": [
+    "Sega Touring Car",
+    "Championship"
+   ],
+   "accent": "#4fa8ff",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega Touring Car",
+     "Championship"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0e1824"
+   }
+  },
+  "sgt24h": {
+   "title": "Super GT 24h",
+   "kind": "racing",
+   "lines": [
+    "Super GT 24h"
+   ],
+   "accent": "#ffb020",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Super GT 24h"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0c1624"
+   }
+  },
+  "overrev": {
+   "title": "Over Rev",
+   "kind": "racing",
+   "lines": [
+    "Over Rev"
+   ],
+   "accent": "#ff4fa0",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Over Rev"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#1f0a20"
+   }
+  },
+  "manxtt": {
+   "title": "Manx TT Superbike",
+   "kind": "racing",
+   "lines": [
+    "Manx TT",
+    "Superbike"
+   ],
+   "accent": "#7fd45a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Manx TT",
+     "Superbike"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0e1a12"
+   }
+  },
+  "motoraid": {
+   "title": "Motor Raid",
+   "kind": "racing",
+   "lines": [
+    "Motor Raid"
+   ],
+   "accent": "#ff7a1c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Motor Raid"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#02211f"
+   }
+  },
+  "waverunr": {
+   "title": "Wave Runner",
+   "kind": "racing",
+   "lines": [
+    "Wave Runner"
+   ],
+   "accent": "#28d7e6",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Wave Runner"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#012b36"
+   }
+  },
+  "vf2": {
+   "title": "Virtua Fighter 2",
+   "kind": "fighting",
+   "lines": [
+    "Virtua",
+    "Fighter 2"
+   ],
+   "accent": "#ff7a1c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Virtua",
+     "Fighter 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0f2248"
+   }
+  },
+  "fvipers": {
+   "title": "Fighting Vipers",
+   "kind": "fighting",
+   "lines": [
+    "Fighting",
+    "Vipers"
+   ],
+   "accent": "#f2c21a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Fighting",
+     "Vipers"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#060d1c"
+   }
+  },
+  "lastbrnx": {
+   "title": "Last Bronx",
+   "kind": "fighting",
+   "lines": [
+    "Last Bronx"
+   ],
+   "accent": "#ff4040",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Last Bronx"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#1f1916"
+   }
+  },
+  "doa": {
+   "title": "Dead or Alive",
+   "kind": "fighting",
+   "lines": [
+    "Dead or Alive"
+   ],
+   "accent": "#ff5a3c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Dead or Alive"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#3f0906"
+   }
+  },
+  "schamp": {
+   "title": "Sonic Championship",
+   "kind": "fighting",
+   "lines": [
+    "Sonic",
+    "Championship"
+   ],
+   "accent": "#ffd21a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Sonic",
+     "Championship"
+    ],
+    "colour": "#ffe01a",
+    "paper": "#001282"
+   }
+  },
+  "dynamcop": {
+   "title": "Dynamite Cop",
+   "kind": "fighting",
+   "lines": [
+    "Dynamite Cop"
+   ],
+   "accent": "#ffe04a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Dynamite Cop"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#06153a"
+   }
+  },
+  "von": {
+   "title": "Cyber Troopers Virtual-On",
+   "kind": "fighting",
+   "lines": [
+    "Cyber Troopers",
+    "Virtual-On"
+   ],
+   "accent": "#8f7bff",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Cyber Troopers",
+     "Virtual-On"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#012828"
+   }
+  },
+  "hotd": {
+   "title": "The House of the Dead",
+   "kind": "shooting",
+   "lines": [
+    "The House",
+    "of the Dead"
+   ],
+   "accent": "#e0482e",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "The House",
+     "of the Dead"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#320826"
+   }
+  },
+  "vcop": {
+   "title": "Virtua Cop",
+   "kind": "shooting",
+   "lines": [
+    "Virtua Cop"
+   ],
+   "accent": "#5cc8ff",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Virtua Cop"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#081423"
+   }
+  },
+  "vcop2": {
+   "title": "Virtua Cop 2",
+   "kind": "shooting",
+   "lines": [
+    "Virtua Cop 2"
+   ],
+   "accent": "#ff8a3c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Virtua Cop 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#200c07"
+   }
+  },
+  "gunblade": {
+   "title": "Gunblade NY",
+   "kind": "shooting",
+   "lines": [
+    "Gunblade NY"
+   ],
+   "accent": "#ff5347",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Gunblade NY"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#080e20"
+   }
+  },
+  "bel": {
+   "title": "Behind Enemy Lines",
+   "kind": "shooting",
+   "lines": [
+    "Behind",
+    "Enemy Lines"
+   ],
+   "accent": "#9fd24a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Behind",
+     "Enemy Lines"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#1a2106"
+   }
+  },
+  "desert": {
+   "title": "Desert Tank",
+   "kind": "shooting",
+   "lines": [
+    "Desert Tank"
+   ],
+   "accent": "#e8b45a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Desert Tank"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#2f1109"
+   }
+  },
+  "rchase2": {
+   "title": "Rail Chase 2",
+   "kind": "shooting",
+   "lines": [
+    "Rail Chase 2"
+   ],
+   "accent": "#ffa02a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Rail Chase 2"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#2c0604"
+   }
+  },
+  "skytargt": {
+   "title": "Sky Target",
+   "kind": "shooting",
+   "lines": [
+    "Sky Target"
+   ],
+   "accent": "#6fb8ff",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Sky Target"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#021225"
+   }
+  },
+  "zerogun": {
+   "title": "Zero Gunner",
+   "kind": "shooting",
+   "lines": [
+    "Zero Gunner"
+   ],
+   "accent": "#ff6a4a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Zero Gunner"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#2a2e30"
+   }
+  },
+  "pltkids": {
+   "title": "Pilot Kids",
+   "kind": "shooting",
+   "lines": [
+    "Pilot Kids"
+   ],
+   "accent": "#ffb43c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Pilot Kids"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#01403a"
+   }
+  },
+  "topskatr": {
+   "title": "Top Skater",
+   "kind": "sports",
+   "lines": [
+    "Top Skater"
+   ],
+   "accent": "#b6f03c",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Top Skater"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#240863"
+   }
+  },
+  "skisuprg": {
+   "title": "Sega Ski Super G",
+   "kind": "sports",
+   "lines": [
+    "Sega Ski",
+    "Super G"
+   ],
+   "accent": "#58c8ff",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega Ski",
+     "Super G"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#0a1b2f"
+   }
+  },
+  "segawski": {
+   "title": "Sega Water Ski",
+   "kind": "sports",
+   "lines": [
+    "Sega",
+    "Water Ski"
+   ],
+   "accent": "#ffb02a",
+   "ink": {
+    "where": "top",
+    "lines": [
+     "Sega",
+     "Water Ski"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#032b44"
+   }
+  },
+  "vstriker": {
+   "title": "Virtua Striker",
+   "kind": "sports",
+   "lines": [
+    "Virtua Striker"
+   ],
+   "accent": "#5fe08a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Virtua Striker"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#062511"
+   }
+  },
+  "dynabb97": {
+   "title": "Dynamite Baseball '97",
+   "kind": "sports",
+   "lines": [
+    "Dynamite",
+    "Baseball ’97"
+   ],
+   "accent": "#ff5a5a",
+   "ink": {
+    "where": "bottom",
+    "lines": [
+     "Dynamite",
+     "Baseball ’97"
+    ],
+    "colour": "#f3e1b5",
+    "paper": "#061837"
+   }
+  }
+ }
+}

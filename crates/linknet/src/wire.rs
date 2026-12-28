@@ -122,12 +122,13 @@ impl<'a> Reader<'a> {
     pub fn u64(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.bytes(8)?.try_into().ok()?))
     }
+    /// A text, cleaned: what other machines send is shown and logged.
     pub fn str(&mut self) -> Option<String> {
         let n = self.u8()? as usize;
         if n > 120 {
             return None;
         }
-        String::from_utf8(self.bytes(n)?.to_vec()).ok()
+        std::str::from_utf8(self.bytes(n)?).ok().map(crate::names::clean_text)
     }
 }
 

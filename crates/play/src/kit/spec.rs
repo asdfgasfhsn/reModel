@@ -10,7 +10,111 @@ pub struct Screen {
     pub over: Option<Over>,
 }
 
-/// The five layouts.
+/// Who plays which seat: one to four cards.
+#[derive(Clone, Debug, Default)]
+pub struct SeatsPage {
+    /// At the bar's right: whom it is about.
+    pub who: String,
+    pub lead: String,
+    /// In the order of their places: left to right, then down.
+    pub seats: Vec<SeatCard>,
+    pub status: String,
+    /// The button at the status line's end ([`Event::Button`] 0).
+    pub button: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatCard {
+    /// "Left side", "Bottom left".
+    pub place: String,
+    pub player: String,
+    pub colour: egui::Color32,
+    /// What holds the seat.
+    pub device: Option<SeatDevice>,
+    /// What an empty seat says: two lines.
+    pub ask: (String, String),
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SeatDevice {
+    pub name: String,
+    pub detail: String,
+    /// It is being pressed, and the words for that and for not.
+    pub lit: bool,
+    pub pressed: (String, String),
+}
+
+/// A button of the game's page.
+#[derive(Clone, Debug)]
+pub struct GameAction {
+    pub id: String,
+    pub label: String,
+    /// It can't be done now (the page's `reason` says why).
+    pub off: bool,
+}
+
+/// What the game's page's shelf holds under its chosen tab.
+#[derive(Clone, Debug, Default)]
+pub struct Shelf {
+    /// Saves: a heading where there are none, and what it says then.
+    pub heading: String,
+    pub lead: String,
+    /// Save cards (a row of pictures; `saved` is the card's second line and,
+    /// for one that can't be loaded, why), or rows.
+    pub entries: Vec<Entry>,
+    /// About: the time played, large, and when it was last played.
+    pub figure: Option<(String, String)>,
+    /// `binds` have a drawing of the pad ([`super::Kit::pad_drawing`]),
+    /// shown in their place where the window is wide.
+    pub drawn: bool,
+    /// (An input, what it does), in two columns.
+    pub binds: Vec<(String, String)>,
+    pub lines: Vec<String>,
+    /// The cards are covers, 2:3, their words beside them: `saved` is the
+    /// line under the name and what stands in place of a picture that can't
+    /// be shown; None is a tile of words. Y is the tab's "more".
+    pub tall: bool,
+    /// Covers: a plain line at the right of the tabs, in place of the count.
+    pub note: String,
+}
+
+/// L6: a game's page.
+#[derive(Clone, Debug)]
+pub struct GameView {
+    /// The place B goes back to: "Games", "Together".
+    pub home: &'static str,
+    /// The logo and its width over its height, for the header.
+    pub logo: Option<(egui::TextureId, f32)>,
+    pub title: String,
+    /// "Model 2 · 1994 · Racing · Wheel and pedals".
+    pub facts: String,
+    /// What is being waited for, or what is wrong (empty: nothing).
+    pub state: String,
+    pub actions: Vec<GameAction>,
+    /// Why an action is off.
+    pub reason: String,
+    /// The version's stepper, where there is more than one.
+    pub version: Option<Row>,
+    /// Beside it, "1 of 6"; with one version, its name.
+    pub version_note: String,
+    /// Where the player stands: the first line is the headline.
+    pub played: Vec<String>,
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
+    pub shelf: Shelf,
+    /// The preview, or what stands for it.
+    pub hero: super::front::Channel,
+    /// Its cabinet's drawing and name, and the game's poster.
+    pub cabinet: String,
+    pub poster: Option<egui::TextureId>,
+    /// Where the picture grows from.
+    pub from: Option<egui::Rect>,
+    /// Another layer lies over the page: no hint bar of its own.
+    pub covered: bool,
+}
+
+/// The layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
     /// The screens before there are games ([`StartPage`]).
@@ -20,8 +124,10 @@ pub enum Layout {
     Under,
     Side(SidePanel),
     Page(Page),
+    Game(Box<GameView>),
     Dock(Dock),
     Steps(Steps),
+    Seats(Box<SeatsPage>),
 }
 
 /// L1: the Esc menu and its short pages, docked on the right.
@@ -29,7 +135,7 @@ pub enum Layout {
 pub struct SidePanel {
     pub game: String,
     pub heading: String,
-    /// A short text under the heading (empty: none), up to 4 lines.
+    /// A short text under the heading (empty: none); blank lines part it.
     pub lead: String,
     /// Up to 3 blocks of rows, a rule between them.
     pub blocks: Vec<Vec<Entry>>,
@@ -45,6 +151,8 @@ pub enum BackTo {
     Back,
     /// Back to the game.
     Resume,
+    /// Back to the games.
+    Games,
 }
 
 /// A tab's label, with the count of things waiting for the player.
@@ -88,10 +196,53 @@ pub struct Page {
     /// They are left out at 4:3, for a longer list. The same for every row of
     /// a tab: the list must not move as the focus does.
     pub meters_folded_narrow: bool,
+    /// The meters are what the player is doing now (trying a device, a wait
+    /// for an input): they stay on a short window too.
+    pub meters_needed: bool,
     /// What the page itself does besides its rows, each with its press (X or
     /// S, Y or T): listed in the hint bar, reported as
     /// [`Event::PageAction`](super::Event::PageAction).
     pub actions: Vec<(super::Press, String)>,
+    /// Set for one game's settings: its poster and title, and the page in a
+    /// sheet over what is behind.
+    pub sheet: Option<Box<Sheet>>,
+    /// Set for one game's settings opened from its page: a page of its own
+    /// under that page's header.
+    pub from_game: Option<Box<FromGame>>,
+}
+
+/// The header of one game's settings, and the box at the right.
+#[derive(Clone, Debug, Default)]
+pub struct FromGame {
+    /// The logo and its width over its height.
+    pub logo: Option<(egui::TextureId, f32)>,
+    /// The place the game's page goes back to: "Games", "Together".
+    pub home: &'static str,
+    pub game: String,
+    /// The window's width over its height.
+    pub window: f32,
+    /// The caller draws the box ([`super::Kit::set_figure`]), in the
+    /// window's shape.
+    pub stage: bool,
+    /// Under the box (empty: none).
+    pub caption: String,
+    /// The box shows the game's screen.
+    pub screen: bool,
+}
+
+/// Whose settings a page's sheet holds.
+#[derive(Clone, Debug, Default)]
+pub struct Sheet {
+    pub title: String,
+    /// The line under the title.
+    pub facts: String,
+    /// The game's own colour.
+    pub accent: egui::Color32,
+    pub poster: super::poster::Tile,
+    /// Under the poster.
+    pub note: String,
+    /// Over the rows, set off with the game's colour.
+    pub banner: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +259,8 @@ impl Group {
 
 /// What a list of rows holds.
 #[derive(Clone, Debug)]
+// (A page holds a few dozen: a box for each row would save nothing.)
+#[allow(clippy::large_enum_variant)]
 pub enum Entry {
     Row(Row),
     Device(Device),
@@ -120,9 +273,9 @@ pub enum Scope {
     /// Nothing to save (a link, a fact).
     #[default]
     None,
-    /// Can be saved per game: Save for… applies.
+    /// Can be a game's own.
     PerGame,
-    /// Player-wide: drawn "Same for every game".
+    /// Player-wide: a game has no value of its own for it.
     EveryGame,
 }
 
@@ -135,6 +288,11 @@ pub struct Row {
     pub scope: Scope,
     /// Changed here: the place being edited ("This game").
     pub changed: Option<String>,
+    /// In a game's sheet, beside the name: whether the value is the game's
+    /// (marked), and where it comes from.
+    pub beside: Option<(bool, String)>,
+    /// What X does here, where it is not "Follow Settings".
+    pub takes: Option<String>,
     /// Why it can't be changed now; shown in place of the value.
     pub unavailable: Option<String>,
     /// The detail panel's help for this row.
@@ -145,6 +303,9 @@ pub struct Row {
     pub scope_line: Option<String>,
     /// What the hint bar says A does here, where "Open" says too little.
     pub accept_hint: Option<String>,
+    /// A Text row a pad can type into, on the on-screen keyboard: the most
+    /// characters it holds (0: a keyboard only).
+    pub keyboard: usize,
 }
 
 /// What sits at a row's right.
@@ -283,6 +444,13 @@ impl Row {
         Row::new(id, name, Control::Text { value: value.into() })
     }
 
+    /// A pad's A on this Text row brings up the on-screen keyboard, which
+    /// holds `limit` characters.
+    pub fn keyboard(mut self, limit: usize) -> Row {
+        self.keyboard = limit;
+        self
+    }
+
     pub fn info(id: &str, name: &str, value: &str) -> Row {
         Row::new(id, name, Control::Info { value: value.into() })
     }
@@ -398,6 +566,8 @@ pub struct Slot {
     pub saved: Option<[String; 2]>,
     /// The picture's handle ([`super::Kit::set_picture`]).
     pub picture: Option<u64>,
+    /// What A does with it, for the hint bar; None: the kit's own word.
+    pub accept: Option<&'static str>,
 }
 
 /// The detail panel's picture of the game.
@@ -490,6 +660,9 @@ pub struct Steps {
     pub arrows: Option<&'static str>,
     /// Said at the hint bar's right.
     pub aside: String,
+    /// The buttons are the pointer's alone and none takes focus: the keys
+    /// and pad buttons are being counted by the caller.
+    pub pointer_only: bool,
 }
 
 /// What Back does on a step.
@@ -525,6 +698,8 @@ pub struct TextBlock {
 pub struct StartPage {
     /// The handle ([`Kit::set_picture_part`](super::Kit::set_picture_part)) of the logo.
     pub logo: Option<u64>,
+    /// What is behind the window shows through, and the words are on a plate.
+    pub open: bool,
     pub heading: String,
     /// The text under it, in pieces; a piece marked true is bold (a path).
     pub lead: Vec<(String, bool)>,
@@ -550,7 +725,7 @@ pub enum Over {
     Question(Question),
 }
 
-/// The Overlay list: Save for…, a List's choices, a Binding's options, search.
+/// The Overlay list: a List's choices, a Binding's options, search.
 #[derive(Clone, Debug, Default)]
 pub struct List {
     pub title: String,
@@ -573,7 +748,7 @@ pub enum ListItem {
         value: String,
         tick: bool,
     },
-    /// A row in the list (Save for…'s "All changed rows" switch).
+    /// A row in the list.
     Row(OverRow),
     Rule,
 }

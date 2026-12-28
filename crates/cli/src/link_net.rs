@@ -21,7 +21,7 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --host [PORT]   host the session (default port 47890) and wait for --nodes N - 1 players (default 2); this host runs node 1 (CAR 1, the master)
   --join H:P      join the host at H:P; the host assigns the node
   --browse [SECS] list the hosts found on the network (mDNS and broadcast) for SECS seconds (default 3) and exit; says for each whether this machine can join it
-  --name NAME     the player's user name (default: the login name); at most 16 characters
+  --name NAME     the player's user name (default: Player); at most 16 characters
   --no-mdns       host/browse: broadcast discovery only, no mDNS
   --delay D       host: the link delay D in frames (default: from the measured round trip). D = 1 means no slack
   --auto-delay [MIN:MAX]  host: let D follow the network (up to the lateness of the others' records as soon as it is above D, down after a calm spell; default 2:8); `--delay D` is where it starts

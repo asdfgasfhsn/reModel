@@ -13,6 +13,49 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.30.0-rc1 (2026-12-28): a new launcher
+
+A release candidate, for trying out before 0.30.0. These are the changes since 0.26.5. The new launcher has been used by hand on Linux only; the Windows and Mac files pass the automatic tests, but nobody has sat down with them yet.
+
+**The launcher**
+
+- **Showcase** shows one game at a time, its preview running, with the other games' posters either side. Left and right change the game, up and down its version, A goes on from where you were.
+- **The Library** shows every game at once, with filters by kind. A new library opens here; after that the launcher opens on the view you left it on.
+- **Each game has a page** (X): continue or play from the start, version, playing together, settings, and tabs for saves with their pictures, controls, facts and covers.
+- **Together** lists the games hosted on your network, the ones you can host, and the ones two can play on this screen.
+- LB and RB (Q and E) go between Showcase, Library, Together and Settings. The old carousel and grid are gone.
+- **Two looks**: the usual one, with its moving horizon, and **Three inks**, printed flat in cream, red and navy with its own posters, bezels and controller drawings (Settings > System > Launcher look).
+- **New posters** for every game, and a drawing of each game's kind of cabinet.
+- **Your own covers**: a game's page has a **Cover** tab. Choose one of your pictures or photos, whether it carries the title, and how it fits.
+- **Full screen by default** on a new install; F11 leaves it (Ctrl+Cmd+F on a Mac). An existing settings file keeps what it says.
+- **Start-up is covered** by the game's picture instead of the board's test screens. Settings > System > Start-up screens shows them again.
+- Quiet menu sounds and menu motion, each with its own setting. Last played and play time are kept on your computer only.
+- The screens for choosing your games folder match the rest.
+
+**Settings**
+
+- **Settings and Game settings are two places.** Settings is for reModel and this machine; Game settings, on a game's page or in the pause menu, is for that game alone. A game follows Settings until you change something there, and X hands it back. "Save for..." is gone.
+- **Game settings shows the game running** beside the picture and sound rows, as your screen would show it.
+- **Cabinet settings** for 31 games, without the arcade's test menu: difficulty, race length or rounds, lives, country, free play and more, as each game has them.
+- **Trigger flash**, for Virtua Cop, Virtua Cop 2 and The House of the Dead: Off leaves out the white frame on each shot. Only the picture changes. It is on unless you change it (#20).
+- **A binding or stick set-up changed in Game settings is that game's alone.** Settings > Controls sets a whole kind of cabinet.
+- **A shorter pause menu.** Reset game is now **Start the game over**, in Game settings > Cabinet; Report a problem is in Settings > System.
+
+**Playing together**
+
+- **The Players screen is laid out like the seats**, and whoever opens Play together is player 1, on the left. LB and RB swap the sides.
+- **With two or more pads you can choose which one rumbles** in a one-player game (Game settings > Players, over the paused game).
+- **An on-screen keyboard** for typing your name with a pad. Your name is "Player" until you change it, no longer your computer account's; one already saved is kept.
+- A host with a long name in non-Latin letters or emoji now shows in the list of network games.
+
+**Fixes**
+
+- **Wheel force: turning the wheel back and forth by hand no longer halves the force**, and a force stopped for a swinging wheel comes back when you turn it. Not yet tried on a real wheel (#25).
+- Starting a game from the beginning no longer loses where you were: the old place stays in Saves as "Before that". A full disk no longer costs it either.
+- Continue is greyed when a game's files are missing or damaged, and your place is kept.
+- Starting a preview no longer freezes the launcher, and Continue and Play start sooner after one.
+- Very tall and very wide windows no longer break the launcher. The smallest window is 854x480.
+
 ## 0.26.5 (2026-12-27): a hidden window no longer keeps a Mac busy
 
 - **On a Mac, reModel no longer uses a whole processor core while its window is hidden** behind another app or minimised. It affected the launcher, the pause menu and a running game. Measured on an M3 Max, of one core: the launcher and the pause menu went from over 100% to about 2%, and a game from about 115% to about 30% behind another app and about 60% minimised. The game keeps its speed.

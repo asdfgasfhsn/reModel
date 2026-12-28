@@ -6,8 +6,8 @@ use super::force_scenes::G29;
 use super::scenes::{Desk, WHEEL};
 use super::*;
 use crate::kit::limits::problems;
-use crate::kit::Value;
-use crate::wheel_force::{Cause, Push, Saved, Stage, Stop};
+use crate::kit::{Input, Kit, Value};
+use crate::wheel_force::{Cause, Cut, Push, Saved, Stage, State, Stop};
 use romset::bindings::joy::Element;
 use romset::bindings::Capture as Pressed;
 use winit::keyboard::KeyCode;
@@ -210,7 +210,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may pull as well") && help.contains("60% limit is of what reModel sends"), "{help}");
+    assert!(help.contains("may centre by itself too, past the 60% limit"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -486,6 +486,7 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
         let Control::Info { value } = r.control else { panic!() };
         value
     };
+    d.running = true;
     assert_eq!(status(&mut d), "On · paused with the game");
     d.force.stop_key();
     assert_eq!(status(&mut d), "Stopped with Button 8");
@@ -659,18 +660,24 @@ fn w7_opening_the_page_looks_at_the_wheel_again() {
     assert_eq!(status_row(&mut d).0, "Not tested yet");
 }
 
-/// Where there is no wheel force (macOS), the page says so and nothing arms.
+/// Where there is no wheel force (macOS) there is no row.
 #[test]
-#[cfg_attr(force_feedback, ignore = "this system has wheel force")]
-fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
+fn where_there_is_no_wheel_force_there_is_no_row() {
     let mut d = desk();
     d.force.on_system("macos");
-    d.open_force();
-    assert!(format!("{:?}", d.screen().layout).contains("Not on macOS yet"));
-    d.act(Event::Set(super::force::ROW.into(), Value::Index(1)));
-    d.force_run(100);
-    assert!(d.force.run().is_none(), "no test to run");
-    // Even with settings brought over from another system.
+    d.game = None;
+    d.run(20);
+    assert!(super::force::row(&d.view()).is_none());
+}
+
+/// Nor does anything arm there, even with settings brought over from another
+/// system.
+#[test]
+#[cfg_attr(force_feedback, ignore = "this system has wheel force")]
+fn where_there_is_no_wheel_force_nothing_arms() {
+    let mut d = desk();
+    d.force.on_system("macos");
+    d.run(20);
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
@@ -679,6 +686,143 @@ fn where_there_is_no_wheel_force_the_page_says_so_and_nothing_arms() {
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
+}
+
+/// The force is the wheel's: a game's own settings only say where it is.
+#[test]
+fn game_settings_point_to_settings_for_the_wheel_s_force() {
+    let mut d = desk();
+    d.run(20);
+    for (running, place) in [(false, "In Settings"), (true, "In Settings")] {
+        d.running = running;
+        let row = super::force::row(&d.view()).expect("a row");
+        assert!(matches!(&row.control, Control::Info { value } if value == place), "{:?}", row.control);
+        assert_ne!(row.id, super::force::ROW, "nothing to follow from here");
+    }
+}
+
+/// The sizes the kit is drawn at.
+const SIZES: [(f32, f32); 6] =
+    [(1024.0, 768.0), (1280.0, 720.0), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1080.0), (3440.0, 1440.0)];
+
+fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
+    let screen = d.screen();
+    // (Long enough for a scroll to the focus to have run.)
+    for n in 0..60 {
+        let input = egui::RawInput {
+            time: Some(f64::from(n) * 0.05),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            kit.show(ui.ctx(), &screen, &Input::default());
+        });
+        out.textures_delta.clear();
+    }
+}
+
+/// Before the first push the safety rules are all there to read, whole,
+/// without scrolling, at every size.
+#[test]
+fn the_safety_rules_are_all_on_screen_before_the_first_push() {
+    for os in ["linux", "windows"] {
+        for size in SIZES.into_iter().chain([(852.0, 480.0)]) {
+            let mut d = desk();
+            d.force.on_system(os);
+            d.start_test();
+            assert_eq!(stage(&d), Stage::Before);
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut kit = Kit::default();
+            draw(&mut d, &ctx, &mut kit, size);
+            // (The hint bar is 48 design points high.)
+            let foot = size.1 - 48.0 * crate::theme::scale_for(size.1);
+            // (The bar is 60: what has scrolled is under it.)
+            let head = 60.0 * crate::theme::scale_for(size.1);
+            let plug = (os == "windows").then_some("plug");
+            let words = [
+                "will move",
+                "after a warning",
+                "Both hands",
+                "thumbs outside",
+                "children and pets",
+                "F10 stops it",
+                "Go on",
+                "Leaving now",
+            ];
+            let crash = (os == "windows").then_some("third of a second");
+            for word in words.into_iter().chain(plug).chain(crash) {
+                let at = format!("{os} at {size:?}: {word}");
+                let (ink, cut) = kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
+                assert!(!cut, "{at}: cut short");
+                assert!(ink.top() >= head && ink.bottom() <= foot, "{at}: {ink:?} outside {head}..{foot}");
+                assert!(ink.left() >= 0.0 && ink.right() <= size.0, "{at}: {ink:?}");
+            }
+            assert_eq!(kit.cut_short(), Vec::<String>::new(), "{os} at {size:?}");
+        }
+    }
+}
+
+fn passed(d: &mut Desk) {
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+}
+
+/// Every row of the page, in every state of the wheel, has its help whole.
+#[test]
+fn the_force_page_s_help_is_whole_at_every_size() {
+    type Make = fn(&mut Desk);
+    let states: [(&str, Make); 10] = [
+        ("new", |_| {}),
+        ("passed", passed),
+        ("windows", |d| d.force.on_system("windows")),
+        ("off for the run", |d| d.force.cli = Some(false)),
+        ("switch at PS4", |d| {
+            d.force_wheel((0x046d, 0xc260), "Logitech G29");
+        }),
+        ("direct drive", |d| {
+            d.force_wheel((0x0eb7, 0x0001), "A base");
+        }),
+        ("ran out", |d| {
+            passed(d);
+            d.force.set_stopped(Some(Cause::Runaway), State::Stopped(Cause::Runaway));
+        }),
+        ("runs", |d| {
+            passed(d);
+            d.force.set_reported(None, Some(Cut::Runs));
+        }),
+        ("still", |d| {
+            passed(d);
+            d.force.set_reported(None, Some(Cut::Still));
+        }),
+        ("slow", |d| {
+            passed(d);
+            d.force.set_stopped(None, State::Stopped(Cause::Slow));
+        }),
+    ];
+    let mut cut = std::collections::BTreeSet::new();
+    for (name, make) in states {
+        let mut d = desk();
+        make(&mut d);
+        d.open_force();
+        let ids: Vec<String> = rows(&mut d).into_iter().map(|r| r.id).collect();
+        assert!(!ids.is_empty(), "{name}");
+        for size in SIZES {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            let mut kit = Kit::default();
+            for id in &ids {
+                kit.focus(id);
+                draw(&mut d, &ctx, &mut kit, size);
+                cut.extend(kit.cut_short().into_iter().map(|t| format!("{name} {size:?} {id}: {t}")));
+                if id == super::force::ROW {
+                    let line = kit.drawn("Experimental");
+                    assert!(line.is_some_and(|l| !l.1), "{name} {size:?}: no experimental line, {line:?}");
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} cut short:\n{}", cut.len(), cut.into_iter().collect::<Vec<_>>().join("\n"));
 }
 
 /// The direction step's level, and whether the screen says `text`.
@@ -1182,38 +1326,6 @@ impl Shown {
     /// The button of the step that has the focus.
     fn button(&self) -> Option<usize> {
         (0..3).find(|&i| self.kit.on() == Some(crate::kit::button_id(i)))
-    }
-}
-
-/// The first step opens at its top, all of it there to read before Go on is
-/// pressed, on small windows too.
-#[test]
-fn the_first_step_is_all_on_screen_with_go_on() {
-    for os in ["linux", "windows"] {
-        for size in [(1024.0, 768.0), (1280.0, 720.0), (1920.0, 1080.0), (852.0, 480.0)] {
-            let mut d = desk();
-            d.force.on_system(os);
-            let mut shown = Shown::new(size);
-            d.start_test();
-            d.force_run(100);
-            shown.draw(&mut d);
-            assert_eq!(shown.button(), Some(0), "{os} {size:?}: on Go on");
-            // (The bars at the top and the bottom, in design points.)
-            let s = crate::theme::scale_for(size.1);
-            let (head, foot) = (60.0 * s, size.1 - 48.0 * s);
-            let mut words = vec!["will move", "after a warning", "Both hands", "children and pets", "F10 stops it"];
-            words.extend(["Go on", "Leaving now"]);
-            if os == "windows" {
-                words.extend(["near the plug", "by the plug"]);
-            }
-            for word in words {
-                let at = format!("{os} at {size:?}: {word}");
-                let (ink, cut) = shown.kit.drawn(word).unwrap_or_else(|| panic!("{at}: not drawn"));
-                assert!(!cut, "{at}: cut short");
-                assert!(ink.top() >= head && ink.bottom() <= foot, "{at}: {ink:?} outside {head}..{foot}");
-            }
-            assert_eq!(shown.kit.cut_short(), Vec::<String>::new(), "{os} at {size:?}");
-        }
     }
 }
 

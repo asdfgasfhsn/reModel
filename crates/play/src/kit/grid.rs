@@ -10,13 +10,23 @@ pub const ROW_H: f32 = 48.0;
 pub const SIDE_ROW_H: f32 = 38.0;
 /// Between a side panel's rows: the focus ring's room.
 pub const SIDE_ROW_GAP: f32 = 4.0;
+/// Between the side panel's blocks, where the rule is.
+pub const SIDE_BLOCK_GAP: f32 = 11.0;
+/// Where its rows start: clear of the heading, a focused first row's ring too.
+pub const SIDE_ROWS_TOP: f32 = 87.0;
 pub const OVER_ROW_H: f32 = 44.0;
 /// An Info row in a step's column.
 pub const STEP_INFO_H: f32 = 42.0;
 /// Over a group that has no heading.
 pub const GROUP_GAP: f32 = 24.0;
 pub const ROW_GAP: f32 = 6.0;
-pub const RADIUS: f32 = 12.0;
+/// The corners (docs/ui-kit.md, "Shapes"): boxes, and the small parts under
+/// 24 high. Slanted and edge-to-edge parts have none.
+pub const RADIUS: f32 = 4.0;
+pub const SMALL: f32 = 2.0;
+/// Past a value's right end: the chosen row's right arrow, or a link's mark,
+/// in a place of its own, so that no value moves.
+pub const SLOT: f32 = 18.0;
 
 /// From a row's left edge to its name, a group heading, a card's title.
 pub const NAME_PAD: f32 = 18.0;
@@ -75,10 +85,14 @@ pub const LINE: f32 = 1.3;
 /// The smallest size of text that carries meaning, and the key caps'.
 pub const TEXT: f32 = 16.0;
 pub const NAME_SIZE: f32 = 18.0;
+/// The heading in a page's bar.
+pub const HEADING_SIZE: f32 = 22.0;
 pub const CAP_SIZE: f32 = 14.0;
 
 /// Under this many points wide (4:3) the detail panel goes.
 pub const NARROW: f32 = 1100.0;
+/// A cover beside the rows of a narrow page.
+pub const COVER_W: f32 = 230.0;
 /// From this many points wide (21:9) the detail panel grows.
 pub const WIDE: f32 = 1500.0;
 
@@ -154,7 +168,9 @@ pub struct Slots {
     pub mark_x: f32,
     /// The value column.
     pub value_left: f32,
+    /// Where values end, and the slot after it ends.
     pub value_right: f32,
+    pub slot_right: f32,
     /// The baseline of every text in the row.
     pub baseline: f32,
 }
@@ -169,13 +185,15 @@ pub fn slots(rect: Rect, s: f32, style: Style, narrow: bool) -> Slots {
         // Flat, but on the same edges as the rows beside and below.
         Style::StepInfo => (NAME_PAD, VALUE_PAD, VALUE_W),
     };
-    let value_right = rect.right() - r * s;
+    let slot_right = rect.right() - r * s;
+    let value_right = slot_right - SLOT * s;
     let value_left = value_right - w * s;
     Slots {
         name_x: rect.left() + l * s,
         mark_x: value_left - GAP * s,
         value_left,
         value_right,
+        slot_right,
         baseline: rect.center().y + BASELINE * s,
     }
 }

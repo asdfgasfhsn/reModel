@@ -93,9 +93,10 @@ impl Txt {
         if get("proto")?.parse::<u8>().ok()? != PROTO {
             return None;
         }
+        let text = |k: &str| get(k).map(|s| crate::names::clean_text(&s));
         let t = Txt {
-            game: get("game")?,
-            version: get("ver")?,
+            game: text("game")?,
+            version: text("ver")?,
             rom_hash: u64::from_str_radix(&get("rom")?, 16).ok()?,
             players: get("players")?.parse().ok()?,
             max: get("max")?.parse().ok()?,
@@ -103,10 +104,17 @@ impl Txt {
             lobby: Lobby::parse(&get("state")?)?,
             name: crate::names::sanitize_name(&get("name")?),
         };
-        (t.max >= 2 && t.players <= t.max && t.max as usize <= crate::wire::MAX_HOSTS && !t.game.is_empty())
-            .then_some(t)
+        (seats_ok(t.players, t.max) && !t.game.is_empty()).then_some(t)
     }
 }
+
+/// Whether an advert's players and seats can be a game's.
+pub(crate) fn seats_ok(players: u8, max: u8) -> bool {
+    max >= 2 && players <= max && max as usize <= crate::wire::MAX_HOSTS
+}
+
+/// The most hosts kept, however many adverts are heard.
+pub(crate) const MOST_HOSTS: usize = 64;
 
 /// A host advertising itself. Dropping it withdraws the advert (a goodbye on
 /// the network), so a host that exits cleanly disappears from lists at once.
@@ -134,7 +142,7 @@ impl Advert {
             (Some(t), reg) => {
                 let instance = match reg {
                     Some(_) => self.instance.clone(),
-                    None => format!("{} {} {}", t.name, t.game, self.port),
+                    None => instance_name(t, self.port, &self.host),
                 };
                 let props: HashMap<String, String> = t.encode().into_iter().collect();
                 let info = ServiceInfo::new(SERVICE, &instance, &self.host, (), self.port, props)
@@ -176,6 +184,22 @@ impl Drop for Advert {
     }
 }
 
+/// The advert's instance name, which the network tells services apart by (it
+/// is never shown). Two hosts nobody named are both "Player", so it carries the
+/// responder's own tag too. It is one DNS label, so the name is cut where the
+/// whole would not fit (the TXT record has it in full).
+fn instance_name(t: &Txt, port: u16, host: &str) -> String {
+    /// The most bytes a DNS label holds.
+    const LABEL: usize = 63;
+    let tag = host.trim_start_matches("remodel-").trim_end_matches(".local.");
+    let rest = format!(" {} {port} {tag}", t.game);
+    let mut end = t.name.len().min(LABEL.saturating_sub(rest.len()));
+    while !t.name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{rest}", &t.name[..end])
+}
+
 /// Looking for adverts.
 pub struct Browser {
     daemon: ServiceDaemon,
@@ -199,7 +223,10 @@ impl Browser {
                     let Some(txt) = Txt::decode(&get) else { continue };
                     let addrs: Vec<IpAddr> = r.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
                     if let Some(f) = found_from(&txt, r.get_port(), addrs) {
-                        self.hosts.insert(r.get_fullname().to_string(), f);
+                        let full = r.get_fullname();
+                        if self.hosts.len() < MOST_HOSTS || self.hosts.contains_key(full) {
+                            self.hosts.insert(full.to_string(), f);
+                        }
                     }
                 }
                 ServiceEvent::ServiceRemoved(_, full) => {
@@ -327,6 +354,30 @@ pub fn multicast_available() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_hosts_of_one_name_are_two_services() {
+        let a = instance_name(&txt(), 47890, "remodel-0000aaaa.local.");
+        let b = instance_name(&txt(), 47890, "remodel-0000bbbb.local.");
+        assert_ne!(a, b);
+        assert!(a.ends_with(" 47890 0000aaaa"), "{a}");
+    }
+
+    #[test]
+    fn a_long_name_still_fits_one_label() {
+        // The longest name of three-byte and of four-byte characters.
+        for c in ['\u{65e5}', '\u{1f3ce}'] {
+            let name = c.to_string().repeat(crate::names::MAX_NAME);
+            let t = Txt { game: "daytonase".into(), name: name.clone(), ..txt() };
+            let a = instance_name(&t, u16::MAX, "remodel-0000aaaa.local.");
+            let b = instance_name(&t, u16::MAX, "remodel-0000bbbb.local.");
+            assert!(a.len() <= 63, "{} bytes: {a}", a.len());
+            assert!(a.starts_with(c) && a.ends_with(" daytonase 65535 0000aaaa"), "{a}");
+            assert_ne!(a, b);
+            // The record keeps all of it.
+            assert!(t.encode().into_iter().any(|(k, v)| k == "name" && v == name));
+        }
+    }
 
     fn txt() -> Txt {
         Txt {

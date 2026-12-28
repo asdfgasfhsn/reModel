@@ -22,6 +22,9 @@ const STRENGTH: &str = "wheel-strength";
 const STOP: &str = "wheel-stop";
 const TEST: &str = "wheel-test";
 const STATUS: &str = "wheel-status";
+const ELSEWHERE: &str = "wheel-force-elsewhere";
+/// What the force rows are saved for.
+const EVERY_GAME: &str = "For this wheel, in every game.";
 /// The direction step's row that asks for the same push once more.
 pub const AGAIN: &str = "wheel-again";
 const STEP_NAMES: [&str; 4] = ["Before you start", "Direction", "Stop key", "Strength"];
@@ -94,12 +97,18 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
     Some(text.into())
 }
 
-/// The wheel's row, where the game can send forces (or for every game).
+/// The wheel's row in Settings; in the Game settings of the game that sends
+/// forces, a line saying where it is, for it is the wheel's and not the
+/// game's. None where this system has no wheel force.
 pub fn row(v: &View) -> Option<Row> {
-    if v.game.is_some_and(|g| g != title()) {
+    if v.game.is_some_and(|g| g != title()) || !matches!(v.force.system(), "linux" | "windows") {
         return None;
     }
     let here = v.force.here()?;
+    if v.game.is_some() {
+        let help = "The wheel's own, for every game: Settings > Controls.";
+        return Some(Row::info(ELSEWHERE, "Wheel force", "In Settings").help(help));
+    }
     let value = match &here.wheel {
         None => "Not connected",
         Some(_) if here.saved.on && here.saved.tested => "On",
@@ -204,9 +213,8 @@ fn strength(saved: Saved, limits: Limits) -> Row {
         unit: "%".into(),
         named_stop: None,
     };
-    Row::new(STRENGTH, "Strength", Control::Slider(slider)).help(
-        "How hard the game may push, of the wheel's full strength. It starts low on purpose: many wheels want more.",
-    )
+    Row::new(STRENGTH, "Strength", Control::Slider(slider))
+        .help(&format!("The most a game may push. Lower it if the wheel swings. {EVERY_GAME}"))
 }
 
 impl Controls {
@@ -244,11 +252,10 @@ impl Controls {
             Some(why) => Entry::Row(row.unavailable(why)),
             None => Entry::Row(row),
         };
-        let mut switch = Row::switch(ROW, "Wheel force", ["Off", "On"], usize::from(on)).help(if saved.tested {
-            "The game's steering forces, played by the wheel's motor."
+        let mut switch = Row::switch(ROW, "Wheel force", ["Off", "On"], usize::from(on)).help(&if saved.tested {
+            format!("The game's forces, played by the wheel's motor. {EVERY_GAME}")
         } else {
-            "On starts a short test first: the wheel pushes once each way and you say which way it went. It takes \
-             about a minute. Leave the test at any point and wheel force stays off."
+            format!("On starts a short test first; leave it and force stays off. {EVERY_GAME}")
         });
         switch.scope_line = Some(scope(v.force.system()));
         p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off)]));
@@ -261,7 +268,7 @@ impl Controls {
         let control =
             Control::Binding { input: saved.stop.name(), gone: false, listening, options: vec!["Back to F10".into()] };
         let stop = Row::new(STOP, "Stop key", control)
-            .help("Stops the force at once, in a game or here. F10 always does too.");
+            .help(&format!("Stops the force at once; F10 always does too. {EVERY_GAME}"));
         let went = match (saved.tested, saved.invert) {
             (false, _) => "",
             (true, false) => "Left is left",
@@ -269,7 +276,7 @@ impl Controls {
         };
         let test = Row::link(TEST, "Test the direction", went).help("Go through the first run's steps once more.");
         let test_off = if away { Some("Wheel not connected") } else { off };
-        let playing = v.game.is_some();
+        let playing = v.running;
         let state = if away {
             "Wheel not connected".to_string()
         } else if status.held == Some(Cause::Key) {
@@ -296,34 +303,25 @@ impl Controls {
             "On · starts when you drive".into()
         };
         let caps = match offer {
-            Offer::Ready(Some(_)) => " It offers constant force, which is all reModel needs.".to_string(),
+            Offer::Ready(Some(_)) => ": constant force".to_string(),
             _ => String::new(),
         };
         let name = self.wheel_card(v, offer).map_or_else(|| "The wheel".to_string(), |d| d.name);
         let help = if away && !saved.tested {
-            "The wheel is not connected, so nothing is sent. It has not passed the test.".to_string()
+            "Not connected, so nothing is sent. It has not passed the test.".to_string()
         } else if away {
-            "The wheel is not connected, so nothing is sent. Its settings and its test are kept: plugged in again, \
-             force fades back in once you drive, with no new test."
-                .to_string()
+            "Not connected. Its test is kept: force comes back when you drive.".to_string()
         } else if v.force.cli == Some(false) {
-            "reModel was started with --wheel-force off: no force in this run, whatever is set here.".to_string()
+            "Started with --wheel-force off: no force this run.".to_string()
         } else if let Some(why) = &status.failed {
             format!("{why}.")
+        } else if status.held == Some(Cause::Runaway) {
+            "The pause menu turns it on again. If it pulls the wrong way, test the direction.".to_string()
+        } else if v.force.own_pull() {
+            // (The limit is of what reModel sends: the wheel may add to it.)
+            format!("The wheel may centre by itself too, past the {} limit.", percent(v.force.limits().total))
         } else {
-            format!(
-                "{name}, gear or belt drive, through the system's own wheel driver.{caps} Force starts once you are \
-                 driving and have turned the wheel, and fades in over a second."
-            )
-        };
-        let help = if v.force.own_pull() {
-            format!(
-                "{help} reModel could not switch off or read the wheel's own centring, so it may pull as well: the \
-                 {} limit is of what reModel sends.",
-                percent(v.force.limits().total)
-            )
-        } else {
-            help
+            format!("{name}{caps}. Force fades in once you drive and turn.")
         };
         let mut state = Row::info(STATUS, "Status", &state).help(&help);
         state.scope_line = Some(scope(v.force.system()));

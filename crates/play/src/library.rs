@@ -3,7 +3,7 @@
 //! button goes straight back to). Pure functions of the playable games, the
 //! recently played and the save files, so they're tested without a window.
 
-use romset::{variants, Game, Kind, VariantKind};
+use romset::{variants, BoardFamily, Game, Kind, VariantKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
@@ -71,54 +71,39 @@ pub fn chosen_version(
     })
 }
 
-/// The launcher's two looks.
+/// The launcher's two views.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewMode {
-    /// One game large, the next ones beside it.
+    /// One game's preview over the whole window.
     #[default]
-    Carousel,
-    /// Every game as a poster, with filters.
-    Grid,
+    Channels,
+    /// Every game as a cover at once, with filters.
+    Wall,
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 2] = [ViewMode::Carousel, ViewMode::Grid];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ViewMode::Carousel => "Carousel",
-            ViewMode::Grid => "Grid",
-        }
-    }
-
     /// The name the settings file keeps it under.
     pub fn name(self) -> &'static str {
         match self {
-            ViewMode::Carousel => "carousel",
-            ViewMode::Grid => "grid",
+            ViewMode::Channels => "channels",
+            ViewMode::Wall => "wall",
         }
     }
 
     pub fn parse(text: &str) -> Option<ViewMode> {
-        ViewMode::ALL.into_iter().find(|v| v.name() == text.trim().to_lowercase())
-    }
-
-    /// The other view (LB and RB switch between the two).
-    pub fn other(self) -> ViewMode {
-        match self {
-            ViewMode::Carousel => ViewMode::Grid,
-            ViewMode::Grid => ViewMode::Carousel,
-        }
+        [ViewMode::Channels, ViewMode::Wall].into_iter().find(|v| v.name() == text.trim().to_lowercase())
     }
 }
 
-/// The grid's filter chips.
+/// The Wall's filter chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
     All,
     /// The games played lately (`RECENT_SHOWN`).
     Recent,
     Kind(Kind),
+    /// A family of boards (the Wall's, where the games span two).
+    Board(BoardFamily),
 }
 
 impl Filter {
@@ -127,6 +112,7 @@ impl Filter {
             Filter::All => "All",
             Filter::Recent => "Recent",
             Filter::Kind(k) => k.label(),
+            Filter::Board(f) => f.name(),
         }
     }
 
@@ -141,49 +127,33 @@ impl Filter {
         chips
     }
 
+    /// A filter for each board family among `games`; none where they are
+    /// all of one.
+    pub fn boards(games: &[&Game]) -> Vec<Filter> {
+        let present = BoardFamily::ALL.into_iter().filter(|f| games.iter().any(|g| g.board.family() == *f));
+        let boards: Vec<Filter> = present.map(Filter::Board).collect();
+        if boards.len() < 2 {
+            Vec::new()
+        } else {
+            boards
+        }
+    }
+
     fn keeps(self, game: &Game, recent: &[String]) -> bool {
         match self {
             Filter::All => true,
             Filter::Recent => played_rank(recent, game).is_some_and(|i| i < RECENT_SHOWN),
             Filter::Kind(k) => game.kind == k,
-        }
-    }
-}
-
-/// The grid's sort.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sort {
-    /// The recently played first (latest first), then the rest A to Z.
-    #[default]
-    Recent,
-    AtoZ,
-}
-
-impl Sort {
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::Recent => "Recently played",
-            Sort::AtoZ => "A to Z",
-        }
-    }
-
-    pub fn other(self) -> Sort {
-        match self {
-            Sort::Recent => Sort::AtoZ,
-            Sort::AtoZ => Sort::Recent,
+            Filter::Board(f) => game.board.family() == f,
         }
     }
 }
 
 /// The games to list: those of `games` (the playable ones, whose ROMs are
-/// there) that `filter` keeps, in `sort`'s order.
-pub fn list(games: &[&'static Game], recent: &[String], filter: Filter, sort: Sort) -> Vec<&'static Game> {
+/// there) that `filter` keeps, A to Z.
+pub fn list(games: &[&'static Game], recent: &[String], filter: Filter) -> Vec<&'static Game> {
     let mut out: Vec<&'static Game> = games.iter().copied().filter(|g| filter.keeps(g, recent)).collect();
-    let rank = |g: &Game| played_rank(recent, g).unwrap_or(usize::MAX);
-    out.sort_by_key(|g| match sort {
-        Sort::Recent => (rank(g), g.title, g.id),
-        Sort::AtoZ => (0, g.title, g.id),
-    });
+    out.sort_by_key(|g| (g.title, g.id));
     out
 }
 
@@ -196,18 +166,17 @@ pub enum Start {
     Resume,
     /// A save slot: 0 the quick save.
     Slot(u8),
+    /// The place a run from power-on replaced (`saves::before_file`).
+    Before,
 }
 
-impl Start {
-    /// What to call it: "where you left off", "quick save", "slot 2".
-    pub fn label(self) -> String {
-        match self {
-            Start::New => "from the start".into(),
-            Start::Resume => "where you left off".into(),
-            Start::Slot(0) => "quick save".into(),
-            Start::Slot(n) => format!("slot {n}"),
-        }
-    }
+/// Where a set can be picked up: its latest state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub from: Start,
+    pub at: SystemTime,
+    /// Why this build can't load it, if it can't.
+    pub why_not: Option<&'static str>,
 }
 
 /// The states saved in `dir` (a game's `saves` folder) and when each was
@@ -235,8 +204,6 @@ pub fn latest(saved: &[(Start, SystemTime)]) -> Option<(Start, SystemTime)> {
 pub struct Continue {
     pub game: &'static Game,
     pub from: Start,
-    /// When that state was saved (none: it starts from the start).
-    pub saved: Option<SystemTime>,
 }
 
 /// The game last played among `games` (`recent` is most recent first) and
@@ -249,8 +216,8 @@ pub fn quick_resume(
 ) -> Option<Continue> {
     let game = recent.iter().find_map(|r| games.iter().copied().find(|g| g.id == r))?;
     Some(match latest(&saved(game.id)) {
-        Some((from, at)) => Continue { game, from, saved: Some(at) },
-        None => Continue { game, from: Start::New, saved: None },
+        Some((from, _)) => Continue { game, from },
+        None => Continue { game, from: Start::New },
     })
 }
 
@@ -275,13 +242,11 @@ mod tests {
 
     #[test]
     fn views_round_trip_through_their_names() {
-        for v in ViewMode::ALL {
+        for v in [ViewMode::Channels, ViewMode::Wall] {
             assert_eq!(ViewMode::parse(v.name()), Some(v));
-            assert_eq!(v.other().other(), v);
         }
-        assert_eq!(ViewMode::parse(" Grid "), Some(ViewMode::Grid));
-        assert_eq!(ViewMode::parse("list"), None);
-        assert_eq!(ViewMode::default(), ViewMode::Carousel);
+        assert_eq!(ViewMode::parse(" Wall "), Some(ViewMode::Wall));
+        assert_eq!(ViewMode::parse("grid"), None);
     }
 
     #[test]
@@ -298,10 +263,20 @@ mod tests {
     }
 
     #[test]
+    fn a_board_filter_needs_two_families() {
+        // Every game here is of one family, so it has no filter; a family's
+        // filter keeps its games.
+        let g = games(&SET);
+        assert_eq!(Filter::boards(&g).len(), if BoardFamily::ALL.len() < 2 { 0 } else { 2 });
+        let family = g[0].board.family();
+        assert_eq!(list(&g, &[], Filter::Board(family)).len(), g.len());
+    }
+
+    #[test]
     fn filters_keep_what_they_name() {
         let g = games(&SET);
         let r = recent(&["vf2", "hotd"]);
-        let by = |f| ids(&list(&g, &r, f, Sort::AtoZ));
+        let by = |f| ids(&list(&g, &r, f));
         assert_eq!(by(Filter::All).len(), 6);
         assert_eq!(by(Filter::Kind(Kind::Racing)), ["srallyc", "stcc"]);
         assert_eq!(by(Filter::Kind(Kind::Fighting)), ["vf2"]);
@@ -311,26 +286,13 @@ mod tests {
     }
 
     #[test]
-    fn recent_sort_puts_the_latest_played_first_then_a_to_z() {
-        let g = games(&SET);
-        let r = recent(&["stcc", "gone", "hotd"]);
-        assert_eq!(
-            ids(&list(&g, &r, Filter::All, Sort::Recent)),
-            ["stcc", "hotd", "srallyc", "topskatr", "vcop", "vf2"]
-        );
-        assert_eq!(ids(&list(&g, &r, Filter::Recent, Sort::Recent)), ["stcc", "hotd"]);
-        // By title: Sega Rally, Sega Touring Car, The House of the Dead...
-        assert_eq!(ids(&list(&g, &r, Filter::All, Sort::AtoZ)), ["srallyc", "stcc", "hotd", "topskatr", "vcop", "vf2"]);
-    }
-
-    #[test]
     fn only_games_given_are_listed() {
         // The ROMs a player has are the games: a set that isn't passed in
         // never shows, whatever the played list says.
         let g = games(&["hotd"]);
         let r = recent(&["topskatr", "hotd"]);
         for f in [Filter::All, Filter::Recent, Filter::Kind(Kind::Sports)] {
-            assert!(!ids(&list(&g, &r, f, Sort::Recent)).contains(&"topskatr"));
+            assert!(!ids(&list(&g, &r, f)).contains(&"topskatr"));
         }
     }
 
@@ -364,10 +326,10 @@ mod tests {
         };
         // The latest played among the games present (the unlisted skipped).
         let c = quick_resume(&g, &recent(&["gone", "hotd", "vf2"]), states).unwrap();
-        assert_eq!((c.game.id, c.from, c.saved), ("hotd", Start::Slot(3), Some(at(200))));
+        assert_eq!((c.game.id, c.from), ("hotd", Start::Slot(3)));
         // With no save, from the start.
         let c = quick_resume(&g, &recent(&["vf2", "hotd"]), states).unwrap();
-        assert_eq!((c.game.id, c.from, c.saved), ("vf2", Start::New, None));
+        assert_eq!((c.game.id, c.from), ("vf2", Start::New));
         // Nothing played (or nothing played is here): no quick resume.
         assert!(quick_resume(&g, &recent(&[]), states).is_none());
         assert!(quick_resume(&g, &recent(&["gone"]), states).is_none());
@@ -385,12 +347,5 @@ mod tests {
         let found: Vec<Start> = saved_in(&dir).iter().map(|s| s.0).collect();
         assert_eq!(found, [Start::Resume, Start::Slot(2)], "slot 9 is past the slots listed");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn states_are_named() {
-        assert_eq!(Start::Slot(0).label(), "quick save");
-        assert_eq!(Start::Slot(3).label(), "slot 3");
-        assert_eq!(Start::Resume.label(), "where you left off");
     }
 }

@@ -26,12 +26,13 @@ pub(crate) struct BoardRef<'a> {
 }
 
 impl<'a> BoardRef<'a> {
-    pub fn of(b: &'a Model2Bus) -> Self {
+    /// `b`'s frame, with `tiles` from [`Model2Bus::shown_tiles`].
+    pub fn of(b: &'a Model2Bus, tiles: &'a [u8]) -> Self {
         BoardRef {
             texture_rom: &b.texture_rom,
             render_ram: b.render_ram(),
             palette: b.palette_ram(),
-            tiles: b.tile_ram(),
+            tiles,
             sky: b.sky_ram(),
             sync: b.sync_offsets(),
             versions: b.video_ram_versions(),
@@ -141,7 +142,8 @@ impl BoardFrame {
         if !late {
             bus.geo.sync();
         }
-        let b = BoardRef::of(bus);
+        let tiles = bus.shown_tiles();
+        let b = BoardRef::of(bus, &tiles);
         if self.texture_rom.as_ref().is_none_or(|t| !Arc::ptr_eq(t, &bus.texture_rom)) {
             self.texture_rom = Some(bus.texture_rom.clone());
         }
@@ -283,5 +285,63 @@ fn copy<T: Copy>(dst: &mut Vec<T>, src: &[T]) {
     } else {
         dst.clear();
         dst.extend_from_slice(src);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Renderer, FORMAT};
+    use i960::cpu::Bus;
+    use model2::video::{Hud, View, HEIGHT, WIDTH};
+
+    /// A light-gun game's flash left out (`Model2Bus::shown_tiles`): drawn
+    /// from the bus and from a frame copied out of it, at 4:3 and wide, the
+    /// frame is the one the game drew under it, its HUD included; shown, it
+    /// is white; and a full mask that is no flash stays white.
+    #[test]
+    fn a_hidden_trigger_flash_shows_the_frame_under_it() {
+        let Some(mut gpu) = Renderer::for_test() else { return };
+        let game = romset::games::playable("hotd").unwrap();
+        let chips = vec![Vec::new(); game.files.len()];
+        let mut bus = Model2Bus::new(&romset::RomSet { game, program: vec![0; 0x1000], chips, sources: Vec::new() });
+        // A red tile for the HUD, a few cells of it on plane A's first map,
+        // and its second map white all over.
+        for (tile, colour, entry) in [(1u32, 0x001fu16, 1u32), (0x81, 0x7fff, 0x11)] {
+            (0..32).step_by(4).for_each(|o| bus.write32(0x0108_0000 + tile * 32 + o, 0x1111_1111));
+            bus.write16(0x0180_0000 + entry * 2, colour);
+        }
+        (0..6).for_each(|x| bus.write16(0x0100_0000 + (3 * 64 + 2 + x) * 2, 0x8001));
+        (0..4096).for_each(|c| bus.write16(0x0100_2000 + c * 2, 0x8081));
+        let mask = |bus: &mut Model2Bus, v: u32| (0..0xc00).step_by(4).for_each(|o| bus.write32(0x0100_c000 + o, v));
+        let count = |bus: &mut Model2Bus, v: u8| bus.write8(0x51_ef6c, v);
+        let mut frame = BoardFrame::default();
+        for view in [View::native(), View::new(HEIGHT, 21.0 / 9.0, Hud::Edges)] {
+            let mut draw = |bus: &mut Model2Bus| {
+                let direct = gpu.frame_bus(bus, &view);
+                frame.capture(bus, false);
+                let (w, h) = (view.width as u32, view.height as u32);
+                let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+                let out = gpu.texture("frame", w, h, usage);
+                gpu.present_board(&frame, None, None, &view, &out.create_view(&Default::default()), FORMAT, (0, 0));
+                let copied = gpu.read_texture(&out, w, h);
+                assert!(copied.chunks(4).zip(direct.chunks(3)).all(|(a, b)| a[..3] == *b), "the two ways agree");
+                direct
+            };
+            let white = |rgb: &[u8]| rgb.chunks(3).filter(|p| *p == [255; 3]).count();
+            bus.hide_trigger_flash = false;
+            mask(&mut bus, 0);
+            count(&mut bus, 0);
+            let plain = draw(&mut bus);
+            assert!(white(&plain) == 0 && plain.chunks(3).any(|p| p == [255, 0, 0]), "the HUD alone");
+            mask(&mut bus, !0);
+            count(&mut bus, 4);
+            let shown = draw(&mut bus);
+            assert!(white(&shown) >= WIDTH * HEIGHT, "white over the game's frame");
+            bus.hide_trigger_flash = true;
+            assert!(draw(&mut bus) == plain, "the frame under it");
+            count(&mut bus, 0);
+            assert!(draw(&mut bus) == shown, "a white card stays");
+        }
     }
 }

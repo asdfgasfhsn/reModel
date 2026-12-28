@@ -4,7 +4,7 @@
 and Steam's Add a Non-Steam Game. Nobody has run them on a real Deck yet.
 If a step is wrong or something doesn't work,
 [open an issue](https://github.com/asdfgasfhsn/reModel/issues): Esc menu >
-Help > Report a problem saves a zip with the logs and system details to
+Settings > System > Report a problem saves a zip with the logs and system details to
 attach (or attach `play.log`, under "Files" below).
 
 The Deck runs the Linux AppImage from the
@@ -22,7 +22,7 @@ and that entry boots straight into the game.
    `daytona.zip` or a `daytona/` folder. No game data is included
    ([roms.md](roms.md) lists the sets).
    - **ROMs on an SD card or elsewhere:** start the AppImage once and pick the
-     folder on its start screen (**Choose folder**; the card is under
+     folder on its start screen (**Choose a folder**; the card is under
      **Places**); it is remembered.
      `--rom DIR` in an entry's Launch Options also works.
    - **Everything beside the AppImage:** an empty `portable.txt` next to it
@@ -56,12 +56,12 @@ every game.
 |---|---|
 | Play | the Deck's sticks, d-pad and buttons, as a gamepad |
 | Open the menu (pauses) | Start and Select pressed together, or held together for half a second. The Steam button belongs to Steam, so the Guide button doesn't reach reModel |
-| Quit back to Steam | **Quit reModel** in that menu, or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
-| Go to the launcher | **Back to games**, above Quit reModel |
+| Quit back to Steam | **Back to games** in that menu, then B and **Quit**; or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
+| Go to the launcher | **Back to games**, the menu's last row |
 | Remap | the menu's **Controls** page, per game |
 | Photo mode | hold **View** (the Deck's Select) and press **Y** |
 | Quick save, quick load | hold **View** and press **R1** (save) or **L1** (load) |
-| Operator (test) menu | hold **View** and press **X** twice (it ends the game in progress), or **Operator menu** in the Select menu. d-pad down is next, A is choose, B is done; see [play.md](play.md), "Operator (test) menu" |
+| Operator (test) menu | hold **View** and press **X** twice (it ends the game in progress), or **Test menu** under Game settings, Cabinet. d-pad down is next, A is choose, B is done; see [play.md](play.md), "Operator (test) menu" |
 | Factory settings | the menu's **Settings**, More page, **Factory settings** (twice) |
 
 View alone is still the game's (the coin on most games), when you let go of

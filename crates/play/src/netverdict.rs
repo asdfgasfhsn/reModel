@@ -644,15 +644,37 @@ fn p(host: usize) -> String {
 }
 
 /// The report's wording of a sentence: the players' names are P-numbers.
+/// Only whole words are names, so a player called "a" leaves the rest of
+/// the sentence readable; and it is one pass, so what was put in is never
+/// taken for a name.
 pub fn anonymised(s: &str, names: &[String], me: usize) -> String {
-    let mut out = s.replace("This machine", &p(me)).replace("this machine", &p(me));
-    // Longest names first, so a name that holds another is replaced whole.
-    let mut order: Vec<usize> = (0..names.len()).collect();
-    order.sort_by_key(|&h| std::cmp::Reverse(names[h].len()));
-    for h in order {
-        if !names[h].is_empty() && h != me {
-            out = out.replace(&names[h], &p(h));
-        }
+    let mut wanted: Vec<(&str, usize)> = vec![("This machine", me), ("this machine", me)];
+    wanted.extend(names.iter().enumerate().filter(|(h, n)| *h != me && !n.is_empty()).map(|(h, n)| (n.as_str(), h)));
+    // Longest first, so a name that holds another is replaced whole.
+    wanted.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut out = String::with_capacity(s.len());
+    let mut before = None;
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        let hit = wanted.iter().find(|(n, _)| {
+            rest.strip_prefix(n).is_some_and(|after| {
+                !(letter(before) && letter(n.chars().next()))
+                    && !(letter(n.chars().next_back()) && letter(after.chars().next()))
+            })
+        });
+        let len = match hit {
+            Some((n, h)) => {
+                out.push_str(&p(*h));
+                n.len()
+            }
+            None => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        before = rest[..len].chars().next_back();
+        rest = &rest[len..];
     }
     out
 }
@@ -884,6 +906,16 @@ mod tests {
     use super::*;
 
     const F: f64 = 1000.0 / model2::pacing::FPS;
+
+    #[test]
+    fn a_short_name_is_replaced_only_where_it_stands_alone() {
+        let names: Vec<String> = ["Alex", "a", "P1", "Sam", "Sam B"].map(String::from).to_vec();
+        let f = |s: &str| anonymised(s, &names, 0);
+        assert_eq!(f("waiting for a: late packets"), "waiting for P2: late packets");
+        assert_eq!(f("This machine waits for P1"), "P1 waits for P3");
+        assert_eq!(f("Sam B's packets, then Sam's"), "P5's packets, then P4's");
+        assert_eq!(f("Samples from Sam, caf\u{e9}"), "Samples from P4, caf\u{e9}");
+    }
 
     #[test]
     fn a_delay_change_names_the_lateness_first_and_the_held_share_after() {

@@ -39,7 +39,8 @@ impl Rig {
         let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
         let mut input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
         input.events = events;
-        let (start, facts) = (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, logo: None });
+        let (start, facts) =
+            (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, open: true, logo: None });
         let mut out = Vec::new();
         let mut drawn = self.ctx.run_ui(input, |ui| out = start.ui(ui.ctx(), &pad, &facts));
         drawn.textures_delta.clear();
@@ -112,7 +113,7 @@ impl Rig {
     /// The folder the chooser lists, and the focused row.
     fn at(&self) -> (PathBuf, String) {
         let c = self.start.chooser.as_ref().expect("the chooser is open");
-        let screen = c.screen(true);
+        let screen = c.screen();
         (c.dir.clone(), self.start.kit.focused_row(&screen).unwrap_or_default().to_string())
     }
 }
@@ -121,7 +122,7 @@ impl Rig {
 fn the_start_page_by_pad_alone() {
     let root = tmp("page");
     let mut r = Rig::new(root.clone(), true);
-    assert!(r.shows("WHERE ARE YOUR GAMES?"));
+    assert!(r.shows("Where are your games?"));
     // Look again is the second row.
     r.press(Nav::Down);
     assert_eq!(r.press(Nav::Accept), [Out::Use(Folder::Roms, Some(root.clone()))]);
@@ -148,7 +149,7 @@ fn a_folder_with_nothing_to_play_says_where_it_looked_and_lists_what_works() {
         denied: false,
     });
     r.settle();
-    assert!(r.shows("NO GAMES FOUND HERE"));
+    assert!(r.shows("No games found here"));
     assert!(r.shows("Choose another folder"));
     r.press(Nav::Down);
     r.press(Nav::Down);
@@ -187,7 +188,7 @@ fn the_choosers_moves() {
     assert_eq!(r.at().1, "d0");
     r.press(Nav::Back);
     assert!(r.start.chooser.is_none());
-    assert!(r.shows("WHERE ARE YOUR GAMES?") || r.shows("NO GAMES FOUND HERE"));
+    assert!(r.shows("Where are your games?") || r.shows("No games found here"));
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -221,7 +222,7 @@ fn stop_drops_the_scan_and_a_new_scan_takes_the_old_ones_place() {
     std::thread::sleep(QUIET);
     r.frame(&[]);
     r.frame(&[]);
-    assert!(r.shows("LOOKING FOR GAMES") && r.shows("Stop"), "nobody has polled: it is still in flight");
+    assert!(r.shows("Looking for games") && r.shows("Stop"), "nobody has polled: it is still in flight");
     r.frame(&[Nav::Back]);
     assert!(!r.start.busy() && r.start.poll(&a, false).is_none(), "stopped");
     assert!(r.start.last.is_none(), "and nothing of it is kept");
@@ -251,7 +252,7 @@ fn a_short_scan_shows_no_page_and_a_folder_for_photos_counts_no_games() {
     r.start.scan = None;
     r.start.choose(Folder::Photos, Some(&root.join("shots")), true);
     r.settle();
-    assert!(r.shows("CHOOSE THE PHOTOS FOLDER"));
+    assert!(r.shows("Choose your photos folder"));
     assert!(r.start.chooser.as_ref().is_some_and(|c| c.counts.len() == 1), "only the listed folder");
     // The last row of its own group.
     r.press(Nav::Down);
@@ -274,7 +275,9 @@ fn keys_and_mouse_do_what_the_pad_does() {
     r.settle();
     r.click("d0");
     assert_eq!(r.at().0, root.join("games"));
-    let hint = r.start.kit.text_at("Use this folder").expect("the hint is shown");
+    // The hint names what it would take: the focused row's folder.
+    let hint = r.start.kit.text_at("Use games").or_else(|| r.start.kit.text_at("Use inner"));
+    let hint = hint.expect("the hint is shown");
     assert_eq!(r.click_at(hint.center()), [Out::Use(Folder::Roms, Some(root.join("games")))]);
     // T opens a field for a path; Enter lists it, and the field goes.
     r.start.choose(Folder::Roms, Some(&root.join("games")), false);
@@ -377,4 +380,21 @@ fn a_folder_that_cannot_be_read_takes_nothing_s_place() {
     assert!(scanned(&root, true).0.is_err());
     let (out, last) = scanned(&root, false);
     assert!(out.is_ok_and(|f| !f.readable) && last == Some(root.clone()));
+}
+
+#[test]
+fn look_again_says_that_it_looked() {
+    let mut r = Rig::new(tmp("again"), false);
+    r.press(Nav::Down);
+    let out = r.press(Nav::Accept);
+    assert!(matches!(out.first(), Some(Out::Use(Folder::Roms, _))));
+    assert!(r.start.kit.painted_part("Still nothing, Today "));
+}
+
+#[test]
+fn a_drive_goes_by_its_own_name() {
+    let drive = Place { name: "Drive".into(), value: "homelab".into(), path: PathBuf::new() };
+    assert_eq!(place_words(&drive), ("homelab", "Drive"));
+    let home = Place { name: "Home".into(), value: String::new(), path: PathBuf::new() };
+    assert_eq!(place_words(&home), ("Home", ""));
 }

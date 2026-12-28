@@ -61,7 +61,31 @@ pub fn paint(
     window_w: f32,
     scale: f32,
 ) {
-    let painter = ctx.layer_painter(egui::LayerId::background());
+    paint_on(&ctx.layer_painter(egui::LayerId::background()), tex.id(), rect, pic, window_w, scale);
+}
+
+/// [`paint`] on `painter` (the launcher's channel, over its own fill).
+pub fn paint_on(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    rect: [f32; 4],
+    pic: (f32, f32),
+    window_w: f32,
+    scale: f32,
+) {
+    paint_at(painter, texture, egui::Pos2::ZERO, rect, pic, window_w, scale);
+}
+
+/// [`paint_on`] a window drawn small, its corner at `corner`.
+pub fn paint_at(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    corner: egui::Pos2,
+    rect: [f32; 4],
+    pic: (f32, f32),
+    window_w: f32,
+    scale: f32,
+) {
     let [bx, by, bw, bh] = rect;
     let s = shift(pic.1 - pic.0, bh);
     // The parts left and right of the picture, cut to the window: each panel moved out by `s`.
@@ -70,8 +94,9 @@ pub fn paint(
             continue;
         }
         let r = egui::Rect::from_min_max(egui::pos2(x0 / scale, by / scale), egui::pos2(x1 / scale, (by + bh) / scale));
+        let r = r.translate(corner.to_vec2());
         let uv = egui::Rect::from_min_max(egui::pos2((x0 + at - bx) / bw, 0.0), egui::pos2((x1 + at - bx) / bw, 1.0));
-        painter.image(tex.id(), r, uv, egui::Color32::WHITE);
+        painter.image(texture, r, uv, egui::Color32::WHITE);
     }
 }
 

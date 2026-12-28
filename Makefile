@@ -403,6 +403,10 @@ mutants: ## The link code's named mutants (tools/mutants.json: the link review's
 link-free-play-test: release ## Free play in linked play, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): a two-node race started with start presses only (no coins) on the game's own FREE PLAY setting: deterministic, differs from the same inputs without it, and over loopback a host with --free-play and a joiner without end on link-run's hashes; race pictures in out/link-free-play-test/GAME/captures (needs the ROMs; about a minute a game)
 	tools/link-free-play-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-free-play-test $(GAMES)
 
+operator-settings-test: ## The cabinet settings tables against the record each game saves when it first boots: every row reads, and the checksums sealed again are the game's (needs the ROMs; a few minutes; docs/play.md, "Cabinet settings")
+	$(LOCK_BUILD) $(CARGO) test --release -p remodel-model2 --test opsettings --no-run
+	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test --release -p remodel-model2 --test opsettings -- --ignored --nocapture
+
 link-record-test: release ## The settings records linked play writes against what the games write, manxtt, indy500, motoraid, waverunr, sgt24h, overrev and overrevb, and von, stcc, stcca, stccb and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): the checksum of each copy of the record the game saves from its test menu, the role bytes of a two-node link-run surviving in the game's own EEPROM, and a changed setting's save (docs/hw/eeprom-records.md; needs the ROMs; about 2 minutes)
 	tools/link-record-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-record-test $(GAMES)
 
@@ -489,7 +493,7 @@ pack-lint: release ## Check texture pack PACK= against the pack format, no ROM o
 	$(CAP) $(REMODEL) pack-lint $(PACK) --max-side $(MAX_SIDE) \
 		$(if $(filter command line environment,$(origin TEXDUMP)),--dump $(TEXDUMP))
 
-play: ## Play in a native window: the launcher (carousel or grid of the games, live attract previews, quick resume, saves, settings), or straight into GAME= if given; GPU, live sound, gamepads, Esc menu, save states (on the JITs; JIT=0: without them; RECOMP=1 JIT=0: recompiled code; PLAY_ARGS); PLAYERS=2..4 with GAME= (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev): that many linked machines on one split screen, one controller each (docs/play.md, "Link play")
+play: ## Play in a native window: the launcher (the games one at a time or as a wall of posters, live attract previews, quick resume, saves, settings), or straight into GAME= if given; GPU, live sound, gamepads, Esc menu, save states (on the JITs; JIT=0: without them; RECOMP=1 JIT=0: recompiled code; PLAY_ARGS); PLAYERS=2..4 with GAME= (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev): that many linked machines on one split screen, one controller each (docs/play.md, "Link play")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) $(if $(filter command line environment,$(origin GAME)),--game $(GAME)) $(if $(PLAYERS),--players $(PLAYERS)) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) $(PLAY_ARGS)
 
@@ -790,6 +794,34 @@ pack-build: release ## Build STUDIO's shippable pack from its approved images in
 pack-resolve: release ## Which of several stacked packs wins each asset and the stack's memory against the native and browser budgets: PACKS="TOP BELOW" (highest first); exit 1 when a depends or conflicts is broken
 	$(if $(PACKS),,$(error pack-resolve needs PACKS="TOP BELOW"))
 	$(CAP) $(REMODEL) pack resolve $(PACKS) $(PROJECT_ARGS)
+
+POSTERS = assets/posters
+LOOK ?= default
+.PHONY: poster-print poster-gen poster-keep ink-bezel-gen poster-titles poster-webp poster-sheets poster-record posters
+poster-print: ## Print the prompt of LOOK=default|ink|bezel ID=GAME (or a bezel's kind) and make nothing (assets/posters/POSTERS.md)
+	@python3 $(POSTERS)/tools/poster-gen.py --print $(LOOK) $(ID)
+poster-gen: ## One try each for LOOK=default|ink IDS="GAME ..." with the Codex CLI (one image call each), into out/posters/gen/
+	python3 $(POSTERS)/tools/poster-gen.py $(LOOK) $(IDS)
+poster-keep: ## Keep try N of LOOK= ID= as out/posters/keep/LOOK/ID.png and note the number of tries
+	python3 $(POSTERS)/tools/poster-gen.py --keep $(LOOK) $(ID) $(N)
+ink-bezel-gen: ## One try each of the Three inks frames IDS="KIND ..."; cut with tools/bezel-cut.sh, feather with tools/bezel-feather.sh
+	python3 $(POSTERS)/tools/poster-gen.py bezel $(IDS)
+poster-titles: ## Write titles.json (and the ink look's titles.txt) from posters.json, checking the titles' contrast
+	python3 $(POSTERS)/tools/titles.py
+poster-webp: ## Convert every kept poster to 600x900 WebP, into assets/posters and the Three inks look
+	@for f in out/posters/keep/default/*.png; do [ -e "$$f" ] || continue; $(POSTERS)/tools/poster-webp.sh "$$f" "$(POSTERS)/$$(basename $$f .png).webp"; done
+	@for f in out/posters/keep/ink/*.png; do [ -e "$$f" ] || continue; $(POSTERS)/tools/poster-webp.sh "$$f" "assets/looks/three-inks/posters/$$(basename $$f .png).webp"; done
+poster-sheets: poster-titles ## Every poster with its title at tile sizes and large: out/posters/sheet-default.html and sheet-ink.html
+	@mkdir -p out/posters
+	python3 $(POSTERS)/tools/poster-sheet.py default $(POSTERS) out/posters/sheet-default.html
+	python3 $(POSTERS)/tools/poster-sheet.py ink assets/looks/three-inks/posters out/posters/sheet-ink.html
+poster-record: ## Write PROMPTS.md (every picture's prompt) and POSTERS.md's table of ideas
+	python3 $(POSTERS)/tools/poster-record.py
+posters: poster-webp poster-sheets poster-record ## Everything after a poster is kept: WebP, titles, sheets, record
+
+.PHONY: cabinets
+cabinets: ## Redraw the launcher's cabinet drawings into assets/cabinets (tools/cabinets/CABINETS.md)
+	python3 tools/cabinets/cabs.py assets/cabinets
 
 LOOK      ?= comic
 LOOK_OUT  ?= $(OUT)/look-render

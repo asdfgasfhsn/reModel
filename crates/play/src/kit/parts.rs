@@ -8,6 +8,7 @@ use super::rows::{self, row_id};
 use super::spec::{Card, Control, Device, Entry, Group, Row, Slot};
 use super::state::Hit;
 use super::{Cx, Event, Value};
+use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui};
 
 /// The next `h` screen points of a column.
@@ -35,8 +36,9 @@ pub(super) fn heading(cx: &mut Cx, ui: &mut Ui, title: &str, first: bool, style:
     let x = r.left() + pad * cx.s;
     let base = pen.centre_baseline(line.center().y, grid::TEXT);
     pen.text(
-        &title.to_uppercase(),
-        look(grid::TEXT, Face::Semi, pen::TEXT_DIM),
+        // (A printed look's headings: its titles' cut, sentence case.)
+        &if crate::look::printed() { title.to_string() } else { title.to_uppercase() },
+        look(grid::TEXT, if crate::look::printed() { Face::Title } else { Face::Semi }, pal().text_dim),
         At::Left,
         x,
         base,
@@ -114,14 +116,14 @@ fn presets(cx: &mut Cx, ui: &mut Ui, row: &Row, cards: &[Card], at: usize) {
         let chosen = i == at;
         pen.fill(r, grid::RADIUS, pen::white(if chosen { 28 } else { 15 }));
         if chosen {
-            pen.outline(r, grid::RADIUS, 2.0, if hit.focused { pen::CYAN } else { pen::TEXT });
+            pen.outline(r, grid::RADIUS, 2.0, if hit.focused { pal().accent } else { pal().text });
         }
         // The titles start on the name edge.
         let x = r.left() + grid::NAME_PAD * s;
         let room = r.right() - 8.0 * s - x;
         pen.text(
             &card.title,
-            look(17.0, Face::Semi, pen::TEXT),
+            look(17.0, Face::Semi, pal().text),
             At::Left,
             x,
             r.top() + 26.0 * s,
@@ -130,7 +132,7 @@ fn presets(cx: &mut Cx, ui: &mut Ui, row: &Row, cards: &[Card], at: usize) {
             r,
         );
         if !card.note.is_empty() {
-            let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let l = look(grid::TEXT, Face::Regular, pal().text_dim);
             pen.text(&card.note, l, At::Left, x, r.top() + 48.0 * s, Some(room), Role::Other, r);
         }
     }
@@ -164,7 +166,7 @@ pub(super) fn button(
     over: bool,
     within: Rect,
 ) -> (f32, bool) {
-    button_in(cx, ui, id, label, left, over, within, pen::TEXT)
+    button_in(cx, ui, id, label, left, over, within, pal().text)
 }
 
 /// [`button`] with its label in `ink`.
@@ -179,20 +181,59 @@ pub(super) fn button_in(
     within: Rect,
     ink: egui::Color32,
 ) -> (f32, bool) {
+    let (w, r, resp) = button_place(cx, ui, id, label, left);
+    let hit = if cx.takes(over) { cx.st.hit(ui, &resp, false, over) } else { Hit::default() };
+    draw_button(cx, ui, label, r, resp.hovered(), hit.focused, within, ink);
+    (w, hit.accepted || hit.clicked.is_some())
+}
+
+/// [`button_in`] for the pointer alone: it takes no focus.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pointer_button(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    left: egui::Pos2,
+    within: Rect,
+    ink: egui::Color32,
+) -> (f32, bool) {
+    let (w, r, resp) = button_place(cx, ui, id, label, left);
+    draw_button(cx, ui, label, r, resp.hovered(), false, within, ink);
+    (w, resp.clicked())
+}
+
+fn button_place(cx: &mut Cx, ui: &mut Ui, id: Id, label: &str, left: egui::Pos2) -> (f32, Rect, egui::Response) {
     let s = cx.s;
-    let l = look(grid::TEXT, Face::Semi, ink);
+    let l = look(grid::TEXT, Face::Semi, pal().text);
     let w = Pen::new(ui, s, cx.log).width(label, l) + 40.0 * s;
     let r = Rect::from_min_size(left, vec2(w, grid::BUTTON_H * s));
-    let resp = ui.interact(r, id, Sense::CLICK);
-    let hit = if cx.takes(over) { cx.st.hit(ui, &resp, false, over) } else { Hit::default() };
+    (w, r, ui.interact(r, id, Sense::CLICK))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_button(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    label: &str,
+    r: Rect,
+    hovered: bool,
+    focused: bool,
+    within: Rect,
+    ink: egui::Color32,
+) {
+    let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
-    pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 26 } else { 15 }));
-    if hit.focused {
+    pen.fill(r, grid::RADIUS, pen::white(if hovered { 26 } else { 15 }));
+    if focused {
         pen.focus(r, grid::RADIUS, true);
     }
+    // (A printed focus is a solid block: its words are cut out of it.)
+    let _lit = crate::look::lit(focused);
+    let ink = if focused && crate::look::printed() { pal().text } else { ink };
+    let l = look(grid::TEXT, Face::Semi, ink);
     let base = pen.centre_baseline(r.center().y, grid::TEXT);
     pen.text(label, l, At::Centre, r.center().x, base, None, Role::Value, within.union(r));
-    (w, hit.accepted || hit.clicked.is_some())
 }
 
 /// The egui id of a Device card's button.
@@ -221,10 +262,10 @@ fn device(cx: &mut Cx, ui: &mut Ui, d: &Device) {
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.outline(card, grid::RADIUS, 1.0, pen::line());
-        let ink = |c| if grey { pen::OFF } else { c };
+        let ink = |c| if grey { pal().text_off } else { c };
         let mut base = card.top() + 27.0 * s;
-        pen.text(&info.name, look(17.0, Face::Semi, ink(pen::TEXT)), At::Left, x, base, Some(room), Role::Name, card);
-        let dim = look(grid::TEXT, Face::Regular, ink(pen::TEXT_DIM));
+        pen.text(&info.name, look(17.0, Face::Semi, ink(pal().text)), At::Left, x, base, Some(room), Role::Name, card);
+        let dim = look(grid::TEXT, Face::Regular, ink(pal().text_dim));
         for text in [info.kind.as_str(), info.used_for.as_str()].into_iter().filter(|t| !t.is_empty()) {
             base += line * s;
             pen.text(text, dim, At::Left, x, base, Some(room), Role::Other, card);
@@ -235,7 +276,7 @@ fn device(cx: &mut Cx, ui: &mut Ui, d: &Device) {
             at += pen.attention(x, base - grid::BASELINE * s, 0, card) + 8.0 * s;
         }
         let state = info.state.line();
-        let l = look(grid::TEXT, if info.state.waits() { Face::Semi } else { Face::Regular }, ink(pen::TEXT_2));
+        let l = look(grid::TEXT, if info.state.waits() { Face::Semi } else { Face::Regular }, ink(pal().text_2));
         pen.text(&state, l, At::Left, at, base, Some(card.right() - at - grid::VALUE_PAD * s), Role::Value, card);
         if let Some(what) = other {
             base += line * s;
@@ -273,6 +314,7 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
     } else {
         pen.fill(r, grid::RADIUS, pen::white(if resp.hovered() { 20 } else { 10 }));
     }
+    let _lit = crate::look::lit(hit.focused);
     let pic = Rect::from_min_size(r.min + vec2(grid::SIDE_NAME_PAD * s, 8.0 * s), vec2(96.0 * s, 72.0 * s));
     match picture {
         Some(t) => {
@@ -280,19 +322,23 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
             pen.p.image(t, pic, uv, egui::Color32::WHITE);
         }
         None => {
-            pen.fill(pic, 8.0, egui::Color32::from_rgb(20, 27, 44));
+            if crate::look::printed() && slot.saved.is_none() {
+                crate::theme::dashed(&pen.p, pic, s);
+            } else {
+                pen.fill(pic, grid::RADIUS, pal().well);
+            }
             let text = if slot.saved.is_some() { "No picture" } else { "Empty" };
-            let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let l = look(grid::TEXT, Face::Regular, pal().text_dim);
             let base = pen.centre_baseline(pic.center().y, grid::TEXT);
             pen.text(text, l, At::Centre, pic.center().x, base, None, Role::Other, pic);
         }
     }
     let x = pic.right() + grid::GAP * s;
     let room = r.right() - x - 6.0 * s;
-    pen.text(&slot.name, look(17.0, Face::Semi, pen::TEXT), At::Left, x, r.top() + 27.0 * s, None, Role::Name, r);
+    pen.text(&slot.name, look(17.0, Face::Semi, pal().text), At::Left, x, r.top() + 27.0 * s, None, Role::Name, r);
     if let Some(saved) = &slot.saved {
         for (i, text) in saved.iter().enumerate() {
-            let ink = if i == 0 { pen::TEXT_2 } else { pen::TEXT_DIM };
+            let ink = if i == 0 { pal().text_2 } else { pal().text_dim };
             let base = r.top() + (50.0 + 22.0 * i as f32) * s;
             pen.text(text, look(grid::TEXT, Face::Regular, ink), At::Left, x, base, Some(room), Role::Other, r);
         }

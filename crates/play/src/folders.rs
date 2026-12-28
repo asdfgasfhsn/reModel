@@ -340,7 +340,7 @@ pub fn places() -> Vec<Place> {
 }
 
 /// `path` as it is shown: the home folder as `~`, and no longer than `max`
-/// characters, cut from the front.
+/// characters, cut from the front at a separator where one serves.
 pub fn shown(path: &Path, max: usize) -> String {
     let home = dirs::home_dir().filter(|h| h.parent().is_some());
     let text = match home.and_then(|h| path.strip_prefix(h).ok()) {
@@ -350,7 +350,12 @@ pub fn shown(path: &Path, max: usize) -> String {
     };
     let chars: Vec<char> = text.chars().collect();
     match chars.len() > max {
-        true => format!("…{}", chars[chars.len() + 1 - max..].iter().collect::<String>()),
+        true => {
+            let tail = &chars[chars.len() + 1 - max..];
+            // (A separator at the very end leaves nothing to show.)
+            let at = tail[..tail.len() - 1].iter().position(|&c| std::path::is_separator(c)).unwrap_or(0);
+            format!("…{}", tail[at..].iter().collect::<String>())
+        }
         false => text,
     }
 }
@@ -507,6 +512,10 @@ mod tests {
     fn long_paths_are_cut_from_the_front() {
         assert_eq!(shown(Path::new("/abc/defgh"), 7), "…/defgh");
         assert_eq!(shown(Path::new("/abc"), 7), "/abc");
+        // A separator at the end is no place to cut.
+        assert_eq!(shown(Path::new("/abcdef/ghijklmnop/"), 8), "…klmnop/");
+        // Not through the middle of a folder's name.
+        assert_eq!(shown(Path::new("/abcdef/ghi/jk"), 10), "…/ghi/jk");
         if let Some(home) = dirs::home_dir() {
             assert_eq!(shown(&home, 20), "~");
         }

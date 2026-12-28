@@ -4,6 +4,7 @@
 //! (docs/play.md, "Picture styles"). The rows are [`crate::pages`]'.
 
 use super::{shading_hint, Menu, View};
+use crate::look::pal;
 use crate::settings::{GameSettings, Preset, PRESET_KEYS};
 use crate::theme;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
@@ -76,19 +77,21 @@ impl State {
                 p.rect_filled(
                     Rect::from_x_y_ranges(x - 7.0 * s..=x + 7.0 * s, vis.y_range()),
                     0.0,
-                    Color32::from_rgba_unmultiplied(34, 229, 255, 46),
+                    pal().accent_at(46),
                 );
-                p.rect_filled(Rect::from_x_y_ranges(x - 1.5 * s..=x + 1.5 * s, vis.y_range()), 0.0, theme::TEXT);
+                p.rect_filled(Rect::from_x_y_ranges(x - 1.5 * s..=x + 1.5 * s, vis.y_range()), 0.0, pal().text);
                 let c = pos2(x, vis.center().y);
-                p.circle_filled(c, 22.0 * s, theme::TEXT);
-                p.circle_stroke(c, 20.0 * s, Stroke::new(4.0 * s, theme::CYAN));
+                p.circle_filled(c, 22.0 * s, pal().text);
+                p.circle_stroke(c, 20.0 * s, Stroke::new(4.0 * s, pal().accent));
                 // (Drawn: the fonts have no small triangles.)
                 for dir in [-1.0, 1.0] {
                     let tip = c + vec2(11.0 * dir, 0.0) * s;
                     let back = c + vec2(3.0 * dir, 0.0) * s;
                     let points = vec![tip, back + vec2(0.0, -6.0) * s, back + vec2(0.0, 6.0) * s];
-                    p.add(egui::Shape::convex_polygon(points, theme::INK, Stroke::NONE));
+                    p.add(egui::Shape::convex_polygon(points, pal().ink, Stroke::NONE));
                 }
+                // (Over the game: light letters on a dark tag, in a printed look too.)
+                let _band = crate::look::band();
                 // How far right the labels drawn reach.
                 let taken = std::cell::Cell::new(f32::NEG_INFINITY);
                 let tag = |p: &egui::Painter, pos: egui::Pos2, align: Align2, text: String, colour: Color32| {
@@ -100,7 +103,7 @@ impl State {
                         rect = rect.translate(vec2(0.0, size.y + 6.0 * s));
                     }
                     taken.set(rect.right() + 8.0 * s);
-                    p.rect_filled(rect, 6.0 * s, theme::TAG_FILL);
+                    p.rect_filled(rect, theme::ROW_RADIUS * s, theme::TAG_FILL);
                     p.galley(rect.min + vec2(12.0 * s, 5.0 * s), g, colour);
                 };
                 let top = vis.top() + 14.0 * s;
@@ -109,7 +112,7 @@ impl State {
                     pos2(vis.left() + 16.0 * s, top),
                     Align2::LEFT_TOP,
                     "Before: Arcade original".into(),
-                    theme::TEXT,
+                    pal().text,
                 );
                 tag(
                     p,
@@ -119,7 +122,7 @@ impl State {
                         gpu::Filter::Off => format!("After: {}", style.label()),
                         f => format!("After: {}, {}", style.label(), f.label()),
                     },
-                    theme::CYAN_LIGHT,
+                    pal().accent_light,
                 );
             });
     }
@@ -210,9 +213,9 @@ pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     // A frame file of the player's is in use (System settings has none to ask).
     let file = view.has_frame || view.system.is_some();
     let wide = if !on {
-        Some("Frame is off")
+        Some("Bezel is off")
     } else if !file {
-        Some("No frame file")
+        Some("No bezel file")
     } else {
         None
     };
@@ -223,12 +226,12 @@ pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
         if !art {
             Some("No art found")
         } else if !on {
-            Some("Frame is off")
+            Some("Bezel is off")
         } else {
             view.no_surface_copy.then_some(LIGHT_UNAVAILABLE)
         },
         wide,
-        wide.or(hidden.then_some("No frame when wide")),
+        wide.or(hidden.then_some("No bezel when wide")),
     ]
 }
 

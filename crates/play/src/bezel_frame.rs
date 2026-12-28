@@ -527,6 +527,43 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
 }
 
+/// What the Three inks frame of a kind of game is called.
+pub fn ink_name(kind: romset::Kind) -> String {
+    let what = match kind {
+        romset::Kind::Racing => "driving",
+        romset::Kind::Fighting => "fighting",
+        romset::Kind::Shooting => "gun",
+        romset::Kind::Sports => "sport",
+    };
+    format!("{BUILT_IN}three inks {what}")
+}
+
+/// The Three inks frame for `game`: its kind of cabinet's, drawn here in the
+/// look's inks (`ink_bezel`), with no lamps and no live lighting.
+fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
+    let kind = romset::games::find(game.id).ok()?.kind;
+    let pal = crate::look::Look::ThreeInks.palette();
+    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+    let inks = crate::ink_bezel::Inks {
+        paper: rgb(pal.ground),
+        navy: rgb(pal.floor),
+        red: rgb(pal.floor_2),
+        yellow: rgb(pal.floor_line),
+    };
+    let art = crate::ink_bezel::paint(kind, inks);
+    let name = ink_name(kind);
+    let text = "lighting = off\nwide = wings\nwing = both side.png seamless\n";
+    let (sidecar, _) = Sidecar::parse(text);
+    let wings = [0, 1].map(|i| {
+        let w = sidecar.wings[i].as_ref()?;
+        Some((Tex::from_rgba(art.wing_size, &art.wing), w.inner_left, w.seamless))
+    });
+    let art = bezel::frame::from_pixels(&name, art.size, art.rgba, Some(art.window))
+        .map_err(|e| eprintln!("bezel: {name}: {e}"))
+        .ok()?;
+    Some(Frame::new(name, art, sidecar, Extras { wings, ..Extras::default() }, None))
+}
+
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
 /// that is both only once (so a skipped one is logged once).
 fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<PathBuf> {
@@ -549,6 +586,12 @@ fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<Path
 /// `dir`, else the first built-in frame that applies to the game (same scopes).
 /// Files that cannot be frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<Frame> {
+    lookup_in(dir, game, pick, crate::look::chosen())
+}
+
+/// [`lookup`] in `look`: a look's own frames stand in for the built-in ones
+/// where the player has chosen none (a pick or a file of theirs always wins).
+fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate::look::Look) -> Option<Frame> {
     // A pick of a built-in frame: used if it loads, else the automatic choice.
     if let Some(name) = pick.strip_prefix(BUILT_IN) {
         match load_built_in(name) {
@@ -570,6 +613,12 @@ pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<
                 return Some(Frame::new(name, art, sidecar, extras, gloss));
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
+        }
+    }
+    if look == crate::look::Look::ThreeInks {
+        if let Some(f) = ink_frame(game) {
+            eprintln!("bezel: {} uses {}", game.id, f.name);
+            return Some(f);
         }
     }
     for name in built_in_for(game) {
@@ -1188,6 +1237,24 @@ mod tests {
         let px = frame(w, h, win);
         let win = find_window(w, h, &px).unwrap();
         Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
+    }
+
+    /// Every kind of game has an ink frame with both its side panels, the
+    /// look's own; a file of the player's still wins.
+    #[test]
+    fn three_inks_frames_are_the_looks_own() {
+        let none = std::path::Path::new("no-bezels-here");
+        for (id, what) in [("daytona", "driving"), ("vf2", "fighting"), ("vcop", "gun"), ("waverunr", "driving")] {
+            let key = romset::scopes::GameKey::of(romset::games::find(id).unwrap());
+            let f = lookup_in(none, &key, "", crate::look::Look::ThreeInks).unwrap();
+            assert!(f.name.contains("three inks") && f.has_wings(), "{id}: {}", f.name);
+            assert_eq!(f.sidecar.lighting, Some(Lighting::Off), "{id}");
+            if id != "waverunr" {
+                assert!(f.name.ends_with(what), "{id}: {}", f.name);
+            }
+            let default = lookup_in(none, &key, "", crate::look::Look::Default).map(|f| f.name);
+            assert_ne!(Some(f.name), default, "{id}");
+        }
     }
 
     #[test]

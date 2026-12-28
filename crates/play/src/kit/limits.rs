@@ -16,7 +16,9 @@ pub const SIDE_BLOCKS: usize = 3;
 pub const SIDE_EXTRA: &str = "wheel-force";
 /// The dock.
 pub const DOCK_CELLS: usize = 6;
-pub const DOCK_TABS: usize = 6;
+/// The game page's buttons.
+const GAME_ACTIONS: usize = 5;
+const DOCK_TABS: usize = 6;
 /// Step by step.
 pub const STEPS: usize = 5;
 pub const STEP_BUTTONS: usize = 3;
@@ -101,6 +103,11 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
         let mut rows: Vec<&Row> = Vec::new();
         let at = match &screen.layout {
             Layout::Under => "under".to_string(),
+            Layout::Seats(p) => {
+                rows.extend(p.seats.iter().flat_map(|s| &s.rows));
+                many(&mut out, "players page", "seats", p.seats.len(), 4);
+                "seats".to_string()
+            }
             Layout::Start(p) => {
                 rows.extend(p.rows.iter().filter_map(super::row_of));
                 many(&mut out, "start page", "rows", rows.len(), PAGE_ROWS);
@@ -139,6 +146,15 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 let counted = rows.iter().filter(|r| r.id != SIDE_EXTRA).count();
                 many(&mut out, &at, "rows", counted, SIDE_ROWS);
                 many(&mut out, &at, "blocks", p.blocks.len(), SIDE_BLOCKS);
+                at
+            }
+            Layout::Game(g) => {
+                let at = format!("game {} tab {}", g.title, g.tab);
+                // (The version's stepper has as many choices as the title has
+                // releases; the note under it counts them.)
+                rows.extend(g.shelf.entries.iter().filter_map(super::row_of));
+                many(&mut out, &at, "buttons", g.actions.len(), GAME_ACTIONS);
+                many(&mut out, &at, "tabs", g.tabs.len(), DOCK_TABS);
                 at
             }
             Layout::Dock(d) => {

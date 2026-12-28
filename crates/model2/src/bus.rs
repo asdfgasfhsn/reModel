@@ -187,6 +187,11 @@ pub struct Model2Bus {
     pub board: Board,
     /// Where the game's sky panorama is (`Machine::sky`, `sky_ram`).
     pub(crate) sky_spec: Option<&'static romset::SkySpec>,
+    /// The game's trigger flash ([`Self::shown_tiles`]).
+    pub(crate) trigger_flash: Option<romset::games::trigger_flash::TriggerFlash>,
+    /// Leave the trigger flash out of the picture: read by nothing but
+    /// [`Self::shown_tiles`]. The player's setting, not the game's state: not in save states or hashes.
+    pub hide_trigger_flash: bool,
     mems: Vec<Mem>,
     /// Index in `mems` of the first memory-test-only RAM (the rest follow).
     test_rams: usize,
@@ -578,6 +583,8 @@ impl Model2Bus {
         Model2Bus {
             board,
             sky_spec: None,
+            trigger_flash: romset::games::trigger_flash::trigger_flash(roms.game.id),
+            hide_trigger_flash: false,
             mems,
             test_rams,
             unsaved_rams,
@@ -2041,6 +2048,30 @@ impl Model2Bus {
         &self.mems[5].data
     }
 
+    /// Whether this frame is a light-gun game's trigger flash: plane A's window
+    /// mask all 1, and the game's own counter as it is in that frame
+    /// (`romset::games::trigger_flash`). Never for a game without one.
+    pub fn trigger_flash_showing(&self) -> bool {
+        use romset::games::trigger_flash::TriggerFlash;
+        self.trigger_flash.is_some_and(|f| {
+            self.mem_read(f.counter, f.bytes) == Some(TriggerFlash::SHOWING)
+                && self.tile_ram()[crate::video::MASK_A].iter().all(|&b| b == 0xff)
+        })
+    }
+
+    /// Tile RAM as the renderers are to draw it: [`Self::tile_ram`], except
+    /// that with [`Self::hide_trigger_flash`] a flash's frame has plane A's
+    /// window mask as in the frames around it, all 0. So the scene and the
+    /// HUD show, which the game drew under the flash.
+    pub fn shown_tiles(&self) -> std::borrow::Cow<'_, [u8]> {
+        if !self.hide_trigger_flash || !self.trigger_flash_showing() {
+            return self.tile_ram().into();
+        }
+        let mut tiles = self.tile_ram().to_vec();
+        tiles[crate::video::MASK_A].fill(0);
+        tiles.into()
+    }
+
     /// Buffer RAM shared with the geometrizer and TGP: 0x00900000-0x0091FFFF.
     pub fn buffer_ram(&self) -> &[u8] {
         &self.mems[BUFFER_RAM].data
@@ -2623,6 +2654,7 @@ impl Model2Bus {
         src.sync_copro();
         self.copro_owed = 0;
         self.holds = src.holds.clone();
+        self.hide_trigger_flash = src.hide_trigger_flash;
         // Partial only if this destination was last made by these marks
         // from this source, and no other copy has taken the source's flags
         // since; else all pages count as dirty. (The destination's own
@@ -3012,6 +3044,49 @@ pub(crate) mod tests {
         }
         assert!(behind > 10 && counted > 1000, "the copro ran, behind ({behind}, {counted})");
         assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    /// The trigger flash left out: only the mask of its own frame is taken
+    /// off, in what is drawn and nowhere else; a full mask without the
+    /// game's counter (`hotd`'s story card) and a part of one (`vcop`'s
+    /// wipes) are drawn as they are, and so is another game's.
+    #[test]
+    fn a_hidden_trigger_flash_changes_only_what_is_drawn() {
+        for (game, counter, size) in [("vcop", 0x5b_1e50, 4), ("vcop2", 0x50_7200, 4), ("hotd", 0x51_ef6c, 1)] {
+            let mut b = bus(game);
+            let count =
+                |b: &mut Model2Bus, v: u8| if size == 1 { b.write8(counter, v) } else { b.write32(counter, v as u32) };
+            let fill = |b: &mut Model2Bus, v: u32| (0..0xc00).step_by(4).for_each(|o| b.write32(0x0100_c000 + o, v));
+            // The HUD's map, plane B's mask, and what follows plane A's.
+            for at in [0x0100_0100, 0x0100_cc00, 0x0100_d000] {
+                b.write32(at, 0x1234_5678);
+            }
+            fill(&mut b, !0);
+            count(&mut b, 4);
+            assert!(b.trigger_flash_showing(), "{game}");
+            assert_eq!(b.shown_tiles(), b.tile_ram(), "{game}: shown unless asked");
+            let hash = b.state_hash();
+            b.hide_trigger_flash = true;
+            let (shown, ram) = (b.shown_tiles().into_owned(), b.tile_ram());
+            assert!(shown[0xc000..0xcc00].iter().all(|&v| v == 0) && ram[0xc000..0xcc00].iter().all(|&v| v == 0xff));
+            assert!(shown[..0xc000] == ram[..0xc000] && shown[0xcc00..] == ram[0xcc00..], "{game}: the rest");
+            assert_eq!(b.state_hash(), hash, "{game}: the game's state");
+            let mut ahead = bus(game);
+            ahead.copy_from(&mut b, &mut CopyMarks::default());
+            assert!(ahead.hide_trigger_flash && ahead.shown_tiles() == shown, "{game}: run-ahead's copy");
+            // The frames after it, and a full mask that is no flash.
+            for v in [3, 1, 0] {
+                count(&mut b, v);
+                assert_eq!(b.shown_tiles(), b.tile_ram(), "{game}: counter {v}");
+            }
+            count(&mut b, 4);
+            b.write32(0x0100_c800, 0xffff_fffe);
+            assert_eq!(b.shown_tiles(), b.tile_ram(), "{game}: part of a mask");
+        }
+        let mut b = bus("bel");
+        b.hide_trigger_flash = true;
+        (0..0xc00).step_by(4).for_each(|o| b.write32(0x0100_c000 + o, !0));
+        assert_eq!(b.shown_tiles(), b.tile_ram());
     }
 
     /// Tile RAM is 1 MB, repeating through its 2 MB window (`lastbrnx`'s

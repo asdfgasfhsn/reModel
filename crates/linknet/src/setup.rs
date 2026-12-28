@@ -886,6 +886,9 @@ impl Discovery {
                 Some(delay),
             ) = (r.str(), r.str(), r.u8(), r.u8(), r.u16(), r.str(), r.u64(), r.u8())
             {
+                if game.is_empty() || !crate::mdns::seats_ok(players, max) {
+                    continue;
+                }
                 let addr = SocketAddr::new(from.ip(), port);
                 let f = Found {
                     addr,
@@ -902,7 +905,9 @@ impl Discovery {
                     broadcast: true,
                 };
                 self.seen.retain(|(o, _)| o.addr != f.addr);
-                self.seen.push((f, Instant::now()));
+                if self.seen.len() < crate::mdns::MOST_HOSTS {
+                    self.seen.push((f, Instant::now()));
+                }
             }
         }
         self.seen.retain(|(_, t)| t.elapsed() < Duration::from_millis(1800));

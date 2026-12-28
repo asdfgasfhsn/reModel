@@ -137,6 +137,8 @@ Guides:
 - [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
 - [docs/ui-kit.md](docs/ui-kit.md): for contributors, the kit settings screens and in-game menus are built from.
+- [docs/launcher-looks.md](docs/launcher-looks.md): for contributors, the specification for the launcher's looks (not all built). [tools/cabinets/CABINETS.md](tools/cabinets/CABINETS.md) is how the cabinet drawings are made.
+- [assets/posters/POSTERS.md](assets/posters/POSTERS.md): for contributors, how a game's posters are made, with every prompt in [PROMPTS.md](assets/posters/PROMPTS.md).
 - [docs/replay.md](docs/replay.md): recording a played session (`make record`) and replaying it exactly without a window (`make replay`), to check that emulation changes leave real play alone.
 - [docs/web.md](docs/web.md): the browser build.
 - [site/README.md](site/README.md): the promo website, how it is built from your ROMs and published.
@@ -207,5 +209,5 @@ doesn't buy anything extra: there are no paid builds or perks.
 
 MIT for reModel's own code ([LICENSE](LICENSE)). `make dist` and `make web`
 also ship `THIRD-PARTY-NOTICES.txt` for the crates they link and the
-player's bundled fonts, Inter and Exo 2 under the SIL OFL (`tools/notices.py`). Game software and data remain the property of their
+player's bundled fonts, Inter and Saira Semi Condensed under the SIL OFL (`tools/notices.py`). Game software and data remain the property of their
 respective owners.

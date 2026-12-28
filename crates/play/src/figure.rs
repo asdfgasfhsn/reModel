@@ -8,13 +8,15 @@
 //! (`place_labels`). To check the parts by eye: `parts_over_the_art`.
 
 use crate::controls::PadStyle;
+use crate::kit::marks::{draw_labels, highlight};
+use crate::look::pal;
 use crate::theme;
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke};
 use romset::bindings::Input;
 use romset::{PadAxis, PadButton};
 
 /// The labels' size.
-const TEXT_SIZE: f32 = 16.0;
+pub(crate) const TEXT_SIZE: f32 = 16.0;
 
 /// A picture on the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +54,20 @@ impl Art {
             Art::Wheel => include_bytes!("../assets/controls/art-W.webp"),
             Art::Twin => include_bytes!("../assets/controls/art-T.webp"),
             Art::Arcade => include_bytes!("../assets/controls/art-S.webp"),
+        }
+    }
+
+    /// The same object drawn for a printed look, in cream and navy on real
+    /// transparency: the same canvas, outline and part places, so the crop
+    /// and the measured parts serve both.
+    pub fn printed_bytes(self) -> &'static [u8] {
+        match self {
+            Art::PadOffset => include_bytes!("../assets/controls/three-inks/pad-1.webp"),
+            Art::PadSide => include_bytes!("../assets/controls/three-inks/pad-2.webp"),
+            Art::Gun => include_bytes!("../assets/controls/three-inks/art-G.webp"),
+            Art::Wheel => include_bytes!("../assets/controls/three-inks/art-W.webp"),
+            Art::Twin => include_bytes!("../assets/controls/three-inks/art-T.webp"),
+            Art::Arcade => include_bytes!("../assets/controls/three-inks/art-S.webp"),
         }
     }
 
@@ -101,8 +117,12 @@ impl Art {
 /// The art as an image for a texture. The originals are drawn on pure
 /// black: that becomes see-through (a pixel's brightness is its opacity,
 /// its colour premultiplied), so the picture sits on the card, glow and
-/// all.
+/// all. A printed look has pictures of its own, taken as they are: their
+/// navy lines are dark and must stay solid.
 pub fn load(art: Art) -> Option<egui::ColorImage> {
+    if crate::look::printed() {
+        return crate::art::decode(art.printed_bytes());
+    }
     let img = crate::art::decode(art.bytes())?;
     let pixels = img
         .pixels
@@ -427,7 +447,7 @@ pub struct Placed {
 
 impl Placed {
     /// Where the leader line turns to its part.
-    fn stub(&self, s: f32) -> Pos2 {
+    pub(crate) fn stub(&self, s: f32) -> Pos2 {
         match self.side {
             Side::Left => self.from + vec2(14.0 * s, 0.0),
             Side::Right => self.from - vec2(14.0 * s, 0.0),
@@ -540,7 +560,7 @@ pub fn axis_buttons(a: PadAxis) -> &'static [PadButton] {
 
 /// `text` cut short with "…" to fit `w`.
 pub fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
-    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), theme::TEXT).size().x;
+    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), pal().text).size().x;
     if wide(text) <= w {
         return text.to_string();
     }
@@ -553,71 +573,6 @@ pub fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
 
 pub fn semibold(s: f32, size: f32) -> FontId {
     FontId::new(size * s, theme::semibold())
-}
-
-/// The picture's lit part: a faint outline for any with an action, the
-/// focused action's glowing.
-pub fn highlight(p: &Painter, art: Art, at: Rect, sp: &Spot, lit: bool, s: f32) {
-    let c = art.point(at, sp.x, sp.y);
-    let c4 = art.crop();
-    let size = vec2(sp.w * at.width() / (c4[2] - c4[0]), sp.h * at.height() / (c4[3] - c4[1]));
-    let rect = Rect::from_center_size(c, size + vec2(6.0, 6.0) * s);
-    let radius =
-        (rect.width().min(rect.height()) / 2.0).min(if (size.x - size.y).abs() < 1.0 { 999.0 } else { 14.0 * s });
-    let (fill, stroke) = if lit {
-        (Color32::from_rgba_unmultiplied(34, 229, 255, 70), Stroke::new(3.5 * s, theme::CYAN))
-    } else {
-        (
-            Color32::from_rgba_unmultiplied(34, 229, 255, 18),
-            Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 120)),
-        )
-    };
-    match sp.shape {
-        Shape::Round => {
-            if lit {
-                p.rect_stroke(
-                    rect.expand(5.0 * s),
-                    radius + 5.0 * s,
-                    Stroke::new(6.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)),
-                    egui::StrokeKind::Outside,
-                );
-            }
-            p.rect_filled(rect, radius, fill);
-            p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
-        }
-        Shape::Ring => {
-            let r = rect.width() / 2.0 - 2.0 * s;
-            if lit {
-                p.circle_stroke(c, r, Stroke::new(12.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)));
-            }
-            p.circle_stroke(c, r, stroke);
-        }
-    }
-}
-
-/// The labels beside a picture and their leader lines.
-pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
-    for pl in placed {
-        let tag = &tags[pl.index];
-        let colour = if tag.lit { theme::CYAN } else { Color32::from_rgba_unmultiplied(34, 229, 255, 110) };
-        let stub = pl.stub(s);
-        let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
-        p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
-        p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
-        let font = semibold(s, TEXT_SIZE);
-        let ink = match (tag.lit, tag.set) {
-            (true, _) => theme::TEXT,
-            (_, true) => theme::TEXT_2,
-            _ => theme::TEXT_DIM,
-        };
-        let text = fit(p, &tag.text, &font, pl.label.width() - 4.0 * s);
-        let (align, at) = match pl.side {
-            Side::Left => (Align2::RIGHT_CENTER, pos2(pl.label.right() - 2.0 * s, pl.label.center().y)),
-            Side::Right => (Align2::LEFT_CENTER, pos2(pl.label.left() + 2.0 * s, pl.label.center().y)),
-            Side::Above => (Align2::CENTER_CENTER, pl.label.center()),
-        };
-        p.text(at, align, text, font, ink);
-    }
 }
 
 /// Where the keyboard picture goes in `area`.
@@ -646,21 +601,18 @@ pub fn keyboard_picture(p: &Painter, area: Rect, s: f32, mark: impl Fn(&str) -> 
             Rect::from_min_size(whole.min + vec2(cap.x * u, cap.row as f32 * u), vec2(cap.w * u, u)).shrink(2.5 * s);
         let KeyMark { lit, clash, bound } = mark(cap.code);
         let (fill, ink, stroke) = if lit {
-            (theme::CYAN, theme::INK, Stroke::NONE)
+            (pal().accent, pal().ink, Stroke::NONE)
         } else if clash {
-            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), theme::YELLOW, Stroke::new(2.0 * s, theme::YELLOW))
+            (Color32::from_rgba_unmultiplied(255, 210, 63, 40), pal().yellow, Stroke::new(2.0 * s, pal().yellow))
         } else if bound {
-            (
-                Color32::from_rgba_unmultiplied(34, 229, 255, 60),
-                theme::TEXT,
-                Stroke::new(1.5 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 150)),
-            )
+            (pal().accent_at(60), pal().text, Stroke::new(1.5 * s, pal().accent_at(150)))
         } else {
-            (Color32::from_rgb(34, 42, 64), theme::TEXT_DIM, Stroke::NONE)
+            (Color32::from_rgb(34, 42, 64), pal().text_dim, Stroke::NONE)
         };
-        p.rect_filled(rect, 7.0 * s, fill);
+        let fill = if lit || clash || bound { fill } else { crate::look::blank(fill) };
+        p.rect_filled(rect, 4.0 * s, fill);
         if stroke != Stroke::NONE {
-            p.rect_stroke(rect, 7.0 * s, stroke, egui::StrokeKind::Inside);
+            p.rect_stroke(rect, 4.0 * s, stroke, egui::StrokeKind::Inside);
         }
         let font = semibold(s, TEXT_SIZE);
         let text = cap_text(cap.code);
@@ -699,7 +651,7 @@ pub struct Figure {
 /// Text under a picture, two rows at most.
 fn line(p: &Painter, text: String, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
     let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
-    let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_DIM, width);
+    let mut job = egui::text::LayoutJob::simple(text, font, pal().text_dim, width);
     job.wrap.max_rows = 2;
     p.layout_job(job)
 }
@@ -756,7 +708,7 @@ impl Figure {
         };
         // Room beside the picture for the labels, a third of the width at most.
         let font = semibold(s, TEXT_SIZE);
-        let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), theme::TEXT).size().x;
+        let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), pal().text).size().x;
         // The arcade stick's buttons have theirs above it.
         let above = |m: &&Mark| matches!(m.part, Part::Arcade(ArcadePart::Button(_)));
         let widest = self.marks.iter().filter(|m| !above(m)).map(width).fold(0.0, f32::max);
@@ -817,7 +769,7 @@ impl Figure {
         let loose = (!self.loose.is_empty()).then(|| self.loose_line(p, width, s));
         let mut y = 8.0;
         for g in note.into_iter().chain(loose) {
-            p.galley(laid.line.min + vec2(0.0, y * s), g, theme::TEXT_DIM);
+            p.galley(laid.line.min + vec2(0.0, y * s), g, pal().text_dim);
             y += Self::NOTE_H;
         }
     }
@@ -835,6 +787,23 @@ mod tests {
             assert_eq!(img.pixels[0].a(), 0, "{art:?}: the black corner is clear");
             assert!(img.pixels.iter().any(|p| p.a() > 200), "{art:?}: has a body");
         }
+    }
+
+    #[test]
+    fn a_printed_look_has_pictures_of_its_own() {
+        for art in Art::ALL {
+            let img = crate::art::decode(art.printed_bytes()).unwrap_or_else(|| panic!("{art:?}"));
+            assert_eq!(img.size, [1024, 683], "{art:?}");
+            assert_eq!(img.pixels[0].a(), 0, "{art:?}: the corner is clear");
+            // (A part's middle is solid: navy ink is not see-through.)
+            for s in spots(art) {
+                let (x, y) = s.pin();
+                let at = (y * 683.0) as usize * 1024 + (x * 1024.0) as usize;
+                assert!(img.pixels[at].a() > 200, "{art:?} {:?}", s.part);
+            }
+        }
+        let total: usize = Art::ALL.iter().map(|a| a.printed_bytes().len()).sum();
+        assert!(total < 1_000_000, "{total} bytes");
     }
 
     #[test]
@@ -973,8 +942,8 @@ mod tests {
     #[ignore = "writes pictures: FIGURE_OUT=DIR"]
     fn parts_over_the_art() {
         let dir = std::env::var("FIGURE_OUT").expect("FIGURE_OUT: the folder to write to");
-        for art in Art::ALL {
-            let img = crate::art::decode(art.bytes()).unwrap();
+        for (art, printed) in Art::ALL.into_iter().flat_map(|a| [(a, false), (a, true)]) {
+            let img = crate::art::decode(if printed { art.printed_bytes() } else { art.bytes() }).unwrap();
             let [w, h] = img.size;
             let mut px: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
             let mut dot = |x: f32, y: f32, c: [u8; 3]| {
@@ -994,7 +963,8 @@ mod tests {
                 let (x, y) = s.pin();
                 (0..100).for_each(|i| dot(x + (i % 10) as f32 / 1536.0, y + (i / 10) as f32 / 1024.0, [255, 60, 60]));
             }
-            std::fs::write(format!("{dir}/{art:?}.png"), png::encode_rgba(w, h, &px)).unwrap();
+            let ink = if printed { "-ink" } else { "" };
+            std::fs::write(format!("{dir}/{art:?}{ink}.png"), png::encode_rgba(w, h, &px)).unwrap();
         }
     }
 }

@@ -83,8 +83,9 @@ impl Preset {
 
 /// The rows a preset describes the picture by: a preset matches when all
 /// of them are what it sets. Changing one of them under a preset makes it
-/// Custom.
-pub const PICTURE_KEYS: [&str; 15] = [
+/// Custom. (The texture pack is not one: it is the player's own, and a
+/// style neither turns it off nor becomes Custom by it.)
+pub const PICTURE_KEYS: [&str; 14] = [
     "aa",
     "temporal",
     "stipple",
@@ -93,7 +94,6 @@ pub const PICTURE_KEYS: [&str; 15] = [
     "crease",
     "shading_fine",
     "shading_balance",
-    "pack",
     "tex_filter",
     "materials",
     "materials_relief",
@@ -104,7 +104,7 @@ pub const PICTURE_KEYS: [&str; 15] = [
 
 /// The rows choosing a preset sets: the picture's, smooth motion and
 /// run-ahead (the last two don't count against a preset matching).
-pub const PRESET_KEYS: [&str; 17] = [
+pub const PRESET_KEYS: [&str; 16] = [
     "aa",
     "temporal",
     "stipple",
@@ -113,7 +113,6 @@ pub const PRESET_KEYS: [&str; 17] = [
     "crease",
     "shading_fine",
     "shading_balance",
-    "pack",
     "tex_filter",
     "materials",
     "materials_relief",
@@ -375,6 +374,10 @@ pub struct GameSettings {
     /// (`gpu::Quality::table_black`), where they are a clean ramp over one.
     /// On by default; off is the tables as they are. Not part of a style.
     pub table_black: bool,
+    /// Show a light-gun game's white flash on a shot, as the arcade does
+    /// (`romset::games::trigger_flash`; `Model2Bus::hide_trigger_flash`). Not
+    /// part of a style.
+    pub trigger_flash: bool,
     /// The look (`model2::look`, `gpu::Renderer::set_look`): ink outlines,
     /// toon lighting and halftone, from the texture pack's `look.txt` when
     /// the pack is on and has one, else `<data dir>/<set>/look.txt`, else
@@ -456,6 +459,7 @@ impl Default for GameSettings {
             gamma: 100,
             black_level: 0,
             table_black: true,
+            trigger_flash: true,
             look: false,
             look_tuning: Default::default(),
             geo_chip: false,
@@ -475,7 +479,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 73] = [
+pub const KEYS: [&str; 74] = [
     "preset",
     "wide",
     "bezel",
@@ -519,6 +523,7 @@ pub const KEYS: [&str; 73] = [
     "gamma",
     "black_level",
     "table_black",
+    "trigger_flash",
     "look",
     "look_tuning",
     "sfx_db",
@@ -619,6 +624,7 @@ impl GameSettings {
             "gamma" => format!("{:.2}", self.gamma as f32 / 100.0),
             "black_level" => self.black_level.to_string(),
             "table_black" => self.table_black.to_string(),
+            "trigger_flash" => self.trigger_flash.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
             "geo" => if self.geo_chip { "chip" } else { "native" }.to_string(),
@@ -748,6 +754,7 @@ impl GameSettings {
                 .map(|n| self.black_level = n)
                 .is_some(),
             "table_black" => flag(v).map(|x| self.table_black = x).is_some(),
+            "trigger_flash" => flag(v).map(|x| self.trigger_flash = x).is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
             "link_layout" => crate::link::Layout::parse(v).map(|x| self.link_layout = x).is_some(),
@@ -1059,7 +1066,7 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 14] = [
+pub const GLOBAL_KEYS: [&str; 20] = [
     "player_name",
     "scope",
     "show_hacks",
@@ -1068,6 +1075,12 @@ pub const GLOBAL_KEYS: [&str; 14] = [
     "recent",
     "fullscreen",
     "view",
+    "launcher",
+    "launcher_look",
+    "horizon",
+    "motion",
+    "startup",
+    "menu_sounds",
     "overlay",
     "overlay_corner",
     "vrr",
@@ -1106,8 +1119,22 @@ pub struct Settings {
     /// and `WGPU_BACKEND` come first; a start that died in the driver
     /// saves the one that worked (docs/play.md, "Startup crash").
     pub gpu_backend: Option<crate::gpustart::Backend>,
-    /// The launcher's view (carousel or grid), kept for next time.
-    pub launcher_view: crate::library::ViewMode,
+    /// The launcher's view (one game or all of them), kept for next time.
+    pub launcher_view: Option<crate::library::ViewMode>,
+    /// The launcher's and menus' look (`launcher_look = default|three-inks`): System
+    /// settings.
+    pub look: crate::look::Look,
+    /// Whether the launcher's horizon moves (`horizon = moving|still|off`):
+    /// System settings.
+    pub horizon: crate::horizon::Setting,
+    /// Whether the menus move (`motion = system|full|reduced`): System settings.
+    pub motion: crate::kit::motion::Choice,
+    /// Whether a start covers the board's own screens (`startup =
+    /// covered|shown`): System settings.
+    pub startup: crate::starting::Setting,
+    /// Whether the launcher and menus make their sounds (`menu_sounds =
+    /// false` turns them off).
+    pub menu_sounds: bool,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
     /// `<data dir>/<set>/texpack/`): System settings, Folders.
     pub packs_root: Option<PathBuf>,
@@ -1143,6 +1170,8 @@ pub struct Settings {
     kept: keep::Kept,
     /// The folder the files are in, for tests; None: the data folder.
     root: Option<PathBuf>,
+    /// There was no settings file: this is a first start.
+    pub fresh: bool,
 }
 
 impl Default for Settings {
@@ -1151,11 +1180,17 @@ impl Default for Settings {
             rom: default_rom(),
             game: "topskatr".into(),
             recent: Vec::new(),
-            fullscreen: false,
+            fullscreen: true,
+            fresh: false,
             overlay: Default::default(),
             vrr: false,
             gpu_backend: None,
             launcher_view: Default::default(),
+            look: Default::default(),
+            horizon: Default::default(),
+            motion: Default::default(),
+            startup: Default::default(),
+            menu_sounds: true,
             packs_root: None,
             photos_root: None,
             player_name: linknet::default_name(),
@@ -1365,6 +1400,15 @@ pub fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
+/// `v` as written after "=": in quotes of its own where the reader would
+/// take `v`'s for quotes round it (a name in quote marks).
+fn quoted(v: &str) -> std::borrow::Cow<'_, str> {
+    match v.as_bytes() {
+        [q @ (b'"' | b'\''), .., e] if q == e => format!("\"{v}\"").into(),
+        _ => v.into(),
+    }
+}
+
 fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -1533,8 +1577,11 @@ impl Settings {
 
     /// Saved settings, or the defaults.
     pub fn load() -> Settings {
-        let text = std::fs::read_to_string(path()).unwrap_or_default();
-        let s = Settings::parse(&text);
+        let read = std::fs::read_to_string(path());
+        let fresh = read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let text = read.unwrap_or_default();
+        let mut s = Settings::parse(&text);
+        s.fresh = fresh;
         s.kept.read(&path(), s.held(&text));
         s.use_folders();
         s
@@ -1560,7 +1607,16 @@ impl Settings {
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
-                "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
+                // (The old launcher's grid opens the Library, its carousel Showcase.)
+                "view" if v == "grid" => s.launcher_view = Some(crate::library::ViewMode::Wall),
+                "view" => s.launcher_view = Some(crate::library::ViewMode::parse(v).unwrap_or_default()),
+                // (The old choice of launcher: taken out by the next save.)
+                "launcher" => {}
+                "launcher_look" => s.look = crate::look::Look::parse(v).unwrap_or_default(),
+                "horizon" => s.horizon = crate::horizon::Setting::parse(v).unwrap_or_default(),
+                "motion" => s.motion = crate::kit::motion::Choice::parse(v).unwrap_or_default(),
+                "startup" => s.startup = crate::starting::Setting::parse(v).unwrap_or_default(),
+                "menu_sounds" => s.menu_sounds = v != "false",
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
                 "packs_root" if !v.is_empty() => s.packs_root = Some(PathBuf::from(v)),
@@ -1599,14 +1655,17 @@ impl Settings {
 
     fn text(&self) -> String {
         let mut text = format!(
-            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nview = {}\nplayer_name = {}\n",
+            "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nplayer_name = {}\n",
             self.rom.display(),
             self.game,
             self.recent.join(","),
             self.fullscreen,
-            self.launcher_view.name(),
-            self.player_name,
+            quoted(&self.player_name),
         );
+        // (Only once there has been a view: a new library opens on all of it.)
+        if let Some(view) = self.launcher_view {
+            text += &format!("view = {}\n", view.name());
+        }
         // Only what is not the default.
         let default = crate::overlay::Setting::default();
         if self.overlay.mode != default.mode {
@@ -1614,6 +1673,21 @@ impl Settings {
         }
         if self.overlay.corner != default.corner {
             text += &format!("overlay_corner = {}\n", self.overlay.corner.name());
+        }
+        if self.look != Default::default() {
+            text += &format!("launcher_look = {}\n", self.look.name());
+        }
+        if self.horizon != Default::default() {
+            text += &format!("horizon = {}\n", self.horizon.name());
+        }
+        if self.motion != Default::default() {
+            text += &format!("motion = {}\n", self.motion.name());
+        }
+        if self.startup != Default::default() {
+            text += &format!("startup = {}\n", self.startup.name());
+        }
+        if !self.menu_sounds {
+            text += "menu_sounds = false\n";
         }
         if self.vrr {
             text += "vrr = true\n";
@@ -1658,7 +1732,9 @@ impl Settings {
         if self.no_write {
             return Ok(());
         }
-        self.kept.write(&self.at("play-settings.txt"), &self.entries(), named, &self.text(), |_| false, None)
+        // `launcher` chose the old launcher's style: named, so a save drops it.
+        let named = [named, &["launcher"]].concat();
+        self.kept.write(&self.at("play-settings.txt"), &self.entries(), &named, &self.text(), |_| false, None)
     }
 
     /// A file in the folder the settings are kept in.
@@ -2675,8 +2751,9 @@ mod tests {
         {
             assert_eq!(Settings::parse(&format!("fullscreen={v}")).fullscreen, want, "{v:?}");
         }
-        assert!(!Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
-        assert!(!Settings::parse("").fullscreen && !Settings::parse("\r\n\r\n=\n==\n").fullscreen);
+        // With no such line a player starts full screen (a new install).
+        assert!(Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
+        assert!(Settings::parse("").fullscreen && Settings::parse("\r\n\r\n=\n==\n").fullscreen);
     }
 
     /// Variable refresh is player-wide and off by default: old files load
@@ -3059,6 +3136,16 @@ mod tests {
         (v.materials, v.materials_relief) = (false, gpu::Relief::default());
         edit_quietly(&mut s, "x", &v, true);
         assert!(!s.defaults.contains_key("materials") && !s.defaults.contains_key("materials_relief"));
+    }
+
+    #[test]
+    fn the_texture_pack_and_the_style_leave_each_other_alone() {
+        let mut v = GameSettings::default();
+        v.apply_preset(Preset::Sharp, None);
+        v.pack = true;
+        assert_eq!(v.clone().settled(None).preset, Preset::Sharp);
+        v.apply_preset(Preset::Comic, None);
+        assert!(v.pack);
     }
 
     #[test]
@@ -3446,6 +3533,11 @@ mod tests {
         assert_eq!(Settings::parse(&s.text()).player_name, "Sam");
         // Not a game setting: it does not leak into the defaults for all games.
         assert!(!Settings::parse(&s.text()).defaults.contains_key("player_name"));
+        // The reader takes a value's own quotes off: a name's are kept.
+        for name in ["'Ace'", "\"Ace\"", "\"", "'"] {
+            s.player_name = name.into();
+            assert_eq!(Settings::parse(&s.text()).player_name, name);
+        }
         // A hand-edited name is cleaned like a typed one; an empty one is the default.
         assert_eq!(Settings::parse("player_name =   A very long name indeed  \n").player_name, "A very long name");
         assert_eq!(Settings::parse("player_name =\n").player_name, linknet::default_name());
@@ -3455,13 +3547,31 @@ mod tests {
     fn the_launcher_view_is_kept() {
         use crate::library::ViewMode;
         let mut s = Settings::default();
-        assert_eq!(s.launcher_view, ViewMode::Carousel);
-        s.launcher_view = ViewMode::Grid;
-        assert!(s.text().contains("view = grid"));
-        assert_eq!(Settings::parse(&s.text()).launcher_view, ViewMode::Grid);
-        // A file without it, or with a name it doesn't know, is the carousel.
-        assert_eq!(Settings::parse("rom = x\n").launcher_view, ViewMode::Carousel);
-        assert_eq!(Settings::parse("view = list\n").launcher_view, ViewMode::Carousel);
+        assert_eq!(s.launcher_view, None);
+        assert!(!s.text().contains("view = "));
+        s.launcher_view = Some(ViewMode::Wall);
+        assert!(s.text().contains("view = wall"));
+        assert_eq!(Settings::parse(&s.text()).launcher_view, Some(ViewMode::Wall));
+        assert_eq!(Settings::parse("rom = x\n").launcher_view, None);
+    }
+
+    /// A file from the carousel and grid launcher loads, opens the view most
+    /// like the one it chose and loses the old keys when next saved.
+    #[test]
+    fn a_classic_launcher_s_file_opens_the_nearest_view_and_is_cleaned_by_a_save() {
+        use crate::library::ViewMode;
+        for (view, opens) in [("carousel", ViewMode::Channels), ("grid", ViewMode::Wall)] {
+            let dir = std::env::temp_dir().join(format!("remodel-old-launcher-{view}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("play-settings.txt"), format!("launcher = classic\nview = {view}\n")).unwrap();
+            let s = Settings::for_test_in(&dir);
+            assert_eq!(s.launcher_view, Some(opens), "{view}");
+            s.save();
+            let text = std::fs::read_to_string(dir.join("play-settings.txt")).unwrap();
+            assert!(!text.contains("launcher"), "{text}");
+            assert_eq!(Settings::parse(&text).launcher_view, Some(opens), "{text}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

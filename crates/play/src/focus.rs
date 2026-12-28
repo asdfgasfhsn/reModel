@@ -6,6 +6,7 @@
 //! frame before.
 
 use crate::launcher::Nav;
+use crate::look::pal;
 use egui::{Id, Rect, Response};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,7 +95,7 @@ impl Focus {
     pub fn scroll_area(&self, salt: &str) -> List {
         let area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
         let area = if self.on.is_none() { area.vertical_scroll_offset(0.0) } else { area };
-        List(area, salt.to_string(), false, crate::theme::PANEL_FILL)
+        List(area, salt.to_string(), false, pal().panel)
     }
 
     /// The focused widget.

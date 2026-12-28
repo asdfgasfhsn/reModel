@@ -59,6 +59,16 @@ fn draw(gpu: &Gpu, scene: &Scene, (w, h): (u32, u32)) -> Vec<u8> {
     let mut kit = kit(scene);
     let texture = ctx.load_texture("kit-picture", picture(), egui::TextureOptions::LINEAR);
     kit.set_picture(PICTURE, texture.id());
+    let _own: Vec<egui::TextureHandle> = scene
+        .art
+        .iter()
+        .map(|(id, image, aspect)| {
+            let t = ctx.load_texture("own", (**image).clone(), egui::TextureOptions::LINEAR);
+            let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            kit.set_picture_part(*id, t.id(), all, *aspect);
+            t
+        })
+        .collect();
     // (Held while it draws.)
     let _art = scene.figure.clone().map(|f| {
         let image = f.art.and_then(crate::figure::load);
@@ -209,13 +219,32 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
             source: crate::kit::Source::Keys,
             armed: None,
             typing: None,
+            board: None,
             open: None,
             toasts: Vec::new(),
             figure: None,
+            front: None,
+            art: Vec::new(),
         })
     };
     let scenes = &move || -> Vec<Scene> {
-        scenes().into_iter().chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
+        let covers = crate::launcher::cover_samples().into_iter().chain(crate::launcher::cover_tab_samples()).map(
+            |(name, screen, art)| Scene {
+                focus: in_use(&screen),
+                name,
+                screen,
+                source: crate::kit::Source::Pad,
+                armed: None,
+                typing: None,
+                board: None,
+                open: None,
+                toasts: Vec::new(),
+                figure: None,
+                front: None,
+                art,
+            },
+        );
+        scenes().into_iter().chain(covers).chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
     };
     if scenes().is_empty() {
         return Err("no scene matches".into());
@@ -228,6 +257,17 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     })
 }
 
+/// The card of the game page's shelf that says it is in use.
+fn in_use(screen: &crate::kit::Screen) -> Option<egui::Id> {
+    let crate::kit::Layout::Game(g) = &screen.layout else { return None };
+    g.shelf.entries.iter().find_map(|e| match e {
+        crate::kit::spec::Entry::Slot(s) if s.saved.as_ref().is_some_and(|l| l[0] == "In use") => {
+            Some(crate::kit::parts::slot_id(&s.id))
+        }
+        _ => None,
+    })
+}
+
 /// Every scene at one size, and their sheet.
 fn one_size(
     gpu: &Gpu,
@@ -235,6 +275,8 @@ fn one_size(
     dir: &Path,
     size: (u32, u32),
 ) -> Result<usize, String> {
+    // (A look is the drawing thread's own.)
+    crate::look::apply(crate::look::chosen());
     let folder = dir.join(format!("{}x{}", size.0, size.1));
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let scenes = scenes();
@@ -255,6 +297,10 @@ fn one_size(
 fn write_gallery() {
     let dir = std::env::var("KIT_OUT").expect("KIT_OUT: the folder to write to");
     let only = std::env::var("KIT_SCENE").ok().filter(|n| !n.is_empty());
+    // (The other look, when asked: KIT_LOOK=three-inks.)
+    if std::env::var("KIT_LOOK").is_ok_and(|v| v == "three-inks") {
+        crate::look::choose(crate::look::Look::ThreeInks);
+    }
     let n = render(Path::new(&dir), only.as_deref()).expect("the gallery");
     println!("kit gallery: {n} pictures and a sheet per size in {dir}");
 }

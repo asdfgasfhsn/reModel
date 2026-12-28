@@ -32,7 +32,7 @@ picture. Details: ["Screen"](#screen), below.
 
 ### The operator (test) menu
 
-Choose **Operator menu** (Esc menu > Settings > Game), press **Select + X** twice on a
+Choose **Test menu** (Esc menu > Game settings > Cabinet), press **Select + X** twice on a
 pad, or press **F2** (the cabinet's Test switch) in the attract screens.
 A bar along the bottom says how to move in it: on a pad d-pad down is
 Next, A is Choose and B is Done; on the keyboard F1 (Service) moves and
@@ -42,7 +42,7 @@ sessions. Details, the games that differ, and what not to change:
 
 ### Back to factory settings
 
-**Factory settings** (Esc menu > Settings > Game; it asks first) puts the game's own settings and records back to how it left the
+**Factory settings** (Esc menu > Game settings > Cabinet; it asks first) puts the game's own settings and records back to how it left the
 factory and restarts it. Save slots, controls and reModel's settings are
 kept. Details: ["Factory settings"](#factory-settings).
 
@@ -56,19 +56,20 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Esc menu > Report a problem** (in the launcher: Settings >
-System > Report a problem) gathers what a report needs into one zip
+**Settings > System > Report a problem** (from the Esc menu or the
+launcher) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
-   Sound, Controls or input, Something else. The choice fills in "What kind
-   of problem" on GitHub and decides which optional files start ticked
-   (crash or freeze: the dumps; slow: the last perf log; picture: a picture
-   of the game's frame; controls: the controller check, which it runs first).
-2. **What goes in the report**: each file with its size, a **View** that
-   shows the exact text that goes into the zip, and a switch. `play.log`
-   and `system.txt` are always in. Files that do not exist on this machine
-   are listed greyed.
+   Sound, Controls or input, Something else; choosing one goes on. The choice
+   fills in "What kind of problem" on GitHub and decides which optional files
+   start in (crash or freeze: the dumps; slow: the last perf log; picture: a
+   picture of the game's frame; controls: the controller check, which it runs
+   first).
+2. **What goes in the report**: a row for each file; A leaves an optional one
+   out or puts it back. `play.log` and `system.txt` are always in, and files
+   that do not exist on this machine say "None". **Read it all** shows the
+   exact text that goes into the zip, file by file (Close comes back).
 3. **Report saved**: `<data>/reports/report-GAME-YYYYMMDD-HHMMSS.zip`
    (`report-launcher-...` from the launcher). **Open GitHub issue** opens
    the browser on the bug form with `version`, `kind`, `game`, `os`,
@@ -89,7 +90,7 @@ person files the report and attaches the file. In the zip:
 | `play.log`, `play.prev.log` | the last two sessions' logs (the last 3 MB of each) |
 | `crash.dmp`, `hang.dmp` | Windows only, if present; binary and **not redacted**: a dump holds memory, paths and the user name |
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
-| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
+| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never in to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
 | `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns; then how many redraws came late and why, the twelve worst and the twelve slowest frames to emulate ("Late redraws in a report", below) (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
@@ -97,7 +98,7 @@ person files the report and attaches the file. In the zip:
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
 
 Every text file has the home folder and the user name replaced with `~`
-before it is written (View shows the result and how many places changed;
+before it is written (Read it all shows the result and how many places changed;
 a user name under three letters is left to the path rule). The computer's
 name is never read, and of the ROM folder only the chips the game loaded
 are named (nothing else in it is listed); the ROM folder's path is
@@ -122,8 +123,8 @@ axis it saw with its code and name, press length range and axis range. It
 warns when two devices deliver the same press within 5 ms (a Steam Input
 virtual pad beside the real pad) or a key and a pad button arrive together
 (a pad sending keys), and when a device is named Steam. Every key and
-button counts while it is open; Esc or B leaves. **Add to report** ticks
-`controllers.txt` for the report.
+button counts while it is open; Esc or B leaves. **Add to report** puts
+`controllers.txt` in the report.
 
 The **Raw events** view (and `controllers.txt`) ends with a raw table for
 every connected device, whether it sent anything or not: name, USB id,
@@ -310,8 +311,8 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). Quit from the last row of the Esc menu (**Quit reModel**, which
-asks first), or let Steam's Exit game or a front end stop it: either way its
+`vf2`, ...). To quit, choose **Back to games** (the Esc menu's last row), then
+B and **Quit**, or let Steam's Exit game or a front end stop it: either way its
 records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
@@ -346,8 +347,13 @@ At startup the reModel logo shows for 1.5 s, then fades out
 over 0.5 s over the launcher (or the game booting underneath). Any
 key, click or gamepad button skips it; `--no-splash` leaves it out. The
 logo (`assets/reModel-logo-1086.png`, half the size of the original) is
-built into the binary and decoded with `remodel-png`. `--fullscreen`
-starts fullscreen (remembered, as `--rom` is), and `--interp` runs the
+built into the binary and decoded with `remodel-png`. A new install
+starts full screen (borderless); **F11** leaves it, as does Settings, Display,
+Full screen, and the first start says so in the launcher's header.
+`--windowed` starts in a window and `--fullscreen` full screen, each
+remembered as `--rom` is; an existing settings file keeps what it says. A run
+nobody sits at (`--shot`, `--frames`, `--seconds`, a replay) on a new data
+folder stays in its window. `--interp` runs the
 i960 on the interpreter in a build with recompiled code. `--no-idle-skip`
 runs the games' idle loops instruction by instruction instead of
 fast-forwarding through them (`docs/idle-skip.md`): the game is the same
@@ -421,6 +427,17 @@ layers have none to take off. Deeper and Deepest then take more off. The
 setting `table_black` (`--table-black off` for one run; the browser build
 always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
+
+**Trigger flash** (setting `trigger_flash`; `--trigger-flash on|off` for one
+run; On by default) is in the Game settings of Virtua Cop, Virtua Cop 2 and
+The House of the Dead, in the Light group of Picture and sound. Those games show one white
+frame on each shot, which the cabinet's light gun needs to see where it
+points. Off shows the scene and HUD the game drew under it instead. Only the
+picture changes: the game runs the same, so aiming, reloading, replays, save
+states and network play are too, and the two sides of a network game can set
+it differently. Other white frames (explosions, fades, cards) and red hit
+tints stay. Leave it On for a light gun that reads the screen's light. The
+browser build has no such setting and always shows the flash.
 
 **Render resolution** (setting `render`, below; `--render
 screen|75|67|50|board1|board2|...` for one run; `screen` by default).
@@ -1074,7 +1091,9 @@ An optional readout over the game, for seeing how it runs without reading
 `--perf-log`. **Off** (the default), **Compact** or **Full**: Esc menu >
 Display > Performance overlay (with **Overlay corner**, top left or top
 right), F7 while playing (Off, Compact, Full, Off; a notice says which),
-or `--overlay off|compact|full` for one run. The menu and F7 save the
+or `--overlay off|compact|full` for one run. While it is on, the window's
+title carries the run's figures too (else the title is the game's name;
+elsewhere here, "the title bar" means this). The menu and F7 save the
 choice (`overlay`, `overlay_corner` in the settings file; an older file
 without them is Off); `--overlay` is not saved. It is player-wide, not a
 game's setting. It is drawn with the menu's look, translucent, in a top
@@ -1162,7 +1181,7 @@ colour are pure functions with tests.
 ### Variable refresh
 
 For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Settings >
-Speed and input lag > Variable refresh (saved as `vrr = true` in the settings file, which
+Display > Variable refresh (saved as `vrr = true` in the settings file, which
 an older file without it loads as Off), or `--vrr [on|off]` for one run
 (`--vrr` alone is on; the flag is not saved). It is player-wide.
 
@@ -1921,57 +1940,235 @@ instruction credited.
 
 ## The launcher
 
+**F11** (on a Mac also **Ctrl+Cmd+F**, which its texts name) switches full
+screen and a window. The launcher and its Settings keep
+a shape between 4:3 and 2.4: in a taller or wider window they stand in the
+middle at the nearest of those, and the sky, the floor and the bars' fill run
+on to the window's edges. A running game uses the whole window. The window is
+not made smaller than 854x480 (a tiling window manager may still size it as it
+likes).
+
 The start screen, when no game is given, and from the menu's "Back to
 games". It lists the games found in the ROM folder (never the sets that
-aren't there) in one of two views, switched by the Carousel | Grid switch
-in the top bar or LB and RB (Q and E), and kept in `play-settings.txt`
-(`view = grid`) for next time.
+aren't there), one card a title.
 
-The **carousel**: at the right the selected game's poster large, the next
-games' beside it (the strip wraps round), at the left its name, what kind of
-game it is (`genre` in the game's manifest, `crates/romset/src/games/`),
-its board and year, and one line about the player and the game ("You left off
-2 hours ago", "Played before" or "Not played yet"; under it, dim, how many
-versions it has and "Link play, 2 to 8 machines" where the title links). There
-are no buttons on the card: A, Enter or a click on the selected poster opens
-the game's page (below). The game's live attract mode (below) plays dimmed
-behind everything, its poster blurred until it does. The neon wireframe
-floor (`crates/play/src/backdrop.wgsl`) lies under the posters.
+System > Launcher > **Launcher look** (`launcher_look = three-inks`): **reModel**
+or **Three inks**, changed at once. Three inks draws the same launcher and
+menus flat, in navy, red, yellow and cream, with its own posters. Its horizon
+is a floor, hills and sun printed in halftone dots, in inks that change with the
+kind of game; the other places and pages stand on the same scene printed faintly,
+and it follows the **Horizon** setting below. A game with no
+bezel of yours gets one printed in the same inks ([launcher-looks.md](launcher-looks.md)).
 
-The **grid**: every game as a poster with its name and genre; above them
-filter chips (All; Recent, once something was played; and Racing, Fighting,
-Shooting or Sports for each kind there is a game of: the manifest's `kind`),
-a sort (Recently played, which puts the games played first, latest first,
-then the rest A to Z; or A to Z), and at the foot "N of M games". The grid
-doesn't run the preview. The carousel isn't filtered.
 
-Both have the same top bar and hint bar. The top bar is the logo, the
-**quick resume** pill (Y: the last game played, at its latest state:
-the resume state, the quick save or a slot, whichever was written last, or
-from the start if it has none; the pill says which and how long ago; a card
-in the carousel, one line beside the logo in the grid) and the view switch.
-The hint bar along the foot shows what each button does, the pad's chips
-(Choose, A Open, Y Continue if there is a game to continue, LB RB View, and in the grid LT RT Filter) or, once
-the keyboard was used, its keys (arrows, Enter, C, Q E, [ ]). Each entry can be
-clicked. S, L and V (the pad's X and View) still open the page at Saves, Play
-together and Version, and Tab (the menu button) the player's settings, but the
-bar does not list them.
+The launcher has four places, named on plates along the top: **Showcase**,
+**Library**, **Together** and **Settings**. LB and RB (Q and E) go one along, as
+does a click on a plate; only the place you are in shows, and the next one
+slides in as you go. In Settings LB and RB change its tabs, and LB on the first tab goes
+back to Together; B and Start return to where you came from. Which of Showcase
+and Library you were in is kept (`view = wall` for the Library) for next
+time.
 
-**The game page.** A, Enter or a click on the selected poster opens a full
-page for the game; double-clicking a poster plays at once, and Y (C) continues
-the last game from either screen. At the left is the live attract mode of the
-chosen version in a frame (its poster, blurred behind, while the preview
-loads, with how far it has got or why there is none); at the right the game's
-genre, its name in the display face, and its facts (board, year, "Links 2 to
-8", the chosen version), then the menu:
+**Together** says who is hosting on your network. To host or join, open a
+game and choose Play together.
 
-- **Play** (focused when the page opens, so a game is two presses away; its
-  right side says which version it starts) starts the chosen version from
-  power-on.
-- **Version** (only for a title with more than one): radio rows of every
-  version, with its label, a tag ("Hack", "Prototype") and a line about it.
-  Choosing one returns to the main menu with Play focused, and the preview
-  switches to that version's own attract mode.
+**The horizon.** Showcase and the Library stand on the wireframe floor and hills.
+It slides a step with each game, takes the colour of the game's kind (racing
+cyan, fighting red, shooting amber, sports green; the focus stays cyan) and,
+7 seconds after the last press, eases to a stop, after which it asks for no
+redraws. Settings > System > Launcher > **Horizon**: Moving (the default), Still
+or Off (`horizon = still` in `play-settings.txt`); with Menu motion reduced it
+is still.
+
+### Starting a game, and coming back
+
+A on a game grows its picture (the running preview, else its cover) to the
+screen. A start from power-on then holds it under "Starting NAME" while the
+board starts up (black and blue screens, its checks, its settings text) and
+fades to the game at its first picture: a warning notice, a logo or a safety
+screen already counts. This takes from half a second (`stcc`) to 13 seconds
+(`desert`, `rchase2`). The horizon runs towards you behind the picture (still
+with Menu motion reduced or Horizon Still, black with Horizon Off), and after 4
+seconds a thin line says how much of the wait is over. In Three inks the picture
+stands in its paper mount on Showcase's ground, in the game's inks, and the words
+on a slip with the line along its foot. It is only drawing: the
+game runs from its first frame, and its sound is as it is (the boards are
+silent until the picture comes, but for a click in a few). A, Start, a click, a
+touch or Enter lifts the cover at once, and that press does not reach the game;
+every other press does. Opening the menu or the operator
+test mode takes the cover away, and it never stays longer than 20 seconds.
+Settings > System > Launcher > **Start-up screens**: Covered (the default) or
+Shown (`startup = shown` in `play-settings.txt`). Continue and a loaded save
+have no start-up to cover. The frame each game's first picture comes at is in
+`crates/romset/src/games/first_picture.rs`; a network game is not covered.
+
+Leaving a game shrinks its last picture back to where the launcher shows it,
+and "Your place is kept" stands at the header's right to
+say that Continue will come back to it, only when the state was written. With Menu motion reduced, both only fade.
+
+### Together
+
+Three bands. **On your network** has a card for each game hosted there: its
+poster, who hosts it and the places left; A joins (the game's Play together
+panel, on Join). A game with every place taken is listed and can't be joined.
+**Host a game** is a row of posters, the games that link over a network (A: the
+panel, on Host). **Two on this screen** is a row of the games for two here (one
+cabinet: the Players screen; a linked game: the panel, on 2 players). Up and
+down go between the bands, left and right along one; each keeps its place. The
+row you are on is large and its heading names the game. The mouse
+wheel goes along the row under the pointer; a click lights a card or poster
+and brings it in, and a second one chooses it.
+
+A host that appears doesn't move the focus (the first time Together opens with
+a game to join, the focus starts on it). If the chosen host goes, the focus
+goes to the nearest card, or to Host a game. With nobody hosting, the top band
+is one line, and Up stops at Host a game.
+
+### Menu sounds
+
+The launcher and the menus answer presses with six short sounds (moving,
+changing place, choosing, going back, a press with nowhere to go, starting a
+game), made in code (`menusound.rs`), on a stream of their own to the default
+output. A running game makes none; its menu does. Settings > Sound > **Menu
+sounds**, in the launcher or over a game, turns them off (`menu_sounds = false`);
+`--no-sound` and a machine with no output leave them unheard.
+
+### Showcase
+
+**Showcase** shows one game at a time. Its picture is in a screen under the plates, at
+4:3, with a thin plain edge; no bezel is drawn here. The picture's own edges
+light the space round it, the floor under it and the near sides of the
+posters beside it (the picture itself is never tinted or covered, and the
+light is eased and rate-limited as the surround's is, so it can't strobe).
+The games before and after stand at its sides as posters, turned toward you:
+two a side on a 16:9 or wider window, one on a narrower one. Until the
+preview runs, the game's poster stands in the screen, and a thin line along
+the screen's lower edge fills while a first preview is being made; the
+picture then opens onto it. While it loads the screen is not still: a wire
+mesh in the game's colour lies over the poster (in Three inks, a screen of
+printed dots) and rings pass through it, from a quarter of a second in, so a
+quick preview shows none; the title stays clean on top. The picture opens
+from each square or dot, the middle first. A game with no preview keeps its
+poster under the still pattern, labelled "No preview". The game page's
+picture does the same. Under reduced motion the pattern is still and the
+picture is swapped in; Horizon Still or Off leaves it moving, since it says
+something is loading. Left and right hand over: the screen
+turns away into its poster while the next swings round to the front (420 ms,
+shorter when you press quickly). Under reduced motion nothing travels.
+
+Under the screen are the title, the board, year, kind and controls, and, for
+a game that has one, a drawing of its cabinet. At the right is where you left
+off ("You left off 2 hours ago", with that save's picture) and the version,
+with its arrows. The hint bar stays. The preview starts half a second
+after you stop on a game, so stepping quickly through them starts none.
+
+Posters can be replaced by your own, chosen on the game's page (the
+**Cover** tab, see [covers](bezels-reference.md#covers)). A title is lettered onto
+reModel's own posters, and onto yours only if you ask. reModel has a cabinet drawing for
+every game (a general upright for Dead or Alive, Dynamite Baseball 97, Pilot
+Kids and Zero Gunner, whose own cabinets have no confirmed source); a game
+without one would have its title at the edge. `cabinets/<set>.cab.json` or `cabinets/<kind>.cab.json`
+(`wheel`, `gun`, `stick`, `twin`, `bars`, `board`) in the data folder
+replaces reModel's. The format is in `crates/play/src/drawing.rs`.
+
+**The Library** is every game at once, as large as fits, in A to Z order, each
+poster with its title. A tile is never narrower than 110 of the screen's own
+pixels, so that the title can be read: where not every game fits, the Library
+scrolls by rows, the next row's edge in view. Above are the filters
+(All; Recent, once something was played; Racing, Fighting, Shooting and Sports
+for each kind there is a game of; and the board families, where the games span
+two). Under it, the chosen game's name, board, year, kind and versions. The
+first time, before anything has been played, the launcher opens here.
+The filter is the Library's alone: Showcase always has every game. Going to a
+Library that leaves out the game you were on, the next one by title is chosen and
+the header says which; go back without moving and Showcase has yours again.
+
+| | Showcase | Library | Keys | Mouse |
+|---|---|---|---|---|
+| Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
+| Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
+| The game's page | X | X | S | the hint bar |
+| Continue the last game played | Y | Y | C | the hint bar |
+| Places | LB, RB | LB, RB | Q, E | the plates |
+| Filter | | LT, RT | [ ] | the sub-tabs |
+| Settings | Start | Start | Tab | the hint bar |
+| Back | B: quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
+
+A goes on from where the **chosen version** was: the newest of where you
+left off, the quick save and the slots, and the hint bar says **Continue**.
+With none of them it says **Play** and starts from power-on. Another
+version's saves are not taken. Starting over is on the game's page, **Play
+from the start**, and still keeps the old place as "Before that". A place this
+version cannot load is never started over unasked: A opens the game's page
+with the reason (the hint says **Game page**), on that save. Y continues the last game
+played, from anywhere; its hint is left out when A would do the same.
+
+The page is described below ("The game page"); from it, B
+returns to the view, filter and game you came from. A game hosted on your
+network is named at the right of the top bar: click it, or press J, to join.
+
+**The game page.** X (S), **Game page** in the hint bar, opens
+it from Showcase or the Library. The picture grows from Showcase (or the
+tile) into the top left without starting the preview over, the horizon and the
+picture's light stay behind it, and B takes it back where it came from. Beside
+it: the title, board, year, kind and controls, then buttons: **Continue** (only
+when there is a save of the chosen version to go back to; greyed when this
+version cannot load it) and **Play from the start** (just **Play** without it),
+so A after X always starts something; **Players** and **Play together** as
+below (Play together opens a list over the page), and **Game settings**. Under
+them the **Version**, stepped left and right where the title has more than one;
+when you left off, when you last played it and for how long (a line with
+nothing behind it is left out); and the cabinet's drawing.
+
+Below is a shelf with four tabs, turned with LB and RB (Q and E):
+
+- **Saves**: a row of pictures, one per used state, with its time and version;
+  A starts from it. One this version cannot load says which reModel made it.
+  With none, it says how to make one.
+- **Controls**: what a gamepad's buttons, sticks and triggers do as the game
+  comes (on a drawing of the pad in a wide window, as a list in a narrow one),
+  and **Change controls**.
+- **About**: how long you have played it, then what it is, how many can play
+  and how, and, for a version other than the title's main one, what sets it
+  apart. How far each title is stays in [status.md](status.md).
+- **Cover**: the covers to choose from, as pictures in one row: ours first,
+  then the pictures in the covers folder, then your photos of the game, each
+  with where it is from; the one in use says **In use** and has the focus. A
+  puts the lit one on at once. **More, title and fit** (the last tile, or Y)
+  opens the Cover page ([covers](bezels-reference.md#covers)). With none of
+  your own it says where to put them; a chosen picture that is missing or
+  cannot be read is named above the row, and ours shows. The picture style
+  and the bezel are in Game settings.
+
+The hint bar says A with what is focused, LB RB **Section** and B **Back to
+games**, and Y continues only this game (on the Cover tab Y is **More, title
+and fit**; C on a keyboard). A file that cannot be read is
+named beside the picture and Play is greyed out.
+
+**Your name**, under Play together, is what others see in a network game, up
+to 16 characters. With a keyboard or mouse you type it in its row (Enter
+keeps it, Esc drops it). A on a pad brings up an on-screen keyboard: QWERTY
+with a row of digits, a page of symbols and one of accented letters.
+
+| Pad | On the on-screen keyboard |
+|---|---|
+| D-pad or left stick | move, round at the ends of rows and columns; holding repeats |
+| A | type the lit key |
+| B | leave, keeping the old name |
+| X | delete |
+| Y | space |
+| LB | capitals (the other case than would come by itself) |
+| RB | the next page of keys: letters, symbols, accents |
+| Start | Done |
+
+The old name starts selected: the first letter replaces it and Delete clears
+it. The first letter, and one after a space, is a capital by itself. An empty
+name is saved as the default name. While it is up, a real keyboard types
+straight into it (Enter is Done, Esc leaves), and the keys take the mouse and
+touch.
+
+Two of the page's buttons are there only for some games:
+
 - **Players** (only for a game with a second player's controls: Virtua Fighter 2,
   Dead or Alive, the light-gun games, ...): the Players screen for one cabinet,
   where the controllers take P1 and P2 ("Players", below).
@@ -1982,30 +2179,16 @@ genre, its name in the display face, and its facts (board, year, "Links 2 to
   player name. Greyed out, "Not for this version", when the chosen version has
   link play off (its program has no link play, or its settings record has not
   been checked against the title's).
-- **Saves**: the game's states (where you left off, the quick save, slots 1 to
-  4, each with its thumbnail when it has one); choosing one starts the game
-  from it. The main menu's row says how many there are.
-- **Game settings**: opens the settings screen ("The settings screen", below)
-  for this game; B or Esc there return to the game page.
-- **About this version** (only if there is something to say): what kind of
-  release the version is (the variant's `kind`, and whether it is confirmed),
-  whether link play works for it, and whether a texture pack made for the
-  title carries over to it.
 
-A, Enter or a click chooses a row, B or Esc goes back one level (to the main
-menu with the row that opened the level focused), and from the main menu to the
-games. The hint bar says A Select (Choose in a level), B Back (Back to games on
-the main menu) and, on the main menu, Y Continue. The wheel scrolls a long
-list. The network banner at the top of the home screen ("Sam is hosting Daytona
-USA · 1/4", **Join**, key J) opens the page of that game and version at **Play
-together** with the join to that host focused.
+A game hosted on your network ("Sam is hosting Daytona USA · 1/4", **Join**,
+key J) opens the page of that game and version at **Play together** with the
+join to that host focused.
 
 **Versions.** A title has one card however many releases of it are in the ROM
 folder (docs/variants.md): the parent set, and its variants (another
 revision, region, prototype, hack or board, each a thin manifest over its
 parent's in `crates/romset/src/games/variants.rs`) whose chips are there.
-A variant whose ROMs are missing is not listed. The card says how many
-versions it has, and the page's Version list names every one (the parent by
+A variant whose ROMs are missing is not listed. The page's Version row steps through every one (the parent by
 its own label, "Export" or "Rev C", then revisions, regions, other boards,
 prototypes, hacks), hacks and prototypes included and tagged; an older
 `show_hacks` line in the settings file is ignored. The version chosen is the one
@@ -2030,46 +2213,31 @@ program has no link code); network
 sessions require the same variant on every machine (the set id is part of the
 ROM hash).
 
-| | Keyboard | Gamepad | Mouse |
-|---|---|---|---|
-| choose a game, move over the controls | arrows | d-pad, left stick (repeat while held) | click a poster, wheel |
-| open the game's page | Enter, Space | A | click the selected poster |
-| play at once | | | double-click a poster |
-| in the page: choose, back | Enter, Esc, Backspace | A, B | click, the hint bar's Back |
-| saves, Play together, Version (the page at that level) | S, L, V | X, View | |
-| player's settings | Tab | Start (the menu button) | |
-| quick resume | C | Y | the pill |
-| carousel or grid | Q, E, Page Up, Page Down | LB, RB | the switch |
-| previous, next filter (grid) | [ and ] | LT, RT | the chips |
+L and V open the game's page at Play together and at the versions (View, on a
+pad, does what L does). The focus ring (a cyan outline) shows while the pad or
+the keyboard is in use, and the hint bar shows the pad's buttons until the
+keyboard or the mouse is used. F11 toggles fullscreen, as in a game.
+*Unconfirmed:* the gamepad navigation is tested with synthetic events only, not
+yet with a pad.
 
-Every control, the top bar's, the page's rows, the chips, the sort and the hint
-bar's entries, is reachable from the d-pad, which moves between them as
-they're laid out; the focus ring (a cyan outline) shows while the pad or the
-keyboard is in use, and the chips show the pad's buttons until the keyboard
-or the mouse is used. Left and right on the carousel's selected poster step
-through the games. F11 toggles fullscreen, as in a
-game. *Unconfirmed:* the gamepad navigation is tested with synthetic events
-only, not yet with a pad.
+Everything is drawn in the theme's look (`theme.rs`: Inter) on a 1280x720
+design scaled to the window (and to the display's own scaling), so it reads the
+same at 1080p, a 3440x1440 ultrawide and 4K.
 
-Everything is drawn in the theme's look (`theme.rs`: Inter and Exo 2) on a
-1280x720 design scaled to the window (and to the display's own scaling), so
-it reads the same at 1080p, a 3440x1440 ultrawide and 4K; no text is under
-14 points at 720p.
-
-**Live previews.** Once a game has been selected in the carousel for half a
-second, it starts in the background and its attract mode plays dimmed behind
-the carousel, in place of the blurred poster, fading in, its sound fading in
-9 dB under the game's mix (the texture is the window's shape at 0.6 of its
-size). On the game page the same preview, of the chosen version (choosing
+**Live previews.** Once a game has been chosen in Showcase for half a
+second, it starts in the background and its attract mode plays in the screen,
+in place of the poster, its sound fading in 9 dB under the game's mix (the
+texture is as large as the window holds at 4:3; on the game page it is the
+window's shape at 0.6 of its size). On the game page the same preview, of the chosen version (choosing
 another restarts it), plays at full brightness in the page's frame, from
-either view. The grid itself doesn't run it. The preview's picture is
+either view. The Library itself doesn't run it. The preview's picture is
 drawn when its game runs a frame, not on every refresh between them. When
 the window loses focus, or after a minute with no key, mouse, touch or
 gamepad input, the launcher rests: the preview pauses and goes quiet and
 the launcher stops redrawing (but for twice a second, for what loads in
 the background), until input or focus wakes it and the sound fades back
 in. The network panel's lobby never rests. With nothing moving but the
-backdrop (the grid, settings over the launcher, a carousel with no
+backdrop (the Library, settings over the launcher, a game with no
 preview playing), the launcher redraws 30 times a second rather than at
 every refresh; input brings it back to full rate at once. The preview starts
 from a save state at the manifest's `attract_frame` (the frame `remodel
@@ -2097,8 +2265,8 @@ says why. The preview never takes input, never saves its EEPROM, and is
 emulated like the game would be (it costs what the game costs).
 
 **Settings** (the menu button, Tab, on the home screen, or the hint bar's
-**System settings**) open the settings screen ("The settings screen", below)
-for every game: what it changes are the defaults every game starts from (the
+**System settings**) open Settings ("Settings and Game settings", below) for
+every game: what it changes are the defaults every game starts from (the
 all-games layer, `play-settings.txt`), and a note says which games keep their
 own values. The preview doesn't show the picture settings (it draws flat, without
 anti-aliasing and the rest); they show in the game.
@@ -2107,8 +2275,8 @@ anti-aliasing and the rest); they show in the game.
 the hint bar's **Quit** there (the button of that name where no ROMs are
 found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
 and B or Esc closes the question, so pressing twice never quits; anywhere
-deeper in the launcher they go back a level. In a game it is the Esc menu's
-last row. The window's close button, a desktop shortcut, a signal, and on a
+deeper in the launcher they go back a level. In a game, choose **Back to
+games** first. The window's close button, a desktop shortcut, a signal, and on a
 Mac Cmd+Q, the Dock's Quit and logging out quit without asking; the place and
 the game's saved memory are kept then too. The browser build has no quit: close the tab.
 
@@ -2118,8 +2286,8 @@ game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
 `--bezel-wide`, `--bezel-fill`, `--edge-glow`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **The settings screen opened from the home screen writes the all-games layer;
-opened for a game (its page's Game settings, the Esc menu in play) it writes
-that game's own layer, only where its value differs from the system's.**
+Game settings (the game's page, or the Esc menu in play) writes that game's
+own layer, only where its value differs from the system's.**
 There is no scope switch anywhere: anything changed during play applies to
 that game alone, and to change a default, open Settings from the home
 screen. Files from before (a `scope = game` line, a game file holding a
@@ -2257,11 +2425,18 @@ no part of the HUD moves.
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the
 F5/F9 save format, sound boards included), unless it was a scripted
-`--input` run. The carousel's line for the game says when it was left
-(and Saves lists it first, "Where you left off"); the quick resume pill
-(Y) picks the last game played up at its latest state: this one, the quick
+`--input` run. Showcase and the game's page say when you left off
+(and Saves lists it first, "Where you left off"); Y picks the last game played up at its latest state: this one, the quick
 save or a slot, whichever was written last. Play always starts from
-power-on. The state is replaced the next time the game is left.
+power-on. The state is replaced the next time the game is left. When the
+run that is left was started from power-on, the state it replaces is kept
+as `before.save`, one deep, and Saves offers it as "Before that", so a new
+run doesn't lose the place an earlier one had got to. A short place (under
+about five minutes of game from power-on) never takes a longer one's
+there: after a long run and then two short ones, "Before that" is still the
+long one. How far a state had got is noted beside it (`resume.played`,
+`before.played`); a state with no note, from an older reModel, counts as a
+long one.
 
 `--shot FILE --seconds N` draws the launcher too when it's what shows (and
 the menu, when it's open over a game), and `--nav` scripts gamepad input
@@ -2273,18 +2448,18 @@ guide). It's released 0.08 s later, or after `:H` seconds
 (`down@3.5:2` holds it, repeating); `start+select@3` presses two at once.
 E.g.
 `remodel-play --no-sound --seconds 6 --shot-size 3840x2160@2 --nav next@3 --shot out/launcher.png`
-(the grid),
+(the Library),
 or the menu over a game, left from the pad:
 `remodel-play --game topskatr --no-splash --no-sound --seconds 10 --nav start+select@3,down@3.5:3,left@7,accept@7.5 --shot out/back.png`.
 `--frames N` ends the run when the game reaches frame N (it stops there),
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
 `--quick-save-at F` and `--quick-load-at F` press F5 and F9 at game frame F,
-and `--reset-at F` chooses the menu's Reset game there (each between
+and `--reset-at F` chooses the menu's Start the game over there (each between
 frames, once; `--frames` then counts from the reset); in link play the log
 gives the combined state hash at the save and the load.
 The launcher is drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
-filters, the sort and the quick resume are in `library.rs`), its layout,
+filters and the quick resume are in `library.rs`), its layout,
 navigation, filters and hints tested headless (`cargo test -p remodel-play`).
 
 **In the app menu.** `make install-desktop` (`RECOMP=1` for the recompiled
@@ -2332,7 +2507,7 @@ its own renderer on the one GPU device (`gpu::Renderer::from_device`), each
 view 4:3 and letterboxed in its cell, so the picture styles (anti-aliasing,
 depth, shading, bloom, screen filters, the ink looks) apply to each view as they do
 to a single game. Two players are side by side or stacked, as the
-`link_layout` setting (Settings, Screen; `--link-layout auto|side|stacked`)
+`link_layout` setting (Game settings, Players; `--link-layout auto|side|stacked`)
 says: Auto picks whichever gives each picture more room, which is side by side
 in a 16:9 window (two pictures of about 957x717 in 1920x1080, against 717x537 stacked)
 and stacked in a tall one. Three and four players are quadrants (957x537 cells
@@ -2383,7 +2558,7 @@ neutral controls. Scripted runs: `--input` is every player's script unless
 `--input2`, `--input3` or `--input4` say another for that player.
 
 **Sound.** Each machine's sound board runs on its own thread and its own audio
-stream, mixed by the system. The `link_audio` setting (Settings, Sound;
+stream, mixed by the system. The `link_audio` setting (Game settings, Players;
 `--link-audio`): **Player 1 loudest** (the default: P1 full, the others
 at 30%, so a pass is heard and engines are not a wall of sound), **All equal**,
 **Spread** (left to right in player order) and **Player 1 only** (the
@@ -2397,7 +2572,7 @@ hub's and the board flags (`started`, `master`, which the machines' own state do
 carry), as a normal save file whose tail is the other machines' (so
 `remodel link-run --save-at` and the player agree about what the set is);
 loading it resumes the race exactly: the same inputs from there give the same
-combined hash as an unbroken run. Reset game and Back to games keep the
+combined hash as an unbroken run. Start the game over and Back to games keep the
 player count. A load keeps the session's own hub set-up (the game's link RAM
 geometry, the leaver's ghost: `LinkHub::set_up_as`), which the saved hub
 state leaves out; before 2026-12-22 a load fell back to the defaults
@@ -2419,9 +2594,9 @@ uses it, so a start press begins a game with no coins (srallyc asks for two per
 credit otherwise, and a linked race needs one credit a machine). The attract
 screens say FREE PLAY, as on the cabinet.
 
-The `free_play` setting (Settings, Game; the launcher's game
+The `free_play` setting (Game settings, Cabinet; the launcher's game
 settings, shown only for games that have the choice), `--free-play` and
-`--no-free-play`: **Link play only** (the default: on in split-screen and
+`--no-free-play`: **Only in linked games** (the default: on in split-screen and
 network link play, off in a single game), **Always** or **Never**. It
 applies when the game starts. The game's settings are patched in memory
 (for srallyc, with its EEPROM checksum fixed): the player's own settings
@@ -2549,14 +2724,28 @@ seat.
   UUID, and a **known pad returns to the seat it had** when it is connected
   again (if that is free). A seat that was left stays free: nothing puts a
   pad or the keyboard back by itself.
+- **One player.** With one seat the screen chooses only which controller
+  rumbles: the one in P1, or, with none there, the one last used. Every pad that
+  holds no seat and the keyboard still play. A press on another pad takes P1
+  (and whoever held it, the keyboard included, takes the next free seat, which
+  a two-player game then sees); **Follow the controller in use** frees P1 and
+  gives it back to the keyboard. It is reached over a paused one-player game
+  with two or more pads connected (Game settings > Players > Rumble
+  controller); starting a one-player game asks nothing.
+- **Whoever opens it is player 1.** Play together (and Players) from a game's
+  page puts the gamepad that chose it in P1, or the keyboard if its keys did and
+  it holds one of the seats; whoever was P1 swaps with it, or takes the next free
+  seat. Back puts the seats back if nothing else was changed. The mouse, a
+  one-player game and the paused game's Players row move nobody.
 - **Joining.** On the Players screen, and in a link game, the first button press
   of a pad that holds no seat takes the next free one (the seat it had if it is
   free); that press is the join, never the game's or the screen's. The
   keyboard, once it has left, comes back with **J** (to the selected seat if free)
-  or a click on an empty seat. **Leaving** (Y, Delete) frees the selected seat
-  and forgets who held it; **moving** (LB RB, Q E) swaps the selected seat's
-  device with its neighbour's (or moves it to an empty seat). An unplugged pad frees its seat,
-  but it is remembered there.
+  or **Use the keyboard here** on an empty seat. **Leaving** (the row, X or
+  Delete) frees the seat and forgets who held it; **moving** swaps the seat's
+  device with another's, or moves it to an empty one (the row; LB RB and Q E go
+  to the neighbouring seat, and with two seats either swaps them). An unplugged pad frees its seat, but it is
+  remembered there.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`, `pltkids`, `rchase2`,
   the light-gun games ...): seat N drives the game's player-N controls. The
@@ -2581,22 +2770,28 @@ seat.
 - **Network play**: each host's seats are its own (a network game is one
   machine here: the seats are not read, as before).
 
-The **Players screen** has a card per seat: the number in the seat's colour (P1
-cyan, P2 red, P3 yellow, P4 green), the side of the cabinet ("Left side",
-"Right side") or the machine ("Car 3 · bottom left"), and the device holding
-it: the keyboard (with the game's keys), or the pad with its name and how it is
-connected ("Wired", "Wireless · 80%"), and a lamp that lights while that device
-is used (press a button to find which pad is whose). An empty seat is dashed
-and says "Press a button on a controller". Under them a line says
-"Ready." (or "1 of 2 seats held. A seat with no controller plays nothing.";
-"3 of 4 seats held. Empty seats' cars stay on the grid."), and the button
-starts the game: **Play**, or **Start, N players** for Play together (always as
-many machines as were chosen); from the Esc menu it is **Done**. The hint bar:
-LB RB (Q E) move my seat, Y (Delete) leave seat, A (Enter) play, B (Esc) back.
-Left and right choose a seat, down the button. It is opened from the game page
-(**Players** for a cabinet; each count under **Play together**) and over a
-running game (Esc menu > Settings > Controls > Players, to swap who is P1
-without leaving), and from the home screen's Settings → Controls → Players → Seats (for the game selected on the launcher).
+The **Players screen** has the settings screen's bar ("Players", the game at
+the right), a line saying what the seats are ("One cabinet, two players.") and
+a card per seat: a small square in the seat's colour (P1 cyan, P2 red, P3
+yellow, P4 green), where it plays ("Left side", "Bottom left"), "Player N", and
+the device holding it in large letters: the keyboard (with the game's keys), or
+the pad with its name and how it is connected ("Wired", "Wireless · 80%"), and
+a square that lights while that device is used (press a button to find which
+pad is whose). An empty seat says "Press a button on a controller". Two seats
+stand side by side; three or four two by two, where their pictures are (with
+three, the bottom right is empty). The rows of a card: **Move to the right
+side** (with two) or **Move…** (with three or four: a list of the other places,
+saying who is there), **Leave this seat**, and on an empty one **Use the
+keyboard here**. Under the cards a line says who is in ("Everyone is in.", "1
+of 2 seats taken. Nobody plays the right side.", "3 of 4 seats taken. An empty
+seat's car stays on the grid."), and the button starts the game: **Play**, or
+**Start, N players** for Play together (always as many machines as were
+chosen); from the pause menu it is **Done**. The focus starts on the button, so
+one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
+(Delete) and J work without being listed. It is opened from the game page
+(**Players** for a cabinet; each count under **Play together**), over a running
+game (Game settings > Players, to swap who is P1 without leaving), and from the
+home screen's Settings for the game selected on the launcher.
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
@@ -2663,8 +2858,8 @@ join list merges them (one entry per host, found either way):
 
 Each player has a **user name**, kept with the player's settings
 (`player_name` in the settings file), edited on the game page's **Play together**
-level, `--name NAME` for one run. It defaults to the OS login name, else
-"Player"; it is trimmed to printable characters, at most 16. The host's lobby
+level, `--name NAME` for one run. It is "Player" until you change it (never the
+computer's or the account's name; a name already saved is kept); it is trimmed to printable characters, at most 16. The host's lobby
 lists the players by name, the join list shows the host's, and the status line
 and the leave notices use them ("Sam left - racing on"). Two
 players with one name are shown "Sam" and "Sam (2)". Names are only shown: they
@@ -2677,7 +2872,7 @@ delay, from the measured round trip (one frame per 17.4 ms, the arcade's frame,
 of one-way delay, rounded up, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5;
 on Automatic within its range (2 at least, sharp's 5 at most). That is where it
 starts, not where it stays: with the host's **Input delay** setting on
-**Automatic** (the default; Settings, Game, "Input delay when hosting"), the host sets D from how late the
+**Automatic** (the default; Game settings, Players, "Input delay when hosting"), the host sets D from how late the
 records arrive (below, "Lateness"): each pair of machines needs 1 + the
 half-sum of their lateness of each other's records + a quarter frame, rounded
 up, and D follows the largest need. It rises as soon as the need is above D,
@@ -3051,7 +3246,7 @@ rows in the menu are greyed during a game; the settings are saved for
 single-player games, and stay off in network games),
 temporal anti-aliasing (the row stays, but the game is drawn without it: there is
 no motion recording, as in link play), texture packs' temporal parts, the bezel and photo mode as there, and
-**save states, quick save/load, Continue and Reset game**: the machines
+**save states, quick save/load, Continue and Start the game over**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
 are the master's and nothing of your own (EEPROM, resume state) is written.
 **Esc** opens the menu over the game, but a network game doesn't pause:
@@ -3160,7 +3355,7 @@ The player's own keys are the same for every game:
 | F7 | the performance overlay: Off, Compact, Full, Off ("Performance overlay", below); saved |
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, Take photo or A takes the photo, B leaves), never a panel over the picture |
 | F10 | wheel force off, while a wheel has it; the pause menu turns it on again ("Wheel force", above) |
-| F11 | fullscreen |
+| F11 | fullscreen; on a Mac also Ctrl+Cmd+F, as macOS keeps F11 for Show Desktop unless its settings say otherwise |
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
 
@@ -3214,7 +3409,7 @@ Select, then press the second button.** Select held is a "hotkey layer":
 | RB (R1) | quick save, at once | F5 |
 | LB (L1) | quick load, at once | F9 |
 | B | the steering feel, or Direct and back, as F6 does ("Steering feel") | F6 |
-| X | the operator menu: a toast says "Select+X again: operator menu (ends the game in progress)", and a second Select+X within about 3 seconds starts it (below, "Operator (test) menu") | the menu's Operator menu row |
+| X | the operator menu: a toast says "Select+X again: operator menu (ends the game in progress)", and a second Select+X within about 3 seconds starts it (below, "Operator (test) menu") | the Test menu row |
 | (nothing else) | Select tapped alone is the game's: the coin on most games' default bindings | |
 
 A chord reaches the game as neither button: Select stays away from it until
@@ -3283,7 +3478,7 @@ takes too.
 #### From the pad: operator mode
 
 A pad has no Service or Test switch, so the player has a mode for it. Start
-it from **Operator menu** (Esc menu > Settings > Game; press it twice), or hold Select and press X twice (the second
+it from **Test menu** (Esc menu > Game settings > Cabinet; press it twice), or hold Select and press X twice (the second
 within about 3 seconds of the first). Either **ends the game in progress**:
 the test menu is the cabinet's and the game stops being played. Greyed out
 in a network game and in link play, where Select+X says so.
@@ -3340,7 +3535,7 @@ from the main test menu, and kept after EXIT.
 #### Factory settings
 
 What the test menu changed is kept, so putting it back by hand means finding
-each setting. **Factory settings** (Settings, Game, with the game running; not in a
+each setting. **Factory settings** (Game settings, Cabinet, with the game running; not in a
 network game) does it in one go.
 Its help says: "Puts this game's own settings (its test menu: difficulty,
 coins, calibration, records) back to as it left the factory and restarts it.
@@ -3351,10 +3546,12 @@ too" shows; select it again within four seconds. The player then:
 1. deletes the set's `eeprom.bin` and the file for settings kept outside the
    EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin`, the
    backup SRAM with the high scores, for every game), and the
-   game's resume state (`saves/resume.save`). For link play it also deletes the
-   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
+   game's resume states (`saves/resume.save` and `before.save`, with their
+   `.played` notes). For link play it also deletes the
+   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state),
+   and it drops the set's line from `play-times.txt`;
 2. with the game running, **drops the session without saving it** and starts
-   the game from power-on, as Reset game does, so the new session reads no file
+   the game from power-on, as Start the game over does, so the new session reads no file
    and the game starts from its own defaults (and nothing writes the old
    settings back). The toast says "Factory settings restored";
 3. from the launcher, with no game running, only deletes, and says the same.
@@ -3851,24 +4048,26 @@ redrawing when nothing changes (`docs/photo-mode.md`).
 
 The rows, in three blocks:
 
-- **Resume** (Esc), **Quick save** (F5), **Quick load** (F9), **Save slots**
-  (how many are used), **Photo mode** (F8: `docs/photo-mode.md`; not in link
-  play or a network game) and **Cheats** (for a game whose poke table has
-  cheats, saying "1 on" or "off"; greyed in a network game, absent in link
-  play).
-- **Picture** (its value is the picture style), which opens the tuning dock
-  over the game (below, "Tuning over the game"); **Volume** ("Effects" for a
-  game with a music board), changed where it stands; **Settings**
-  (the settings screen, below), marked while a device waits to be set up, and
-  then it opens on Controls.
-- **Reset game** (press it twice: the game starts again from power-on,
-  keeping its EEPROM), **Report a problem** (below, "Reporting a problem"),
-  **Back to games** and **Quit reModel**.
+- **Resume** (Esc), **Quick save** (F5), **Quick load** (F9) and **Save
+  slots** (how many are used).
+- **Photo mode** (F8: `docs/photo-mode.md`; not in link play or a network
+  game), **Volume** ("Effects" for a game with a music board), changed where
+  it stands, and **Game settings** (this game's own). Opened over a game for
+  the first time, Game settings starts on **Picture and sound**, whose first
+  row is **Tune the picture**.
+- **Settings** (for every game; marked while a device waits to be set up) and
+  **Back to games**.
 
-The other things the menu once listed are in the settings, over a game too:
-**Operator menu** under Game (it asks for a second press; it ends the game in
-progress) and **Players** under Controls > This device (a game with more than
-one seat, not a network game).
+Under Game settings, **Cabinet** has the **Test menu**, **Factory settings**
+and, last, **Start the game over** (press it twice: the game starts again from
+power-on, keeping its records, settings and save slots; not in a network
+game). **Cheats** is a chapter of Game settings too (for a game whose poke
+table has cheats; not in a network or link game), and so is **Players** (a game
+with more than one seat, not a network game). **Report a problem** is under
+Settings, System. To quit reModel, go **Back to games** and press B.
+
+The rows name their keys while the keyboard was last used, and **Quick load**
+is greyed ("None yet") with nothing quick saved.
 
 On the panel, up and down move, left and right change Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
@@ -3877,9 +4076,11 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   and four more: a thumbnail of the game as it was (or "Empty"), the name,
   when it was saved ("Yesterday 21:08 · 14 h ago", in the computer's time
   zone where the platform tells it) and which reModel saved it and whether
-  this version loads it. A or a click on a card lists **Load** and **Save
-  over this slot**, or only **Save here** for an empty one (saving over a slot
-  does not ask). Quick save and Quick load on the first page, F5 and F9 do the
+  this version loads it (a file that is no save says "Not a reModel save";
+  with a card that can't be loaded focused, the panel's foot says why, here
+  and in Showcase's Saves). A or a click on a card lists **Load** and **Save
+  over this slot** (saving over a slot does not ask); on an empty one it saves
+  at once. Quick save and Quick load on the first page, F5 and F9 do the
   same as the quick card. Saves and loads say so in a toast at the screen's
   bottom left. A save holds the whole machine, both sound boards included, so
   loading one resumes the sound exactly where it was. The one thing not saved
@@ -3894,7 +4095,7 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   line has no row. A cheat holds a value in the game's RAM, written before
   every frame as a tour's held `poke=` is; it never touches the game's
   settings or EEPROM, and nothing is shown over the game while one is on.
-  Cheats are **off each time a game starts** (a new game, Reset game); the
+  Cheats are **off each time a game starts** (a new game, Start the game over); the
   menu's state is not kept between runs. A save state made with one on is
   marked: its slot shows a "Cheats" tag and the cheats' names, and loading
   it (a slot, Quick load, Continue) turns exactly those back on, as loading
@@ -3911,35 +4112,35 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   are the title's own program ROM's.
 
 <a id="the-settings-screen"></a>
-### The settings screen
+### Settings and Game settings
 
-One full screen with up to seven sections along the top, opened by **Settings** in
-the Esc menu and in the launcher (LB and RB, Q and E, or a click change
-section). The focused row's description is in the panel beside the list.
-Left and right change a row, and a list opens with A. A row whose value is set
-for this game, its kind of cabinet or games like it is marked with that place,
-and the panel names where the value comes from. **Del** takes it out from
-there.
+There are two places, and they don't mix. **Settings** is reModel and this
+machine: what every game starts from. It opens from the launcher's Settings
+plate, and from the Esc menu's **Settings**. **Game settings** is one
+game: it opens from the game's page and from the Esc menu's **Game settings**,
+and what you change there is that game's alone.
 
-**Save for…** (**X** on a pad, **S** on the keyboard) keeps a row's value for
-this game, for games of its kind, or for every game (and for games on the same
-hardware, once they have a value of their own), showing what each place holds
-and how many games keep their own. With no game, **Every game** comes first.
-Saving wider takes out this game's own copy, so that the game goes on playing
-with what it did: where a place in between says otherwise, its own copy stays
-("Driving games keep their own"), and a version of a game that reads its
-parent's settings goes on doing so. A picture style also sets in-between frames and run-ahead. A named style
-saved wider is as if it were chosen there: every game gets that style's own
-(run-ahead as recommended for it), and this game keeps only what was set by
-hand. Custom saved wider writes no run-ahead there, so no game takes another's;
-this game goes on as it was. The message says in how many games In-between
-frames or Run-ahead changed. Other games' own
-settings are not changed. With several rows marked on the page they can be
-saved together, and the list's last line takes the row's value out, as Del
-does. After a save or a removal the message has **Undo** (Ctrl+Z, a click, or
-View while the message shows; View acts when let go, so View with Start only
-closes the menu), which puts the settings files back as they were, until
-something else is changed. Bindings are not saved or undone this way.
+Opened from the game's page, Game settings is a page of its own, "Games >
+NAME > Game settings", with Cabinet, Picture and sound, Controls and Players
+along the top. Under **Picture and sound** the game runs beside the rows in a
+box of your window's shape, drawn as your screen would show it (picture style,
+light, shape, bezel and filter), so a change shows and sounds at once. A filter
+can't be judged that small: look at it in the game. Over a paused game, Game
+settings is a sheet instead.
+
+The pages run along the top (LB and RB, Q and E, or a click change page). The
+focused row's description is in the panel beside the list. Left and right
+change a row, and a list opens with A. A game's row whose value is set for that
+game, its kind of cabinet or games like it is marked with that place. **X** on a
+pad, **S** or **Del** on the keyboard, takes a marked row back. In Game
+settings it only ever changes that game: a row the game has its own value for
+goes back to what it follows, and a row set for its kind of cabinet ("Set for
+driving games") gets Settings' value as the game's own, while the other
+driving games keep theirs (a binding gets reModel's default, and its **Back
+to default** does the same). After that the message has **Undo** (Ctrl+Z, a click, or View while
+the message shows; View acts when let go, so View with Start only closes the
+menu), which puts the settings files back as they were, until something else is
+changed.
 
 **"/"** on the keyboard finds a setting by its name, its help or a name it had
 before ("smooth motion"), and goes to it.
@@ -3948,54 +4149,105 @@ A dragged
 slider is saved when it is let go. Rows that can't apply are left out; in a
 link game the sections that lose some say so. B or Esc goes back one level.
 
-- **Picture**: the picture style's cards; brightness, gamma and black level;
-  **Fine tuning** (tabs Rendering, Texture pack and the comic look; the comic
-  look's values only with a game running; over a game its row is at the top,
-  under **Tune over the game**). Over a game, the panel beside the
+**Settings** has five pages:
+
+- **Picture**: the picture style and screen filter; brightness, gamma and
+  black level; screen shape, HUD position, bezel and bezel lighting; **Fine
+  tuning** (tabs Rendering, Screen with the CRT filter's controls and the
+  bezel's edge glow, fit and side fill, Materials and the comic look; the comic
+  look's values only with a game running). Over a game, the panel beside the
   list shows the game as it is now.
-- **Screen**: screen shape, fullscreen, HUD position, link play layout; the
-  frame (bezel), its lighting, the edge glow, frame fit and side fill.
+- **Display**: exact arcade speed (57.524 frames per second) against one game
+  frame per display refresh at 60 or 120 Hz, which is 4.3% fast; in-between
+  frames (not with the chip geometrizer); variable refresh; run-ahead (only up
+  to the game's useful maximum, and no row for a game with no lag to hide or
+  in link play); fullscreen; the performance overlay and its corner.
 - **Controls**: a tab each for wheels and other devices, the pad, the keyboard
   and the shortcuts, opening on what you have connected. From the home
   screen, with no game, it is for all driving games.
 - **Sound**: effects and music levels in dB (the default 8:-8 was set by ear,
-  `docs/hw/sound.md`). Only a game with a separate music board has two
-  levels: Top Skater (DSB2) and Sega Touring Car Championship (DSB1), with
-  their clones. Every other game plays its music on the SCSP sound board
-  along with its effects, so it has one **Volume** row (the effects level).
-  The menu reads this from the game's manifest (`Game::has_music_board`), and
-  the web settings panel does the same. `music_db` is ignored by the other
-  games (issue #6). Link play's audio choice is here too.
-- **Speed and input lag**: run-ahead (only up to the game's useful maximum,
-  and no row for a game with no lag to hide or in link play); exact arcade
-  speed (57.524 frames per second) against one game frame per display refresh
-  at 60 or 120 Hz, which is 4.3% fast; in-between frames (not with the chip
-  geometrizer); variable refresh; the performance overlay and its corner.
-- **Game** (over a game, or from the page of a game that plays linked): the
-  Operator menu, free play, the input delay when hosting, **Factory settings**
-  (not in a network game; only with a game running) and, for testing, the
-  geometrizer and the catalogue.
-- **System** (from the launcher, not over a game): the ROM folder (`--rom`, remembered), the
-  texture packs folder and the photos folder. A opens the folder chooser
-  ([below](#choosing-the-rom-folder)); **Use the default** there puts the
-  packs or photos folder back. With a packs folder set, a
+  `docs/hw/sound.md`), and the menu sounds. Only a game with a separate music
+  board has two levels: Top Skater (DSB2) and Sega Touring Car Championship
+  (DSB1), with their clones. Every other game plays its music on the SCSP
+  sound board along with its effects, so it has one **Volume** row (the
+  effects level). The menu reads this from the game's manifest
+  (`Game::has_music_board`), and the web settings panel does the same.
+  `music_db` is ignored by the other games (issue #6).
+- **System**: the ROM folder (`--rom`, remembered), the texture packs folder
+  and the photos folder (from the launcher, not over a game). A opens the
+  folder chooser ([below](#choosing-the-rom-folder)); **Use the default**
+  there puts the packs or photos folder back. With a packs folder set, a
   game's pack is `<folder>/<set>/texpack/` (a clone's falls back to its
   parent's); with a photos folder, photo mode saves to `<folder>/<set>/`
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
   `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
-  setting. Changing a folder doesn't move what is in it. Then **Report a
-  problem**, the version, and the rows for testing where there is no Game
-  section.
+  setting. Changing a folder doesn't move what is in it. Then, under Launcher,
+  the **Launcher**, **Horizon**, **Menu motion**: *As the system* (the
+  default: reduced where the desktop's animations are off, asked once a run:
+  GNOME's switch on Linux, Reduce motion on macOS, the client-area animation
+  setting on Windows), *Full* or *Reduced* (nothing slides or grows, changes
+  fade quickly), saved as `motion = system|full|reduced`, and **Start-up
+  screens**. Then **Report a problem**, the version, and for testing the
+  geometrizer and the catalogue.
+
+**Game settings** stands over the game's picture or page: its poster at the
+left, and a sheet with its title, its colour on the top edge. Beside each
+setting it says where the value comes from, **Follows Settings** or **Only for**
+the game. Over a running game, brightness, gamma and black level are one row,
+**Light**, which opens the tuning dock. The chapters are these, each only where
+the game has a use for it:
+
+- **Cabinet**: the game's own settings ([below](#cabinet-settings)), **Free
+  play**, the **Test menu** and **Factory settings** (not in a network game;
+  the last two need the game running, and say so from its page).
+- **Picture and sound**: over a game, **Tune the picture**; the picture
+  style, screen filter and texture pack; brightness, gamma and black level;
+  the trigger flash (three light-gun games); screen shape and bezel; the
+  sound levels.
+- **Controls**: the pages above, for this game, on a sheet as wide as
+  Settings' page, for its device picture and meters.
+- **Cheats** (from the Esc menu; not in a network or link game).
+- **Players**: the Players screen, the link play layout and sound, the texture
+  pack in link play and the input delay when hosting.
+
+  ### Cabinet settings
+
+  The Cabinet chapter has the settings the arcade's operator would change in
+  the game's test menu: difficulty, race length or rounds, lives, attract
+  mode sound, country and free play, as far as each game has them. They are
+  the game's own, kept in its record, and take effect when it starts.
+
+  - From the game's page a change is written at once.
+  - From the Esc menu it is kept, **Restart the game now** uses it, and it is
+    written when the game is left otherwise.
+  - Writing drops the place to **Continue** from, which would bring the old
+    settings back; the first change asks. Save slots are kept, and loading
+    one brings the settings it was saved with.
+
+  The rows appear once the game has run and saved its record; Daytona USA,
+  which saves it only from its test menu, shows the settings it starts from
+  straight away. Cabinet type
+  and the link settings are not offered (nor Sega Touring Car's country, whose
+  effect on its coin settings is unchecked), and a version whose record hasn't
+  been measured has the Test menu only. In Virtua Fighter 2 and Fighting Vipers the difficulty levels only
+  differ once the cabinet has been played for a while (`docs/games/vf2.md`,
+  "Difficulty and the cabinet's use"). **Factory settings** puts everything
+  back. The layouts are data (`crates/romset/src/games/opsettings.rs`), one
+  reader and writer changes only a setting's bytes and the checksums
+  (`romset::opsettings`). Before a file's first change it is copied beside
+  itself (`eeprom.bin.before-cabinet` and the like), and every write is a new
+  file renamed into place. `make operator-settings-test` checks them
+  against what each game saves.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
-  *Smooth modern* (recommended), *Comic* and *Custom*; choosing one
+  *Smooth modern*, *Comic* and *Custom*; choosing one
   applies it at once. *Custom* is whatever Fine tuning made: a row changed
   there makes the style Custom, and choosing another style and then Custom
   again restores the last custom values of that game (kept while reModel
   runs, not in the files).
 
-  **Tuning over the game.** The pause menu's **Picture** row, and **Tune over
-  the game** at the top of Settings > Picture, open a dock along the bottom of
+  **Tuning over the game.** **Tune the picture**, at the top of Game settings > Picture and sound over a
+  game, opens a dock along the bottom of
   the picture. The search (below) opens it on the setting chosen. **B** (Esc)
   goes back to where it was opened from. Searching for one of a CRT filter's
   controls with the filter off opens the dock on Screen filter and says so. The game stays as the menu had it:
@@ -4006,7 +4258,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   | Look | Picture style, Screen filter, and the filter's Scanlines, Mask, Curve and CRT glow |
   | Light | Brightness, Gamma, Black level, over a strip of 16 grey steps |
   | Shape | Screen shape, HUD position |
-  | Frame | Frame, Frame lighting, Edge glow, Frame fit, Side fill (on a screen wider than the frame) |
+  | Bezel | Bezel, Bezel lighting, Edge glow, Bezel fit, Side fill (on a screen wider than the bezel) |
   | Rendering | Render resolution, Edge smoothing (Shimmer reduction is one of its choices), Shading, Bloom, Depth buffer |
 
   | what | gamepad | keyboard | mouse |
@@ -4016,19 +4268,15 @@ link game the sections that lose some say so. B or Esc goes back one level.
   | Open a long list; step a short value round or flip On and Off | A | Enter | click the focused cell (a long list, On and Off) |
   | Tab | LB, RB | Tab, Shift+Tab | click its name |
   | Compare on or off; hold to move the divider | tap or hold LT or RT | PageUp, PageDown | click the hint; drag the divider |
-  | Save for… | X | S | click the hint |
+  | Hand the cell back to what it follows | X | S, Del | click the hint |
   | Take the last change back | View | Ctrl+Z | click "Undo" |
   | Hide the dock, and show it | Y | T | click the hint |
 
   A cell with a value kept for this game has a small square. One **View**
   takes back everything done to a cell since you came to it, a held direction
-  included. When more than one setting differs from what it was as the dock
-  opened, **Save for…** starts with "All N settings changed this visit" on, so
-  one choice saves them all for a kind of game or for every game; a change
-  taken back is not among them. After a save or a removal the tab line offers
-  to undo that, until something else is changed.
+  included.
 
-  **Compare** (also the button under Picture style; not in link play, where
+  **Compare** (a trigger in the dock; not in link play, where
   the game would be drawn twice) shows the arcade original left of a vertical
   divider and the chosen picture right of it, labelled "Before" and "After".
   It stays up while you change cells and tabs, and ends with the dock. The
@@ -4068,7 +4316,7 @@ link game the sections that lose some say so. B or Esc goes back one level.
   has none). A control changed by hand is kept
   with that filter (`shader.NAME.scanlines`, `.mask`, `.curve`, `.glow`;
   `auto` is the filter's own), so stepping to another filter and back keeps
-  it. *Save for…* moves the filter and its controls as one. The filter is
+  it. Handing the filter back takes its controls with it. The filter is
   drawn over the game's picture, its 2D layers and HUD, not over the bezel
   or the menus, and changes nothing the machine does. It needs the GPU
   path; photo mode and Compare's "before" picture have none.
@@ -4162,17 +4410,14 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
-- **Quit reModel** (the last row): asks **Quit reModel?** first (**Quit**,
-  or **Stay**, which has the focus; B closes it), then leaves as Back to
-  games does (the EEPROM, a resume state, recordings and settings) and
-  closes. A line says what becomes of the game: your place is kept for
-  Continue, or in a network game the others play on without you. Link play
-  and a scripted run keep no place, and it says nothing.
+- **Quitting from a game**: **Back to games** (the menu's last row) leaves the
+  game, keeping the EEPROM, a resume state, recordings and settings; B there
+  asks **Quit reModel?**.
 
 ### Choosing the ROM folder
 
 With no games, the launcher's place is taken by a page that asks for them:
-**Choose folder**, **Look again** (after copying sets in) and **Quit**. After
+**Choose a folder**, **Look again** (after copying sets in) and **Quit**. After
 a folder with nothing playable it says where it looked and what was there,
 and adds **Which games work?**, the list of supported games.
 
@@ -4181,7 +4426,7 @@ The folder chooser is reModel's own, the same by pad, keyboard and mouse:
 | Pad | Keys | Does |
 |---|---|---|
 | A | Enter | open the highlighted folder (a click too) |
-| X | S | use the highlighted folder; on **Up**, the folder that is listed |
+| X | S | use the highlighted folder; on **Up**, the folder that is listed (the hint names it) |
 | Y | T | type a path (`~/` is your home folder); it is listed, not yet used |
 | B | Esc | back to where the chooser was opened |
 
@@ -4206,7 +4451,7 @@ logical points and scaled by the window's height (`theme::scale`: 1.0 at
 720, a floor of 0.85, so a 4K screen and a small laptop window share one
 layout). It holds the palette (background `#04060b`, cyan `#22e5ff`, blue,
 red, yellow, green), the type (Inter for text, body 16 and never under 14
-points at 720p; Exo 2 Black Italic in capitals for headings), egui's style,
+points at 720p; headings in Inter Bold and sentence case), egui's style,
 and the pieces screens are built from: the panel, the menu row, the
 segmented control, the button-hint chips (coloured face-button circles, a
 "≡" chip for Start, grey chips for keys), the focus ring (a 4 point cyan
@@ -4218,14 +4463,15 @@ Errors (`Menu::error`) stay until a click on them or the menu opening;
 `Menu::notify` and `Menu::warn` are the other two levels.
 
 The fonts are in `crates/play/assets/fonts/` with their licences: Inter 4.1
-Regular, SemiBold and Bold (rsms/inter) and Exo 2 Black Italic
-(NDISCOVER/Exo-2.0), static TrueType because egui doesn't instance variable
-fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
+Regular, SemiBold and Bold (rsms/inter) and Saira
+Semi Condensed Bold (Omnibus-Type, for game titles and the header's plates),
+static TrueType because egui doesn't instance variable
+fonts. All are SIL OFL 1.1, and `make dist` copies the licences into
 `THIRD-PARTY-NOTICES.txt`.
 
 ### Catalogue
 
-`--catalogue` (or the **Catalogue** setting: Settings, Game; off by
+`--catalogue` (or the **Catalogue** setting: Settings, System; off by
 default, applies when a game starts; `--catalogue off` overrides a saved
 `on`) observes the game into its catalogue as you play: every distinct 3D
 texture, 2D tile pattern, tile layout (logos, labels, number fields) and
@@ -4275,17 +4521,26 @@ and Coin, Service and Test last, with what is bound to it at its right.
   the direction, Add another, Clear, Back to default, No device for this.
 - A square marks a row whose binding was changed. X on a pad or Del puts it
   back.
-- A change is for every game of the same kind. For an input that only this
-  game has, or one this game already sets for itself, it is for this game;
-  the line under the help says which.
+- **In Game settings** a change is that game's alone, and its row then says
+  "Only for" and the game. Until then the game follows what its kind of cabinet
+  has. X or **Back to default** gives up the game's own line; on a row that only
+  the kind has changed, it gives this game reModel's default.
+- **In Settings** a change is for every game of the same kind (an input no kind
+  has, or one that game sets for itself, is for that game; the line under the
+  help says which). **Controls for**, at the top of Settings > Controls, chooses
+  the kind, among those you have games of. It starts on the kind last played.
+- A game's keys and pad buttons for one input are kept together: a key set for
+  one game keeps that input's pad button as it is, whatever is set for the kind
+  later.
 - On the Keyboard tab an analog input has a row for each end ("Wheel left",
   "Wheel right"; a pedal has one).
 - In a light-gun game the mouse is the gun. The pad aims it with its sticks,
   and what fires and reloads it is in the group "The gun the pad aims".
 - The last row, **Reset pad bindings** (key bindings, wheel and pedal
-  bindings, ...), puts that tab's bindings back for every game of the kind,
-  and this game's own with them. It asks for a second press. Tuning and
-  calibration stay.
+  bindings, ...), asks for a second press. In Settings it puts that tab's
+  bindings back for every game of the kind. In Game settings it changes that
+  game alone: its pad or key bindings become reModel's defaults, and its
+  devices follow the kind's again. Tuning and calibration stay.
 
 **The picture.** Beside the rows (Settings > Controls), at the top of the
 panel: the pad, the keyboard, and on the first tab the game's own kind of
@@ -4524,9 +4779,11 @@ card asks what it is, then measures it step by step; a device that is only
 buttons goes to the rows, where you select a row and then press what should do
 it. A device that is not listed shows up once a button on it is pressed. Pedals with their own plug are a
 device of their own: skip the pedals in the wheel's steps. Leaving in the
-middle, or pulling the plug, keeps what was found. What is set here is for
-every game of the same kind, unless the row says "Only for this game". The
-same is kept in the files described below.
+middle, or pulling the plug, keeps what was found. A wheel, pedals or stick is
+part of your machine, so its first set-up is for every game of the same kind
+wherever you start it, and the last screen says so. After that, a set-up from
+Game settings is that game's alone. The same is kept in the files described
+below.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
 with a real pad's layout: the controller library knows it (an SDL mapping),
@@ -4678,8 +4935,10 @@ has been asked.
 
 Afterwards both sticks are cards on the page and each input shows its
 binding. **Swap the two** is under Devices there. **Reset twin stick
-bindings** makes them ordinary gamepads again, and unbinds any other device
-bound by name for twin stick games. Sticks of one model can't be
+bindings** (in Settings) makes them ordinary gamepads again, and unbinds any
+other device bound by name for twin stick games. The first set-up of two
+sticks is for every twin stick game; a later one from a game's own settings is
+that game's alone. Sticks of one model can't be
 told apart after a restart, so the game asks once a session for a press on
 the left one. Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.
@@ -4792,11 +5051,11 @@ A bezel is artwork round the game's picture: a built-in frame, the built-in side
 a 4:3 picture, a frame of your own (a PNG or WebP with a see-through window,
 drawn at any picture shape), the game's own picture carried outwards as
 light (Edge glow), lighting from the picture, and lamps and streaks that
-follow the game's speed and cabinet lamps. Settings > Screen has their rows:
+follow the game's speed and cabinet lamps. Settings > Picture has their rows:
 Screen shape, and under Frame the frame, its lighting, the edge glow, frame fit and side fill.
-Screen shape is the one row that sets a shape (the same key as Settings, Display's first row) and the frame
+Screen shape is the one row that sets a shape (the same key as Settings, Picture's shape row) and the frame
 follows it. Its row's line says when what is drawn differs (a frame with no extend spans stays 4:3,
-a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Display adds
+a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Picture adds
 that sentence to the row's help. Frames for Top Skater, Rail Chase 2, Virtua Fighter 2, driving cabinets and
 light-gun games are built in and drawn by default, with a smaller picture inside them; Frame Off gives the
 full-window picture.
@@ -4866,9 +5125,8 @@ driver, under the user's cache folder).
   `board-model2a`, `board-model2b`, `board-model2c`) or with one kind of
   cabinet (`kind-driving`, `-handlebar`, `-ride-on`, `-gun`, `-twin-stick`,
   `-stick-and-buttons`, `-flight-stick`, `-special`). They are the same
-  `key = value` lines as a game's file, with only the keys set there. **Save for…** in the
-  settings writes the cabinet kind's file, and the hardware's once it holds a
-  value for that setting; they can be written by hand too. A data folder without a `scopes` folder (every folder
+  `key = value` lines as a game's file, with only the keys set there. Controls writes the
+  cabinet kind's file; they can be written by hand too. A data folder without a `scopes` folder (every folder
   made so far) plays as before, and a player of an earlier version ignores
   the folder.
 
@@ -4959,6 +5217,15 @@ driver, under the user's cache folder).
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
+- `play-times.txt`: for each set (so for each version) when it was last
+  running and for how many seconds in all: `set last-played seconds`, the
+  first in seconds since 1970. Only your own play counts, while the game runs:
+  not the pause menu, the launcher, its previews or a replay. Written when a
+  game starts, every 30 seconds of play, and on leaving it, so a crash loses
+  little. It stays on this computer: nothing sends it and a problem report
+  does not include it. A file that cannot be read is renamed
+  `play-times.txt.bad` and a new one begun. Factory settings drops the game's
+  line.
 - `devices.txt` and `controls/kind-<kind>.txt`: wheels, pedals and other
   devices, and what they do in every game of a kind of cabinet
   ([above](#wheels))
@@ -4968,8 +5235,9 @@ driver, under the user's cache folder).
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
+- `cabinets/`: cabinet drawings for Showcase, `<set or kind>.cab.json` (above, "Showcase").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
-- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Settings, Game), which does so and restarts the game.
+- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Game settings, Cabinet), which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,
@@ -5049,7 +5317,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, Frame fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Bezel fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,
@@ -5109,7 +5377,7 @@ and at the root of the AppImage, which is named
 `remodel-<version>-linux-x86_64.AppImage`), and `THIRD-PARTY-NOTICES.txt`, which
 `tools/notices.py` writes from `cargo metadata`: every crate linked in, its
 licence, and the licence texts it ships, plus the player's own bundled fonts
-(Inter and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
+(Inter and Saira Semi Condensed, SIL OFL 1.1). The version is the workspace's from Cargo plus
 `git describe`. It runs the i960 on the interpreter only: recompiled code is
 derived from the game's ROMs, so the target builds from the checkout's own
 workspace (in its own `target/dist`), never the generated one in

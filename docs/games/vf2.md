@@ -470,6 +470,25 @@ the versions are named.
   value, so they never disagree). Crops of the
   seam before the fix are kept locally only (`out/scratch/keep/`).
 
+## Difficulty and the cabinet's use
+
+*Confirmed (by running the game, 2026-12-27).* The test menu's DIFFICULTY does
+not alone decide how hard the computer fights. The game keeps an activity index,
+0 to 7, and picks the level it fights at from a table by setting and index
+(level 0 has the energies of Easy, 3 those of Hardest):
+
+| Setting | Level at index 0 to 7 |
+|---|---|
+| Easy | 0 0 0 0 0 0 0 0 |
+| Normal | 0 0 0 0 1 1 1 1 |
+| Hard | 0 0 1 1 2 2 2 2 |
+| Hardest | 0 0 2 2 3 3 3 3 |
+
+The index is saved in backup SRAM: the byte at `0x3000`, shifted right by 5. It
+rises with a count of frames spent in a game state that has not been identified.
+The reference records hold 0 there, so on a fresh cabinet all four settings play
+the same. With that byte set to `0xFF` they play differently.
+
 ## Settings persistence
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass; settings audit, 2026-12):* the game keeps **both its GAME ASSIGNMENT and its COIN ASSIGNMENT settings in the backup SRAM**, in the block at `0x3000`-`0x34FF`; the EEPROM stays blank (0 of 64 words programmed) and nothing is written to an I/O board record. A setting is written the moment the row changes (MATCH COUNT(1P), COIN CHUTE TYPE and the credits rows were tried). A start with only the SRAM image loaded showed the changed values on both pages, so `sram.bin` alone keeps them.

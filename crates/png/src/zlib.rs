@@ -221,12 +221,13 @@ fn dynamic_tables(bits: &mut Bits) -> Result<(Huffman, Huffman), String> {
 
 /// Decompress a raw deflate stream.
 pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
-    inflate_counted(data).map(|(out, _)| out)
+    inflate_counted(data, usize::MAX).map(|(out, _)| out)
 }
 
-/// `inflate`, also returning how many input bytes the stream used.
-fn inflate_counted(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
-    let mut out = Vec::with_capacity(data.len() * 4);
+/// `inflate`, also returning how many input bytes the stream used: None when
+/// it was cut at `most` bytes of output, with more to come.
+fn inflate_counted(data: &[u8], most: usize) -> Result<(Vec<u8>, Option<usize>), String> {
+    let mut out = Vec::with_capacity(data.len().saturating_mul(4).min(most));
     let mut bits = Bits::new(data);
     loop {
         let last = bits.bits(1)? == 1;
@@ -238,8 +239,12 @@ fn inflate_counted(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
                 if len != !nlen & 0xffff {
                     return Err("stored block length check failed".into());
                 }
-                for _ in 0..len {
+                let fits = (len as usize).min(most - out.len());
+                for _ in 0..fits {
                     out.push(bits.bits(8)? as u8);
+                }
+                if fits < len as usize {
+                    return Ok((out, None));
                 }
             }
             t @ (1 | 2) => {
@@ -247,6 +252,9 @@ fn inflate_counted(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
                 loop {
                     let sym = lit.decode(&mut bits)? as usize;
                     if sym < 256 {
+                        if out.len() == most {
+                            return Ok((out, None));
+                        }
                         out.push(sym as u8);
                         continue;
                     }
@@ -266,22 +274,33 @@ fn inflate_counted(data: &[u8]) -> Result<(Vec<u8>, usize), String> {
                     if back > out.len() {
                         return Err("distance too far back".into());
                     }
+                    let fits = len.min(most - out.len());
                     let from = out.len() - back;
-                    for j in 0..len {
+                    for j in 0..fits {
                         out.push(out[from + j]);
+                    }
+                    if fits < len {
+                        return Ok((out, None));
                     }
                 }
             }
             _ => return Err("invalid deflate block type".into()),
         }
         if last {
-            return Ok((out, bits.used.div_ceil(8)));
+            return Ok((out, Some(bits.used.div_ceil(8))));
         }
     }
 }
 
 /// Decompress a zlib stream and check its Adler-32.
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
+    decompress_within(data, usize::MAX)
+}
+
+/// [`decompress`], stopping at `most` bytes: for data whose size is known, so
+/// that a small file can't unpack to gigabytes. What follows is left unread,
+/// checksum included (some files carry spare bytes after their pixels).
+pub fn decompress_within(data: &[u8], most: usize) -> Result<Vec<u8>, String> {
     if data.len() < 6 {
         return Err("zlib stream too short".into());
     }
@@ -292,7 +311,8 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
     if flg & 0x20 != 0 {
         return Err("zlib preset dictionaries are not supported".into());
     }
-    let (out, used) = inflate_counted(&data[2..])?;
+    let (out, used) = inflate_counted(&data[2..], most)?;
+    let Some(used) = used else { return Ok(out) };
     // The checksum follows the deflate data.
     let Some(tail) = data.get(2 + used..2 + used + 4) else {
         return Err("zlib checksum missing".into());
@@ -494,6 +514,19 @@ mod tests {
         assert!(z.len() < data.len() / 2);
         assert_eq!(decompress(&z).unwrap(), data);
         assert_eq!(decompress(&compress(&[])).unwrap(), b"");
+    }
+
+    #[test]
+    fn output_stops_at_the_size_asked_for() {
+        // Matches, literals and a stored block, each cut one byte short.
+        for data in [vec![0u8; 100_000], b"abcdefghij".to_vec()] {
+            let z = compress(&data);
+            assert_eq!(decompress_within(&z, data.len()).unwrap(), data);
+            assert_eq!(decompress_within(&z, data.len() - 1).unwrap(), data[..data.len() - 1]);
+        }
+        let mut z = vec![0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
+        z.extend_from_slice(&adler32(b"abc").to_be_bytes());
+        assert_eq!(decompress_within(&z, 2).unwrap(), b"ab");
     }
 
     #[test]

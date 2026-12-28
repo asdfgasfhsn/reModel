@@ -6,7 +6,7 @@
 
 use super::devices::Card;
 use super::{save, toast, Controls, Outcome, View};
-use crate::joy::source::Id;
+use crate::joy::{source::Id, Scope};
 use crate::joy::{Joy, RoleRef};
 use crate::kit::spec::{DeviceInfo, DeviceState, Entry, Group, Meter, Meters, Page, Row, StepBack, StepBlock, Steps};
 use romset::bindings::joy::{DeviceKey, Element, JoyToken, Part};
@@ -49,6 +49,8 @@ pub struct Sticks {
     ask: usize,
     got: [Stick; 2],
     wrong: Option<String>,
+    /// Where it was saved, once it is.
+    scope: Option<Scope>,
 }
 
 /// A direction of a lever, whichever way the pad sends it: the four of the
@@ -114,7 +116,10 @@ fn row(v: &View) -> Row {
         _ => format!("{n} gamepads connected"),
     };
     let mut row = Row::link(ROW, "Set up two sticks", &value).help(HELP);
-    row.scope_line = Some(if n < 2 { ONE_PAD } else { SCOPE }.into());
+    // (The first set-up is for the kind wherever it is made.)
+    let has = roles(0).0.iter().chain(&roles(1).0).any(|r| v.joy.kind_drives(*r, v.b));
+    let scope = if v.game.is_some() && has { "Only for this game." } else { SCOPE };
+    row.scope_line = Some(if n < 2 { ONE_PAD } else { scope }.into());
     if n < 2 {
         row = row.unavailable(&format!("Needs two gamepads: {n} connected"));
     }
@@ -198,7 +203,7 @@ impl Controls {
 
     pub(super) fn start_sticks(&mut self, v: &mut View) -> Vec<Outcome> {
         if v.joy.gamepads().len() >= 2 {
-            self.sticks = Some(Sticks { at: 0, ask: 0, got: Default::default(), wrong: None });
+            self.sticks = Some(Sticks { at: 0, ask: 0, got: Default::default(), wrong: None, scope: None });
         }
         Vec::new()
     }
@@ -295,7 +300,16 @@ impl Controls {
                 }
             }
         }
-        v.joy.set_sticks(&list, v.b);
+        // Sticks are part of this machine: a kind that has none of them yet
+        // gets them, wherever they were set up.
+        let asked = s.got.iter().enumerate().filter_map(|(side, got)| Some((side, got.key?)));
+        let first = asked.clone().all(|(_, key)| !v.joy.kind_uses(key, v.b))
+            || asked.clone().all(|(side, _)| roles(side).0.iter().all(|r| !v.joy.kind_drives(*r, v.b)));
+        let scope = if first { Scope::Kind } else { super::writes(v.game) };
+        v.joy.set_sticks_at(scope, &list, v.b);
+        if let Some(s) = &mut self.sticks {
+            s.scope = Some(scope);
+        }
         save(v)
     }
 
@@ -317,7 +331,9 @@ impl Controls {
 
     /// Exchange the two, from the page or the last step.
     pub(super) fn swap_sticks(&mut self, v: &mut View) -> Vec<Outcome> {
-        match v.joy.swap_sticks(v.b) {
+        // On the last step, where the two were just saved.
+        let just = self.sticks.as_ref().and_then(|s| s.scope);
+        match v.joy.swap_sticks_at(just.unwrap_or_else(|| super::writes(v.game)), v.b) {
             Ok(()) => {
                 // (The last step lists what was pressed by side.)
                 if let Some(s) = &mut self.sticks {
@@ -490,7 +506,11 @@ impl Controls {
             _ => "One stick is set",
         }
         .into();
-        steps.lead = "For every twin stick game. In other games they stay ordinary gamepads.".into();
+        steps.lead = match (s.scope, v.game) {
+            (Some(Scope::Game), Some(game)) => format!("Saved for {game}. Other games stay as they were."),
+            (Some(_), _) => "Saved for every twin stick game. In other games they stay ordinary gamepads.".into(),
+            (None, _) => "For every twin stick game. In other games they stay ordinary gamepads.".into(),
+        };
         steps.columns = vec![
             vec![StepBlock::Rows(Group::new("From your presses", presses))],
             vec![StepBlock::Rows(Group::new("Filled in", filled))],
