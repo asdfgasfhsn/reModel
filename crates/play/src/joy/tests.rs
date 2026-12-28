@@ -872,27 +872,6 @@ fn another_systems_files_are_said_and_kept() {
     std::fs::remove_dir_all(d).unwrap();
 }
 
-/// A wheel that ran away does its push test again, after a restart too.
-#[test]
-fn a_pass_taken_back_is_so_on_disk() {
-    let d = folder("unpassed");
-    let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
-    let saved = crate::wheel_force::Saved { tested: true, ..r.j.wheel_saved(key) };
-    r.j.set_wheel(key, saved).unwrap();
-    r.j.save().unwrap();
-    let again = |d: &PathBuf| {
-        let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-        let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
-        r.j.wheel_saved(key).tested
-    };
-    assert!(again(&d));
-    r.j.take_pass_back(key).unwrap();
-    assert!(!r.j.wheel_saved(key).tested);
-    assert!(!again(&d));
-    std::fs::remove_dir_all(d).unwrap();
-}
-
 /// Edited by hand, or by a second player, while this one runs.
 #[test]
 fn someone_elses_change_is_not_undone() {

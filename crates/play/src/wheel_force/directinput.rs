@@ -1,7 +1,9 @@
 //! Wheel force on Windows: DirectInput as a [`Backend`], its calls behind
 //! [`Di`] so that everything here runs against a fake on any system
 //! (`directinput/win.rs` is the real one). Written from Microsoft's
-//! documentation; no wheel has ever been driven by it.
+//! documentation. One player's G29 was driven by releases before the board model
+//! (kicks as a constant force, felt); the pull to the middle as a constant force
+//! has never been tried on a wheel.
 //!
 //! The wheel is taken (exclusive, foreground) only while something is to
 //! play, so Windows unloads the effects itself when the window loses the

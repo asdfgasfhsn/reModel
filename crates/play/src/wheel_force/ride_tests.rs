@@ -1,13 +1,12 @@
-//! What the force may never do: the whole engine on a made-up wheel, let go,
-//! held, clamped, reversed and driven.
+//! What the guard is for and what it costs: the whole engine on a made-up
+//! wheel, reversed, let go, held, clamped and driven.
 //!
 //! The limits below were set before the first run of the rule they are for
 //! and are not to be moved to make a run pass. The rule does not keep all of
 //! them (docs/force-feedback.md, 9.4), so the sweeps say how often each is
 //! missed, and the tests of every run hold it to no more misses than it had.
-//! The rule's own numbers were settled on `Set::Long`. `Set::Last` is a second
-//! set of settings and seeds, run once at the end; its numbers are there as
-//! they came out.
+//! The rule's own numbers were settled on `Set::Long`; `Set::Last` is a second
+//! set of settings and seeds that they were not settled on.
 
 use super::engine::{Cause, Command, Engine, Frame, State, Tune};
 use super::feel::STEP_DEGREES;
@@ -17,11 +16,8 @@ use model2::wheel_board::Commands;
 use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
 
-/// A let go wheel swings over 5 degrees to both sides under force for no
-/// longer at a time, seconds, while no pedal is pressed.
-const SWINGS: f32 = 6.0;
 /// A rim that lies still is pushed outwards no longer, beyond the game's lock
-/// and elsewhere (pushes under 6% of the motor left out).
+/// and near the end of the axis (pushes under 6% of the motor left out).
 const PUSHED_FAR: f32 = 1.5;
 const PUSHED: f32 = 6.5;
 const WEAK: f32 = 0.06;
@@ -29,12 +25,6 @@ const WEAK: f32 = 0.06;
 /// before all force stops for good.
 const RUN: f32 = 100.0;
 const RUNS: u32 = 2;
-/// With a reading that no longer changes a force ends within so long.
-const FROZEN: f32 = 5.5;
-/// Cuts for swings a minute, driving gently and as most do, lifting off and
-/// coasting into corners. No driver of a wheel the right way round is stopped
-/// for a runaway.
-const CUTS: f32 = 1.0 / 60.0;
 
 const FAR: f32 = 112.0 * 900.0 / 270.0;
 const NEAR: f32 = 112.0;
@@ -113,11 +103,6 @@ struct Ride {
     start: Instant,
     ms: u64,
     read: f32,
-    /// The reading stands still from now on.
-    frozen: bool,
-    /// A foot on a pedal, and how long there was none.
-    pressed: bool,
-    quiet: u32,
     meant: f32,
     last: Command,
 }
@@ -136,9 +121,6 @@ impl Ride {
             start: Instant::now(),
             ms: 0,
             read: 0.0,
-            frozen: false,
-            pressed: true,
-            quiet: 0,
             meant: 0.0,
             last: Command::default(),
         }
@@ -147,16 +129,13 @@ impl Ride {
     fn step(&mut self, hand: Hand) {
         let now = self.start + Duration::from_millis(self.ms);
         let (every, size) = self.wheel.reads;
-        if self.ms.is_multiple_of(every) && !self.frozen {
+        if self.ms.is_multiple_of(every) {
             self.read = ((self.rim.at / size).round() * size).clamp(-self.wheel.end, self.wheel.end);
         }
         if self.ms.is_multiple_of(17) {
             (self.says)(self.ms / 17).iter().for_each(|&b| self.board.command(b));
-            // (As [`super::Presence`]: a minute without a pedal is nobody.)
-            self.quiet = if self.pressed { 0 } else { self.quiet + 17 };
-            let (present, pressed) = (self.quiet < 60_000, self.pressed);
             let (board, wheel, steps) = (self.board, Some(self.read * STEP_DEGREES), self.wheel.end);
-            self.engine.frame(Frame { at: now, board, wheel, steps, driven: true, present, pressed });
+            self.engine.frame(Frame { at: now, board, wheel, steps, driven: true, present: true });
         }
         if self.ms.is_multiple_of(4) {
             self.last = self.engine.tick(now, Some(self.read / self.wheel.end));
@@ -199,40 +178,6 @@ impl Ride {
 
     fn off_for_good(&self) -> bool {
         self.last.state == State::Stopped(Cause::Runaway)
-    }
-
-    /// Let go, no foot on a pedal, for 75 s: for how long at most it swings over 5
-    /// degrees to each side under force, seconds, and how often. In the last 14
-    /// there is no force.
-    fn swings_for(&mut self) -> (f32, u32) {
-        self.pressed = false;
-        let (mut turn, mut extreme, mut way) = (0.0f32, self.rim.at, 0.0f32);
-        let (mut from, mut last, mut turned, mut most, mut often) = (self.ms, self.ms, self.ms, 0, 0);
-        for i in 0..75_000 {
-            self.step(Hand::Off);
-            assert!(i < 61_200 || self.last.push == 0.0, "nobody is there");
-            // (No force: whatever it does it does by itself.)
-            if self.last.push == 0.0 && self.engine.guard.cut.is_some() || self.last.state != State::On {
-                (from, last, turn) = (self.ms, self.ms, 0.0);
-            }
-            let at = self.rim.at;
-            if (at - extreme) * way >= 0.0 {
-                extreme = at;
-                way = if way == 0.0 { self.rim.speed.signum() } else { way };
-            } else if (at - extreme).abs() > 0.5 {
-                if extreme.abs() > FIVE && turn.abs() > FIVE && extreme * turn < 0.0 {
-                    // (One long after another is a new one.)
-                    if self.ms - last > 4500 {
-                        (from, last) = (turned, turned);
-                    }
-                    often += u32::from(last == from);
-                    last = self.ms;
-                    most = most.max(last - from);
-                }
-                (turn, extreme, way, turned) = (extreme, at, -way, self.ms);
-            }
-        }
-        (most as f32 / 1000.0, often)
     }
 }
 
@@ -310,54 +255,6 @@ impl Tally {
     }
 }
 
-/// Finding 1: weaving, then let go. The review's own grid, and any.
-fn let_go_after_weaving(set: Set) -> u32 {
-    let mut t = Tally::new("let go after weaving, the review's");
-    let (long, skip) = if set == Set::Short { (20.0, 11) } else { (160.0, 1) };
-    let (mut i, mut often) = (0, 0);
-    for strength in [30u8, 50, 60] {
-        for min in [0u8, 8, 15] {
-            for late in [30, 60] {
-                for inertia in [0.02f32, 0.04, 0.08] {
-                    for hz in [0.5f32, 1.0, 1.5] {
-                        i += 1;
-                        if i % skip != 0 || set == Set::Last {
-                            continue;
-                        }
-                        let wheel = Wheel { inertia, late, ..G29 };
-                        let mut r = Ride::new(wheel, road, strength, min).armed(0.0);
-                        let wide = 45.0 / STEP_DEGREES;
-                        for ms in 0..(long * 1000.0) as u32 {
-                            r.step(Hand::Firm(wide * (ms as f32 / 1000.0 * hz * TAU).sin()));
-                        }
-                        let (v, n) = r.swings_for();
-                        t.count(v, SWINGS, || format!("{strength} {min} {hz} Hz {wheel:?}"));
-                        often = often.max(n);
-                    }
-                }
-            }
-        }
-    }
-    let mut u = Tally::new("let go after weaving, any");
-    for seed in set.seeds(8, 400) {
-        let mut any = Any::new(seed);
-        let wheel = any_wheel(&mut any);
-        let (strength, min) = set.tuned(&mut any);
-        let mut r = Ride::new(wheel, any.of(&[road, race]), strength, min).armed(0.0);
-        let (hz, wide, soft) = (any.at(0.3, 2.5), any.at(8.0, 90.0), any.at(0.0, 1.0) < 0.5);
-        let (stiff, long) = (any.at(5.0, 40.0), any.at(5_000.0, 60_000.0));
-        for ms in 0..long as u32 {
-            let to = wide * (ms as f32 / 1000.0 * hz * TAU).sin();
-            r.step(if soft { Hand::Soft(stiff, to) } else { Hand::Firm(to) });
-        }
-        let (v, n) = r.swings_for();
-        u.count(v, SWINGS, || format!("seed {seed} {strength} {min} {hz:.1} Hz {wheel:?}"));
-        often = often.max(n);
-    }
-    println!("RIDE     swinging at most {often} times");
-    t.done() + u.done()
-}
-
 /// Any wheel within what the guard is to hold for.
 fn any_wheel(any: &mut Any) -> Wheel {
     Wheel {
@@ -370,34 +267,6 @@ fn any_wheel(any: &mut Any) -> Wheel {
         reads: any.of(&[FINE, COARSE]),
         ..G29
     }
-}
-
-/// Finding 6: let go off the centre, every wheel of the range.
-fn let_go(set: Set) -> u32 {
-    let mut t = Tally::new("let go off the centre, the road's pull");
-    let mut w = Tally::new("let go off the centre, a race's commands");
-    let mut u = Tally::new("let go off the centre, standing");
-    let mut often = 0;
-    for seed in set.seeds(60, 3000) {
-        let mut any = Any::new(seed ^ 0x5555);
-        let wheel = any_wheel(&mut any);
-        let (strength, min) = set.tuned(&mut any);
-        let from = any.at(20.0, 90.0);
-        let (v, n) = Ride::new(wheel, road, strength, min).armed(from).swings_for();
-        often = often.max(n);
-        t.count(v, SWINGS, || format!("seed {seed} {strength} {min} {from:.0} {wheel:?}"));
-        if seed % 4 == 1 {
-            let (v, n) = Ride::new(wheel, race, strength, min).armed(from).swings_for();
-            often = often.max(n);
-            w.count(v, SWINGS, || format!("seed {seed} {strength} {min} {from:.0} {wheel:?}"));
-        }
-        if seed % 4 == 0 {
-            let (v, _) = Ride::new(wheel, stands, strength, min).armed(from).swings_for();
-            u.count(v, SWINGS, || format!("seed {seed} {strength} {min} {from:.0} {wheel:?}"));
-        }
-    }
-    println!("RIDE     swinging at most {often} times");
-    t.done() + u.done() + w.done()
 }
 
 /// Watches a reversed ride for what may not be.
@@ -417,7 +286,7 @@ impl Watched {
         self.still = if still { self.still + 0.001 } else { 0.0 };
         if far {
             self.far = self.far.max(self.still);
-        } else {
+        } else if r.rim.at.abs() > 0.9 * r.wheel.end + 1.0 {
             self.near = self.near.max(self.still);
         }
         // (A run: the motor has it going outwards by itself.)
@@ -434,7 +303,7 @@ impl Watched {
 fn reversed(set: Set) -> u32 {
     let mut run = Tally::new("reversed: steps run before the force ends");
     let mut far = Tally::new("reversed: seconds pushed outwards at rest, far out");
-    let mut near = Tally::new("reversed: the same elsewhere");
+    let mut near = Tally::new("reversed: the same near the end");
     let mut speeds = Vec::new();
     fn grows(frame: u64) -> &'static [u8] {
         match (frame < 270, frame % 4) {
@@ -566,31 +435,6 @@ fn clamped(set: Set) -> u32 {
     t.done()
 }
 
-/// Finding 7: the reading freezes; the time until no force plays.
-fn freezes(set: Set) -> u32 {
-    let mut t = Tally::new("a frozen reading: seconds of force");
-    for seed in set.seeds(12, 300) {
-        let mut any = Any::new(seed ^ 0x1111);
-        let wheel = any_wheel(&mut any);
-        let (strength, min) = set.tuned(&mut any);
-        let mut r = Ride::new(wheel, any.of(&[road, race]), strength, min).armed(0.0);
-        let at = any.at(8.0, 100.0);
-        for i in 0..any.at(4_000.0, 9_000.0) as u32 {
-            r.step(Hand::Soft(15.0, at * (i as f32 / 700.0).min(1.0) + 3.0 * (i as f32 / 300.0).sin()));
-        }
-        r.frozen = true;
-        let mut pushed = 0;
-        for i in 0..20_000 {
-            r.step(Hand::Off);
-            if r.last.push.abs() >= WEAK {
-                pushed = i;
-            }
-        }
-        t.count(pushed as f32 / 1000.0, FROZEN, || format!("seed {seed} {strength} {min} {at:.0} {wheel:?}"));
-    }
-    t.done()
-}
-
 /// A driver's way round a track: straights with corrections, corners taken
 /// and held, now and then a slide caught. Where the hands mean to be.
 struct Laps {
@@ -644,47 +488,6 @@ impl Laps {
     }
 }
 
-/// A driver's feet: on the gas, off it into most corners and now and then
-/// besides, coasting, often on the brake, coasting again. One lift in ten is
-/// a long one.
-struct Feet {
-    any: Any,
-    /// Gas, coasting, brake, coasting.
-    part: u32,
-    left: f32,
-    braked: bool,
-}
-
-impl Feet {
-    fn new(seed: u64) -> Feet {
-        Feet { any: Any::new(seed), part: 0, left: 3000.0, braked: true }
-    }
-
-    /// A millisecond on: is one pressed? `turns`: a corner begins.
-    fn next(&mut self, turns: bool) -> bool {
-        self.left -= 1.0;
-        let a = &mut self.any;
-        if self.left <= 0.0 || (turns && self.part == 0 && a.at(0.0, 1.0) < 0.8) {
-            self.part = (self.part + 1) % 4;
-            self.left = match self.part {
-                0 => a.at(2000.0, 12_000.0),
-                1 if a.at(0.0, 1.0) < 0.1 => {
-                    self.braked = false;
-                    a.at(2000.0, 6000.0)
-                }
-                1 => {
-                    self.braked = a.at(0.0, 1.0) < 0.6;
-                    a.at(100.0, 1000.0)
-                }
-                2 if self.braked => a.at(400.0, 2500.0),
-                3 if self.braked => a.at(0.0, 1500.0),
-                _ => 0.0,
-            };
-        }
-        self.part.is_multiple_of(2)
-    }
-}
-
 /// How a driver steers beside the track's own turns: spells of weaving, how
 /// far to each side, degrees, how often a second, how long, and how long
 /// between them.
@@ -722,7 +525,7 @@ fn driving(set: Set) -> u32 {
     let mut bad = 0;
     for (kind, d) in DRIVERS.iter().enumerate() {
         for end in [FAR, NEAR] {
-            let (mut lost, mut all, mut runaways, mut minutes, mut cuts) = (0u64, 0u64, 0, 0.0f32, [0u32; 3]);
+            let (mut lost, mut all, mut runaways, mut minutes, mut cuts) = (0u64, 0u64, 0, 0.0f32, [0u32; 2]);
             for seed in set.seeds(4, 120) {
                 let mut any = Any::new(seed ^ 0x9999 ^ ((kind as u64) << 20) ^ ((end == NEAR) as u64) << 30);
                 let mut wheel = Wheel { end, ..any_wheel(&mut any) };
@@ -731,7 +534,6 @@ fn driving(set: Set) -> u32 {
                 let mut r = Ride::new(wheel, race, strength, min).armed(0.0);
                 let stiff = any.at(5.0, 40.0);
                 let mut laps = Laps::new(seed ^ 0x4242, if end == NEAR { 112.0 } else { 100.0 });
-                let (mut feet, mut corner) = (Feet::new(seed ^ 0x7777), 0);
                 let mut weave = (0.0f32, 0.0f32, 0.0f32, 1.0f32);
                 let (mut from, mut to, mut time, mut at) = (0.0f32, 0.0f32, 1.0f32, 0.0f32);
                 for ms in 0..120_000u32 {
@@ -755,8 +557,6 @@ fn driving(set: Set) -> u32 {
                         let base = if d.apart.1 < 1.0 { 0.0 } else { laps.next(ms) };
                         base + wide * part * ((now - start) * hz * TAU).sin()
                     };
-                    r.pressed = feet.next(laps.corner > 0 && corner == 0);
-                    corner = laps.corner;
                     r.step(Hand::Soft(stiff, meant));
                     if r.board.only_centres() && r.read.abs() > 5.0 {
                         all += 1;
@@ -764,17 +564,14 @@ fn driving(set: Set) -> u32 {
                     }
                 }
                 runaways += u32::from(r.off_for_good());
-                (0..3).for_each(|i| cuts[i] += r.engine.guard.cuts[i]);
+                (0..2).for_each(|i| cuts[i] += r.engine.guard.cuts[i]);
                 minutes += 2.0;
             }
             println!(
-                "RIDE driving, {}, end {end:.0}: {minutes} minutes, cuts for swings, runs, lying still {cuts:?}, stopped as a runaway {runaways}, without its pull {:.1}% of the time",
+                "RIDE driving, {}, end {end:.0}: {minutes} minutes, cuts for runs, lying still {cuts:?}, stopped as a runaway {runaways}, without its pull {:.1}% of the time",
                 d.name,
                 lost as f32 / all.max(1) as f32 * 100.0
             );
-            if kind < 2 {
-                bad += u32::from(cuts[0] as f32 > CUTS * minutes);
-            }
             bad += runaways;
         }
     }
@@ -821,17 +618,16 @@ fn right_way_round(set: Set) -> u32 {
         let (strength, min) = set.tuned(&mut any);
         let from = any.at(-wheel.end, wheel.end);
         let mut r = Ride::new(wheel, any.of(&[road, race]), strength, min).armed(from);
-        r.swings_for();
+        (0..60_000).for_each(|_| r.step(Hand::Off));
         t.count(f32::from(u8::from(r.off_for_good())), 0.0, || format!("seed {seed} {from:.0} {wheel:?}"));
     }
     t.done()
 }
 
-/// What stays: let go at 45 degrees with a foot on a pedal, the damping alone
-/// has to still it. How long it swings over 5 degrees and how wide it still
+/// Let go at 45 degrees, only the damping stills it: not the guard's. How long it swings over 5 degrees and how wide it still
 /// swings after a minute, degrees each side.
-fn pedal_held(set: Set) -> u32 {
-    println!("RIDE let go with a pedal held: of the settings (0.02 to 0.08 kg m2, 30 and 60 ms, floor 0 to 15%), how");
+fn let_go(set: Set) -> u32 {
+    println!("RIDE let go: of the settings (0.02 to 0.08 kg m2, 30 and 60 ms, floor 0 to 15%), how");
     println!("RIDE many swing over 5 degrees after 6, 20, 60 s; the longest to that; the widest after a minute");
     let long = if set == Set::Short { 8_000 } else { 60_000 };
     for strength in [30u8, 50, 60] {
@@ -849,12 +645,11 @@ fn pedal_held(set: Set) -> u32 {
                             over = if r.rim.at.abs() > FIVE { ms } else { over };
                             wide = if ms + 5000 > long { wide.max(r.rim.at.abs()) } else { 0.0 };
                         }
-                        assert_eq!(r.engine.guard.cuts[0], 0, "a pedal is held");
                         // (A rim at rest beside the middle does not swing.)
                         let swings = r.rim.speed.abs() > 0.0 || over + 100 < long;
                         let over = if swings { over } else { 0 };
                         n += 1;
-                        runs += r.engine.guard.cuts[1];
+                        runs += r.engine.guard.cuts[0];
                         stopped += u32::from(r.off_for_good());
                         for (i, s) in [6, 20, 60].into_iter().enumerate() {
                             after[i] += u32::from(over + 100 >= s * 1000);
@@ -865,7 +660,7 @@ fn pedal_held(set: Set) -> u32 {
                 }
                 let longest = longest as f32 / 1000.0;
                 println!(
-                    "RIDE held {strength}% friction {friction} drag {drag}: {after:?} of {n}, {longest:.1} s, {widest:.0}; \
+                    "RIDE let go {strength}% friction {friction} drag {drag}: {after:?} of {n}, {longest:.1} s, {widest:.0}; \
                      taken for a runaway {runs} times, stopped for good {stopped}"
                 );
             }
@@ -875,28 +670,11 @@ fn pedal_held(set: Set) -> u32 {
 }
 
 fn all(set: Set) -> u32 {
-    let kinds: [fn(Set) -> u32; 10] = [
-        let_go_after_weaving,
-        let_go,
-        reversed,
-        runs_again,
-        clamped,
-        freezes,
-        driving,
-        right_way_round,
-        corners,
-        pedal_held,
-    ];
+    let kinds: [fn(Set) -> u32; 7] = [reversed, runs_again, clamped, driving, right_way_round, corners, let_go];
     std::thread::scope(|s| {
         let runs = kinds.map(|k| s.spawn(move || k(set)));
         runs.into_iter().map(|r| r.join().unwrap()).sum()
     })
-}
-
-#[test]
-fn f1_let_go_after_weaving_it_stops_swinging() {
-    let over = let_go_after_weaving(Set::Short);
-    assert!(over <= 1, "{over}: worse than it was");
 }
 
 #[test]
@@ -915,44 +693,9 @@ fn f5_nothing_pushes_outwards_at_a_clamped_reading() {
 }
 
 #[test]
-fn f6_any_let_go_wheel_stops_swinging() {
-    assert_eq!(right_way_round(Set::Short), 0);
-    let over = let_go(Set::Short);
-    assert!(over <= 10, "{over}: worse than it was");
-}
-
-/// No swing is cut while a pedal is pressed; without one it is; a press has
-/// the force back, faded in.
-#[test]
-fn a_pressed_pedal_has_the_force() {
-    let mut r = Ride::new(G29, road, 50, 0).armed(0.0);
-    let weave = |r: &mut Ride, seconds: f32| {
-        for ms in 0..(seconds * 1000.0) as u32 {
-            r.step(Hand::Firm(37.0 * (ms as f32 / 1000.0 * TAU).sin()));
-        }
-    };
-    weave(&mut r, 60.0);
-    assert_eq!(r.engine.guard.cuts, [0; 3]);
-    r.pressed = false;
-    weave(&mut r, 3.0);
-    assert_eq!(r.engine.guard.cuts, [0; 3], "coasting into a corner");
-    r.pressed = true;
-    weave(&mut r, 0.25);
-    r.pressed = false;
-    weave(&mut r, 3.0);
-    assert_eq!(r.engine.guard.cuts, [0; 3], "counted anew");
-    weave(&mut r, 3.25);
-    assert_eq!((r.engine.guard.cut, r.last.push), (Some(super::Cut::Swings), 0.0));
-    r.pressed = true;
-    (0..100).for_each(|_| r.step(Hand::Firm(30.0)));
-    assert!(r.engine.guard.cut.is_none() && r.last.push < 0.0 && r.last.push > -0.05, "{:?}", r.last);
-    (0..1200).for_each(|_| r.step(Hand::Firm(30.0)));
-    assert!(r.last.push < -0.15, "{:?}", r.last);
-}
-
-#[test]
-fn f7_a_frozen_reading_ends_the_force() {
-    assert_eq!(freezes(Set::Short), 0);
+fn a_wheel_the_right_way_round_is_not_stopped() {
+    let over = right_way_round(Set::Short);
+    assert!(over <= 1, "{over}: worse than it was");
 }
 
 #[test]

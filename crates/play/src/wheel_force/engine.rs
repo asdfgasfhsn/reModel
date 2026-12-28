@@ -84,8 +84,6 @@ pub struct Frame {
     pub driven: bool,
     /// Someone is at the pedals or buttons ([`super::Presence`]).
     pub present: bool,
-    /// The gas or the brake is pressed.
-    pub pressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,8 +99,8 @@ pub enum Cause {
     Error,
     /// Nobody at the pedals or buttons for a minute: until someone is.
     Away,
-    /// The centring drove the wheel out twice: held until the push test has
-    /// been passed again.
+    /// The wheel ran out to one side twice: held until it is turned on again,
+    /// or the next game.
     Runaway,
 }
 
@@ -116,7 +114,7 @@ impl Cause {
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
             Cause::Away => "nobody is driving",
-            Cause::Runaway => "the centring drove the wheel to one side",
+            Cause::Runaway => "the wheel ran out to one side twice",
         }
     }
 }
@@ -201,10 +199,6 @@ impl Engine {
     /// The wheel has been turned far enough for a game's force.
     pub fn armed(&self) -> bool {
         self.armed
-    }
-
-    pub fn apart(&self) -> f32 {
-        self.apart
     }
 
     /// A game frame ran (a frame clears the pause).
@@ -321,7 +315,6 @@ impl Engine {
             // (As the wheel turns under it, not as it is written.)
             sent: if self.tune.invert { -self.out } else { self.out },
             centres: f.board.only_centres(),
-            pressed: f.pressed,
         });
         let part = match part {
             Ok(part) => part,

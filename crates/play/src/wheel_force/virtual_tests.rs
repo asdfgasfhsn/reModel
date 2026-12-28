@@ -259,15 +259,7 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 /// Full strength's kick, both ways armed: the frames of a driven game.
 fn frame(out: &Output, turned: f32) {
     let wheel = Some(turned);
-    let f = Frame {
-        at: Instant::now(),
-        board: told(&[0x67]),
-        wheel,
-        steps: 373.0,
-        driven: true,
-        present: true,
-        pressed: false,
-    };
+    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true, present: true };
     out.tell(|i| (i.frame, i.steer, i.paused) = (Some(f), wheel.map(|w| w / 450.0), false));
 }
 

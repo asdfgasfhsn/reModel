@@ -489,6 +489,8 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     assert_eq!(status(&mut d), "On · paused with the game");
     d.force.stop_key();
     assert_eq!(status(&mut d), "Stopped with Button 8");
+    d.force.set_stopped(Some(Cause::Runaway), crate::wheel_force::State::Off);
+    assert_eq!(status(&mut d), "Stopped: it ran out to one side");
     d.force.set_stopped(Some(Cause::Error), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Off until reModel is restarted");
     d.force.set_stopped(None, crate::wheel_force::State::Off);
@@ -496,8 +498,8 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     assert_eq!(status(&mut d), "Not opened");
     let why = rows(&mut d).into_iter().find(|r| r.id == "wheel-status").unwrap().help;
     assert!(why.contains("not allowed to write"), "{why}");
-    d.force.set_reported(None, Some(crate::wheel_force::Cut::Swings));
-    assert_eq!(status(&mut d), "Faded out: the wheel kept swinging");
+    d.force.set_reported(None, Some(crate::wheel_force::Cut::Runs));
+    assert_eq!(status(&mut d), "Faded out: the wheel ran out to one side");
     d.rig.unplug(WHEEL);
     d.force_run(50);
     assert_eq!(status(&mut d), "Wheel not connected");

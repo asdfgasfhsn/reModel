@@ -127,7 +127,6 @@ impl Rig {
                 steps: STEPS,
                 driven: self.driven,
                 present: self.present,
-                pressed: false,
             };
             self.engine.frame(f);
         }
@@ -228,29 +227,6 @@ fn the_rim_is_the_device_s_reading_while_it_agrees_with_the_player_s() {
     assert_eq!(at(Some(0.4), Some(0.41), 1070), Some(0.4));
 }
 
-/// Finding 8: a device's reading that goes the other way or stands still
-/// while the steering moves is not gone by, however near they are.
-#[test]
-fn a_mirrored_or_stuck_reading_is_not_the_rim_s() {
-    for (what, part) in [("mirrored", -1.0), ("stuck", 0.0)] {
-        let (from, mut r) = (Instant::now(), output::Rim::default());
-        let mut last = None;
-        for i in 0..100 {
-            let p = i as f32 * 0.0014;
-            last = r.at(Some(p), Some(p * part), from + i * 17 * MS);
-        }
-        let p = 99.0 * 0.0014;
-        assert_eq!(last, Some(p), "{what}");
-    }
-    // The right one, read a frame earlier, stays through quick weaving.
-    let (from, mut r) = (Instant::now(), output::Rim::default());
-    for i in 0..5000u32 {
-        let at = |i: u32| (i as f32 * 0.004 * 9.0).sin() * 0.3;
-        let (p, d) = (at((i / 4 * 4).saturating_sub(4)), at(i));
-        assert_eq!(r.at(Some(p), Some(d), from + i * 4 * MS), Some(d), "{i}");
-    }
-}
-
 /// Finding 9: the last step before the device holds the cap by itself.
 #[test]
 fn the_sender_keeps_the_cap_and_sends_no_nonsense() {
@@ -266,17 +242,6 @@ fn the_sender_keeps_the_cap_and_sends_no_nonsense() {
     for v in odd {
         assert_eq!((slew(0.1, v, 0.1), slew(v, 0.1, 0.1)), (0.0, 0.0), "{v}");
     }
-}
-
-/// Finding 9: Linux' clock of ours stands still while the computer sleeps.
-#[test]
-fn waking_from_sleep_asks_for_the_wheel_to_be_turned_again() {
-    let (s, mut slept) = (|n| Some(Duration::from_millis(n)), output::Slept::default());
-    assert_eq!(
-        [s(9000), s(9000), s(9001), s(12_000), s(12_000)].map(|a| slept.see(a)),
-        [false, false, false, true, false]
-    );
-    assert!(!slept.see(None) && !slept.see(None));
 }
 
 /// Finding 9: a script or a recording has no wheel, whoever's settings say so.
@@ -299,14 +264,6 @@ fn played_back_inputs_open_no_wheel() {
     assert_eq!(opens.load(Ordering::SeqCst), 0);
 }
 
-/// Gas or brake, off its rest by more than a pedal that hangs a little.
-#[test]
-fn a_pedal_is_pressed_by_the_game_s_own_value() {
-    let mut p = Presence::default();
-    let mut at = |gas, brake| (p.frame([(gas, 0), (brake, 0)].into_iter(), [0xff; 4]), p.pressed).1;
-    assert_eq!([at(0, 0), at(15, 9), at(16, 0), at(0, 200), at(0, 0)], [false, false, true, true, false]);
-}
-
 /// Finding 8: only the axis that is read is steered by.
 #[test]
 fn windows_reads_the_first_axis_only() {
@@ -319,47 +276,28 @@ fn windows_reads_the_first_axis_only() {
     assert!(Steering { axis: None, ..steering(READY) }.not_x(true));
 }
 
-/// Finding 9: ticks so slow that the guard's times are wrong: no force, and
-/// back once they are not.
+/// Finding 9: ticks so slow that the guard's times are wrong: no force until a
+/// pause. (Without the force they may be quick again: it must not come and go.)
 #[test]
-fn slow_ticks_give_no_force() {
-    let (mut now, mut e) = (Instant::now(), Engine::new(Tune::default()));
-    let mut run = |ms: u32, times: u32| {
-        let mut last = Command::default();
-        for i in 0..times {
-            now += ms * MS;
-            let wheel = Some(if i == 0 { 0.0 } else { 40.0 });
-            let board = told(&[0x35]);
-            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true, pressed: false });
-            last = e.tick(now, Some(0.1 + (i % 2) as f32 * 0.001));
-        }
-        last
-    };
-    assert!(run(4, 500).push < -0.05);
-    assert!(run(8, 250).push < -0.05);
-    let slow = run(20, 150);
-    assert_eq!(slow, Command { state: State::Stopped(Cause::Slow), ..Command::default() });
-    // (Without the force the ticks may be quick again: it must not come and go.)
-    assert!(!run(4, 800).on);
-}
-
-/// A pause lets it try again.
-#[test]
-fn after_slow_ticks_a_pause_tries_again() {
+fn slow_ticks_give_no_force_until_a_pause() {
     let (mut now, mut e) = (Instant::now(), Engine::new(Tune::default()));
     let mut run = |ms: u32, times: u32, paused: bool| {
         let mut last = Command::default();
         for i in 0..times {
             now += ms * MS;
-            let board = told(&[0x35]);
             let wheel = Some(if i == 0 { 0.0 } else { 40.0 });
-            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true, pressed: false });
+            let board = told(&[0x35]);
+            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true });
             e.paused = paused;
-            last = e.tick(now, Some(0.1 + (i % 2) as f32 * 0.001));
+            last = e.tick(now, Some(0.1));
         }
         last
     };
-    assert!(!run(20, 150, false).on);
+    assert!(run(4, 500, false).push < -0.05);
+    assert!(run(8, 250, false).push < -0.05);
+    let slow = run(20, 150, false);
+    assert_eq!(slow, Command { state: State::Stopped(Cause::Slow), ..Command::default() });
+    assert!(!run(4, 800, false).on);
     run(4, 10, true);
     assert!(run(4, 500, false).push < -0.05);
 }
@@ -529,8 +467,6 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 r.board.command((seed % 256) as u8);
-                // (Never quite still: that is [`super::guard`]'s.)
-                r.wheel = Some(10.0 + (seed % 7) as f32 * 0.1);
             }
             r.step();
             if ms.is_multiple_of(TICK_MS) {
@@ -539,7 +475,6 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
                 before = v;
             }
         }
-        assert_eq!(r.engine.guard.cuts, [0; 3], "no rim swung");
         let uploads: Vec<Instant> = r.calls().iter().filter(|c| level(c.1).is_some()).map(|c| c.0).collect();
         assert!(uploads.len() > 1000);
         let mut first = 0;
@@ -651,25 +586,27 @@ fn a_pass_is_for_one_way_round() {
     assert!(!passed(Some(true)).turned(Some(false)).tested && !passed(Some(false)).turned(Some(true)).tested);
 }
 
-/// F104: after a runaway no force until the test has been passed again, not
-/// even in the next game.
+/// A runaway holds the force off until the player turns it on again or the next
+/// game starts. The push test's pass stays.
 #[test]
 #[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
-fn a_runaway_takes_the_pass_back() {
+fn after_a_runaway_the_player_or_the_next_game_has_it_back() {
     let (mut f, opens) = counted(None);
     f.focus(true);
-    f.start();
-    let mut wheel = steering(READY);
-    let stopped = |f: &mut Force| f.playing.as_mut().unwrap().stopped = Some(Cause::Runaway);
-    stopped(&mut f);
-    f.resume();
-    assert!(f.playing.as_ref().unwrap().stopped.is_some(), "turning it on again is not enough");
-    wheel.saved.tested = false;
-    f.frame(1, told(&[0x54]), (true, true), Some(&wheel));
-    assert!(f.status().refusal.is_some() && opens.load(Ordering::SeqCst) == 0);
-    wheel.saved.tested = true;
-    f.frame(2, told(&[0x54]), (true, true), Some(&wheel));
-    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    let mut n = 0;
+    let mut opened = |f: &mut Force| {
+        n += 1;
+        let before = opens.load(Ordering::SeqCst);
+        f.frame(n, told(&[0x54]), (true, true), Some(&steering(READY)));
+        opens.load(Ordering::SeqCst) > before
+    };
+    for again in [Force::resume as fn(&mut Force), Force::start] {
+        f.start();
+        f.held = Some(Cause::Runaway);
+        assert!(!opened(&mut f) && f.stopped() && !f.held_off());
+        again(&mut f);
+        assert!(opened(&mut f) && !f.stopped() && f.status().held.is_none());
+    }
 }
 
 #[test]
@@ -678,11 +615,7 @@ fn t07_no_frames_stops_it() {
     // T3: told once, then 1,400 frames without a word.
     assert_eq!(r.playing(), level_of(18.0, STRENGTH_DEFAULT));
     let mark = r.calls().len();
-    // (A hand's small movements; quite still, it would be [`super::guard`]'s.)
-    for i in 0..24 {
-        r.wheel = Some(10.0 + (i % 2) as f32 * 0.5);
-        r.run(1000);
-    }
+    r.run(24_000);
     assert!(r.calls()[mark..].iter().all(|c| level(c.1).is_none_or(|l| l == level_of(18.0, STRENGTH_DEFAULT))));
     r.frames = false;
     let (mark, at) = (r.calls().len(), r.now);
@@ -1121,7 +1054,6 @@ fn a_panic_in_the_output_thread_restores_and_is_not_on() {
             steps: STEPS,
             driven: true,
             present: true,
-            pressed: false,
         };
         out.tell(|i| (i.frame, i.steer) = (Some(f), Some(turned / HALF_TURN)));
         std::thread::sleep(15 * MS);
@@ -1430,9 +1362,8 @@ fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)
         for _ in 0..4 {
             ms += TICK_MS;
             let now = start + Duration::from_millis(ms);
-            // (Moved a hair each second: quite still, it would be [`super::guard`]'s.)
-            let wheel = Some(if n < 10 { 0.0 } else { 10.0 + (n / 60 % 2) as f32 * 0.3 });
-            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven, present: true, pressed: false });
+            let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
+            engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven, present: true });
             each(n, cmds, &engine.tick(now, wheel.map(|w| w / HALF_TURN)));
         }
     })

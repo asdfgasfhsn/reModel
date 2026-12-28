@@ -339,7 +339,7 @@ impl Force {
         Some(saved)
     }
 
-    /// The last frame's state as a swing or an error would leave it.
+    /// The last frame's state as a stop or an error would leave it.
     #[cfg(test)]
     pub fn set_stopped(&mut self, held: Option<Cause>, state: super::State) {
         (self.held, self.status.held, self.status.state) = (held, held, state);
@@ -417,9 +417,10 @@ impl Force {
         code == super::STOP_KEY || self.stop_input() == Stop::Key(code)
     }
 
-    /// The stop key or button stopped the force in this game.
+    /// The force is stopped until the player turns it on again: by the stop key
+    /// or button, or as the wheel ran away.
     pub fn stopped(&self) -> bool {
-        self.held == Some(Cause::Key) && !self.broken()
+        matches!(self.held, Some(Cause::Key | Cause::Runaway)) && !self.broken()
     }
 
     /// The direction step waits to be told which way the wheel went.

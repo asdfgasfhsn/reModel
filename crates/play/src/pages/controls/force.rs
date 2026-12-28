@@ -74,8 +74,8 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
     let saved = force.here().map_or(status.saved, |h| h.saved);
     let text = if force.held_off() {
         "Off until restart"
-    } else if status.state == State::Stopped(Cause::Runaway) {
-        "Stopped: test again"
+    } else if status.held == Some(Cause::Runaway) {
+        "Stopped: ran to one side"
     } else if force.cli == Some(false) {
         "Off for this run"
     } else if force.cli != Some(true) && !saved.on {
@@ -278,8 +278,8 @@ impl Controls {
             format!("Stopped with {}", v.force.stopped_by().name())
         } else if status.held == Some(Cause::Error) {
             "Off until reModel is restarted".into()
-        } else if status.state == State::Stopped(Cause::Runaway) {
-            "Stopped: it pulled to one side".into()
+        } else if status.held == Some(Cause::Runaway) {
+            "Stopped: it ran out to one side".into()
         } else if status.state == State::Stopped(Cause::Slow) {
             "Off: the computer is too slow".into()
         } else if status.failed.is_some() {

@@ -1,6 +1,6 @@
 //! The real [`Di`]: DirectInput 8 through the `windows` crate, one axis. Every
 //! call here is made by the thread that opened the device. Written from
-//! Microsoft's documentation and never run against a wheel.
+//! Microsoft's documentation.
 
 use super::{Di, DiWheel, Hr, Shape, DI_MAX};
 use crate::wheel_force::backend::Effect;

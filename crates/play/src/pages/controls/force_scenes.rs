@@ -319,14 +319,14 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(s);
     d.force.stop_key();
     out.push(d.shot("12b-force-stopped-by-key", row("wheel-status")));
-    d.force.set_stopped(None, State::Stopped(Cause::Runaway));
+    d.force.set_stopped(Some(Cause::Runaway), State::Stopped(Cause::Runaway));
     out.push(d.shot("12c-force-stopped-runaway", row("wheel-status")));
     d.force.set_stopped(Some(Cause::Error), State::Off);
     out.push(d.shot("12d-force-off-error", row("wheel-status")));
     d.force.set_stopped(None, State::Off);
     d.force.set_reported(Some(NOT_ALLOWED.into()), None);
     out.push(d.shot("12e-force-not-opened", row("wheel-status")));
-    d.force.set_reported(None, Some(crate::wheel_force::Cut::Swings));
+    d.force.set_reported(None, Some(crate::wheel_force::Cut::Runs));
     out.push(d.shot("12f-force-reduced", row("wheel-status")));
     d.force.set_reported(None, None);
     d.rig.unplug(WHEEL);

@@ -1,6 +1,6 @@
 //! Steering wheel force feedback (issue #25, docs/force-feedback.md section
-//! 8): `indy500` only, on Linux (evdev) and, experimental and never tried on a
-//! wheel, on Windows (DirectInput); off until the wheel has passed the push
+//! 8): `indy500` only, on Linux (evdev) and, experimental, on
+//! Windows (DirectInput); off until the wheel has passed the push
 //! test. The player (`main.rs`) calls [`Force`]; nothing here touches
 //! emulation.
 
@@ -178,9 +178,6 @@ pub struct Presence {
     pedals: Vec<u8>,
     buttons: [u8; 4],
     quiet: u32,
-    /// The gas or the brake is off its rest, whatever moves it. A pedal that
-    /// was never read rests.
-    pub pressed: bool,
 }
 
 /// A minute of the game's 57.5 frames a second.
@@ -194,13 +191,11 @@ impl Presence {
     pub fn frame(&mut self, pedals: impl Iterator<Item = (u8, u8)>, buttons: [u8; 4]) -> bool {
         let mut here = self.buttons != buttons;
         self.buttons = buttons;
-        self.pressed = false;
         for (i, (at, rest)) in pedals.enumerate() {
             if self.pedals.len() == i {
                 self.pedals.push(at);
             }
-            self.pressed |= at.abs_diff(rest) >= HELD;
-            here |= self.pressed || at.abs_diff(self.pedals[i]) >= MOVED;
+            here |= at.abs_diff(rest) >= HELD || at.abs_diff(self.pedals[i]) >= MOVED;
             if at.abs_diff(self.pedals[i]) >= MOVED {
                 self.pedals[i] = at;
             }
@@ -434,12 +429,9 @@ struct Playing {
     said: String,
     /// The path "on" was last said of.
     on: Option<PathBuf>,
-    /// The centring drove the wheel to its end: none again until it has passed
-    /// the push test.
-    stopped: Option<Cause>,
     /// Why the force was cut a frame ago, and what was put on screen of that.
     cut: Option<Cut>,
-    cuts_told: [bool; 3],
+    cuts_told: [bool; 2],
     /// The ticks were too slow, and it was said.
     slow: bool,
     /// The wheel and its stop input, as of the last frame.
@@ -476,8 +468,6 @@ pub struct Force {
     screens: screens::Screens,
     /// Devices being opened or held, on their threads.
     busy: Arc<AtomicUsize>,
-    /// The wheel's pass is to be taken back.
-    unpassed: bool,
     /// Whether the player has gone.
     pub presence: Presence,
 }
@@ -498,7 +488,6 @@ impl Default for Force {
             status: Status::default(),
             screens: Default::default(),
             busy: Arc::default(),
-            unpassed: false,
             presence: Presence::default(),
             open: Box::new(|path, usb| {
                 let path = path.to_path_buf();
@@ -529,6 +518,9 @@ impl Force {
     /// A game that has wheel force started (not a preview, a link or a
     /// network game, or `--fast`).
     pub fn start(&mut self) {
+        if self.held == Some(Cause::Runaway) {
+            self.held = None;
+        }
         self.playing = Some(Playing::default());
     }
 
@@ -594,7 +586,7 @@ impl Force {
         self.tell(|i| i.held = Some(Cause::Key));
     }
 
-    /// Turn force on again after the stop key or an error.
+    /// Turn force on again after the stop key, a runaway or an error.
     pub fn resume(&mut self) {
         if self.broken() {
             return;
@@ -634,12 +626,6 @@ impl Force {
         }
     }
 
-    /// The wheel turned out to go the other way than its test said: its pass
-    /// is to be taken back, once.
-    pub fn take_unpassed(&mut self) -> bool {
-        std::mem::take(&mut self.unpassed)
-    }
-
     /// Once after each game frame: its number, what the game has told its
     /// steering board, whether it is being driven and by someone who is there
     /// ([`Presence`]), and the steering device.
@@ -652,22 +638,7 @@ impl Force {
         steering: Option<&Steering>,
     ) -> Option<String> {
         let self_run = self.screens.run.is_some();
-        let Force {
-            cli,
-            data,
-            held,
-            focused,
-            notice,
-            playing,
-            status,
-            open,
-            restoring,
-            broken,
-            busy,
-            unpassed,
-            presence,
-            ..
-        } = self;
+        let Force { cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, .. } = self;
         let p = playing.as_mut()?;
         // (The screens' first run has the wheel to itself.)
         if self_run {
@@ -677,10 +648,6 @@ impl Force {
         if let Some(s) = steering {
             p.wheel = Some((s.id, s.saved.stop));
             p.name.clone_from(&s.name);
-        }
-        // (Untested, it is refused for that; tested again, it may play.)
-        if steering.is_some_and(|s| !s.saved.tested) {
-            p.stopped = None;
         }
         // (After a pause, a wheel that would not open is tried again.)
         if std::mem::take(&mut p.paused) {
@@ -728,19 +695,9 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let frame = Frame {
-                at: Instant::now(),
-                board,
-                wheel: s.degrees(),
-                steps: s.steps(),
-                driven,
-                present,
-                pressed: presence.pressed,
-            };
+            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven, present };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
-            let stopped = p.stopped;
             out.tell(|i| {
-                i.held = i.held.or(stopped);
                 i.frame = Some(frame);
                 (i.steer, i.axis) = (s.position, s.axis);
                 (i.paused, i.tune, i.restarts) = (false, tune, restarts);
@@ -795,11 +752,8 @@ impl Force {
                         (p.why, p.told) = (None, None);
                     }
                     if let Some(why) = r.cut.filter(|_| r.cut != p.cut) {
-                        let back = match why {
-                            Cut::Swings => "you press a pedal, or the wheel is calm",
-                            _ => "it is turned back",
-                        };
-                        let text = format!("Wheel force faded out: {}. It comes back once {back}.", why.text());
+                        let text =
+                            format!("Wheel force faded out: {}. It comes back once it is turned back.", why.text());
                         run::note(&format!("game: {text}"));
                         // (Once each in a game: the page and the log have the rest.)
                         if !std::mem::replace(&mut p.cuts_told[why as usize], true) {
@@ -815,24 +769,22 @@ impl Force {
                         *notice = Some(text.into());
                         run::note(&format!("game: {text}"));
                     }
-                    if r.state == State::Stopped(Cause::Runaway) && p.stopped.is_none() {
-                        p.stopped = Some(Cause::Runaway);
-                        *unpassed = true;
-                        let text =
-                            "Wheel force stopped: the centring drove the wheel to one side twice. Do the wheel's \
-                                    test again: Settings > Controls > Wheel force.";
+                    if r.state == State::Stopped(Cause::Runaway) && held.is_none() {
+                        *held = Some(Cause::Runaway);
+                        let text = "Wheel force stopped: the wheel ran out to one side twice. To have it back: pause, \
+                                    then Wheel force. If it pulls away from the middle, do its test again: \
+                                    Settings > Controls > Wheel force.";
                         *notice = Some(text.into());
                         run::note(&format!("game: {text}"));
                     }
                     fields = Some(format!(
-                        " wheel={:.3} rim={:.4} driven={} sent={:+.3} cuts={} state={} tick_ms={:.1} upload_us={}",
+                        " wheel={:.3} rim={:.4} driven={} sent={:+.3} cuts={} state={} upload_us={}",
                         s.position.unwrap_or(0.0),
                         r.rim.unwrap_or(0.0),
                         if driven { "yes" } else { "no" },
                         r.sent,
                         r.cuts.map(|n| n.to_string()).join("/"),
                         r.state.text().replace(' ', "-"),
-                        r.tick_ms,
                         r.upload_us,
                     ));
                 }
@@ -855,7 +807,7 @@ impl Force {
             Some(_) if refusal.is_some() || p.why.is_some() => {
                 Some(format!("force is off: {}", refusal.as_deref().or(p.why.as_deref()).unwrap_or_default()))
             }
-            Some(_) if held.is_some() || p.stopped.is_some() => Some("force is off: it was stopped".into()),
+            Some(_) if held.is_some() => Some("force is off: it was stopped".into()),
             // (Still opening: nothing to say yet.)
             Some(_) if r.caps.is_none() => None,
             Some(s) => {

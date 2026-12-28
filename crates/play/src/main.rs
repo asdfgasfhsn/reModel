@@ -5702,11 +5702,6 @@ impl Play {
             wheel_fields = force
                 .frame(s.machine.frames, board, (driven, present), found.as_ref().map(|w| &w.1))
                 .unwrap_or_default();
-            if let Some((key, _)) = found.filter(|_| force.take_unpassed()) {
-                if let Err(e) = self.joy.take_pass_back(key) {
-                    println!("wheel force   could not keep that the test is to be done again: {}", e.0);
-                }
-            }
             if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
             }

@@ -1,12 +1,11 @@
-//! The guard: when the force is cut. It goes by the rim's movement, the force
-//! and the pedals, with no guess at who holds the wheel: **a wheel that keeps
-//! swinging from side to side while no pedal is pressed, runs away outwards
-//! against the pull, or lies still where a push may be holding it out, loses
-//! its force.** It is faded out, never turned round, and nothing is tried out.
-//! It comes back by itself once the wheel is calm, or at once a pedal is
-//! pressed if it was for swinging.
+//! The guard: when the force is cut, for a wheel that takes left for right.
+//! It goes by the rim's movement and the force, with no guess at who holds the
+//! wheel: **a wheel that runs away outwards against the pull, or lies still far
+//! out where a push may be holding it, loses its force.** It is faded out,
+//! never turned round, and nothing is tried out. It comes back by itself once
+//! the wheel is calm and back from there.
 //!
-//! A wheel let go with a foot on a pedal has only its damping.
+//! A let go wheel that swings has only its damping.
 //!
 //! Pure: it is stepped once a tick, and time is passed in. The rim is in the
 //! game's steps, forces in parts of the wheel's full force, right positive.
@@ -14,14 +13,6 @@
 
 use super::feel::LOCK_STEPS;
 
-/// It swings: with no pedal pressed it turned back on one side of the middle
-/// and then the other, this far out, no more than so long apart, and it is so
-/// long since the first of those turns.
-const SIDE: f32 = 4.0;
-const APART: f32 = 4.5;
-const SWINGS: f32 = 5.0;
-/// A turn is seen once the rim has come back by so much.
-const BACK: f32 = 1.0;
 /// It runs away: outwards against the pull over so many stretches of so many
 /// steps, each so many times quicker than the one before. (A force does that;
 /// a turn of the hands to the game's lock is at its fastest half way.)
@@ -29,28 +20,24 @@ const STRETCH: f32 = 17.0;
 const STRETCHES: u32 = 4;
 const FASTER: f32 = 1.12;
 /// It lies still, within so many steps and for so long, under so much force:
-/// further out than any steering needs, near the end of the axis, and
-/// elsewhere (there only a reading that does not change at all).
+/// further out than any steering needs, and near the end of the axis.
 const BEYOND: (f32, f32) = (2.0, 1.0);
 const NEAR_END: (f32, f32) = (2.0, 6.0);
-const SAME: (f32, f32) = (0.0, 5.0);
 const UNDER: f32 = 0.05;
 /// Beyond the game's lock by so much; this part of the axis.
 const SPARE: f32 = 8.0;
 const END: f32 = 0.9;
 /// The force fades out over so long, and back in over so long once the rim has
 /// been slower than this, steps a second, for so long.
-const OUT_IN: f32 = 0.15;
-const OUT_AT_ONCE: f32 = 0.03;
+const OUT_IN: f32 = 0.03;
 const IN_IN: f32 = 1.0;
 const CALM: f32 = 40.0;
 const CALM_FOR: f32 = 1.0;
-/// So many runs: no force until the push test has been passed again.
+/// So many runs: no force until it is turned on again.
 const RUNS_MOST: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
-    Swings,
     Runs,
     Still,
 }
@@ -58,7 +45,6 @@ pub enum Cut {
 impl Cut {
     pub fn text(self) -> &'static str {
         match self {
-            Cut::Swings => "the wheel kept swinging",
             Cut::Runs => "the wheel ran out to one side",
             Cut::Still => "the wheel did not move",
         }
@@ -79,26 +65,16 @@ pub struct Tick {
     pub sent: f32,
     /// The board does nothing but pull to its middle.
     pub centres: bool,
-    pub pressed: bool,
 }
 
 #[derive(Default)]
 pub struct Guard {
     pub cut: Option<Cut>,
-    cut_at: f32,
     /// How often it cut for each, for the log.
-    pub cuts: [u32; 3],
+    pub cuts: [u32; 2],
     /// The part of the force that is out, and how long the rim has been calm.
     out: f32,
     calm: f32,
-    /// The way the rim goes, its furthest that way, the side it last turned
-    /// back on, the time since, and how many turns over what time.
-    way: f32,
-    furthest: f32,
-    side: f32,
-    turn_ago: f32,
-    turns: u32,
-    swinging: f32,
     /// Outwards: where this stretch began, its time and the last one's, and how
     /// many there were, each quicker.
     began: f32,
@@ -115,7 +91,6 @@ impl Guard {
     pub fn forget(&mut self) {
         *self = Guard {
             cut: self.cut,
-            cut_at: self.cut_at,
             cuts: self.cuts,
             out: if self.cut.is_some() { 1.0 } else { 0.0 },
             ..Guard::default()
@@ -126,64 +101,28 @@ impl Guard {
     pub fn step(&mut self, t: Tick) -> Result<f32, Cut> {
         // (The middle moved, not the rim.)
         if std::mem::replace(&mut self.middle, t.middle) != t.middle {
-            (self.turns, self.way, self.furthest) = (0, 0.0, t.at);
             (self.began, self.took, self.stretches) = (t.at, 0.0, 0);
         }
         let far = t.at.abs() > LOCK_STEPS + SPARE || t.at.abs() >= t.end * END;
-        let found = if self.swings(&t) {
-            Some(Cut::Swings)
-        } else if self.runs(&t) {
-            Some(Cut::Runs)
-        } else {
-            self.lies(&t).then_some(Cut::Still)
-        };
+        let found = if self.runs(&t) { Some(Cut::Runs) } else { self.lies(&t).then_some(Cut::Still) };
         if let Some(why) = found.filter(|_| self.cut.is_none()) {
-            (self.cut, self.cut_at, self.calm) = (Some(why), t.at, 0.0);
+            (self.cut, self.calm) = (Some(why), 0.0);
             self.cuts[why as usize] += 1;
             if self.cuts[Cut::Runs as usize] >= RUNS_MOST {
                 return Err(why);
             }
         }
-        if let Some(why) = self.cut {
+        if self.cut.is_some() {
             self.calm = if t.speed.abs() < CALM { self.calm + t.dt } else { 0.0 };
-            // (Out there or unmoved it is as it was.)
-            let same = why != Cut::Swings && (far || t.at == self.cut_at);
-            if self.calm >= CALM_FOR && !same || why == Cut::Swings && t.pressed {
+            // (Out there it is as it was.)
+            if self.calm >= CALM_FOR && !far {
                 self.forget();
                 (self.cut, self.out) = (None, 1.0);
             }
         }
-        let over = match self.cut {
-            Some(Cut::Swings) => t.dt / OUT_IN,
-            Some(_) => t.dt / OUT_AT_ONCE,
-            None => -t.dt / IN_IN,
-        };
+        let over = if self.cut.is_some() { t.dt / OUT_IN } else { -t.dt / IN_IN };
         self.out = (self.out + over).clamp(0.0, 1.0);
         Ok(1.0 - self.out)
-    }
-
-    fn swings(&mut self, t: &Tick) -> bool {
-        self.turn_ago += t.dt;
-        self.swinging += t.dt;
-        if t.pressed || self.turn_ago > APART {
-            self.turns = 0;
-        }
-        if (t.at - self.furthest) * self.way >= 0.0 {
-            self.furthest = t.at;
-            // (Let go out there, it turns back from where it is.)
-            self.way = if self.way == 0.0 { t.at.signum() } else { self.way };
-        } else if (t.at - self.furthest).abs() >= BACK {
-            let turned = self.furthest;
-            (self.furthest, self.way) = (t.at, -self.way);
-            if turned * self.way < 0.0 && turned.abs() >= SIDE && (self.turns == 0 || turned * self.side < 0.0) {
-                if self.turns == 0 {
-                    self.swinging = 0.0;
-                }
-                (self.side, self.turn_ago, self.turns) = (turned, 0.0, self.turns + 1);
-            }
-        }
-        // (Only then is the middle the board's to turn back to.)
-        t.centres && self.turns >= 2 && self.swinging >= SWINGS
     }
 
     /// (Other commands in between do not count, and wipe nothing out.)
@@ -210,7 +149,11 @@ impl Guard {
         let (within, long) = match t.at.abs() {
             at if at > LOCK_STEPS + SPARE => BEYOND,
             at if at >= t.end * END => NEAR_END,
-            _ => SAME,
+            // (Elsewhere a hand may hold it as still as this.)
+            _ => {
+                self.lies = 0.0;
+                return false;
+            }
         };
         if (t.at - self.lies_at).abs() > within {
             (self.lies_at, self.lies) = (t.at, 0.0);
