@@ -22,12 +22,17 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
   plug the wheel in.
 - Two connected wheels of the same model get no force: unplug one.
 - **For the first try**, in this order:
-  1. Set Strength to 20 or 25%. Hands clear of the spokes, one of them near the plug.
-  2. Check the direction, in the test.
-  3. In the race, let go of the wheel at the middle: it should stay there.
-  4. Weave a little and let go: it should come to rest. **It may swing until you hold it.** If it does, lower Strength.
-  5. Only when it comes to rest raise Strength, by 5 at a time. (At 20 or 25% a stiff wheel such as the G29 may not
-     move by itself at all; try steps 3 and 4 again at each new strength.)
+  1. On the Wheel force page (below) set **Strength** to 20 or 25%, before the test. The test keeps it.
+  2. Turn **Wheel force** on and do the test. Its pushes start at 15% of what the wheel can do and go up to 35%
+     if it does not move, **whatever Strength says**. Hands clear of the spokes, one of them near the plug.
+  3. When it has passed, force is on: check that Strength still says what you set.
+  4. In the race, turn the wheel a little, then let go of it at the middle: it should stay there.
+  5. Weave a little and let go: it should come to rest, or stay where it is. **It may swing until you hold it.** If
+     it does, lower Strength.
+  6. Only then raise Strength, by 5 at a time, and try steps 4 and 5 again each time.
+
+  At 20 to 25% you may feel little or nothing. That is all right: this step is a safety check, that nothing pulls the wrong
+  way or swings. By calculation the pull becomes clearer from about 35 to 50%.
 - Tell reModel how far your wheel turns (its setup asks): the force goes by it.
 
 ## Turning it on
@@ -98,14 +103,19 @@ Do the test again, answering **I felt nothing** if you did, and raise Strength.
 
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
   force returns. The second time it stops, see next.
-- *the wheel did not move*: it lay still for some seconds at its end or far out, under force. Turn it back.
+- *the wheel did not move*: it lay still under force, further out than the game's own lock (about 145 degrees on
+  a wheel that turns 900) for **1 second**, or near its own end for 6. Holding it still out there does that too: the
+  game steers no further than its lock, so turn it back.
 
 **It stopped after the wheel ran out to one side twice.** The force stays off until you turn it on again (pause, then
 **Wheel force**) or start the next game. If the wheel pulls away from the middle, left and right are the wrong way
 round: do the test again, on the Wheel force page. If it does not, turn the force on and drive on: now and then hard
-weaving looks the same. (After "reverse steering" was changed the test is asked for at once.)
+weaving, or a quick turn far past the game's lock, looks the same. (After "reverse steering" was changed the test is asked for at once.)
 
 **The wheel swings when you let go.** Hold it. Then lower Strength, and send us a report.
+
+**"The computer is too slow to watch the wheel."** The wheel's commands take too long, over about 25 ms each. Send us a
+report: `play.log` says how long they took.
 
 **"Steering on another axis" (Windows).** reModel can watch only the wheel's first axis there, so a wheel that steers by
 another gets no force.

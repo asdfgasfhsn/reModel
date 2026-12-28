@@ -190,6 +190,45 @@ fn on_windows_the_settings_start_at_50() {
     assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
 }
 
+/// The first try: strength first, then the test, which keeps it.
+#[test]
+fn a_strength_set_before_the_test_is_kept_when_it_passes() {
+    for (os, old, set) in [
+        ("linux", None, 20),
+        ("windows", None, 20),
+        ("windows", Some(60), 25),
+        ("linux", Some(60), 25),
+        // (What old releases on Windows wrote by themselves.)
+        ("windows", Some(5), 30),
+        ("windows", Some(30), 5),
+    ] {
+        let mut d = if os == "windows" { windows() } else { desk() };
+        d.run(20);
+        let key = d.force.here().expect("a wheel").key;
+        let before = Saved { strength: old, ..d.rig.j.wheel_saved(key) };
+        d.rig.j.set_wheel(key, before).unwrap();
+        d.open_force();
+        let shown = |d: &mut Desk| {
+            let row = rows(d).into_iter().find(|r| r.id == "wheel-strength").expect("the row");
+            assert!(row.unavailable.is_none(), "{:?}", row.unavailable);
+            let Control::Slider(s) = row.control else { panic!() };
+            s.value
+        };
+        let was = old.filter(|n| os == "linux" || *n == 60).unwrap_or(50);
+        assert_eq!(shown(&mut d), f32::from(was), "{os} {old:?}: what the test would leave");
+        d.act(Event::Set("wheel-strength".into(), Value::Number(f32::from(set))));
+        d.force_run(100);
+        assert_eq!(shown(&mut d), f32::from(set));
+        assert!(!saved(&d).on && !saved(&d).tested, "no force from that alone");
+        d.reach_strength_step();
+        let s = saved(&d);
+        assert!(s.on && s.tested);
+        assert_eq!(s.strength, Some(set), "{os} {old:?}");
+        d.act(Event::Button(1));
+        assert_eq!(saved(&d).strength, Some(set), "{os} {old:?}: kept on");
+    }
+}
+
 #[test]
 fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let mut d = windows();

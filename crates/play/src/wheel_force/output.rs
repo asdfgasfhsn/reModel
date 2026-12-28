@@ -328,6 +328,64 @@ fn serve<B: Backend>(mut sender: Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex
     }
 }
 
+/// How long the wheel's writes take and how far apart the ticks are, while
+/// force plays: a line in the log each time it ends.
+#[derive(Default)]
+struct Pace {
+    last: Option<Instant>,
+    ticks: u32,
+    apart: Duration,
+    apart_most: Duration,
+    writes: u32,
+    took: Duration,
+    took_most: Duration,
+}
+
+impl Pace {
+    /// A tick at `now`, whether force plays, and what a write took, if there
+    /// was one.
+    fn tick(&mut self, now: Instant, on: bool, wrote: Option<Duration>) {
+        if !on {
+            // (Said as it is dropped.)
+            *self = Pace::default();
+            return;
+        }
+        if let Some(last) = self.last.replace(now) {
+            let apart = now.duration_since(last);
+            (self.ticks, self.apart) = (self.ticks + 1, self.apart + apart);
+            self.apart_most = self.apart_most.max(apart);
+        }
+        if let Some(took) = wrote {
+            (self.writes, self.took) = (self.writes + 1, self.took + took);
+            self.took_most = self.took_most.max(took);
+        }
+    }
+
+    fn text(&self) -> Option<String> {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        // (A second or so of it at least.)
+        (self.ticks >= 50 && self.writes > 0).then(|| {
+            format!(
+                "pace: {} writes, {:.1} ms each, {:.1} at most; ticks {:.1} ms apart, {:.1} at most; {:.0} s of force",
+                self.writes,
+                ms(self.took / self.writes),
+                ms(self.took_most),
+                ms(self.apart / self.ticks),
+                ms(self.apart_most),
+                self.apart.as_secs_f64()
+            )
+        })
+    }
+}
+
+impl Drop for Pace {
+    fn drop(&mut self) {
+        if let Some(text) = self.text() {
+            println!("wheel force   {text}");
+        }
+    }
+}
+
 /// The ticks; what ended them, if it was a failure.
 fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<Report>) -> Option<Failed> {
     let mut engine = Engine::default();
@@ -335,6 +393,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let (mut watch, mut refused) = (Watch::default(), None::<Instant>);
     let (mut taken, mut unread, mut silent) = (false, None::<Instant>, false);
     let mut rim = Rim::default();
+    let mut pace = Pace::default();
     // (The pulse being followed, from when, and the writes before it.)
     let mut pushing = None::<(Pushed, Instant, u32)>;
     loop {
@@ -408,6 +467,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             State::Stopped(c) => Some(c.text().to_string()),
             _ => None,
         };
+        let (before, writes) = (Instant::now(), sender.uploads);
         let done = if read.is_err() {
             read
         } else if want {
@@ -439,6 +499,7 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             }
             sender.apply(&command, now).and(sender.backend.release())
         };
+        pace.tick(now, command.on, (sender.uploads != writes).then(|| before.elapsed()));
         let done = match done {
             // (Taken from us: stop, and arm and fade in again.)
             Err(e) if is_lost(&e) => {
@@ -484,5 +545,22 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             return Some(if gone(&e) { Failed::Gone } else { Failed::Upload(e.to_string()) });
         }
         std::thread::sleep(TICK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pace_is_said_once_force_ends() {
+        let (mut p, now, ms) = (Pace::default(), Instant::now(), Duration::from_millis(1));
+        for i in 0..=100 {
+            p.tick(now + 10 * i * ms, true, (i % 2 == 0).then_some(if i == 50 { 9 * ms } else { 2 * ms }));
+        }
+        let text = "pace: 51 writes, 2.1 ms each, 9.0 at most; ticks 10.0 ms apart, 10.0 at most; 1 s of force";
+        assert_eq!(p.text().as_deref(), Some(text));
+        p.tick(now, false, None);
+        assert_eq!(p.text(), None, "the next stretch starts anew");
     }
 }

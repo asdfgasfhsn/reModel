@@ -152,8 +152,9 @@ pub struct Saved {
     pub reversed: Option<bool>,
     pub invert: bool,
     pub strength: Option<u8>,
-    /// reModel put `strength` there, not the player: a new test sets it anew.
-    pub strength_auto: bool,
+    /// Whether reModel put `strength` there and not the player: a new test sets
+    /// it anew. (None: not said, by a release that did not know.)
+    pub strength_auto: Option<bool>,
     pub min: u8,
     pub stop: Stop,
 }
@@ -168,7 +169,7 @@ impl Saved {
             "wheel_tested_reversed" => self.reversed = Some(v == "yes"),
             "wheel_invert" => self.invert = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
-            "wheel_strength_auto" => self.strength_auto = v == "yes",
+            "wheel_strength_auto" => self.strength_auto = Some(v == "yes"),
             // (Releases up to 0.26 went to 20.)
             "wheel_min" => self.min = percent(20).unwrap_or(0).min(MIN_MAX),
             // (Releases up to 0.26 had a setting for the pull to the middle.)
@@ -196,8 +197,8 @@ impl Saved {
         if let Some(n) = self.strength {
             s += &format!("wheel_strength = {n}\n");
         }
-        if self.strength_auto {
-            s += "wheel_strength_auto = yes\n";
+        if let Some(v) = self.strength_auto {
+            s += &format!("wheel_strength_auto = {}\n", if v { "yes" } else { "no" });
         }
         if self.min > 0 {
             s += &format!("wheel_min = {}\n", self.min);
@@ -219,7 +220,10 @@ impl Saved {
     /// The strength the player chose, if they did. (On Windows releases
     /// before 0.26.3 wrote their own defaults, 5 and 30, unmarked.)
     pub fn chosen_strength(&self, windows: bool) -> Option<u8> {
-        self.strength.filter(|n| !self.strength_auto && !(windows && [5, 30].contains(n)))
+        self.strength.filter(|n| match self.strength_auto {
+            Some(auto) => !auto,
+            None => !(windows && [5, 30].contains(n)),
+        })
     }
 
     pub fn tune(&self) -> Tune {

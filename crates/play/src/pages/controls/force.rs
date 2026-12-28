@@ -202,8 +202,10 @@ fn meter(value: f32) -> Meters {
     Meters { title: "What the wheel gets now".into(), meters: vec![m] }
 }
 
-fn strength(saved: Saved, limits: Limits) -> Row {
-    let value = f32::from(saved.tune_for(limits).strength.min(limits.strength));
+fn strength(saved: Saved, limits: Limits, os: &str) -> Row {
+    // (Before the test: what it will leave.)
+    let strength = if saved.tested { saved.strength } else { saved.chosen_strength(os == "windows") };
+    let value = f32::from(strength.unwrap_or(limits.default).min(limits.strength));
     let slider = Slider {
         min: 5.0,
         max: f32::from(limits.strength),
@@ -258,7 +260,10 @@ impl Controls {
             format!("On starts a short test first; leave it and force stays off. {EVERY_GAME}")
         });
         switch.scope_line = Some(scope(v.force.system()));
-        p.groups.push(Group::new("Force", vec![Entry::Row(switch), grey(strength(saved, v.force.limits()), off)]));
+        p.groups.push(Group::new(
+            "Force",
+            vec![Entry::Row(switch), Entry::Row(strength(saved, v.force.limits(), v.force.system()))],
+        ));
 
         let listening = self.stop_listen.then(|| Listening {
             prompt: "Press the key or wheel button".into(),
@@ -376,7 +381,7 @@ impl Controls {
                     return Some(self.keep_wheel(saved, v));
                 }
                 saved.strength = Some((n.round() as u8).min(v.force.limits().strength));
-                saved.strength_auto = false;
+                saved.strength_auto = Some(false);
             }
             _ => return Some(Vec::new()),
         }
@@ -843,7 +848,10 @@ impl Controls {
                 let went = if run.saved.invert { "reversed, and put right" } else { "left is left, right is right" };
                 s.columns = vec![
                     vec![
-                        StepBlock::Rows(Group::new("Set it", vec![Entry::Row(strength(run.saved, v.force.limits()))])),
+                        StepBlock::Rows(Group::new(
+                            "Set it",
+                            vec![Entry::Row(strength(run.saved, v.force.limits(), v.force.system()))],
+                        )),
                         meters,
                     ],
                     vec![found(vec![

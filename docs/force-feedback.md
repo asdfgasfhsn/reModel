@@ -764,7 +764,7 @@ The projects in this table are those read for the **first build** (2026-12-25), 
 | gotzl/hid-fanatecff | 426b20fa841d | GPL-2.0 |
 | Kimplul/hid-tmff2 | 431d0b63e2b7 | GPL-3.0 as a repository; the two `.c` files read say GPL-2.0-or-later |
 | JacKeTUs/universal-pidff | efd9b4af075d | GPL-2.0-or-later (file headers) |
-| JacKeTUs/simagic-ff | 6fa8c4bc6e9a | GPL-2.0-or-later (file headers) |
+| JacKeTUs/simagic-ff | 6fa8c4bc6e9a | GPL-2.0-or-later (`hid-simagic.c`); its header with the device ids says GPL-2.0 only |
 | libsdl-org/SDL | release-3.4.22 | Zlib |
 | Boomslangnz/FFBArcadePlugin | 85bdf2a56ff0 | GPL-3.0 |
 
@@ -1123,8 +1123,11 @@ again, the same, and the force stays off. Turned on again, or in the next game, 
 until the test is done again. A wheel whose friction holds against the outward push (some 10 degrees out, say) does not run and
 is not cut: it only pulls the wrong way.
 
-Around it: ticks more than 10 ms apart on average over about a second give no force until a pause, since the guard's times
-would be wrong; inputs from `--input`, `--replay`, `--joy-replay` or `--nav` open no wheel; the cap is held once more
+Around it: a tick counts for the time it took, up to 30 ms; ticks further apart than that on average over about a second
+give no force until a pause, since the guard's times would be wrong. (Until 2026-12-28 it was 10 ms, which writes of
+6 ms, each tick waiting for its own, already passed; how long a G29's take on Windows is not known. Writes of 16 ms are in
+the sweeps of 9.4. `play.log` has the times: `wheel force   pace: N writes, .. ms each, .. at most; ticks .. ms
+apart, .. at most`, each time force ends.) Also: inputs from `--input`, `--replay`, `--joy-replay` or `--nav` open no wheel; the cap is held once more
 in the last step before the device (`sender.rs`), where a force that is no number is none.
 
 **There is no swing cut** (there was one until 2026-12-28): it could not tell a weaving driver from a wheel that swings.
@@ -1159,6 +1162,13 @@ What driving loses, 240 minutes each, on a 900 and a 270 degree wheel:
 
 A driver the right way round should never be stopped for a runaway, and is: on the second set twice in 16 hours of gentle and
 normal driving, eight times in 8 hours of hard weaving. Turning the force on again is then enough.
+
+**With slow writes**, 16 ms each, so 20 ms from tick to tick (`slow_writes_...`; "reversed" is in the sweeps both ways, the
+rest was run so once): the force stays on, and a wall's push is at nine tenths after 55 ms at most, not 39. A wheel the
+wrong way round is still cut each time and stopped for good after its second run or soon after; the free run is over the 100 steps in
+7 of 673 and 7 of 669, 149 (180 degrees) at most, and 6 of 300 on each set run more than twice. Worse, both sets together: hard driving is cut two
+to three times as often (55 stops as a runaway in 16 hours, not 16), corners held are cut in 40 of 1200 (none), a wheel the right way round
+let go is stopped in 25 of 1200 (9), and of the settings below 260 of 648 still swing after a minute (168).
 
 **Let go**, nothing but the damping stills the wheel; force ends after a minute with no pedal or button, and Strength is what to turn
 down. Let go at 45 degrees on a 2.2 Nm wheel of 900 degrees, of 18

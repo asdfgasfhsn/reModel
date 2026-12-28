@@ -45,6 +45,8 @@ struct Wheel {
     end: f32,
     beyond: f32,
     reversed: bool,
+    /// Each write to it takes so long, milliseconds: the next tick waits.
+    writes: u64,
 }
 
 const G29: Wheel = Wheel {
@@ -58,6 +60,7 @@ const G29: Wheel = Wheel {
     end: FAR,
     beyond: 0.0,
     reversed: false,
+    writes: 0,
 };
 
 /// What the game tells its board, frame by frame.
@@ -102,6 +105,9 @@ struct Ride {
     read: f32,
     meant: f32,
     last: Command,
+    /// The next tick, and what is being written until then.
+    next: u64,
+    writing: Option<(u64, Command)>,
 }
 
 impl Ride {
@@ -120,6 +126,8 @@ impl Ride {
             read: 0.0,
             meant: 0.0,
             last: Command::default(),
+            next: 0,
+            writing: None,
         }
     }
 
@@ -134,8 +142,13 @@ impl Ride {
             let (board, wheel, steps) = (self.board, Some(self.read * STEP_DEGREES), self.wheel.end);
             self.engine.frame(Frame { at: now, board, wheel, steps, driven: true, present: true });
         }
-        if self.ms.is_multiple_of(4) {
-            self.last = self.engine.tick(now, Some(self.read / self.wheel.end));
+        if self.ms == self.next {
+            let command = self.engine.tick(now, Some(self.read / self.wheel.end));
+            self.writing = Some((self.ms + self.wheel.writes, command));
+            self.next = self.ms + self.wheel.writes + 4;
+        }
+        if let Some((_, command)) = self.writing.take_if(|w| w.0 <= self.ms) {
+            self.last = command;
         }
         self.ms += 1;
         let was = self.rim.at;
@@ -297,7 +310,7 @@ impl Watched {
 
 /// Findings 2 and 4: reversed, let go; slowed on its way out by a hand or
 /// its own drag; stuck until the pull grows.
-fn reversed(set: Set) -> u32 {
+fn reversed(set: Set, writes: u64) -> u32 {
     let mut run = Tally::new("reversed: steps run before the force ends");
     let mut far = Tally::new("reversed: seconds pushed outwards at rest, far out");
     let mut near = Tally::new("reversed: the same near the end");
@@ -312,7 +325,7 @@ fn reversed(set: Set) -> u32 {
     }
     let mut one =
         |wheel: Wheel, says: Says, strength: u8, min: u8, from: f32, slows: Option<(f32, f32)>, what: &str| {
-            let wheel = Wheel { reversed: true, ..wheel };
+            let wheel = Wheel { reversed: true, writes, ..wheel };
             let mut r = Ride::new(wheel, says, strength, min).armed(from);
             let (mut w, mut ran, start, mut fast) = (Watched::default(), None, r.rim.at, 0.0f32);
             for _ in 0..20_000 {
@@ -371,12 +384,12 @@ fn reversed(set: Set) -> u32 {
 
 /// Finding 3: a reversed wheel that a hand brings back to the middle whenever
 /// it lies still or slows down: how often it runs before all force ends for good.
-fn runs_again(set: Set) -> u32 {
+fn runs_again(set: Set, writes: u64) -> u32 {
     let mut t = Tally::new("reversed, brought back again and again: runs in two minutes");
     let mut never = Tally::new("... and not stopped for good");
     for seed in set.seeds(12, 300) {
         let mut any = Any::new(seed ^ 0x3333);
-        let mut wheel = Wheel { reversed: true, end: any.of(&[FAR, NEAR]), ..any_wheel(&mut any) };
+        let mut wheel = Wheel { reversed: true, writes, end: any.of(&[FAR, NEAR]), ..any_wheel(&mut any) };
         wheel.friction = any.of(&[0.0, 0.05, 0.10]);
         if seed % 2 == 0 {
             wheel.reads = COARSE;
@@ -667,7 +680,17 @@ fn let_go(set: Set) -> u32 {
 }
 
 fn all(set: Set) -> u32 {
-    let kinds: [fn(Set) -> u32; 7] = [reversed, runs_again, clamped, driving, right_way_round, corners, let_go];
+    let kinds: [fn(Set) -> u32; 9] = [
+        |set| reversed(set, 0),
+        |set| reversed(set, SLOW),
+        |set| runs_again(set, 0),
+        |set| runs_again(set, SLOW),
+        clamped,
+        driving,
+        right_way_round,
+        corners,
+        let_go,
+    ];
     std::thread::scope(|s| {
         let runs = kinds.map(|k| s.spawn(move || k(set)));
         runs.into_iter().map(|r| r.join().unwrap()).sum()
@@ -676,12 +699,50 @@ fn all(set: Set) -> u32 {
 
 #[test]
 fn f2_f4_a_reversed_wheel_is_noticed_early_and_never_held_out() {
-    assert_eq!(reversed(Set::Short), 0);
+    assert_eq!(reversed(Set::Short, 0), 0);
 }
 
 #[test]
 fn f3_the_second_run_is_the_last() {
-    assert_eq!(runs_again(Set::Short), 0);
+    assert_eq!(runs_again(Set::Short, 0), 0);
+}
+
+/// The slowest writes that must do, milliseconds.
+const SLOW: u64 = 16;
+
+#[test]
+fn slow_writes_leave_the_runaway_cut_as_it_is() {
+    assert_eq!(reversed(Set::Short, SLOW), 0);
+    assert_eq!(runs_again(Set::Short, SLOW), 0);
+}
+
+/// Milliseconds from the frame of a wall's push to nine tenths of it at the
+/// wheel, the longest of frames that fall differently between the ticks.
+fn kick_after(writes: u64) -> u64 {
+    let one = |frame: u64| {
+        let mut r = Ride::new(Wheel { writes, ..G29 }, |_| &[0x30], 60, 0).armed(0.0);
+        let told = frame * 17;
+        let mut at = Vec::new();
+        while r.ms < told + 1000 {
+            if r.ms == told {
+                r.says = |_| &[0x57];
+            }
+            r.step(Hand::Firm(0.0));
+            at.push((r.ms - 1, r.last.push.abs()));
+        }
+        let most = at.last().unwrap().1;
+        assert!(most > 0.3 && r.last.state == State::On, "{most} {:?}", r.last.state);
+        at.iter().find(|a| a.0 >= told && a.1 >= 0.9 * most).unwrap().0 - told
+    };
+    (200..220).map(one).max().unwrap()
+}
+
+#[test]
+fn slow_writes_bring_a_kick_hardly_later() {
+    let (quick, slow) = (kick_after(0), kick_after(SLOW));
+    println!("RIDE a kick at nine tenths after {quick} ms at most, with writes of {SLOW} ms after {slow}");
+    // (Two writes: the one under way and its own.)
+    assert!(slow <= quick + 2 * (SLOW + 4), "{slow} ms, not {quick}");
 }
 
 #[test]

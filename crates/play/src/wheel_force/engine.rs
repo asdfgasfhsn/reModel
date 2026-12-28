@@ -40,7 +40,8 @@ pub const SLEW: f32 = 8.0;
 /// The longest one tick counts for. Ticks that are further apart than this for
 /// about a second give no force: every time here and in the guard would be
 /// wrong.
-const TICK_MOST: Duration = Duration::from_millis(10);
+/// (A write of 16 ms and the wait after it are well under it.)
+const TICK_MOST: Duration = Duration::from_millis(30);
 /// How much of a tick counts for how far apart they are of late: one stall
 /// says little of that.
 const STALL: Duration = Duration::from_millis(40);

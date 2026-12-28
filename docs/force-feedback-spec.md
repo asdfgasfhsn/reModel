@@ -50,7 +50,7 @@ Licences are each file's or repository's own. Nothing of these projects is in ou
 | FT | gotzl/hid-fanatecff (`README.md`, `hid-ftecff.c`, `hid-ftec.c`, udev rules) | 426b20fa841d | GPL-2.0 |
 | TM | Kimplul/hid-tmff2 (`README.md`, docs, `src/hid-tmff2.c`, `src/tmt300rs`, udev rules) | 431d0b63e2b7 | GPL-3.0 (repository); the two `.c` files read say GPL-2.0-or-later |
 | UP | JacKeTUs/universal-pidff (`README.md`) | efd9b4af075d | GPL-2.0-or-later (file headers) |
-| SM | JacKeTUs/simagic-ff (`README.md`, part of `hid-simagic.c`) | 6fa8c4bc6e9a | GPL-2.0-or-later (file headers) |
+| SM | JacKeTUs/simagic-ff (`README.md`, part of `hid-simagic.c`) | 6fa8c4bc6e9a | GPL-2.0-or-later (`hid-simagic.c`); its header with the device ids says GPL-2.0 only |
 | SDL | libsdl-org/SDL: `SDL_haptic.h`, `SDL_hints.h`, `src/haptic/**`, wheel id list in `SDL_joystick.c`, open calls in the Linux joystick file, `README-linux.md` | release-3.4.22 | Zlib |
 | FFB | Boomslangnz/FFBArcadePlugin: `DllMain.cpp` (device set-up and effect functions only), `Common Files/Game.h`, `README.md` | 85bdf2a56ff0 | GPL-3.0 |
 | MS-x | learn.microsoft.com, DirectInput: MS-dir (Effect Direction, ee417536), MS-eff (DIEFFECT, ee416616), MS-set (SetParameters, ee417952), MS-coop (Cooperative Levels, ee416848), MS-prop (SetProperty, ee417929), MS-load (Downloading and Unloading Effects, ee416813), MS-cmd (SendForceFeedbackCommand, ee417918) | read 2026-12-25 | docs |

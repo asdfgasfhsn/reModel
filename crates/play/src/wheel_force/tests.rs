@@ -295,11 +295,31 @@ fn slow_ticks_give_no_force_until_a_pause() {
     };
     assert!(run(4, 500, false).push < -0.05);
     assert!(run(8, 250, false).push < -0.05);
-    let slow = run(20, 150, false);
+    // (Writes of 16 ms.)
+    assert!(run(20, 500, false).push < -0.05);
+    let slow = run(40, 150, false);
     assert_eq!(slow, Command { state: State::Stopped(Cause::Slow), ..Command::default() });
     assert!(!run(4, 800, false).on);
     run(4, 10, true);
     assert!(run(4, 500, false).push < -0.05);
+}
+
+/// The same on the output's own thread: each write takes 16 ms.
+#[test]
+fn slow_writes_do_not_switch_the_force_off() {
+    let mut g = Game::new();
+    g.device.write.store(16, Ordering::SeqCst);
+    g.force.focus(true);
+    g.play(0x35, 0.0, 100);
+    let from = Instant::now();
+    while from.elapsed() < 4000 * MS {
+        // (Never the same pull twice.)
+        g.wheel.position = Some(0.05 + 0.03 * (from.elapsed().as_secs_f32() * 3.0).sin());
+        g.frame(0x35);
+        std::thread::sleep(5 * MS);
+    }
+    assert_eq!(g.force.status().state, State::On);
+    assert_ne!(g.device.level(), 0);
 }
 
 /// A `Force` whose opens are counted and fail.
@@ -323,7 +343,7 @@ const READY: Saved = Saved {
     reversed: None,
     invert: false,
     strength: None,
-    strength_auto: false,
+    strength_auto: None,
     min: 0,
     stop: Stop::F10,
 };
@@ -413,7 +433,9 @@ fn the_push_test_learns_the_floor() {
 fn a_chosen_strength_is_told_from_our_own() {
     assert_eq!(Saved::default().tune().strength, 50);
     // The player's own, and not a release's unmarked default on Windows.
-    let saved = |strength, strength_auto| Saved { strength, strength_auto, ..Saved::default() };
+    let saved = |strength, auto: bool| Saved { strength, strength_auto: auto.then_some(true), ..Saved::default() };
+    let own = Saved { strength_auto: Some(false), ..saved(Some(30), false) };
+    assert_eq!(own.chosen_strength(true), Some(30));
     assert_eq!(saved(Some(20), false).chosen_strength(true), Some(20));
     assert_eq!(saved(Some(30), false).chosen_strength(false), Some(30));
     assert_eq!(saved(Some(30), false).chosen_strength(true), None);
@@ -696,7 +718,7 @@ fn settings_are_kept_in_devices_txt() {
         reversed: Some(false),
         invert: true,
         strength: Some(40),
-        strength_auto: false,
+        strength_auto: None,
         // (20 in an older release's file.)
         min: 15,
         stop: Stop::F10,
@@ -757,8 +779,9 @@ pub(crate) struct Device {
     pull: AtomicBool,
     /// Opening it hangs.
     slow: AtomicBool,
-    /// Opening it takes this long, milliseconds.
+    /// Opening it takes this long, and each write, milliseconds.
     delay: AtomicUsize,
+    write: AtomicUsize,
 }
 
 struct Fake {
@@ -787,6 +810,7 @@ impl Fake {
             return Err(std::io::ErrorKind::NotFound.into());
         }
         if matches!(c, Call::Upload(_)) {
+            std::thread::sleep(Duration::from_millis(self.device.write.load(Ordering::SeqCst) as u64));
             assert!(!self.device.panic.swap(false, Ordering::SeqCst), "a panic mid-force, on purpose");
             if self.device.fail.load(Ordering::SeqCst) {
                 return Err(std::io::Error::other("refused"));

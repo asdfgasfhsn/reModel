@@ -268,7 +268,7 @@ impl Force {
         // (A new test: an older release's settings must not stay, but a
         // strength the player chose does.)
         saved.strength = saved.chosen_strength(self.screens.os == "windows");
-        saved.strength_auto = false;
+        saved.strength_auto = saved.strength.map(|_| false);
         // (Killed during the test, autocentre is put back at the next start;
         // a restore still going is let finish first.)
         let marker = self.marker(usb);

@@ -1461,8 +1461,8 @@ your thumbs outside the spokes, and keep children and pets away from it.
      you would rather use. **Next** keeps F10. If the game already uses what you press,
      you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work
      the menus and are not taken.
-   - **Strength**: 50% to start, 60% at most. A strength you set yourself is kept
-     when you test again. **Try it** pushes each way at the strength
+   - **Strength**: 50% to start, 60% at most. A strength you set yourself, before the
+     test too, is kept when you test again. **Try it** pushes each way at the strength
      chosen, but never over 35%, the test's strongest push. F10 ends a push here without
      turning force off. **Keep it on** closes the test.
 3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
@@ -1524,7 +1524,8 @@ settings (strength, centring spring) add to or override what reModel sends. If f
 not work, try with it closed and then open, and send the report: `play.log` has lines
 starting `wheel force` with the wheel's ids, what it offers, and each error's code. In a
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
-and when the first force was sent.
+and when the first force was sent. Each time force ends, a `pace` line says how long the
+wheel's commands took and how far apart they were.
 
 **A wheel you let go may swing until you hold it; if it does, turn Strength down** ([wheel-force.md](wheel-force.md)).
 All force ends after a minute with no pedal or button used. Scripted and replayed inputs
