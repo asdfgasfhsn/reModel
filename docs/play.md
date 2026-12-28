@@ -2151,7 +2151,7 @@ games**, and Y continues only this game (on the Cover tab Y is **More, title
 and fit**; C on a keyboard). A file that cannot be read is
 named beside the picture and Play is greyed out.
 
-**Your name**, under Play together, is what others see in a network game, up
+**Your name**, under Play together and in the lobby of a game you host, is what others see in a network game, up
 to 16 characters. With a keyboard or mouse you type it in its row (Enter
 keeps it, Esc drops it). A on a pad brings up an on-screen keyboard: QWERTY
 with a row of digits, a page of symbols and one of accented letters.
@@ -2864,7 +2864,7 @@ join list merges them (one entry per host, found either way):
 
 Each player has a **user name**, kept with the player's settings
 (`player_name` in the settings file), edited on the game page's **Play together**
-level, `--name NAME` for one run. It is "Player" until you change it (never the
+level or in the lobby while hosting (those who have joined see the change), `--name NAME` for one run. It is "Player" until you change it (never the
 computer's or the account's name; a name already saved is kept); it is trimmed to printable characters, at most 16. The host's lobby
 lists the players by name, the join list shows the host's, and the status line
 and the leave notices use them ("Sam left - racing on"). Two

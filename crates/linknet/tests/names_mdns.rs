@@ -61,6 +61,17 @@ fn names_reach_the_lobby_and_the_joiners() {
     assert_eq!(host.names(), want);
     let joined: Vec<String> = host.joiners().into_iter().map(|j| j.0).collect();
     assert_eq!(joined, ["Sam", "Sam (2)"]);
+    // Renamed in the lobby: cleaned again, and the joiners hear it.
+    host.set_name(" Kim\u{7} ");
+    assert_eq!(host.txt().name, "Kim");
+    until("the joiners told the new name", || {
+        host.poll();
+        b.poll();
+        match a.poll() {
+            JoinStatus::Lobby { names, .. } => (names == ["Kim", "Sam", "Sam (2)"]).then_some(()),
+            _ => None,
+        }
+    });
 }
 
 #[test]

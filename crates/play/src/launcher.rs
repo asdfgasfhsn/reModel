@@ -1022,7 +1022,10 @@ impl Launcher {
                 }
             }
             Vec::new()
-        } else if ctx.egui_wants_keyboard_input() || self.panel.keyboard_up(ctx) {
+        } else if ctx.egui_wants_keyboard_input()
+            || self.panel.keyboard_up(ctx)
+            || self.net_page.as_ref().is_some_and(|p| p.keyboard_up(ctx))
+        {
             // Typing an address or a name: the keys are the text's.
             Vec::new()
         } else {
@@ -1064,7 +1067,15 @@ impl Launcher {
             let show = self.pad_used || self.keys_used;
             page.pad_used = self.pad_used;
             page.from_keys = navs.is_empty() && !keys.is_empty();
-            if page.paint(ctx, &all, show, &mut actions) {
+            let leave = page.paint(ctx, &all, show, &mut actions);
+            // (Renamed in the lobby: the game's page says the same.)
+            if let Some(name) = actions.iter().rev().find_map(|a| match a {
+                Action::SetPlayerName(name) => Some(name.clone()),
+                _ => None,
+            }) {
+                self.player_name = name;
+            }
+            if leave {
                 self.hosted = page.hosted().map(|port| (port, Instant::now())).or(self.hosted);
                 self.net_page = None;
             }

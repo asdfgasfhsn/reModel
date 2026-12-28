@@ -7,7 +7,7 @@
 
 use crate::focus::Focus;
 use crate::kit::spec::{Entry, Row, SidePanel};
-use crate::kit::{Event, Input, Kit, Layout, Screen, Source};
+use crate::kit::{Event, Input, Kit, Layout, Screen, Source, Value};
 use crate::launcher::{Action, Nav};
 use crate::menu;
 use crate::theme::{self, Chip};
@@ -61,14 +61,14 @@ pub struct NetPage {
     pub from_keys: bool,
 }
 
-/// The kit for the lobby, on Start: the rows over it only say things.
+/// The kit for the lobby, on Start.
 fn lobby_kit() -> Kit {
     let mut kit = Kit::default();
     kit.focus("start");
     kit
 }
 
-/// The lobby: how to get in, who is in, Start.
+/// The lobby: how to get in, who is in (the host's own name is changed here), Start.
 fn lobby(
     game: &str,
     names: &[String],
@@ -86,15 +86,17 @@ fn lobby(
     if let Some(note) = note {
         lead = format!("{note}\n\n{lead}");
     }
-    let mut how = vec![Entry::Row(Row::info("address", "Address", address))];
-    let players = names.iter().enumerate().map(|(i, name)| {
-        let value = match i.checked_sub(1) {
-            None => "you".to_string(),
-            Some(j) => trips.get(j).copied().flatten().map_or(String::new(), |r| format!("{r:.0} ms")),
-        };
-        Entry::Row(Row::info(&format!("player{i}"), name, &value))
-    });
-    how.extend(players);
+    let how = vec![Entry::Row(Row::info("address", "Address", address))];
+    // (The names are agreed once it starts.)
+    let you = match starting {
+        true => Row::info("name", "Your name", own),
+        false => Row::text("name", "Your name", own).keyboard(linknet::MAX_NAME),
+    };
+    let mut players = vec![Entry::Row(you)];
+    players.extend(names.iter().enumerate().skip(1).map(|(i, name)| {
+        let trip = trips.get(i - 1).copied().flatten().map_or(String::new(), |r| format!("{r:.0} ms"));
+        Entry::Row(Row::info(&format!("player{i}"), name, &trip))
+    }));
     let count = format!("{} of {max}", names.len());
     let start = match starting {
         true => Row::info("starting", "Starting...", ""),
@@ -104,7 +106,7 @@ fn lobby(
         game: game.to_string(),
         heading: "Host a network game".into(),
         lead,
-        blocks: vec![how, vec![Entry::Row(start)]],
+        blocks: vec![how, players, vec![Entry::Row(start)]],
         ..SidePanel::default()
     };
     Screen { layout: Layout::Side(panel), over: None }
@@ -236,6 +238,11 @@ impl NetPage {
         }
     }
 
+    /// The lobby's on-screen keyboard is up: the keys are the name's.
+    pub fn keyboard_up(&self, ctx: &egui::Context) -> bool {
+        self.kit.keyboard_up(ctx)
+    }
+
     /// Leave the page: tell the others.
     pub fn close(&mut self) {
         match &mut self.state {
@@ -327,7 +334,7 @@ impl NetPage {
             NetState::Pick { .. } | NetState::Join { .. } | NetState::Failed(_) => "Join a network game",
         };
         let spec = menu::PanelSpec { game: self.game.title, heading, back: true, extra_h: 0.0 };
-        if let NetState::Host { host, lan, starting } = &self.state {
+        if let NetState::Host { host, lan, starting } = &mut self.state {
             let names = host.names();
             let trips: Vec<Option<f32>> = host.joiners().iter().map(|j| j.1).collect();
             let port = host.local_addr().port();
@@ -347,6 +354,11 @@ impl NetPage {
             for event in self.kit.show(ctx, &screen, &input).events {
                 match event {
                     Event::Back | Event::Close => back = true,
+                    Event::Set(id, Value::Text(name)) if id == "name" => {
+                        host.set_name(&name);
+                        self.cfg.name = host.name().to_string();
+                        actions.push(Action::SetPlayerName(self.cfg.name.clone()));
+                    }
                     Event::Activate(id) if id == "start" => {
                         if names.len() < 2 {
                             self.note = Some("Wait for another player to join first.".into());
@@ -480,5 +492,17 @@ mod tests {
         assert!(panel.lead.contains("UDP port 47890"));
         let said = format!("{panel:?}");
         assert!(!said.contains("master") && !said.contains("delay") && said.contains("23 ms"), "{said}");
+    }
+
+    #[test]
+    fn the_host_s_name_can_be_changed_until_it_starts() {
+        let names = vec!["Sam".to_string()];
+        let editable = |starting| {
+            let screen = lobby("Daytona USA", &names, &[], ("10.0.0.2:47890", 47890), 2, starting, None);
+            let Layout::Side(panel) = screen.layout else { panic!() };
+            let rows = panel.blocks.into_iter().flatten();
+            rows.filter(|e| matches!(e, Entry::Row(r) if r.id == "name" && r.keyboard == linknet::MAX_NAME)).count()
+        };
+        assert_eq!((editable(false), editable(true)), (1, 0));
     }
 }
