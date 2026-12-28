@@ -16,8 +16,8 @@ pub struct Bar {
 #[derive(Clone, Copy, Debug)]
 pub enum Focused<'a> {
     Row(&'a Row),
-    /// A Device card's button, by its words.
-    Device(&'static str),
+    /// A Device card's button.
+    Device,
     /// A save slot's card: with or without a save in it, and what the page
     /// says A does with it.
     Slot {
@@ -221,7 +221,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
         }
         Focused::Nothing => {}
-        Focused::Device(_) => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+        Focused::Device => h.push(one(Press::Accept, "Choose", Rank::Normal)),
         // (An empty slot of the panel is saved to at once.)
         Focused::Slot { empty, verb } => {
             let what = match layout {
@@ -273,7 +273,6 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Layout::Side(s) => h.push(back(match s.back {
             BackTo::Back => "Back",
             BackTo::Resume => "Resume",
-            BackTo::Games => "Back to games",
         })),
         Layout::Steps(s) => h.push(back(match s.back {
             StepBack::Leave => "Leave",

@@ -121,10 +121,13 @@ impl Launcher {
             if !self.together && self.cur.is_some_and(|c| self.versions_of(c).len() > 1) && key(egui::Key::V) {
                 clicks.push(Click::OpenAt(page::Level::Version));
             }
-            if !self.lan_hosts.is_empty() && key(egui::Key::J) {
-                clicks.push(Click::LanJoin);
-            }
-            if join && !self.lan_hosts.is_empty() {
+            let join_key = !self.lan_hosts.is_empty() && key(egui::Key::J);
+            if self.together {
+                // (There the lit host is the one meant.)
+                if (join || join_key) && self.together_lit().is_some() {
+                    clicks.push(Click::TogetherChoose(self.together_cursor()));
+                }
+            } else if (join || join_key) && !self.lan_hosts.is_empty() {
                 clicks.push(Click::LanJoin);
             } else if join && links {
                 clicks.push(Click::OpenAt(page::Level::Together));

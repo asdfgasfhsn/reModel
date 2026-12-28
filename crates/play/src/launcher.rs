@@ -150,6 +150,8 @@ pub enum Action {
     /// Open it on one of the selected game's pages (the game page's
     /// Game settings rows); going back closes it.
     GameSettings,
+    /// The same, on its Controls.
+    GameControls,
     /// Close it (Esc, Start).
     CloseSettings,
     /// The player's name for network link play was edited.
@@ -278,6 +280,8 @@ pub(crate) enum Click {
     Load(Start),
     /// Open the menu on a page of the game's settings.
     GameSettings,
+    /// The same, on its Controls.
+    GameControls,
 }
 
 /// The cover for a game's settings sheet where the launcher holds none.
@@ -644,9 +648,8 @@ impl Launcher {
     pub fn select_set(&mut self, set: &str) {
         let card = self.cards.iter().copied().find(|c| library::is_version_of(set, c));
         if let Some(g) = card {
-            if set != g.id {
-                self.chosen.insert(g.id.to_string(), set.to_string());
-            }
+            // (The main version too, over another chosen meanwhile.)
+            self.chosen.insert(g.id.to_string(), set.to_string());
             self.select(g);
             self.filter_gives_way();
         }
@@ -1064,10 +1067,9 @@ impl Launcher {
             self.cue = cue_of(before, self.heard_state(), &all, &actions);
         }
         if let Some(page) = &mut self.net_page {
-            let show = self.pad_used || self.keys_used;
             page.pad_used = self.pad_used;
             page.from_keys = navs.is_empty() && !keys.is_empty();
-            let leave = page.paint(ctx, &all, show, &mut actions);
+            let leave = page.paint(ctx, &all, &mut actions);
             // (Renamed in the lobby: the game's page says the same.)
             if let Some(name) = actions.iter().rev().find_map(|a| match a {
                 Action::SetPlayerName(name) => Some(name.clone()),
@@ -1076,6 +1078,10 @@ impl Launcher {
                 self.player_name = name;
             }
             if leave {
+                // (Back on the panel's row that led here.)
+                if let Some(under) = self.page.as_mut().filter(|p| p.level == page::Level::Together) {
+                    under.want(if page.hosted().is_some() { "host" } else { "join" });
+                }
                 self.hosted = page.hosted().map(|port| (port, Instant::now())).or(self.hosted);
                 self.net_page = None;
             }
@@ -1142,6 +1148,9 @@ impl Launcher {
             Click::NetJoinHosted => {
                 if let Some((set, addr, name)) = self.page.as_ref().and_then(|p| p.host.clone()) {
                     if self.lan_hosts.iter().any(|f| f.addr == addr && f.game == set) {
+                        if let Some(v) = self.all.iter().copied().find(|g| g.id == set) {
+                            self.choose_version(v, actions);
+                        }
                         actions.push(Action::NetJoinAt { set: set.to_string(), addr: addr.to_string() });
                     } else {
                         self.say(format!("{name}'s game is no longer open"));
@@ -1150,6 +1159,7 @@ impl Launcher {
             }
             Click::Load(from) => actions.extend(set.map(|set| Action::Play { set, from })),
             Click::GameSettings => actions.push(Action::GameSettings),
+            Click::GameControls => actions.push(Action::GameControls),
         }
     }
 
@@ -1434,8 +1444,9 @@ mod tests {
         r.press(1, Nav::Continue);
         assert!(r.played().is_empty(), "{:?}", r.played());
         assert!(!r.shows("Continue"));
+        // (This version's own place, though another game was played last.)
         let game = r.selected();
-        r.cont = continuing(game, Start::Resume);
+        r.l.places.insert(game, saved_place(Start::Resume, None));
         r.press(1, Nav::Continue);
         assert_eq!(r.played(), [(game.to_string(), Start::Resume)]);
     }

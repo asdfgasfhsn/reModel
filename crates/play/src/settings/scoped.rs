@@ -4,7 +4,7 @@
 //!
 //! [`Settings::chain`] and [`Settings::places`] go through every game: they
 //! are for opening a list, not for every frame.
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PICTURE_KEYS, PRESET_KEYS};
 use crate::joy::devices::{remove_whole, write_whole};

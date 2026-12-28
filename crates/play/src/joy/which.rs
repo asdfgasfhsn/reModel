@@ -661,14 +661,6 @@ impl Joy {
         self.changed(Scope::Kind, b);
     }
 
-    /// Bind each role's tokens (none: unbound), for every game of `b`'s kind.
-    /// The sticks of one model are numbered left first, whatever order they
-    /// connected in: at the next start the left one is asked for, and alone
-    /// it is taken as the left.
-    pub fn set_sticks(&mut self, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
-        self.set_sticks_at(Scope::Kind, list, b)
-    }
-
     /// [`set_sticks`](Self::set_sticks), for the kind or for `b`'s game alone.
     pub fn set_sticks_at(&mut self, scope: Scope, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
         let mut list = list.to_vec();

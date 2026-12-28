@@ -140,15 +140,18 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
     let key = |name: &'static str| if facts.keys { name } else { "" };
-    let top = vec![
-        act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume),
-        act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)),
-        match view.saves.first().is_some_and(Option::is_some) {
+    let mut top = vec![act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume)];
+    if view.running {
+        // (A network game keeps none.)
+        top.push(Entry::Row(Row::action("qsave", "Save states", "", false).unavailable("Not in a network game")));
+    } else {
+        top.push(act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)));
+        top.push(match view.saves.first().is_some_and(Option::is_some) {
             true => act(out, Row::action("qload", "Quick load", key("F9"), false), || Action::Load(0)),
             false => Entry::Row(Row::action("qload", "Quick load", key("F9"), false).unavailable("None yet")),
-        },
-        to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots),
-    ];
+        });
+        top.push(to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots));
+    }
     let mut middle = Vec::new();
     // Not in link play (one machine's picture) or a network game (the others
     // would wait).

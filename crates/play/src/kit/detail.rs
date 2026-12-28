@@ -163,7 +163,6 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
                     d.insert_temp(super::front::window_size_id(), at.shrink(mount).size());
                 });
             }
-            cx.figure = Some(at);
             y = at.bottom() + 12.0 * s;
         }
         if !game.caption.is_empty() {
@@ -178,7 +177,6 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         if let Some(draw) = &cx.st.figure {
             draw(ui.painter(), at, s);
         }
-        cx.figure = Some(at);
         y = at.bottom() + 14.0 * s;
     }
     let stage = page.stage && page.figure.is_none();

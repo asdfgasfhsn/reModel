@@ -151,8 +151,6 @@ pub enum BackTo {
     Back,
     /// Back to the game.
     Resume,
-    /// Back to the games.
-    Games,
 }
 
 /// A tab's label, with the count of things waiting for the player.
@@ -348,9 +346,9 @@ pub enum Control {
     /// One of 2 to 6 named starting points.
     Presets { cards: Vec<Card>, at: usize },
     /// The dock's time strip: the frame shown (`at`, 0 to 1 along what is
-    /// kept, `oldest` to live), over `span` cells' width. Down and up are
+    /// kept, `oldest` to live), over the cells' width. Down and up are
     /// a step (`Index` 0 back, 2 on); the mouse sets `Number`.
-    Strip { oldest: String, at: f32, value: String, span: usize },
+    Strip { oldest: String, at: f32, value: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -767,14 +765,6 @@ pub struct OverRow(pub(super) Row);
 impl OverRow {
     pub fn switch(id: &str, name: &str, names: [&str; 2], at: usize) -> OverRow {
         OverRow(Row::switch(id, name, names, at))
-    }
-
-    pub fn stepper(id: &str, name: &str, choices: &[&str], at: usize) -> OverRow {
-        OverRow(Row::stepper(id, name, choices, at))
-    }
-
-    pub fn slider(id: &str, name: &str, slider: Slider) -> OverRow {
-        OverRow(Row::new(id, name, Control::Slider(slider)))
     }
 }
 

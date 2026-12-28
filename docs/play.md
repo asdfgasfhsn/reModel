@@ -1975,7 +1975,7 @@ back to Together; B and Start return to where you came from. Which of Showcase
 and Library you were in is kept (`view = wall` for the Library) for next
 time.
 
-**Together** says who is hosting on your network. To host or join, open a
+**Together** says who is hosting on your network. Host or join there, or open a
 game and choose Play together.
 
 **The horizon.** Showcase and the Library stand on the wireframe floor and hills.
@@ -2017,8 +2017,8 @@ say that Continue will come back to it, only when the state was written. With Me
 Three bands. **On your network** has a card for each game hosted there: its
 poster, who hosts it and the places left; A joins (the game's Play together
 panel, on Join). A game with every place taken is listed and can't be joined.
-**Host a game** is a row of posters, the games that link over a network (A: the
-panel, on Host). **Two on this screen** is a row of the games for two here (one
+**Host a game** is a row of posters, the games that link over a network (A: its
+lobby). **Two on this screen** is a row of the games for two here (one
 cabinet: the Players screen; a linked game: the panel, on 2 players). Up and
 down go between the bands, left and right along one; each keeps its place. The
 row you are on is large and its heading names the game. The mouse
@@ -2796,8 +2796,7 @@ chosen); from the pause menu it is **Done**. The focus starts on the button, so
 one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
 (Delete) and J work without being listed. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**), over a running
-game (Game settings > Players, to swap who is P1 without leaving), and from the
-home screen's Settings for the game selected on the launcher.
+game (Game settings > Players, to swap who is P1 without leaving).
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
@@ -2841,7 +2840,7 @@ over mDNS; when one is hosting a game you have, on the same reModel, with a
 seat free, a banner at the top says so ("Sam is hosting Daytona USA · 1/4")
 with **Join** (click it, press J, or move up to it with the pad), which opens
 that game's page at Play together, with **Join** that host the first row;
-choosing it opens the join page already connecting to the host. The join list shows
+choosing it opens the join page already connecting to the host. On the join page an address is typed in its row (A on a pad: the on-screen keyboard) and joined when it is kept. The join list shows
 each host on two lines: its name and game, then the players and address, or
 why it can't be joined.
 

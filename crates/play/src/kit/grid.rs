@@ -119,10 +119,7 @@ pub const STEP_TITLE_BASE: f32 = 28.0;
 
 /// The side panel's width.
 pub const SIDE_W: f32 = 340.0;
-/// The dock.
-pub const DOCK_W: f32 = 1180.0;
 pub const CELL_H: f32 = 58.0;
-pub const DOCK_BUTTON_H: f32 = 40.0;
 /// Overlay list and Question widths.
 pub const LIST_OVER_W: f32 = 520.0;
 pub const QUESTION_W: f32 = 460.0;

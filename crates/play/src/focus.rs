@@ -42,8 +42,6 @@ pub struct Focus {
     loose: i32,
     /// Draw the ring (the pad or keyboard is in use).
     pub show: bool,
-    /// The height of `menu_row`s (design points) if not the theme's.
-    pub row_h: Option<f32>,
     /// Up from the first line goes to the last, and down the other way
     /// (the kit's lists wrap; the menu pages of old stop at the ends).
     pub wrap: bool,
@@ -229,17 +227,6 @@ impl Focus {
         self.want = Some(id);
     }
 
-    /// Whether the pad or keyboard's focus is on `id` (and shows).
-    pub fn is_on(&self, id: Id) -> bool {
-        self.show && self.focused() == Some(id)
-    }
-
-    /// A widget that paints its own focus (ask `is_on` with its id first):
-    /// clicked, or activated from the pad.
-    pub fn register(&mut self, ui: &egui::Ui, r: &Response) -> bool {
-        self.item_with(ui, r, Kind::Button, false) || r.clicked()
-    }
-
     /// A widget that paints its own focus and reads its own clicks: the
     /// left and right presses it takes (`steps`: it changes with them,
     /// else they move across), and whether A was pressed on it.
@@ -247,26 +234,6 @@ impl Focus {
         let kind = if steps { Kind::Stepper } else { Kind::Button };
         let accepted = self.item_with(ui, r, kind, false);
         (self.step.iter().filter(|s| s.0 == r.id).map(|s| s.1).sum(), accepted)
-    }
-
-    /// A menu row (`theme::menu_row`): clicked, or activated from the pad.
-    pub fn menu_row(&mut self, ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
-        let id = ui.make_persistent_id(("menu-row", label));
-        let r = crate::theme::menu_row_h(ui, label, hint, self.is_on(id), self.row_h.unwrap_or(crate::theme::ROW_H));
-        self.register(ui, &r)
-    }
-
-    /// A two-line menu row ([`crate::theme::menu_row2`]), clicked or accepted.
-    pub fn menu_row2(
-        &mut self,
-        ui: &mut egui::Ui,
-        key: impl std::hash::Hash + std::fmt::Debug,
-        title: &str,
-        sub: &str,
-    ) -> bool {
-        let id = ui.make_persistent_id(("menu-row2", key));
-        let r = crate::theme::menu_row2(ui, id, title, sub, self.is_on(id));
-        self.register(ui, &r)
     }
 
     /// `item`, with `ring` off for a widget that paints its own focus.

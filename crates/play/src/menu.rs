@@ -30,7 +30,7 @@
 //! Tab and Shift+Tab) for tabs, Backspace to go back; Esc closes the menu.
 
 use crate::launcher::Nav;
-use crate::look::pal;
+
 use crate::pages::Leave;
 use crate::saves::SlotInfo;
 use crate::settings::{GameSettings, Preset, KEYS};
@@ -38,8 +38,7 @@ use crate::settings::{GameSettings, Preset, KEYS};
 mod picture;
 mod report;
 mod system;
-use crate::theme::{self, Chip, Level, Toasts};
-use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke};
+use crate::theme::{self, Level, Toasts};
 pub(crate) use picture::{
     bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
 };
@@ -552,6 +551,10 @@ impl Menu {
                 Some(Leave::System) => {
                     (self.system, self.over_game) = (true, true);
                     self.go_to(Page::Pages);
+                    // (The row said a device waits there.)
+                    if self.waiting.is_some_and(|n| n > 0) {
+                        self.pages.open(crate::pages::Section::Controls, self.pad_used);
+                    }
                 }
                 Some(Leave::Settings) => {
                     self.go_to(Page::Pages);
@@ -605,6 +608,12 @@ impl Menu {
         self.page = Page::Pages;
         self.direct = true;
         self.pages.open(self.first_section(), self.pad_used);
+    }
+
+    /// As [`Menu::open_pages`], on the game's Controls.
+    pub fn open_controls(&mut self) {
+        self.open_pages();
+        self.pages.open(crate::pages::Section::Controls, self.pad_used);
     }
 
     /// Where the settings screen opens: on Controls if the player was just
@@ -701,134 +710,10 @@ impl Menu {
     }
 }
 
-/// The side panel's width, and its header's and footer's heights, in
-/// design points (720 high).
-const PANEL_W: f32 = 380.0;
-const HEADER_H: f32 = 84.0;
-const FOOTER_H: f32 = 48.0;
-
-/// The panel's rectangle and the regions in it, tiling it top to bottom:
-/// header, body, extra (a page's own footer, `extra_h` design points, maybe
-/// none) and the hint chips' footer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Regions {
-    pub panel: Rect,
-    pub header: Rect,
-    pub body: Rect,
-    pub extra: Rect,
-    pub foot: Rect,
-}
-
-fn regions(screen: Rect, s: f32, extra_h: f32) -> Regions {
-    let panel = Rect::from_min_max(
-        pos2(screen.right() - (PANEL_W * s).min(screen.width()), screen.top()),
-        screen.right_bottom(),
-    );
-    let y = |v: f32| (panel.top() + v).clamp(panel.top(), panel.bottom());
-    let (header_b, foot_t) = (y(HEADER_H * s), y(panel.height() - FOOTER_H * s));
-    let extra_t = y(foot_t - panel.top() - extra_h * s).max(header_b);
-    let band = |top: f32, bottom: f32| Rect::from_x_y_ranges(panel.x_range(), top..=bottom);
-    Regions {
-        panel,
-        header: band(panel.top(), header_b),
-        body: band(header_b, extra_t),
-        extra: band(extra_t, foot_t),
-        foot: band(foot_t, panel.bottom()),
-    }
-}
-
-/// What a page tells the panel.
-pub(crate) struct PanelSpec<'a> {
-    /// The game (small, above the heading).
-    pub game: &'a str,
-    pub heading: &'a str,
-    /// A back arrow in the header.
-    pub back: bool,
-    /// Height of the page's own footer region (design points).
-    pub extra_h: f32,
-}
-
-/// The side panel the menu pages are in, docked on the right edge over the
-/// paused game: its shadow, edge, header and button hints; `content` fills
-/// the rest (its regions) and returns whether the page was asked to go back.
-/// True if it was, or the header's back arrow was clicked.
-pub(crate) fn side_panel(
-    ctx: &egui::Context,
-    spec: &PanelSpec,
-    hints: &[(Chip, &str)],
-    content: impl FnOnce(&mut egui::Ui, &Regions) -> bool,
-) -> bool {
-    let s = theme::scale(ctx);
-    let reg = regions(ctx.content_rect(), s, spec.extra_h);
-    let mut back = false;
-    egui::Area::new(egui::Id::unique("remodel-menu-panel"))
-        .order(egui::Order::Middle)
-        .fixed_pos(reg.panel.min)
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            // The panel takes the pointer, so the game's picture behind it
-            // doesn't.
-            ui.allocate_rect(reg.panel, Sense::click_and_drag());
-            let p = ui.painter().clone();
-            theme::panel_shadow(&p, reg.panel);
-            let _ground = crate::look::on_ground();
-            if crate::look::printed() {
-                crate::look::page_ground(&p, reg.panel);
-            } else {
-                p.rect_filled(reg.panel, 0.0, pal().panel);
-            }
-            p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
-            let rule = Stroke::new(1.0, pal().light(20));
-            p.hline(reg.header.x_range(), reg.header.bottom(), rule);
-            p.hline(reg.foot.x_range(), reg.foot.top(), rule);
-            // The header: the game, then the page's heading.
-            let x = reg.header.left() + 26.0 * s;
-            p.text(
-                pos2(x, reg.header.top() + 20.0 * s),
-                Align2::LEFT_TOP,
-                spec.game.to_uppercase(),
-                FontId::new(13.0 * s, theme::semibold()),
-                pal().accent_light,
-            );
-            // (Room up to the Back button.)
-            theme::panel_heading(
-                &p,
-                pos2(x, reg.header.top() + 40.0 * s),
-                spec.heading,
-                reg.header.right() - x - 70.0 * s,
-                s,
-            );
-            if spec.back {
-                let r = Rect::from_center_size(
-                    pos2(reg.header.right() - 26.0 * s - 16.0 * s, reg.header.top() + 30.0 * s),
-                    vec2(32.0 * s, 32.0 * s),
-                );
-                let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
-                let fill = if resp.hovered() { pal().light(36) } else { pal().raised };
-                p.rect_filled(r, theme::ROW_RADIUS * s, fill);
-                p.text(
-                    r.center() - vec2(1.0, 2.0 * s),
-                    Align2::CENTER_CENTER,
-                    "‹",
-                    FontId::new(22.0 * s, theme::bold()),
-                    pal().text,
-                );
-                back |= resp.clicked();
-            }
-            back |= content(ui, &reg);
-            let chips = Rect::from_min_size(
-                pos2(reg.foot.left() + 26.0 * s, reg.foot.top() + 12.0 * s),
-                vec2(reg.foot.width() - 52.0 * s, 24.0 * s),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(chips), |ui| theme::chips(ui, hints));
-        });
-    back
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::vec2;
 
     /// The pause menu's Sound line names the level the Sound page has:
     /// Volume for a game with one, Music where there is a music board.
@@ -1966,6 +1851,12 @@ mod tests {
         assert!(r.shows("to set up"), "{:?}", r.texts);
         r.take("settings");
         assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, crate::pages::Section::Controls));
+        // The marked row itself, too.
+        let mut r = Rig::new("srallyc");
+        r.menu.waiting = Some(3);
+        r.run(&[&[], &[]]);
+        r.take("remodel-settings");
+        assert_eq!((r.menu.system, r.menu.pages.on().0), (true, crate::pages::Section::Controls));
     }
 
     #[test]
@@ -2054,26 +1945,6 @@ mod tests {
             r.run(&[&[], &[]]);
             assert_eq!(r.cut, Vec::<String>::new(), "{size:?}: saved");
         }
-    }
-
-    #[test]
-    fn the_panel_regions_tile_its_edge() {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
-        let r = regions(screen, 1.0, 80.0);
-        assert_eq!(r.panel, Rect::from_min_max(pos2(900.0, 0.0), pos2(1280.0, 720.0)));
-        assert_eq!(r.header.top(), 0.0);
-        assert_eq!(r.header.bottom(), r.body.top());
-        assert_eq!(r.body.bottom(), r.extra.top());
-        assert_eq!(r.extra.bottom(), r.foot.top());
-        assert_eq!(r.foot.bottom(), 720.0);
-        assert_eq!(r.extra.height(), 80.0);
-        // At 4K the panel is as much of the screen as at 720p.
-        let big = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(3840.0, 2160.0)), 3.0, 0.0);
-        assert_eq!(big.panel.width(), 1140.0);
-        assert_eq!(big.extra.height(), 0.0);
-        // A window too short for its regions squeezes the body to nothing.
-        let tiny = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 200.0)), 1.0, 80.0);
-        assert!(tiny.body.height() >= 0.0 && tiny.panel.width() == 380.0);
     }
 
     /// Which rows cannot apply, and the reason each shows (the mockup's

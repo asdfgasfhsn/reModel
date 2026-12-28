@@ -18,7 +18,7 @@
 //! plays for the player whose input it is bound to.
 
 // The Controls page (stage 1's other half) calls what the player does not yet.
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 pub mod cal;
 pub mod capture;
@@ -1104,11 +1104,6 @@ impl Joy {
     /// The force settings kept of this device's model.
     pub fn wheel_saved(&self, key: DeviceKey) -> crate::wheel_force::Saved {
         self.file.models.get(&key.model).map(|k| k.wheel).unwrap_or_default()
-    }
-
-    /// Whether any wheel has force turned on.
-    pub fn wheel_wanted(&self) -> bool {
-        self.file.models.values().any(|k| k.wheel.on)
     }
 
     /// Whether this device's model has wheel force turned on.

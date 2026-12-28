@@ -3275,7 +3275,8 @@ impl Play {
             n.link.sess.bye("left");
         }
         if keep && !self.kept {
-            self.place_kept = s.save_resume_with(picture);
+            // (A linked game's place has no Continue to say it for.)
+            self.place_kept = s.save_resume_with(picture) && s.link.is_none();
         }
         // (Now the game has written what it had, and nothing writes after.)
         drop(s);
@@ -8185,6 +8186,11 @@ impl Play {
                     self.menu.pad_used = self.launcher.pad_used;
                     self.menu.open_pages();
                 }
+                launcher::Action::GameControls => {
+                    self.set_menu(true);
+                    self.menu.pad_used = self.launcher.pad_used;
+                    self.menu.open_controls();
+                }
                 launcher::Action::CloseSettings => self.set_menu(false),
                 launcher::Action::Quit => self.quit(el),
             }
@@ -8255,6 +8261,8 @@ impl Play {
     }
 
     fn net_lobby_for(&mut self, set: &str, host: Option<NetMode>, join: Option<String>) {
+        // (From the command line, or a host of another version: its game lies behind.)
+        self.launcher.select_set(set);
         let result: Result<netpage::NetPage, String> = (|| {
             let game = romset::games::find(set).map_err(|e| e.to_string())?;
             let play = link::play_for(game.id).ok_or_else(|| format!("{} can't link over a network", game.title))?;
@@ -10629,7 +10637,10 @@ impl ApplicationHandler<Wake> for Play {
                         KeyCode::Escape => return self.escape(),
                         KeyCode::F5 => return self.save_slot(0),
                         KeyCode::F9 => {
-                            self.load_slot(0);
+                            // (As the menu's own row: the game goes on from there.)
+                            if self.load_slot(0) && self.menu.open {
+                                self.set_menu(false);
+                            }
                             return;
                         }
                         KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),

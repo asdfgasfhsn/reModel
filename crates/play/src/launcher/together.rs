@@ -406,6 +406,43 @@ mod tests {
     }
 
     #[test]
+    fn view_joins_the_lit_host_and_nothing_else_there() {
+        let mut r = rig(&["daytona"]);
+        hear(&mut r, vec![host(1, "daytona", 2, 8), host(2, "daytona", 1, 8)]);
+        r.press(1, Nav::View);
+        assert!(r.l.page.is_none(), "the focus is on Host a game");
+        r.press(1, Nav::Up).press(1, Nav::Right).press(1, Nav::View);
+        assert!(r.shows("Join host2's game"), "{:?}", r.texts());
+    }
+
+    #[test]
+    fn a_page_offers_the_host_of_another_version_and_joining_takes_it() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&["daytona", "daytonase"]), &[]);
+        r.l.select_set("daytona");
+        hear(&mut r, vec![host(1, "daytonase", 2, 8)]);
+        r.l.open_page(page::Level::Together);
+        r.frame(&[], Vec::new());
+        assert!(r.shows("Join host1's game"), "{:?}", r.texts());
+        assert_eq!(r.selected(), "daytona", "nothing is switched by looking");
+        r.l.page.as_mut().unwrap().want("join hosted");
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Accept);
+        assert!(r.actions.iter().any(|a| matches!(a, Action::NetJoinAt { set, .. } if set == "daytonase")));
+        assert_eq!(r.selected(), "daytonase");
+    }
+
+    #[test]
+    fn the_main_version_played_is_shown_again_over_one_chosen_since() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&["daytona", "daytonase"]), &[]);
+        r.l.select_set("daytonase");
+        assert_eq!(r.selected(), "daytonase");
+        r.l.select_set("daytona");
+        assert_eq!(r.selected(), "daytona");
+    }
+
+    #[test]
     fn opening_together_on_a_host_starts_on_it() {
         let mut r = Rig::new(&[], &[]);
         r.l.set_games(&games(&["daytona"]), &[]);
