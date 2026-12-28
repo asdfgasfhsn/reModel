@@ -17,6 +17,8 @@ fn frame_name(file: &str) -> String {
             let name = match name {
                 "kind-driving" => "Driving cabinet",
                 "kind-gun" => "Gun cabinet",
+                "candy" => "Candy cabinet",
+                "thunder" => "Thunder cabinet",
                 name => name,
             };
             // (Three inks' own: "three inks driving".)
@@ -39,7 +41,7 @@ fn auto_bezel(shown: Option<&str>, file: Option<&str>, has_art: bool) -> String 
 /// The frame Auto would take from `files` (the player's own, then the built-in
 /// ones) for a game of `kind`: Three inks has its own in place of the built-in.
 fn would_take(files: &[String], kind: Option<romset::Kind>, look: crate::look::Look) -> Option<String> {
-    let first = files.first();
+    let first = files.iter().find(|f| !crate::bezel_frame::pick_only(f));
     let own = first.is_some_and(|f| !f.starts_with(crate::bezel_frame::BUILT_IN));
     match kind.filter(|_| !own && look == crate::look::Look::ThreeInks) {
         Some(kind) => Some(crate::bezel_frame::ink_name(kind)),
@@ -220,5 +222,9 @@ mod tests {
         assert_eq!(name(&["mine.png", &driving], Look::ThreeInks), "Auto: mine.png");
         assert_eq!(name(&[&driving], Look::default()), "Auto: Driving cabinet (built-in)");
         assert_eq!(name(&[], Look::default()), "Auto: side art");
+        // The ones for any game are there to be picked: Auto never names them.
+        let candy = format!("{}candy", crate::bezel_frame::BUILT_IN);
+        assert_eq!(name(&[&candy], Look::default()), "Auto: side art");
+        assert_eq!(frame_name(&candy), "Candy cabinet (built-in)");
     }
 }

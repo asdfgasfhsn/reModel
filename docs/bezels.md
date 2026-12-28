@@ -23,7 +23,8 @@ a Shape and frame group with four rows, in this order:
    there is one for the game (Top Skater, Rail Chase 2, Virtua Fighter 2, and
    driving and light-gun cabinets: the list shows them as `built-in: NAME`),
    else the built-in strips; its value says which ("Auto (daytona.png)", "Auto
-   (built-in: kind-driving)", "Auto (strips)").
+   (built-in: kind-driving)", "Auto (strips)"). Candy and Thunder, two cabinet
+   fronts for any game, are at the end of the list and used only when picked.
 3. **Edge glow**: the game's own picture carried outwards as light behind
    the frame. Auto (the default) draws what the frame's own text file asks
    for (speed streaks, a spill) and nothing for a frame that asks for none;

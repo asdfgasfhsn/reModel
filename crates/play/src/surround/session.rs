@@ -437,11 +437,13 @@ impl Surround {
         changed
     }
 
-    /// The names the Bezel row lists for `game`: the frames that apply.
+    /// The names the Bezel row lists for `game`: the frames that apply (with no game, those
+    /// that fit any).
     pub fn files(&mut self, game: Option<GameKey>, shown: bool) -> Vec<String> {
         let id = game.map(|g| g.id);
         if self.list.0 != id || (shown && !self.list.1) {
-            let names = game.map_or(Vec::new(), |g| bezel_frame::listed(&bezel_frame::dir(), &g));
+            let names = game
+                .map_or_else(|| bezel_frame::any_game().collect(), |g| bezel_frame::listed(&bezel_frame::dir(), &g));
             self.list = (id, shown, names);
         }
         self.list.1 = shown;

@@ -156,13 +156,15 @@ names are in the next paragraph), and with none of those the built-in strips
 are used. Your files always come first: a `default.png` of yours beats a
 built-in frame made for the game itself.
 
-**Built-in frames.** Five frames are built into the player
+**Built-in frames.** Seven frames are built into the player
 (`assets/bezels/frames/`, embedded by `crates/play/build.rs`), so they work
 with nothing in the bezels folder: `topskatr` (Top Skater), `rchase2` (Rail
 Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
 `kind-gun` for every driving cabinet (Daytona USA, Sega Rally, Indianapolis
 500, the touring car games, ...) and every light-gun game that has no frame of
-its own. They are ordinary frames with `.txt` sidecars (lamps, bindings,
+its own. `candy` (a cream sit-down cabinet) and `thunder` (a black upright with
+lightning side art) fit any game: every game's Bezel row lists them, last, and so
+does Settings for all games, but Auto never takes them. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
 lighting), drawn and lit like yours. The Frame row lists them after your files
 as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one.
 Pick one by name (`bezel_frame = built-in: topskatr`) or pick a file of your

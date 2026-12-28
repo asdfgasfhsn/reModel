@@ -36,7 +36,8 @@ fn embed(dir: &str, name: &str, doc: &str) -> String {
 }
 
 /// `assets/bezels/frames/NAME.webp` with its `NAME.txt` sidecar as a static table `FRAMES` of
-/// (name, art bytes, sidecar text): the player's built-in frames (`bezel_frame.rs`).
+/// (name, art bytes, sidecar text): the player's built-in frames (`bezel_frame.rs`). A `.webp`
+/// there with no sidecar is a picture a frame's sidecar names: `PICTURES`, by file name.
 fn frames() -> String {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let dir = Path::new(&manifest).join("../../assets/bezels/frames");
@@ -48,6 +49,7 @@ fn frames() -> String {
         .filter_map(|e| Some(e.path().file_stem()?.to_str()?.to_string()))
         .collect();
     names.sort();
+    let (names, pictures): (Vec<_>, Vec<_>) = names.into_iter().partition(|n| dir.join(format!("{n}.txt")).is_file());
     let mut out = String::from(
         "/// The built-in frames: (name, WebP art, sidecar text), from `assets/bezels/frames`.\n\
          pub static FRAMES: &[(&str, &[u8], &str)] = &[\n",
@@ -62,6 +64,14 @@ fn frames() -> String {
             art.display().to_string(),
             side.display().to_string()
         );
+    }
+    out += "];\n/// The pictures the built-in frames' sidecars name: (file name, WebP bytes).\n\
+            pub static PICTURES: &[(&str, &[u8])] = &[\n";
+    for n in pictures {
+        let file = format!("{n}.webp");
+        let art = dir.join(&file).canonicalize().expect("frame picture");
+        println!("cargo:rerun-if-changed={}", art.display());
+        out += &format!("    ({file:?}, include_bytes!({:?})),\n", art.display().to_string());
     }
     out + "];\n"
 }

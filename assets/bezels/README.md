@@ -86,18 +86,21 @@ Themes:
 
 ## Built-in frames (`frames/`)
 
-Five full frames, each a 1672x941 WebP with a see-through window and a `.txt`
+Seven full frames, each a WebP (1672x941, Candy and Thunder 2560x1440) with a see-through window and a `.txt`
 sidecar of the same name (lamps, bindings, lighting; format in
 docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
-2), `vf2` (Virtua Fighter 2), and `kind-driving` and `kind-gun` for every
-driving and light-gun cabinet. `crates/play/build.rs` embeds them; they are
+2), `vf2` (Virtua Fighter 2), `kind-driving` and `kind-gun` for every
+driving and light-gun cabinet, and `candy` and `thunder` for any game, used
+only when picked. A `.webp` there with no `.txt` is a picture a sidecar names
+(a lit panel, the grille beside the frame). `crates/play/build.rs` embeds them; they are
 tried after the player's own files and before the side strips
-(docs/bezels-reference.md, "Which frame is used"). About 1.3 MB in all.
+(docs/bezels-reference.md, "Which frame is used"). About 2.4 MB in all.
 Frames only: nothing from the games is in them. The sidecars were written
 by a script from recipes that are not kept and hand-tuned since; the `.txt`
 files are the source.
 
-**Provenance.** The art is original, made with the Codex CLI's image
+**Provenance.** Candy and Thunder's prompts and edits are in
+[candy-thunder.md](candy-thunder.md). The rest of the art is original too, made with the Codex CLI's image
 generation (`codex exec`, 1672x941) from the prompts below, with the black
 screen opening cut to see-through. Top Skater's art was then re-made with
 OpenAI `gpt-image-2.5-sunburst` image edits: the frame was put in the middle
