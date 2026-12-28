@@ -8427,13 +8427,15 @@ impl Play {
             ink: flat.floor_dots.then_some(backdrop::Ink { colours: floor.roles, shift }),
         };
         core.backdrop.draw_kept(core.renderer.device(), core.renderer.queue(), target, &params);
-        // Print's Settings stands on the quiet ground, as the other places do.
-        let scene = ((self.menu.open || self.players.is_some()) && flat.floor_dots).then(|| {
-            let kind = self.launcher.selected().map(|g| g.kind);
-            let colours = horizon::roles(&look::pal(), kind, true);
-            let ink = Some(backdrop::Ink { colours, shift: 0.0 });
-            scene_ground(g, &backdrop::Params { ink, ..params })
-        });
+        // Print's Settings stands on the quiet ground, as the other places do,
+        // and so do the screens before there are games.
+        let scene =
+            ((self.menu.open || self.players.is_some() || self.games.is_empty()) && flat.floor_dots).then(|| {
+                let kind = self.launcher.selected().map(|g| g.kind);
+                let colours = horizon::roles(&look::pal(), kind, true);
+                let ink = Some(backdrop::Ink { colours, shift: 0.0 });
+                scene_ground(g, &backdrop::Params { ink, ..params })
+            });
         if scene.is_none() {
             if let Some((t, _)) = g.scene.take() {
                 g.drawer.core().egui.free_texture(&t.id);
@@ -8723,7 +8725,8 @@ impl Play {
             start_ground(g, &print_start(size, ppp, *kind, on, (floor.phase, floor.drift, floor.offset)))
         });
         self.load_now = load_now;
-        let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        let no_games = self.games.is_empty();
+        let covered = self.start.covers(no_games, self.menu.open);
         // Once, on a first start: the way out of full screen, in the header.
         if self.tell_fullscreen && !covered && self.splash.done() {
             self.tell_fullscreen = false;
@@ -8770,7 +8773,7 @@ impl Play {
             // The start page and the folder chooser have the window while they are up.
             if covered {
                 let logo = launcher.logo(ctx);
-                let facts = pages::start::Facts { rom: &rom, default_rom, logo: logo.as_ref() };
+                let facts = pages::start::Facts { rom: &rom, default_rom, open: no_games, logo: logo.as_ref() };
                 chosen = start.ui(ctx, &pad, &facts);
                 launcher.pad_used = start.kit.source() == kit::Source::Pad;
                 splash.ui(ctx);

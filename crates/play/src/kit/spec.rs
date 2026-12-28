@@ -698,6 +698,8 @@ pub struct TextBlock {
 pub struct StartPage {
     /// The handle ([`Kit::set_picture_part`](super::Kit::set_picture_part)) of the logo.
     pub logo: Option<u64>,
+    /// What is behind the window shows through, and the words are on a plate.
+    pub open: bool,
     pub heading: String,
     /// The text under it, in pieces; a piece marked true is bold (a path).
     pub lead: Vec<(String, bool)>,

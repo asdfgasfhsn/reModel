@@ -349,7 +349,7 @@ key, click or gamepad button skips it; `--no-splash` leaves it out. The
 logo (`assets/reModel-logo-1086.png`, half the size of the original) is
 built into the binary and decoded with `remodel-png`. A new install
 starts full screen (borderless); **F11** leaves it, as does Settings, Display,
-Fullscreen, and the first start says so in the launcher's header.
+Full screen, and the first start says so in the launcher's header.
 `--windowed` starts in a window and `--fullscreen` full screen, each
 remembered as `--rom` is; an existing settings file keeps what it says. A run
 nobody sits at (`--shot`, `--frames`, `--seconds`, a replay) on a new data

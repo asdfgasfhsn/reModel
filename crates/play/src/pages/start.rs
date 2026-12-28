@@ -34,6 +34,8 @@ pub struct Facts<'a> {
     pub rom: &'a Path,
     /// It is the one the player never chose.
     pub default_rom: bool,
+    /// There are no games: the launcher's horizon is behind, and nothing else.
+    pub open: bool,
     /// The launcher's logo.
     pub logo: Option<&'a egui::TextureHandle>,
 }
@@ -402,7 +404,7 @@ impl Start {
     }
 
     fn start_page(&self, facts: &Facts) -> Screen {
-        let mut page = StartPage { logo: Some(LOGO), ..StartPage::default() };
+        let mut page = StartPage { logo: Some(LOGO), open: facts.open, ..StartPage::default() };
         if let Some(scan) = &self.scan {
             // (Nothing but the logo until it has taken a moment.)
             if !self.quiet() {

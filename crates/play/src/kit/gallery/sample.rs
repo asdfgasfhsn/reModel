@@ -92,7 +92,7 @@ fn presets() -> Row {
     let cards = vec![
         Card::new("Arcade original", "as the cabinet"),
         Card::new("Sharp", ""),
-        Card::new("Smooth modern", ""),
+        Card::new("Smooth modern", "Tuned per game"),
         Card::new("Comic", ""),
         Card::new("Custom", "your fine tuning"),
     ];
@@ -752,6 +752,7 @@ fn start_page(scanning: bool) -> StartPage {
     };
     StartPage {
         logo: Some(PICTURE),
+        open: !scanning,
         heading: if scanning { "Looking for games" } else { "Where are your games?" }.into(),
         lead: vec![("In ".into(), false), ("/home/you/games".into(), true)],
         rows,

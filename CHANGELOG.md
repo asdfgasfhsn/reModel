@@ -13,63 +13,48 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.30.0-rc1 (2026-12-28): a new launcher
 
-- **Trigger flash**, in the Game settings of Virtua Cop, Virtua Cop 2 and The House of the Dead: Off leaves out the white frame these games show on each shot. Only the picture changes; the game runs the same. On, as the arcade, unless you change it.
-- **Game settings from a game's page is a page of its own**: the chapters are tabs along the top, the rows are at the left and what they are about at the right, with nothing dimmed behind. Over a paused game it is the sheet it was. Under Picture and sound the game runs beside the rows, as your screen would show it (picture style, shape, bezel and filter), and every change shows and sounds at once. A settings page over the launcher now rests like the rest of it: it was redrawing at the display's full rate with nothing moving.
-- **Three inks has its own controller drawings**, printed in cream and navy, on the Controls pages; the chosen part is marked in red.
-- **Wheel force: turning the wheel back and forth by hand no longer halves the force**, and a force stopped for a swinging wheel comes back when you turn it (#25).
-- **Three inks' loading screen has its colours back**: the game's picture and the ground behind it were tinted navy. The picture now stands in its paper frame on Showcase's own ground, with "Starting ..." on a slip. In both looks the picture also stays where it is while a continued game loads, rather than jumping to the whole window.
-- **The Players page says LB and RB swap the sides**, and with two seats either button does, whichever side is chosen.
-- In Three inks a game page's Continue is outlined, not filled, while another button is chosen.
-- **Whoever opens Play together is player 1**, on the left: the controller that chose it, or the keyboard. It used to be the keyboard until you swapped them.
-- Showcase and a game's page no longer say "Not played yet": in Showcase a game never played has nothing at the right, and a version choice on its own sits after the game's details.
-- The launcher now opens on the view you left it on even if you have not played a game yet; it went back to the Library every time until you had.
-- **A filter now only affects the Library**: Showcase always has every game. If the Library's filter leaves out the game you were on, the header says which one was chosen instead.
-- In the host's lobby the header no longer says who is hosting under the panel, and your own open lobby is not offered back to you.
-- **With a game's files missing or damaged, Continue is greyed** and the focus leaves it; your place is kept for when they are back.
-- The **Smooth modern** picture style is no longer tagged "Recommended": a new install starts on Arcade original.
-- **Your name in a network game is "Player" until you change it**, not your computer account's name. A name already saved is kept: check it on a game page's Play together if it was never your choice.
-- **Your own covers**: a game's page has a **Cover** tab in place of Extras, with the covers as pictures in one row (ours, the covers folder's, your photos of the game); A puts one on. More, title and fit (or Y) has Title and Fit (Fill, or Show whole over a blur). The picture style and bezel rows that were under Extras are in Game settings. No file names to learn; a picture named after the game still works without choosing. If your picture goes missing our poster shows and the page says so.
-- **A covers choices file that can't be read is left alone** instead of being written over, and the Cover tab says why.
-- **A damaged or oversized picture can't run the machine out of memory**: a PNG is unpacked no further than its size needs, and a cover file over 128 MB is not read.
-- **Phone photos stand upright**: a JPEG's orientation is followed, for covers and for your bezel pictures.
-- **A host with a long name in non-Latin letters or emoji shows in the list** of games on the network; before, it was left out without a word.
-- **The Players screen is laid out like the seats**: one large card for one player, two side by side, three or four two by two where their pictures are. Each card has the controller's name in large letters and rows to move it, leave the seat or take it with the keyboard; one press still starts. Its hint bar lists only A and B; LB RB, X and J still work.
-- **Choosing which controller rumbles** in a one-player game: with two or more pads connected, Game settings > Players over the paused game.
-- **Your name can be typed with a pad**: A on it brings up an on-screen keyboard with letters, symbols and accented letters. A real keyboard and the mouse work on it too.
-- **A name in quote marks is kept** as typed in the settings file.
-- **The preview window moves while a preview loads**: rings pass through a wire mesh (printed dots in Three inks) over the poster, the picture opens out of it, and a game with no preview says so.
-- **Three inks has a moving ground**: a printed floor, hills and sun in halftone dots, in inks that follow the kind of game. Settings, the game page, the pause menu, Together and the Library sit on navy with the same scene printed quietly, and cream is kept behind what is read.
-- **Continue and Play start sooner**: after a preview the game's files are no longer read a second time.
-- **The launcher no longer freezes when a preview starts** (80 to 260 ms, each time): the game's machine is built and its state loaded on the preview's loading thread.
-- **The launcher does less each frame**: while the horizon stands still it is drawn once and copied, not drawn again under every preview frame.
-- **Wheel force is set in Settings only**: it belongs to the wheel, so Indianapolis 500's Game settings just say where it is. The safety rules are all on screen before the first push, at every window shape.
-- **Cabinet settings in Game settings**: difficulty, race length or rounds, lives, attract mode sound, country and free play, for 31 games, without the arcade's test menu. They are written to the game's own record and used when it starts.
-- **A shorter pause menu**: Resume, Quick save, Quick load, Save slots; Photo mode, Volume, Game settings; Settings, Back to games. **Tune the picture** is at the top of Game settings > Picture and sound, where Game settings opens the first time over a game. **Reset game** is now **Start the game over**, the last row of Game settings > Cabinet. **Report a problem** is under Settings > System. To quit, go Back to games and press B.
-- **Controls is a chapter of the Game settings sheet**, not a page of its own.
-- **What you change in Game settings is that game's alone**, controls included: a new binding, a wheel or stick set-up, Back to default and Reset bindings leave the other games of its kind as they were. The first set-up of a wheel, pedals or stick is still for every game of the kind. Settings > Controls has **Controls for**, to set any kind of cabinet you have games of. X on a row set for the kind gives the game Settings' value, or reModel's default binding, as its own.
-- **Settings and Game settings are two places.** Settings is reModel and this machine, on five pages (Picture, Display, Controls, Sound, System), and names no game. Game settings is one game, from its page or the pause menu (Cabinet, Picture and sound, Controls, Cheats, Players), and what you change there is that game's alone. The pause menu has **Game settings** beside **Settings**, and Cheats is a chapter of Game settings.
-- **Game settings has its own look**: the game's poster, a sheet with its title and colour, and beside each row whether it follows Settings or is the game's own.
-- **"Save for…" is gone.** A game's row follows Settings until you change it; X (S or Del) hands it back.
-- **One family of shapes**: the same small corner on every card, row and dialog, and values on one right edge.
-- **Full screen by default**: a new install starts full screen, and says once that F11 leaves it. `--windowed` joins `--fullscreen`; an existing settings file keeps what it says.
-- **Kept places**: a full disk no longer costs the older saved place, and the place kept when the system closes reModel has its picture.
-- **Any window shape**: the launcher and Settings keep between 4:3 and 2.4, centred, with the background running on to the edges, so a tall or very wide window no longer breaks the game page. The window has a smallest size, 854x480.
-- **New posters.** Every game has a new poster, a scene from the game drawn afresh, and the launcher letters its title onto it. A cover of your own is shown as it is.
-- **Starting and coming back**: a game's picture grows to the screen and stays there, under its name, while the board starts up, instead of blue screens and settings text (Settings > System > Launcher > Start-up screens: Covered or Shown). A, Start or a click goes straight to the game. Leaving, the game shrinks back and a line says your place is kept.
-- **Together** shows what you can do with someone else: the games hosted on your network, each with who hosts it and the places left, then posters of the games you can host and of those two can play on this screen.
-- **Menu sounds**: the launcher and the menus answer presses with short, quiet sounds (Settings > Sound > Menu sounds to turn them off). A game itself makes none but its own.
-- Messages are in plain words (what went wrong, with the details in the log), saving and loading say it one way ("Saved: slot 2", "Loaded: quick save"), and the pause panel names the release, not the whole build string.
-- **Play times**: reModel now notes when you last played each game and for how long, in `play-times.txt` in the data folder. It never leaves your computer and is not part of a problem report.
-- **The horizon is back** under Showcase and the Library: it slides with the game you choose, takes the colour of its kind and comes to rest when left alone. Settings > System > Launcher > Horizon: Moving, Still or Off.
-- **A new launcher.** Its first view, **Showcase**, shows one game at a time: its attract preview in a screen lit by its own picture, the games either side standing as posters with their titles lettered on them, and its title, cabinet drawing, last save (with its picture) and version under it: left and right step through the games, up and down through a game's versions, A goes on from where you were in the chosen version (the hint says Continue; Play when there is nothing saved) and X (**Game page**) opens the game's page, its picture growing out of Showcase: Continue or Play, the version, playing together and settings, and below them tabs for saves (with pictures), controls, facts about the game and its extras. Plates along the top name its places: Showcase, the **Library** (every game at once, which is where a new library opens), Together and Settings; LB and RB (Q and E) go from one to the next. Continue (Y) names the game it goes back to. On the Players screen **Leave seat** is now X, not Y.
-- **The old carousel and grid launcher is gone**, and with it its choice in Settings. If you had chosen the grid, reModel opens in the Library; if the carousel, in Showcase.
-- **A second look, Three inks** (Settings > System > Launcher > Launcher look): the same launcher printed flat in cream, red and navy, with its own posters, and its own bezel for a game you have given none.
-- **Menu motion**: the menus move with one set of timings, and Settings > System > Menu motion turns travel off (as the system is set, unless you choose).
-- **Headings in one plain face** on every menu and settings screen: bold, in sentence case, in place of slanted capitals. The Players screen has the same heading, edges and hint bar as the other screens.
-- **Before that**: starting a game from the beginning and leaving it no longer loses where you were: the old state stays in Saves as "Before that".
-- **Y with a game's own menu open** (its page) continues only that game. It used to start whichever game was played last.
+A release candidate, for trying out before 0.30.0. These are the changes since 0.26.5. The new launcher has been used by hand on Linux only; the Windows and Mac files pass the automatic tests, but nobody has sat down with them yet.
+
+**The launcher**
+
+- **Showcase** shows one game at a time, its preview running, with the other games' posters either side. Left and right change the game, up and down its version, A goes on from where you were.
+- **The Library** shows every game at once, with filters by kind. A new library opens here; after that the launcher opens on the view you left it on.
+- **Each game has a page** (X): continue or play from the start, version, playing together, settings, and tabs for saves with their pictures, controls, facts and covers.
+- **Together** lists the games hosted on your network, the ones you can host, and the ones two can play on this screen.
+- LB and RB (Q and E) go between Showcase, Library, Together and Settings. The old carousel and grid are gone.
+- **Two looks**: the usual one, with its moving horizon, and **Three inks**, printed flat in cream, red and navy with its own posters, bezels and controller drawings (Settings > System > Launcher look).
+- **New posters** for every game, and a drawing of each game's kind of cabinet.
+- **Your own covers**: a game's page has a **Cover** tab. Choose one of your pictures or photos, whether it carries the title, and how it fits.
+- **Full screen by default** on a new install; F11 leaves it (Ctrl+Cmd+F on a Mac). An existing settings file keeps what it says.
+- **Start-up is covered** by the game's picture instead of the board's test screens. Settings > System > Start-up screens shows them again.
+- Quiet menu sounds and menu motion, each with its own setting. Last played and play time are kept on your computer only.
+- The screens for choosing your games folder match the rest.
+
+**Settings**
+
+- **Settings and Game settings are two places.** Settings is for reModel and this machine; Game settings, on a game's page or in the pause menu, is for that game alone. A game follows Settings until you change something there, and X hands it back. "Save for..." is gone.
+- **Game settings shows the game running** beside the picture and sound rows, as your screen would show it.
+- **Cabinet settings** for 31 games, without the arcade's test menu: difficulty, race length or rounds, lives, country, free play and more, as each game has them.
+- **Trigger flash**, for Virtua Cop, Virtua Cop 2 and The House of the Dead: Off leaves out the white frame on each shot. Only the picture changes. It is on unless you change it (#20).
+- **A binding or stick set-up changed in Game settings is that game's alone.** Settings > Controls sets a whole kind of cabinet.
+- **A shorter pause menu.** Reset game is now **Start the game over**, in Game settings > Cabinet; Report a problem is in Settings > System.
+
+**Playing together**
+
+- **The Players screen is laid out like the seats**, and whoever opens Play together is player 1, on the left. LB and RB swap the sides.
+- **With two or more pads you can choose which one rumbles** in a one-player game (Game settings > Players, over the paused game).
+- **An on-screen keyboard** for typing your name with a pad. Your name is "Player" until you change it, no longer your computer account's; one already saved is kept.
+- A host with a long name in non-Latin letters or emoji now shows in the list of network games.
+
+**Fixes**
+
+- **Wheel force: turning the wheel back and forth by hand no longer halves the force**, and a force stopped for a swinging wheel comes back when you turn it. Not yet tried on a real wheel (#25).
+- Starting a game from the beginning no longer loses where you were: the old place stays in Saves as "Before that". A full disk no longer costs it either.
+- Continue is greyed when a game's files are missing or damaged, and your place is kept.
+- Starting a preview no longer freezes the launcher, and Continue and Play start sooner after one.
+- Very tall and very wide windows no longer break the launcher. The smallest window is 854x480.
 
 ## 0.26.5 (2026-12-27): a hidden window no longer keeps a Mac busy
 

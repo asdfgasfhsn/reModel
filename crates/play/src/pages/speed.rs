@@ -49,7 +49,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
     }
     if let Some(vrr) = cx.vrr {
-        let help = "For a G-Sync or FreeSync display, fullscreen: the display follows the game.";
+        let help = "For a G-Sync or FreeSync display, full screen: the display follows the game.";
         let row = out.switch(cx, ("vrr", "Variable refresh"), &[], vrr, help, |t, v| {
             if let Some(to) = t.prefs.vrr.as_deref_mut() {
                 *to = v;

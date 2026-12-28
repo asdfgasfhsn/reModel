@@ -39,7 +39,8 @@ impl Rig {
         let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
         let mut input = gallery::input(egui::vec2(1280.0, 720.0), self.frames);
         input.events = events;
-        let (start, facts) = (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, logo: None });
+        let (start, facts) =
+            (&mut self.start, Facts { rom: &self.rom, default_rom: self.default_rom, open: true, logo: None });
         let mut out = Vec::new();
         let mut drawn = self.ctx.run_ui(input, |ui| out = start.ui(ui.ctx(), &pad, &facts));
         drawn.textures_delta.clear();
