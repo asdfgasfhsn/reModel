@@ -1,14 +1,12 @@
-# Top Skater: a skate bowl at night around a giant screen, a truss frame, floodlight masts either side.
-# The black sky, the fence's mesh and the truss's gaps are see-through: the glow and the speed lines are the sky.
-# Showcase frame 0.22.0 (art: ts-c, prompt in assets/bezels/README.md).
-# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
-window = 384,47,905,679
+# Top Skater: a skate bowl at dusk around a giant screen in a plywood frame, floodlight masts either side.
+# Only the open sky is see-through: the glow and the speed lines are the sky.
+# Drawn on magenta for 0.30.0 (prompt in assets/bezels/README.md).
+window = 380,47,909,679
 lighting = cabinet
-# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 light_mask = topskatr-light.webp
+# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 layer = spill rows
 layer = streaks
-keep = bottom 270-400, 660-1010, 1220-1500
 # Lamps: x,y,w,h in the art's pixels.
 lamp = fl1 63,45,48,104 #e4f7ff
 lamp = fl2 116,45,48,104 #e4f7ff
@@ -42,6 +40,8 @@ bind = streaks input.start 0 1 0.06 0.06
 bind = spill game.wipeout 0 1 1 0.35 smooth 400
 bind = spill input.start 0 1 0.7 0.7
 # Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
-extend = top 492-552, 1110-1158
-extend = top 556-680, 932-1056 tile
-extend = bottom 405-525, 1115-1225
+extend = top 492-558, 1112-1190
+extend = top 648-772, 899-1023 tile
+# (The frame's lower rail, between its paint marks, then the floor.)
+extend = 726-776 600-1080
+extend = bottom 420-650, 1015-1225

@@ -1,34 +1,37 @@
-# Driving cabinets (Daytona USA, Sega Rally, Indy 500, the Touring Car): a race-control gantry over a night pit lane.
-# Sky and the gaps in the towers are see-through: the glow and the speed lines run behind it.
-# Showcase frame 0.22.0 (art: drv-gantry2, prompt in assets/bezels/README.md).
-# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
-window = 384,47,905,678
+# Driving cabinets (Daytona USA, Sega Rally, Indy 500, the Touring Car): a race-control desk between two start-light posts.
+# Only the open sky is see-through: the glow and the speed lines run behind it.
+# Drawn on magenta for 0.30.0 (prompt in assets/bezels/README.md).
+window = 384,47,904,678
 lighting = cabinet
-# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 light_mask = kind-driving-light.webp
+# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 layer = spill rows
 layer = streaks
-keep = bottom 160-620, 740-930, 1000-1560
 # Lamps: x,y,w,h in the art's pixels.
-lamp = tl1a 173,218,52,52 #ff4a30
-lamp = tl1b 239,218,52,52 #ff4a30
-lamp = tl2a 173,290,52,52 #ffd24a
-lamp = tl2b 239,290,52,52 #ffd24a
-lamp = tl3a 173,361,52,52 #5cff7c
-lamp = tl3b 239,361,52,52 #5cff7c
-lamp = tr1a 1382,218,52,52 #ff4a30
-lamp = tr1b 1448,218,52,52 #ff4a30
-lamp = tr2a 1382,290,52,52 #ffd24a
-lamp = tr2b 1448,290,52,52 #ffd24a
-lamp = tr3a 1382,361,52,52 #5cff7c
-lamp = tr3b 1448,361,52,52 #5cff7c
-lamp = bl 185,22,104,76 #ffb020
-lamp = br 1383,22,104,76 #ffb020
-lamp = v1 190,838,84,58 #fff0cc
-lamp = v2 297,838,84,58 #fff0cc
-lamp = v3 405,838,80,58 #fff0cc
-lamp = v4 512,838,84,58 #fff0cc
-lamp = start 775,801,124,124 #6dff8a
+lamp = tl1a 207,215,54,56 #ff4a30
+lamp = tl1b 269,215,54,56 #ff4a30
+lamp = tl2a 207,286,54,56 #ffd24a
+lamp = tl2b 269,286,54,56 #ffd24a
+lamp = tl3a 207,356,54,56 #5cff7c
+lamp = tl3b 269,356,54,56 #5cff7c
+lamp = tr1a 1349,215,54,56 #ff4a30
+lamp = tr1b 1411,215,54,56 #ff4a30
+lamp = tr2a 1349,286,54,56 #ffd24a
+lamp = tr2b 1411,286,54,56 #ffd24a
+lamp = tr3a 1349,356,54,56 #5cff7c
+lamp = tr3b 1411,356,54,56 #5cff7c
+lamp = bl 209,15,119,70 #ffb020
+lamp = br 1345,15,119,70 #ffb020
+lamp = v1 225,836,78,62 #fff0cc
+lamp = v2 326,836,78,62 #fff0cc
+lamp = v3 428,836,78,62 #fff0cc
+lamp = v4 529,836,78,62 #fff0cc
+lamp = start 773,794,126,126 #6dff8a
+# The light strips in the posts: brighter with speed.
+lamp = sl 256,458,24,252 #9fd8ff
+lamp = sr 1393,458,24,252 #9fd8ff
+bind = sl,sr game.speed 0.05 0.9 0.1 1 smooth 250
+bind = sl,sr input.gas 0 1 0.1 0.9 smooth 350
 # Binds: the game's own signal first, the controls where it has none.
 bind = tl1a,tl1b game.speed 0.62 0.85 0 1 smooth 150
 bind = tl1a,tl1b input.gas 0.57 0.85 0 1 smooth 350
@@ -67,9 +70,8 @@ bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
 bind = streaks input.gas 0 1 0.1 1 smooth 350
 bind = spill game.time_low 0 1 0 0.3 smooth 400 add
 # Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
-extend = top 520-650, 1022-1152
-extend = top 753-920 tile
-# (The ledge over the checker strip, then the strip: whole pairs of checks from its two ends, so a cut check is at a post.)
-extend = 725-736 520-650, 1022-1152
-extend = 736-772 390-541, 1131-1282 tile
-extend = bottom 622-738, 934-974
+extend = top 420-780, 890-1250
+# (The ledge over the checker strip, then the strip: whole pairs of checks.)
+extend = 725-737 420-780, 890-1250
+extend = 737-773 443-586, 1087-1231 tile
+extend = bottom 618-752, 920-984, 1030-1100
