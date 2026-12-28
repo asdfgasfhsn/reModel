@@ -5,7 +5,8 @@
 //! - [`source`]: devices and raw values, from gilrs, a dump or a test;
 //! - [`cal`]: what an axis' values mean, and the calibration that finds out;
 //! - [`capture`]: which element the player moved, to bind it;
-//! - [`devices`]: `devices.txt`, what is known of each model.
+//! - [`devices`]: `devices.txt`, what is known of each model;
+//! - [`place`] and [`which`]: which of two of one model is which.
 //!
 //! [`Joy`] ties them together and is all the menus call. It knows no window,
 //! no clock (what takes time is told it), and of gilrs only [`Joy::names`]. Its polls do
@@ -23,6 +24,7 @@
 pub mod cal;
 pub mod capture;
 pub mod devices;
+pub mod place;
 pub mod source;
 pub mod which;
 
@@ -348,6 +350,7 @@ struct Dev {
     key: DeviceKey,
     name: String,
     usb: Option<(u16, u16)>,
+    place: Option<place::Place>,
     auto: Class,
     raw: BTreeMap<Element, f32>,
     /// The first value each axis sent, and whether the player has used the
@@ -679,6 +682,7 @@ impl Joy {
                     key,
                     name: s.name,
                     usb: s.usb,
+                    place: s.place,
                     auto: s.auto,
                     first: raw.clone(),
                     raw,
@@ -687,6 +691,7 @@ impl Joy {
                     pad: PadState::default(),
                     held: Vec::new(),
                 });
+                self.recall(model);
             }
             SrcEvent::Disconnected(id) => self.drop_dev(id),
             SrcEvent::Value(id, e, v) => {
@@ -1492,6 +1497,7 @@ impl Joy {
     pub fn bind(&mut self, at: &Target, token: Token, how: How, b: &mut Bindings) -> Result<(), Refused> {
         // (A capture asks which is which before it gets here.)
         if let Token::Joy(t) = &token {
+            self.settle();
             self.order_open(t.device.model, b).map_err(Refused::No)?;
         }
         self.bind_as_is(at, token, how, b)
@@ -2198,6 +2204,7 @@ impl Joy {
         s: &cal::Summary,
         b: &mut Bindings,
     ) -> Result<(), JoyError> {
+        self.settle();
         self.order_open(key.model, b)?;
         let mut result = Ok(());
         for &(found, element, part) in &s.found {

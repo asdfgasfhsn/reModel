@@ -192,7 +192,7 @@ mod tests {
     use crate::seats::PadKey;
 
     fn pad(seats: &mut Seats<u32>, id: u32) {
-        seats.sight(id, PadKey { name: format!("pad {id}"), uuid: format!("u{id}") }, String::new());
+        seats.sight(id, PadKey { name: format!("pad {id}"), uuid: format!("u{id}"), place: None }, String::new());
     }
 
     /// The usual path serves the usual seats: the keyboard in P1, nobody else.
