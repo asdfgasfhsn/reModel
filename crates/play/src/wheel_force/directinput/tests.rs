@@ -287,7 +287,15 @@ fn windows_sends_60_percent_at_most_in_all() {
         // (A hit, then the strongest spring, far off its middle.)
         let (byte, wheel) = if i < 400 { (0x67, 20.0) } else { (0x37, 110.0) };
         let (board, wheel) = (told(&[0x73, byte]), if i == 0 { 0.0 } else { wheel });
-        engine.frame(Frame { at: now, board, wheel: Some(wheel), steps: 373.0, driven: true, present: true });
+        engine.frame(Frame {
+            at: now,
+            board,
+            wheel: Some(wheel),
+            steps: 373.0,
+            driven: true,
+            present: true,
+            pressed: false,
+        });
         let c = engine.tick(now, Some(wheel / 450.0));
         assert!(c.push.abs() <= 0.60001, "{c:?}");
         s.apply(&c, now).unwrap();
@@ -350,7 +358,15 @@ impl Game {
         while Instant::now() < end {
             let (turned, steer) = (self.turned, self.steer);
             let (board, driven) = (self.board, self.driven);
-            let f = Frame { at: Instant::now(), board, wheel: Some(turned), steps: 373.0, driven, present: true };
+            let f = Frame {
+                at: Instant::now(),
+                board,
+                wheel: Some(turned),
+                steps: 373.0,
+                driven,
+                present: true,
+                pressed: false,
+            };
             self.out.tell(|i| (i.frame, i.steer) = (Some(f), Some(steer)));
             std::thread::sleep(15 * MS);
         }

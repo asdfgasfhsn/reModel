@@ -1,11 +1,12 @@
-//! The guard: when the force is cut. One rule, judged from the rim's movement
-//! and the force alone, with no guess at who holds the wheel: **a wheel that
-//! keeps swinging from side to side, runs away outwards against the pull, or
-//! lies still where a push may be holding it out, loses its force.** It is
-//! faded out, never turned round, and nothing is tried out. It comes back by
-//! itself once the wheel is calm; after repeated cuts it does not.
+//! The guard: when the force is cut. It goes by the rim's movement, the force
+//! and the pedals, with no guess at who holds the wheel: **a wheel that keeps
+//! swinging from side to side while no pedal is pressed, runs away outwards
+//! against the pull, or lies still where a push may be holding it out, loses
+//! its force.** It is faded out, never turned round, and nothing is tried out.
+//! It comes back by itself once the wheel is calm, or at once a pedal is
+//! pressed if it was for swinging.
 //!
-//! Hard weaving looks the same as a wheel that swings, and is cut too.
+//! A wheel let go with a foot on a pedal has only its damping.
 //!
 //! Pure: it is stepped once a tick, and time is passed in. The rim is in the
 //! game's steps, forces in parts of the wheel's full force, right positive.
@@ -13,16 +14,12 @@
 
 use super::feel::LOCK_STEPS;
 
-/// It swings: it turned back on one side of the middle and then the other,
-/// this far out, no more than so long apart; so often, for so long.
+/// It swings: with no pedal pressed it turned back on one side of the middle
+/// and then the other, this far out, no more than so long apart, and it is so
+/// long since the first of those turns.
 const SIDE: f32 = 4.0;
-const APART: f32 = 3.0;
-const TURNS: u32 = 3;
-const SWINGS: f32 = 2.5;
-/// A swing of which a turn was no further out than this needs so long: small
-/// corrections look like it.
-const SMALL: f32 = 7.0;
-const SMALL_FOR: f32 = 5.0;
+const APART: f32 = 4.5;
+const SWINGS: f32 = 5.0;
 /// A turn is seen once the rim has come back by so much.
 const BACK: f32 = 1.0;
 /// It runs away: outwards against the pull over so many stretches of so many
@@ -48,10 +45,7 @@ const OUT_AT_ONCE: f32 = 0.03;
 const IN_IN: f32 = 1.0;
 const CALM: f32 = 40.0;
 const CALM_FOR: f32 = 1.0;
-/// So many swings, each within so long of the one before, or so many runs: no
-/// force until the player turns it on, or passes the push test, again.
-const SWINGS_MOST: u32 = 3;
-const SWINGS_WITHIN: f32 = 60.0;
+/// So many runs: no force until the push test has been passed again.
 const RUNS_MOST: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +79,7 @@ pub struct Tick {
     pub sent: f32,
     /// The board does nothing but pull to its middle.
     pub centres: bool,
+    pub pressed: bool,
 }
 
 #[derive(Default)]
@@ -96,9 +91,6 @@ pub struct Guard {
     /// The part of the force that is out, and how long the rim has been calm.
     out: f32,
     calm: f32,
-    /// Swings close together, and the time since the last.
-    swings: u32,
-    swing_ago: f32,
     /// The way the rim goes, its furthest that way, the side it last turned
     /// back on, the time since, and how many turns over what time.
     way: f32,
@@ -107,7 +99,6 @@ pub struct Guard {
     turn_ago: f32,
     turns: u32,
     swinging: f32,
-    least: f32,
     /// Outwards: where this stretch began, its time and the last one's, and how
     /// many there were, each quicker.
     began: f32,
@@ -127,15 +118,12 @@ impl Guard {
             cut_at: self.cut_at,
             cuts: self.cuts,
             out: if self.cut.is_some() { 1.0 } else { 0.0 },
-            swings: self.swings,
-            swing_ago: self.swing_ago,
             ..Guard::default()
         };
     }
 
     /// The part of the force to play; an error: none any more.
     pub fn step(&mut self, t: Tick) -> Result<f32, Cut> {
-        self.swing_ago += t.dt;
         // (The middle moved, not the rim.)
         if std::mem::replace(&mut self.middle, t.middle) != t.middle {
             (self.turns, self.way, self.furthest) = (0, 0.0, t.at);
@@ -152,11 +140,7 @@ impl Guard {
         if let Some(why) = found.filter(|_| self.cut.is_none()) {
             (self.cut, self.cut_at, self.calm) = (Some(why), t.at, 0.0);
             self.cuts[why as usize] += 1;
-            if why == Cut::Swings {
-                self.swings = if self.swing_ago > SWINGS_WITHIN { 1 } else { self.swings + 1 };
-                self.swing_ago = 0.0;
-            }
-            if self.swings >= SWINGS_MOST || self.cuts[Cut::Runs as usize] >= RUNS_MOST {
+            if self.cuts[Cut::Runs as usize] >= RUNS_MOST {
                 return Err(why);
             }
         }
@@ -164,7 +148,7 @@ impl Guard {
             self.calm = if t.speed.abs() < CALM { self.calm + t.dt } else { 0.0 };
             // (Out there or unmoved it is as it was.)
             let same = why != Cut::Swings && (far || t.at == self.cut_at);
-            if self.calm >= CALM_FOR && !same {
+            if self.calm >= CALM_FOR && !same || why == Cut::Swings && t.pressed {
                 self.forget();
                 (self.cut, self.out) = (None, 1.0);
             }
@@ -181,27 +165,25 @@ impl Guard {
     fn swings(&mut self, t: &Tick) -> bool {
         self.turn_ago += t.dt;
         self.swinging += t.dt;
-        if self.turn_ago > APART {
+        if t.pressed || self.turn_ago > APART {
             self.turns = 0;
         }
         if (t.at - self.furthest) * self.way >= 0.0 {
             self.furthest = t.at;
-            self.way = if self.way == 0.0 { 1.0 } else { self.way };
+            // (Let go out there, it turns back from where it is.)
+            self.way = if self.way == 0.0 { t.at.signum() } else { self.way };
         } else if (t.at - self.furthest).abs() >= BACK {
             let turned = self.furthest;
             (self.furthest, self.way) = (t.at, -self.way);
             if turned * self.way < 0.0 && turned.abs() >= SIDE && (self.turns == 0 || turned * self.side < 0.0) {
                 if self.turns == 0 {
-                    (self.swinging, self.least) = (0.0, f32::MAX);
+                    self.swinging = 0.0;
                 }
-                self.least = self.least.min(turned.abs());
-                let long = if self.least < SMALL { SMALL_FOR } else { SWINGS };
                 (self.side, self.turn_ago, self.turns) = (turned, 0.0, self.turns + 1);
-                // (Only then is the middle the board's to turn back to.)
-                return t.centres && self.turns >= TURNS && self.swinging >= long;
             }
         }
-        false
+        // (Only then is the middle the board's to turn back to.)
+        t.centres && self.turns >= 2 && self.swinging >= SWINGS
     }
 
     /// (Other commands in between do not count, and wipe nothing out.)

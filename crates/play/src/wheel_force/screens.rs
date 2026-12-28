@@ -419,7 +419,7 @@ impl Force {
 
     /// The stop key or button stopped the force in this game.
     pub fn stopped(&self) -> bool {
-        matches!(self.held, Some(Cause::Key | Cause::Swings)) && !self.broken()
+        self.held == Some(Cause::Key) && !self.broken()
     }
 
     /// The direction step waits to be told which way the wheel went.

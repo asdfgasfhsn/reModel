@@ -178,6 +178,9 @@ pub struct Presence {
     pedals: Vec<u8>,
     buttons: [u8; 4],
     quiet: u32,
+    /// The gas or the brake is off its rest, whatever moves it. A pedal that
+    /// was never read rests.
+    pub pressed: bool,
 }
 
 /// A minute of the game's 57.5 frames a second.
@@ -191,11 +194,13 @@ impl Presence {
     pub fn frame(&mut self, pedals: impl Iterator<Item = (u8, u8)>, buttons: [u8; 4]) -> bool {
         let mut here = self.buttons != buttons;
         self.buttons = buttons;
+        self.pressed = false;
         for (i, (at, rest)) in pedals.enumerate() {
             if self.pedals.len() == i {
                 self.pedals.push(at);
             }
-            here |= at.abs_diff(rest) >= HELD || at.abs_diff(self.pedals[i]) >= MOVED;
+            self.pressed |= at.abs_diff(rest) >= HELD;
+            here |= self.pressed || at.abs_diff(self.pedals[i]) >= MOVED;
             if at.abs_diff(self.pedals[i]) >= MOVED {
                 self.pedals[i] = at;
             }
@@ -524,10 +529,6 @@ impl Force {
     /// A game that has wheel force started (not a preview, a link or a
     /// network game, or `--fast`).
     pub fn start(&mut self) {
-        // (It swung in the last race.)
-        if self.held == Some(Cause::Swings) {
-            self.held = None;
-        }
         self.playing = Some(Playing::default());
     }
 
@@ -652,7 +653,20 @@ impl Force {
     ) -> Option<String> {
         let self_run = self.screens.run.is_some();
         let Force {
-            cli, data, held, focused, notice, playing, status, open, restoring, broken, busy, unpassed, ..
+            cli,
+            data,
+            held,
+            focused,
+            notice,
+            playing,
+            status,
+            open,
+            restoring,
+            broken,
+            busy,
+            unpassed,
+            presence,
+            ..
         } = self;
         let p = playing.as_mut()?;
         // (The screens' first run has the wheel to itself.)
@@ -714,7 +728,15 @@ impl Force {
         let mut report = None;
         let mut fields = None;
         if let (Some((path, out)), Some((s, _, _))) = (&p.out, &want) {
-            let frame = Frame { at: Instant::now(), board, wheel: s.degrees(), steps: s.steps(), driven, present };
+            let frame = Frame {
+                at: Instant::now(),
+                board,
+                wheel: s.degrees(),
+                steps: s.steps(),
+                driven,
+                present,
+                pressed: presence.pressed,
+            };
             let (tune, restarts) = (s.saved.tune(), p.restarts);
             let stopped = p.stopped;
             out.tell(|i| {
@@ -773,8 +795,11 @@ impl Force {
                         (p.why, p.told) = (None, None);
                     }
                     if let Some(why) = r.cut.filter(|_| r.cut != p.cut) {
-                        let back = if why == Cut::Swings { "calm" } else { "turned back" };
-                        let text = format!("Wheel force faded out: {}. It comes back once it is {back}.", why.text());
+                        let back = match why {
+                            Cut::Swings => "you press a pedal, or the wheel is calm",
+                            _ => "it is turned back",
+                        };
+                        let text = format!("Wheel force faded out: {}. It comes back once {back}.", why.text());
                         run::note(&format!("game: {text}"));
                         // (Once each in a game: the page and the log have the rest.)
                         if !std::mem::replace(&mut p.cuts_told[why as usize], true) {
@@ -782,14 +807,7 @@ impl Force {
                         }
                     }
                     p.cut = r.cut;
-                    if r.state == State::Stopped(Cause::Swings) && held.is_none() {
-                        *held = Some(Cause::Swings);
-                        let text = "Wheel force off: the wheel kept swinging again and again. Lower Strength. To have \
-                                    it back: pause, then Wheel force.";
-                        *notice = Some(text.into());
-                        run::note(&format!("game: {text}"));
-                    }
-                    if let State::Stopped(c @ (Cause::Runaway | Cause::Swings | Cause::Slow | Cause::Key)) = r.state {
+                    if let State::Stopped(c @ (Cause::Runaway | Cause::Slow | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
                     }
                     if r.state == State::Stopped(Cause::Slow) && !std::mem::replace(&mut p.slow, true) {

@@ -5,7 +5,7 @@
 //! sections 8 and 9).
 
 use super::feel::{floor, slew, Feel, Way, DAMPING};
-use super::guard::{Cut, Guard, Tick};
+use super::guard::{Guard, Tick};
 use model2::wheel_board::{Commands, MIDDLE};
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,8 @@ pub struct Frame {
     pub driven: bool,
     /// Someone is at the pedals or buttons ([`super::Presence`]).
     pub present: bool,
+    /// The gas or the brake is pressed.
+    pub pressed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,9 +101,6 @@ pub enum Cause {
     Error,
     /// Nobody at the pedals or buttons for a minute: until someone is.
     Away,
-    /// The wheel kept swinging again and again: held until the player turns it
-    /// on again.
-    Swings,
     /// The centring drove the wheel out twice: held until the push test has
     /// been passed again.
     Runaway,
@@ -117,7 +116,6 @@ impl Cause {
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
             Cause::Away => "nobody is driving",
-            Cause::Swings => "the wheel kept swinging",
             Cause::Runaway => "the centring drove the wheel to one side",
         }
     }
@@ -323,13 +321,13 @@ impl Engine {
             // (As the wheel turns under it, not as it is written.)
             sent: if self.tune.invert { -self.out } else { self.out },
             centres: f.board.only_centres(),
+            pressed: f.pressed,
         });
         let part = match part {
             Ok(part) => part,
-            Err(why) => {
-                let cause = if why == Cut::Swings { Cause::Swings } else { Cause::Runaway };
-                self.held = Some(cause);
-                return self.stop(State::Stopped(cause));
+            Err(_) => {
+                self.held = Some(Cause::Runaway);
+                return self.stop(State::Stopped(Cause::Runaway));
             }
         };
         let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;

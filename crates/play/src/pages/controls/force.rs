@@ -276,8 +276,6 @@ impl Controls {
             "Wheel not connected".to_string()
         } else if status.held == Some(Cause::Key) {
             format!("Stopped with {}", v.force.stopped_by().name())
-        } else if status.held == Some(Cause::Swings) {
-            "Off: the wheel kept swinging".into()
         } else if status.held == Some(Cause::Error) {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Runaway) {
