@@ -5238,7 +5238,7 @@ driver, under the user's cache folder).
   from its manifest (above, "Remapping").
 - `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,
   `default.png` and so on, each with an optional `.txt` sidecar, and the
-  wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
+  wing, marquee and light mask pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
 - `cabinets/`: cabinet drawings for Showcase, `<set or kind>.cab.json` (above, "Showcase").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.

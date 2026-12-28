@@ -656,8 +656,8 @@ fn surround_pass_cost() {
 
 /// The lighting (docs/bezels-reference.md, "Bezel lighting"): Off draws nothing more; the
 /// frame takes the picture's edge colour and brightness; the glass is shaded
-/// at its edge and, from Cabinet, has a glare; the gloss mask decides where
-/// the reflection shows; the strips the pass draws are lit too.
+/// at its edge and, from Cabinet, has a glare; the light mask decides which
+/// parts take the light; the strips the pass draws are lit too.
 #[test]
 fn the_frame_is_lit_by_the_picture() {
     let Some((device, queue)) = gpu(false) else { return };
@@ -717,9 +717,12 @@ fn the_frame_is_lit_by_the_picture() {
         s.draw(&device, &queue, &t, &j);
         read(&device, &queue, &t)
     };
-    assert!(at(&bright, 320, 10, 100)[0] > at(&dark, 320, 10, 100)[0] + 20, "room light");
-    assert!(at(&dark, 320, 10, 100)[0] < 110, "a dark room dims the frame");
-    // Gloss: a mask of black takes the reflection away, white gives it the lot.
+    // The lip follows it, the shell away from it hardly does: it is a solid thing in a lit room.
+    assert!(at(&bright, 320, 76, 100)[0] > at(&dark, 320, 76, 100)[0] + 20, "room light on the lip");
+    let shell = (at(&bright, 320, 10, 100)[0], at(&dark, 320, 10, 100)[0]);
+    assert!(shell.0 > shell.1 && shell.0 - shell.1 < 25, "the shell stays about as it is: {shell:?}");
+    assert!((95..=110).contains(&shell.1), "{shell:?}");
+    // The light mask: black stays as it is, white takes the lot.
     let mask = |v: u8| {
         let mut img = egui::ColorImage::filled([320, 240], egui::Color32::from_gray(v));
         for y in 0..240 {
@@ -732,10 +735,14 @@ fn the_frame_is_lit_by_the_picture() {
     let masked = |v: u8| draw_of(&frame_round_img(320, 240, pic), Some(&mask(v)));
     let none = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(0)));
     let all = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(255)));
-    let default_band = run(&mut s, Lighting::Cabinet, &|_| {});
-    // Far from the window (x = 8) a mask of white reflects where the default band does not reach.
-    assert!(at(&all, 320, 8, 40)[2] > at(&default_band, 320, 8, 40)[2], "the mask decides");
-    assert!(at(&none, 320, 76, 200)[0] < at(&default_band, 320, 76, 200)[0], "a black mask: no reflection");
+    let no_mask = run(&mut s, Lighting::Cabinet, &|_| {});
+    // Far from the window (x = 8) white glows with its side of the picture, blue by the sky.
+    let (own, plain) = (at(&all, 320, 8, 40), at(&no_mask, 320, 8, 40));
+    assert!(own[2] > plain[2] + 20 && own[2] > own[0] + 40, "white glows with the sky: {own:?} {plain:?}");
+    // Black by the same sky takes no colour, even at the lip.
+    let solid = at(&none, 320, 76, 40);
+    assert!(solid[2].abs_diff(solid[0]) <= 1, "black stays solid: {solid:?}");
+    assert!(at(&none, 320, 76, 200)[0] < at(&no_mask, 320, 76, 200)[0], "and has no reflection");
 }
 
 /// The CRT filters' curved corners are black outside: the light is taken from
@@ -807,8 +814,8 @@ fn the_strips_are_drawn_and_lit_by_the_pass() {
 /// scaling them down). The small copy is made every second draw and eases over
 /// the time of both, so the pixel is compared two draws apart. `wall`: the
 /// pixel is on a dark fill's wall glow (the left 40 px) rather than on the
-/// frame.
-fn flash_limit(wall: bool) {
+/// frame. `masked`: on a part of the frame its light mask has white, away from the window.
+fn flash_limit(wall: bool, masked: bool) {
     let Some((device, queue)) = gpu(false) else { return };
     let mut s = Surround::new(&device, FORMAT);
     let pic = [80u32, 0, 160, 240];
@@ -818,8 +825,15 @@ fn flash_limit(wall: bool) {
             frame.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
         }
     }
-    let frame = draw_of(&Image { id: 5, pixels: Arc::new(frame) }, None);
-    let spot = if wall { (30, 100) } else { (60, 100) };
+    let mask = Image { id: 6, pixels: Arc::new(egui::ColorImage::filled([320, 240], egui::Color32::WHITE)) };
+    let frame = draw_of(&Image { id: 5, pixels: Arc::new(frame) }, masked.then_some(&mask));
+    let spot = if wall {
+        (30, 100)
+    } else if masked {
+        (20, 100)
+    } else {
+        (70, 100)
+    };
     let mut seen: Vec<(Instant, f32)> = Vec::new();
     let mut moved = 0.0f32;
     for i in 0..14 {
@@ -862,12 +876,17 @@ fn flash_limit(wall: bool) {
 
 #[test]
 fn the_lit_frame_follows_the_flash_limit() {
-    flash_limit(false);
+    flash_limit(false, false);
+}
+
+#[test]
+fn a_part_that_glows_with_the_picture_follows_the_flash_limit() {
+    flash_limit(false, true);
 }
 
 #[test]
 fn the_wall_glow_follows_the_flash_limit() {
-    flash_limit(true);
+    flash_limit(true, false);
 }
 
 /// With the game's own time (`--shot-frames`) the small copy is made every

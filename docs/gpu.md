@@ -202,8 +202,8 @@ replaced (before):
 | strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
 The frame's art is drawn on the GPU too (`surround_frame.wgsl`). The player
-uploads the art, the gloss mask, the wings and the marquee once, as loaded
-(premultiplied, no mips; the gloss as two 8-bit channels). For each window size
+uploads the art, the light mask, the wings and the marquee once, as loaded
+(premultiplied, no mips; the mask as two 8-bit channels). For each window size
 and layout (the slice edges, the picture, the fills, the wing and marquee
 rectangles: 220 floats from `Frame::draw`) the pass first **bakes** the frame:
 one pass over the window (`fs_bake`) finds each pixel's slice (the keep spans
@@ -211,19 +211,19 @@ split the top and bottom bands), maps it to the source art and filters it
 exactly (linear going up, the area average of the pixel's box going down, kept
 inside its slice so nothing bleeds in), with the backdrop, the wings and their
 fade, the marquee, the "Plain frame" and the feather, into a
-window-sized `Rgba8Unorm` texture (and the gloss into an `R8Unorm` one). A
+window-sized `Rgba8Unorm` texture (and the mask into an `R8Unorm` one). A
 frame then reads that texture once a pixel, so the sampling quality of a
 scaled frame costs nothing per frame. The bake runs again only when the size
 or the layout changes, on the GPU and with no CPU work, so a resize is right
 on the next frame and `--shot` at any size draws the same way. It costs the
 window's size in video memory (4 bytes a pixel, 33 MB at 4K; 1 more with a
-gloss mask), the CPU image's size, but on the GPU and made without waiting.
+light mask), the CPU image's size, but on the GPU and made without waiting.
 
 The bake is held to the CPU composition it replaced by a test, and since then
 to stored small reference renders
 (`crates/play/src/surround_gpu/frame_refs/`), on synthetic art: no pixel of
 the 23 cases differs by more than 1 of 255 (slice seams included; 2 allowed),
-the gloss mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
+the light mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
 3840 x 1080 and 3840 x 2160 `--shot` against the CPU composition's differs by
 1 at most, except one frame with a soft alpha edge at its opening: a one-pixel
 line along the picture's bottom and right edge differs by 10 at most, because

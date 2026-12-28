@@ -559,7 +559,8 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
         eprintln!("bezel: {shown}: {n}");
     }
     let extras = Extras::load(Beside::BuiltIn, &sidecar);
-    Ok(Frame::new(shown, art, sidecar, extras, None))
+    let mask = load_light_mask(Beside::BuiltIn, &sidecar, &art);
+    Ok(Frame::new(shown, art, sidecar, extras, mask))
 }
 
 /// What the Three inks frame of a kind of game is called.
@@ -643,9 +644,10 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Ok((art, sidecar)) => {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 eprintln!("bezel: {} uses {name}", game.id);
-                let extras = Extras::load(Beside::Dir(p.parent().unwrap_or(Path::new("."))), &sidecar);
-                let gloss = load_gloss(&p, &sidecar, &art);
-                return Some(Frame::new(name, art, sidecar, extras, gloss));
+                let beside = Beside::Dir(p.parent().unwrap_or(Path::new(".")));
+                let extras = Extras::load(beside, &sidecar);
+                let mask = load_light_mask(beside, &sidecar, &art);
+                return Some(Frame::new(name, art, sidecar, extras, mask));
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
@@ -680,15 +682,18 @@ impl Frame {
     }
 }
 
-/// The sidecar's gloss mask beside the frame at `frame`, as the texture the
+/// The sidecar's light mask from `beside` the frame, as the texture the
 /// shader reads (the mask's luma times the art's alpha, and that alpha), the
 /// art's size so it follows the art's placement. Problems are logged and the
 /// mask is dropped.
-fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Tex> {
-    let name = side.gloss.as_ref()?;
-    let path = frame.with_file_name(name);
-    let bytes = std::fs::read(&path).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
-    let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
+fn load_light_mask(beside: Beside, side: &Sidecar, art: &Art) -> Option<Tex> {
+    let name = side.light_mask.as_ref()?;
+    let bytes = match beside {
+        Beside::Dir(dir) => std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}")),
+        Beside::BuiltIn => built_in_picture(name).map(|b| b.to_vec()),
+    };
+    let pic = bytes.and_then(|b| crate::art::decode_file(&b).map_err(|e| format!("{name}: {e}")));
+    let pic = pic.map_err(|e| eprintln!("bezel: light mask {e}")).ok()?;
     if pic.size[0] == 0 || pic.size[1] == 0 || pic.size[0] * pic.size[1] * 4 != pic.rgba.len() {
         return None;
     }
@@ -696,7 +701,7 @@ fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Tex> {
     let rgba = if pic.size == art.size { pic.rgba } else { resample(&pic.rgba, pic.size, art.size) };
     let mut out = Vec::with_capacity(rgba.len());
     for (m, a) in rgba.as_chunks::<4>().0.iter().zip(art.rgba.as_chunks::<4>().0) {
-        // The mask's luma where it is opaque (a see-through mask pixel is not glossy).
+        // The mask's luma where it is opaque (a see-through mask pixel takes no light).
         let l = (0.299 * m[0] as f32 + 0.587 * m[1] as f32 + 0.114 * m[2] as f32) * (m[3] as f32 / 255.0);
         let l = l.round().clamp(0.0, 255.0) as u8;
         out.extend_from_slice(&[l, l, l, a[3]]);
@@ -1241,7 +1246,7 @@ pub(crate) mod testkit {
             marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
             images: None,
         };
-        let gloss = sidecar.gloss.as_ref().map(|_| {
+        let gloss = sidecar.light_mask.as_ref().map(|_| {
             let mut rgba = Vec::with_capacity(art.rgba.len());
             for (i, a) in art.rgba.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % art.size[0], i / art.size[0]);

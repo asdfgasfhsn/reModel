@@ -216,7 +216,7 @@ are `board-model2-original`, `board-model2a`, `board-model2b`,
 **When changes take effect.** The frame is looked up, decoded and its
 sidecar read when a game starts and when the game's Frame setting
 changes, not when a file changes. Editing a PNG, a `.txt` or a file it names
-(a wing, a marquee, a gloss mask) takes effect after the game is restarted,
+(a wing, a marquee, a light mask) takes effect after the game is restarted,
 or after Frame is set to Off and back. The Frame row's list of frames is read
 again each time the menu opens (so a frame you have just saved is there to
 pick). A window being resized has its frame drawn at the new size on the
@@ -224,7 +224,7 @@ very next frame, with no wait.
 
 **Drawing.** The frame is looked up and decoded on a worker thread when a
 game starts (the first moments of a game, until it is there, have no frame).
-Its art, gloss mask, wings and marquee are uploaded once, as loaded, and the
+Its art, light mask, wings and marquee are uploaded once, as loaded, and the
 GPU filters them into the window's size when the size or layout changes
 (a few milliseconds, docs/gpu.md, "The surround pass"): nothing is composed
 on the CPU or waited for, and a resized window, a new picture shape and `--shot` or
@@ -256,7 +256,7 @@ terminal and to `<data>/play.log` (and to a problem report). The lines start
   line each; entries dropped for the limits are one line in all.
 - `bezel: PICK is not in DIR; using the automatic choice`: a picked file
   that is missing.
-- `bezel: gloss NAME: ...` and `bezel: NAME: ...`: a gloss mask, wing or
+- `bezel: light mask NAME: ...` and `bezel: NAME: ...`: a light mask, wing or
   marquee that could not be read or has a shape it may not have.
 
 A frame that is not there at all says nothing. A cover that cannot be used
@@ -276,7 +276,7 @@ plain name beside the frame, no folders.
 | `stretch` | `yes`, `true`, `on` (default); `no`, `false`, `off` | read and ignored: it belonged to the retired Stretch frame |
 | `window` | `x,y,w,h` | the window in the art's pixels (as decoded), when the alpha does not show it; width and height above 0. That area is cut out of the art, and its corners are square (no radius is read from the art) |
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
-| `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
+| `light_mask` | a file beside the frame | an image the shape of the art whose brightness says how much of the screen's light each part takes ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | read and checked, but not applied: it held parts of a border at their size in the retired Stretch frame. A span is finite, from 0 up, with X1 above X0 |
 | `extend` | `top`, `bottom` or `Y0-Y1`, then `X0-X1` spans (commas or spaces between), then optionally `tile` | plain spans of a border (art pixels across, inside the window's columns) that supply the extra width when Follow picture widens the window; `top` is the rows above the window, `bottom` those below, `Y0-Y1` a band of its own rows (it takes those rows out of `top` or `bottom`). Without `tile` each span is folded (drawn forwards, back over itself, forwards, so the joins are mirrored); with it each span is one whole period, repeated whole. May repeat; 16 spans a band. See "Picture shapes" |
 | `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
@@ -457,23 +457,35 @@ copy reads the nearest place the tube shows; `crates/gpu/src/curve.wgsl`).
 
 | Effect | Subtle | Cabinet | Showroom |
 |---|---|---|---|
-| **Glow**: the picture's nearest edge colour on the frame, strongest at the window, falling off by a factor of e every sixth of the picture's height | 0.45 | 0.80 | 1.25 |
-| **Room light**: the frame's brightness follows the picture's mean (Subtle: 0.91 of its authored brightness with a black picture, 1.135 with a white one; the range is 0.225 at Subtle, 0.45 at Cabinet, 0.75 at Showroom) | 0.30 | 0.60 | 1.0 |
+| **Glow**: the picture's nearest edge colour on the frame, tinted by the frame's own colour (black stays black), strongest at the window and falling off by a factor of e every ninth of the picture's height (every third over a part the light mask names); at the lip, a sheen in the picture's own colour | 0.45 | 0.80 | 1.25 |
+| **Room light**: the frame's brightness follows the picture's mean, 0.7 of the strength where the frame takes light and 0.2 where it does not, so the shell stays about as it was made | 0.30 | 0.60 | 1.0 |
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
-| **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
+| **Own glow**: a part the light mask has white takes the colour and brightness of its side of the picture, and dims with it (strength as the glow's) | 0.45 | 0.80 | 1.25 |
+| **Reflection**: a blurred, mirrored picture on the lip round the window (7% of the picture's height), where it takes light | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
 | **Wall glow**: on a dark fill beside the frame (a display wider than the frame can widen to, `wide = dark` or the default where no spill is drawn), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
 
-*Gloss.* The reflection shows where the frame is glossy: by default a band
-along the window (7% of the picture's height); with `gloss = NAME` in the
-sidecar, where that image is bright (its luminance; it is scaled like the
-art, to the art's size if it differs, and the frame's see-through window is
-not glossy). A plain generated frame uses the default band. The built-in
-strips are lit too: with lighting on, the pass draws them in place of egui,
-under the same effects (reflection on the default band).
+*Light mask.* A cabinet's shell is solid: the screen should light the lip round
+it, not wash over the lot. With no mask a frame takes the light fully at the
+window, easing to 0.15 of it a tenth of the picture's height away. With
+`light_mask = NAME` in the sidecar (called `gloss` before 0.30, which still
+works), a greyscale image says it for each part:
+
+- **black** is solid: it stays as it was made, whatever the game shows;
+- **grey** catches the light, as much as it is bright: metal, speakers, trim;
+- **white** (from about 0.75 up) beside the window takes all of it, and away
+  from the window glows with its own side of the picture: stripes, bolts, tubes.
+
+The mask is scaled like the art, to the art's size if it differs (half size is
+plenty), and the art's see-through parts take none. What the glow shines
+*behind* a frame is the art's own transparency, not the mask: leave the sky of a
+scene see-through and everything standing in front of it solid. A frame cut out
+by its darkness lets the glow through its dark metal too, which looks wrong.
+The built-in strips are lit too: with lighting on, the pass draws them in place
+of egui, under the same effects, as a frame with no mask.
 
 *The picture is not touched.* The pass reads a small copy of the picture and
 draws round it; it draws on the picture itself only in a thin band along its
@@ -551,8 +563,8 @@ image, `streaks` or `spill`).
   of its range a second.
 - **Lighting.** Images are part of the frame when it is lit: the glow, room
   light, reflection and shadow treat them as they treat the art, so a lit
-  lamp picture and the art around it match. The gloss mask is the art's, read
-  at the image's place (an image has no gloss of its own).
+  lamp picture and the art around it match. The light mask is the art's, read
+  at the image's place (an image has none of its own).
 - **Cost.** The pictures are packed into one atlas texture and uploaded once
   (at most 4096 a side; 16 images of 1024 fit). When the window's size or the
   layout changes, each image is filtered to its size in the window, with the
@@ -1103,7 +1115,7 @@ measurable. Lighting Off alone saves only about 10 to 15%, since the frame's
 own spill and streak layers keep drawing; Edge glow Off with Lighting Off costs
 about 0.02 ms, and Frame Off nothing.
 
-The pass's textures are held to what the GPU allows. A frame whose art, gloss,
+The pass's textures are held to what the GPU allows. A frame whose art, light mask,
 wing, marquee or image picture is larger on a side than the GPU's textures (2048
 on some older GPUs; the player scales pictures down to 4096 on loading) is not
 drawn: one `bezel:` line says so, and the picture is drawn as without it, with

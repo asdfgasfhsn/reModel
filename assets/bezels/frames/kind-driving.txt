@@ -4,6 +4,8 @@
 # Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
 window = 384,47,905,678
 lighting = cabinet
+# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
+light_mask = kind-driving-light.webp
 layer = spill rows
 layer = streaks
 keep = bottom 160-620, 740-930, 1000-1560
