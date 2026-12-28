@@ -21,9 +21,9 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
 - Two connected wheels of the same model get no force: unplug one.
 - **For the first try**: set Strength to 20 or 25%. Keep your hands clear of the spokes and one of
   them near the plug. Check the direction first, in the test. In the race let go of the wheel at the middle: it
-  should stay there. Then weave for a minute: the force fades out within
-  seconds, as it should ("Wheel force faded out", below). Hold the wheel still for a moment, let the force fade back in, turn
-  the wheel a quarter and let go: it should come to rest, or the force fade out. Only then raise Strength.
+  should stay there. Then, with your feet off the pedals, turn it a quarter and let go: it should come to rest, or the
+  force fade out within some seconds ("Wheel force faded out", below). Do the same with a foot on the gas, a hand ready to
+  catch it: **it may swing until you hold it**. If it does, lower Strength. Only when it comes to rest raise Strength.
 - Tell reModel how far your wheel turns (its setup asks): the force goes by it.
 
 ## Turning it on
@@ -47,9 +47,10 @@ passed, and it has to be done again if that ever seems to have happened.
 | On grass | the pull is gone and the wheel shakes, about five times a second, and is pushed lightly away from the middle |
 | Touching a wall | a push away from it for as long as you touch it, about as strong as the road's pull at its most |
 
-**If you weave from side to side the force can fade out**, and hard weaving will turn it off. reModel cannot
-tell your hands from a wheel that swings by itself, and rather stops once too often ("Wheel force faded out", below). In
-calculations a normal driver loses it for a few seconds every minute or two.
+**Keep a hand on the wheel while you drive.** A wheel let go with a foot on a pedal may swing from side to side
+until you hold it: reModel does not cut the force while you press the gas or the brake, so that it does not cut it in the
+middle of a corner. Holding the wheel or pressing F10 ends it. With both feet off, a wheel that keeps
+swinging has its force faded out after some seconds; it can start again until all force ends, after a minute.
 
 ## How strong
 
@@ -73,7 +74,7 @@ around the middle, lower it.
 | Pause, then **Wheel force** | turns a stopped force on again |
 | Esc, the menu, photo mode, another window | stops it until you are back; it then fades in |
 
-It also fades out when the wheel keeps swinging, runs out to one side or is not moved at all (below). It
+It also fades out when the wheel keeps swinging with no pedal pressed, runs out to one side or is not moved at all (below). It
 stops by itself when the game stands still, when the computer is too slow to watch the wheel, when the wheel can no longer be read,
 and when the race ends. If no pedal or button is used for a minute it fades out until one
 is. If reModel crashes the wheel should let go within about a third of a
@@ -92,10 +93,12 @@ Do the test again, answering **I felt nothing** if you did, and raise Strength.
 
 **"Wheel force faded out: ..."** The message says why:
 
-- *the wheel kept swinging*: it went from side to side for a few seconds, by itself or in your hands. The force
-  comes back over a second once the wheel is calm. The third time in quick succession it stays off: pause, then
-  **Wheel force**, or start the next game. If your wheel swings when you let go, lower Strength and send us
-  a report. A slow swing may not be noticed: hold the wheel, or press F10.
+- *the wheel kept swinging*: it went from side to side for five seconds or more with no pedal pressed, by itself or in your
+  hands. Press the gas or the brake and the force fades back in over a second; it also does once the wheel is calm. If your
+  wheel swings when you let go, lower Strength and send us a report. In calculations it also happens once or twice an hour to a normal driver
+  who coasts. **No pedals set up?** Then reModel takes them as not pressed: weaving can fade the
+  force out at any time, and it fades out after a minute without a pedal or a button. A pedal that never comes back to its rest counts as
+  pressed, and then swinging is never stopped: set the pedal up again.
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
   force returns. The second time it stops, see next.
 - *the wheel did not move*: it lay at one spot for some seconds under force, at its end say, or its

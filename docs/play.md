@@ -1507,8 +1507,8 @@ starting `wheel force` with the wheel's ids, what it offers, and each error's co
 game, lines starting `wheel force   game:` say whether force is on, what it waits for,
 and when the first force was sent.
 
-A wheel that keeps swinging, by itself or because you weave, has its force faded out until it is calm; the third
-time in quick succession it stays off until you turn it on ([wheel-force.md](wheel-force.md)). Scripted and replayed inputs
+A wheel that keeps swinging while no pedal is pressed has its force faded out until you press one or it is calm.
+**With a foot on a pedal a wheel you let go may swing until you hold it** ([wheel-force.md](wheel-force.md)). Scripted and replayed inputs
 (`--input`, `--replay`, `--joy-replay`, `--nav`) give no wheel force. If reModel is not allowed to write to the wheel, a notice says so:
 log in at the computer itself and plug the wheel in again.
 

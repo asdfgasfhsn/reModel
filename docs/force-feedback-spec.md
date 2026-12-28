@@ -28,8 +28,8 @@ As first built:
   test is refused; reading the axis through DirectInput checks that the steering still arrives. In a game
   it is kept through a short silence and given back on a pause, a lost focus, a stop or leaving; the test
   keeps it throughout; autocentre comes back when it is closed. Strength starts at 5% and centring at 0.
-- A swing fades the force out until the wheel is calm, and so does a run outwards or a wheel that lies still: one
-  rule that goes by the movement alone and does not tell a weaving hand from a swing
+- A swing while no pedal is pressed fades the force out until the wheel is calm or a pedal is pressed; a run
+  outwards or a wheel that lies still fades it out too. With a pedal pressed nothing but the damping stills a swing
   ([force-feedback.md](force-feedback.md), 9.3 and 9.4, with what it misses). Arming takes a wheel of unset rotation as 270 degrees.
 - Two connected wheels of one model: neither gets force.
 - The push test never passes on the axis alone: a push that moved the axis and was not felt is repeated.
