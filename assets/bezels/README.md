@@ -86,7 +86,7 @@ Themes:
 
 ## Built-in frames (`frames/`)
 
-Seven full frames, each a WebP (1672x941, Candy and Thunder 2560x1440) with a see-through window and a `.txt`
+Seven full frames, each a WebP (1672x941; Candy, Thunder, `kind-driving` and `topskatr` 2560 wide) with a see-through window and a `.txt`
 sidecar of the same name (lamps, bindings, lighting; format in
 docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
 2), `vf2` (Virtua Fighter 2), `kind-driving` and `kind-gun` for every
@@ -107,7 +107,8 @@ screen opening cut to see-through.
 `kind-driving` and `topskatr` were drawn again for 0.30.0, from the first
 ones as layout references, with the sky and the screen opening in flat magenta
 (`#ff00ff`): the art is cut by that colour, so its edges are clean and only the
-open sky is see-through. Draw new frames that way. (One white stripe of the racing kerb was copied into its
+open sky is see-through. Draw new frames that way. Their lights are dark in the art, and each has a
+picture of its own lenses lit (`NAME-LIGHT.webp`), shown by the light's bind. (One white stripe of the racing kerb was copied into its
 longest red one.) The `NAME-light.webp` pictures are the frames'
 light masks (docs/bezels-reference.md, "Bezel lighting"), made from the art by
 colour and shape.

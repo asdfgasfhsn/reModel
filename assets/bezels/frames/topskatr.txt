@@ -1,47 +1,62 @@
 # Top Skater: a skate bowl at dusk around a giant screen in a plywood frame, floodlight masts either side.
 # Only the open sky is see-through: the glow and the speed lines are the sky.
 # Drawn on magenta for 0.30.0 (prompt in assets/bezels/README.md).
-window = 380,47,909,679
+window = 582,72,1392,1040
 lighting = cabinet
-light_mask = topskatr-light.webp
 # What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
+light_mask = topskatr-light.webp
 layer = spill rows
 layer = streaks
-# Lamps: x,y,w,h in the art's pixels.
-lamp = fl1 63,45,48,104 #e4f7ff
-lamp = fl2 116,45,48,104 #e4f7ff
-lamp = fl3 170,47,48,104 #e4f7ff
-lamp = fr1 1564,44,48,104 #e4f7ff
-lamp = fr2 1510,45,48,104 #e4f7ff
-lamp = fr3 1456,45,48,104 #e4f7ff
-lamp = bl 122,13,22,26 #ff3a24
-lamp = br 1529,13,22,26 #ff3a24
-lamp = dl 302,808,68,68 #ffa028
-lamp = dc 1251,808,68,68 #f4f6ff
-lamp = dr 1403,808,68,68 #ffa028
+# The lights: each a picture of its lens lit, shown by its bind; the art has them dark.
+image = fl1 topskatr-fl1.webp 71,45,125,204
+image = fl2 topskatr-fl2.webp 153,46,125,205
+image = fl3 topskatr-fl3.webp 233,48,125,204
+image = fr3 topskatr-fr3.webp 2204,49,125,205
+image = fr2 topskatr-fr2.webp 2285,46,125,205
+image = fr1 topskatr-fr1.webp 2369,45,125,204
+image = bl topskatr-bl.webp 157,0,98,76
+image = br topskatr-br.webp 2308,0,98,76
+image = dl topskatr-dl.webp 440,1229,145,169
+image = dc topskatr-dc.webp 1893,1229,145,169
+image = dr topskatr-dr.webp 2123,1229,146,169
+# A bright core in the lenses, with its glow.
+lamp = fl1_a 118,91,31,31 #dbf2ff
+lamp = fl1_b 118,171,31,31 #dbf2ff
+lamp = fl2_a 200,93,31,31 #dbf2ff
+lamp = fl2_b 200,173,31,31 #dbf2ff
+lamp = fl3_a 280,95,31,31 #dbf2ff
+lamp = fl3_b 280,174,31,31 #dbf2ff
+lamp = fr3_a 2250,96,31,31 #dbf2ff
+lamp = fr3_b 2250,176,31,31 #dbf2ff
+lamp = fr2_a 2331,93,31,31 #dbf2ff
+lamp = fr2_b 2331,173,31,31 #dbf2ff
+lamp = fr1_a 2416,91,31,31 #dbf2ff
+lamp = fr1_b 2416,171,31,31 #dbf2ff
 # Binds: the game's own signal first, the controls where it has none.
 # Floods: fall at once on a bail and recover slowly (release 60 ms down, attack 1800 ms back up), brighter with speed (MAX 8; a ladder
 # from the outside in), a swell on a checkpoint.
-bind = fl1,fl2,fl3,fr1,fr2,fr3 game.wipeout 0 1 0.42 0 attack 1800 release 60
-bind = fl1,fl2,fl3,fr1,fr2,fr3 input.start 0 1 0.14 0.14
-bind = fl1,fr1 game.speed 0.0 0.45 0 0.58 smooth 250 add
-bind = fl2,fr2 game.speed 0.2 0.7 0 0.58 smooth 250 add
-bind = fl3,fr3 game.speed 0.4 0.95 0 0.58 smooth 250 add
-bind = fl1,fl2,fl3,fr1,fr2,fr3 event.checkpoint 0 1 0 0.35 add decay 1200
+bind = fl1,fl1_a,fl1_b,fl2,fl2_a,fl2_b,fl3,fl3_a,fl3_b,fr1,fr1_a,fr1_b,fr2,fr2_a,fr2_b,fr3,fr3_a,fr3_b game.wipeout 0 1 0.42 0 attack 1800 release 60
+bind = fl1,fl1_a,fl1_b,fl2,fl2_a,fl2_b,fl3,fl3_a,fl3_b,fr1,fr1_a,fr1_b,fr2,fr2_a,fr2_b,fr3,fr3_a,fr3_b input.start 0 1 0 0
+bind = fl1,fl1_a,fl1_b,fr1,fr1_a,fr1_b game.speed 0.0 0.45 0 0.58 smooth 250 add
+bind = fl2,fl2_a,fl2_b,fr2,fr2_a,fr2_b game.speed 0.2 0.7 0 0.58 smooth 250 add
+bind = fl3,fl3_a,fl3_b,fr3,fr3_a,fr3_b game.speed 0.4 0.95 0 0.58 smooth 250 add
+bind = fl1,fl1_a,fl1_b,fl2,fl2_a,fl2_b,fl3,fl3_a,fl3_b,fr1,fr1_a,fr1_b,fr2,fr2_a,fr2_b,fr3,fr3_a,fr3_b event.checkpoint 0 1 0 0.35 add decay 1200
 # Beacons: a flash on the bail (the event), and a pulse while the clock is under 10 s (where the game turns its digits red).
 bind = bl,br event.wipeout 0 1 0 1 smooth 40 decay 1500
 bind = bl,br game.time_low 0 1 0 0.9 pulse 1.6 add
-bind = dl input.sel1 0 1 0.22 1 smooth 70
-bind = dc game.playing 0 1 0.55 0.12 smooth 400
+bind = dl input.sel1 0 1 0 1 smooth 70
+bind = dc game.playing 0 1 0.7 0 smooth 400
 bind = dc input.start 0 1 0 0.45 smooth 60 decay 150 add
-bind = dr input.sel2 0 1 0.22 1 smooth 70
+bind = dr input.sel2 0 1 0 1 smooth 70
 bind = streaks game.speed 0.125 0.95 0.05 1 smooth 200
 bind = streaks input.start 0 1 0.06 0.06
 bind = spill game.wipeout 0 1 1 0.35 smooth 400
 bind = spill input.start 0 1 0.7 0.7
+# Dark in a game that has none of the signals above.
+bind = bl,br input.start 0 1 0 0
 # Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
-extend = top 492-558, 1112-1190
-extend = top 648-772, 899-1023 tile
+extend = top 753-854, 1703-1822
+extend = top 992-1182, 1376-1566 tile
 # (The frame's lower rail, between its paint marks, then the floor.)
-extend = 726-776 600-1080
-extend = bottom 420-650, 1015-1225
+extend = 1112-1188 919-1654
+extend = bottom 643-995, 1554-1876
