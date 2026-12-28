@@ -531,6 +531,8 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     assert_eq!(status(&mut d), "Stopped with Button 8");
     d.force.set_stopped(Some(Cause::Runaway), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Stopped: it ran out to one side");
+    d.force_run(200);
+    assert!(saved(&d).on && saved(&d).tested, "what it passed stands");
     d.force.set_stopped(Some(Cause::Error), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Off until reModel is restarted");
     d.force.set_stopped(None, crate::wheel_force::State::Off);
@@ -741,11 +743,14 @@ fn game_settings_point_to_settings_for_the_wheel_s_force() {
 }
 
 /// The sizes the kit is drawn at.
-const SIZES: [(f32, f32); 6] =
+pub const SIZES: [(f32, f32); 6] =
     [(1024.0, 768.0), (1280.0, 720.0), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1080.0), (3440.0, 1440.0)];
 
-fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
-    let screen = d.screen();
+fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, size: (f32, f32)) {
+    draw_screen(&d.screen(), ctx, kit, size);
+}
+
+pub fn draw_screen(screen: &Screen, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
     // (Long enough for a scroll to the focus to have run.)
     for n in 0..60 {
         let input = egui::RawInput {
@@ -754,7 +759,7 @@ fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            kit.show(ui.ctx(), &screen, &Input::default());
+            kit.show(ui.ctx(), screen, &Input::default());
         });
         out.textures_delta.clear();
     }
@@ -811,8 +816,16 @@ fn passed(d: &mut Desk) {
 #[test]
 fn the_force_page_s_help_is_whole_at_every_size() {
     type Make = fn(&mut Desk);
-    let states: [(&str, Make); 10] = [
+    let states: [(&str, Make); 13] = [
         ("new", |_| {}),
+        ("range not measured", |d| d.forget_range()),
+        ("passed, range not measured", |d| {
+            passed(d);
+            d.forget_range();
+        }),
+        ("a Logitech wheel's general id", |d| {
+            d.force_wheel((0x046d, 0xc294), "Driving Force");
+        }),
         ("passed", passed),
         ("windows", |d| d.force.on_system("windows")),
         ("off for the run", |d| d.force.cli = Some(false)),
@@ -1086,6 +1099,144 @@ fn the_pause_menu_says_what_force_is_doing() {
         (wheel.saved.on, wheel.saved.tested) = (on, tested);
         d.force.kept(wheel.saved);
         assert_eq!(play(&mut d, &wheel).as_deref(), Some(says));
+    }
+}
+
+/// A wheel that passed its test before the range was asked for: the page and
+/// the pause menu say what it waits for, one step gives the force back, and
+/// there is no new test.
+#[test]
+fn a_tested_wheel_is_asked_for_its_range_and_keeps_its_test() {
+    use super::force::{paused, row};
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+    let saved = d.force.here().unwrap().saved;
+    assert!(saved.on && saved.tested);
+    d.forget_range();
+    let value = |d: &mut Desk| format!("{:?}", d.row_of(row));
+    assert!(value(&mut d).contains("Off · measure the range"));
+    if crate::wheel_force::supported() {
+        assert!(!force_in_a_game(&mut d));
+        assert_eq!(paused(&d.force).as_deref(), Some("Off: range not measured"));
+        d.force.leave();
+    }
+    d.open_force();
+    let seen = format!("{:?}", d.screen());
+    assert!(seen.contains("Measure the turning range first") && seen.contains("measure-range"), "{seen}");
+    d.act(Event::Activate("measure-range".into()));
+    d.quarter();
+    d.choose("Done");
+    assert_eq!(d.force.here().unwrap().saved, saved);
+    assert_eq!(force_in_a_game(&mut d), crate::wheel_force::supported());
+}
+
+/// Indy 500 driven for a second and a half, its board pulling to the middle
+/// (0x57), on the wheel as `joy` has it; whether anything was sent.
+fn board_pushes(d: &mut Desk) -> bool {
+    d.force.leave();
+    d.force.start();
+    d.device.forget();
+    let mut board = model2::wheel_board::Commands::default();
+    board.command(0x57);
+    for n in 1..90 {
+        d.rig.set(WHEEL, Element::axis(0), if n < 10 { 0.0 } else { 0.1 });
+        d.run(17);
+        let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
+        d.force.frame(n, board, (true, true), Some(&wheel));
+        std::thread::sleep(std::time::Duration::from_millis(17));
+    }
+    let pushed = d.device.pushed();
+    d.force.leave();
+    pushed
+}
+
+/// The whole way from `devices.txt` to the motor: with a range nobody measured
+/// (none, or a number typed in) neither the game's board nor the test sends
+/// anything; measured, both do.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn neither_the_board_nor_the_test_pushes_before_the_range_is_measured() {
+    for typed in [None, Some(540)] {
+        let mut d = desk();
+        d.reach_strength_step();
+        d.act(Event::Button(1));
+        assert!(saved(&d).on && saved(&d).tested);
+        let key = d.force.here().unwrap().key;
+        d.rig.j.set_rotation(key, typed).unwrap();
+        d.run(20);
+        assert!(!board_pushes(&mut d), "{typed:?}: the board");
+        // The test, by its row and asked for outright.
+        d.rig.j.set_wheel(key, Saved::default()).unwrap();
+        d.rig.set(WHEEL, Element::axis(0), 0.0);
+        d.run(20);
+        d.start_test();
+        d.force.begin();
+        assert!(d.force.run().is_none(), "{typed:?}: no test");
+        d.force_run(8000);
+        assert!(!d.device.pushed(), "{typed:?}: the test");
+        // Measured, by the step the page offers.
+        d.act(Event::Activate("measure-range".into()));
+        d.quarter();
+        d.choose("Done");
+        d.reach_strength_step();
+        assert!(d.device.pushed(), "{typed:?}: the test, measured");
+        d.act(Event::Button(1));
+        assert!(board_pushes(&mut d), "{typed:?}: the board, measured");
+    }
+}
+
+/// Strength can be set before the test, as the guide says to. With the range
+/// not known the page offers only that; whatever is set and turned on, nothing
+/// is pushed, and once it is measured the strength is there still.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_strength_set_before_the_test_opens_no_way_round_the_range() {
+    let mut d = desk();
+    d.open_force();
+    d.act(Event::Set("wheel-strength".into(), Value::Number(20.0)));
+    assert_eq!((saved(&d).strength, saved(&d).strength_auto), (Some(20), Some(false)));
+    d.forget_range();
+    d.open_force();
+    let ids: Vec<String> = rows(&mut d).into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, ["wheel-force", "wheel-status", "measure-range"]);
+    // Asked for all the same.
+    d.act(Event::Set("wheel-strength".into(), Value::Number(25.0)));
+    d.act(Event::Set("wheel-force".into(), Value::Index(1)));
+    d.act(Event::Activate("wheel-test".into()));
+    assert!(d.force.run().is_none());
+    d.force_run(8000);
+    assert!(!d.device.pushed() && !saved(&d).tested);
+    assert!(!board_pushes(&mut d));
+    d.act(Event::Activate("measure-range".into()));
+    d.quarter();
+    d.choose("Done");
+    assert_eq!((saved(&d).strength, saved(&d).strength_auto), (Some(25), Some(false)));
+    d.reach_strength_step();
+    assert!(d.device.pushed() && saved(&d).strength == Some(25));
+}
+
+/// The range is lost while the test runs: it ends, and no push comes.
+#[test]
+fn the_test_ends_when_the_range_is_no_longer_known() {
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    assert!(d.force.run().is_some());
+    d.forget_range();
+    assert!(d.force.run().is_none() && words(&d).contains("turning range"), "{}", words(&d));
+    left_off(&mut d, "range");
+}
+
+/// The general Logitech id: said in plain words, with what to try.
+#[test]
+fn a_wheel_that_keeps_the_general_logitech_id_is_told_why() {
+    let mut d = Desk::new("indy500");
+    d.force_wheel((0x046d, 0xc294), "Driving Force");
+    d.open_force();
+    let seen = format!("{:?}", d.screen());
+    for part in ["Which Logitech wheel is not known", "Steering and pedals work", "plug it in again"] {
+        assert!(seen.contains(part), "{part}: {seen}");
     }
 }
 

@@ -23,7 +23,14 @@
 pub mod cal;
 pub mod capture;
 pub mod devices;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod dropped;
+mod pass;
+pub mod range;
+mod recognise;
 pub mod source;
+pub mod wheel_steps;
+pub mod wheels;
 pub mod which;
 
 use crate::controls::{Curve, Response, Tuning};
@@ -142,6 +149,12 @@ pub struct DeviceInfo {
     pub rotation: Option<u16>,
     /// It could be a controller: not a keyboard's or mouse's side interface.
     pub likely: bool,
+    /// Its row of the table of known wheels.
+    pub listed: Option<&'static wheels::Known>,
+    /// A listed device read as a gamepad: offered, and a gamepad until set up.
+    pub poses: bool,
+    /// It may still be waking under another id: not spoken of yet.
+    pub waking: bool,
     /// The axes and buttons it is known to have. (Often not all, or none,
     /// before it is used.)
     pub axes: usize,
@@ -349,11 +362,15 @@ struct Dev {
     name: String,
     usb: Option<(u16, u16)>,
     auto: Class,
+    /// When it came.
+    since: Instant,
     raw: BTreeMap<Element, f32>,
     /// The first value each axis sent, and whether the player has used the
     /// device since: a press, or an axis moved an eighth of its range.
     first: BTreeMap<Element, f32>,
     used: bool,
+    /// The elements that have sent a value: any other's is the system's word.
+    heard: HashSet<Element>,
     /// What it is known to have besides (`Seen::has`).
     has: Vec<Element>,
     /// What a standard pad holds, for the bindings that name it.
@@ -406,9 +423,14 @@ pub struct Joy {
     seen: [Option<String>; FILES],
     /// Nothing is written: the devices are a replay's, or the changes a test's.
     pub no_write: bool,
+    /// The devices gilrs leaves out ([`dropped`]).
+    pub dropped: Option<dropped::Dropped>,
+    pub ranges: range::Ranges,
     /// What each game's own file binds (`<set>/controls.txt`), by its controls.
     /// With what each does there.
     in_games: BTreeMap<usize, Vec<(JoyToken, String)>>,
+    /// What steers, by all of them ([`pass`]).
+    steering: pass::Steering,
     /// Models the player was first told of in this run.
     told: HashSet<Model>,
     /// Those used since the start: one plugged in again is still known.
@@ -421,10 +443,14 @@ pub struct Joy {
     capture: Option<Running>,
     /// What is captured goes beside what the role has.
     adding: bool,
-    cal: Option<(DeviceKey, Calibration)>,
+    cal: Option<(DeviceKey, wheel_steps::Measuring)>,
     /// Buttons pressed since the game last read, and axes held as buttons
     /// (a little less than half way lets go, so noise there does not flutter).
     taps: HashSet<(DeviceKey, Element)>,
+    /// The time as last told, and a gamepad being set up as a wheel
+    /// ([`recognise`]).
+    clock: Option<Instant>,
+    taken: Option<(DeviceKey, Option<Class>)>,
     down: RefCell<HashSet<JoyToken>>,
     /// Which of several units of a model is which.
     which: which::Which,
@@ -492,6 +518,7 @@ impl Joy {
             let Ok(game) = romset::games::find(id) else { continue };
             j.game_changed(&Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS));
         }
+        j.look_at_steering();
         j.dir = Some(dir);
         j
     }
@@ -509,7 +536,10 @@ impl Joy {
             dirty: [false; FILES],
             seen: [const { None }; FILES],
             no_write: false,
+            dropped: None,
+            ranges: Default::default(),
             in_games: BTreeMap::new(),
+            steering: Default::default(),
             told: HashSet::new(),
             was_used: HashSet::new(),
             ends: BTreeMap::new(),
@@ -519,6 +549,8 @@ impl Joy {
             adding: false,
             cal: None,
             taps: HashSet::new(),
+            clock: None,
+            taken: None,
             down: RefCell::default(),
             which: Default::default(),
         }
@@ -594,6 +626,8 @@ impl Joy {
         let of = |s: Slot| b.joy(s).unwrap_or(&[]).iter().map(move |t| (*t, Joy::role_label(b, Joy::role_of(b, s))));
         let own = b.slots().iter().flat_map(|s| of(s.0)).collect();
         self.in_games.insert(std::ptr::from_ref(b.controls()) as usize, own);
+        self.note_steering(b);
+        self.read_ranges();
     }
 
     /// Go by another system's rules of what is a controller.
@@ -661,6 +695,7 @@ impl Joy {
 
     /// Something happened to a device.
     pub fn event(&mut self, ev: SrcEvent, now: Instant) {
+        self.time(now);
         match ev {
             SrcEvent::Connected(s) => {
                 let model = Model::of(s.usb, &s.name);
@@ -677,16 +712,19 @@ impl Joy {
                 self.devs.push(Dev {
                     id: s.id,
                     key,
-                    name: s.name,
+                    name: recognise::name(s.usb, s.name),
                     usb: s.usb,
                     auto: s.auto,
+                    since: now,
                     first: raw.clone(),
                     raw,
                     used: self.was_used.contains(&model),
+                    heard: HashSet::new(),
                     has: s.has,
                     pad: PadState::default(),
                     held: Vec::new(),
                 });
+                self.read_ranges();
             }
             SrcEvent::Disconnected(id) => self.drop_dev(id),
             SrcEvent::Value(id, e, v) => {
@@ -698,6 +736,7 @@ impl Joy {
                 let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
                 let key = d.key;
                 let first = *d.first.entry(e).or_insert(v);
+                d.heard.insert(e);
                 let counts = source::counts_as_use(e, self.rules);
                 if counts && ((v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5)) {
                     d.used = true;
@@ -768,8 +807,11 @@ impl Joy {
                 setup: self.setup(d.key.model, self.class(d), b),
                 new: self.is_new(d.key.model),
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.key != d.key),
-                rotation: known(&d.key.model).and_then(|k| k.rotation),
+                rotation: self.turns(d.key.model),
                 likely: self.likely(d),
+                listed: wheels::known(d.usb),
+                poses: self.poses(d),
+                waking: self.waking(d),
                 axes: self.count(d, ElementKind::Axis),
                 buttons: self.count(d, ElementKind::Button),
             })
@@ -777,7 +819,7 @@ impl Joy {
         for (&model, k) in self.file.models.iter().filter(|m| !self.devs.iter().any(|d| d.key.model == *m.0)) {
             v.push(DeviceInfo {
                 key: DeviceKey { model, unit: 1 },
-                name: k.name.clone(),
+                name: recognise::of(model).map_or_else(|| k.name.clone(), |l| l.name.into()),
                 usb: if let Model::Usb(a, b) = model { Some((a, b)) } else { None },
                 class: k.class.unwrap_or(self.unplugged_class(model)),
                 class_override: k.class,
@@ -788,6 +830,9 @@ impl Joy {
                 twins: false,
                 rotation: k.rotation,
                 likely: true,
+                listed: recognise::of(model),
+                poses: false,
+                waking: false,
                 axes: k.axes.len(),
                 buttons: 0,
             });
@@ -819,7 +864,9 @@ impl Joy {
     fn likely(&self, d: &Dev) -> bool {
         let known = self.file.models.get(&d.key.model).into_iter().flat_map(|k| k.axes.keys());
         let has = d.raw.keys().chain(&d.has).chain(known).copied();
-        self.class(d) == Class::Pad || source::could_be_controller(&d.name, has, d.used, self.rules)
+        self.class(d) == Class::Pad
+            || wheels::known(d.usb).is_some()
+            || source::could_be_controller(&d.name, has, d.used, self.rules)
     }
 
     /// A device's elements: those that have sent a value or have a
@@ -999,21 +1046,20 @@ impl Joy {
         }
     }
 
-    /// What to tell the player of a named device that nothing is bound to,
-    /// when they first use it: once for each model, kept in `devices.txt`
-    /// at once. (Not when it is merely there: some keyboards and mice show up
-    /// as controllers, and gilrs can't say that one has no axes or buttons.)
+    /// What to tell the player of a listed device that nothing is bound to,
+    /// once it is there: once for each model, kept in `devices.txt` at once.
+    /// (Not of any other: some keyboards and mice show up as controllers.
+    /// [`recognise`].)
     pub fn notice(&mut self, b: Option<&Bindings>) -> Option<Notice> {
         if self.busy() {
             return None;
         }
         let waits = |d: &&Dev| {
             let m = d.key.model;
-            d.used
-                && self.likely(d)
+            self.offers(d)
                 && self.is_new(m)
                 && !self.told.contains(&m)
-                && self.setup(m, self.class(d), b) == Setup::NotSetUp
+                && (self.poses(d) || self.setup(m, self.class(d), b) == Setup::NotSetUp)
         };
         let (key, name) = self.devs.iter().find(waits).map(|d| (d.key, d.name.clone()))?;
         self.known(key).told = if PAGE { Told::Yes } else { Told::Early };
@@ -1028,6 +1074,9 @@ impl Joy {
     /// more ends by itself, one that asked something too: while one runs the
     /// game reads no device.
     pub fn tick(&mut self, now: Instant) {
+        self.time(now);
+        let more = self.dropped.as_mut().map(|d| d.events(now)).unwrap_or_default();
+        more.into_iter().for_each(|e| self.event(e, now));
         if !self.busy() {
             return;
         }
@@ -1073,7 +1122,10 @@ impl Joy {
         if degrees.is_some_and(|d| !devices::ROTATION.contains(&d)) {
             return Err(JoyError("A wheel turns 90 to 2520 degrees".into()));
         }
-        self.known(key).rotation = degrees;
+        let k = self.known(key);
+        if k.rotation != degrees {
+            (k.rotation, k.measured) = (degrees, false);
+        }
         Ok(())
     }
 
@@ -1081,7 +1133,6 @@ impl Joy {
     /// (`wheel_force`; its event device is the caller's to add).
     pub fn wheel_of(&self, t: &JoyToken) -> Option<(Id, crate::wheel_force::Steering)> {
         let d = self.dev(t.device).filter(|d| t.element.kind == ElementKind::Axis && self.active(d))?;
-        let known = self.file.models.get(&d.key.model);
         let calibrated = self.cal(d.key, t.element).is_some_and(|c| !c.provisional);
         let heard = calibrated && d.raw.contains_key(&t.element);
         let position = heard.then(|| self.axis(t, AxisUse::TwoWay, WheelTuning::default(), Tuning::default()));
@@ -1098,9 +1149,9 @@ impl Joy {
                 id: d.id,
                 name: d.name.clone(),
                 usb: d.usb,
-                rotation: known.and_then(|k| k.rotation),
+                rotation: self.sure_range(d.key.model),
                 lock: WheelTuning::default().lock,
-                saved: known.map(|k| k.wheel).unwrap_or_default().turned(axis.map(|a| a.inverted)),
+                saved: self.wheel_pass(t),
                 calibrated,
                 position,
                 axis,
@@ -1337,8 +1388,7 @@ impl Joy {
             AxisUse::TwoWay => return v,
             AxisUse::Steering => {}
         }
-        let turn = self.file.models.get(&t.device.model).and_then(|k| k.rotation).unwrap_or(wheel.lock);
-        let v = (v * (turn as f32 / wheel.lock as f32).max(1.0)).clamp(-1.0, 1.0);
+        let v = (v * self.lock_scale(t.device.model, wheel)).clamp(-1.0, 1.0);
         Response { dead: wheel.dead, sens: 100, curve: wheel.curve }.apply(v)
     }
 
@@ -1632,8 +1682,10 @@ impl Joy {
     }
 
     fn changed(&mut self, scope: Scope, b: &mut Bindings) {
+        let steered = self.steering_now();
         // (Taking an axis for every game can change this one's lines too.)
         self.game_changed(b);
+        self.untest(&steered);
         if let Some(k) = b.kind().filter(|_| scope == Scope::Kind) {
             self.dirty[1 + index(k)] = true;
             b.set_profile(self.profile(k), romset::bindings::RESERVED_KEYS);
@@ -2172,7 +2224,7 @@ impl Joy {
         let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts).firsts(d.first.clone());
         self.capture_cancel();
         self.polled(now);
-        self.cal = Some((key, cal));
+        self.cal = Some((key, wheel_steps::Measuring::Cal(Box::new(cal))));
         Ok(())
     }
 
@@ -2250,6 +2302,14 @@ impl Joy {
 
     fn measured(&mut self, key: DeviceKey, s: &cal::Summary) {
         self.known(key).axes.extend(s.axes.iter().copied());
+        // (What the driver says is not written down as measured, and what was
+        // measured before may be of another setting.)
+        let read = self.range_read(key.model).is_some();
+        if s.rotation.is_some() {
+            let k = self.known(key);
+            k.rotation = if read { k.rotation } else { s.rotation };
+            k.measured = !read;
+        }
         self.ends.retain(|k, _| k.0 != key.model || !s.axes.iter().any(|a| a.0 == k.1));
     }
 

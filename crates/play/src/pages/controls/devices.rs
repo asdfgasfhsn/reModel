@@ -13,6 +13,12 @@ use romset::Bindings;
 /// Cards on the page itself; more are behind a row.
 const CARDS: usize = 2;
 
+/// The rows that lead to every device: here, and on the pad's tab.
+pub const EVERY: &str = "every-device";
+pub const THIS: &str = "this-is-a-wheel";
+/// Such a device's row, before its id.
+const ANY: &str = "any-";
+
 /// Meters shown at once.
 const METERS: usize = 6;
 
@@ -84,7 +90,7 @@ fn parts(live: &[Live]) -> String {
 /// Every named device worth a word, the connected ones first.
 pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
     let (all, uses) = (joy.devices(Some(b)), uses(joy, b));
-    let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named).collect();
+    let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named || d.poses).collect();
     let fresh = named.iter().any(|d| d.connected && d.likely && d.setup == Setup::NotSetUp);
     let all_missing = missing(joy, b);
     let mut out = Vec::new();
@@ -98,6 +104,11 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
         let missing: Vec<&str> = missing.map(|m| m.1.as_str()).collect();
         let state = match &d.setup {
             Setup::Ignored => DeviceState::Ignored,
+            // (One that plays as a gamepad for now.)
+            _ if d.poses && !d.waking => DeviceState::NotSetUp,
+            // (Its driver may be about to change what it is.)
+            Setup::NotSetUp if d.waking => continue,
+            _ if d.poses => continue,
             // (One that never did anything and is gone is nobody's concern.)
             Setup::NotSetUp if !d.connected => continue,
             // (A keyboard's side interface; the controller check has it.)
@@ -122,7 +133,7 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
         } else if has(|k| matches!(k, K::StickX | K::StickY | K::Lever(_) | K::LeftLever(_) | K::RightLever(_))) {
             "Stick"
         } else {
-            "Unknown controller"
+            d.listed.map_or("Unknown controller", |k| k.kind_text())
         };
         let parts = parts(&joy.live(d.key));
         let kind = [what, &parts].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -133,6 +144,7 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
             }
         }
         let used_for = match does.len() {
+            0 if d.poses => "Plays as a gamepad for now".into(),
             0 => String::new(),
             1..=4 => does.join(", "),
             n => format!("{} and {} more", does[..3].join(", "), n - 3),
@@ -272,6 +284,39 @@ impl Controls {
         p.groups = vec![Group::new("", list.into_iter().map(card).collect())];
     }
 
+    /// Every device that is connected, to say of any that it is a wheel or
+    /// pedals.
+    pub(super) fn every_page(&self, v: &View, p: &mut Page) {
+        let on = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected);
+        let row = |d: crate::joy::DeviceInfo| {
+            let name = if d.twins { format!("{} ({})", d.name, d.key.unit) } else { d.name };
+            let name: String = name.chars().take(crate::kit::limits::NAME).collect();
+            let value = match (d.class, d.listed) {
+                (_, Some(k)) => k.kind_text(),
+                (Class::Pad, _) => "Gamepad",
+                _ => "Unknown controller",
+            };
+            Row::link(&format!("{ANY}{}", id(d.key)), &name, value).help("Set it up as a wheel, pedals or a shifter.")
+        };
+        // (The page's room, less the last row.)
+        let mut rows: Vec<Row> = on.take(crate::kit::limits::PAGE_ROWS - 1).map(row).collect();
+        let missing = Row::info("not-listed", "Not listed?", "Press a button on it");
+        rows.push(missing.help(
+            "Some devices only show up once they are used. Still not there: the guide to wheels says what to check \
+             and how to send us what it is.",
+        ));
+        let groups = rows.chunks(crate::kit::limits::GROUP_ROWS);
+        p.groups = groups.map(|g| Group::new("", g.iter().cloned().map(Entry::Row).collect())).collect();
+    }
+
+    /// One of those was chosen: ask what it is, whatever it does now.
+    pub(super) fn set_up_any(&mut self, row: &str, v: &mut View) -> Option<Vec<Outcome>> {
+        let key = find(v.joy, v.b, row.strip_prefix(ANY)?)?;
+        v.joy.mark_seen(key);
+        let _ = v.joy.set_ignored(key, false);
+        Some(self.ask_what(key, v))
+    }
+
     /// What is seldom needed: the tuning, measuring again, the check.
     pub(super) fn device_groups(&self, v: &View, p: &mut Page) {
         let (list, beside) = listed(v);
@@ -280,7 +325,9 @@ impl Controls {
         let force = super::force::row(v);
         // (Nothing to tune without a wheel.)
         if setup::steers(v.b.kind()) && list.len() + beside.len() > 0 {
-            let lock = format!("Full lock {}°", v.settings.wheel.lock);
+            let turn = super::tune::steering(v).and_then(|t| v.joy.range_of(t.device));
+            let lock = v.settings.wheel.lock;
+            let lock = turn.map_or(format!("Full lock {lock}°"), |t| format!("Turns {}°, full lock {lock}°", t.0));
             rows.push(Row::link("tuning", "Wheel tuning", &lock).help(
                 "How far the wheel turns the car, how finely it steers near the middle, and what the gear lever is.",
             ));
@@ -311,8 +358,13 @@ impl Controls {
         if ignored > 0 {
             rows.push(Row::link("ignored-devices", "Ignored devices", &ignored.to_string()).help("Take one back."));
         }
-        let not_listed = Row::info("not-listed", "Not listed?", "Press a button on it");
-        rows.push(not_listed.help("Some controllers only show up once they are used."));
+        rows.push(if v.b.kind() == Some(romset::Cabinet::Driving) {
+            Row::link(EVERY, "Set up a wheel or pedals", "")
+                .help("Every device connected, one reModel does not know too. Not there? Press a button on it.")
+        } else {
+            Row::info("not-listed", "Not listed?", "Press a button on it")
+                .help("Some controllers only show up once they are used.")
+        });
         let title = if !sticks::set(v) && done.len() + list.len() == 1 { "This device" } else { "Devices" };
         let group = |title: &str, rows: &[Row]| Group::new(title, rows.iter().cloned().map(Entry::Row).collect());
         p.groups.push(group(title, &rows));
@@ -347,7 +399,14 @@ impl Controls {
                 self.start_setup(c.key, false, v)
             }
             _ => {
-                if let Err(e) = v.joy.set_ignored(c.key, !ignored) {
+                let poses = v.joy.devices(None).iter().any(|d| d.key == c.key && d.poses);
+                let done = if poses {
+                    // It is a gamepad then, and stays one.
+                    v.joy.set_class(c.key, Some(Class::Pad))
+                } else {
+                    v.joy.set_ignored(c.key, !ignored)
+                };
+                if let Err(e) = done {
                     return vec![toast("device", "Failed:", e.to_string())];
                 }
                 let mut out = super::save(v);
@@ -355,7 +414,7 @@ impl Controls {
                     out.push(toast("device", "Ignored", c.info.name));
                     // (Its card is gone from here.)
                     self.sub = self.sub.filter(|_| !listed(v).0.is_empty());
-                    out.push(Outcome::Focus("ignored-devices".into()));
+                    out.push(Outcome::Focus(if poses { EVERY } else { "ignored-devices" }.into()));
                 } else if let Some(id) = self.show_card(c.key, v) {
                     out.push(Outcome::Focus(id));
                 }

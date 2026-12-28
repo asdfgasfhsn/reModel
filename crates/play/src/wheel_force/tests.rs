@@ -734,6 +734,46 @@ fn settings_are_kept_in_devices_txt() {
     assert_eq!((k.wheel, k.wheel.tune()), (Saved::default(), Tune::default()));
 }
 
+/// The files of every version there has been load, and are written again with
+/// nothing lost but the centring that is no setting any more. Who chose the
+/// strength is as the file says, and where it does not say, that stays so.
+#[test]
+fn the_wheel_settings_of_every_version_load() {
+    let base = "wheel_force = on\nwheel_tested = yes\nwheel_invert = yes\nwheel_strength = 40\nwheel_stop = none\n";
+    let load = |more: &str| {
+        let f = DeviceFile::parse(&format!("os = linux\n\n[046d:c24f]\nname = G29\n{base}{more}"), "linux");
+        assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f, "{more}");
+        let k = f.models.values().next().unwrap().clone();
+        assert!(k.wheel.on && k.wheel.tested && k.wheel.invert && k.wheel.strength == Some(40), "{more}");
+        ((k.rotation, k.measured, k.wheel.reversed, k.wheel.min), k.wheel.strength_auto)
+    };
+    let tested = |more: &str| load(more).0;
+    // The last release; the range measured; the pass' way round; both.
+    assert_eq!(tested("rotation = 900\nwheel_centring = 80\nwheel_min = 20\n"), (Some(900), false, None, 15));
+    assert_eq!(tested("rotation = 900\nrotation_measured = yes\nwheel_centring = 80\n"), (Some(900), true, None, 0));
+    assert_eq!(tested("rotation = 900\nwheel_tested_reversed = yes\n"), (Some(900), false, Some(true), 0));
+    let both = "wheel_tested_reversed = no\nrotation_measured = yes\nrotation = 900\nwheel_min = 15\n";
+    assert_eq!(tested(both), (Some(900), true, Some(false), 15));
+    // Who chose the strength: 0.30.0-rc1 (reModel, or it says nothing), the
+    // set-up's branch, the force's, and all lines there are.
+    for (more, says) in [
+        ("rotation = 900\nwheel_strength_auto = yes\nwheel_min = 5\nwheel_centring = 30\n", Some(true)),
+        ("rotation = 900\nwheel_min = 5\n", None),
+        (
+            "rotation = 900\nrotation_measured = yes\nwheel_tested_reversed = no\nwheel_strength_auto = yes\n",
+            Some(true),
+        ),
+        ("rotation = 900\nwheel_tested_reversed = no\nwheel_strength_auto = no\n", Some(false)),
+        (
+            "rotation = 900\nrotation_measured = yes\nwheel_tested_reversed = yes\nwheel_strength_auto = no\n\
+             wheel_min = 15\n",
+            Some(false),
+        ),
+    ] {
+        assert_eq!(load(more).1, says, "{more}");
+    }
+}
+
 #[test]
 fn only_listed_wheels_get_force() {
     assert_eq!(classify(Some((0x046d, 0xc24f))), Ok(Driver::Logitech));
@@ -743,6 +783,31 @@ fn only_listed_wheels_get_force() {
     assert!(classify_on(Some((0x046d, 0xc260)), false).unwrap_err().to_string().contains("PS3"));
     for other in [(0x346e, 4), (0x0eb7, 4), (0x044f, 0xb66e), (0x046d, 0xc268), (0x1209, 1)] {
         assert!(classify_on(Some(other), true).is_err() && classify_on(Some(other), false).is_err(), "{other:?}");
+    }
+}
+
+/// Being in the table of known wheels allows nothing: exactly these get force.
+#[test]
+fn the_table_allows_no_force() {
+    let allowed = |windows: bool| {
+        let table = crate::joy::wheels::TABLE.iter().map(|k| k.usb);
+        let mut v: Vec<u16> = table.filter(|u| classify_on(Some(*u), windows).is_ok()).map(|u| u.1).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(allowed(false), [0xc24f, 0xc298, 0xc299, 0xc29a, 0xc29b]);
+    assert_eq!(allowed(true), [0xc24f, 0xc260, 0xc298, 0xc299, 0xc29a, 0xc29b]);
+}
+
+/// A wheel its driver has not woken could be any model: none, and it says so.
+#[test]
+fn start_up_ids_get_no_force() {
+    for (v, p) in
+        [(0x046d, 0xc294), (0x046d, 0xc261), (0x046d, 0xc26d), (0x044f, 0xb65d), (0x044f, 0xb664), (0x044f, 0xb691)]
+    {
+        for windows in [false, true] {
+            assert_eq!(classify_on(Some((v, p)), windows), Err(Refusal::StartingUp), "{v:04x}:{p:04x}");
+        }
     }
 }
 
@@ -994,7 +1059,7 @@ fn a_wheel_set_up_for_its_kind_of_cabinet_is_found() {
 fn two_wheels_alike_do_not_arm() {
     let (mut joy, b) = driving(KIND);
     let mut second = bound(&joy, &b).unwrap().2;
-    assert_eq!(second.name, "Test wheel");
+    assert_eq!(second.name, "Logitech G29", "by the table of known wheels");
     joy.event(
         crate::joy::source::SrcEvent::Connected(crate::joy::source::Seen {
             id: 1,
@@ -1056,6 +1121,49 @@ fn an_unset_rotation_is_the_game_s_lock_and_counts_wide_for_the_test() {
     // A wheel that turns less than the game's lock reaches it at its end.
     (s.rotation, s.lock) = (Some(200), 270);
     assert_eq!(s.steps(), 112.0);
+    // Within a tenth of the cabinets' the steering is not scaled, nor is this.
+    (s.rotation, s.lock) = (Some(290), 270);
+    assert_eq!(s.steps(), 112.0);
+}
+
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn no_force_until_the_turning_range_is_known() {
+    // Passed and on, as from before the range was asked for.
+    let mut game = Game::new();
+    game.wheel.rotation = None;
+    game.force.focus(true);
+    game.play(0x54, 0.0, 100);
+    game.play(0x57, 0.1, 1100);
+    assert!(!game.device.pushed());
+    assert_eq!(game.force.status().refusal.as_deref(), Some(RANGE_TEXT));
+    // Measured: force, with no new test.
+    game.wheel.rotation = Some(900);
+    game.on();
+    assert!(game.device.pushed());
+    // No longer sure, in the middle of a game: what plays ends.
+    game.wheel.rotation = None;
+    game.play(0x57, 0.1, 500);
+    game.device.forget();
+    game.play(0x57, 0.1, 500);
+    assert!(!game.device.pushed());
+    assert_ne!(game.force.status().state, State::On);
+    assert_eq!(game.force.status().refusal.as_deref(), Some(RANGE_TEXT));
+}
+
+/// The terminal's test asks what the pages ask before it opens the wheel.
+#[test]
+fn the_terminal_s_test_waits_for_the_turning_range() {
+    use super::cli::ready;
+    let wheel = steering(Saved { strength: Some(20), strength_auto: Some(false), ..Saved::default() });
+    assert_eq!(ready(&wheel), Ok(Driver::Logitech));
+    let unknown = Steering { rotation: None, ..wheel.clone() };
+    assert_eq!(ready(&unknown), Err(RANGE_TEXT.to_string()));
+    // (Passed before, and on: no less.)
+    let saved = Saved { on: true, tested: true, ..Saved::default() };
+    assert_eq!(ready(&Steering { saved, ..unknown }), Err(RANGE_TEXT.to_string()));
+    assert!(ready(&Steering { calibrated: false, ..wheel.clone() }).is_err());
+    assert!(ready(&Steering { twins: true, ..wheel }).is_err());
 }
 
 #[test]

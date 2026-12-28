@@ -33,6 +33,8 @@ pub enum Why {
     Model(Refusal),
     Twins,
     Uncalibrated,
+    /// Its turning range was neither measured nor read.
+    Range,
     /// Windows: the steering is not on the axis that is read for it.
     NotX,
     /// Its driver offers no constant force.
@@ -56,6 +58,8 @@ pub enum Ended {
     Broken,
     Unplugged,
     Twins,
+    /// Its turning range is no longer known.
+    Range,
     /// The stop input, or F10.
     Stopped,
 }
@@ -116,7 +120,7 @@ impl Force {
             }
             None => b.controls().analogs.iter().position(|a| a.steering).and_then(|i| {
                 let t = b.joy_for(romset::bindings::Slot::Axis(i)).iter().find(|t| !t.element.is_pad())?;
-                Some(Here { key: t.device, saved: joy.wheel_saved(t.device), wheel: None })
+                Some(Here { key: t.device, saved: joy.wheel_pass(t), wheel: None })
             }),
         };
     }
@@ -163,6 +167,9 @@ impl Force {
         }
         if s.not_x(self.screens.os == "windows") {
             return Offer::Not(Why::NotX);
+        }
+        if super::range_unknown(&s) {
+            return Offer::Not(Why::Range);
         }
         let Some(path) = s.path.clone() else { return Offer::NotConnected };
         if self.screens.probe.as_ref().is_none_or(|p| p.0 != path) {
@@ -360,6 +367,9 @@ impl Force {
         };
         if s.twins {
             return self.ended(Ended::Twins);
+        }
+        if super::range_unknown(s) {
+            return self.ended(Ended::Range);
         }
         if matches!(run.stage, Stage::Failed(_)) {
             return;

@@ -808,7 +808,8 @@ force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 an
 - Every push (level, peak written, uploads, how far the axis moved), input and result of
   the test is in `play.log`; on Windows also the force feedback state, gain and each
   effect's status (read only).
-- Only the G29, G27, G25, DFGT, DFP and older Logitech wheels. Direct drive is refused,
+- Only the G29, G27, G25, DFGT and DFP. An id a wheel has only until its driver wakes it
+  (046d:c294, c261, c26d; 044f:b65d, b664, b691) gets none: it could be any model. Direct drive is refused,
   and so is any wheel not on the list, since it may be direct drive. The G920 and G923
   are refused for now: their commands queue, and it is not proven that rumble stays out
   of the way.
@@ -821,8 +822,10 @@ force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 an
   Force rises at 8 full forces a second at most, falls at once.
 - **The pass is for one way round**: `wheel_tested_reversed` keeps whether the steering was
   reversed in reModel when the wheel was tested. The other way round it counts as not
-  tested. A pass without that line, from an earlier release, counts for steering that is not
-  reversed.
+  tested. That is for files changed outside the player; a change of the steering's axis or
+  direction in it cancels the pass for good. Both are `joy/pass.rs`. A pass without that
+  line, from an earlier release, counts for steering that is not reversed. A runaway (9.4)
+  stops the force and leaves the pass as it is.
 - Nobody there: no pedal held (16 of 255 off its rest) or moved and no button changed for a
   minute of game frames: out over a second, back over a second once there is
   (`wheel_force::Presence`). The steering does not count: our own force can turn it.
@@ -854,8 +857,15 @@ force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 an
 
 - A wheel whose old autocentre could be read (new-lg4ff's sysfs) is not read: the
   value put back is the plug-in one, off.
-- A wheel whose rotation is not set in reModel is taken to turn 270 degrees for arming, 900
-  in the test (a small turn then counts as one), and for the board as far as the game's lock.
+- No force until the wheel's turning range was measured or read from its driver:
+  `wheel_force/range_gate.rs`, asked for a game (`allowed`), by the page and the test
+  (`Force::offer`, `poll_run`) and by the terminal's test. A number typed into `devices.txt` or set with the slider does not
+  count (`joy/range.rs`). `wheel_force = on` and `wheel_tested` are kept, so force is back
+  after that one step.
+  The code behind the gate still has an answer for an unknown range (270 degrees for
+  arming, 900 in the test, the game's lock for the board), which nothing now reaches.
+- The board's steps go by the same scale as the steering (`joy::range::scale`), so that the
+  force's full lock is the game's.
 - The stop key or wheel button is the player's (F10 always works too). Esc stops like
   the menu does, not until restart.
 - The direction question is answered by turning 45 degrees and holding for 0.7 s (not on

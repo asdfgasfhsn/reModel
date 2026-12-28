@@ -33,9 +33,21 @@ impl Desk {
         let mut values = vec![(A(0), 0.0), (A(1), -1.0), (A(2), 1.0)];
         values.extend((0..12).map(|n| (B(n), 0.0)));
         let key = self.rig.plug_usb(WHEEL, usb, name, &values);
+        values.into_iter().for_each(|(e, v)| self.rig.set(WHEEL, e, v));
+        if self.rig.j.devices(None)[0].waking {
+            self.run(5_100);
+            self.rig.j.tick(self.rig.now);
+        }
         self.measure(key);
         self.run(20);
         key
+    }
+
+    /// As a wheel set up before the range was asked for.
+    pub fn forget_range(&mut self) {
+        let key = self.rig.j.devices(None)[0].key;
+        self.rig.j.set_rotation(key, None).unwrap();
+        self.run(20);
     }
 
     /// Time passing with the wheel force thread running: on return it has
@@ -248,6 +260,15 @@ pub fn scenes() -> Vec<PageScene> {
     d.bind_steering(key);
     d.open_force();
     out.push(d.shot("06e-not-measured", row(force)));
+    // Passed before the range was asked for.
+    let mut d = desk();
+    d.forget_range();
+    d.open_force();
+    out.push(d.shot("06f-no-range", row(super::wheel_setup::RANGE_ROW)));
+    let mut d = Desk::new("indy500");
+    d.force_wheel((0x046d, 0xc294), "Driving Force");
+    d.open_force();
+    out.push(d.shot("06g-unnamed-logitech", row(force)));
 
     let mut d = desk();
     d.start_test();

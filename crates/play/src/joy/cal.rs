@@ -150,6 +150,15 @@ pub enum Step {
     Pedal(RoleKind),
     Lever,
     Gear(u8),
+    /// The wheel steps' own ([`super::wheel_steps`]), ended by Next: the
+    /// wheel held straight; back in the middle after both ends; a quarter
+    /// turn to the left; the range found, further than the cabinets'; a
+    /// button for this.
+    Straight,
+    Middle,
+    Quarter,
+    Range,
+    Press(RoleKind),
     Done(Summary),
     /// It ended with nothing to keep; the text names the device.
     Failed(String),
@@ -172,6 +181,12 @@ pub struct CalStep {
     /// The parts found and passed over so far.
     pub found: Vec<CalPart>,
     pub skipped: Vec<CalPart>,
+    /// The wheel steps' own: Next ends the step, Back has one to go to, why
+    /// Next was not taken, and the degrees the wheel turns.
+    pub next: bool,
+    pub back: bool,
+    pub say: Option<&'static str>,
+    pub turn: Option<u16>,
 }
 
 /// What a part the calibration found is.
@@ -199,6 +214,8 @@ pub enum CalPart {
     Pedal(RoleKind),
     Lever,
     Gear(u8),
+    /// A button the wheel steps ask for.
+    Button(RoleKind),
 }
 
 impl CalPart {
@@ -221,6 +238,7 @@ impl CalPart {
             CalPart::Pedal(_) => "Brake".into(),
             CalPart::Lever => "Handbrake".into(),
             CalPart::Gear(n) => format!("Gear {n}"),
+            CalPart::Button(r) => romset::bindings::profile::role_label(r).unwrap_or_default(),
         }
     }
 
@@ -230,6 +248,7 @@ impl CalPart {
             CalPart::Pedal(r) => Step::Pedal(r),
             CalPart::Lever => Step::Lever,
             CalPart::Gear(n) => Step::Gear(n),
+            CalPart::Button(r) => Step::Press(r),
         }
     }
 }
@@ -246,6 +265,8 @@ pub struct Summary {
     pub skipped: Vec<CalPart>,
     /// It ended because the device was unplugged.
     pub unplugged: bool,
+    /// How far the wheel turns, if that was measured.
+    pub rotation: Option<u16>,
 }
 
 const HANDS_OFF: Duration = Duration::from_secs(1);
@@ -537,6 +558,8 @@ impl Calibration {
                 }
             }
             Step::Done(_) | Step::Failed(_) => progress = 1.0,
+            // (The wheel steps' own.)
+            Step::Straight | Step::Middle | Step::Quarter | Step::Range | Step::Press(_) => {}
         }
         let answered = self.furthest().is_some_and(|f| f.1.abs() >= MOVED) && !matches!(self.step, Step::Gear(_));
         let most = if answered { IDLE * 2 } else { IDLE };
@@ -555,6 +578,10 @@ impl Calibration {
             found: self.found(),
             skipped: self.skipped.clone(),
             step: self.step.clone(),
+            next: false,
+            back: false,
+            say: None,
+            turn: None,
         }
     }
 
@@ -647,6 +674,7 @@ impl Calibration {
             Step::Pedal(_) => "Press the brake pedal to the floor, then let go".into(),
             Step::Lever => "Pull the handbrake all the way, then let go".into(),
             Step::Gear(n) => format!("Put the lever in gear {n}"),
+            Step::Straight | Step::Middle | Step::Quarter | Step::Range | Step::Press(_) => String::new(),
             Step::Done(_) => format!("{} is calibrated", self.name),
             Step::Failed(why) => why.clone(),
         }

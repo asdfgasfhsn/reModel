@@ -503,7 +503,7 @@ link-listen: ## A listening sample for the network sound trim: two Daytona playe
 
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
-wheel-test: ## Steering wheel push test, in the terminal (experimental, Linux): the wheel that steers indy500 moves by itself, small pushes each way, and is asked about; needed once before --wheel-force gives any force (docs/play.md, "Wheel force")
+wheel-test: ## Steering wheel push test, in the terminal (experimental, Linux): the wheel that steers indy500 moves by itself, small pushes each way, and is asked about; needed once before --wheel-force gives any force (docs/wheel-force.md)
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --wheel-force-test
 

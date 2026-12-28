@@ -2,8 +2,8 @@
 
 reModel can push the wheel of `indy500` the way its cabinet did. This page is for players:
 what you should feel, how strong it is, how to stop it and what to do when something is
-wrong. Setting the wheel up as a controller is in `docs/wheels.md`; how it all works inside
-is in [force-feedback.md](force-feedback.md).
+wrong. Setting the wheel up as a controller is in [wheels.md](wheels.md); how it all works
+inside is in [force-feedback.md](force-feedback.md).
 
 **It is experimental and off until you turn it on.** Nobody has yet driven with this version
 on a real wheel. Earlier versions were driven with one G29 on Windows: the walls' kicks were felt and good at 60%
@@ -16,30 +16,68 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
 - A powered wheel moves hard enough to hurt. Thumbs outside the spokes, children and pets
   away, and the power plug or switch within reach.
 - **It works on** Linux (with the Steam Deck) and Windows, with Logitech's G29, G27, G25,
-  DFGT, DFP and older wheels. The G920 and G923 get none yet, nor do direct drive wheels or
-  any wheel reModel does not know. On a Mac everything works but the force.
-- **A G29's switch**: PS3 on Linux and the Steam Deck, PS4 on Windows. Set it before you
-  plug the wheel in.
+  Driving Force GT and Driving Force Pro. The G920 and G923 get none yet (their commands
+  queue, and it is not proven that rumble would stay out of the way), nor do direct drive
+  wheels or any wheel reModel does not know. On a Mac everything works but the force.
+- **Older Logitech wheels** that show themselves as 046d:c294 get none: every Logitech wheel
+  starts with that id, so it does not say which one it is
+  ([what to try](wheels.md#when-it-is-not-recognised)).
+- **A G29's switch** (behind its lights): PS3 on Linux and the Steam Deck, PS4 on Windows.
+  Set it before you plug the wheel in. (With the switch at PS4 one Windows PC shows the wheel
+  as 046d:c24f, not c260: both are accepted there.)
 - Two connected wheels of the same model get no force: unplug one.
-- **For the first try**, in this order:
-  1. On the Wheel force page (below) set **Strength** to 20 or 25%, before the test. The test keeps it.
-  2. Turn **Wheel force** on and do the test. Its pushes start at 15% of what the wheel can do and go up to 35%
-     if it does not move, **whatever Strength says**. Hands clear of the spokes, one of them near the plug.
-  3. When it has passed, force is on: check that Strength still says what you set.
-  4. In the race, turn the wheel a little, then let go of it at the middle: it should stay there.
-  5. Weave a little and let go: it should come to rest, or stay where it is. **It may swing until you hold it.** If
-     it does, lower Strength.
-  6. Only then raise Strength, by 5 at a time, and try steps 4 and 5 again each time.
 
-  At 20 to 25% you may feel little or nothing. That is all right: this step is a safety check, that nothing pulls the wrong
-  way or swings. By calculation the pull becomes clearer from about 35 to 50%.
-- Tell reModel how far your wheel turns (its setup asks): the force goes by it.
+## The first try, in order
 
-## Turning it on
+1. **Set the wheel up**, its turning range too: [wheels.md](wheels.md), **Set up fully**. (**Play
+   now** leaves the range out. **Settings > Controls > Wheel force > Measure the turning range**
+   is that one step alone.) The pull to the middle is worked out from where the wheel is, so with
+   a wrong range it is wrong too: there is no force and no test until reModel has measured the
+   range, or read it from the wheel's driver (Linux). A number you type in is not enough. If your
+   wheel had force in an earlier version, it is asked for this one step and keeps the test it
+   passed, unless the steering was reversed in reModel: then the test is asked for too ([turning range](wheels.md#turning-range)).
+2. Open **Settings > Controls > Wheel force** and set **Strength** to 20 or 25%, before the test.
+   The test keeps it.
+3. Turn **Wheel force** on and do the [test](#the-test). Its pushes start at 15% of what the wheel
+   can do and go up to 35% if it does not move, **whatever Strength says**. Hands clear of the
+   spokes, one of them near the plug.
+4. When it has passed, force is on: check that Strength still says what you set.
+5. In the race, turn the wheel a little, then let go of it at the middle: it should stay there.
+6. Weave a little and let go: it should come to rest, or stay where it is. **It may swing until you
+   hold it.** If it does, lower Strength.
+7. Only then raise Strength, by 5 at a time, and try steps 5 and 6 again each time.
 
-Settings > Controls > **Wheel force**. The first time a short test runs: the wheel is
-pushed once each way and you say which way it went; then you choose a key or button that
-stops the force, and the strength. Hands on the wheel, loosely.
+At 20 to 25% you may feel little or nothing. That is all right: this is a safety check, that
+nothing pulls the wrong way or swings. By calculation the pull becomes clearer from about 35 to
+50%.
+
+## The test
+
+It runs the first time you turn **Wheel force** on, and from **Test the direction** later. Hands on
+the wheel, loosely, thumbs clear of the spokes. It is passed, and force is on, **as soon as the wheel's two directions are found**:
+after that only **Turn it off** turns it off. Leaving before then leaves force off.
+
+1. **Before you start**: what to check, then **Go on**.
+2. **Direction**: the wheel pushes once each way, three seconds after a warning. Say which
+   way it went: press the left or right arrow or use the buttons on screen, or (not on
+   Windows) turn the wheel that way and hold it: a turn made after the question, from near
+   the middle. A turn against what the wheel was seen to do pushes again.
+   A push that hardly moved the wheel (under 5 degrees) is followed by a stronger one (15,
+   25, then 35%), whether you press **Push again**, a button on the wheel or **I felt
+   nothing**. A push that moved it is repeated at its own strength. A push that could not be
+   sent is repeated, not asked about. If the wheel never moves, the test ends and says what
+   to check.
+3. **Stop key**: force is now on, and F10 stops it. The wheel pushes to the left at the
+   strength that moved it, for ten seconds at most: press F10, or a key or wheel button you
+   would rather use. **Next** keeps F10. If the game already uses what you press, you are
+   asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work the menus and
+   are not taken.
+4. **Strength**: **Try it** pushes each way at the strength chosen, but never over 35%, the
+   test's strongest push. F10 ends a push here without turning force off. **Keep it on**
+   closes the test.
+
+On Linux the wheel alone can answer the test's questions, but it cannot open the page or
+press the screens' own buttons: for those use a gamepad, the keyboard or the mouse.
 
 The test is there for your safety. If reModel had left and right the wrong way round, a pull
 to the middle would become a push to the end. So no game plays any force until it is
@@ -63,7 +101,8 @@ at the pedals or buttons all force ends after a minute.
 ## How strong
 
 **Strength** is the most the wheel is ever pushed with, as a part of what it can do. It
-starts at 50% and goes to 60%. The wall and the road stay under it: at 50%, on a wheel held still, they are a
+starts at 50% and goes to 60%; one you set yourself, before the test too, is kept when you
+test again. The wall and the road stay under it: at 50%, on a wheel held still, they are a
 fifth to a quarter or so of what the wheel can do. Turning it quickly adds to that: a brake
 against the movement, more the faster you turn.
 
@@ -93,7 +132,7 @@ systems describe it; it has not been tried on a wheel.)
 
 **No force at all.** The Wheel force page and the pause menu say why. Usually: the race has
 not started yet, the wheel has not been turned since it did, it was stopped with F10, or
-the test has not been passed. On Linux, "not allowed" means you should log in at the
+the turning range has not been measured or the test not passed. On Linux, "not allowed" means you should log in at the
 computer itself and plug the wheel in again.
 
 **Walls are felt, but no pull to the middle.** It is weaker than your wheel's own friction. Tell us at which Strength.
@@ -109,8 +148,9 @@ Do the test again, answering **I felt nothing** if you did, and raise Strength.
 
 **It stopped after the wheel ran out to one side twice.** The force stays off until you turn it on again (pause, then
 **Wheel force**) or start the next game. If the wheel pulls away from the middle, left and right are the wrong way
-round: do the test again, on the Wheel force page. If it does not, turn the force on and drive on: now and then hard
-weaving, or a quick turn far past the game's lock, looks the same. (After "reverse steering" was changed the test is asked for at once.)
+round: do the test again, on the Wheel force page (stopping does not take back the test you passed). If it does not, turn
+the force on and drive on: now and then hard weaving, or a quick turn far past the game's lock, looks the same. (Turn the
+steering round in the settings, or give it another axis, and the test is asked for at once.)
 
 **The wheel swings when you let go.** Hold it. Then lower Strength, and send us a report.
 
@@ -125,18 +165,53 @@ turns it off while it plays and back on afterwards. On Windows it can only ask: 
 software may keep it, or it may need its slider moved in G HUB or the wheel plugged in
 again.
 
-**On Windows, no force with G HUB closed (or open).** We do not know yet whether Logitech's
-software has to run. Try the other way, and tell us.
-
 **Send a report either way**: Settings > System > Report a problem. `play.log` has lines
-starting `wheel force` with what your wheel offered, what the test sent and saw, and
-whether the force had to be reduced.
+starting `wheel force` with the wheel's ids, what it offered, what the test sent and saw (even
+with force left off), each error's code and why the force was cut, if it was. In a game,
+`wheel force   game:` lines say whether force is on, what it waits for, and when the first
+force was sent; each time force ends, a `pace` line says how long the wheel's commands took.
+
+## On Windows
+
+Hardly anyone has tried it. Keep a hand near the wheel's power plug or switch, try F10
+first and then your stop button.
+
+- The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
+  may not move at 15%, and one G29 needed more than 20%. The test does not try the pull to
+  the middle: hands on the wheel in your first race.
+- reModel takes the wheel for itself (DirectInput, exclusive) once a force is to play and
+  its window is in front, and gives it back when you pause, stop, leave or switch away.
+- It asks the wheel's own centring off while it has it, and asks for it back when you leave
+  the game or the test. That is only asking: it may pull before, during or after, the wheel
+  may need plugging in again, or its centring slider moved in G HUB. If reModel is killed it
+  may stay off until reModel next starts.
+- If reModel crashes or is ended while the wheel is pushing, the push should end within about
+  a third of a second: Microsoft documents that such a force stops when its time is up.
+  **This has not been tried on a real wheel.**
+- Force stops until reModel is restarted, and says why, if the steering stops arriving once
+  the wheel is taken or if its position cannot be read.
+- Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says a
+  G29 on a PC is meant to be used at PS4 with it. We do not know whether force works without
+  it, whether it holds the wheel so that reModel cannot take it, or whether its own settings
+  (strength, centring spring) add to or override what reModel sends. If force does not work,
+  try with it closed and then open, and tell us.
+- There is no terminal test: use the page.
 
 ## For the terminal
 
 On Linux `remodel-play --wheel-force-test` (`make wheel-test`) runs the test,
-`--wheel-force off|on` overrides the setting for one run, and `--ff-log FILE` writes what
-the wheel was sent. Settings are kept for each wheel model in `devices.txt`: `wheel_force`,
-`wheel_strength` (0 to 60), `wheel_min` (the smallest force, 0 to 15, found by the test) and
-`wheel_stop`. `wheel_centring` of earlier versions is no longer used: the pull to the
-middle is the board's own now, and Strength sets it with the rest.
+`--wheel-force off|on` overrides the wheel's setting for one run (it does not stand in for
+the range or the test), and `--ff-log FILE` adds what the wheel was sent to each line: attach
+it to a report. Settings are kept for each wheel model in `devices.txt`:
+
+| Line | What |
+|---|---|
+| `wheel_force = on` | turned on |
+| `wheel_strength = 0..60` | percent of the wheel's full force; beside it `wheel_strength_auto = yes` when reModel chose it, `no` when you did (neither: an earlier version wrote it) |
+| `wheel_min = 0..15` | the smallest force, percent: the test sets it to where the wheel begins to move |
+| `wheel_stop` | the stop key or button |
+| `wheel_tested`, `wheel_tested_reversed`, `wheel_invert` | the test writes them: passed, with the steering reversed in reModel or not, and whether the wheel's forces go the other way |
+| `rotation`, `rotation_measured` | the turning range ([play.md](play.md#wheels-pedals-and-other-devices)) |
+
+`wheel_centring` of earlier versions is no longer used: the pull to the middle is the board's
+own now, and Strength sets it with the rest.

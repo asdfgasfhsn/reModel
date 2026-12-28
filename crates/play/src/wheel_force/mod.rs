@@ -19,6 +19,7 @@ mod feel;
 mod guard;
 mod output;
 mod push_test;
+mod range_gate;
 #[cfg(test)]
 mod ride_tests;
 pub mod run;
@@ -31,12 +32,14 @@ pub(crate) mod tests;
 #[cfg(all(test, target_os = "linux"))]
 mod virtual_tests;
 
+pub use backend::of_range;
 pub use backend::{Backend, Caps};
 pub use cli::{run_cli, FLAG as TEST_FLAG};
 pub use device::{classify, classify_on, Driver, Refusal, Saved, Stop};
 pub use engine::{Cause, Limits, State, PULSE_FIRST, PULSE_MAX};
 pub use output::stop_all;
 pub use push_test::Side;
+pub use range_gate::{range_unknown, RANGE_TEXT};
 pub use run::{Push, Seen as Saw, Stage, WARNING};
 pub use screens::{Ended, Offer, Why};
 
@@ -138,8 +141,7 @@ impl Steering {
     /// [`crate::joy::Joy::axis`] has the game's wheel: a wheel whose turn is
     /// not known is the game's lock and no more.
     pub fn steps(&self) -> f32 {
-        let lock = f32::from(self.lock.max(1));
-        feel::LOCK_STEPS * (self.rotation.map_or(lock, f32::from) / lock).max(1.0)
+        feel::LOCK_STEPS * crate::joy::range::scale(self.rotation, self.lock)
     }
 
     fn turned(&self, unknown: u16) -> Option<f32> {
@@ -274,6 +276,9 @@ fn allowed(cli: Option<bool>, s: &Steering) -> Result<Driver, Option<String>> {
     }
     if s.not_x(cfg!(windows)) {
         return Err(Some(NOT_X.into()));
+    }
+    if range_unknown(s) {
+        return Err(Some(RANGE_TEXT.into()));
     }
     if !s.saved.tested {
         return Err(Some("do the test first: Settings > Controls > Wheel force".into()));

@@ -93,6 +93,7 @@ impl Driver {
 }
 
 const LOGITECH: u16 = 0x046d;
+const THRUSTMASTER: u16 = 0x044f;
 const MOZA: u16 = 0x346e;
 
 /// Why a wheel model gets no force.
@@ -103,6 +104,9 @@ pub enum Refusal {
     /// A G29 with its switch at PS4.
     Switch,
     DirectDrive,
+    /// An id wheels have only until their driver wakes them: it may be any
+    /// model.
+    StartingUp,
     Unknown,
 }
 
@@ -112,6 +116,7 @@ impl std::fmt::Display for Refusal {
             Refusal::Queued => "the G920 and G923 get no force yet: rumble commands might run beside the force",
             Refusal::Switch => "set the switch behind the lights to PS3 and plug the wheel in again",
             Refusal::DirectDrive => "direct drive wheels get no force yet",
+            Refusal::StartingUp => "the wheel is not woken by its driver yet, so its model is not known",
             Refusal::Unknown => "reModel does not know this wheel; it may be direct drive, which gets no force yet",
         })
     }
@@ -129,13 +134,16 @@ pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, Refusal> {
 pub fn classify_on(usb: Option<(u16, u16)>, windows: bool) -> Result<Driver, Refusal> {
     match usb {
         Some((LOGITECH, 0xc260)) if windows => Ok(Driver::Logitech),
-        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
+        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298)) => Ok(Driver::Logitech),
         // (G920 and G923: they queue commands, and it is not proven that
         // the rumble thread stays out of the way. And before they are ever
         // allowed: renewals restart the 17 ms gap on that path, so one step
         // can reach 0.32 of full. Fix that first.)
         Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => Err(Refusal::Queued),
         Some((LOGITECH, 0xc260)) => Err(Refusal::Switch),
+        Some((LOGITECH, 0xc294 | 0xc261 | 0xc26d) | (THRUSTMASTER, 0xb65d | 0xb664 | 0xb691)) => {
+            Err(Refusal::StartingUp)
+        }
         Some((MOZA, _)) => Err(Refusal::DirectDrive),
         _ => Err(Refusal::Unknown),
     }

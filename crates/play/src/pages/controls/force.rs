@@ -87,6 +87,8 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
         }
     } else if !saved.tested {
         "Off: not tested"
+    } else if status.refusal.as_deref() == Some(crate::wheel_force::RANGE_TEXT) {
+        "Off: range not measured"
     } else if status.failed.is_some() {
         "Not opened"
     } else if status.refusal.is_some() && saved == status.saved {
@@ -111,6 +113,9 @@ pub fn row(v: &View) -> Option<Row> {
     }
     let value = match &here.wheel {
         None => "Not connected",
+        Some(w) if here.saved.on && here.saved.tested && crate::wheel_force::range_unknown(w) => {
+            "Off · measure the range"
+        }
         Some(_) if here.saved.on && here.saved.tested => "On",
         Some(_) => "Off · experimental",
     };
@@ -119,6 +124,23 @@ pub fn row(v: &View) -> Option<Row> {
     let mut row = Row::link(ROW, "Wheel force", value).help(help);
     row.scope_line = Some(scope(v.force.system()));
     Some(row)
+}
+
+/// The Logitech id that every wheel of theirs starts with, and some keep.
+const LOGITECH_ANY: (u16, u16) = (0x046d, 0xc294);
+
+/// What such a wheel's page says.
+fn unnamed_logitech(os: &str) -> (String, String, String) {
+    let try_this =
+        if os == "windows" { "install Logitech's software, then plug it in again" } else { "plug it in again" };
+    (
+        "Which Logitech wheel is not known".into(),
+        "No force: model not known".into(),
+        format!(
+            "It shows the id all Logitech wheels start with, so its strength is unknown. Steering and pedals work. A \
+             G25, G27 or Driving Force GT or Pro: {try_this}. Older ones get no force."
+        ),
+    )
 }
 
 /// The words for a wheel that can have none: the row's, the status' and the
@@ -149,6 +171,12 @@ fn refused(why: &Why, os: &str) -> (String, String, String) {
             "These wheels take commands in a queue, and it is not yet proven that rumble stays out of the way of the \
              force.",
         ),
+        Why::Model(Refusal::StartingUp) => (
+            "The wheel is still starting up",
+            "Model not known yet",
+            "The wheel shows an id that many models start with. A newer one changes it once its driver is ready: wait \
+             a little, or plug it in again. A wheel that keeps this id gets no force.",
+        ),
         Why::Model(Refusal::DirectDrive | Refusal::Unknown) => (
             "Not for direct drive wheels yet",
             "Direct drive: not supported yet",
@@ -164,6 +192,12 @@ fn refused(why: &Why, os: &str) -> (String, String, String) {
             "Set up the steering first",
             "Steering not measured",
             "The test needs to know where the wheel's centre is. Go back and set the wheel up.",
+        ),
+        Why::Range => (
+            "Measure the turning range first",
+            "Waits for the turning range",
+            "The pull to the middle is worked out from how far the wheel is turned, so with a wrong range it is \
+             wrong too. One quarter turn measures it. A test passed before is kept.",
         ),
         Why::NotX => (
             "Not with this steering axis",
@@ -190,7 +224,7 @@ fn refused(why: &Why, os: &str) -> (String, String, String) {
 
 fn kind(offer: &Offer) -> Option<&'static str> {
     match offer {
-        Offer::Ready(_) | Offer::Not(Why::Model(Refusal::Switch)) => Some("Wheel · gear or belt drive"),
+        Offer::Ready(_) | Offer::Not(Why::Range | Why::Model(Refusal::Switch)) => Some("Wheel · gear or belt drive"),
         Offer::Not(Why::Model(Refusal::DirectDrive)) => Some("Wheel · direct drive"),
         _ => None,
     }
@@ -239,12 +273,18 @@ impl Controls {
         let force = if matches!(offer, Offer::Not(_) | Offer::NotConnected) { 0.0 } else { status.force };
         p.meters = Some(meter(force));
         if let Offer::Not(why) = offer {
-            let (short, state, help) = refused(why, v.force.system());
+            let usb = here.wheel.as_ref().and_then(|w| w.usb);
+            let unnamed = matches!(why, Why::Model(_)) && usb == Some(LOGITECH_ANY);
+            let (short, state, help) =
+                if unnamed { unnamed_logitech(v.force.system()) } else { refused(why, v.force.system()) };
             let mut row = Row::switch(ROW, "Wheel force", ["Off", "On"], 0).unavailable(&short).help(&help);
             row.scope_line = Some(scope(v.force.system()));
             let mut state_row = Row::info(STATUS, "Status", &state).help(&help);
             state_row.scope_line = Some(scope(v.force.system()));
             p.groups.push(Group::new("Force", vec![Entry::Row(row), Entry::Row(state_row)]));
+            if *why == Why::Range {
+                p.groups.push(Group::new("First", vec![Entry::Row(super::wheel_setup::range_link(v, here.key))]));
+            }
             return;
         }
         let away = *offer == Offer::NotConnected;
@@ -539,6 +579,7 @@ impl Controls {
                 Ended::Unplugged if on => toast("wheel", "Unplugged:", "wheel force stays on for when it is back"),
                 Ended::Unplugged => toast("wheel", "Stopped:", "the wheel was unplugged. Wheel force is off"),
                 Ended::Twins => toast("wheel", "Stopped:", "two wheels of this kind are connected"),
+                Ended::Range => toast("wheel", "Stopped:", "its turning range has to be measured first"),
                 Ended::Stopped if v.force.stopped() => {
                     toast("wheel", "Stopped:", "wheel force is off until you turn it on again")
                 }
