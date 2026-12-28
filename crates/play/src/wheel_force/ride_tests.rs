@@ -681,7 +681,7 @@ impl Feet {
                 _ => 0.0,
             };
         }
-        self.part % 2 == 0
+        self.part.is_multiple_of(2)
     }
 }
 
