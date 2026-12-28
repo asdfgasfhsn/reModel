@@ -298,6 +298,38 @@ fn played_back_inputs_open_no_wheel() {
     assert_eq!(opens.load(Ordering::SeqCst), 0);
 }
 
+/// Off after swinging again and again: Wheel force in the pause menu has it
+/// back, as the notice says, and so has the next game.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn after_swinging_too_often_the_player_can_turn_it_on_again() {
+    let (mut f, _) = counted(None);
+    f.open = Box::new(|_, _| Box::new(|| Ok(Box::new(Recorder::new()) as Box<dyn Backend>)));
+    f.focus(true);
+    f.start();
+    let mut n = 0;
+    let mut until = |f: &mut Force, what: &str, is: &dyn Fn(&Force) -> bool| {
+        for _ in 0..400 {
+            n += 1;
+            f.frame(n, told(&[0x35]), (true, true), Some(&steering(READY)));
+            if is(f) {
+                return;
+            }
+            std::thread::sleep(5 * MS);
+        }
+        panic!("never {what}: {:?}", f.status().state);
+    };
+    for again in [Force::resume, Force::start] {
+        until(&mut f, "open", &|f| f.status().state == State::Waiting);
+        f.tell(|i| i.held = Some(Cause::Swings));
+        until(&mut f, "held", &|f| f.stopped());
+        assert!(f.take_notice().is_some_and(|t| t.contains("pause, then Wheel force")));
+        again(&mut f);
+        assert!(!f.stopped());
+    }
+    until(&mut f, "open again", &|f| f.status().state == State::Waiting);
+}
+
 /// Finding 8: only the axis that is read is steered by.
 #[test]
 fn windows_reads_the_first_axis_only() {
@@ -306,6 +338,8 @@ fn windows_reads_the_first_axis_only() {
         ..steering(READY)
     };
     assert!(on(1).not_x(true) && !on(0).not_x(true) && !on(1).not_x(false));
+    // (Which one is not known.)
+    assert!(Steering { axis: None, ..steering(READY) }.not_x(true));
 }
 
 /// Finding 9: ticks so slow that the guard's times are wrong: no force, and
@@ -327,8 +361,30 @@ fn slow_ticks_give_no_force() {
     assert!(run(4, 500).push < -0.05);
     assert!(run(8, 250).push < -0.05);
     let slow = run(20, 150);
-    assert!(!slow.on && slow.push == 0.0, "{slow:?}");
-    assert!(run(4, 800).push < -0.05);
+    assert_eq!(slow, Command { state: State::Stopped(Cause::Slow), ..Command::default() });
+    // (Without the force the ticks may be quick again: it must not come and go.)
+    assert!(!run(4, 800).on);
+}
+
+/// A pause lets it try again.
+#[test]
+fn after_slow_ticks_a_pause_tries_again() {
+    let (mut now, mut e) = (Instant::now(), Engine::new(Tune::default()));
+    let mut run = |ms: u32, times: u32, paused: bool| {
+        let mut last = Command::default();
+        for i in 0..times {
+            now += ms * MS;
+            let board = told(&[0x35]);
+            let wheel = Some(if i == 0 { 0.0 } else { 40.0 });
+            e.frame(Frame { at: now, board, wheel, steps: STEPS, driven: true, present: true });
+            e.paused = paused;
+            last = e.tick(now, Some(0.1 + (i % 2) as f32 * 0.001));
+        }
+        last
+    };
+    assert!(!run(20, 150, false).on);
+    run(4, 10, true);
+    assert!(run(4, 500, false).push < -0.05);
 }
 
 /// A `Force` whose opens are counted and fail.
@@ -1396,7 +1452,8 @@ fn through(script: &str, frames: u64, mut each: impl FnMut(u64, &[u8], &Command)
         for _ in 0..4 {
             ms += TICK_MS;
             let now = start + Duration::from_millis(ms);
-            let wheel = Some(if n < 10 { 0.0 } else { 10.0 });
+            // (Moved a hair each second: quite still, it would be [`super::guard`]'s.)
+            let wheel = Some(if n < 10 { 0.0 } else { 10.0 + (n / 60 % 2) as f32 * 0.3 });
             engine.frame(Frame { at: now, board, wheel, steps: STEPS, driven, present: true });
             each(n, cmds, &engine.tick(now, wheel.map(|w| w / HALF_TURN)));
         }

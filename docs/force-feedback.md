@@ -916,7 +916,8 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   sends.
 - If DirectInput cannot read the wheel's position for 1 s, off until restart.
 - Only its X axis is read, so a wheel that steers by another axis than its first gets no force. That the first
-  axis reModel numbers is X on every wheel is unconfirmed.
+  axis reModel numbers is X on every wheel is unconfirmed: the one Windows listing of a real wheel we have, a Moza's, fits; there is none
+  of a G29.
 - Steering check: DirectInput's own reading of the axis is compared with the steering
   reModel reads (`gilrs`, Windows.Gaming.Input). If the first turns a tenth of its half
   range while the second stays exactly where it was for half a second, the wheel is
@@ -1100,7 +1101,7 @@ What waiting for calm means: a wheel let go swings on without force until its ow
 and then the force fades in where it lies. If it swings up again it is cut again, and the third time the
 force stays off.
 
-Around it: ticks more than 10 ms apart on average over about a second give no force, since the guard's times would be wrong;
+Around it: ticks more than 10 ms apart on average over about a second give no force until a pause, since the guard's times would be wrong;
 after the computer slept (Linux) the wheel has to be turned again; inputs from `--input`, `--replay`,
 `--joy-replay` or `--nav` open no wheel; the cap is held once more in the last step before the device
 (`sender.rs`), where a force that is no number is none.

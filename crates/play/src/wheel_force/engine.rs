@@ -173,6 +173,9 @@ pub struct Engine {
     ticked: Option<Instant>,
     /// How far apart the ticks are of late, seconds.
     apart: f32,
+    /// Too far: no force until a pause. (The writes may be what takes the time:
+    /// without them it would be quick again, and the force come and go.)
+    slow: bool,
     /// How far the force has faded as nobody is there, 0 to 1.
     away: f32,
     feel: Feel,
@@ -246,8 +249,11 @@ impl Engine {
             }
             None => TICK_MOST,
         };
-        let slow = self.apart > TICK_MOST.as_secs_f32();
-        let stop = self.held.or(self.unfocused.then_some(Cause::Focus)).or(slow.then_some(Cause::Slow));
+        if self.paused {
+            (self.slow, self.apart) = (false, 0.0);
+        }
+        self.slow |= self.apart > TICK_MOST.as_secs_f32();
+        let stop = self.held.or(self.unfocused.then_some(Cause::Focus)).or(self.slow.then_some(Cause::Slow));
         if let Some(c) = stop {
             (self.pulse, self.hold, self.holding) = (None, None, None);
             return self.stop(State::Stopped(c));

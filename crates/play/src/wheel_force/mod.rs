@@ -122,7 +122,7 @@ impl Steering {
     /// this wheel steers by another: its force could not be watched. (That
     /// number 0 is X on every wheel is unconfirmed.)
     fn not_x(&self, windows: bool) -> bool {
-        windows && self.axis.is_some_and(|a| a.code != 0)
+        windows && self.axis.is_none_or(|a| a.code != 0)
     }
 
     pub fn degrees(&self) -> Option<f32> {
@@ -435,6 +435,8 @@ struct Playing {
     /// Why the force was cut a frame ago, and what was put on screen of that.
     cut: Option<Cut>,
     cuts_told: [bool; 3],
+    /// The ticks were too slow, and it was said.
+    slow: bool,
     /// The wheel and its stop input, as of the last frame.
     wheel: Option<(usize, Stop)>,
     /// What the log last said of this game's force, and whether its first
@@ -787,8 +789,13 @@ impl Force {
                         *notice = Some(text.into());
                         run::note(&format!("game: {text}"));
                     }
-                    if let State::Stopped(c @ (Cause::Runaway | Cause::Swings | Cause::Key)) = r.state {
+                    if let State::Stopped(c @ (Cause::Runaway | Cause::Swings | Cause::Slow | Cause::Key)) = r.state {
                         said = Some(format!("stopped: {}", c.text()));
+                    }
+                    if r.state == State::Stopped(Cause::Slow) && !std::mem::replace(&mut p.slow, true) {
+                        let text = "Wheel force off: the computer is too slow to watch the wheel. A pause tries again.";
+                        *notice = Some(text.into());
+                        run::note(&format!("game: {text}"));
                     }
                     if r.state == State::Stopped(Cause::Runaway) && p.stopped.is_none() {
                         p.stopped = Some(Cause::Runaway);
@@ -840,6 +847,9 @@ impl Force {
                     (false, true) => "waits for the wheel to be turned",
                     (true, false) => "waits for the race to run",
                     (true, true) if r.state == State::Stopped(Cause::Focus) => "waits for the window to be in front",
+                    (true, true) if r.state == State::Stopped(Cause::Slow) => {
+                        "off until a pause, the ticks were too slow"
+                    }
                     (true, true) => "ready",
                 };
                 let floor = match tune.min {

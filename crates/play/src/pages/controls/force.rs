@@ -282,6 +282,8 @@ impl Controls {
             "Off until reModel is restarted".into()
         } else if status.state == State::Stopped(Cause::Runaway) {
             "Stopped: it pulled to one side".into()
+        } else if status.state == State::Stopped(Cause::Slow) {
+            "Off: the computer is too slow".into()
         } else if status.failed.is_some() {
             "Not opened".into()
         } else if let Some(why) = status.cut {

@@ -21,8 +21,9 @@ a description of the cabinet's board that is second-hand and unconfirmed, and fr
 - Two connected wheels of the same model get no force: unplug one.
 - **For the first try**: set Strength to 20 or 25%. Keep your hands clear of the spokes and one of
   them near the plug. Check the direction first, in the test. In the race let go of the wheel at the middle: it
-  should stay there. Then weave for a minute and let go again: it should come to rest, or the
-  force should fade out. Only then raise Strength.
+  should stay there. Then weave for a minute: the force fades out within
+  seconds, as it should ("Wheel force faded out", below). Hold the wheel still for a moment, let the force fade back in, turn
+  the wheel a quarter and let go: it should come to rest, or the force fade out. Only then raise Strength.
 - Tell reModel how far your wheel turns (its setup asks): the force goes by it.
 
 ## Turning it on
@@ -47,7 +48,7 @@ passed, and it has to be done again if that ever seems to have happened.
 | Touching a wall | a push away from it for as long as you touch it, about as strong as the road's pull at its most |
 
 **If you weave from side to side the force can fade out**, and hard weaving will turn it off. reModel cannot
-tell your hands from a wheel that swings by itself, and rather stops once too often ("It faded out", below). In
+tell your hands from a wheel that swings by itself, and rather stops once too often ("Wheel force faded out", below). In
 calculations a normal driver loses it for a few seconds every minute or two.
 
 ## How strong
