@@ -65,9 +65,6 @@ type Says = fn(u64) -> &'static [u8];
 fn road(_: u64) -> &'static [u8] {
     &[0x35]
 }
-fn stands(_: u64) -> &'static [u8] {
-    &[0x30]
-}
 /// As in a race: one byte a frame; standing at first, with a wall or grass
 /// every few seconds.
 fn race(frame: u64) -> &'static [u8] {

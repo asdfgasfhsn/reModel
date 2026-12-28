@@ -45,7 +45,7 @@ pub(super) struct Facts {
     pub waiting: Option<u32>,
     /// The thumbnails that are loaded.
     pub pictures: [bool; SLOTS as usize],
-    /// The stop key holds the wheel's force off.
+    /// The wheel's force is held off until it is turned on again.
     pub stopped: bool,
     /// What the game's wheel force is doing otherwise.
     pub wheel: Option<String>,

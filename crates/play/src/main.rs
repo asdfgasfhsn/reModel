@@ -3340,6 +3340,7 @@ impl Play {
                     Err(e) => eprintln!("catalogue: {}: {e}; not observing", st.dir.display()),
                 }
             }
+            self.menu.pages.wheel.next_game();
             self.ff_start(&mut s, &values);
             if self.opts.perf_log || self.rec.is_some() {
                 // The report's header: what the machine and settings are,

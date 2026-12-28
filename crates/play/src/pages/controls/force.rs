@@ -74,8 +74,6 @@ pub fn paused(force: &crate::wheel_force::Force) -> Option<String> {
     let saved = force.here().map_or(status.saved, |h| h.saved);
     let text = if force.held_off() {
         "Off until restart"
-    } else if status.held == Some(Cause::Runaway) {
-        "Stopped: ran to one side"
     } else if force.cli == Some(false) {
         "Off for this run"
     } else if force.cli != Some(true) && !saved.on {

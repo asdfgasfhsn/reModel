@@ -1078,14 +1078,17 @@ sixth of the strength behaves as 8% does; a rise of the whole strength in 30 ms 
 out through the same constant force as the kicks, on Linux and on Windows; nothing depends on a spring effect or on the
 wheel's autocentre.
 
-| Strength | Smallest force | 5 degrees out | 10 | 20 and more | A wall (`0x57`) |
+| Strength | Smallest force | 5 degrees out | 10 | 20 and more | A wall's hit (`0x54`) |
 |--:|--:|--:|--:|--:|--:|
-| 30% | 0 | 3.1% | 6.2% | 12.3% | 16.2% |
-| 30% | 15% (10% used) | 12.1% | 14.1% | 18.2% | 20.8% |
-| 50% | 0 | 5.2% | 10.3% | 20.5% | 27.0% |
-| 50% | 15% | 18.6% | 22.2% | 29.4% | 33.9% |
-| 60% | 0 | 6.2% | 12.4% | 24.7% | 32.4% |
-| 60% | 15% | 19.7% | 24.3% | 33.5% | 39.3% |
+| 30% | 0 | 3.1% | 6.2% | 12.3% | 10.5% |
+| 30% | 15% (10% used) | 12.1% | 14.1% | 18.2% | 17.0% |
+| 50% | 0 | 5.2% | 10.3% | 20.5% | 17.5% |
+| 50% | 15% | 18.6% | 22.2% | 29.4% | 27.2% |
+| 60% | 0 | 6.2% | 12.4% | 24.7% | 21.0% |
+| 60% | 15% | 19.7% | 24.3% | 33.5% | 30.7% |
+
+**Kicks are weaker than in the releases before the board model**, which sent 4/7 of the strength for `0x54`: 34.3% at 60% strength
+(now 21.0%), 40.7% with a smallest force of 15% (now 30.7%). What was felt as good was that.
 
 A wheel that stands still at 15% therefore feels no pull at 30% strength until some 10 degrees out, and without
 the smallest force none at all there. Standing (`0x30`) it is 4.8% at 50% strength, 17.4% with the smallest force.
@@ -1131,7 +1134,7 @@ in the last step before the device (`sender.rs`), where a force that is no numbe
 `ride_tests.rs`, `make wheel-sim`: the whole engine on made-up wheels (0.012 to 0.12 kg m2, 1.2 to 8 Nm, 10 to
 100 ms late, friction 0 to 15%, drag, a dead zone, fine and coarse readings, 270 and 900
 degrees). **Made-up wheels and made-up drivers only: none of this was tried on a real one.** The limits were set
-first and were not moved. The rule's numbers were settled on the first set; the second has other seeds, strengths and floors.
+first and were not moved; "near the end" was "anywhere but beyond the lock" while the guard also cut a reading that did not change. The rule's numbers were settled on the first set; the second has other seeds, strengths and floors.
 
 | | Limit | First set | Second set |
 |---|---|---|---|

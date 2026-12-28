@@ -600,10 +600,14 @@ fn after_a_runaway_the_player_or_the_next_game_has_it_back() {
         f.frame(n, told(&[0x54]), (true, true), Some(&steering(READY)));
         opens.load(Ordering::SeqCst) > before
     };
-    for again in [Force::resume as fn(&mut Force), Force::start] {
+    for again in [Force::resume as fn(&mut Force), Force::next_game] {
         f.start();
         f.held = Some(Cause::Runaway);
         assert!(!opened(&mut f) && f.stopped() && !f.held_off());
+        // (As when the rumble setting changes.)
+        f.leave();
+        f.start();
+        assert!(!opened(&mut f) && f.stopped());
         again(&mut f);
         assert!(opened(&mut f) && !f.stopped() && f.status().held.is_none());
     }

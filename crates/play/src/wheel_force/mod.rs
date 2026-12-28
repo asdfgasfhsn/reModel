@@ -518,10 +518,12 @@ impl Force {
     /// A game that has wheel force started (not a preview, a link or a
     /// network game, or `--fast`).
     pub fn start(&mut self) {
-        if self.held == Some(Cause::Runaway) {
-            self.held = None;
-        }
         self.playing = Some(Playing::default());
+    }
+
+    /// Another game: a runaway in the last one holds the force off no longer.
+    pub fn next_game(&mut self) {
+        self.held = self.held.filter(|&c| c != Cause::Runaway);
     }
 
     /// The game was left: stop, restore and close.
