@@ -103,11 +103,19 @@ pub trait SignalPort {
     /// `len` bytes of the game's memory at `addr`, if that range lies in
     /// memory the game keeps its variables in.
     fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]>;
-    /// The output lines the game last wrote (the lamps and motors it
-    /// drives), one byte each, in the board's own numbering.
-    fn signal_outputs(&self) -> &[u8];
+    /// The output register `reg` as the game last wrote it (the lamps and
+    /// motors it drives), in the board's own numbering; None where the
+    /// board has no such register.
+    fn signal_output(&self, reg: usize) -> Option<u8>;
     /// The player's controls.
     fn signal_controls(&self) -> ControlSignals;
+    /// The game's words are big-endian, most significant byte first, as on
+    /// a board whose memory is big-endian; false, the default: little-endian,
+    /// as on Model 2. A table's reader turns each word it reads by this, so
+    /// a table is written in the board's own addresses and widths.
+    fn big_endian(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
