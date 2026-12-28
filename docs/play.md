@@ -2727,8 +2727,8 @@ in `crates/play/src/launcher/players.rs`, the one-cabinet routing in
 `cabinet.rs`). A seat is only ever held by one device, and a device by one
 seat.
 
-- The keyboard starts in P1. A gamepad is told apart by its name and gilrs'
-  UUID, and a **known pad returns to the seat it had** when it is connected
+- The keyboard starts in P1. A gamepad is told apart by its name, gilrs'
+  UUID and where it is plugged in, so two of one model each keep their own seat, and a **known pad returns to the seat it had** when it is connected
   again (if that is free). A seat that was left stays free: nothing puts a
   pad or the keyboard back by itself.
 - **One player.** With one seat the screen chooses only which controller
@@ -4825,7 +4825,7 @@ a wheel and a stick, the one turned further steers.
   as well, and binding never replaces what a calibration measured.
 - A wheel base that shows up as two devices with the same USB id looks like
   two of one model (`#2`), and the two share one section of `devices.txt`;
-  the player then [asks which is which](#which-is-which) once a session.
+  the player then [asks which is which](#which-is-which) the first time.
   No such device has been seen here; `--joy-dump` notes devices that share
   an id.
 - A wheel that worked as a "gamepad" before 0.23, without a layout of its
@@ -4944,9 +4944,8 @@ binding. **Swap the two** is under Devices there. **Reset twin stick
 bindings** (in Settings) makes them ordinary gamepads again, and unbinds any
 other device bound by name for twin stick games. The first set-up of two
 sticks is for every twin stick game; a later one from a game's own settings is
-that game's alone. Sticks of one model can't be
-told apart after a restart, so the game asks once a session for a press on
-the left one. Nobody here has tried this with real arcade sticks: it is
+that game's alone. Which of two sticks of one model is which [is
+remembered](#which-is-which). Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.
 
 #### One particular gamepad
@@ -5014,24 +5013,40 @@ game whose bindings name it:
   to one bound by name: the pad that steers by name may not be the one that
   rumbles.
 - Steam Input adds a virtual pad that may have the same id as a real Xbox 360
-  pad. If it has, the question below comes each session (unconfirmed: not
+  pad. If it has, the question below may come (unconfirmed: not
   tried here).
 
 #### Which is which
 
-Two devices of one model can only be told apart by the order they connected,
-and that can change with a restart or a replug. So a game that binds them
-differently (or binds one and not the other) asks, once a session: press a
+Two devices of one model look alike to a game. So a game that binds them
+differently (or binds one and not the other) asks the first time: press a
 button on the one it names ("Left stick", "Player 1"). Until then neither
 gives that game anything, and the press that answers is not the game's.
+
+The answer is kept (`units` in `devices.txt`) and nothing is asked at the next
+start, nor after a replug:
+
+- Each is known by where it is plugged in: its USB port, or the id Windows or a
+  Bluetooth pad gives. They may connect in any order.
+- One in another port is the one that is left, once the others are known.
+- If all were moved, they are taken in the order they connected last time, and
+  the game says so once. Wrong way round? **Swap the two** (below).
+- If the system tells no place, or says the same of both, they are taken in
+  last time's order too, with nothing said. Of two such that were both
+  unplugged in a game it asks again.
+- It also asks when more or fewer of them are connected than last time and
+  their places do not say which they are.
+
+*Tested with simulated controllers only.* Whether Windows gives a real stick
+the same id at every start is unconfirmed; the order is there for when it does
+not.
 
 - A pad's triggers answer too. Start and Select do not: they open the menu.
 - A pedal set with no buttons answers by a calibrated pedal pressed; letting
   one go does not.
 - A button that only the other one has bound is no answer, since it may be a
   wrong button on the right one: press another.
-- The answer holds for every game. One that is unplugged and comes back while
-  the other stayed is known; if both were unplugged it is asked again.
+- The answer holds for every game.
 - Nothing is asked while the menu is open, right after you bind them (it is
   known then), or where each has buttons and axes of its own, as one wheel
   that shows as two devices. Two like that which came the other way round do
@@ -5041,6 +5056,7 @@ gives that game anything, and the press that answers is not the game's.
 - **Swap the two**, under Devices on the Controls page (Esc menu > Settings >
   Controls), exchanges them at any time.
   The row is there while the game has different uses for two of one model.
+  With three or more, **Which is which** beside it has the game ask again.
 
 **Tuning** (settings keys, for all games, all driving games or one):
 `wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead

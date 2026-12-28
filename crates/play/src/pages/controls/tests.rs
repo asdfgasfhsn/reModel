@@ -2134,6 +2134,9 @@ fn the_game_says_which_stick_is_missing_or_asks_which_is_which() {
     assert!(said(&mut d).unwrap().starts_with("One of the two sticks is connected. It plays the left lever."));
     assert_eq!(said(&mut d), None, "once");
     d.rig.pad(0, XBOX, STICKS);
+    assert_eq!(said(&mut d), None, "as last time: nothing tells them apart, and nothing is asked");
+    let model = d.rig.j.gamepads()[0].model;
+    d.rig.j.ask_again(model);
     assert_eq!(said(&mut d).as_deref(), Some("Which stick is which? Press a button on the left one."));
     d.rig.j.who_pad(0, crate::pad::Event::Pressed(gilrs::Button::South));
     let after = said(&mut d).unwrap();
@@ -2177,7 +2180,13 @@ fn the_left_stick_is_number_one_whatever_order_they_connected_in() {
         order.sort();
         let [one, two] = next_start_says(&mut d, &all, order);
         assert!(one.starts_with("One of the two sticks is connected. It plays the left"), "{one}");
-        assert_eq!(two, "Which stick is which? Press a button on the left one.");
+        // Asked only where one that was there is not.
+        let asks = "Which stick is which? Press a button on the left one.";
+        assert_eq!(two, if pads == 3 { asks } else { "" });
+        if pads == 2 {
+            let unit = |id| d.rig.j.key_of(id).unwrap().unit;
+            assert_eq!([left, right].map(unit), [1, 2]);
+        }
     }
 }
 

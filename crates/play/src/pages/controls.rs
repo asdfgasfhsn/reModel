@@ -889,6 +889,11 @@ impl Controls {
             "check" => return vec![Outcome::Check],
             sticks::ROW => return self.start_sticks(v),
             "rumble-test" => return vec![Outcome::TestRumble],
+            "which-again" => {
+                let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };
+                v.joy.ask_again(model);
+                return vec![toast("which", "The game asks", format!("which {name} is which"))];
+            }
             "swap" if matches!(v.joy.stick_sides(v.b), [Some(_), Some(_)]) => return self.swap_sticks(v),
             "swap" => {
                 let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };

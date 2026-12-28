@@ -9543,8 +9543,12 @@ type LinkUi = (Vec<link::Cell>, Vec<(model2::video::View, (u32, u32))>, Option<l
 /// known one takes the seat it had).
 fn pad_seats(gil: Option<&Gilrs>, joy: &joy::Joy) -> seats::Seats<gilrs::GamepadId> {
     let mut s = seats::Seats::load();
-    for (id, p) in gil.into_iter().flat_map(|g| g.gamepads()).filter(|(id, p)| !joy.names(*id, p)) {
-        s.sight(id, seats::pad_key(&p), seats::pad_detail(&p));
+    let pads = gil.into_iter().flat_map(|g| g.gamepads()).filter(|(id, p)| !joy.names(*id, p));
+    let mut pads: Vec<_> = pads.map(|(id, p)| (id, seats::pad_key(&p), seats::pad_detail(&p))).collect();
+    // (Those that are where they were go first: another of the model could take their seat.)
+    pads.sort_by_key(|(_, key, _)| !s.remembers(key));
+    for (id, key, detail) in pads {
+        s.sight(id, key, detail);
     }
     s
 }
@@ -11612,7 +11616,15 @@ mod menu_close_tests {
         let mut values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::axis(2), -1.0)];
         values.push((Element::button(0x120), 0.0));
         let auto = joy::Class::Named;
-        let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values, has: Vec::new() };
+        let seen = Seen {
+            id: 90,
+            name: "Sample wheel".into(),
+            usb: Some((0x1209, 77)),
+            place: None,
+            auto,
+            values,
+            has: Vec::new(),
+        };
         r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
         r.play.joy.event(SrcEvent::Value(90, Element::button(0x120), 1.0), Instant::now());
         r.play.joy.event(SrcEvent::Value(90, Element::button(0x120), 0.0), Instant::now());
@@ -11890,7 +11902,7 @@ mod menu_close_tests {
             let auto = joy::Class::Named;
             let values = vec![(Element::axis(0), 0.0), (Element::button(0x120), 0.0)];
             let name = format!("Sample {id}");
-            let seen = Seen { id, name, usb: Some((0x1209, id as u16)), auto, values, has: Vec::new() };
+            let seen = Seen { id, name, usb: Some((0x1209, id as u16)), place: None, auto, values, has: Vec::new() };
             r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
             r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 1.0), Instant::now());
             r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 0.0), Instant::now());
@@ -11967,7 +11979,15 @@ mod menu_close_tests {
         use romset::bindings::joy::Element;
         let connect = |r: &mut Rig, id: usize, name: &str, auto| {
             let values = vec![(Element::button(0x120), 0.0), (Element::axis(0), 0.0)];
-            let seen = Seen { id, name: name.into(), usb: Some((0x1209, id as u16)), auto, values, has: Vec::new() };
+            let seen = Seen {
+                id,
+                name: name.into(),
+                usb: Some((0x1209, id as u16)),
+                place: None,
+                auto,
+                values,
+                has: Vec::new(),
+            };
             r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
         };
         for direct in [true, false] {
@@ -12357,7 +12377,7 @@ mod menu_close_tests {
         let mut r = Rig::new();
         for id in [0, 1] {
             let (name, usb) = ("Example Arcade Stick".into(), Some((0x045e, 0x028e)));
-            let seen = Seen { id, name, usb, auto: joy::Class::Pad, values: Vec::new(), has: Vec::new() };
+            let seen = Seen { id, name, usb, place: None, auto: joy::Class::Pad, values: Vec::new(), has: Vec::new() };
             r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
         }
         let von = romset::games::find("von").unwrap();

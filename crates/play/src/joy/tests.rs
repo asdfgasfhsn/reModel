@@ -67,8 +67,15 @@ impl Rig {
     }
 
     pub(crate) fn plug(&mut self, id: Id, pid: u16, name: &str, auto: Class, values: &[(Element, f32)]) -> DeviceKey {
-        let s =
-            Seen { id, name: name.into(), usb: Some((0x1209, pid)), auto, values: values.to_vec(), has: Vec::new() };
+        let s = Seen {
+            id,
+            name: name.into(),
+            usb: Some((0x1209, pid)),
+            place: None,
+            auto,
+            values: values.to_vec(),
+            has: Vec::new(),
+        };
         self.j.event(SrcEvent::Connected(s), self.now);
         self.j.devs.last().unwrap().key
     }
@@ -76,14 +83,30 @@ impl Rig {
     /// A named device with these USB ids.
     pub(crate) fn plug_usb(&mut self, id: Id, usb: (u16, u16), name: &str, values: &[(Element, f32)]) -> DeviceKey {
         let auto = Class::Named;
-        let s = Seen { id, name: name.into(), usb: Some(usb), auto, values: values.to_vec(), has: Vec::new() };
+        let s =
+            Seen { id, name: name.into(), usb: Some(usb), place: None, auto, values: values.to_vec(), has: Vec::new() };
         self.j.event(SrcEvent::Connected(s), self.now);
         self.j.devs.last().unwrap().key
     }
 
     /// A standard pad with these USB ids.
     pub(crate) fn pad(&mut self, id: Id, usb: (u16, u16), name: &str) -> DeviceKey {
-        let s = Seen { id, name: name.into(), usb: Some(usb), auto: Class::Pad, values: Vec::new(), has: Vec::new() };
+        let s = Seen {
+            id,
+            name: name.into(),
+            usb: Some(usb),
+            place: None,
+            auto: Class::Pad,
+            values: Vec::new(),
+            has: Vec::new(),
+        };
+        self.j.event(SrcEvent::Connected(s), self.now);
+        self.j.devs.last().unwrap().key
+    }
+
+    /// A standard pad with these USB ids, plugged in at a place.
+    pub(crate) fn pad_at(&mut self, id: Id, usb: (u16, u16), name: &str, place: Option<u64>) -> DeviceKey {
+        let s = Seen { id, name: name.into(), usb: Some(usb), place, auto: Class::Pad, values: vec![], has: vec![] };
         self.j.event(SrcEvent::Connected(s), self.now);
         self.j.devs.last().unwrap().key
     }
@@ -1126,7 +1149,7 @@ fn a_pad_is_claimed_only_where_its_name_is_bound() {
     p.name(1, RoleKind::LeftButton(1), Pressed::Button(PadButton::South));
     assert_eq!(p.r.j.claims(&p.r.b), [1]);
     assert!(p.r.j.claims(&Bindings::defaults(&romset::games::DAYTONA.controls)).is_empty(), "another kind of game");
-    assert!(!p.r.j.file.models.contains_key(&p.r.j.devs[1].key.model), "no calibration to keep");
+    assert!(p.r.j.file.models[&p.r.j.devs[1].key.model].axes.is_empty(), "no calibration to keep");
     assert_eq!(p.r.j.devices(Some(&p.r.b))[1].setup, Setup::Ready);
     // Read as a named device it is no pad: its names give nothing.
     let key = p.r.j.devs[1].key;
@@ -1614,4 +1637,179 @@ fn a_button_is_shown_by_its_number_not_its_evdev_code() {
     let key = r.plug(1, 1, "Wheel", Class::Named, &[(B(0x123), 0.0)]);
     let shown = r.j.live(key)[0].label.clone();
     assert_eq!(shown, if cfg!(target_os = "linux") { "Button 4" } else { &shown });
+}
+
+/// Twins with their places, a start of the program at a time: the files are
+/// read again each time.
+struct Starts {
+    dir: PathBuf,
+    r: Rig,
+}
+
+const STICK: (u16, u16) = (0x045e, 0x028e);
+
+impl Starts {
+    /// Virtual-On with a lever on each of the first two and Start on
+    /// `third`'s button; set up by hand, so that nothing is known yet.
+    fn new(name: &str, third: Option<&str>) -> Starts {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("controls")).unwrap();
+        let third = third.map_or(String::new(), |b| format!("start = joy:045e:028e#3/{b}\n"));
+        let os = romset::bindings::joy::this_os();
+        let text =
+            format!("os = {os}\nleft.button1 = joy:045e:028e/South\nright.button1 = joy:045e:028e#2/South\n{third}");
+        std::fs::write(dir.join("controls/kind-twin-stick.txt"), text).unwrap();
+        let r = Rig { b: Bindings::defaults(&romset::games::find("von").unwrap().controls), ..Rig::new() };
+        Starts { dir, r }
+    }
+
+    /// Start again with these connected, in this order: what is asked in the game.
+    fn start(&mut self, places: &[Option<u64>]) -> Option<String> {
+        self.r.j = Joy::load(self.dir.clone());
+        self.r.b = Bindings::defaults(&romset::games::find("von").unwrap().controls);
+        self.r.b.set_profile(self.r.j.profile(Cabinet::TwinStick), romset::bindings::RESERVED_KEYS);
+        for (id, at) in places.iter().enumerate() {
+            self.r.pad_at(id, STICK, "Example Stick", *at);
+        }
+        self.ask()
+    }
+
+    fn ask(&mut self) -> Option<String> {
+        self.r.j.playing(Some(&self.r.b), true);
+        self.r.j.who(&self.r.b).map(|w| w.does)
+    }
+
+    /// Pressed, and let go: the answer.
+    fn press(&mut self, id: Id) -> Option<String> {
+        for e in [crate::pad::Event::Pressed(gilrs::Button::North), crate::pad::Event::Released(gilrs::Button::North)] {
+            self.r.j.who_pad(id, e);
+        }
+        self.ask()
+    }
+
+    /// The number each device has, by its id.
+    fn units(&self) -> Vec<u8> {
+        let mut v: Vec<_> = self.r.j.devs.iter().map(|d| (d.id, d.key.unit)).collect();
+        v.sort();
+        v.into_iter().map(|d| d.1).collect()
+    }
+
+    fn note(&mut self) -> Option<String> {
+        self.r.j.who_said(self.r.now)
+    }
+}
+
+impl Drop for Starts {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const P: [Option<u64>; 5] = [Some(11), Some(12), Some(13), Some(14), Some(15)];
+
+#[test]
+fn twins_are_known_at_the_next_start_whatever_order_they_come_in() {
+    let mut s = Starts::new("twins-places", None);
+    assert_eq!(s.start(&[P[0], P[1]]).as_deref(), Some("Left stick"));
+    assert_eq!(s.press(1), None);
+    assert_eq!(s.units(), [2, 1]);
+    for _ in 0..2 {
+        assert_eq!((s.start(&[P[0], P[1]]), s.units()), (None, vec![2, 1]));
+        assert_eq!((s.start(&[P[1], P[0]]), s.units()), (None, vec![1, 2]));
+        assert_eq!(s.note(), None);
+    }
+    // One alone is itself, and the other when it comes.
+    assert_eq!((s.start(&[P[0]]), s.units()), (None, vec![2]));
+    s.r.pad_at(1, STICK, "Example Stick", P[1]);
+    assert_eq!((s.ask(), s.units()), (None, vec![2, 1]));
+    // Both unplugged in a game, and back the other way round.
+    s.r.unplug(0);
+    s.r.unplug(1);
+    s.r.pad_at(0, STICK, "Example Stick", P[1]);
+    s.r.pad_at(1, STICK, "Example Stick", P[0]);
+    assert_eq!((s.ask(), s.units()), (None, vec![1, 2]));
+    // A swap is kept too.
+    let model = s.r.j.devs[0].key.model;
+    s.r.j.swap(model).unwrap();
+    assert_eq!((s.start(&[P[0], P[1]]), s.units()), (None, vec![1, 2]));
+}
+
+#[test]
+fn a_pad_of_the_same_model_does_not_take_a_sticks_part() {
+    let mut s = Starts::new("twins-stranger", None);
+    s.start(&[P[0], P[1]]);
+    s.press(0);
+    for order in [[P[2], P[1], P[0]], [P[1], P[2], P[0]], [P[1], P[0], P[2]]] {
+        assert_eq!(s.start(&order), None);
+        let want: Vec<u8> = order.iter().map(|p| [1, 2, 3][p.unwrap() as usize - 11]).collect();
+        assert_eq!(s.units(), want, "{order:?}");
+    }
+}
+
+#[test]
+fn twins_that_nothing_tells_apart_are_as_last_time_and_not_asked_about() {
+    let mut s = Starts::new("twins-order", None);
+    // No place at all, and one that both have.
+    for same in [None, P[0]] {
+        let _ = std::fs::remove_file(s.dir.join("devices.txt"));
+        assert!(s.start(&[same, same]).is_some());
+        s.press(1);
+        assert_eq!((s.start(&[same, same]), s.units()), (None, vec![2, 1]));
+        assert_eq!(s.note(), None, "it was never told by a place");
+    }
+}
+
+/// A place that changes with every start must not ask with every start.
+#[test]
+fn twins_in_other_places_are_as_last_time_and_it_is_said() {
+    let mut s = Starts::new("twins-moved", None);
+    s.start(&[P[0], P[1]]);
+    s.press(1);
+    assert_eq!((s.start(&[P[2], P[3]]), s.units()), (None, vec![2, 1]));
+    assert!(s.note().unwrap().contains("Wrong way round? Swap them in Settings"));
+    assert_eq!(s.note(), None, "once");
+    // Those places are kept now.
+    assert_eq!((s.start(&[P[3], P[2]]), s.units(), s.note()), (None, vec![1, 2], None));
+    // One moved: it is the one that is left.
+    assert_eq!((s.start(&[P[4], P[3]]), s.units(), s.note()), (None, vec![2, 1], None));
+    assert_eq!((s.start(&[P[3], P[4]]), s.units()), (None, vec![1, 2]));
+}
+
+#[test]
+fn three_of_a_model_are_remembered_and_can_be_asked_again() {
+    let mut s = Starts::new("twins-three", Some("South"));
+    assert_eq!(s.start(&[P[0], P[1], P[2]]).as_deref(), Some("Left stick"));
+    assert_eq!(s.press(2).as_deref(), Some("Right stick"));
+    assert_eq!(s.press(0), None);
+    assert_eq!(s.units(), [2, 3, 1]);
+    assert_eq!((s.start(&[P[1], P[2], P[0]]), s.units()), (None, vec![3, 1, 2]));
+    let (model, _) = s.r.j.swappable(&s.r.b).unwrap();
+    assert!(s.r.j.several(model));
+    s.r.j.ask_again(model);
+    assert_eq!(s.ask().as_deref(), Some("Left stick"));
+    s.press(0);
+    assert_eq!(s.press(1), None);
+    assert_eq!((s.start(&[P[0], P[1], P[2]]), s.units()), (None, vec![3, 1, 2]));
+}
+
+/// A third that has a button of its own needs no question, and is kept with
+/// the two that did.
+#[test]
+fn one_that_needs_no_question_is_kept_with_those_that_do() {
+    let mut s = Starts::new("twins-board", Some("Start"));
+    assert_eq!(s.start(&[P[0], P[1], P[2]]).as_deref(), Some("Left stick"));
+    assert_eq!(s.press(1), None);
+    let units = s.units();
+    assert_eq!((s.start(&[P[2], P[1], P[0]]), s.units()), (None, units.into_iter().rev().collect()));
+}
+
+#[test]
+fn what_is_kept_of_the_units_reads_back() {
+    let f =
+        DeviceFile::parse("os = linux\n[045e:028e]\nname = Pad\nunits = 2:000000000000000b 1:- 0:1 x 2:c\n", "linux");
+    let units = &f.models.values().next().unwrap().units;
+    assert_eq!(*units, [(2, Some(11)), (1, None)]);
+    assert!(f.text("linux").contains("\nunits = 2:000000000000000b 1:-\n"));
+    assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
 }

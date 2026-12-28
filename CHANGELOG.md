@@ -20,6 +20,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Top Skater in a wide picture**: "Total Score" stays with its number on the result screen, and no line of the scene shows beside the staff roll (#57).
 - **The racing and Top Skater bezels are redrawn**, with solid posts and frames in place of the lattices, clean edges, and light strips that brighten with speed on the racing one.
 - **Bezel lights react to the game in 30 more versions of the games**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo. Before, only each title's main version had them, and the others' lights followed your controls alone. The five versions still without are the ones that don't play yet.
+- **Two controllers of one model are remembered**: a game that uses them differently, such as Virtual-On with two sticks, asks which is which once, not at every start (#42). Tested with simulated controllers only.
+- Two identical gamepads both keep their seats between starts.
 - **Your name can be changed in the lobby** when you host a network game. Those who have joined see the new name.
 - **Joining a network game works with a controller alone**: the address can be typed on the on-screen keyboard, and the list takes hosts of your other games and versions too.
 - A game's Play together now offers a host playing another version of it that you have; joining switches to that version.
