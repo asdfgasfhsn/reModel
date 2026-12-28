@@ -109,9 +109,9 @@ and extended it sideways, and the middle 1672x941 of the result is the art
 (the extended sides are not used). That edit's prompt is last.
 
 `kind-driving` and `topskatr` were first cut out by darkness, which took the
-black metal with the night sky. They were cut again (0.30.0): only the open sky,
-the gaps in the lattices and the skate park's fence are see-through, and the
-dark metal is filled in solid. The `NAME-light.webp` pictures are the frames'
+black metal with the night sky. They were cut again (0.30.0): only the open sky
+is see-through, and the skate park's fence partly; the dark metal is filled in
+solid, the lattices' gaps with it. The `NAME-light.webp` pictures are the frames'
 light masks (docs/bezels-reference.md, "Bezel lighting"), made from the art by
 colour and shape.
 
