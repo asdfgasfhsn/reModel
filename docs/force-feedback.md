@@ -1187,7 +1187,8 @@ and how wide the worst swings after a minute, degrees each side:
   pedal or button.
 - On a wheel that ends at the game's lock (270 degrees), a pull that is the wrong way round holds it at its end for up to
   6 s: a hand in a long corner looks the same.
-- A wheel the wrong way round that lies still anywhere else, held by a hand or its friction, keeps its outward push.
+- A wheel the wrong way round that lies still anywhere else, held by a hand or its friction, keeps its outward push
+  (144 and 168 of 2035 on the two sets lay so for over 6.5 s; it was 6 and 0 with the cut for an unchanged reading).
 - A run too slow or too even to quicken from stretch to stretch is only seen once it lies still at the end.
 - **A reading that freezes** keeps its force: the last pull stays, until a pause, F10 or the minute without a pedal. A reading that
   fails, or a steering that stops arriving while the wheel turns, still stops it (9.1).
