@@ -155,6 +155,7 @@ impl Signals {
         }
         s.v[15] = c.sel[0];
         s.v[16] = c.sel[1];
+        s.v[17] = c.coin;
         s.v[FIRST_LEVEL..FIRST_PLAYING].copy_from_slice(&g.levels);
         s.v[FIRST_PLAYING..FIRST_OUTPUT].copy_from_slice(&g.playing);
         s.v[FIRST_OUTPUT..FIRST_EVENT].copy_from_slice(&g.outputs);
@@ -283,6 +284,9 @@ pub struct Binder {
     /// Each pulse bind's phase, 0 to 1 and wrapped: it stands still while
     /// the game does, and starts at 0 with a new game or sidecar.
     phase: [f64; MAX_BINDS],
+    /// Each flicker bind's seconds since its signal came up (None: it is down).
+    /// It stands still while the game does, as a pulse's phase.
+    since: [Option<f64>; MAX_BINDS],
     /// The machine's loads and frames at the last step (None: no step yet).
     epoch: Option<(u64, u64)>,
     /// The last samples of the game's levels, for the events.
@@ -297,6 +301,7 @@ impl Default for Binder {
             held: [0.0; MAX_BINDS],
             soft: [0.0; MAX_BINDS],
             phase: [0.0; MAX_BINDS],
+            since: [None; MAX_BINDS],
             epoch: None,
             events: Default::default(),
         }
@@ -335,11 +340,12 @@ impl Binder {
     fn bound(&mut self, spec: &Spec, signals: &Signals, i: usize, range: f32, st: Tick) -> Option<f32> {
         let Tick { first, dt } = st;
         let b = &spec.binds[i];
-        let Some(v) = signals.at(b.sig) else {
+        let Some(v_in) = signals.at(b.sig) else {
             self.held[i] = 0.0;
+            self.since[i] = None;
             return None;
         };
-        let to = remap(v, b.remap).clamp(0.0, range);
+        let to = remap(v_in, b.remap).clamp(0.0, range);
         self.held[i] = if b.decay_ms <= 0.0 {
             0.0
         } else if first {
@@ -349,6 +355,23 @@ impl Binder {
             to.max(self.held[i] - range * dt / (b.decay_ms / 1000.0))
         };
         let v = if b.decay_ms <= 0.0 { to } else { self.held[i] };
+        if let Some(kind) = b.flicker {
+            // Up is the upper half of the bind's own range, whichever way round it is written.
+            self.since[i] = if remap(v_in, [b.remap[0], b.remap[1], 0.0, 1.0]) <= 0.5 {
+                None
+            } else if let Some(t) = self.since[i] {
+                Some(t + f64::from(dt))
+            } else if first && kind.starts() {
+                // Lit already when first seen: there is no start to show.
+                Some(f64::from(b.after_ms) / 1000.0 + 60.0)
+            } else {
+                Some(0.0)
+            };
+            // The pattern works between the bind's two ends, so a dropped tube is as dim as an unlit one.
+            let rest = b.remap[2].clamp(0.0, range);
+            let part = self.since[i].map_or(0.0, |t| kind.at(t - f64::from(b.after_ms) / 1000.0));
+            return Some(rest + (v - rest) * part);
+        }
         // A pulse multiplies the (held) value by a wave: it oscillates while the value is above 0, and the
         // amplitude is the value. The held peak itself is the value, not the wave.
         Some(if b.pulse_hz > 0.0 { v * pulse_wave(self.phase[i]) } else { v })
@@ -554,6 +577,48 @@ mod tests {
             b.step(&s, &on, anim_dt(0.016, false));
         }
         assert!(clock > 0.4 && b.step(&s, &on, 0.0).lamps[0] > 0.0);
+    }
+
+    /// A tube stutters as its signal comes up and then stays lit; one already lit when first seen
+    /// has no start to show; and the pattern runs between the bind's two ends.
+    #[test]
+    fn a_tube_flickers_once_as_it_starts() {
+        let (s, bad) = spec(&[("lamp", "go 1,2,3,4 #fff"), ("bind", "go game.playing 0 1 0.1 0.9 flicker tube")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let at = |v| Signals::default().with("game.playing", Some(v));
+        let run = |b: &mut Binder, v: f32, n: usize| -> Vec<f32> {
+            (0..n).map(|_| b.step(&s, &at(v), 0.016).lamps[0]).collect()
+        };
+        let mut b = Binder::default();
+        assert!(run(&mut b, 0.0, 60).iter().all(|v| (v - 0.1).abs() < 1e-5));
+        let start = run(&mut b, 1.0, 160);
+        let falls = start.windows(2).filter(|w| w[1] < w[0] - 1e-4).count();
+        assert!(falls > 10, "it drops out on the way up");
+        assert!(start.iter().all(|v| (0.0999..=0.9001).contains(v)));
+        assert!(start.windows(2).all(|w| (w[1] - w[0]).abs() <= MAX_SLEW * 0.016 + 1e-5));
+        assert!(run(&mut b, 1.0, 600).iter().all(|v| (v - 0.9).abs() < 1e-4), "then it stays lit");
+        run(&mut b, 0.0, 60);
+        assert!(run(&mut b, 1.0, 160).windows(2).any(|w| w[1] < w[0] - 1e-4), "and again for the next game");
+        let mut lit = Binder::default();
+        assert!(run(&mut lit, 1.0, 160).iter().all(|v| (v - 0.9).abs() < 1e-4), "lit when first seen");
+    }
+
+    /// A fault comes now and then while its signal is up, never when it is down or missing,
+    /// stands still with the game, and is the same in every run.
+    #[test]
+    fn a_fault_comes_now_and_then_while_its_signal_is_up() {
+        let (s, bad) = spec(&[("lamp", "go 1,2,3,4 #fff"), ("bind", "go game.playing 1 0 0 1 flicker fault")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let run = |v: Option<f32>, dt: f32| -> Vec<f32> {
+            let mut b = Binder::default();
+            let sig = Signals::default().with("game.playing", v);
+            (0..20_000).map(|_| b.step(&s, &sig, dt).lamps[0]).collect()
+        };
+        let idle = run(Some(0.0), 0.016);
+        let lit = idle.iter().filter(|v| **v > 0.0).count();
+        assert!((200..1200).contains(&lit), "{lit} of 20000 steps");
+        assert_eq!(idle, run(Some(0.0), 0.016));
+        assert!(run(Some(1.0), 0.016).iter().chain(&run(None, 0.016)).chain(&run(Some(0.0), 0.0)).all(|v| *v == 0.0));
     }
 
     /// An image's opacity is 1 until bound, then follows its bind like any

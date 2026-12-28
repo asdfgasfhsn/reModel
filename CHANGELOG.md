@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **Two new bezels for any game**: Candy, a cream sit-down cabinet, and Thunder, a black upright with lightning down its sides. Both light up when you play and widen with a 16:9 picture. Pick them under Bezel in a game's settings, or in Settings for every game; Auto keeps to what it used before.
+- **Two new bezels for any game**: Candy, a cream sit-down cabinet, and Thunder, a black upright with lightning down its sides. Candy has an instruction card, an ashtray and a few old stickers under the screen; Thunder has two coin slots. Both light up when you play, on tubes that take a moment to catch, and react to hits where the game reports them. Watch them while a game waits for a coin. Both widen with a 16:9 picture. Pick them under Bezel in a game's settings, or in Settings for every game; Auto keeps to what it used before.
 - **Bezel lights react to the game in 30 more versions of the games**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo. Before, only each title's main version had them, and the others' lights followed your controls alone. The five versions still without are the ones that don't play yet.
 - **Your name can be changed in the lobby** when you host a network game. Those who have joined see the new name.
 - **Joining a network game works with a controller alone**: the address can be typed on the on-screen keyboard, and the list takes hosts of your other games and versions too.

@@ -92,9 +92,9 @@ docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
 2), `vf2` (Virtua Fighter 2), `kind-driving` and `kind-gun` for every
 driving and light-gun cabinet, and `candy` and `thunder` for any game, used
 only when picked. A `.webp` there with no `.txt` is a picture a sidecar names
-(a lit panel, the grille beside the frame). `crates/play/build.rs` embeds them; they are
+(a lit panel, a sticker, the grille beside the frame). `crates/play/build.rs` embeds them; they are
 tried after the player's own files and before the side strips
-(docs/bezels-reference.md, "Which frame is used"). About 2.4 MB in all.
+(docs/bezels-reference.md, "Which frame is used"). About 2.7 MB in all.
 Frames only: nothing from the games is in them. The sidecars were written
 by a script from recipes that are not kept and hand-tuned since; the `.txt`
 files are the source.

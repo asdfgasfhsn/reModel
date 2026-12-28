@@ -286,7 +286,7 @@ plain name beside the frame, no folders.
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
 | `image` | `NAME FILE x,y,w,h [on left\|right]` | a picture placed at a box in the art (or on a wing's picture), drawn over the art and under the lamps, its opacity a bind target ("Images", "On the wings"); may repeat |
-| `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
+| `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ \| flicker KIND [after MS]] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
 
@@ -591,7 +591,7 @@ check` makes it an error to say `on left` or `on right` with no `wing` line for
 that side, and warns when a box leaves the wing's picture. Boxes on a wing
 are not judged against the art or its window.
 
-*Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
+*Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND [after MS]] [add|sub]`:
 `TARGET` is `streaks` (its rate), `spill` (its brightness), a lamp's name or an image's name (its opacity),
 or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
 saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
@@ -620,6 +620,26 @@ The words after the numbers may come in any order, each once:
   same run gives the same flashes. The swing limit holds it too: at 3 Hz a full-range pulse
   cannot reach its full height. There is no `blink`: a pulse is as fast as
   a blink can be.
+- `flicker KIND` makes a light behave like an old one. The value follows an
+  uneven pattern, between the bind's two ends (`out_lo` is dark, `out_hi` is
+  lit), while the signal is in the upper half of the bind's range; the pattern
+  starts afresh each time the signal comes up:
+
+  | Kind | What it does |
+  |---|---|
+  | `tube` | a fluorescent tube starting: catches, drops out, catches again and stays lit, in about 2 seconds |
+  | `old-tube` | the same, with one more try, in about 4 seconds |
+  | `fault` | dark, but for a stutter of a second or so every 20 to 60 seconds; with `sub` it is a loose lamp |
+  | `storm` | dark, but for a soft double swell every 10 to 30 seconds; with `add` it is lightning a long way off |
+
+  `after MS` (0 to 5000) runs the pattern that much later, so a second light
+  can answer the first. A signal that falls while the game waits is written
+  the other way round: `game.playing 1 0 0 0.5 flicker fault sub`. The gaps are
+  uneven but fixed, so the same run gives the same flickers; they stand still
+  while the game does. A tube already lit when the frame is first drawn does
+  not start again. A bind has `pulse` or `flicker`, not both, and the swing
+  limit holds either, so a flicker is a soft stutter, not a strobe. Leave
+  `attack` and `smooth` off a tube, or they blur it.
 - `add` / `sub`: the bind is not a candidate for the value but is added to
   it (`add`) or taken from it (`sub`), as below.
 
@@ -659,7 +679,7 @@ which is not always their order on an arcade stick: punch, kick and guard in
 most fighters, hold, punch and kick in Dead or Alive; the shoot-'em-ups and sports
 games that list panel buttons have them too), and `input.sel1` and
 `input.sel2` (the two select buttons of Top Skater and Sega Ski Super G, its
-`selleft` and `selright`). `remodel bezel check --game SET`
+`selleft` and `selright`), and `input.coin` (a coin going in, either slot). `remodel bezel check --game SET`
 says whether the game has each. The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
@@ -970,7 +990,8 @@ player presses. The limits, all in `crates/play/src/surround/mod.rs` and
   held to their range and move by at most 2.5 of it a second, whatever the
   binding says, so a mashed button cannot make one strobe. `attack`, `release`
   and `sub` change how a value is reached, not this; a `pulse` is held to 3
-  hertz and is limited by the same swing.
+  hertz and is limited by the same swing, and no `flicker` swings up more than
+  three times in a second.
 - **Lamps fed by the game's output** (`lamp.*`) blink as the cabinet's do:
   Daytona's chosen view lamp is 8 frames on, 8 off, 3.59 Hz at 57.5 Hz,
   which is more flashes a second than the general limit of three. A bind fed

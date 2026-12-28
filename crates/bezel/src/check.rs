@@ -622,6 +622,12 @@ fn spec_report(
         if b.pulse_hz > 0.0 {
             line.push_str(&format!(" pulse {}", b.pulse_hz));
         }
+        if let Some(f) = b.flicker {
+            line.push_str(&format!(" flicker {}", f.name()));
+            if b.after_ms > 0.0 {
+                line.push_str(&format!(" after {}", b.after_ms));
+            }
+        }
         if b.add {
             line.push_str(" add");
         }

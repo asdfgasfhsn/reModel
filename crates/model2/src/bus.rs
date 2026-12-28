@@ -446,6 +446,7 @@ impl romset::signal_port::SignalPort for Model2Bus {
             fire: ex.fire.map(by_name),
             btn: ex.btn.map(|row| row.map(by_name)),
             sel: ex.sel.map(by_name),
+            coin: ex.coin.into_iter().filter_map(by_name).reduce(f32::max),
             // (Sega Rally and others have one `view` button: it is View 1.)
             view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
             gas,

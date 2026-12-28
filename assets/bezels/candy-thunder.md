@@ -99,3 +99,56 @@ BOTTOM section below game: a wide handsome horizontal replaceable translucent ma
   the player flips for the left.
 - All saved as WebP at quality 84. The boxes above are the ones in `frames/candy.txt` and
   `frames/thunder.txt`; the bindings there are the source.
+
+## The lower band: Codex
+
+What stands either side of the panel under the screen was added here with the Codex CLI's image
+generation (`codex exec`, 1672x941), one edit of the frame above and then one lit version of the
+result for each cabinet.
+
+### Candy, unlit
+
+```text
+Edit the image ref.png in the current directory (pass it as the reference image to image generation). It is a photorealistic front-on cream 1990s Japanese candy arcade cabinet monitor surround. Keep the framing, geometry, speakers, lamps, side graphics, black screen and the small smoked panel in the bottom centre exactly as they are, same size and place. ONLY add details to the plain cream plastic band along the bottom, left and right of the centre panel, so it feels lived in and charming:
+- Bottom LEFT, between 6% and 23% of the image width: a clear acrylic instruction card holder screwed to the shell with two small screws, holding a slightly yellowed paper card printed only with simple abstract diagrams (coloured circles, arrows, a joystick outline), no writing. It is unlit.
+- Bottom RIGHT, between 77% and 94% of the width: a small round recessed metal ashtray dish moulded into the shell, seen front-on, clean and empty with worn brushed metal, and beside it a small headphone socket with a chrome ring.
+- Three or four small faded, scuffed vintage stickers near those items at slight angles, one with a peeling corner: a smiling star, a cherry pair, a lightning cloud, a little rocket. Original simple 90s designs.
+Leave the cream plastic from 25% to 33% and from 67% to 75% of the width in the bottom band completely plain. Everything added must sit fully between 82% and 97% of the image height. Same soft neutral studio light, same cream colour. No writing, letters, numbers, logos or brands anywhere. No joystick or buttons. Do not crop. Wide 16:9.
+Save the result as unlit.png in the current directory. Do only one generation. Reply with the file path only.
+```
+
+### Candy, lit
+
+```text
+Edit the image unlit.png in the current directory (reference image). Switch ON the backlights only, matching the artwork pixel for pixel with EXACTLY unchanged geometry, crop and room lighting:
+- the instruction card holder at bottom left now has a small old fluorescent tube behind it: the paper card glows warm ivory from behind, slightly brighter along its top edge, its printed circles and arrows staying clear and saturated; soft light only within the clear holder.
+- the four stickers (star, cherries, cloud, rocket) glow softly pale green like phosphorescent glow-in-the-dark ink, keeping their exact outlines and position.
+Absolutely NO other changes: lamps above the speakers stay dark, centre panel stays dark, screen black. No text. Same dimensions.
+Save the result as lit.png in the current directory. Do only one generation. Reply with the file path only.
+```
+
+### Thunder, unlit
+
+```text
+Edit the image ref.png in the current directory (pass it as the reference image to image generation). It is a photorealistic front-on black 1990s American upright arcade cabinet monitor surround. Keep the framing, geometry, speakers, red edge moulding, side art, black screen and the small sunset panel in the bottom centre exactly as they are, same size and place. ONLY add details to the plain black textured band along the bottom, left and right of the centre panel:
+- Bottom LEFT, between 7% and 23% of the image width: a compact heavy steel coin mechanism plate, wider than tall, black powder coat worn to bare metal at the edges, four carriage bolts, a vertical coin slot in a chrome bezel, and a square translucent red plastic coin reject button, switched OFF and dark, with a tiny plain coin symbol and no writing. Small coin return flap beneath.
+- Bottom RIGHT, between 77% and 93% of the width: the matching second coin plate, mirrored, plus a small round chrome cam lock.
+- Around the slots: honest scuffs, fine scratches and rubbed paint from years of coins, and one scuffed original round sticker of a simple flaming eight-pointed star on one plate.
+Leave the black laminate from 25% to 33% and from 67% to 75% of the width in the bottom band completely plain. Everything added must sit fully between 81% and 98% of the image height. Same soft studio light. No writing, letters, numbers, logos or brands anywhere. No joystick or controls. Do not crop. Wide 16:9.
+Save the result as unlit.png in the current directory. Do only one generation. Reply with the file path only.
+```
+
+### Thunder, lit
+
+```text
+Edit the image unlit.png in the current directory (reference image). Switch ON only the two square red coin reject buttons, matching the artwork pixel for pixel with EXACTLY unchanged geometry, crop and room lighting: both translucent red buttons now glow bright warm red from a small bulb behind them, hotter orange-red at the centre, coin symbol glowing cream, with a soft red spill on the metal plate, the chrome slot edge and return flap right beside them.
+Absolutely NO other changes: lightning and centre sunset panel stay dark, screen black. No text. Same dimensions.
+Save the result as lit.png in the current directory. Do only one generation. Reply with the file path only.
+```
+
+Only the added parts were taken: each result was resized to 2560 x 1440, and boxes of it (Candy
+56,1182 to 652,1412 and 1922,1182 to 2490,1412, with the cherries and the cloud at four fifths their
+size just inside those, which leaves plain plastic enough to widen; Thunder 170,1160 to 676,1424 and 1890,1160 to
+2392,1424) were laid over the frame with an 8 px soft edge, their brightness matched to the plastic
+round them. The lit parts are cut from the lit versions, see-through where they equal the unlit one.
+The bottom `extend` spans are the plain plastic left between the additions and the panel.
