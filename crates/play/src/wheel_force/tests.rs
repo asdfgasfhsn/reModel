@@ -306,6 +306,7 @@ fn slow_ticks_give_no_force_until_a_pause() {
 
 /// The same on the output's own thread: each write takes 16 ms.
 #[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
 fn slow_writes_do_not_switch_the_force_off() {
     let mut g = Game::new();
     g.device.write.store(16, Ordering::SeqCst);
