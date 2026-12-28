@@ -1094,10 +1094,11 @@ good, and the push test's pass is taken back. A middle that the board moves star
 from. A press wipes the count of turns, so only swinging with both feet off counts. **A pedal whose state is not known counts
 as not pressed**: with no pedal set up, the swing cut can act at any time, in driving too. (All force
 fades after a minute without a pedal or a button anyway.) A pedal that rests at 16 or more counts as pressed all the time,
-and then no swing is ever cut: calibrate it.
+and then no swing is ever cut and the minute without a pedal never ends: calibrate it. One that trembles by 3 or more
+but stays under 16 is not pressed, but keeps the minute from ending, so swing cuts can go on repeating.
 
 There is no limit on the number of swing cuts. Staying off after the third was dropped: with nobody at the
-pedals all force ends after a minute, and with somebody there it would only have punished the driver.
+pedals, and these quiet, all force ends after a minute, and with somebody there it would only have punished the driver.
 
 What the player sees: "Wheel force faded out: the wheel kept swinging. It comes back once you press a pedal,
 or the wheel is calm." once for each kind in a game, "Faded out: ..." on the Wheel force page while it lasts,
@@ -1153,7 +1154,8 @@ lifts for most corners and coasts into them for 0.1 to 1 s (one lift in ten 2 to
 So the limit of one swing cut an hour for gentle and normal drivers is **missed**: on the held-back set they get
 0.75 to 1.75 an hour (the rule before cut them about every minute and a half to three minutes). A driver the right way round should never be stopped for
 a runaway, and is: twice in 16 hours of gentle and normal driving, eight times in 8 hours of hard weaving.
-That rule was not changed here.
+That rule was not changed here, but it stops more drivers than before: in hard weaving 3 and 5 on the tuning set (1 and 1
+with the old swing rule), and let go wheels 4 of 600 (0). Probably the swing cut used to come first; that was not confirmed.
 
 **Let go with a foot on a pedal**, nothing but the damping stills the wheel. Let go at 45 degrees on a 2.2 Nm wheel of 900 degrees, of 18
 settings each (0.02 to 0.08 kg m2, 30 and 60 ms late, floor 0 to 15%), how many still swing over 5 degrees after 6 / 20 / 60 s,

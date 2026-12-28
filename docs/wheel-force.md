@@ -48,7 +48,7 @@ passed, and it has to be done again if that ever seems to have happened.
 | Touching a wall | a push away from it for as long as you touch it, about as strong as the road's pull at its most |
 
 **Keep a hand on the wheel while you drive.** A wheel let go with a foot on a pedal may swing from side to side
-until you hold it: reModel does not cut the force while you press the gas or the brake, so that it does not cut it in the
+until you hold it: reModel does not cut the force for swinging while you press the gas or the brake, so that it does not cut it in the
 middle of a corner. Holding the wheel or pressing F10 ends it. With both feet off, a wheel that keeps
 swinging has its force faded out after some seconds; it can start again until all force ends, after a minute.
 
@@ -98,7 +98,7 @@ Do the test again, answering **I felt nothing** if you did, and raise Strength.
   wheel swings when you let go, lower Strength and send us a report. In calculations it also happens once or twice an hour to a normal driver
   who coasts. **No pedals set up?** Then reModel takes them as not pressed: weaving can fade the
   force out at any time, and it fades out after a minute without a pedal or a button. A pedal that never comes back to its rest counts as
-  pressed, and then swinging is never stopped: set the pedal up again.
+  pressed: then swinging is never stopped, nor does the force fade out after a minute. Set the pedal up again.
 - *the wheel ran out to one side*: it went outwards faster and faster. Turn it back and the
   force returns. The second time it stops, see next.
 - *the wheel did not move*: it lay at one spot for some seconds under force, at its end say, or its
