@@ -496,6 +496,8 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 r.board.command((seed % 256) as u8);
+                // (Never quite still: that is [`super::guard`]'s.)
+                r.wheel = Some(10.0 + (seed % 7) as f32 * 0.1);
             }
             r.step();
             if ms.is_multiple_of(TICK_MS) {
@@ -504,6 +506,7 @@ fn t05_random_targets_keep_the_slew_and_the_rates() {
                 before = v;
             }
         }
+        assert_eq!(r.engine.guard.cuts, [0; 3], "no rim swung");
         let uploads: Vec<Instant> = r.calls().iter().filter(|c| level(c.1).is_some()).map(|c| c.0).collect();
         assert!(uploads.len() > 1000);
         let mut first = 0;

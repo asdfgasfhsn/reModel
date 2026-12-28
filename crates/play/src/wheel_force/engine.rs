@@ -311,6 +311,7 @@ impl Engine {
         let part = self.guard.step(Tick {
             dt,
             at: at - middle,
+            middle,
             speed,
             end: f.steps,
             // (As the wheel turns under it, not as it is written.)

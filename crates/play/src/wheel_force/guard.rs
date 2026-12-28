@@ -77,6 +77,7 @@ pub struct Tick {
     pub dt: f32,
     /// The rim, from the middle the board pulls to; its speed.
     pub at: f32,
+    pub middle: f32,
     pub speed: f32,
     /// The axis ends so far out.
     pub end: f32,
@@ -115,6 +116,7 @@ pub struct Guard {
     stretches: u32,
     lies_at: f32,
     lies: f32,
+    middle: f32,
 }
 
 impl Guard {
@@ -134,6 +136,11 @@ impl Guard {
     /// The part of the force to play; an error: none any more.
     pub fn step(&mut self, t: Tick) -> Result<f32, Cut> {
         self.swing_ago += t.dt;
+        // (The middle moved, not the rim.)
+        if std::mem::replace(&mut self.middle, t.middle) != t.middle {
+            (self.turns, self.way, self.furthest) = (0, 0.0, t.at);
+            (self.began, self.took, self.stretches) = (t.at, 0.0, 0);
+        }
         let far = t.at.abs() > LOCK_STEPS + SPARE || t.at.abs() >= t.end * END;
         let found = if self.swings(&t) {
             Some(Cut::Swings)
@@ -190,7 +197,8 @@ impl Guard {
                 self.least = self.least.min(turned.abs());
                 let long = if self.least < SMALL { SMALL_FOR } else { SWINGS };
                 (self.side, self.turn_ago, self.turns) = (turned, 0.0, self.turns + 1);
-                return self.turns >= TURNS && self.swinging >= long;
+                // (Only then is the middle the board's to turn back to.)
+                return t.centres && self.turns >= TURNS && self.swinging >= long;
             }
         }
         false
