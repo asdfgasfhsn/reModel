@@ -455,6 +455,10 @@ pub const LONE_BOXED_POLY_WINDOWS: usize = 29;
 /// its own third, instead of the pieces riding with the text above them.
 pub const FINE_ROWS: usize = 28;
 
+/// The bit of [`View::hud_element_windows`] (27) that carries a flat page's
+/// plain edges on to the sides ([`fill_flat_sides`]).
+pub const FLAT_SIDES: usize = 27;
+
 /// An entry of a game's element list at or above this is not a window
 /// number: it is `SPLIT` plus `y << 10 | x`, a column x and a height y in
 /// game pixels ([`View::hud_split`]): a line the 2D HUD's elements never
@@ -1089,8 +1093,8 @@ fn place_hud(
 ) -> (Vec<Option<[u8; 3]>>, usize) {
     let ext_w = shift.ext_w;
     let mut hud_ext = vec![None; ext_w * HEIGHT];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    for (pass, y) in shift.passes() {
+        for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
             if let Some(c) = hud[y * WIDTH + x] {
                 let ex = x + shift.at(x, y);
                 if ex < ext_w {
@@ -1172,6 +1176,64 @@ fn cover_sides(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: boo
     };
     let centred = |y: usize| [0, WIDTH - 1].iter().all(|&x| shift.at(x, y) == left);
     (0..HEIGHT).filter(|&y| rows[y] && centred(y)).flat_map(|y| sides(y).map(move |(ex, x)| (y, ex, x))).collect()
+}
+
+/// Whether the frame is a page whose sides are to be filled from its edges:
+/// a game that has them ([`FLAT_SIDES`]), and no scene.
+fn flat_page(view: &View, has_3d: bool) -> bool {
+    view.hud_element_windows & (1 << FLAT_SIDES) != 0
+        && view.is_wide()
+        && (!has_3d || matches!(view.hud, Hud::Page { .. }))
+}
+
+/// The fewest rows (two tiles) a bar at a page's edge has; anything shorter
+/// there is text.
+const BAR_ROWS: usize = 16;
+
+/// How many pixels in from the edge a page's row is of one colour.
+const FLAT_EDGE: usize = 4;
+
+/// The rows of a page's side at `edge` (the columns from there on): its plain
+/// colour, or that of a bar that touches the edge (`topskatr`'s course names).
+/// What is neither (a line of text on its way past) counts as the plain
+/// colour. None where most of the edge is not plain: a picture.
+fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3], edge: usize) -> Option<Vec<[u8; 3]>> {
+    let row = |y: usize| {
+        let c = at(edge, y);
+        (1..FLAT_EDGE).all(|x| at(edge + x, y) == c).then_some(c)
+    };
+    let rows: Vec<Option<[u8; 3]>> = (0..HEIGHT).map(row).collect();
+    let mut counts = HashMap::<[u8; 3], usize>::new();
+    rows.iter().flatten().for_each(|&c| *counts.entry(c).or_default() += 1);
+    let plain = *counts.iter().max_by_key(|&(c, n)| (*n, *c))?.0;
+    let mut out = vec![plain; HEIGHT];
+    let mut known = counts[&plain];
+    let mut y = 0;
+    for run in rows.chunk_by(|a, b| a == b) {
+        if let Some(c) = run[0].filter(|&c| c != plain && run.len() >= BAR_ROWS) {
+            out[y..y + run.len()].fill(c);
+            known += run.len();
+        }
+        y += run.len();
+    }
+    (known * 4 >= HEIGHT * 3).then_some(out)
+}
+
+/// Carry a flat page's plain edges on to the sides of `wide` (the widened
+/// base layer), for the games that have such pages ([`FLAT_SIDES`]). A side
+/// whose edge is a picture stays as it is.
+fn fill_flat_sides(wide: &mut [[u8; 3]], base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) {
+    if !flat_page(view, has_3d) {
+        return;
+    }
+    let side = view.side();
+    let at = |x: usize, y: usize| hud[y * WIDTH + x].unwrap_or(base[y * WIDTH + x]);
+    for (edge, cols) in [(0, 0..side), (WIDTH - FLAT_EDGE, side + WIDTH..2 * side + WIDTH)] {
+        let Some(rows) = flat_edge(at, edge) else { continue };
+        for (row, c) in wide.chunks_exact_mut(2 * side + WIDTH).zip(rows) {
+            row[cols.clone()].fill(c);
+        }
+    }
 }
 
 /// The 2D layers of a frame for a compositor that blends them with the 3D
@@ -1741,9 +1803,10 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let shift = Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone());
     let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d, &shift.past(tiles), (&tt, palette));
     let side = view.side();
-    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, base, hud, view, has_3d);
     Layers2d {
-        base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        base: wide.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
         hud: hud_ext.iter().flat_map(|c| c.map_or([0; 4], |c| [c[0], c[1], c[2], 255])).collect(),
         ext_w,
@@ -1859,13 +1922,14 @@ pub fn layers_2d_replaced_logged(
     replaced += region_replaced;
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, &base, &hud, view, has_3d);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
         let mut hud_src = vec![u32::MAX; ext_w * HEIGHT];
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
+        for (pass, y) in shift.passes() {
+            for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
                 let i = y * WIDTH + x;
                 let prio = |h: u32| h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY;
                 if !prio(hits[i * 2]) && !prio(hits[i * 2 + 1]) {
@@ -1947,7 +2011,8 @@ fn compose_impl(
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, &base, &hud, view, has_3d);
     if let Some(hooks) = hooks {
         // The pixels past the sides, as hits after the screen's.
         let mut past_src: Vec<(usize, u32)> = Vec::new();
@@ -2122,8 +2187,8 @@ impl TileLayers<'_> {
         // drawn pixel lands on the same spot.
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
         let mut hud_src = vec![u32::MAX; ext_w * HEIGHT];
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
+        for (pass, y) in shift.passes() {
+            for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
                 if !self.hits[y * WIDTH + x].iter().flatten().any(|h| h.entry & 0x8000 != 0) {
                     continue;
                 }
@@ -3260,25 +3325,44 @@ struct Shifts {
     ext_w: usize,
     /// [`Planes`]' mask of sliding pixels, and the bands for their shifts.
     slid: Option<(std::sync::Arc<Vec<u8>>, View)>,
+    /// The pieces slide over a page drawn in tiles too ([`flat_page`]), not a
+    /// scene: they go in front of it, and leave it whole where they were.
+    over_page: bool,
 }
 
 impl Shifts {
+    /// The rows of the screen in the order they are placed in, with the pass:
+    /// over a page, the sliding pieces have the second to themselves.
+    fn passes(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
+        (0..1 + usize::from(self.over_page && self.slid.is_some())).flat_map(|pass| (0..HEIGHT).map(move |y| (pass, y)))
+    }
+
+    /// Whether pixel (x, y) is placed in `pass`.
+    fn goes_in(&self, pass: usize, x: usize, y: usize) -> bool {
+        match &self.slid {
+            Some((mask, _)) if self.over_page => (mask[y * WIDTH + x] != 0) == (pass == 1),
+            _ => true,
+        }
+    }
+
     fn new(
         view: &View,
         has_3d: bool,
         elements: impl FnOnce() -> std::sync::Arc<Elements>,
         slid: Option<std::sync::Arc<Vec<u8>>>,
     ) -> Self {
-        let moves = view.hud == Hud::Edges && has_3d && view.pad > 0.0;
+        // (A flat page's lines cross its filled sides too.)
+        let moves = view.pad > 0.0 && (view.hud == Hud::Edges && has_3d || flat_page(view, has_3d));
         let slid = slid.filter(|_| moves).map(|m| (m, *view));
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
-        Shifts { cells: hud_shifts(view, has_3d, elements), ext_w, slid }
+        Shifts { cells: hud_shifts(view, has_3d, elements), ext_w, slid, over_page: flat_page(view, has_3d) }
     }
 
-    /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]).
+    /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]),
+    /// and what of a page they covered ([`Slides::under`]).
     fn past(&self, tiles: &[u8]) -> Vec<slide::Past> {
         let Some((mask, view)) = &self.slid else { return Vec::new() };
-        view.slides.past(tiles, self.ext_w, |n, y, right| {
+        let mut past = view.slides.past(tiles, self.ext_w, |n, y, right| {
             let band = view.slides.band(n);
             // One that settles goes as its pixel nearest that side does.
             let row = &mask[y * WIDTH..][..WIDTH];
@@ -3288,7 +3372,14 @@ impl Shifts {
             });
             let standing = near.flatten().map(|i| self.cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8]);
             band.shift(view, standing.unwrap_or(view.pad.round() as usize))
-        })
+        });
+        if self.over_page {
+            past.extend(
+                view.slides.under(tiles, mask, |x, y| y * self.ext_w + self.cells[y / 8 * CELLS_X + x / 8] + x),
+            );
+            slide::sort(&mut past);
+        }
+        past
     }
 
     fn at(&self, x: usize, y: usize) -> usize {
@@ -4162,6 +4253,43 @@ mod tests {
             let view = View::native().with_hud_windows(g.hud_windows, g.hud_element_windows);
             assert_eq!(view.hud_depths.iter().filter(|&&d| d != 0).count(), listed, "{}", g.id);
         }
+    }
+
+    /// A flat page's edges go on to the sides: its colour, a bar that touches
+    /// the edge, but not a line of text there; a picture's do not, nor any
+    /// page's of a game without the entry, nor a scene's.
+    #[test]
+    fn a_flat_page_goes_on_to_the_sides() {
+        const WHITE: [u8; 3] = [255; 3];
+        const RED: [u8; 3] = [200, 0, 0];
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_FLAT_SIDES]);
+        let (side, w) = (view.side(), WIDTH + 2 * view.side());
+        let mut base = vec![WHITE; WIDTH * HEIGHT];
+        for y in 20..60 {
+            base[y * WIDTH..][..100].fill(RED);
+        }
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for y in 300..308 {
+            hud[y * WIDTH..][..30].fill(Some([0; 3]));
+        }
+        let fill = |base: &[[u8; 3]], view: &View, has_3d| {
+            let mut wide = vec![[0; 3]; w * HEIGHT];
+            fill_flat_sides(&mut wide, base, &hud, view, has_3d);
+            // The left side's and the right side's colour in some rows.
+            [10, 40, 304].map(|y| {
+                let (l, r) = (&wide[y * w..][..side], &wide[y * w + side + WIDTH..][..side]);
+                assert!(l.iter().all(|c| *c == l[0]) && r.iter().all(|c| *c == r[0]));
+                (l[0], r[0])
+            })
+        };
+        let filled = [(WHITE, WHITE), (RED, WHITE), (WHITE, WHITE)];
+        assert_eq!(fill(&base, &view, false), filled);
+        assert_eq!(fill(&base, &View { hud: Hud::Page { black: true }, ..view }, true), filled);
+        let black = [([0; 3], [0; 3]); 3];
+        assert_eq!(fill(&base, &view, true), black, "a scene");
+        assert_eq!(fill(&base, &View { hud_element_windows: 0, ..view }, false), black, "another game");
+        let picture: Vec<[u8; 3]> = (0..WIDTH * HEIGHT).map(|i| [(i % 251) as u8, (i / WIDTH) as u8, 9]).collect();
+        assert_eq!(fill(&picture, &view, false), black, "a picture");
     }
 
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank

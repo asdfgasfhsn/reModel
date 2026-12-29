@@ -2431,6 +2431,13 @@ backdrop colour beside a page would be bright, the blue many games leave in pale
 entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
 models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
 
+Top Skater's titles and select screens are pages on plain white. There the sides take the
+page's own edge, row by row: its plain colour, or that of a bar at least 16 lines tall that
+touches the edge (the course names); an edge that is mostly neither is a picture, and its
+side stays black. With the HUD at the edges its sliding lines (INSERT COIN(S), CREDIT) cross
+the whole width too, in front of the page. A game has this by an entry in its manifest
+(`romset::HUD_FLAT_SIDES`; `video::fill_flat_sides`).
+
 What a game lays over its picture for 4:3 goes on to the wide edges: letterbox bars,
 cards and fades drawn in tiles, if they are opaque from side to side, start at the top or
 the bottom of the frame and have one flat colour at both side edges in every row; and a

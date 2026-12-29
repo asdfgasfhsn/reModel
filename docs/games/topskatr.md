@@ -525,6 +525,13 @@ lag to hide). The FINISH sign flickers under temporal as the game draws it
 frames, or of the one that shows it):* the select screen's timer goes with the message
 box beside it. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (by running it, 21:9, `--hud edges`, every 5 frames of an attract run of 6,200
+frames and a coin-start run of 2,900):* the SEGA and title cards, "Board footcontroller",
+the course select, the caution and "How to make a trick" are white pages, and their sides
+are filled from their edges (`HUD_FLAT_SIDES`). The skater select was white to the sides
+already. The sliding text is on plane A and the pages' pictures on plane B, both
+high-priority, so a line moved off its place shows plane B there.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9 with

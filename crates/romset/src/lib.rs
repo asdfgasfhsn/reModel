@@ -928,6 +928,11 @@ pub const HUD_LONE_BOXED_POLY_WINDOWS: usize = 29;
 /// radar corners under its POSITION box); not a window number.
 pub const HUD_FINE_ROWS: usize = 28;
 
+/// A [`Game::hud_element_windows`] entry that carries the plain edges of a
+/// flat page (a title, a select screen on one colour) on to a wide view's
+/// sides, where they are black otherwise (`topskatr`); not a window number.
+pub const HUD_FLAT_SIDES: usize = 27;
+
 /// A [`Game::hud_element_windows`] entry (not a window number) naming a game
 /// pixel column that no 2D HUD element crosses in the rows above a height:
 /// [`hud_split`]`(344, 96)` keeps `daytona`'s speed gauge, which stays
