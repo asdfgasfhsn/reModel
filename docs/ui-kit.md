@@ -29,6 +29,16 @@ but no window and no ROM.
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
 
+Steps judged on what is behind them (the first look) set `Steps::behind`: no
+ground, header or columns, but a panel along the foot with the step names, the
+prompt, the lead (two lines at 4:3), a `StepBlock::Choice` and pointer-only
+buttons at the right, over a picture that fills the window
+(`Behind::picture`, or whatever the caller drew) with `Behind::busy` said in
+the middle while there is none. `StepBlock::Choice` is a Switch or Stepper row
+drawn with its two or three choices side by side: left and right or a click
+change it, A follows it (`Activate`), and `Row::accept_hint` names that in the
+hint bar. `StepBack::Skip` is for steps nobody has to take.
+
 A step that a press on any gamepad answers sets `Steps::answers`: no pad moves
 the page (the caller takes their presses), B held is Back, and the hint bar
 says so. `Steps::warn` puts the attention mark before the lead.

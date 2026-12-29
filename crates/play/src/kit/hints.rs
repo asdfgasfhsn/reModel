@@ -179,6 +179,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             match &row.control {
                 Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) => {
                     h.push(change("Change"));
+                    // A step's side-by-side choice is taken with A.
+                    if let (Layout::Steps(_), Some(what)) = (layout, row.accept_hint.as_deref()) {
+                        h.push(one(Press::Accept, what, Rank::Normal));
+                    }
                     // The Esc panel names A too: most of its rows use it.
                     if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
                         h.push(one(Press::Accept, "Choose", Rank::Normal));
@@ -277,6 +281,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Layout::Steps(s) => h.push(back(match s.back {
             StepBack::Leave => "Leave",
             StepBack::PreviousStep => "Previous step",
+            StepBack::Skip => "Skip",
         })),
         Layout::Game(g) => h.push(back(match g.home {
             "Together" => "Back to Together",

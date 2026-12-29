@@ -23,7 +23,8 @@ fn games() -> Vec<Value> {
                         .map(|f| format!("{{data}}/{s}/{f}"))
                 })
                 .collect();
-            json!({ "id": g.id, "name": g.title, "args": ["--game", g.id], "saves": saves })
+            // (Play opens the game itself: `--game` asks nothing on the way.)
+            json!({ "id": g.id, "name": g.title, "args": ["--game", g.id], "saves": saves, "opens": "game" })
         })
         .collect()
 }
@@ -64,4 +65,28 @@ fn the_file_keeps_the_launchers_rules() {
     let full = v["settings"][0]["defaults"]["fullscreen"].as_str().unwrap();
     assert_eq!(full, crate::settings::Settings::default().fullscreen.to_string(), "a new install's window");
     assert!(!v.to_string().contains("\"dumps\""), "arcade sets aren't in Redump or No-Intro: no dumps");
+}
+
+/// The settings rows write keys the player reads, their defaults are a new
+/// install's, and a file the launcher creates says so.
+#[test]
+fn the_settings_rows_are_the_players() {
+    use crate::settings::GameSettings;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file()).unwrap()).unwrap();
+    assert_eq!(v["config"][0]["new"]["created_by"], "recomplauncher");
+    let rows = v["settings"].as_array().unwrap();
+    let ids: Vec<&str> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["fullscreen", "picture", "bezel", "shape"]);
+    let new = GameSettings::default();
+    for row in &rows[1..] {
+        for (key, default) in row["defaults"].as_object().unwrap() {
+            assert_eq!(default.as_str().unwrap(), new.get(key), "{key}");
+            for choice in row["choices"].as_array().unwrap() {
+                let value = choice["set"][key].as_str().unwrap();
+                let mut set = new.clone();
+                assert!(set.set(key, value), "{key} = {value}");
+                assert_eq!(set.get(key), value, "{key}");
+            }
+        }
+    }
 }

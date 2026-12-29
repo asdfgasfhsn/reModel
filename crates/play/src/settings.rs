@@ -1074,7 +1074,10 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 20] = [
+pub const GLOBAL_KEYS: [&str; 23] = [
+    "written_by",
+    "created_by",
+    "first_look",
     "player_name",
     "scope",
     "show_hacks",
@@ -1180,6 +1183,17 @@ pub struct Settings {
     root: Option<PathBuf>,
     /// There was no settings file: this is a first start.
     pub fresh: bool,
+    /// The version that made the file (`created_by`), written once; none: an
+    /// older file, so an upgrade. `recomplauncher`: RecompLauncher made it
+    /// before the player's first run.
+    pub created_by: Option<String>,
+    /// What became of the first look (`first_look`): [`FIRST_LOOK_DONE`]
+    /// once shown or skipped, [`FIRST_LOOK_TOLD`] after a direct start's
+    /// notice.
+    pub first_look: Option<String>,
+    /// The file's `written_by` as it was read (each save writes this
+    /// version's).
+    pub written_by: Option<String>,
     /// The folder of a game opened by its file, used in this run, and the
     /// player's own, which stays the one saved.
     opened: Option<(PathBuf, PathBuf)>,
@@ -1193,6 +1207,9 @@ impl Default for Settings {
             recent: Vec::new(),
             fullscreen: true,
             fresh: false,
+            created_by: None,
+            first_look: None,
+            written_by: None,
             opened: None,
             overlay: Default::default(),
             vrr: false,
@@ -1220,6 +1237,9 @@ impl Default for Settings {
         }
     }
 }
+
+pub const FIRST_LOOK_DONE: &str = "done";
+pub const FIRST_LOOK_TOLD: &str = "told";
 
 /// Most games kept in `Settings::recent`.
 const RECENT: usize = 32;
@@ -1589,14 +1609,31 @@ impl Settings {
 
     /// Saved settings, or the defaults.
     pub fn load() -> Settings {
-        let read = std::fs::read_to_string(path());
+        let s = Settings::read_at(&path());
+        s.use_folders();
+        s
+    }
+
+    /// The settings `file` holds; it is not written.
+    fn read_at(file: &Path) -> Settings {
+        let read = std::fs::read_to_string(file);
         let fresh = read.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         let text = read.unwrap_or_default();
         let mut s = Settings::parse(&text);
         s.fresh = fresh;
-        s.kept.read(&path(), s.held(&text));
-        s.use_folders();
+        if fresh {
+            s.created_by = Some(env!("CARGO_PKG_VERSION").to_string());
+            s.written_by = s.created_by.clone();
+        }
+        s.kept.read(file, s.held(&text));
         s
+    }
+
+    /// Which versions the file says made and last wrote it, for the log and
+    /// a report.
+    pub fn made_by(&self) -> String {
+        let of = |v: &Option<String>| v.clone().unwrap_or_else(|| "unknown".into());
+        format!("written by {}, created by {}", of(&self.written_by), of(&self.created_by))
     }
 
     /// Make the folders chosen here (`packs_root`, `photos_root`) the ones
@@ -1636,6 +1673,10 @@ impl Settings {
                 "player_name" => s.player_name = linknet::name_or_default(v),
                 // (An old setting: every version is listed now.)
                 "show_hacks" => {}
+                // (Each save writes this version's.)
+                "written_by" if !v.is_empty() => s.written_by = Some(v.to_string()),
+                "created_by" if !v.is_empty() => s.created_by = Some(v.to_string()),
+                "first_look" if !v.is_empty() => s.first_look = Some(v.to_string()),
                 _ if k.starts_with("version.") && !v.is_empty() => {
                     s.versions.insert(k["version.".len()..].to_string(), v.to_string());
                 }
@@ -1688,6 +1729,12 @@ impl Settings {
             self.fullscreen,
             quoted(&self.player_name),
         );
+        text += concat!("written_by = ", env!("CARGO_PKG_VERSION"), "\n");
+        for (k, v) in [("created_by", &self.created_by), ("first_look", &self.first_look)] {
+            if let Some(v) = v {
+                text += &format!("{k} = {v}\n");
+            }
+        }
         // (Only once there has been a view: a new library opens on all of it.)
         if let Some(view) = self.launcher_view {
             text += &format!("view = {}\n", view.name());
@@ -1738,6 +1785,12 @@ impl Settings {
         text
     }
 
+    /// A new install that has not had the first look: a file the player
+    /// made, or RecompLauncher for it, and no `first_look = done`.
+    pub fn first_look_due(&self) -> bool {
+        self.created_by.is_some() && self.first_look.as_deref() != Some(FIRST_LOOK_DONE)
+    }
+
     /// Keep the settings (not the command line's).
     pub fn save(&self) {
         let r = self.try_save(&[]);
@@ -1759,7 +1812,8 @@ impl Settings {
             return Ok(());
         }
         // `launcher` chose the old launcher's style: named, so a save drops it.
-        let named = [named, &["launcher"]].concat();
+        // `written_by` is named so that every save brings it up to date.
+        let named = [named, &["launcher", "written_by"]].concat();
         self.kept.write(&self.at("play-settings.txt"), &self.entries(), &named, &self.text(), |_| false, None)
     }
 
@@ -2448,7 +2502,8 @@ mod tests {
         let mut s = kept_in(&d);
         s.defaults.insert("temporal".into(), "off".into());
         s.save();
-        assert_eq!(read(&all), "temporal = off\nrender = 75\n");
+        let saved = concat!("temporal = off\nrender = 75\nwritten_by = ", env!("CARGO_PKG_VERSION"), "\n");
+        assert_eq!(read(&all), saved);
         // What can't be read is not written over.
         std::fs::write(&all, [b'a', 0xff]).unwrap();
         s.vrr = true;
@@ -4021,5 +4076,121 @@ mod tests {
         assert!(s.any_rumble());
         assert_eq!(s.all_games_preset("hotd"), Preset::Comic);
         assert_ne!(s.all_games_preset("daytona"), Preset::Comic);
+    }
+
+    /// A data folder of its own with `text` as its settings file (none: no
+    /// file yet), and the settings read from it.
+    fn made(name: &str, text: Option<&str>) -> (PathBuf, Settings) {
+        let d = std::env::temp_dir().join(format!("remodel-made-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        if let Some(t) = text {
+            std::fs::write(d.join("play-settings.txt"), t).unwrap();
+        }
+        let s = Settings { root: Some(d.clone()), ..Settings::read_at(&d.join("play-settings.txt")) };
+        (d, s)
+    }
+
+    fn file(d: &Path) -> String {
+        std::fs::read_to_string(d.join("play-settings.txt")).unwrap()
+    }
+
+    const NOW: &str = env!("CARGO_PKG_VERSION");
+
+    #[test]
+    fn only_a_new_installs_own_launcher_start_is_asked() {
+        use crate::first_walk::owed;
+        let (d, mut s) = made("owed", None);
+        assert_eq!(owed(&s, true, false), (true, false));
+        // A direct start is told, once, and never asked; nobody there, neither.
+        assert_eq!(owed(&s, true, true), (false, true));
+        assert_eq!(owed(&s, false, false), (false, false));
+        assert_eq!(owed(&s, false, true), (false, false));
+        s.first_look = Some(FIRST_LOOK_TOLD.into());
+        assert_eq!(owed(&s, true, true), (false, false));
+        assert_eq!(owed(&s, true, false), (true, false), "the launcher still asks");
+        s.first_look = Some(FIRST_LOOK_DONE.into());
+        assert_eq!(owed(&s, true, false), (false, false));
+        let (e, old) = made("owed-old", Some("fullscreen = true\n"));
+        assert_eq!((owed(&old, true, false), owed(&old, true, true)), ((false, false), (false, false)));
+        std::fs::remove_dir_all(d).unwrap();
+        std::fs::remove_dir_all(e).unwrap();
+    }
+
+    #[test]
+    fn skipping_writes_no_setting_and_finishing_writes_the_choices() {
+        use crate::pages::first_look::{Choices, Out};
+        let (d, mut s) = made("walked", None);
+        s.first_look = Some(FIRST_LOOK_DONE.into());
+        s.save();
+        let before = file(&d);
+        crate::first_walk::finish(&mut s, Out::Skip);
+        assert_eq!(file(&d), before);
+        let choices = Choices { arcade: true, bezel: false, shape: Aspect::Four3 };
+        crate::first_walk::finish(&mut s, Out::Finish { choices, shape: true });
+        let text = file(&d);
+        for line in ["shader = arcade-crt\n", "bezel = false\n", "wide = false\n"] {
+            assert!(text.contains(line), "{line}: {text}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_new_file_says_who_made_it_and_is_owed_the_first_look() {
+        let (d, mut s) = made("new", None);
+        assert!(s.fresh && s.first_look_due());
+        s.save();
+        let text = file(&d);
+        assert!(text.contains(&format!("written_by = {NOW}\n")), "{text}");
+        assert!(text.contains(&format!("created_by = {NOW}\n")), "{text}");
+        assert!(!text.contains("first_look"), "{text}");
+        // Asked again until it is shown or skipped.
+        s = Settings::read_at(&d.join("play-settings.txt"));
+        assert!(!s.fresh && s.first_look_due());
+        s.root = Some(d.clone());
+        s.first_look = Some(FIRST_LOOK_DONE.into());
+        s.save();
+        assert!(!Settings::read_at(&d.join("play-settings.txt")).first_look_due());
+        assert!(file(&d).contains("first_look = done\n"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_older_file_is_an_upgrade_and_gets_no_maker() {
+        let old = "# remodel-play settings\nrom = /roms\nfullscreen = false\nnews = 1\n";
+        let (d, mut s) = made("older", Some(old));
+        assert!(!s.fresh && !s.first_look_due() && s.created_by.is_none());
+        assert_eq!(file(&d), old, "reading writes nothing");
+        s.fullscreen = true;
+        s.save();
+        let text = file(&d);
+        assert!(text.contains(&format!("written_by = {NOW}\n")), "{text}");
+        assert!(!text.contains("created_by") && text.contains("news = 1\n"), "{text}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_file_recomplauncher_made_is_a_new_install() {
+        let (d, mut s) = made("front", Some("[x]\ncreated_by = recomplauncher\n"));
+        assert!(!s.fresh && s.first_look_due());
+        s.first_look = Some(FIRST_LOOK_TOLD.into());
+        assert!(s.first_look_due(), "told on a direct start, still asked in the launcher");
+        s.save();
+        let text = file(&d);
+        assert!(text.contains("created_by = recomplauncher\n"), "kept: {text}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_save_brings_written_by_up_and_leaves_created_by() {
+        let old = "written_by = 0.1.0\ncreated_by = 0.1.0\nfirst_look = whatever\nfullscreen = true\n";
+        let (d, s) = made("bump", Some(old));
+        assert_eq!(s.made_by(), "written by 0.1.0, created by 0.1.0");
+        assert_eq!(file(&d), old, "reading writes nothing");
+        s.save();
+        let text = file(&d);
+        assert!(text.contains(&format!("written_by = {NOW}\n")), "{text}");
+        assert!(text.contains("created_by = 0.1.0\n") && text.contains("first_look = whatever\n"), "{text}");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

@@ -650,6 +650,21 @@ pub struct Steps {
     /// The buttons are the pointer's alone and none takes focus: the keys
     /// and pad buttons are being counted by the caller.
     pub pointer_only: bool,
+    /// The steps are judged on what is behind them: no ground, header or
+    /// columns, but a panel along the foot with the step names, the prompt,
+    /// the lead, its [`StepBlock::Choice`] and the buttons at the right
+    /// (the first furthest right).
+    pub behind: Option<Behind>,
+}
+
+/// What stands behind a step's panel.
+#[derive(Clone, Debug, Default)]
+pub struct Behind {
+    /// Drawn over the whole window ([`Kit::set_picture`](super::Kit::set_picture));
+    /// None: whatever the caller has drawn shows.
+    pub picture: Option<u64>,
+    /// In the middle above the panel while the picture is on its way.
+    pub busy: Option<String>,
 }
 
 /// What Back does on a step.
@@ -660,6 +675,9 @@ pub enum StepBack {
     /// Out of the steps: [`Event::Back`](super::Event::Back).
     #[default]
     Leave,
+    /// Out of steps nobody has to take: [`Event::Back`](super::Event::Back),
+    /// said as "Skip".
+    Skip,
 }
 
 #[derive(Clone, Debug)]
@@ -667,6 +685,10 @@ pub enum StepBlock {
     Meters(Meters),
     /// Info rows, or rows that take focus.
     Rows(Group),
+    /// A Switch or a Stepper with its choices side by side: left and right
+    /// (or a click) change it, A follows it ([`Event::Activate`](super::Event::Activate)),
+    /// as [`Row::accept_hint`] says.
+    Choice(Box<Row>),
     Text(TextBlock),
     Busy(String),
 }

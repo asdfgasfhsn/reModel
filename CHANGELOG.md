@@ -15,13 +15,16 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **Every game has a bezel.** The 17 that had none beside a wide picture get the new **reModel** cabinet, midnight blue with a light tube each side of the screen; it lights up as you play and widens with the picture. The game's picture is smaller for it: turn Bezel off in Settings, or in a game's settings, to fill the screen as before. Behind Enemy Lines keeps its own border. The old flat side art is gone.
+- **Sunburst** is the same for the Three inks look: a cream cabinet with stickers and a row of bulbs, where a light runs while the game waits. Games with their own bezel now keep it in Three inks too, in place of the flat printed ones.
+- **Summit**, a steel upright with mountains and amber lamps, and **Zap**, a navy one with lightning stickers, are two more for any game. Pick any of them under Bezel, in either look.
+- **A new install is asked how it wants the picture**, on its way into the launcher: clean or with a CRT filter, with or without a bezel, and which screen shape, with one of your games behind the questions. It can be skipped, and Settings, Picture changes all of it later. Starting a game directly asks nothing, and an existing install is never asked.
+- **RecompLauncher's settings page has Picture, Bezel and Screen shape**, and each game is listed as opening straight into the game.
+- The settings file records the version that made it and the version that last wrote it.
 - **A game starts from its file**: `remodel-play roms/daytona.zip`, as many front ends do it. Your own ROM folder stays as it is.
 - **Picture style shows what it does.** It is now a row like the others, with a close-up of one of your games beside it: the arcade original on the left, the style you are on at the right. The five cards are gone, and Custom is listed only once Fine tuning has made one.
 - **Seven games' previews open on a better moment**, not on a title, a table or an empty room: Dynamite Cop, Motor Raid, Pilot Kids, Sky Target, Top Skater, Virtual-On and Virtua Striker. Each is made again once, the first time you select it.
 - **Together shows every game hosted on your network.** One you can't join, because that machine has another version of reModel or you don't have the game, is listed with the reason; before, the page said nobody was hosting. It also finds hosts on networks that block mDNS, as Join a network game does.
-- **Every game has a bezel.** The 17 that had none beside a wide picture get the new **reModel** cabinet, midnight blue with a light tube each side of the screen; it lights up as you play and widens with the picture. The game's picture is smaller for it: turn Bezel off in Settings, or in a game's settings, to fill the screen as before. Behind Enemy Lines keeps its own border. The old flat side art is gone.
-- **Sunburst** is the same for the Three inks look: a cream cabinet with stickers and a row of bulbs, where a light runs while the game waits. Games with their own bezel now keep it in Three inks too, in place of the flat printed ones.
-- **Summit**, a steel upright with mountains and amber lamps, and **Zap**, a navy one with lightning stickers, are two more for any game. Pick any of them under Bezel, in either look.
 - For bezel makers: `after MS` works with `pulse`, so a row of lamps can run ([reference](docs/bezels-reference.md)).
 - RecompLauncher shows Full screen as the default for a new install, which it is since rc1.
 

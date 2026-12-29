@@ -367,6 +367,30 @@ runs the games' idle loops instruction by instruction instead of
 fast-forwarding through them (`docs/idle-skip.md`): the game is the same
 either way, only slower.
 
+### First look
+
+A new install is asked three things on its way into the launcher, once, after
+the games are found: **which picture** (Clean, or Arcade monitor, which is the
+Arcade CRT screen filter), **whether it wants a bezel** (On or Off) and
+**which screen shape** (4:3, 16:9 or Fill the screen). One of your games runs
+behind the questions at the window's size and changes as you choose: Top
+Skater, Virtua Fighter 2, Daytona USA or Sega Rally if you have one, else the
+first game found. The shape question is left out where all three shapes would
+draw the same picture in this window with that bezel choice.
+
+Left and right choose, A or Enter takes the choice and goes on, B or Esc goes
+back a step; on the first step it skips all three. With a mouse, click a choice
+to see it, then **Next** or **Done**. Nothing is saved until the end, and
+skipping changes no setting. The choices are the ordinary settings for every
+game (`shader`, `bezel`, `wide`), changed later in Settings, Picture.
+
+It starts on Clean, On and Fill the screen. A run that starts a game directly
+(`--game`, a ROM file, a RecompLauncher tile) never stops to ask: on a new
+install it shows one notice saying where these are changed, and the launcher
+still asks the first time you open it. A run nobody sits at (`--shot`,
+`--frames`, `--seconds`, a replay) does neither. An install from before this
+version is never asked.
+
 **Geometrizer.** The geometrizer runs on the native implementation
 (`docs/hw/geometrizer-2b.md` for Model 2B, `docs/hw/geometrizer-2c.md`
 for 2C) instead of the game's uploaded program on its chip (the 2B SHARC,
@@ -5171,7 +5195,13 @@ driver, under the user's cache folder).
   when chosen in Settings, System), the games played (most recent first),
   fullscreen, the version chosen of each title
   (`version.<title> = <set>`), `show_hacks`, and the system's game settings
-  (the defaults for all games). An old `scope` line is ignored.
+  (the defaults for all games). An old `scope` line is ignored. Three lines
+  are the player's bookkeeping: `written_by`, the version that last wrote the
+  file; `created_by`, the one that made it (`recomplauncher` where
+  RecompLauncher did, before the first run; a file without the line is from an
+  older version); and `first_look` (`done` once the [first look](#first-look)
+  has been shown, `told` after a direct start's notice). The log's first line
+  and a report's `system.txt` give the two versions.
 - `<set>/settings.txt`: the game's own settings, only where they differ
   from those for all games (and from the scope files below).
 - `scopes/board-<family>.txt`, `scopes/board-<revision>.txt` and
@@ -5345,8 +5375,12 @@ it ("A copy to hand out").
   chosen, else the first).
 - `{data}` is `RECOMPLAUNCHER_DATA` (see "Files"). Each set's saves, EEPROM,
   settings and controls are what the launcher backs up; `play-settings.txt`
-  is its settings file (`fullscreen` is the one setting it shows), and
-  `photos/` and the log are its folders.
+  is its settings file, and `photos/` and the log are its folders. It shows
+  four settings: Window (`fullscreen`), Picture (`shader`), Bezel (`bezel`)
+  and Screen shape (`wide`). A file it creates holds `created_by =
+  recomplauncher`, so the player takes it for a new install. Every tile says it
+  opens the game itself: a tile's start asks nothing ([First
+  look](#first-look)).
 - The player has no update check and writes nothing outside `{data}` under
   the launcher, so `RECOMPLAUNCHER=1` changes nothing.
 - The `games` list comes from the code: `make launcher-json` rewrites it

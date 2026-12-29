@@ -44,6 +44,7 @@ mod drawing;
 mod factory;
 mod ff;
 mod figure;
+mod first_walk;
 mod focus;
 mod folders;
 mod glow;
@@ -2707,6 +2708,14 @@ struct Play {
     skip_kept: Vec<gilrs::Button>,
     /// The game just left kept its place.
     place_kept: bool,
+    /// The first look is owed: a new install, and this run is on the way into
+    /// the launcher (no game named, somebody there).
+    ask_first_look: bool,
+    /// The first look, while it is up (`first_walk`).
+    walk: Option<first_walk::Walk>,
+    /// A direct start on a new install is to say where the picture, bezel and
+    /// screen shape are changed, once its game shows.
+    tell_picture: bool,
     /// A first start opened full screen: the launcher is to say the way out.
     tell_fullscreen: bool,
     /// The window has been a window: its size and place are the player's.
@@ -2968,6 +2977,74 @@ impl Play {
             self.applied = self.values.clone();
         }
         self.apply_values();
+    }
+
+    /// Put the first look up once the games are known and nothing else has
+    /// the window; it is asked once, so it counts as shown from here.
+    fn start_walk(&mut self) {
+        let clear = self.launcher.open && !self.menu.open && self.players.is_none() && !self.start.busy();
+        let covered = self.start.covers(self.games.is_empty(), self.menu.open);
+        // (It comes up under the splash, so the launcher is not seen first:
+        // the splash takes the presses until it has gone.)
+        if !self.ask_first_look || !clear || covered {
+            return;
+        }
+        self.ask_first_look = false;
+        let failed = |id: &str| self.preview.failed.why(id).is_some();
+        let game = first_walk::preview_game(&self.games, failed);
+        let values = self.settings.system_for(game.map_or("", |g| g.id));
+        let mut walk = first_walk::Walk::new(game, &values);
+        walk.page.kit.set_source(self.start.kit.source());
+        self.walk = Some(walk);
+        // (The first look says where Settings is; nothing else need be said.)
+        self.tell_fullscreen = false;
+        self.settings.first_look = Some(settings::FIRST_LOOK_DONE.into());
+        self.settings.save();
+    }
+
+    /// The preview's settings under the first look: every game's, with what
+    /// is chosen so far.
+    fn use_walk_values(&mut self) {
+        let failed = |id: &str| self.preview.failed.why(id).is_some();
+        let Some(walk) = &mut self.walk else { return };
+        // (One that can't be previewed: another, or the background.)
+        if walk.game.is_some_and(|g| failed(g.id)) {
+            let next = first_walk::preview_game(&self.games, failed);
+            let values = self.settings.system_for(next.map_or("", |g| g.id));
+            walk.show(next, &values);
+        }
+        let Some(set) = walk.game.map(|g| g.id) else { return };
+        let mut values = self.settings.system_for(set);
+        walk.page.choices.put(&mut values, true);
+        if values != self.values {
+            self.preview.drawn_size = None;
+        }
+        self.values = values;
+        if self.values_for != set {
+            self.values_for = set.to_string();
+            self.applied = self.values.clone();
+        }
+        self.apply_values();
+    }
+
+    /// The first look is over.
+    fn end_walk(&mut self, out: pages::first_look::Out) {
+        first_walk::finish(&mut self.settings, out);
+        self.walk = None;
+        self.preview.drawn_size = None;
+    }
+
+    /// The notice a direct start gives a new install, once, when its game
+    /// shows.
+    fn tell_picture(&mut self) {
+        let shows = self.session.as_ref().is_some_and(|s| !s.preview) && self.starting.is_none();
+        if !self.tell_picture || !shows || !self.splash.done() {
+            return;
+        }
+        self.tell_picture = false;
+        self.menu.notify(first_walk::TOLD);
+        self.settings.first_look = Some(settings::FIRST_LOOK_TOLD.into());
+        self.settings.save();
     }
 
     /// Say which devices wait to be set up: once in a notice, and their count
@@ -7370,6 +7447,7 @@ impl Play {
         }
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
+        self.tell_picture();
         if self.launcher.open {
             // No surround job reads the picture here: leaving a game gives the copy up.
             self.copy_hold = 0;
@@ -8051,7 +8129,10 @@ impl Play {
     /// fading it out), start getting the selected game's ready once it has
     /// been selected for `launcher::SETTLE`, and start it when it is.
     fn manage_preview(&mut self, now: Instant) {
-        let selected = self.launcher.selected().filter(|_| self.launcher.wants_preview() || self.wants_sample());
+        let selected = match &self.walk {
+            Some(walk) => walk.game,
+            None => self.launcher.selected().filter(|_| self.launcher.wants_preview() || self.wants_sample()),
+        };
         let wanted = selected.map(|g| g.id.to_string());
         if wanted != self.preview.wanted {
             self.preview.wanted = wanted.clone();
@@ -8067,7 +8148,7 @@ impl Play {
         } else {
             self.preview.leaving = None;
         }
-        let settled = now - self.launcher.selected_at >= launcher::SETTLE;
+        let settled = self.walk.is_some() || now - self.launcher.selected_at >= launcher::SETTLE;
         if let Some(game) = selected.filter(|g| settled && !self.preview.failed.still(g.id, &self.settings.rom)) {
             if self.session.is_none() && !self.previews.pending(game.id) {
                 let setup =
@@ -8186,7 +8267,10 @@ impl Play {
             self.preview.woke = Some(now);
         }
         self.launcher_rested = rest;
-        if let Some(set) = self.launcher.selected().map(|g| g.id) {
+        self.start_walk();
+        if self.walk.is_some() {
+            self.use_walk_values();
+        } else if let Some(set) = self.launcher.selected().map(|g| g.id) {
             self.use_values(set);
         }
         self.prepare_sample();
@@ -8564,6 +8648,8 @@ impl Play {
             .and_then(|_| {
                 self.gpu.as_ref()?.overlay.ctx.data(|d| d.get_temp::<egui::Vec2>(kit::stand::screen_box_id()))
             });
+        // (The first look shows it over the whole window.)
+        let box_ = if self.walk.is_some() { Some(window) } else { box_ };
         self.present_preview(box_.is_some());
         // The bezel is decoded on a thread: taken here once it is there.
         if box_.is_some() && self.refresh_frame() {
@@ -8784,6 +8870,21 @@ impl Play {
             }
             _ => None,
         };
+        // What the first look is told: whether the shapes differ here, and the
+        // game's picture or that it is on the way.
+        let walk_picture = preview_view
+            .filter(|p| self.preview.drawn_size.is_some() && Some(p.set) == self.walk_set())
+            .map(|p| p.texture);
+        let walk_busy = self
+            .walk
+            .as_ref()
+            .and_then(|w| w.game)
+            .filter(|_| walk_picture.is_none())
+            .map(|g| format!("Loading {}", g.title));
+        let walk_shapes = {
+            let values = &self.values;
+            self.walk.as_mut().is_some_and(|w| w.shapes(values, size[0], size[1]))
+        };
         let mut pad = std::mem::take(&mut self.navs);
         // (A start on its way takes no second press.)
         if self.pending.is_some() {
@@ -8829,7 +8930,7 @@ impl Play {
         let no_games = self.games.is_empty();
         let covered = self.start.covers(no_games, self.menu.open);
         // Once, on a first start: the way out of full screen, in the header.
-        if self.tell_fullscreen && !covered && self.splash.done() {
+        if self.tell_fullscreen && !covered && self.splash.done() && self.walk.is_none() && !self.ask_first_look {
             self.tell_fullscreen = false;
             self.launcher.say(format!("Full screen. {FULLSCREEN_KEY} leaves it."));
         }
@@ -8861,6 +8962,8 @@ impl Play {
         let mut cabinet = None;
         let mut key_cue = None;
         g.overlay.stage = true;
+        let walk = &mut self.walk;
+        let mut walked = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -8883,6 +8986,17 @@ impl Play {
                 }
                 let quit = chosen.contains(&pages::start::Out::Quit);
                 return Vec::from_iter(quit.then_some(launcher::Action::Quit));
+            }
+            // The first look stands in for the launcher.
+            if let Some(walk) = walk.as_mut() {
+                key_cue = typed_cue(ctx).or_else(|| menu_cue_of(&presses(&pad)));
+                let picture = walk_picture;
+                let facts = pages::first_look::Facts { shapes: walk_shapes, picture, busy: walk_busy.as_deref() };
+                walked = walk.page.ui(ctx, &pad, &facts);
+                launcher.pad_used = walk.page.kit.source() == kit::Source::Pad;
+                splash.ui(ctx);
+                ctx.request_repaint();
+                return Vec::new();
             }
             // (While a scan has not yet shown, nothing is started under it.)
             let pad = if start.busy() { Vec::new() } else { pad };
@@ -8999,12 +9113,17 @@ impl Play {
         for out in chosen {
             self.folder_chosen(out);
         }
-        if system_mode {
+        if self.walk.is_some() {
+            // (Its values are previews: nothing of them is kept until the end.)
+        } else if system_mode {
             self.keep_system_values(values, &before);
         } else if let Some(set) = selected.map(|g| g.id) {
             // (In this order, as in a game: what the menu changed, then
             // what it takes out.)
             self.keep_values(set, values);
+        }
+        if let Some(out) = walked {
+            self.end_walk(out);
         }
         // The Players screen's way out: Start plays the game it was opened for.
         if let Some(out) = players_out {
@@ -9052,6 +9171,11 @@ impl Play {
             self.shown_at = selected.map(|g| starting::Shown { set: g.id, rect, picture });
         }
         actions
+    }
+
+    /// The game behind the first look, while it is up.
+    fn walk_set(&self) -> Option<&'static str> {
+        self.walk.as_ref()?.game.map(|g| g.id)
     }
 
     fn status(&mut self) {
@@ -9207,6 +9331,7 @@ impl Play {
     /// network panel is open.
     fn launcher_should_rest(&self, now: Instant) -> bool {
         self.launcher.open
+            && self.walk.is_none()
             && !self.launcher.net_open()
             && !self.start.busy()
             && (!self.focused
@@ -10815,6 +10940,9 @@ impl Play {
         // (Nor are a replay's devices.)
         joy.no_write |= stress.is_some() || joy_replay.is_some();
         let tell_fullscreen = settings.fresh && settings.fullscreen;
+        let attended = !unattended(&opts) && live.is_none();
+        let direct = opts.game.is_some() || opts.net.is_some();
+        let (ask_first_look, tell_picture) = first_walk::owed(&settings, attended, direct);
         let was_windowed = !settings.fullscreen;
         Play {
             opts,
@@ -10957,6 +11085,9 @@ impl Play {
             shown_at: None,
             place_kept: false,
             tell_fullscreen,
+            ask_first_look,
+            walk: None,
+            tell_picture,
             was_windowed,
             skip_kept: Vec::new(),
             cues: Default::default(),
@@ -11122,7 +11253,7 @@ fn main() {
     gpustart::begin(settings.gpu_backend);
     perf::start_clock();
     println!(
-        "reModel       {} on {}; JIT workers {}; {}; data {} ({}){}",
+        "reModel       {} on {}; JIT workers {}; {}; data {} ({}){}; settings {}",
         remodel_version::VERSION,
         log::host(),
         model2::jit::workers(),
@@ -11132,8 +11263,10 @@ fn main() {
         },
         settings::data_dir().display(),
         settings::data_why().text(),
-        log_path.map_or(String::new(), |p| format!(", log {}", p.display()))
+        log_path.map_or(String::new(), |p| format!(", log {}", p.display())),
+        settings.made_by()
     );
+    report::facts().settings_made = settings.made_by();
     log::step("controllers");
     // gilrs' force feedback thread refreshes zero rumble 20 times a second on
     // every pad that has it, so it is only built in when some setting asks
