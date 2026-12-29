@@ -96,11 +96,20 @@ fn shape(cx: &Cx, out: &mut Out, hud: bool) -> Vec<Entry> {
         row.scope_line = Some(note.text());
     }
     let mut rows = vec![row];
+    let panels = cx.game() && view.game.is_some_and(|g| model2::panels::has(g.id));
+    if panels {
+        let id = ("side_panels", "Side panels");
+        let help = "Carries the game's own metal border out to the sides of a wide screen. Off is a 4:3 picture, \
+                    unless you choose another shape.";
+        rows.push(out.switch(cx, id, &["side_panels"], s.side_panels, help, |t, v| t.s.side_panels = v));
+    }
     let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
     if !hud {
         return rows;
     }
-    rows.push(if s.aspect.wide() {
+    rows.push(if panels && s.side_panels {
+        out.unavailable(cx, id, &["hud_edges"], "Inside the game's border", help)
+    } else if s.aspect.wide() {
         let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
         out.pick(cx, id, &["hud_edges"], list, &s.hud_edges, help, |t, v| t.s.hud_edges = v)
     } else {
@@ -120,7 +129,12 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     }
     // (With no game on screen, what the game would take.)
     let would = view.playing.is_none() || view.frame_loading || !s.bezel;
-    let file = would.then(|| would_take(view.bezel_files, view.game.map(|g| g.kind), crate::look::chosen())).flatten();
+    let file = would
+        .then(|| {
+            let kind = view.game.filter(|g| !model2::panels::has(g.id)).map(|g| g.kind);
+            would_take(view.bezel_files, kind, crate::look::chosen())
+        })
+        .flatten();
     let auto = auto_bezel(view.frame_name, file.as_deref(), view.has_bezel);
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
     let at = match (s.bezel, files.iter().position(|f| *f == s.bezel_frame)) {

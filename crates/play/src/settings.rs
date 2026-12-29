@@ -378,6 +378,10 @@ pub struct GameSettings {
     /// (`romset::games::trigger_flash`; `Model2Bus::hide_trigger_flash`). Not
     /// part of a style.
     pub trigger_flash: bool,
+    /// Panels beside a game's own border in a wide picture, for the games
+    /// that have them (`model2::panels`). Off, such a game is 4:3 unless its
+    /// own settings say otherwise. Not part of a style.
+    pub side_panels: bool,
     /// The look (`model2::look`, `gpu::Renderer::set_look`): ink outlines,
     /// toon lighting and halftone, from the texture pack's `look.txt` when
     /// the pack is on and has one, else `<data dir>/<set>/look.txt`, else
@@ -460,6 +464,7 @@ impl Default for GameSettings {
             black_level: 0,
             table_black: true,
             trigger_flash: true,
+            side_panels: true,
             look: false,
             look_tuning: Default::default(),
             geo_chip: false,
@@ -479,7 +484,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 74] = [
+pub const KEYS: [&str; 75] = [
     "preset",
     "wide",
     "bezel",
@@ -524,6 +529,7 @@ pub const KEYS: [&str; 74] = [
     "black_level",
     "table_black",
     "trigger_flash",
+    "side_panels",
     "look",
     "look_tuning",
     "sfx_db",
@@ -625,6 +631,7 @@ impl GameSettings {
             "black_level" => self.black_level.to_string(),
             "table_black" => self.table_black.to_string(),
             "trigger_flash" => self.trigger_flash.to_string(),
+            "side_panels" => self.side_panels.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
             "geo" => if self.geo_chip { "chip" } else { "native" }.to_string(),
@@ -755,6 +762,7 @@ impl GameSettings {
                 .is_some(),
             "table_black" => flag(v).map(|x| self.table_black = x).is_some(),
             "trigger_flash" => flag(v).map(|x| self.trigger_flash = x).is_some(),
+            "side_panels" => flag(v).map(|x| self.side_panels = x).is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
             "link_layout" => crate::link::Layout::parse(v).map(|x| self.link_layout = x).is_some(),
@@ -1800,8 +1808,8 @@ impl Settings {
 
     /// The layers under a game's own, lowest first: the defaults for all
     /// games, then the board family's, board revision's and cabinet kind's
-    /// scopes that `set` is in and has a file for, then what the game itself
-    /// is made for ([`romset::Recommended::keep_4_3`]).
+    /// scopes that `set` is in and has a file for, then 4:3 for a
+    /// game with a border of its own whose side panels are off.
     fn inherited_layers(&mut self, set: &str) -> Vec<(Layer, Source)> {
         let mut out = vec![(self.defaults.clone(), Source::AllGames)];
         let Ok(game) = romset::games::find(set) else { return out };
@@ -1817,11 +1825,17 @@ impl Settings {
                 out.push((l, src));
             }
         }
-        if game.recommended.keep_4_3 {
+        if model2::panels::has(set) && !self.side_panels(set) {
             let shape = Layer::from([("wide".to_string(), Aspect::Four3.name().to_string())]);
             out.push((shape, Source::Default));
         }
         out
+    }
+
+    /// Whether `set`'s side panels are on: its own setting, or this run's.
+    fn side_panels(&mut self, set: &str) -> bool {
+        let cli = self.cli.get("side_panels").cloned();
+        cli.or_else(|| self.game_layer(set).get("side_panels").cloned()).is_none_or(|v| v.trim() != "false")
     }
 
     /// The scope `name`'s layer (`scopes/<name>.txt`, read the first time).
@@ -2821,16 +2835,27 @@ mod tests {
         assert_eq!(at(Aspect::Four3, 21.0 / 9.0), lo);
     }
 
-    /// A game with a border of its own is 4:3 whatever all games are, until
-    /// its own settings say otherwise, also with what all games have.
+    /// A game with side panels has the shape all games have; without them it
+    /// is 4:3, until its own settings say otherwise.
     #[test]
-    fn a_game_with_its_own_border_stays_4_3() {
+    fn a_game_without_its_side_panels_is_4_3() {
         let mut s = Settings::for_test();
         s.defaults.insert("wide".into(), "true".into());
         let at = KEYS.iter().position(|k| *k == "wide").unwrap();
-        assert_eq!(s.resolve("hotd").0.get("wide"), "true");
+        let mut g = s.resolve("bel").0;
+        assert!(g.side_panels && g.get("wide") == "true");
+        g.side_panels = false;
+        s.edit("bel", &g);
         let (mut g, from) = s.resolve("bel");
         assert_eq!((g.get("wide").as_str(), from[at]), ("false", Source::Default));
+        // On again: nothing of the 4:3 stays behind.
+        g.side_panels = true;
+        s.edit("bel", &g);
+        let mut g = s.resolve("bel").0;
+        assert_eq!(g.get("wide"), "true");
+        g.side_panels = false;
+        s.edit("bel", &g);
+        let mut g = s.resolve("bel").0;
         g.set("wide", "true");
         s.edit("bel", &g);
         let (g, from) = s.resolve("bel");

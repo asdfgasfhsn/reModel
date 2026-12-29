@@ -426,6 +426,10 @@ usage: remodel-play [options]
                      the white frame Virtua Cop, Virtua Cop 2 and The House
                      of the Dead show on a shot. Off shows the scene instead;
                      the game runs the same. Default on
+  --side-panels on|off
+                     Behind Enemy Lines' metal border carried on to the sides
+                     of a wide picture. Off is 4:3 unless a shape is chosen.
+                     Default on
   --shader NAME      the screen filter over the finished picture: off,
                      arcade-crt, studio-crt, lines-only or game-pixels
   --crt off|N        older form of --shader: any strength is arcade-crt
@@ -1261,6 +1265,15 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                         cli("trigger_flash", if v == "on" { "true" } else { "false" });
                     }
                     _ => return Err("--trigger-flash wants on or off".into()),
+                }
+            }
+            "--side-panels" => {
+                let v = value()?;
+                match v.as_str() {
+                    "on" | "off" => {
+                        cli("side_panels", if v == "on" { "true" } else { "false" });
+                    }
+                    _ => return Err("--side-panels wants on or off".into()),
                 }
             }
             "--shading" => {
@@ -4188,6 +4201,7 @@ impl Play {
         if frame_changed
             || old.hud_edges != new.hud_edges
             || old.aspect != new.aspect
+            || old.side_panels != new.side_panels
             || old.bezel_wide != new.bezel_wide
             || old.bezel_fill != new.bezel_fill
             || old.bezel != new.bezel
@@ -4219,7 +4233,10 @@ impl Play {
             let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
             let mut view = model2::video::View::new(ph as usize, plan.aspect, hud);
             if let Some(s) = &self.session {
-                view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky());
+                view = view
+                    .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
+                    .with_sky(s.machine.sky())
+                    .with_panels(panels_for(s.game, &self.values));
             }
             return (view, (px, py));
         }
@@ -4228,7 +4245,10 @@ impl Play {
         let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
         let mut view = model2::video::View::new(vh.max(1) as usize, a, hud);
         if let Some(s) = &self.session {
-            view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky());
+            view = view
+                .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
+                .with_sky(s.machine.sky())
+                .with_panels(panels_for(s.game, &self.values));
         }
         let origin = ((w - (view.width as u32).min(w)) / 2, (h - (view.height as u32).min(h)) / 2);
         (view, origin)
@@ -11275,6 +11295,11 @@ mod backup_tests {
         assert_eq!(read_backup(&dir), None, "a wrong size is ignored");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The side panels `game` is drawn with (`model2::panels`): none turned off.
+fn panels_for(game: &romset::Game, values: &GameSettings) -> Option<&'static model2::panels::SidePanels> {
+    values.side_panels.then(|| model2::panels::for_game(game.id)).flatten()
 }
 
 #[cfg(test)]

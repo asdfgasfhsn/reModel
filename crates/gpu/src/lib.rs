@@ -757,9 +757,9 @@ struct OwnFrame {
 }
 
 struct CachedLayers {
-    /// The view's part in them (`pad`, `sx`, `sy`, `hud`) and whether the
-    /// frame has 3D.
-    view: (f32, f32, f32, model2::video::Hud),
+    /// The view's part in them (`pad`, `sx`, `sy`, `hud`, whether it has side
+    /// panels) and whether the frame has 3D.
+    view: (f32, f32, f32, model2::video::Hud, bool),
     has_3d: bool,
     layers: std::sync::Arc<Layers2d>,
     /// Which layers these are (for `Renderer::uploaded`).
@@ -1861,7 +1861,7 @@ impl Renderer {
             self.layers_generation = None;
             return std::sync::Arc::new(self.layers_2d(tiles, palette, view, has_3d));
         }
-        let key = (view.pad, view.sx, view.sy, view.hud);
+        let key = (view.pad, view.sx, view.sy, view.hud, view.panels.is_some());
         let cache = self.tile_cache(tiles, palette, view);
         let hit = cache
             .layers

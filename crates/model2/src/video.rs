@@ -414,6 +414,9 @@ pub struct View {
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
+    /// Art drawn beside the game's own border in a wide view
+    /// (`crate::panels`), over whatever is there.
+    pub panels: Option<&'static crate::panels::SidePanels>,
     /// The rows of a scrolled tile map that is passing scroll zero
     /// ([`PanTracker`]); none for a frame drawn on its own.
     pub pan: Pan,
@@ -476,6 +479,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            panels: None,
             pan: Pan::default(),
             slides: Slides::default(),
             black_lift: false,
@@ -502,6 +506,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            panels: None,
             pan: Pan::default(),
             slides: Slides::default(),
             black_lift: false,
@@ -551,6 +556,16 @@ impl View {
     /// This view with the game's sky panorama (`Machine::sky`).
     pub fn with_sky(mut self, sky: Option<&'static crate::sky::SkySource>) -> View {
         self.sky = sky;
+        self
+    }
+
+    /// This view with the game's side panels ([`crate::panels`]): its HUD then
+    /// stays in the middle, inside its border.
+    pub fn with_panels(mut self, panels: Option<&'static crate::panels::SidePanels>) -> View {
+        self.panels = panels;
+        if panels.is_some() {
+            self.hud = Hud::Center;
+        }
         self
     }
 
@@ -1090,6 +1105,9 @@ fn place_hud(
     for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
         let out = &mut hud_ext[y * ext_w + ex];
         *out = out.or(hud[y * WIDTH + x]);
+    }
+    if let Some(p) = view.panels.filter(|_| view.is_wide()) {
+        p.draw(&mut hud_ext, ext_w, view.pad.round() as usize, WIDTH);
     }
     (hud_ext, ext_w)
 }
@@ -4880,7 +4898,10 @@ mod tests {
         needle.window = 2;
         let mut wide = hud_quad((0.0, 0.0, 400.0, 300.0), 0.5, 6, 0.0);
         wide.window = 3;
-        assert_eq!(blocks(&[polys[0].clone(), needle, wide], romset::HUD_LONE_POLY_WINDOWS), [5]);
+        // (The scene's own window doesn't count, whatever is in it.)
+        let mut scene = polys[0].clone();
+        scene.window = 0;
+        assert_eq!(blocks(&[scene, needle, wide], romset::HUD_LONE_POLY_WINDOWS), [5]);
     }
 
     /// A gauge whose text grows over the split column (daytona in a crash)

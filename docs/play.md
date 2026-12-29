@@ -428,6 +428,17 @@ setting `table_black` (`--table-black off` for one run; the browser build
 always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
 
+**Side panels** (setting `side_panels`; `--side-panels on|off` for one run; On by
+default) is in Behind Enemy Lines' Game settings, under Shape and bezel. That game draws a
+gun sight's metal border round its 4:3 picture; in a wide picture the border goes on to both
+sides, in place of the scenery that would show beside it. The panels are drawn with the
+game's own 2D layer and at its pixel size, so a CRT filter and the brightness settings
+treat them as the rest of the picture (`model2::panels`; the art is original,
+`assets/panels/README.md`). The HUD stays in the middle, and Auto takes no built-in bezel
+for the game. Off, the game is 4:3 whatever **Screen shape** all games have, until its own
+Game settings say otherwise. A photo with the HUD left out has no panels either. The
+browser build has none.
+
 **Trigger flash** (setting `trigger_flash`; `--trigger-flash on|off` for one
 run; On by default) is in the Game settings of Virtua Cop, Virtua Cop 2 and
 The House of the Dead, in the Light group of Picture and sound. Those games show one white
@@ -2294,9 +2305,6 @@ never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **The settings screen opened from the home screen writes the all-games layer;
 Game settings (the game's page, or the Esc menu in play) writes that game's
 own layer, only where its value differs from the system's.**
-A game that draws a border of its own round a 4:3 picture (Behind Enemy Lines) is 4:3
-whatever **Screen shape** all games have, until its own Game settings say otherwise
-(`Recommended::keep_4_3`).
 There is no scope switch anywhere: anything changed during play applies to
 that game alone, and to change a default, open Settings from the home
 screen. Files from before (a `scope = game` line, a game file holding a

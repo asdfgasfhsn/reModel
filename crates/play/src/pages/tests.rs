@@ -221,6 +221,7 @@ fn nothing_on_a_page_is_cut_short() {
 /// Settings with no row on these pages, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
     ("table_black", "no row anywhere: the settings file and --table-black"),
+    ("side_panels", "the Game settings of the games that have them"),
     ("wheel_dead", "Controls' pages"),
     ("wheel_curve", "Controls' pages"),
     ("steer_lock", "Controls' pages"),
@@ -1289,6 +1290,22 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
     assert!(page.groups.iter().any(|g| g.title.as_deref() == Some("Sound")), "the sheet's names for them");
     let over = Scene { from: From::Game, ..scene };
     with_view(&over, |view| assert!(!beside::applies(view)));
+}
+
+/// Side panels are in the Game settings of the game that has them only, and
+/// can be turned on again from the 4:3 picture that Off leaves.
+#[test]
+fn the_side_panels_row_is_only_for_games_with_panels() {
+    let shown = |id: &str, from: From, on: bool| {
+        let game = romset::games::playable(id).unwrap();
+        let mut s = GameSettings { side_panels: on, ..Default::default() };
+        s.set("wide", if on { "true" } else { "false" });
+        let scene = Scene { from, game, s, own: [false; KEYS.len()], inherit: None };
+        let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
+        wired.iter().any(|w| w.id == "side_panels")
+    };
+    assert!(shown("bel", From::Game, true) && shown("bel", From::Game, false));
+    assert!(!shown("bel", From::Launcher, true) && !shown("daytona", From::Game, true));
 }
 
 /// The trigger flash's row is in the Game settings of the games that have a

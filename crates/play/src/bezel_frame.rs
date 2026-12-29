@@ -518,9 +518,13 @@ pub fn pick_ok(pick: &str) -> bool {
 }
 
 /// The built-in frames that apply to `game`, in lookup order (the same scopes as the player's
-/// files: its set, its parent, its kind, its board, the default).
+/// files: its set, its parent, its kind, its board, the default). None for a game with side
+/// panels, whose own border is its bezel.
 fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
     let mut out = Vec::new();
+    if model2::panels::has(game.id) {
+        return out;
+    }
     for stem in bezel::frame::stems(game) {
         if let Some(f) = FRAMES.iter().find(|f| f.0 == stem) {
             out.push(f.0);
@@ -652,7 +656,7 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
-    if look == crate::look::Look::ThreeInks {
+    if look == crate::look::Look::ThreeInks && !model2::panels::has(game.id) {
         if let Some(f) = ink_frame(game) {
             eprintln!("bezel: {} uses {}", game.id, f.name);
             return Some(f);
