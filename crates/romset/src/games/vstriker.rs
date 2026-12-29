@@ -20,8 +20,8 @@ pub static VSTRIKER: Game = Game {
     kind: crate::Kind::Sports,
     cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
-    // The attract mode's sweep over the stadium before kick-off.
-    attract_frame: 1200,
+    // The attract demo: a player on the ball, in a match.
+    attract_frame: 3000,
     scenes: &[],
     input_lag: 0,
     run_ahead_max: 0,

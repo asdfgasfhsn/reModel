@@ -21,9 +21,9 @@ pub static VON: Game = Game {
     kind: crate::Kind::Fighting,
     cabinet: crate::Cabinet::TwinStick,
     board: Board::Model2B,
-    // The attract demo: a robot's sword swing under the "GO AGAINST OTHER
-    // PLAYER!" banner.
-    attract_frame: 1500,
+    // The attract demo: a robot with its sword, between the "GO AGAINST OTHER
+    // PLAYER!" banner and the score table.
+    attract_frame: 2225,
     scenes: &[],
     input_lag: 0,
     run_ahead_max: 0,

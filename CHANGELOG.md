@@ -17,6 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - **A game starts from its file**: `remodel-play roms/daytona.zip`, as many front ends do it. Your own ROM folder stays as it is.
 - **Picture style shows what it does.** It is now a row like the others, with a close-up of one of your games beside it: the arcade original on the left, the style you are on at the right. The five cards are gone, and Custom is listed only once Fine tuning has made one.
+- **Six games' previews open on the game itself**, not on a title, a table or an empty room: Dynamite Cop, Motor Raid, Pilot Kids, Sky Target, Virtual-On and Virtua Striker. Each is made again once, the first time you select it.
 - **Together shows every game hosted on your network.** One you can't join, because that machine has another version of reModel or you don't have the game, is listed with the reason; before, the page said nobody was hosting. It also finds hosts on networks that block mDNS, as Join a network game does.
 - RecompLauncher shows Full screen as the default for a new install, which it is since rc1.
 

@@ -443,6 +443,7 @@ pub static VARIANTS: &[Variant] = &[
         ],
         // The wait for vblank, 0x80 above the parent's (the run's hot spots).
         idle_loops: Some(&[crate::IdleLoop { start: 0x3dd4, end: 0x3de8 }]),
+        attract_frame: Some(3900),
         ..Variant::BASE
     },
     // Virtual-On, Japan: the program pair `epr-18664b.15/18665b.16` for the parent's `vo-prog0.usa/vo-prog1.usa`.
@@ -459,6 +460,7 @@ pub static VARIANTS: &[Variant] = &[
         idle_loops: Some(&[crate::IdleLoop { start: 0x28e2c, end: 0x28e40 }]),
         // The SRAM settings record (header, checksum and defaults) is the parent's.
         link: VariantLink::Parent,
+        attract_frame: Some(2106),
         ..Variant::BASE
     },
     // Indianapolis 500, the Deluxe cabinet: the program pair, the `.7/.8` pair and the sound program differ.
@@ -637,6 +639,7 @@ pub static VARIANTS: &[Variant] = &[
         // by their bytes); the idle loop too.
         protection_rom: &[(0, 0xbc7e0), (1, 0xbc7f0)],
         idle_loops: Some(&[crate::IdleLoop { start: 0x71184, end: 0x71198 }]),
+        attract_frame: Some(3900),
         ..Variant::BASE
     },
     // Dead or Alive on the Model 2A board (the 2A clone of the 2B set): its program pair

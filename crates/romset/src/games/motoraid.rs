@@ -28,7 +28,8 @@ pub static MOTORAID: Game = Game {
     kind: crate::Kind::Racing,
     cabinet: crate::Cabinet::Handlebar,
     board: Board::Model2A,
-    attract_frame: 3900,
+    // The attract demo: two riders fighting side by side.
+    attract_frame: 2400,
     scenes: &[],
     input_lag: 0,
     run_ahead_max: 1,
