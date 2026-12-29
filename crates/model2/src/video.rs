@@ -3448,25 +3448,10 @@ impl HudLayout {
         if self.boxes.is_empty() {
             return;
         }
-        let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
-        let boxed = view.hud_element_windows & (1 << LONE_BOXED_POLY_WINDOWS) != 0;
-        let mut count = std::collections::HashMap::<usize, usize>::new();
-        if lone || boxed {
-            for p in polys.iter() {
-                *count.entry(p.window).or_default() += 1;
-            }
-        }
+        let lone = lone_polys(polys, view);
         let element = |p: &crate::raster::Poly| {
             let named = p.window < FINE_ROWS && view.hud_element_windows & (1 << p.window) != 0;
-            named
-                || (boxed && p.window >= 1 && count[&p.window] == 1)
-                || (lone
-                    && p.window >= 1
-                    && count[&p.window] == 1
-                    && p.clip.0 <= 0.0
-                    && p.clip.1 <= 0.0
-                    && p.clip.2 >= WIDTH as f32
-                    && p.clip.3 >= HEIGHT as f32)
+            named || lone(p)
         };
         for p in polys.iter_mut().filter(|p| element(p)) {
             let (x0, x1, y0, y1) = p.points.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |a, v| {
@@ -3475,6 +3460,23 @@ impl HudLayout {
             let dx = self.shift_at((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             shift_poly(p, dx);
         }
+    }
+}
+
+/// Picks the polygons alone in their window that `view`'s
+/// [`LONE_POLY_WINDOWS`] and [`LONE_BOXED_POLY_WINDOWS`] stand for.
+fn lone_polys(polys: &[crate::raster::Poly], view: &View) -> impl Fn(&crate::raster::Poly) -> bool + use<> {
+    let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
+    let boxed = view.hud_element_windows & (1 << LONE_BOXED_POLY_WINDOWS) != 0;
+    let mut count = std::collections::HashMap::<usize, usize>::new();
+    if lone || boxed {
+        for p in polys {
+            *count.entry(p.window).or_default() += 1;
+        }
+    }
+    move |p| {
+        let all = p.clip.0 <= 0.0 && p.clip.1 <= 0.0 && p.clip.2 >= WIDTH as f32 && p.clip.3 >= HEIGHT as f32;
+        p.window >= 1 && count.get(&p.window) == Some(&1) && (boxed || (lone && all))
     }
 }
 
@@ -3514,8 +3516,9 @@ fn depth_models(polys: &[crate::raster::Poly], entry: usize) -> std::collections
 }
 
 /// The polygons of the HUD models at `view`'s listed depths
-/// ([`View::hud_depths`]), each by its object block and texture header: so
-/// they are known again in the same frame drawn from another camera, where
+/// ([`View::hud_depths`]), of a map drawn flat ([`SCREEN_POLYS`]) and of a
+/// needle in a window of its own ([`LONE_POLY_WINDOWS`]), each by its object
+/// block and texture header: so they are known again in the same frame drawn from another camera, where
 /// they are at no such depth. A model that would go with another and is on
 /// none (the flash of a shot at the depth of `vcop`'s bar) is not one.
 pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::collections::HashSet<(u32, [u16; 4])> {
@@ -3530,8 +3533,25 @@ pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::colle
         parts.extend(polys.iter().filter(of).map(|p| (p.block, p.header)));
         found.extend(models.values());
     }
+    if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
+        if let Some(mine) = screen_polys(polys) {
+            parts.extend(polys.iter().filter(|p| mine(p)).map(|p| (p.block, p.header)));
+        }
+    }
+    // (A large one alone in its window is scenery.)
+    let lone = lone_polys(polys, view);
+    let small = |p: &crate::raster::Poly| {
+        let e = p.points.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |e: Box2, v| {
+            (e.0.min(v.x), e.1.min(v.y), e.2.max(v.x), e.3.max(v.y))
+        });
+        (e.2 - e.0).max(e.3 - e.1) < WIDTH as f32 * NEEDLE_MAX
+    };
+    parts.extend(polys.iter().filter(|p| lone(p) && small(p)).map(|p| (p.block, p.header)));
     parts
 }
+
+/// The share of the screen's width that a needle's length stays under.
+const NEEDLE_MAX: f32 = 0.25;
 
 fn area(b: Box2) -> f32 {
     (b.2 - b.0) * (b.3 - b.1)
@@ -3581,6 +3601,24 @@ const RADAR_DEPTH_TOLERANCE: f32 = 1e-3;
 /// columns and still go with it.
 const RADAR_REACH: f32 = 24.0;
 
+/// The sideways extent of polygons.
+fn extent<'a>(it: impl Iterator<Item = &'a crate::raster::Poly>) -> (f32, f32) {
+    it.flat_map(|p| p.points.iter()).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)))
+}
+
+/// Picks the flat polygons at sort depth 0 ([`SCREEN_POLYS`]: a map and its
+/// markers) and the radar's beside them; None when there are none.
+fn screen_polys(polys: &[crate::raster::Poly]) -> Option<impl Fn(&crate::raster::Poly) -> bool + use<>> {
+    let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
+    let (map_lo, map_hi) = extent(polys.iter().filter(|p| screen(p)));
+    let radar = move |p: &crate::raster::Poly| {
+        p.texture.is_none()
+            && (p.key - RADAR_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
+            && p.points.iter().all(|v| v.x >= map_lo - RADAR_REACH && v.x <= map_hi + RADAR_REACH)
+    };
+    (map_lo <= map_hi).then_some(move |p: &crate::raster::Poly| screen(p) || radar(p))
+}
+
 /// The flat polygons at sort depth 0 ([`SCREEN_POLYS`]) move together, by
 /// the third of the screen their group's box centre is in (`View::hud_shift`),
 /// so a map and its markers keep their layout. A depth of 0 comes only
@@ -3589,21 +3627,8 @@ const RADAR_REACH: f32 = 24.0;
 /// the map, drawn by the game in the radar's own frame, whose corners are
 /// tiles) go with them, so the radar, CONDITION box and map stay one column.
 fn anchor_screen_polys(polys: &mut [crate::raster::Poly], view: &View) {
-    let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
-    let extent = |it: &mut dyn Iterator<Item = &crate::raster::Poly>| {
-        it.flat_map(|p| p.points.iter()).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)))
-    };
-    let (map_lo, map_hi) = extent(&mut polys.iter().filter(|p| screen(p)));
-    if map_lo > map_hi {
-        return;
-    }
-    let radar = |p: &crate::raster::Poly| {
-        p.texture.is_none()
-            && (p.key - RADAR_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
-            && p.points.iter().all(|v| v.x >= map_lo - RADAR_REACH && v.x <= map_hi + RADAR_REACH)
-    };
-    let mine = |p: &crate::raster::Poly| screen(p) || radar(p);
-    let (lo, hi) = extent(&mut polys.iter().filter(|p| mine(p)));
+    let Some(mine) = screen_polys(polys) else { return };
+    let (lo, hi) = extent(polys.iter().filter(|p| mine(p)));
     let dx = if view.hud == Hud::Edges { third_offset(view, (lo + hi) / 2.0) as f32 - view.pad.round() } else { 0.0 };
     if dx == 0.0 {
         return;
@@ -4827,6 +4852,35 @@ mod tests {
         let mut blocks: Vec<u32> = hud_model_parts(&polys, &view).into_iter().map(|p| p.0).collect();
         blocks.sort_unstable();
         assert_eq!(blocks, [1, 2]);
+    }
+
+    /// With no depth listed: a map drawn flat with the radar beside it, and
+    /// a needle alone in its window, but not what is large there.
+    #[test]
+    fn maps_and_needles_are_hud_models() {
+        let blocks = |polys: &[crate::raster::Poly], entry| {
+            let view = View::new(384, 16.0 / 9.0, Hud::Center).with_hud_windows(&[], &[entry]);
+            let mut b: Vec<u32> = hud_model_parts(polys, &view).into_iter().map(|p| p.0).collect();
+            b.sort_unstable();
+            b
+        };
+        let untextured = |mut p: crate::raster::Poly| {
+            p.texture = None;
+            p
+        };
+        let map = (400.0, 200.0, 460.0, 300.0);
+        let polys = [
+            untextured(hud_quad(map, 0.0, 1, 0.0)),
+            untextured(hud_quad((410.0, 100.0, 450.0, 140.0), RADAR_DEPTH, 2, 0.0)),
+            untextured(hud_quad((50.0, 100.0, 90.0, 140.0), RADAR_DEPTH, 3, 0.0)), // not over the map
+            untextured(hud_quad(map, 0.5, 4, 0.0)),                                // elsewhere
+        ];
+        assert_eq!(blocks(&polys, romset::HUD_SCREEN_POLYS), [1, 2]);
+        let mut needle = hud_quad((400.0, 300.0, 430.0, 340.0), 0.5, 5, 0.0);
+        needle.window = 2;
+        let mut wide = hud_quad((0.0, 0.0, 400.0, 300.0), 0.5, 6, 0.0);
+        wide.window = 3;
+        assert_eq!(blocks(&[polys[0].clone(), needle, wide], romset::HUD_LONE_POLY_WINDOWS), [5]);
     }
 
     /// A gauge whose text grows over the split column (daytona in a crash)

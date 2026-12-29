@@ -1928,7 +1928,7 @@ impl Renderer {
     }
 
     /// A photo without the HUD: its HUD windows' polygons left out too, and
-    /// the HUD models known by their depth (needles, bars). `own`: as for
+    /// the HUD models known by how they are drawn (needles, bars, maps). `own`: as for
     /// `frame_view`; from a moved camera those are at no such depth.
     fn photo_drop_hud(
         &self,
@@ -1942,7 +1942,7 @@ impl Renderer {
             return;
         }
         let parts = match own {
-            _ if view.hud_depths[0] == 0 => Default::default(),
+            _ if view.hud_depths[0] == 0 && view.hud_element_windows == 0 => Default::default(),
             Some((stream, points, z_low)) => {
                 let own = model2::raster::build(stream, &b.sources(points, z_low));
                 model2::video::hud_model_parts(&own, view)

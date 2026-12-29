@@ -23,19 +23,19 @@ image = v4 kind-driving-v4.webp 794,1263,148,126
 image = start kind-driving-start.webp 1159,1189,246,246
 image = sl kind-driving-sl.webp 358,666,106,457
 image = sr kind-driving-sr.webp 2099,666,105,457
-# A bright core in the lenses, with its glow.
-lamp = tl1_a 340,353,36,36 #ff3f28
-lamp = tl1_b 434,353,36,36 #ff3f28
-lamp = tl2_a 340,460,36,36 #ffc633
-lamp = tl2_b 434,460,36,36 #ffc633
-lamp = tl3_a 340,568,36,36 #47ff6b
-lamp = tl3_b 434,568,36,36 #47ff6b
-lamp = tr1_a 2090,353,36,36 #ff3f28
-lamp = tr1_b 2182,353,36,36 #ff3f28
-lamp = tr2_a 2090,460,36,36 #ffc633
-lamp = tr2_b 2182,460,36,36 #ffc633
-lamp = tr3_a 2090,568,36,36 #47ff6b
-lamp = tr3_b 2182,568,36,36 #47ff6b
+# Light added over the lenses, with its glow.
+lamp = tl1_a 325,337,66,66 #ff3f28
+lamp = tl1_b 419,337,66,66 #ff3f28
+lamp = tl2_a 325,445,66,66 #ffc633
+lamp = tl2_b 419,445,66,66 #ffc633
+lamp = tl3_a 325,553,66,66 #47ff6b
+lamp = tl3_b 419,553,66,66 #47ff6b
+lamp = tr1_a 2075,337,66,66 #ff3f28
+lamp = tr1_b 2167,337,66,66 #ff3f28
+lamp = tr2_a 2075,445,66,66 #ffc633
+lamp = tr2_b 2167,445,66,66 #ffc633
+lamp = tr3_a 2075,553,66,66 #47ff6b
+lamp = tr3_b 2167,553,66,66 #47ff6b
 lamp = sl_a 402,707,19,373 #8cd1ff
 lamp = sr_a 2142,707,18,373 #8cd1ff
 # The light strips in the posts: brighter with speed.
