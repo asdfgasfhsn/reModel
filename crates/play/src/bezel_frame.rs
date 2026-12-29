@@ -1242,6 +1242,15 @@ mod tests {
         Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
     }
 
+    /// A `window` line cuts the corners square, over art whose opening is round.
+    #[test]
+    fn the_cabinets_for_any_game_keep_their_round_corners() {
+        for name in ["remodel", "summit", "sunburst", "zap"] {
+            let f = load_built_in(name).unwrap();
+            assert!(f.art.win.r > 20.0, "{name}: {}", f.art.win.r);
+        }
+    }
+
     /// The look decides the frame of a game that has none, and no other.
     #[test]
     fn each_look_has_its_default_frame() {

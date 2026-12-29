@@ -1,13 +1,12 @@
 # Sunburst: a cream cabinet with sunburst stickers, a red lamp each side and a bar of bulbs under the screen.
 # The one Auto takes in the Three inks look for a game with no frame of its own or its kind's.
 # Art and prompts: assets/bezels/sunburst-zap.md.
-window = 471,56,1618,1213
 lighting = cabinet
 # What takes the screen's light: black is solid, grey (the stickers, the speakers) catches it.
 light_mask = sunburst-light.webp
 layer = spill rows
 extend = top 700-1860
-extend = bottom 510-710 1850-2050
+extend = bottom 520-710 1850-2040
 wing = both grille-wing.webp
 wide = wings
 # The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.

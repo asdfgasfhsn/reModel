@@ -1,7 +1,6 @@
 # Zap: a navy upright with lightning stickers, cream speaker grilles lit from behind and a coin slot either side.
 # Fits any game: never taken by itself, only picked in the Bezel row (built-in: zap).
 # Art and prompts: assets/bezels/sunburst-zap.md.
-window = 471,55,1618,1214
 lighting = cabinet
 # What takes the screen's light: black is solid, grey (the stickers, the speakers) catches it.
 light_mask = zap-light.webp

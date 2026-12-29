@@ -1,7 +1,6 @@
 # Summit: a charcoal steel upright with printed mountains, amber lamps under the speakers and a coin slot either side.
 # Fits any game: never taken by itself, only picked in the Bezel row (built-in: summit).
 # Art and prompts: assets/bezels/remodel-summit.md.
-window = 477,73,1603,1202
 lighting = cabinet
 # What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 light_mask = summit-light.webp

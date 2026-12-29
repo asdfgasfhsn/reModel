@@ -2,7 +2,6 @@
 # glass panel under it.
 # The one Auto takes for a game with no frame of its own or its kind's.
 # Art and prompts: assets/bezels/remodel-summit.md.
-window = 471,56,1618,1213
 lighting = cabinet
 # What takes the screen's light: black is solid, white glows with its side of the picture (the painted flashes).
 light_mask = remodel-light.webp
