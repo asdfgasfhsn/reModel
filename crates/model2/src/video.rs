@@ -3553,7 +3553,7 @@ pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::colle
     }
     if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
         if let Some(mine) = screen_polys(polys) {
-            parts.extend(polys.iter().filter(|p| mine(p)).map(|p| (p.block, p.header)));
+            parts.extend(polys.iter().filter(|p| mine(p) || rev_needle(p)).map(|p| (p.block, p.header)));
         }
     }
     // (A large one alone in its window is scenery.)
@@ -3614,6 +3614,20 @@ const SCREEN_DEPTH: f32 = 1e-3;
 /// and how far from it they may be.
 const RADAR_DEPTH: f32 = 1.5;
 const RADAR_DEPTH_TOLERANCE: f32 = 1e-3;
+
+/// The sort depth of the rev counter's needle (`daytona`: one flat yellow
+/// polygon under the tile gauge, which stays in the middle with it).
+const REV_NEEDLE_DEPTH: f32 = 0.3;
+
+/// Whether a polygon is that needle: at its depth all over, untextured and small.
+fn rev_needle(p: &crate::raster::Poly) -> bool {
+    let (x0, x1) = extent(std::iter::once(p));
+    let flat = p.points.iter().all(|v| (v.iz * REV_NEEDLE_DEPTH - 1.0).abs() < 1e-3);
+    p.texture.is_none()
+        && (p.key - REV_NEEDLE_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
+        && flat
+        && x1 - x0 < WIDTH as f32 * NEEDLE_MAX
+}
 
 /// How far (game pixels) a radar polygon may reach outside the map's
 /// columns and still go with it.
@@ -4892,8 +4906,11 @@ mod tests {
             untextured(hud_quad((410.0, 100.0, 450.0, 140.0), RADAR_DEPTH, 2, 0.0)),
             untextured(hud_quad((50.0, 100.0, 90.0, 140.0), RADAR_DEPTH, 3, 0.0)), // not over the map
             untextured(hud_quad(map, 0.5, 4, 0.0)),                                // elsewhere
+            untextured(hud_quad((242.0, 56.0, 246.0, 74.0), REV_NEEDLE_DEPTH, 7, 0.0)),
+            untextured(hud_quad((242.0, 56.0, 246.0, 74.0), REV_NEEDLE_DEPTH, 8, 0.1)), // tilted
+            untextured(hud_quad((0.0, 56.0, 400.0, 74.0), REV_NEEDLE_DEPTH, 9, 0.0)),   // large
         ];
-        assert_eq!(blocks(&polys, romset::HUD_SCREEN_POLYS), [1, 2]);
+        assert_eq!(blocks(&polys, romset::HUD_SCREEN_POLYS), [1, 2, 7]);
         let mut needle = hud_quad((400.0, 300.0, 430.0, 340.0), 0.5, 5, 0.0);
         needle.window = 2;
         let mut wide = hud_quad((0.0, 0.0, 400.0, 300.0), 0.5, 6, 0.0);
