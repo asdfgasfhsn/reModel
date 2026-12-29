@@ -159,9 +159,13 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 many(&mut out, &at, "buttons", s.buttons.len(), STEP_BUTTONS);
                 long(&mut out, &at, "prompt", &s.prompt, PROMPT);
                 for block in s.columns.iter().flatten() {
-                    if let StepBlock::Rows(g) = block {
-                        group(&mut out, &at, g);
-                        rows.extend(g.entries.iter().filter_map(super::row_of));
+                    match block {
+                        StepBlock::Rows(g) => {
+                            group(&mut out, &at, g);
+                            rows.extend(g.entries.iter().filter_map(super::row_of));
+                        }
+                        StepBlock::Choice(r) => rows.push(r),
+                        _ => {}
                     }
                 }
                 at

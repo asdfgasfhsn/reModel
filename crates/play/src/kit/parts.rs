@@ -144,10 +144,15 @@ pub(super) fn pointer_button(
     (w, resp.clicked())
 }
 
+/// How wide a button with `label` is, screen points.
+pub(super) fn button_width(cx: &mut Cx, ui: &mut Ui, label: &str) -> f32 {
+    let l = look(grid::TEXT, Face::Semi, pal().text);
+    Pen::new(ui, cx.s, cx.log).width(label, l) + 40.0 * cx.s
+}
+
 fn button_place(cx: &mut Cx, ui: &mut Ui, id: Id, label: &str, left: egui::Pos2) -> (f32, Rect, egui::Response) {
     let s = cx.s;
-    let l = look(grid::TEXT, Face::Semi, pal().text);
-    let w = Pen::new(ui, s, cx.log).width(label, l) + 40.0 * s;
+    let w = button_width(cx, ui, label);
     let r = Rect::from_min_size(left, vec2(w, grid::BUTTON_H * s));
     (w, r, ui.interact(r, id, Sense::CLICK))
 }

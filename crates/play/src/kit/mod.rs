@@ -196,12 +196,11 @@ fn rows_of(layout: &Layout) -> Vec<&Row> {
             .columns
             .iter()
             .flatten()
-            .filter_map(|b| match b {
-                StepBlock::Rows(g) => Some(&g.entries),
-                _ => None,
+            .flat_map(|b| match b {
+                StepBlock::Rows(g) => g.entries.iter().filter_map(row_of).collect(),
+                StepBlock::Choice(r) => vec![&**r],
+                _ => Vec::new(),
             })
-            .flatten()
-            .filter_map(row_of)
             .collect(),
     }
 }
