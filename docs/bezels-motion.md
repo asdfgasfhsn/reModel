@@ -51,11 +51,14 @@ start  = leap input.coin
 | Movement | Signal | State |
 |---|---|---|
 | Dolphins leap | `game.speed` near its top | Wave Runner has it |
-| Dolphins swim past | at random | needs no signal |
+| Dolphins swim past, a quiet surprise | now and then, at random | needs no signal |
 | Chest or coin door glows | `input.coin` | there today |
 | Bucket tips | `input.start`, and `game.time_left` reaching 0 | Water Ski has both |
 | Bucket or whale on a jump or points | none yet | to be found by running the game |
 | Wheel, rings | always, slowly | needs no signal |
+
+The dolphins do both (decided 2026-12-29): a leap at speed, and a swim past now
+and then.
 
 ## Rules it keeps
 
@@ -81,6 +84,5 @@ start  = leap input.coin
 
 ## Open
 
-- Whether the dolphins are a now-and-then surprise or come with speed.
 - Where the bucket's tipping art comes from: poses, or a part that turns.
 - Side pieces for ultra-wide screens for both frames.
