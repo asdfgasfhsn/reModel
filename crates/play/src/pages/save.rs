@@ -42,7 +42,6 @@ pub(super) fn value_of(row: &Row) -> String {
             choices.get(*at).cloned().unwrap_or_default()
         }
         Control::Switch { names, at } => names[(*at).min(1)].clone(),
-        Control::Presets { cards, at } => cards.get(*at).map(|c| c.title.clone()).unwrap_or_default(),
         Control::Slider(s) => match &s.named_stop {
             Some(n) if s.value <= s.min => n.clone(),
             _ if s.unit.is_empty() => format!("{:.*}", s.decimals, s.value),

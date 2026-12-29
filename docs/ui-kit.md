@@ -52,7 +52,7 @@ that can never apply to the game; show one that could as unavailable.
 
 ## Parts
 
-Section tabs, sub-tabs, group heading, preset cards, detail panel, live
+Section tabs, sub-tabs, group heading, detail panel, live
 meter, device card, hint bar, key cap, button, attention mark, toast, overlay
 list, question, slot card, text block, busy, step header, dock cell, dock bar,
 dock chip, progress bar (`Progress`, on the start page: for work whose end is
@@ -88,7 +88,7 @@ keys of its own then.
 
 - A group holds 1 to 6 rows; a page or sub-tab at most 12 rows in 4 groups.
   A tab of game inputs is the exception: one row per input.
-- Preset cards come first; the rows they set go one level down.
+- A row that sets others (Picture style) comes first; the rows it sets go one level down.
 - A sub-page only past 12 rows, or for tuning most players never open. One
   level only.
 - A Page with no sections is a chooser: the heading stays at 4:3. The folder
@@ -205,7 +205,7 @@ next `Screen` says so.
 
 | Event | When |
 |---|---|
-| `Set(id, value)` | a row or preset set changed: `Index` of its choice, `Number`, or `Text` |
+| `Set(id, value)` | a row changed: `Index` of its choice, `Number`, or `Text` |
 | `Activate(id)` | a Link followed, or an action confirmed |
 | `Listen(id)`, `CancelListen(id)` | a Binding wants an input; the wait was cancelled or ran out |
 | `Option(id, i)` | a Binding's option |

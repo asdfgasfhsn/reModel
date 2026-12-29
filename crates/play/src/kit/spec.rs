@@ -277,7 +277,7 @@ pub enum Scope {
     EveryGame,
 }
 
-/// One row, or (with [`Control::Presets`]) a set of preset cards.
+/// One row.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     pub id: String,
@@ -343,8 +343,6 @@ pub enum Control {
     /// No value (a row not filled in yet).
     #[default]
     Nothing,
-    /// One of 2 to 6 named starting points.
-    Presets { cards: Vec<Card>, at: usize },
     /// The dock's time strip: the frame shown (`at`, 0 to 1 along what is
     /// kept, `oldest` to live), over the cells' width. Down and up are
     /// a step (`Index` 0 back, 2 on); the mouse sets `Number`.
@@ -397,18 +395,6 @@ impl Ends {
             Ends::AnyKey => "Any key",
             Ends::Never => "",
         }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Card {
-    pub title: String,
-    pub note: String,
-}
-
-impl Card {
-    pub fn new(title: &str, note: &str) -> Card {
-        Card { title: title.into(), note: note.into() }
     }
 }
 
@@ -481,10 +467,7 @@ impl Row {
 
     /// Whether left and right change it.
     pub(super) fn steps(&self) -> bool {
-        matches!(
-            self.control,
-            Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) | Control::Presets { .. }
-        )
+        matches!(self.control, Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_))
     }
 }
 
@@ -569,10 +552,16 @@ pub struct Slot {
 }
 
 /// The detail panel's picture of the game.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Preview {
     pub picture: Option<u64>,
+    /// Said under it (nothing in a close-up of two halves).
     pub caption: String,
+    /// Only the middle of it, large, and what its left and right halves are:
+    /// the same picture drawn two ways, a line between them.
+    pub close: Option<[String; 2]>,
+    /// At 4:3, where there is no panel, it stands beside the help.
+    pub foot: bool,
 }
 
 #[derive(Clone, Debug, Default)]

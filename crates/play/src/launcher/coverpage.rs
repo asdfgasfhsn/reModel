@@ -281,7 +281,7 @@ impl CoverPage {
                     _ => None,
                 });
                 let caption = lit.unwrap_or_default();
-                page.preview = Some(Preview { picture: Some(SIDE), caption });
+                page.preview = Some(Preview { picture: Some(SIDE), caption, ..Preview::default() });
             }
             None => {
                 let theirs = self.theirs();
@@ -324,7 +324,7 @@ impl CoverPage {
                     .help("Fill cuts the picture to the cover's shape, from the middle. Show whole keeps all of it.");
                 let how = vec![Entry::Row(needs(title)), Entry::Row(needs(fit))];
                 page.groups = vec![Group::new("Cover", now), Group::new("How it is shown", how)];
-                page.preview = Some(Preview { picture: Some(SIDE), caption });
+                page.preview = Some(Preview { picture: Some(SIDE), caption, ..Preview::default() });
             }
         }
         Screen { layout: Layout::Page(page), over: None }

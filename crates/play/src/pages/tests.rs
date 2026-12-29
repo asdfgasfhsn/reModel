@@ -1236,12 +1236,48 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
     assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
 }
 
-/// No style is tagged: a new install starts on Arcade original, so none is
-/// "Recommended" over it.
+/// The style is a row like the others: the four styles, and Custom once there
+/// is one.
 #[test]
-fn no_picture_style_is_called_recommended() {
-    let cards = super::style_cards();
-    assert!(cards.iter().all(|c| !c.note.eq_ignore_ascii_case("recommended")));
+fn custom_is_a_style_once_there_is_one() {
+    let game = romset::games::playable("daytona").unwrap();
+    let styles = |preset, mixed| {
+        let s = GameSettings { preset, ..GameSettings::default() };
+        let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
+        let mut pages = Pages { mixed, ..Pages::default() };
+        let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
+        let row = super::row_of(&screen, "preset").expect("the style's row");
+        let Control::Stepper { choices, at } = &row.control else { panic!("{:?}", row.control) };
+        (choices.len(), choices[*at].clone())
+    };
+    assert_eq!(styles(Preset::Original, false), (4, "Arcade original".to_string()));
+    assert_eq!(styles(Preset::Custom, false), (5, "Custom".to_string()));
+    assert_eq!(styles(Preset::Comic, true), (5, "Comic".to_string()));
+}
+
+/// The style's row shows a close-up beside the arcade original; the others,
+/// the whole picture.
+#[test]
+fn the_style_is_shown_close_up_beside_the_original() {
+    let game = romset::games::playable("daytona").unwrap();
+    let close = |preset, focused: &str, drawn: bool| {
+        let s = GameSettings { preset, ..GameSettings::default() };
+        let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
+        let texture = egui::TextureId::User(1);
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        let live = drawn.then_some(Live { texture, uv, aspect: 4.0 / 3.0 });
+        let focused = Some(focused.to_string());
+        let mut pages = Pages { has_game: true, shown_game: Some("Daytona USA"), live, focused, ..Pages::default() };
+        let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
+        let Layout::Page(page) = screen.layout else { panic!("a page") };
+        let p = page.preview.expect("a picture");
+        (p.close.map(|c| c.join("/")), p.caption)
+    };
+    let said = "Daytona USA, with these settings".to_string();
+    assert_eq!(close(Preset::Comic, "preset", true), (Some("Arcade original/Comic".into()), said.clone()));
+    assert_eq!(close(Preset::Original, "preset", true), (Some("Arcade original/".into()), said.clone()));
+    assert_eq!(close(Preset::Comic, "shader", true), (None, said));
+    assert_eq!(close(Preset::Comic, "preset", false), (None, "Starting Daytona USA".to_string()));
 }
 
 /// A one-player game gets to the Players screen for its rumble only: over the

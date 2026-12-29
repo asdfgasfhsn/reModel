@@ -132,8 +132,6 @@ pub const LOGO_MIDDLE: f32 = 122.0;
 pub const START_HEADING_BASE: f32 = 253.0;
 
 pub const BUTTON_H: f32 = 44.0;
-pub const PRESET_H: f32 = 62.0;
-pub const PRESET_COLUMNS: usize = 3;
 
 /// Which grid a row is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

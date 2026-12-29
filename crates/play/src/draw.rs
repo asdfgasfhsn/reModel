@@ -301,11 +301,20 @@ pub struct GameJob {
     pub compare: Option<Compare>,
     /// A second copy of the picture, the window's size, for the settings
     /// screen's preview.
-    pub live: Option<wgpu::TextureView>,
+    pub live: Option<Live>,
     /// Link play: each machine's view and its top-left corner in the target,
     /// machine 0's first (drawn from `Core::frame`, the others from
     /// `Core::views`); `view` and `origin` of the job are not used.
     pub link: Option<Vec<(model2::video::View, (u32, u32))>>,
+}
+
+/// The settings screen's picture of the game: where it is drawn in the
+/// window's place, and how.
+#[derive(Clone)]
+pub struct Live {
+    pub texture: wgpu::TextureView,
+    pub view: model2::video::View,
+    pub origin: (u32, u32),
 }
 
 /// A before/after comparison of the paused game's picture
@@ -419,17 +428,18 @@ fn draw_game_on(
     // Compare: the original's picture first, so what the renderer keeps of
     // the last frame drawn (shading and texture pack counts) is the chosen
     // one's.
-    let compare = job.compare.filter(|_| !f.is_empty() && job.live.is_none());
+    let compare = job.compare.filter(|_| !f.is_empty());
+    let (view, origin) = job.live.as_ref().map_or((view, origin), |l| (&l.view, l.origin));
     if let Some(c) = &compare {
         let before = r.wipe_source(c.size.0, c.size.1, format);
         r.with_quality(c.before, |r| r.present_board(f, None, None, view, &before, format, origin));
     }
-    if let Some(texture) = &job.live {
+    if let Some(live) = &job.live {
         // The settings screen covers the window: the game is drawn once, as
         // the window would show it, for its preview alone.
         r.clear(target);
         if !f.is_empty() {
-            r.present_board(f, None, None, view, texture, format, origin);
+            r.present_board(f, None, None, view, &live.texture, format, origin);
         }
     } else if f.is_empty() {
         // Nothing captured yet: the black frame present_board would draw
@@ -472,7 +482,7 @@ fn draw_game_on(
         }
     }
     if let Some(c) = &compare {
-        r.wipe(target, format, c.rect);
+        r.wipe(job.live.as_ref().map_or(target, |l| &l.texture), format, c.rect);
     }
     // Smooth shading: what the frame was drawn as, and its cost (a repeat
     // of a frame costs nothing: the renderer keeps its shading).

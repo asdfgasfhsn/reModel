@@ -1709,11 +1709,10 @@ fn the_dock_keeps_one_height_and_the_frames_edges() {
 }
 
 #[test]
-fn dock_cells_show_lists_and_presets() {
-    let cards = vec![Card::new("Plain", ""), Card::new("Vivid", "")];
+fn dock_cells_show_lists() {
     let cells = vec![
         Row::list("l", "List", &["aa", "bb", "cc", "dd", "ee", "ff", "gg"], 1),
-        Row::new("p", "Preset", Control::Presets { cards, at: 1 }),
+        Row::stepper("p", "Preset", &["Plain", "Vivid"], 1),
     ];
     let mut r = Rig::new(dock_screen(dock_of(cells)));
     r.find("bb");

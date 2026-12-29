@@ -4274,12 +4274,16 @@ the game has a use for it:
   file renamed into place. `make operator-settings-test` checks them
   against what each game saves.
 
-  **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
-  *Smooth modern*, *Comic* and *Custom*; choosing one
-  applies it at once. *Custom* is whatever Fine tuning made: a row changed
+  **Picture styles.** Picture style is *Arcade original*, *Sharp*,
+  *Smooth modern* or *Comic*; choosing one
+  applies it at once. *Custom* is whatever Fine tuning made, and is listed
+  once there is one: a row changed
   there makes the style Custom, and choosing another style and then Custom
   again restores the last custom values of that game (kept while reModel
-  runs, not in the files).
+  runs, not in the files). Beside the row is a close-up of the game chosen in
+  the launcher (or the one being played): the arcade original left of the
+  line, the style right of it, both without the screen filter. The other rows
+  show the whole picture with the settings as they are.
 
   **Tuning over the game.** **Tune the picture**, at the top of Game settings > Picture and sound over a
   game, opens a dock along the bottom of

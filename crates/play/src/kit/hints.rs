@@ -177,7 +177,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     match focused {
         Focused::Row(row) if row.unavailable.is_none() => {
             match &row.control {
-                Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) | Control::Presets { .. } => {
+                Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) => {
                     h.push(change("Change"));
                     // The Esc panel names A too: most of its rows use it.
                     if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {

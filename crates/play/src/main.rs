@@ -1591,6 +1591,9 @@ struct Session {
     /// A preview drawn as the screen would show the game: a game's settings
     /// stand beside it.
     presented: bool,
+    /// A preview drawn for Settings' picture of a game, with the settings
+    /// every game starts from (`Play::draw_sample`). It stands still.
+    sample: bool,
     /// Run-ahead, when it's on: what's drawn is its frames ahead of
     /// `machine`, which stays on the game's real timeline (sound, saves).
     run_ahead: Option<model2::runahead::RunAhead>,
@@ -1772,6 +1775,13 @@ impl Session {
         self.preview && !self.presented
     }
 
+    /// A preview that runs with the menu open: a game's settings stand
+    /// beside it, or it is yet to reach the frame Settings holds (`from`: the
+    /// one it started at).
+    fn runs_beside(&self, from: u64) -> bool {
+        self.presented || self.sample && self.machine.frames < from + SAMPLE_FRAMES
+    }
+
     /// `runs_alone` for this session.
     fn alone(&self) -> bool {
         runs_alone(self.link.is_some(), self.net.is_some())
@@ -1795,6 +1805,7 @@ impl Session {
             bindings: settings::load_bindings(game, profile),
             preview: false,
             presented: false,
+            sample: false,
             run_ahead: None,
             ahead: Default::default(),
             run_ahead_dropped: false,
@@ -2089,6 +2100,26 @@ fn preview_quality() -> gpu::Quality {
     gpu::Quality { render: gpu::RenderRes::Board(1), ..gpu::Quality::default() }
 }
 
+/// The size the style's close-up is drawn at; the middle of it is shown
+/// larger, so that edges and textures can be told apart.
+const CLOSEUP: [u32; 2] = [960, 720];
+
+/// The frames a preview runs before Settings holds it: enough for what the
+/// styles draw with to have been recorded.
+const SAMPLE_FRAMES: u64 = 4;
+
+/// Make `job` the style's close-up: the arcade original in its left half,
+/// and no screen filter, which is no part of a style.
+fn closeup(job: &mut draw::GameJob, values: &GameSettings, temporal: bool) {
+    job.quality.filter = gpu::ScreenFilter::OFF;
+    let [w, h] = CLOSEUP;
+    job.compare = (values.preset != settings::Preset::Original).then(|| draw::Compare {
+        before: GameSettings::default().quality(temporal),
+        rect: (0, 0, w / 2, h),
+        size: (w, h),
+    });
+}
+
 /// The settings screen's picture of the running game: a texture of the
 /// window's `size`, the game in it at `view` and `origin` as in the window,
 /// so it is what the window would show. None wanted (`size` None): the
@@ -2366,6 +2397,10 @@ struct PreviewState {
     /// The preview texture's size when the game was last drawn into it.
     drawn_size: Option<[u32; 2]>,
     leaving: Option<Instant>,
+    /// The frame it started at, the one that shows the game well.
+    from: u64,
+    /// What Settings' picture of it was last drawn with.
+    sampled: Option<([u32; 2], GameSettings)>,
     /// Games that can't be previewed, and why.
     failed: preview::Failed,
     /// The game whose preview is wanted (the selected card's).
@@ -3888,6 +3923,7 @@ impl Play {
             preview: true,
             ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile(game.cabinet))
         });
+        self.preview.from = self.session.as_ref().map_or(0, |s| s.machine.frames);
         self.preview.shown = None;
         self.preview.drawn_size = None;
         self.preview.leaving = None;
@@ -3919,6 +3955,95 @@ impl Play {
             g.drawer.core().forget_frame();
         }
         self.refresh_frame();
+    }
+
+    /// Settings (every game's) is on Picture, over the launcher: it shows the
+    /// chosen game with the settings as they are.
+    fn wants_sample(&self) -> bool {
+        self.launcher.open
+            && self.menu.open
+            && self.menu.system
+            && !self.menu.quitting()
+            && self.menu.on_pages()
+            && self.menu.pages.shows_screen()
+    }
+
+    /// Set the launcher's preview up for Settings' picture, or back. The
+    /// picture is the game at its attract frame, held still: a preview that
+    /// has run on is started again there.
+    fn prepare_sample(&mut self) {
+        let on = self.wants_sample();
+        let Some(s) = self.session.as_mut().filter(|s| s.preview && s.sample != on) else { return };
+        self.preview.drawn_size = None;
+        self.preview.sampled = None;
+        if on && s.machine.frames > self.preview.from + SAMPLE_FRAMES {
+            self.session = None;
+            return;
+        }
+        s.sample = on;
+        s.set_light(on);
+        if let Some(g) = &mut self.gpu {
+            g.drawer.core().forget_frame();
+        }
+    }
+
+    /// Draw Settings' picture of the game: the launcher's preview with the
+    /// settings every game starts from, whole in the `size` window's shape or
+    /// as the style's close-up.
+    fn draw_sample(&mut self, size: [u32; 2], t0: Instant) {
+        let on = self.wants_sample();
+        let game = self.launcher.selected().filter(|g| on && self.preview.failed.why(g.id).is_none());
+        self.menu.pages.has_game = game.is_some();
+        self.menu.pages.own_style = false;
+        self.menu.pages.shown_game = game.map(|g| g.title);
+        let of = self.session.as_ref().filter(|s| s.sample).map(|s| s.game.id);
+        let shown = of.filter(|id| game.is_some_and(|g| g.id == *id));
+        let Some(id) = shown.filter(|_| self.menu.pages.wants_picture()) else {
+            if let Some(g) = self.gpu.as_mut().filter(|g| g.live.is_some()) {
+                let (view, origin) = (g.view, g.origin);
+                live_picture(g, None, &view, origin);
+            }
+            self.menu.pages.live = None;
+            return;
+        };
+        let values = self.settings.system_for(id);
+        // (What the launcher's game has of its own stays out of it.)
+        let kept = std::mem::replace(&mut self.values, values);
+        let close = self.menu.pages.closeup();
+        let (size, (view, origin)) = match close {
+            true => (CLOSEUP, (self.closeup_view(), (0, 0))),
+            false => (size, self.fit(size[0], size[1])),
+        };
+        let g = self.gpu.as_mut().unwrap();
+        self.menu.pages.live = live_picture(g, Some(size), &view, origin);
+        // (Now and then without a change: a texture pack loads meanwhile.)
+        let running = self.session.as_ref().is_some_and(|s| s.runs_beside(self.preview.from));
+        let same = self.preview.sampled.as_ref().is_some_and(|(at, v)| *at == size && *v == self.values);
+        if running || !same || self.redraws.is_multiple_of(30) {
+            self.preview.sampled = Some((size, self.values.clone()));
+            if let Some(mut job) = self.capture_game(t0) {
+                if close {
+                    closeup(&mut job, &self.values, self.temporal_supported);
+                }
+                let g = self.gpu.as_mut().unwrap();
+                let format = g.config.format;
+                if let Some(target) = g.live.as_ref().map(|l| l.view.clone()) {
+                    draw::draw_game(g.drawer.core(), &job, &target, &view, origin, format);
+                }
+                self.drawing = None;
+            }
+        }
+        self.values = kept;
+    }
+
+    /// The view the style's close-up is drawn in: the cabinet's shape, filling
+    /// [`CLOSEUP`].
+    fn closeup_view(&self) -> model2::video::View {
+        let view = model2::video::View::new(CLOSEUP[1] as usize, 4.0 / 3.0, model2::video::Hud::Center);
+        match &self.session {
+            Some(s) => view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky()),
+            None => view,
+        }
     }
 
     fn save_slot(&mut self, slot: u8) {
@@ -4437,11 +4562,17 @@ impl Play {
             // A network game's badge (the F7 overlay is not in a `--shot`).
             let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
             let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
+            let close_view = self.closeup_view();
+            let system_view = self.menu.system.then(|| self.system_view());
+            let system_values = self.menu.system.then(|| self.settings.system_for(""));
+            self.menu.pages.own_style = system_values.as_ref().is_some_and(|v| v.preset != self.values.preset);
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let alone = s.link.is_none() && !s.preview;
             self.menu.pages.has_game = self.menu.on_pages() && alone;
-            let size = self.menu.pages.wants_picture().then_some([w, h]);
-            self.menu.pages.live = live_picture(g, size, &view, origin);
+            let close = self.menu.pages.closeup();
+            let (lsize, lview, lorigin) = if close { (CLOSEUP, close_view, (0, 0)) } else { ([w, h], view, origin) };
+            let size = self.menu.pages.wants_picture().then_some(lsize);
+            self.menu.pages.live = live_picture(g, size, &lview, lorigin);
             let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
             let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
@@ -4486,7 +4617,17 @@ impl Play {
                     // preview alone.
                     Some(texture) => {
                         r.clear(&target);
-                        r.present_bus(&mut s.shown().bus, None, &view, texture, format, origin);
+                        if close {
+                            r.set_quality(gpu::Quality { filter: gpu::ScreenFilter::OFF, ..quality });
+                        }
+                        r.present_bus(&mut s.shown().bus, None, &lview, texture, format, lorigin);
+                        if close && self.values.preset != settings::Preset::Original {
+                            let before = r.wipe_source(CLOSEUP[0], CLOSEUP[1], format);
+                            let original = GameSettings::default().quality(self.temporal_supported);
+                            let bus = &mut s.shown().bus;
+                            r.with_quality(original, |r| r.present_bus(bus, None, &lview, &before, format, lorigin));
+                            r.wipe(texture, format, (0, 0, CLOSEUP[0] / 2, CLOSEUP[1]));
+                        }
                     }
                     None => r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin),
                 }
@@ -4494,13 +4635,13 @@ impl Play {
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let (bezel, menu, joy) = (&mut self.bezel, &mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
-            let mut values = self.values.clone();
+            let mut values = system_values.unwrap_or_else(|| self.values.clone());
             let mut fullscreen = self.settings.fullscreen;
             let keeps = menu::Keeps { all_games: self.settings.all_games_preset(s.game.id) };
             let menu_view = menu::View {
                 playing: Some(s.game.title),
                 saves: &slots,
-                game: Some(s.game),
+                game: system_view.is_none().then_some(s.game),
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
                 has_bezel,
@@ -4514,8 +4655,8 @@ impl Play {
                 fill_hint,
                 has_wings,
                 shape,
-                inherit: inherit.as_ref(),
-                system: None,
+                inherit: inherit.as_ref().filter(|_| system_view.is_none()),
+                system: system_view.as_ref(),
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: s.run_ahead_dropped,
                 run_ahead_room: room,
@@ -4578,7 +4719,7 @@ impl Play {
     /// changes, so an edit shows at once, and the player's tuning
     /// (`GameSettings::look_tuning`) goes over it.
     fn look_current(&mut self) -> Option<Arc<model2::look::Look>> {
-        let s = self.session.as_ref().filter(|s| !s.plain_preview())?;
+        let s = self.session.as_ref().filter(|s| !s.plain_preview() || s.sample)?;
         if !self.values.look {
             return None;
         }
@@ -4636,7 +4777,7 @@ impl Play {
     fn sync_pack(&mut self) {
         let linked = self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.link.as_ref()).map(|l| l.n());
         let dir = match &self.session {
-            Some(s) if !s.plain_preview() && self.values.pack => {
+            Some(s) if (!s.plain_preview() || s.sample) && self.values.pack => {
                 Some(self.opts.texture_pack.clone().unwrap_or_else(|| pack::game_dir(s.game)))
             }
             _ => None,
@@ -6354,7 +6495,7 @@ impl Play {
         // A network game doesn't pause for the menu: the others would wait for
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-        let presented = self.session.as_ref().is_some_and(|s| s.presented);
+        let presented = self.session.as_ref().is_some_and(|s| s.runs_beside(self.preview.from));
         if (self.menu.open && !net_game && !presented) || self.session.is_none() || self.net_paused_now() {
             // A network game keeps its link alive while paused (the others wait for it): its
             // pacer, paused, does that on its timer.
@@ -6954,7 +7095,7 @@ impl Play {
         // rules): the game's settings, not the launcher preview's (flat).
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
-        let mut quality = if s.plain_preview() {
+        let mut quality = if s.plain_preview() && !s.sample {
             preview_quality()
         } else {
             game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game)
@@ -7376,6 +7517,10 @@ impl Play {
         let mut overlay = None;
         let mut cue = None;
         let mut compare = None;
+        // Where the settings' picture of the game is drawn, and whether it is
+        // the style's close-up.
+        let mut live_at = None;
+        let close_view = self.closeup_view();
         let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
         let netted = self.session.as_ref().is_some_and(|s| s.net.is_some());
         if self.menu.visible()
@@ -7444,6 +7589,7 @@ impl Play {
             let inherit = of_menu.filter(|_| !system_mode).map(|id| self.inherit_for(id));
             let system_view = (system_mode && self.menu.open).then(|| self.system_view());
             let system_values = system_mode.then(|| self.settings.system_for(""));
+            self.menu.pages.own_style = system_values.as_ref().is_some_and(|v| v.preset != self.values.preset);
             self.offer_kinds();
             if self.menu.on_pages() {
                 let set = self.session.as_ref().filter(|_| !system_mode).map(|s| s.game.id);
@@ -7622,7 +7768,10 @@ impl Play {
             let size = [g.config.width, g.config.height];
             menu.pages.has_game = menu.on_pages() && alone;
             let (gview, gorigin) = (g.view, g.origin);
-            menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(size), &gview, gorigin);
+            let close = menu.pages.closeup();
+            let (lsize, lview, lorigin) = if close { (CLOSEUP, close_view, (0, 0)) } else { (size, gview, gorigin) };
+            live_at = Some((lview, lorigin, close));
+            menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(lsize), &lview, lorigin);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
@@ -7717,7 +7866,12 @@ impl Play {
         }
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
-            gj.live = g.live.as_ref().filter(|_| shows).map(|t| t.view.clone());
+            if let (true, Some(t), Some((view, origin, close))) = (shows, &g.live, live_at) {
+                gj.live = Some(draw::Live { texture: t.view.clone(), view, origin });
+                if close {
+                    closeup(gj, &self.values, self.temporal_supported);
+                }
+            }
         }
         if (g.origin, g.view.width, g.view.height) != (laid.1, laid.0.width, laid.0.height) {
             g.window.request_redraw();
@@ -7985,7 +8139,7 @@ impl Play {
     /// fading it out), start getting the selected game's ready once it has
     /// been selected for `launcher::SETTLE`, and start it when it is.
     fn manage_preview(&mut self, now: Instant) {
-        let selected = self.launcher.selected().filter(|_| self.launcher.wants_preview());
+        let selected = self.launcher.selected().filter(|_| self.launcher.wants_preview() || self.wants_sample());
         let wanted = selected.map(|g| g.id.to_string());
         if wanted != self.preview.wanted {
             self.preview.wanted = wanted.clone();
@@ -8033,7 +8187,7 @@ impl Play {
             // Resting: silent; woken: fading in again.
             let since = self.preview.woke.map_or(shown, |w| w.max(shown));
             let f = ((now - since).as_secs_f32() / SOUND_FADE.as_secs_f32()).min(1.0) * leaving.unwrap_or(1.0);
-            let f = if self.launcher_rested { 0.0 } else { f };
+            let f = if self.launcher_rested || s.sample { 0.0 } else { f };
             if let Some(snd) = &s.sound {
                 if f < 1.0 || leaving.is_some() || self.redraws.is_multiple_of(30) {
                     let db = PREVIEW_DB + fade_db(f);
@@ -8123,7 +8277,9 @@ impl Play {
         if let Some(set) = self.launcher.selected().map(|g| g.id) {
             self.use_values(set);
         }
+        self.prepare_sample();
         self.manage_preview(now);
+        self.prepare_sample();
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
         let Some(g) = &mut self.gpu else { return };
@@ -8543,7 +8699,9 @@ impl Play {
             // Drawn only when the preview ran a frame (or its texture is
             // new): the texture keeps the last picture, and a redraw between
             // the game's frames would draw the same one again.
-            let draw_now = fresh || self.preview.drawn_size != Some([pw, ph]);
+            // (Under Settings nothing of it is seen.)
+            let sample = self.session.as_ref().is_some_and(|s| s.sample);
+            let draw_now = !sample && (fresh || self.preview.drawn_size != Some([pw, ph]));
             if let Some(job) = if draw_now { self.capture_game(t0) } else { None } {
                 self.preview.drawn_size = Some([pw, ph]);
                 let core = self.gpu.as_mut().unwrap().drawer.core();
@@ -8612,6 +8770,7 @@ impl Play {
                 },
             });
         }
+        self.draw_sample(size, t0);
         let selected = self.launcher.selected();
         // (From what was read when the saves last changed: no file per redraw.)
         let progress = selected.and_then(|g| self.previews.progress(g.id));
@@ -8778,7 +8937,7 @@ impl Play {
         let default_rom = covered && rom == settings::default_rom();
         // (A preview paused under a menu draws nothing new: only the one
         // that runs on asks for redraws.)
-        let running = self.session.as_ref().is_some_and(|s| !self.menu.open || s.presented);
+        let running = self.session.as_ref().is_some_and(|s| !self.menu.open || s.runs_beside(self.preview.from));
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
         let start = &mut self.start;
         let joy = &mut self.joy;

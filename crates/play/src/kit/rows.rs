@@ -381,7 +381,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             Control::Info { value } => {
                 (plain(&mut pen, &at, value, pal().text_2, slots.value_right, Role::Value), "info")
             }
-            Control::Nothing | Control::Presets { .. } | Control::Strip { .. } => {
+            Control::Nothing | Control::Strip { .. } => {
                 (Drawn { start: slots.value_right, end: slots.value_right, baseline: None }, "empty")
             }
         }

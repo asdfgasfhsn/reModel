@@ -4,10 +4,10 @@
 use super::grid::{self, Style};
 use super::log::{self, Role};
 use super::pen::{self, look, At, Face, Pen};
-use super::rows::{self, row_id};
-use super::spec::{Card, Control, Device, Entry, Group, Row, Slot};
+use super::rows;
+use super::spec::{Control, Device, Entry, Group, Slot};
 use super::state::Hit;
-use super::{Cx, Event, Value};
+use super::{Cx, Event};
 use crate::look::pal;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui};
 
@@ -75,7 +75,6 @@ pub(super) fn entry(cx: &mut Cx, ui: &mut Ui, entry: &Entry, style: Style) {
     };
     match entry {
         Entry::Row(row) => match &row.control {
-            Control::Presets { cards, at } => presets(cx, ui, row, cards, *at),
             // In a step's column, only an Info row is drawn flat and takes
             // no focus.
             Control::Info { .. } if style == Style::StepInfo => {
@@ -94,64 +93,6 @@ pub(super) fn entry(cx: &mut Cx, ui: &mut Ui, entry: &Entry, style: Style) {
         Entry::Slot(s) => slot(cx, ui, s),
     }
     take(ui, gap * cx.s);
-}
-
-/// The preset cards: three across, one focus stop.
-fn presets(cx: &mut Cx, ui: &mut Ui, row: &Row, cards: &[Card], at: usize) {
-    let s = cx.s;
-    let lines = cards.len().div_ceil(grid::PRESET_COLUMNS);
-    let (h, gap) = (grid::PRESET_H * s, grid::ROW_GAP * s);
-    let area = take(ui, lines as f32 * h + lines.saturating_sub(1) as f32 * gap);
-    let w = (area.width() - gap * (grid::PRESET_COLUMNS - 1) as f32) / grid::PRESET_COLUMNS as f32;
-    let rect_of = |i: usize| {
-        let (col, line) = (i % grid::PRESET_COLUMNS, i / grid::PRESET_COLUMNS);
-        Rect::from_min_size(area.min + vec2(col as f32 * (w + gap), line as f32 * (h + gap)), vec2(w, h))
-    };
-    let id = row_id(&row.id, false);
-    let resp = ui.interact(area, id, Sense::CLICK);
-    let hit = if cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };
-    let mut pen = Pen::new(ui, s, cx.log);
-    for (i, card) in cards.iter().enumerate() {
-        let r = rect_of(i);
-        let chosen = i == at;
-        pen.fill(r, grid::RADIUS, pen::white(if chosen { 28 } else { 15 }));
-        if chosen {
-            pen.outline(r, grid::RADIUS, 2.0, if hit.focused { pal().accent } else { pal().text });
-        }
-        // The titles start on the name edge.
-        let x = r.left() + grid::NAME_PAD * s;
-        let room = r.right() - 8.0 * s - x;
-        pen.text(
-            &card.title,
-            look(17.0, Face::Semi, pal().text),
-            At::Left,
-            x,
-            r.top() + 26.0 * s,
-            Some(room),
-            Role::Name,
-            r,
-        );
-        if !card.note.is_empty() {
-            let l = look(grid::TEXT, Face::Regular, pal().text_dim);
-            pen.text(&card.note, l, At::Left, x, r.top() + 48.0 * s, Some(room), Role::Other, r);
-        }
-    }
-    if hit.focused {
-        pen.focus(area.expand(2.0 * s), grid::RADIUS + 2.0, false);
-    }
-    let mut to = at;
-    if hit.steps != 0 {
-        to = rows::step(at, hit.steps, cards.len(), hit.held);
-    }
-    if hit.accepted {
-        to = rows::step(at, 1, cards.len(), false);
-    }
-    if let Some(p) = hit.clicked {
-        to = (0..cards.len()).find(|&i| rect_of(i).contains(p)).unwrap_or(to);
-    }
-    if to != at {
-        cx.out.push(Event::Set(row.id.clone(), Value::Index(to)));
-    }
 }
 
 /// A button: 44 high, 16 semibold. Returns its width and whether it was

@@ -39,7 +39,7 @@ use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
 use crate::kit::poster;
 use crate::kit::spec::Scope as Scoping;
-use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
+use crate::kit::spec::{Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
 use crate::menu::{self, Action, PictureState, Prefs, View};
@@ -133,6 +133,14 @@ struct Cx<'a> {
     docked: bool,
     /// There is a picture of the running game to show.
     live: bool,
+    /// It has been drawn.
+    drawn: bool,
+    /// The style's close-up, not the whole picture.
+    close: bool,
+    /// The game in it, where that is not the one being played.
+    of: Option<&'static str>,
+    /// The player has made a Custom picture.
+    mixed: bool,
     /// The screen filters turned off for being too slow.
     slow: &'a [Slow],
     /// The game's own cabinet settings.
@@ -458,23 +466,6 @@ fn settings_rows(screen: &Screen) -> Vec<&Row> {
     }
 }
 
-/// The preset cards of the picture's styles.
-fn style_cards() -> Vec<Card> {
-    Preset::ALL
-        .iter()
-        .map(|p| {
-            let note = match p {
-                Preset::Original => "As the cabinet",
-                Preset::Sharp => "Clean and crisp",
-                Preset::Enhanced => "Tuned per game",
-                Preset::Comic => "Ink and dots",
-                Preset::Custom => "Your own mix",
-            };
-            Card::new(p.label(), note)
-        })
-        .collect()
-}
-
 /// Where to go when the settings screen is left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
@@ -615,7 +606,14 @@ pub struct Pages {
     pub live: Option<Live>,
     /// A game is running whose picture can be had, if a page asks.
     pub has_game: bool,
-    /// The page shown has room for it (not at 4:3).
+    /// Its name, where it is not being played (the launcher's preview).
+    pub shown_game: Option<&'static str>,
+    /// The game being played has a style of its own, so its picture is not
+    /// the one Settings is on.
+    pub own_style: bool,
+    /// The player has made a Custom picture, to choose again.
+    mixed: bool,
+    /// The page shown has room for it.
     room: bool,
     find: Option<Find>,
     todo: Option<Todo>,
@@ -829,7 +827,7 @@ impl Pages {
         self.caught.clear();
         self.back = None;
         self.held = None;
-        (self.live, self.has_game, self.room) = (None, false, false);
+        (self.live, self.has_game, self.shown_game, self.room) = (None, false, None, false);
         (self.find, self.todo) = (None, None);
         self.filters = false;
         self.forget_undo();
@@ -953,6 +951,16 @@ impl Pages {
         self.has_game && self.room
     }
 
+    /// The style's row has focus (or nothing yet: it is the first).
+    fn on_style(&self) -> bool {
+        !self.own_style && self.fine.is_none() && self.focused.as_deref().is_none_or(|f| f == "preset")
+    }
+
+    /// The picture shown is the style's close-up: beside the arcade original.
+    pub fn closeup(&self) -> bool {
+        self.shows_picture() && self.on_style()
+    }
+
     /// Every key is the screen's: the caller acts on none.
     pub fn holds_keys(&self) -> bool {
         self.kit.holds_keys()
@@ -1061,6 +1069,10 @@ impl Pages {
             docked: false,
             fine: None,
             live: false,
+            drawn: false,
+            close: false,
+            of: None,
+            mixed: self.mixed,
             slow: &self.slow,
             cabinet: &self.cabinet,
         };
@@ -1109,6 +1121,10 @@ impl Pages {
             docked: false,
             fine: self.fine,
             live: self.has_game,
+            drawn: self.live.is_some(),
+            close: self.on_style(),
+            of: self.shown_game,
+            mixed: self.mixed,
             slow: &self.slow,
             cabinet: &self.cabinet,
         };
@@ -1243,6 +1259,8 @@ impl Pages {
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
         }
+        let close = self.on_style();
+        self.mixed = picture.stash.contains_key(view.game.map_or("", |g| g.id));
         let (mut built, wired) = self.build(settings, prefs, view);
         // The foot says why the focused slot can't be loaded.
         if let Some(why) = self.cannot_load(&built, view) {
@@ -1429,10 +1447,10 @@ impl Pages {
         } else {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
         };
-        let had = self.room;
+        let had = (self.room, close);
         self.room = self.kit.has_picture_box() && self.section == Section::Picture;
         // The first frame with room for the picture: the next one draws it.
-        if self.room != had {
+        if (self.room, self.on_style()) != had {
             ctx.request_repaint();
         }
         // While Controls is up it measures and waits, with no input to wake it.

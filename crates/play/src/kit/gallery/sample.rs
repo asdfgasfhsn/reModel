@@ -73,7 +73,11 @@ fn page(section: usize, groups: Vec<Group>) -> Page {
         section,
         who: GAME.into(),
         groups,
-        preview: Some(Preview { picture: Some(PICTURE), caption: "The game as it is now.".into() }),
+        preview: Some(Preview {
+            picture: Some(PICTURE),
+            caption: "The game as it is now.".into(),
+            ..Preview::default()
+        }),
         ..Page::default()
     }
 }
@@ -89,14 +93,7 @@ fn brightness(id: &str, name: &str, value: f32) -> Row {
 }
 
 fn presets() -> Row {
-    let cards = vec![
-        Card::new("Arcade original", "as the cabinet"),
-        Card::new("Sharp", ""),
-        Card::new("Smooth modern", "Tuned per game"),
-        Card::new("Comic", ""),
-        Card::new("Custom", "your fine tuning"),
-    ];
-    Row::new("style", "Picture style", Control::Presets { cards, at: 2 })
+    Row::stepper("style", "Picture style", &["Arcade original", "Sharp", "Smooth modern", "Comic", "Custom"], 2)
         .saved_per_game()
         .help("A starting point for the whole picture. Each one sets several rows of Fine tuning at once.")
 }
