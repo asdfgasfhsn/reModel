@@ -55,7 +55,7 @@ pub fn strengths(level: Lighting) -> Strengths {
 }
 
 /// The level in force: the player's pick, else the frame's suggestion, else
-/// Subtle. Nothing is lit when `lit` is false (no art or strips are drawn, or
+/// Subtle. Nothing is lit when `lit` is false (no art is drawn, or
 /// the picture cannot be copied for the glow).
 pub fn effective(picked: Option<Lighting>, suggested: Option<Lighting>, lit: bool) -> Lighting {
     if !lit {

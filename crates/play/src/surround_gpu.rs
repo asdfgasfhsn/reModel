@@ -25,7 +25,7 @@ pub const CELLS: (u32, u32) = (64, 48);
 /// the struct's order. `params_layout_matches_wgsl` checks them against the WGSL source.
 const P_LAMP_RECT: usize = 16;
 const P_LAMP_COL: usize = P_LAMP_RECT + MAX_LAMPS * 4;
-/// Lighting: lit, lit2 (wall strength in `.y`), the strips' rectangle, then the image count.
+/// Lighting: lit, lit2 (wall strength in `.y`), then the image count.
 const P_LIT: usize = P_LAMP_COL + MAX_LAMPS * 4;
 const P_LIT2: usize = P_LIT + 4;
 const P_IMAGES: usize = P_LIT + 8;

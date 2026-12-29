@@ -357,7 +357,8 @@ key, click or gamepad button skips it; `--no-splash` leaves it out. The
 logo (`assets/reModel-logo-1086.png`, half the size of the original) is
 built into the binary and decoded with `remodel-png`. A new install
 starts full screen (borderless); **F11** leaves it, as does Settings, Display,
-Full screen, and the first start says so in the launcher's header.
+Full screen, and the first start says so in the launcher's header, after the
+[first look](#first-look).
 `--windowed` starts in a window and `--fullscreen` full screen, each
 remembered as `--rom` is; an existing settings file keeps what it says. A run
 nobody sits at (`--shot`, `--frames`, `--seconds`, a replay) on a new data
@@ -388,7 +389,7 @@ game (`shader`, `bezel`, `wide`), changed later in Settings, Picture.
 It starts on Clean, On and Fill the screen. A run that starts a game directly
 (`--game`, a ROM file, a RecompLauncher tile) never stops to ask: on a new
 install it shows one notice saying where these are changed, and the launcher
-still asks the first time you open it. A run nobody sits at (`--shot`,
+asks the next time you start in it. A run nobody sits at (`--shot`,
 `--frames`, `--seconds`, a replay) does neither. An install from before this
 version is never asked.
 

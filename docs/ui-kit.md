@@ -236,9 +236,9 @@ next `Screen` says so.
 
 - A List and a Binding open their own overlay. For search, set
   `Screen::over` to `Over::List`, or `Over::Question` for a destructive
-  action, until you get `Close` or act on a choice. A `Question` with `points`
-  is an introduction instead (the first look's welcome): a wider box with a
-  name and a line for each, and a closing line. A row inside a list can
+  action, until you get `Close` or act on a choice. A `Question` with
+  `close`, a second paragraph, is a welcome instead (the first look's): a
+  wider box, and Back says what its other button does. A row inside a list can
   only be a Switch, a Stepper or a Slider (`OverRow`). A list starts on its
   ticked choice, else its first; `List::start` names another (the safe one of
   a question). Search keeps its words

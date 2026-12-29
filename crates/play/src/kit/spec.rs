@@ -658,7 +658,7 @@ pub struct Steps {
     /// the lead, its [`StepBlock::Choice`] and the buttons at the right
     /// (the first furthest right). LB, RB and a click on a name go to that
     /// step ([`Event::Section`](super::Event::Section)). With no prompt there
-    /// is no panel, only the picture (under an introduction).
+    /// is no panel, only the picture (under a welcome).
     pub behind: Option<Behind>,
 }
 
@@ -788,10 +788,8 @@ impl OverRow {
 pub struct Question {
     pub title: String,
     pub sentence: String,
-    /// An introduction rather than a question: up to 6 things, each a name
-    /// and what it is, under the sentence, and a closing line. The box is
+    /// A second paragraph: this is a welcome, not a question. The box is
     /// wider, and Back says what the other button does.
-    pub points: Vec<[String; 2]>,
     pub close: String,
     pub buttons: [String; 2],
     /// The one focus starts on.

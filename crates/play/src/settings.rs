@@ -1699,6 +1699,15 @@ impl Settings {
         out
     }
 
+    /// `folder` was chosen as the ROM folder: where it is the one of a game
+    /// opened by its file, it is the player's own from now on.
+    pub fn keep_opened(&mut self, folder: &Path) {
+        if self.opened.is_some() && folder == self.rom {
+            self.opened = None;
+            self.save();
+        }
+    }
+
     /// Use `folder` for this run: a game was opened by its file there.
     pub fn open_rom(&mut self, folder: PathBuf) {
         let own = std::mem::replace(&mut self.rom, folder.clone());
@@ -2858,6 +2867,17 @@ mod tests {
         assert!(s.text().contains("\nrom = mine\n"));
         s.rom = PathBuf::from("/other");
         assert!(s.text().contains("\nrom = /other\n"), "one chosen since is kept");
+    }
+
+    #[test]
+    fn the_folder_of_an_opened_game_is_kept_once_it_is_chosen() {
+        let (d, mut s) = made("opened", Some("rom = mine\n"));
+        s.open_rom(PathBuf::from("/downloads"));
+        s.keep_opened(Path::new("/other"));
+        assert!(s.text().contains("\nrom = mine\n"), "another folder is the scan's to keep");
+        s.keep_opened(Path::new("/downloads"));
+        assert!(file(&d).contains("rom = /downloads\n"), "{}", file(&d));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

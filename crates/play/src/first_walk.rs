@@ -11,7 +11,8 @@ use std::sync::mpsc;
 const PREFERRED: [&str; 4] = ["topskatr", "vf2", "daytona", "srallyc"];
 
 /// What a direct start says, once, on a new install.
-pub const TOLD: &str = "Picture, bezel and screen shape: Settings, Picture, in the menu (Esc or Start).";
+pub const TOLD: &str =
+    "Picture, bezel and screen shape: Settings, Picture, in the menu (Esc, or Start and Select together).";
 
 /// What this start owes a new install: (the questions, the notice). `direct`:
 /// it was started into a game or a linked session, which is never stopped to

@@ -2939,6 +2939,7 @@ impl Play {
         match out {
             Out::Use(Folder::Roms, path) => {
                 if let Some(p) = path {
+                    self.settings.keep_opened(&p);
                     self.start.scan(p);
                 }
                 return;
@@ -2996,8 +2997,6 @@ impl Play {
         let mut walk = first_walk::Walk::new(game, &values);
         walk.page.kit.set_source(self.start.kit.source());
         self.walk = Some(walk);
-        // (The first look says where Settings is; nothing else need be said.)
-        self.tell_fullscreen = false;
         self.settings.first_look = Some(settings::FIRST_LOOK_DONE.into());
         self.settings.save();
     }

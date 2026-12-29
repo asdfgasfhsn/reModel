@@ -8,7 +8,7 @@
 use crate::kit::spec::*;
 use crate::kit::{Event, Input, Kit, Press, Value};
 use crate::launcher::Nav;
-use crate::settings::{Aspect, GameSettings, Preset};
+use crate::settings::{Aspect, GameSettings};
 
 /// The game's picture in the kit.
 const PICTURE: u64 = 1100;
@@ -34,12 +34,9 @@ impl Choices {
     /// Put them into `values`. `shape`: the shape was asked.
     pub fn put(&self, values: &mut GameSettings, shape: bool) {
         // (A filter the walk doesn't offer stays unless one of its two was
-        // chosen over it.)
+        // chosen over it, and so does a picture style.)
         if self.arcade != (values.shader == gpu::Filter::ArcadeCrt) {
             values.shader = if self.arcade { gpu::Filter::ArcadeCrt } else { gpu::Filter::Off };
-        }
-        if values.preset != Preset::Original && values.preset != Preset::Custom {
-            values.apply_preset(Preset::Original, None);
         }
         values.bezel = self.bezel;
         if shape {
@@ -239,20 +236,12 @@ impl FirstLook {
 
 /// What reModel is, what it adds, and why the questions follow.
 fn welcome() -> Question {
-    let point = |name: &str, what: &str| [name.to_string(), what.to_string()];
     Question {
         title: "Welcome to reModel".into(),
-        sentence: "These are the arcade games themselves, turned into native code for your computer, and they play as \
-                   they did. Around them, reModel can add what the arcade machines didn't have:"
+        sentence: "These are the arcade originals, run as native code and playing as they did. reModel draws them at \
+                   your screen's resolution and can add wide screen, bezels, smoother motion and linked play."
             .into(),
-        points: vec![
-            point("Picture", "Drawn at your screen's own resolution, or made to look like an arcade monitor"),
-            point("Wide screen", "More of the scene at the sides, with the scores and gauges moved to the edges"),
-            point("Bezels", "Cabinet artwork round the picture, with lights that follow the game"),
-            point("Motion", "In-between frames for fast displays, and less input lag"),
-            point("Together", "Linked games with friends, at one screen or over a network"),
-        ],
-        close: "The next few steps set how your games look. You can change it all later in Settings.".into(),
+        close: "The look is a matter of taste: set it now, or later in Settings.".into(),
         buttons: ["Choose the look".into(), "Skip".into()],
         safe: 0,
     }
@@ -262,6 +251,7 @@ fn welcome() -> Question {
 mod tests {
     use super::*;
     use crate::kit::{gallery, Source};
+    use crate::settings::Preset;
 
     struct Rig {
         look: FirstLook,
@@ -536,5 +526,11 @@ mod tests {
         assert_eq!(v.preset, Preset::Original);
         c.put(&mut v, true);
         assert_eq!(v.aspect, Aspect::Four3);
+        // A style chosen before the questions came stays.
+        let mut v = GameSettings::default();
+        v.apply_preset(Preset::Comic, None);
+        let before = v.clone();
+        Choices::of(&v).put(&mut v, true);
+        assert_eq!(v, before);
     }
 }
