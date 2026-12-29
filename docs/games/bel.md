@@ -149,6 +149,11 @@ CREDIT and briefing text stay in the picture. The backdrop beside the pages is a
 blue; their sides are black. The checkered dimming behind the CHAMPIONS table goes on to
 the wide edges. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (by running it, 4:3, a coin-start run, ten frames from 2,100 to 4,800, play and
+a briefing):* the game draws a gun sight's metal housing round its 4:3 picture, in tiles, and
+the pixels along the screen's four sides never change. A wider picture shows the scene
+beside the housing, so the game is 4:3 by default (`Recommended::keep_4_3`).
+
 ## Wide views: the sky
 
 - *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* wide views draw the sides of map 2

@@ -20,6 +20,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Top Skater in a wide picture**: "Total Score" stays with its number on the result screen, and no line of the scene shows beside the staff roll (#57).
 - **The racing and Top Skater bezels are redrawn**, with solid posts and frames in place of the lattices, clean edges, and light strips that brighten with speed on the racing one. Their lights have the shape of their lenses and are dark when off. Top Skater's floodlights light the ramps under them.
 - **Photo mode without the HUD** leaves out Daytona USA's map and radar, and the gauge needles of Sega Rally and Over Rev.
+- **Behind Enemy Lines is 4:3** unless its own Game settings say otherwise: it draws a gun sight round a 4:3 picture, and a wider one showed the scenery beside it.
 - **Bezel lights react to the game in 30 more versions of the games**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo. Before, only each title's main version had them, and the others' lights followed your controls alone. The five versions still without are the ones that don't play yet.
 - **Two controllers of one model are remembered**: a game that uses them differently, such as Virtual-On with two sticks, asks which is which once, not at every start (#42). Tested with simulated controllers only.
 - Two identical gamepads both keep their seats between starts.

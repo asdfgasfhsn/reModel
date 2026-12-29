@@ -2294,6 +2294,9 @@ never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **The settings screen opened from the home screen writes the all-games layer;
 Game settings (the game's page, or the Esc menu in play) writes that game's
 own layer, only where its value differs from the system's.**
+A game that draws a border of its own round a 4:3 picture (Behind Enemy Lines) is 4:3
+whatever **Screen shape** all games have, until its own Game settings say otherwise
+(`Recommended::keep_4_3`).
 There is no scope switch anywhere: anything changed during play applies to
 that game alone, and to change a default, open Settings from the home
 screen. Files from before (a `scope = game` line, a game file holding a

@@ -1800,7 +1800,8 @@ impl Settings {
 
     /// The layers under a game's own, lowest first: the defaults for all
     /// games, then the board family's, board revision's and cabinet kind's
-    /// scopes that `set` is in and has a file for.
+    /// scopes that `set` is in and has a file for, then what the game itself
+    /// is made for ([`romset::Recommended::keep_4_3`]).
     fn inherited_layers(&mut self, set: &str) -> Vec<(Layer, Source)> {
         let mut out = vec![(self.defaults.clone(), Source::AllGames)];
         let Ok(game) = romset::games::find(set) else { return out };
@@ -1815,6 +1816,10 @@ impl Settings {
             if !l.is_empty() {
                 out.push((l, src));
             }
+        }
+        if game.recommended.keep_4_3 {
+            let shape = Layer::from([("wide".to_string(), Aspect::Four3.name().to_string())]);
+            out.push((shape, Source::Default));
         }
         out
     }
@@ -2814,6 +2819,22 @@ mod tests {
         assert_eq!(at(Aspect::Wide169, 1.0), lo);
         assert_eq!(at(Aspect::Fit, 21.0 / 9.0), 21.0 / 9.0);
         assert_eq!(at(Aspect::Four3, 21.0 / 9.0), lo);
+    }
+
+    /// A game with a border of its own is 4:3 whatever all games are, until
+    /// its own settings say otherwise, also with what all games have.
+    #[test]
+    fn a_game_with_its_own_border_stays_4_3() {
+        let mut s = Settings::for_test();
+        s.defaults.insert("wide".into(), "true".into());
+        let at = KEYS.iter().position(|k| *k == "wide").unwrap();
+        assert_eq!(s.resolve("hotd").0.get("wide"), "true");
+        let (mut g, from) = s.resolve("bel");
+        assert_eq!((g.get("wide").as_str(), from[at]), ("false", Source::Default));
+        g.set("wide", "true");
+        s.edit("bel", &g);
+        let (g, from) = s.resolve("bel");
+        assert_eq!((g.get("wide").as_str(), from[at]), ("true", Source::Game));
     }
 
     #[test]

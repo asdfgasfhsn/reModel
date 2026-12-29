@@ -44,7 +44,7 @@ pub static BEL: Game = Game {
     dropouts: &[],
     texture_ram_mirrored: false,
     shading: crate::Shading::DEFAULT,
-    recommended: crate::Recommended { depth: true, ..crate::Recommended::DEFAULT },
+    recommended: crate::Recommended { depth: true, keep_4_3: true, ..crate::Recommended::DEFAULT },
     // The wait for the next frame: polls a work RAM byte (0x5B48A0) until an
     // interrupt handler changes it (docs/games/bel.md).
     idle_loops: &[crate::IdleLoop { start: 0xe28, end: 0xe34 }],

@@ -1214,12 +1214,16 @@ pub struct Recommended {
     /// Temporal anti-aliasing at full size; false: 4x multisampling
     /// instead, where temporal misbehaves (`vstriker`).
     pub temporal: bool,
+    /// The picture is 4:3 unless this game's own settings say otherwise,
+    /// whatever the shape set for all games (not part of the preset): the
+    /// game draws a border of its own round a 4:3 picture (`bel`).
+    pub keep_4_3: bool,
 }
 
 impl Recommended {
     /// What a game without evidence gets: temporal anti-aliasing, nothing
     /// else that changes what the game draws.
-    pub const DEFAULT: Recommended = Recommended { depth: false, shading: false, temporal: true };
+    pub const DEFAULT: Recommended = Recommended { depth: false, shading: false, temporal: true, keep_4_3: false };
 }
 
 /// Per-game rules for smooth shading (`model2::light`, an enhancement):
