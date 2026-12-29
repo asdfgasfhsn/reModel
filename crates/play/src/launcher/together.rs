@@ -86,7 +86,7 @@ impl Launcher {
         self.lan_hosts.iter().chain(&self.lan_full)
     }
 
-    /// The focus is on a game with no place left.
+    /// The focus is on a game that can't be joined.
     pub(super) fn together_full(&self) -> bool {
         let (row, col) = self.together_cursor();
         row == LOBBY && col >= self.lan_hosts.len() && col < self.hosts().count()
@@ -161,6 +161,12 @@ impl Launcher {
             return;
         }
         let (row, col) = at;
+        if let Some(f) = self.lan_full.get(col.wrapping_sub(self.lan_hosts.len())).filter(|_| row == LOBBY) {
+            if f.version != env!("CARGO_PKG_VERSION") {
+                self.say(format!("You have {}: both need the same", env!("CARGO_PKG_VERSION")));
+            }
+            return;
+        }
         let target = if row == LOBBY {
             (col < self.lan_hosts.len()).then_some(Target::Join(col))
         } else {
@@ -208,6 +214,7 @@ impl Launcher {
                     who: f.name.clone(),
                     players: f.players,
                     max: f.max,
+                    why: self.lan_refusal(f),
                 }
             })
             .collect();
@@ -464,6 +471,23 @@ mod tests {
         assert!(r.l.together_full());
         r.press(1, Nav::Accept);
         assert!(r.l.page.is_none() && r.actions.is_empty());
+    }
+
+    /// Two machines a release apart said "Nobody is hosting" to each other.
+    #[test]
+    fn a_host_with_another_remodel_is_listed_with_the_reason() {
+        let mut r = rig(&["daytona"]);
+        let other = linknet::Found { version: "0.1.0".into(), ..host(1, "daytona", 1, 8) };
+        hear(&mut r, vec![other, host(2, "vf2", 1, 2)]);
+        assert!(r.l.lan_hosts.is_empty(), "no banner or Join for them");
+        let why: Vec<_> = r.l.together_data().hosts.into_iter().map(|h| h.why.unwrap()).collect();
+        assert_eq!(why, ["Has reModel 0.1.0", "You don't have this game"]);
+        r.press(1, Nav::Up);
+        assert!(r.l.together_full());
+        r.press(1, Nav::Accept);
+        assert!(r.l.page.is_none() && r.actions.is_empty());
+        let (said, _) = r.l.note.clone().unwrap();
+        assert_eq!(said, format!("You have {}: both need the same", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

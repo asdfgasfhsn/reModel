@@ -1180,6 +1180,9 @@ pub struct Settings {
     root: Option<PathBuf>,
     /// There was no settings file: this is a first start.
     pub fresh: bool,
+    /// The folder of a game opened by its file, used in this run, and the
+    /// player's own, which stays the one saved.
+    opened: Option<(PathBuf, PathBuf)>,
 }
 
 impl Default for Settings {
@@ -1190,6 +1193,7 @@ impl Default for Settings {
             recent: Vec::new(),
             fullscreen: true,
             fresh: false,
+            opened: None,
             overlay: Default::default(),
             vrr: false,
             gpu_backend: None,
@@ -1654,6 +1658,20 @@ impl Settings {
         out
     }
 
+    /// Use `folder` for this run: a game was opened by its file there.
+    pub fn open_rom(&mut self, folder: PathBuf) {
+        let own = std::mem::replace(&mut self.rom, folder.clone());
+        self.opened = Some((folder, own));
+    }
+
+    /// The ROM folder to save: another one chosen since counts.
+    fn saved_rom(&self) -> &Path {
+        match &self.opened {
+            Some((opened, own)) if *opened == self.rom => own,
+            _ => &self.rom,
+        }
+    }
+
     /// The `key = value` lines of [`text`](Self::text).
     fn entries(&self) -> Layer {
         let text = self.text();
@@ -1664,7 +1682,7 @@ impl Settings {
     fn text(&self) -> String {
         let mut text = format!(
             "# remodel-play settings\nrom = {}\ngame = {}\nrecent = {}\nfullscreen = {}\nplayer_name = {}\n",
-            self.rom.display(),
+            self.saved_rom().display(),
             self.game,
             self.recent.join(","),
             self.fullscreen,
@@ -2777,6 +2795,16 @@ mod tests {
 
     /// Variable refresh is player-wide and off by default: old files load
     /// unchanged, and Off is not written.
+    #[test]
+    fn a_game_opened_by_its_file_leaves_the_rom_folder_kept() {
+        let mut s = Settings::parse("rom = mine\n");
+        s.open_rom(PathBuf::from("/downloads"));
+        assert_eq!(s.rom, PathBuf::from("/downloads"));
+        assert!(s.text().contains("\nrom = mine\n"));
+        s.rom = PathBuf::from("/other");
+        assert!(s.text().contains("\nrom = /other\n"), "one chosen since is kept");
+    }
+
     #[test]
     fn the_vrr_setting_round_trips() {
         let old = Settings::parse("game = hotd\nfullscreen = true\nsfx_db = 4\n");

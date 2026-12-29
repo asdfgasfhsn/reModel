@@ -61,5 +61,7 @@ fn the_file_keeps_the_launchers_rules() {
         assert!(programs.iter().any(|p| p.ends_with(system)), "no {system} program");
     }
     assert!(programs.contains(&"remodel-play"), "no Linux tarball program");
+    let full = v["settings"][0]["defaults"]["fullscreen"].as_str().unwrap();
+    assert_eq!(full, crate::settings::Settings::default().fullscreen.to_string(), "a new install's window");
     assert!(!v.to_string().contains("\"dumps\""), "arcade sets aren't in Redump or No-Intro: no dumps");
 }

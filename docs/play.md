@@ -336,6 +336,14 @@ the ROM folder isn't the default one. On a Steam Deck the AppImage is added
 as a non-Steam game, once per game, with the options as its Launch Options:
 [steam-deck.md](steam-deck.md) has the steps.
 
+**A game by its file.** `remodel-play roms/daytona.zip` starts that game: a
+set's zip, 7z or folder, by its short name (either case; a version's too, as
+`sfight.zip`). This is how many front ends start a game, and on Windows a zip
+can be dropped on `remodel-play.exe`. The folder the file is in is the ROM
+folder for that run only, so a set that needs its parent's chips finds them
+there; the one in Settings stays. It goes without `--game` and `--rom`; other
+options can go before or after it. A name that is no game's is refused.
+
 **Stopped by a signal.** SIGTERM, SIGINT (Ctrl-C) and SIGHUP, and on
 Windows Ctrl-C or the console closing, quit the player as Quit reModel
 does: the game's EEPROM and its resume state are written, the settings
@@ -2027,7 +2035,10 @@ say that Continue will come back to it, only when the state was written. With Me
 
 Three bands. **On your network** has a card for each game hosted there: its
 poster, who hosts it and the places left; A joins (the game's Play together
-panel, on Join). A game with every place taken is listed and can't be joined.
+panel, on Join). A game with every place taken is listed and can't be joined;
+nor can one hosted by another version of reModel or one you don't have, and
+its card says which. While Together is open it looks by broadcast as well as
+mDNS ("Finding hosts and names").
 **Host a game** is a row of posters, the games that link over a network (A: its
 lobby). **Two on this screen** is a row of the games for two here (one
 cabinet: the Players screen; a linked game: the panel, on 2 players). Up and

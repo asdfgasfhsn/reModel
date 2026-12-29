@@ -360,13 +360,19 @@ pub struct Launcher {
     name_edited: bool,
     /// The network link play panel (lobby or join), over everything else.
     net_page: Option<crate::netpage::NetPage>,
-    /// Games hosted on this network (mDNS), for the banner: the browse
-    /// (started on the first frame; never in tests), the hosts this player
-    /// could join, and when to look again.
+    /// Games hosted on this network, for the banner and Together: the mDNS
+    /// browse (started on the first frame; never in tests), the broadcast
+    /// beside it while Together is open (a network that drops multicast),
+    /// the hosts this player could join, and when to look again.
     lan: Option<linknet::Browser>,
+    /// Don't look at all (the tests).
     lan_off: bool,
+    /// mDNS can't be had here: the broadcast alone.
+    lan_unnamed: bool,
+    lan_ask: Option<linknet::Discovery>,
     lan_hosts: Vec<linknet::Found>,
-    /// Those with every place taken: Together lists them, nothing joins them.
+    /// Those with every place taken, and those this player can't join
+    /// ([`Launcher::lan_refusal`]): Together lists them, nothing joins them.
     lan_full: Vec<linknet::Found>,
     /// The port of the lobby this launcher last closed, and when.
     hosted: Option<(u16, Instant)>,
@@ -444,6 +450,8 @@ impl Default for Launcher {
             net_page: None,
             lan: None,
             lan_off: false,
+            lan_ask: None,
+            lan_unnamed: false,
             lan_hosts: Vec::new(),
             lan_full: Vec::new(),
             hosted: None,
@@ -1214,10 +1222,19 @@ impl Launcher {
         self.fading()
     }
 
+    /// Why this player can't join `f`, whatever its places: another reModel,
+    /// or a game that isn't here. In a card's few words.
+    fn lan_refusal(&self, f: &linknet::Found) -> Option<String> {
+        if f.version != env!("CARGO_PKG_VERSION") {
+            return Some(format!("Has reModel {}", f.version));
+        }
+        (!self.all.iter().any(|g| g.id == f.game)).then(|| "You don't have this game".to_string())
+    }
+
     /// The games heard hosted now: those that can be joined (a game this
-    /// player has, the same reModel, a free seat), and the full.
+    /// player has, the same reModel, a free seat), and the others.
     fn hear(&mut self, heard: Vec<linknet::Found>, ctx: &egui::Context) {
-        let open = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
+        let free = |f: &linknet::Found| f.lobby == linknet::Lobby::Open && f.players < f.max;
         // (A host's advert outlives its closed lobby: our own is not offered
         // back to us.)
         let gone = self.hosted.filter(|h| h.1.elapsed() < HOSTED_LINGERS).map(|h| h.0);
@@ -1228,7 +1245,7 @@ impl Launcher {
                 && (f.addr.ip().is_loopback() || Some(f.addr.ip()) == linknet::lan_address())
         };
         let heard = heard.into_iter().filter(|f| !ours(f));
-        let (open, full): (Vec<_>, Vec<_>) = heard.partition(open);
+        let (open, full): (Vec<_>, Vec<_>) = heard.partition(|f| free(f) && self.lan_refusal(f).is_none());
         let told = |v: &[linknet::Found]| v.iter().map(|f| (f.addr, f.players)).collect::<Vec<_>>();
         if told(&open) != told(&self.lan_hosts) || told(&full) != told(&self.lan_full) {
             ctx.request_repaint();
@@ -1258,20 +1275,24 @@ impl Launcher {
             return;
         }
         self.lan_next = Some(now + std::time::Duration::from_secs(1));
-        if self.lan.is_none() {
+        if self.lan.is_none() && !self.lan_unnamed {
             match linknet::Browser::start() {
                 Ok(b) => self.lan = Some(b),
                 Err(e) => {
                     eprintln!("launcher: no network game discovery ({e})");
-                    self.lan_off = true;
-                    return;
+                    self.lan_unnamed = true;
                 }
             }
         }
-        let Some(b) = self.lan.as_mut() else { return };
-        let all = &self.all;
-        let ours = |f: &linknet::Found| f.version == env!("CARGO_PKG_VERSION") && all.iter().any(|g| g.id == f.game);
-        let heard = b.poll().into_iter().filter(|f| ours(f) && f.lobby != linknet::Lobby::Starting).collect();
+        if self.together && self.lan_ask.is_none() {
+            self.lan_ask = linknet::Discovery::broadcast().ok();
+        } else if !self.together {
+            self.lan_ask = None;
+        }
+        let named = self.lan.as_mut().map(linknet::Browser::poll).unwrap_or_default();
+        let answered = self.lan_ask.as_mut().map(|d| d.poll().to_vec()).unwrap_or_default();
+        let mut heard = linknet::merge(&[&named, &answered]);
+        heard.retain(|f| f.lobby != linknet::Lobby::Starting);
         self.hear(heard, ctx);
     }
 

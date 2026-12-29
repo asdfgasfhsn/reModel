@@ -71,6 +71,7 @@ mod netplay;
 #[cfg(test)]
 mod netsim;
 mod netverdict;
+mod opened;
 mod operator;
 mod overlay;
 mod own_cover;
@@ -124,8 +125,11 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
 
 const USAGE: &str = "\
-usage: remodel-play [options]
+usage: remodel-play [options] [FILE]
 
+  FILE               a set's zip, 7z or folder (roms/daytona.zip): start
+                     that game, with the folder it is in as the ROM
+                     folder for this run only
   -V, --version      print the version and exit
   --game ID          start this set straight away (default: the launcher,
                      to choose one)
@@ -1022,6 +1026,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     let mut args = std::env::args().skip(1).peekable();
     let mut cli = |k: &str, v: &str| s.cli.insert(k.to_string(), v.to_string());
     let mut rom = None;
+    let mut file = None;
     let mut fullscreen = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
@@ -1493,8 +1498,17 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 println!("remodel-play {}", remodel_version::VERSION);
                 std::process::exit(0);
             }
+            _ if !a.starts_with('-') && file.is_none() => file = Some(PathBuf::from(a)),
             _ => return Err(format!("unknown option {a}")),
         }
+    }
+    if let Some(file) = file {
+        if rom.is_some() || o.game.is_some() {
+            return Err(format!("{}: a game's file goes without --rom and --game", file.display()));
+        }
+        let (folder, set) = opened::set(&file)?;
+        o.game = Some(set);
+        s.open_rom(folder);
     }
     if let Some(rom) = rom {
         s.rom = rom;

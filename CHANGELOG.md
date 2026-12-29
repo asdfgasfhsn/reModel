@@ -13,6 +13,12 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **A game starts from its file**: `remodel-play roms/daytona.zip`, as many front ends do it. Your own ROM folder stays as it is.
+- **Together shows every game hosted on your network.** One you can't join, because that machine has another version of reModel or you don't have the game, is listed with the reason; before, the page said nobody was hosting. It also finds hosts on networks that block mDNS, as Join a network game does.
+- RecompLauncher shows Full screen as the default for a new install, which it is since rc1.
+
 ## 0.30.0-rc2 (2026-12-29): wide screens and bezels
 
 The second release candidate for 0.30.0. These are the changes since rc1. As with rc1, it has been played by hand on Linux only; the Windows and Mac files pass the automatic tests.

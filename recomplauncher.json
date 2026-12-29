@@ -58,7 +58,7 @@
         }
       ],
       "defaults": {
-        "fullscreen": "false"
+        "fullscreen": "true"
       }
     }
   ],
