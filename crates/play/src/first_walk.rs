@@ -40,6 +40,19 @@ pub fn preview_game(games: &[&'static romset::Game], failed: impl Fn(&str) -> bo
     preferred.or_else(|| ready().next())
 }
 
+/// The games to choose from, by title: one of each, `on` (the one shown) or else
+/// the title's main version.
+pub fn choices(
+    games: &[&'static romset::Game],
+    on: Option<&romset::Game>,
+    failed: impl Fn(&str) -> bool,
+) -> Vec<&'static romset::Game> {
+    let mut games: Vec<_> = games.iter().copied().filter(|g| !failed(g.id)).collect();
+    games.sort_by_key(|g| (g.title, Some(g.id) != on.map(|o| o.id), g.parent.is_some()));
+    games.dedup_by_key(|g| g.title);
+    games
+}
+
 /// Whether the three screen shapes draw different pictures in a `w` x `h`
 /// window with `frame` as the game's bezel and `values` otherwise: laid out
 /// as the game's frames are (`Surround::frame_plan`).
@@ -130,6 +143,17 @@ mod tests {
         assert_eq!(preview_game(&games[..1], |_| false).unwrap().id, "hotd");
         assert!(preview_game(&games, |_| true).is_none());
         assert!(preview_game(&[], |_| false).is_none());
+    }
+
+    #[test]
+    fn a_title_is_listed_once() {
+        let games = ["vf2", "topskatru", "topskatr", "daytona"].map(game);
+        let ids = |on: Option<&romset::Game>, no: &str| -> Vec<&str> {
+            choices(&games, on, |id| id == no).iter().map(|g| g.id).collect()
+        };
+        assert_eq!(ids(None, ""), ["daytona", "topskatr", "vf2"]);
+        assert_eq!(ids(Some(game("topskatru")), ""), ["daytona", "topskatru", "vf2"]);
+        assert_eq!(ids(None, "topskatr"), ["daytona", "topskatru", "vf2"]);
     }
 
     #[test]

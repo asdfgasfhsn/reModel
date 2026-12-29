@@ -141,7 +141,7 @@ pub enum Event {
     PreviousStep,
     /// LB at the first tab of a page under the Marquee header.
     Before,
-    /// A section or a sub-tab chosen.
+    /// A section or a sub-tab chosen, or a step of those over a picture.
     Section(usize),
     SubTab(usize),
     /// Remove this game's own value.
@@ -168,6 +168,6 @@ pub enum Event {
     /// LT or RT on a dock that sweeps: a tap (None), or a hold, by how far
     /// along the picture to move this frame (left is negative).
     Compare(Option<f32>),
-    /// A page's own action ([`super::spec::Page::actions`]), by its index.
+    /// A page's or a step's own action ([`super::spec::Page::actions`]), by its index.
     PageAction(usize),
 }

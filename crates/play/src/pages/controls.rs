@@ -701,6 +701,7 @@ impl Controls {
                 },
                 buttons: ["Keep this order".into(), "Swap them".into()],
                 safe: 0,
+                ..Question::default()
             },
             Ask::Stop { text, .. } => Controls::stop_question(text),
             Ask::Captured(text) | Ask::Named { text, .. } => Question {
@@ -708,6 +709,7 @@ impl Controls {
                 sentence: format!("{text}. Use it for {row} instead?"),
                 buttons: ["Leave it".into(), format!("Use for {row}")],
                 safe: 0,
+                ..Question::default()
             },
         }
     }

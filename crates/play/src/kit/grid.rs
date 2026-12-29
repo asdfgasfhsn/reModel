@@ -123,6 +123,8 @@ pub const CELL_H: f32 = 58.0;
 /// Overlay list and Question widths.
 pub const LIST_OVER_W: f32 = 520.0;
 pub const QUESTION_W: f32 = 460.0;
+/// A Question's with points: an introduction.
+pub const INTRO_W: f32 = 680.0;
 
 /// The start page: its column, the logo's height and middle, and the
 /// heading's baseline, design points from the top.

@@ -581,6 +581,7 @@ fn question() -> Over {
         sentence: "The game's own settings go back to the factory's, and high scores and records are erased.".into(),
         buttons: ["Keep them".into(), "Erase and reset".into()],
         safe: 0,
+        ..Question::default()
     })
 }
 

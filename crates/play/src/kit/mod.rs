@@ -1194,9 +1194,14 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             return;
         }
     }
-    if let Layout::Page(page) = layout {
+    let actions = match layout {
+        Layout::Page(page) => Some(&page.actions),
+        Layout::Steps(steps) => Some(&steps.actions),
+        _ => None,
+    };
+    if let Some(actions) = actions {
         let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
-        if let Some(i) = page.actions.iter().position(|a| same(a.0)) {
+        if let Some(i) = actions.iter().position(|a| same(a.0)) {
             cx.out.push(Event::PageAction(i));
             return;
         }
@@ -1228,6 +1233,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
         }
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
             cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))
+        }
+        // Steps judged on a picture are all open: the ends are ends.
+        (Press::SectionPrev | Press::SectionNext, Layout::Steps(s)) if s.behind.is_some() => {
+            let to = rows::step(s.at, d, s.steps.len(), true);
+            if to != s.at {
+                cx.out.push(Event::Section(to));
+            }
         }
         (Press::SubPrev | Press::SubNext, Layout::Page(page)) if page.sub_tabs.len() > 1 => {
             cx.out.push(Event::SubTab(turn(page.sub_tab, d, page.sub_tabs.len())))

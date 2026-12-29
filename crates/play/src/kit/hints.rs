@@ -131,10 +131,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         return dock(d, focused, source);
     }
     match over {
-        Some(Over::Question(_)) => {
+        Some(Over::Question(q)) => {
             h.push(hint(vec![Cap::Arrows], "Button", Some(Press::Right), Rank::Normal));
             h.push(one(Press::Accept, "Choose", Rank::Normal));
-            h.push(back("Cancel"));
+            h.push(back(if q.points.is_empty() { "Cancel" } else { &q.buttons[1 - q.safe.min(1)] }));
             return out;
         }
         Some(Over::List(list)) => {
@@ -278,11 +278,16 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             BackTo::Back => "Back",
             BackTo::Resume => "Resume",
         })),
-        Layout::Steps(s) => h.push(back(match s.back {
-            StepBack::Leave => "Leave",
-            StepBack::PreviousStep => "Previous step",
-            StepBack::Skip => "Skip",
-        })),
+        Layout::Steps(s) => {
+            for (press, what) in &s.actions {
+                h.push(one(*press, what, Rank::Normal));
+            }
+            h.push(back(match s.back {
+                StepBack::Leave => "Leave",
+                StepBack::PreviousStep => "Previous step",
+                StepBack::Skip => "Skip",
+            }))
+        }
         Layout::Game(g) => h.push(back(match g.home {
             "Together" => "Back to Together",
             _ => "Back to games",

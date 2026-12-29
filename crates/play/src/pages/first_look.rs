@@ -1,12 +1,12 @@
-//! The first look: on a new install, on the way into the launcher, three
-//! questions over the player's own game at full window size: which picture,
+//! The first look: on a new install, on the way into the launcher, what
+//! reModel adds to the games, and three questions over the player's own game at full window size: which picture,
 //! whether to have a bezel and which screen shape. Choices are previews until
 //! the end; skipping changes nothing (docs/play.md, "First look"). The kit
 //! draws it (step by step, over a picture); the caller draws the game and
 //! works out whether the shapes differ here.
 
 use crate::kit::spec::*;
-use crate::kit::{Event, Input, Kit, Value};
+use crate::kit::{Event, Input, Kit, Press, Value};
 use crate::launcher::Nav;
 use crate::settings::{Aspect, GameSettings, Preset};
 
@@ -61,6 +61,8 @@ pub enum Out {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
+    /// What reModel is, and why it asks.
+    Welcome,
     Picture,
     Bezel,
     Wide,
@@ -76,17 +78,24 @@ pub struct Facts<'a> {
     pub picture: Option<egui::TextureId>,
     /// Said while it is on the way.
     pub busy: Option<&'a str>,
+    /// The games it could be, by title, and the one it is.
+    pub games: &'a [&'static romset::Game],
+    pub game: Option<&'static str>,
 }
 
 pub struct FirstLook {
     pub kit: Kit,
     pub choices: Choices,
+    /// Another game chosen to stand behind the questions: the caller takes it.
+    pub show: Option<&'static romset::Game>,
     step: Step,
+    /// The list of games is open.
+    listing: bool,
 }
 
 impl FirstLook {
     pub fn new(choices: Choices) -> FirstLook {
-        FirstLook { kit: Kit::default(), choices, step: Step::Picture }
+        FirstLook { kit: Kit::default(), choices, show: None, step: Step::Welcome, listing: false }
     }
 
     /// One frame; Some: the walk is over.
@@ -103,13 +112,35 @@ impl FirstLook {
         let input = Input { pad, ..Input::default() };
         let mut out = None;
         for event in self.kit.show(ctx, &screen, &input).events {
-            out = out.or(self.event(event, facts.shapes));
+            out = out.or(self.event(event, facts));
         }
         out
     }
 
-    fn event(&mut self, event: Event, shapes: bool) -> Option<Out> {
+    fn event(&mut self, event: Event, facts: &Facts) -> Option<Out> {
+        let shapes = facts.shapes;
+        if self.step == Step::Welcome {
+            match event {
+                Event::Button(0) => self.step = Step::Picture,
+                Event::Button(_) | Event::Close | Event::Back => return Some(Out::Skip),
+                _ => {}
+            }
+            return None;
+        }
         match event {
+            Event::PageAction(_) => self.listing = true,
+            Event::Choose(i) => {
+                self.listing = false;
+                self.show = facts.games.get(i).copied().filter(|g| Some(g.id) != facts.game);
+            }
+            Event::Close => self.listing = false,
+            Event::Section(i) => {
+                self.step = match i {
+                    0 => Step::Picture,
+                    2 if shapes => Step::Wide,
+                    _ => Step::Bezel,
+                }
+            }
             Event::Set(id, Value::Index(i)) => match id.as_str() {
                 "picture" => self.choices.arcade = i == 1,
                 "bezel" => self.choices.bezel = i == 1,
@@ -129,6 +160,7 @@ impl FirstLook {
     /// Take the choice and go on.
     fn on(&mut self, shapes: bool) -> Option<Out> {
         self.step = match self.step {
+            Step::Welcome => Step::Picture,
             Step::Picture => Step::Bezel,
             Step::Bezel if shapes => Step::Wide,
             _ => return Some(Out::Finish { choices: self.choices, shape: self.step == Step::Wide }),
@@ -138,8 +170,13 @@ impl FirstLook {
 
     pub fn screen(&self, facts: &Facts) -> Screen {
         let c = self.choices;
+        let behind = Some(Behind { picture: facts.picture.map(|_| PICTURE), busy: facts.busy.map(String::from) });
+        if self.step == Step::Welcome {
+            let steps = Steps { behind, ..Steps::default() };
+            return Screen { layout: Layout::Steps(steps), over: Some(Over::Question(welcome())) };
+        }
         let (row, prompt, lead) = match self.step {
-            Step::Picture => (
+            Step::Welcome | Step::Picture => (
                 Row::switch("picture", "Picture", ["Clean", "Arcade monitor"], c.arcade as usize),
                 "Which picture do you want?",
                 "Clean has no screen filter. Arcade monitor adds a CRT filter.",
@@ -161,7 +198,7 @@ impl FirstLook {
             ),
         };
         let at = match self.step {
-            Step::Picture => 0,
+            Step::Welcome | Step::Picture => 0,
             Step::Bezel => 1,
             Step::Wide => 2,
         };
@@ -182,10 +219,42 @@ impl FirstLook {
             buttons: vec![next.into(), if first { "Skip" } else { "Back" }.into()],
             back: if first { StepBack::Skip } else { StepBack::PreviousStep },
             pointer_only: true,
-            behind: Some(Behind { picture: facts.picture.map(|_| PICTURE), busy: facts.busy.map(String::from) }),
+            // (With one game there is nothing to choose.)
+            actions: (facts.games.len() > 1).then(|| (Press::Extra, "Other game".into())).into_iter().collect(),
+            behind,
             ..Steps::default()
         };
-        Screen { layout: Layout::Steps(steps), over: None }
+        let over = self.listing.then(|| {
+            let item = |g: &&romset::Game| ListItem::choice(g.title, "", Some(g.id) == facts.game);
+            Over::List(List {
+                title: "Show it on".into(),
+                lead: "What you choose still goes for every game.".into(),
+                items: facts.games.iter().map(item).collect(),
+                ..List::default()
+            })
+        });
+        Screen { layout: Layout::Steps(steps), over }
+    }
+}
+
+/// What reModel is, what it adds, and why the questions follow.
+fn welcome() -> Question {
+    let point = |name: &str, what: &str| [name.to_string(), what.to_string()];
+    Question {
+        title: "Welcome to reModel".into(),
+        sentence: "These are the arcade games themselves, turned into native code for your computer, and they play as \
+                   they did. Around them, reModel can add what the arcade machines didn't have:"
+            .into(),
+        points: vec![
+            point("Picture", "Drawn at your screen's own resolution, or made to look like an arcade monitor"),
+            point("Wide screen", "More of the scene at the sides, with the scores and gauges moved to the edges"),
+            point("Bezels", "Cabinet artwork round the picture, with lights that follow the game"),
+            point("Motion", "In-between frames for fast displays, and less input lag"),
+            point("Together", "Linked games with friends, at one screen or over a network"),
+        ],
+        close: "The next few steps set how your games look. You can change it all later in Settings.".into(),
+        buttons: ["Choose the look".into(), "Skip".into()],
+        safe: 0,
     }
 }
 
@@ -199,6 +268,7 @@ mod tests {
         ctx: egui::Context,
         size: egui::Vec2,
         shapes: bool,
+        games: Vec<&'static romset::Game>,
         frames: usize,
     }
 
@@ -209,9 +279,12 @@ mod tests {
 
         fn sized(shapes: bool, size: egui::Vec2) -> Rig {
             let look = FirstLook::new(Choices::of(&GameSettings::default()));
-            let mut r = Rig { look, ctx: gallery::context(size), size, shapes, frames: 0 };
+            let mut r = Rig { look, ctx: gallery::context(size), size, shapes, games: Vec::new(), frames: 0 };
             r.look.kit.set_source(Source::Pad);
             r.wait();
+            assert!(r.asks("Welcome to reModel") && !r.asks(PICTURE_Q));
+            assert!(!r.look.kit.painted_part("\u{2026}"), "cut short at {size}");
+            r.pad(Nav::Accept);
             r
         }
 
@@ -220,7 +293,9 @@ mod tests {
             let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, false)).collect();
             let mut input = gallery::input(self.size, self.frames);
             input.events = events;
-            let (look, facts) = (&mut self.look, Facts { shapes: self.shapes, ..Facts::default() });
+            let game = self.games.first().map(|g| g.id);
+            let facts = Facts { shapes: self.shapes, games: &self.games, game, ..Facts::default() };
+            let look = &mut self.look;
             let mut out = None;
             let mut drawn = self.ctx.run_ui(input, |ui| out = look.ui(ui.ctx(), &pad, &facts));
             drawn.textures_delta.clear();
@@ -312,6 +387,63 @@ mod tests {
         r.pad(Nav::Accept);
         let choices = Choices { arcade: true, bezel: true, shape: Aspect::Four3 };
         assert_eq!(r.pad(Nav::Accept), Some(Out::Finish { choices, shape: true }));
+    }
+
+    #[test]
+    fn the_shoulders_go_between_the_steps_and_never_out() {
+        let mut r = Rig::new(true);
+        r.pad(Nav::PrevGroup);
+        assert!(r.asks(PICTURE_Q));
+        r.pad(Nav::NextGroup);
+        assert!(r.asks(BEZEL_Q));
+        for _ in 0..2 {
+            assert_eq!(r.pad(Nav::NextGroup), None);
+            assert!(r.asks(SHAPE_Q));
+        }
+        r.pad(Nav::PrevGroup);
+        r.pad(Nav::PrevGroup);
+        assert!(r.asks(PICTURE_Q));
+        r.click("3 Screen shape");
+        assert!(r.asks(SHAPE_Q), "a click on a name goes there");
+        // Where the shapes are all one picture the bezel is the last.
+        let mut r = Rig::new(false);
+        r.pad(Nav::NextGroup);
+        r.pad(Nav::NextGroup);
+        assert!(r.asks(BEZEL_Q));
+    }
+
+    #[test]
+    fn another_game_can_stand_behind_the_questions() {
+        let game = |id| romset::games::find(id).unwrap();
+        let mut r = Rig::new(true);
+        r.games = vec![game("daytona")];
+        r.wait();
+        assert!(!r.asks("Other game"), "with one game there is no other");
+        r.games.push(game("vf2"));
+        r.wait();
+        r.pad(Nav::Continue);
+        assert!(r.asks("Show it on"));
+        r.pad(Nav::Down);
+        assert_eq!(r.pad(Nav::Accept), None);
+        assert_eq!(r.look.show.take().map(|g| g.id), Some("vf2"));
+        assert!(r.asks(PICTURE_Q) && !r.asks("Show it on"));
+        // Back closes the list, not the first look.
+        r.click("Other game");
+        assert_eq!(r.pad(Nav::Back), None);
+        assert!(r.asks(PICTURE_Q) && !r.asks("Show it on") && r.look.show.is_none());
+    }
+
+    #[test]
+    fn the_welcome_can_be_skipped() {
+        let fresh = || {
+            let mut r = Rig::new(true);
+            r.look.step = Step::Welcome;
+            r.wait();
+            r
+        };
+        assert_eq!(fresh().pad(Nav::Back), Some(Out::Skip));
+        assert_eq!(fresh().click("Skip"), Some(Out::Skip));
+        assert_eq!(fresh().key(egui::Key::Escape), Some(Out::Skip));
     }
 
     #[test]

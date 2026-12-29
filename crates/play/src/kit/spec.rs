@@ -643,6 +643,9 @@ pub struct Steps {
     /// What else answers the step, for the hint bar ("Any wheel button", "Go
     /// on").
     pub also: Vec<(&'static str, &'static str)>,
+    /// What a button of its own does here, said in the hint bar, as
+    /// [`Page::actions`]: [`Event::PageAction`](super::Event::PageAction).
+    pub actions: Vec<(super::Press, String)>,
     /// What left and right do where they are not "Button".
     pub arrows: Option<&'static str>,
     /// Said at the hint bar's right.
@@ -653,7 +656,9 @@ pub struct Steps {
     /// The steps are judged on what is behind them: no ground, header or
     /// columns, but a panel along the foot with the step names, the prompt,
     /// the lead, its [`StepBlock::Choice`] and the buttons at the right
-    /// (the first furthest right).
+    /// (the first furthest right). LB, RB and a click on a name go to that
+    /// step ([`Event::Section`](super::Event::Section)). With no prompt there
+    /// is no panel, only the picture (under an introduction).
     pub behind: Option<Behind>,
 }
 
@@ -779,10 +784,15 @@ impl OverRow {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Question {
     pub title: String,
     pub sentence: String,
+    /// An introduction rather than a question: up to 6 things, each a name
+    /// and what it is, under the sentence, and a closing line. The box is
+    /// wider, and Back says what the other button does.
+    pub points: Vec<[String; 2]>,
+    pub close: String,
     pub buttons: [String; 2],
     /// The one focus starts on.
     pub safe: usize,

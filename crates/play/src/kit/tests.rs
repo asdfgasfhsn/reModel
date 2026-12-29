@@ -823,6 +823,7 @@ fn a_question_starts_on_the_safe_answer() {
         sentence: "It is erased.".into(),
         buttons: ["Erase".into(), "Keep".into()],
         safe: 1,
+        ..Question::default()
     });
     let mut r = Rig::page(kinds_rows());
     r.screen.over = Some(over);

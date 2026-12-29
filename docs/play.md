@@ -369,17 +369,18 @@ either way, only slower.
 
 ### First look
 
-A new install is asked three things on its way into the launcher, once, after
-the games are found: **which picture** (Clean, or Arcade monitor, which is the
+A new install is told what reModel adds to the games, and asked three things, on
+its way into the launcher, once, after the games are found: **which picture** (Clean, or Arcade monitor, which is the
 Arcade CRT screen filter), **whether it wants a bezel** (On or Off) and
 **which screen shape** (4:3, 16:9 or Fill the screen). One of your games runs
 behind the questions at the window's size and changes as you choose: Top
 Skater, Virtua Fighter 2, Daytona USA or Sega Rally if you have one, else the
-first game found. The shape question is left out where all three shapes would
+first game found; **Other game** (Y, or T) shows it on another of yours. The shape question is left out where all three shapes would
 draw the same picture in this window with that bezel choice.
 
 Left and right choose, A or Enter takes the choice and goes on, B or Esc goes
-back a step; on the first step it skips all three. With a mouse, click a choice
+back a step; on the welcome and the first step it skips the lot. LB and RB (Tab
+and Shift+Tab, or a click on a step's name) go straight to a step. With a mouse, click a choice
 to see it, then **Next** or **Done**. Nothing is saved until the end, and
 skipping changes no setting. The choices are the ordinary settings for every
 game (`shader`, `bezel`, `wide`), changed later in Settings, Picture.

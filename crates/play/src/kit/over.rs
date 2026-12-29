@@ -206,20 +206,36 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
     }
 }
 
-/// The Question: title, one sentence, two buttons.
+/// The Question: title, one sentence, two buttons; an introduction has its
+/// points between.
 pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     let s = cx.s;
     dim(ui, screen);
     let _sheet = crate::look::sheet();
-    let w = (grid::QUESTION_W * s).min(screen.width() - 32.0 * s);
+    let intro = !q.points.is_empty();
+    let w = (if intro { grid::INTRO_W } else { grid::QUESTION_W } * s).min(screen.width() - 32.0 * s);
     let text_w = w - 40.0 * s;
+    // The points' names have a column of their own; what they are may take two lines.
+    let line = grid::TEXT * grid::LINE * s;
+    let (names, tall) = {
+        let pen = Pen::new(ui, s, cx.log);
+        let names = q.points.iter().map(|p| pen.width(&p[0], look(grid::TEXT, Face::Semi, pal().text)));
+        let names = names.fold(0.0f32, f32::max) + 20.0 * s;
+        let rows = |p: &[String; 2]| {
+            let job = pen.job(&p[1], look(grid::TEXT, Face::Regular, pal().text_2));
+            pen.wrapped(job, text_w - names, 2).rows.len() as f32 * line + 6.0 * s
+        };
+        (names, q.points.iter().map(rows).collect::<Vec<f32>>())
+    };
+    let more = if intro { tall.iter().sum::<f32>() + 12.0 * s + 8.0 * s + line } else { 0.0 };
     let lines = {
         let pen = Pen::new(ui, s, cx.log);
         let job = pen.job(&q.sentence, look(grid::TEXT, Face::Regular, pal().text_2));
         pen.wrapped(job, text_w, 4).rows.len()
     };
-    let h =
-        (18.0 + 18.0 * grid::LINE + 4.0 + lines as f32 * grid::TEXT * grid::LINE + 16.0 + grid::BUTTON_H + 18.0) * s;
+    let h = (18.0 + 18.0 * grid::LINE + 4.0 + lines as f32 * grid::TEXT * grid::LINE + 16.0 + grid::BUTTON_H + 18.0)
+        * s
+        + more;
     let r = Rect::from_center_size(screen.center(), vec2(w, h));
     let x = r.left() + 20.0 * s;
     let y = {
@@ -236,7 +252,18 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
             r,
         );
         let l = look(grid::TEXT, Face::Regular, pal().text_2);
-        detail::paragraph(&mut pen, &q.sentence, l, pos2(x, r.top() + 46.0 * s), text_w, 4, r, Role::Help)
+        let mut y = detail::paragraph(&mut pen, &q.sentence, l, pos2(x, r.top() + 46.0 * s), text_w, 4, r, Role::Help);
+        if intro {
+            y += 12.0 * s;
+            let name = look(grid::TEXT, Face::Semi, pal().text);
+            for (p, h) in q.points.iter().zip(&tall) {
+                detail::paragraph(&mut pen, &p[0], name, pos2(x, y), names, 1, r, Role::Other);
+                detail::paragraph(&mut pen, &p[1], l, pos2(x + names, y), text_w - names, 2, r, Role::Help);
+                y += h;
+            }
+            y = detail::paragraph(&mut pen, &q.close, l, pos2(x, y + 8.0 * s), text_w, 1, r, Role::Help);
+        }
+        y
     };
     let mut at = pos2(x, y + 16.0 * s);
     for (i, label) in q.buttons.iter().enumerate() {

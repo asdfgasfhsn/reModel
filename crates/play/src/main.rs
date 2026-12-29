@@ -8962,6 +8962,10 @@ impl Play {
         let mut cabinet = None;
         let mut key_cue = None;
         g.overlay.stage = true;
+        let walk_games = match &self.walk {
+            Some(walk) => first_walk::choices(&self.games, walk.game, |id| self.preview.failed.why(id).is_some()),
+            None => Vec::new(),
+        };
         let walk = &mut self.walk;
         let mut walked = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
@@ -8991,7 +8995,13 @@ impl Play {
             if let Some(walk) = walk.as_mut() {
                 key_cue = typed_cue(ctx).or_else(|| menu_cue_of(&presses(&pad)));
                 let picture = walk_picture;
-                let facts = pages::first_look::Facts { shapes: walk_shapes, picture, busy: walk_busy.as_deref() };
+                let facts = pages::first_look::Facts {
+                    shapes: walk_shapes,
+                    picture,
+                    busy: walk_busy.as_deref(),
+                    games: &walk_games,
+                    game: walk.game.map(|g| g.id),
+                };
                 walked = walk.page.ui(ctx, &pad, &facts);
                 launcher.pad_used = walk.page.kit.source() == kit::Source::Pad;
                 splash.ui(ctx);
@@ -9121,6 +9131,13 @@ impl Play {
             // (In this order, as in a game: what the menu changed, then
             // what it takes out.)
             self.keep_values(set, values);
+        }
+        if let Some(walk) = &mut self.walk {
+            if let Some(game) = walk.page.show.take() {
+                let values = self.settings.system_for(game.id);
+                walk.show(Some(game), &values);
+                self.preview.drawn_size = None;
+            }
         }
         if let Some(out) = walked {
             self.end_walk(out);

@@ -1192,6 +1192,7 @@ impl Pages {
                 sentence: sentence.into(),
                 buttons: ["Change it".into(), "Cancel".into()],
                 safe: 1,
+                ..Question::default()
             })
         });
         let over = self.asking.then(|| {
@@ -1200,6 +1201,7 @@ impl Pages {
                 sentence: "This game's high scores, records and settings are erased, and it starts again. Save slots, controls and reModel's settings are kept.".into(),
                 buttons: ["Erase and reset".into(), "Keep them".into()],
                 safe: 1,
+                ..Question::default()
             })
         });
         (Screen { layout: Layout::Page(page), over: over.or(cab) }, wired)

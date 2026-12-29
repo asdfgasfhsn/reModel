@@ -5,7 +5,7 @@
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Behind, Control, Row, StepBlock, Steps, TextBlock};
+use super::spec::{Behind, Control, Row, StepBlock, Steps, Tab, TextBlock};
 use super::state::{Hit, STEP_GUARD};
 use super::{bar, detail, hints, parts, rows, Cx, Event, Value};
 use crate::focus::LIST_PAD;
@@ -198,6 +198,11 @@ fn over(cx: &mut Cx, ui: &mut Ui, steps: &Steps, behind: &Behind, hint: hints::B
         crate::stage::ground(ui.painter()).image(texture, window, uv, egui::Color32::WHITE);
     }
     let (left, right) = grid::frame(screen, s);
+    if steps.prompt.is_empty() {
+        let foot = Rect::from_min_max(pos2(screen.left(), screen.bottom() - grid::HINT_H * s), screen.max);
+        cx.foot_rect = Some(foot);
+        return bar::hint_bar(cx, ui, foot, (left, right), hint.hints, &hint.note);
+    }
     let bottom = screen.bottom() - UNDER * s;
     let panel = Rect::from_min_max(pos2(left - OUT * s, bottom - panel_h(narrow) * s), pos2(right + OUT * s, bottom));
     let foot = Rect::from_min_max(pos2(screen.left(), screen.bottom() - grid::HINT_H * s), screen.max);
@@ -220,7 +225,11 @@ fn over(cx: &mut Cx, ui: &mut Ui, steps: &Steps, behind: &Behind, hint: hints::B
         pen.outline(panel, grid::RADIUS, 1.0, pen::white(31));
     }
     let band = Rect::from_min_max(pos2(left, panel.top()), pos2(right, panel.top() + HEAD_H * s));
-    let end = bar::step_header(cx, ui, &steps.steps, steps.at, left, band);
+    let names: Vec<Tab> = steps.steps.iter().enumerate().map(|(i, n)| Tab::new(&format!("{} {n}", i + 1))).collect();
+    let (end, chosen) = bar::tabs(cx, ui, "steps", &names, steps.at, left, band, false);
+    if let Some(i) = chosen.filter(|&i| i != steps.at) {
+        cx.out.push(Event::Section(i));
+    }
     let mut pen = Pen::new(ui, s, cx.log);
     pen.hline(band.x_range(), band.bottom() - 0.5);
     let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
