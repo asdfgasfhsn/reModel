@@ -56,9 +56,9 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Settings > System > Report a problem** (from the Esc menu or the
-launcher) gathers what a report needs into one zip
-and opens a pre-filled bug report. Three steps:
+**Help > Report a problem** in the Esc menu (in a game), or **Settings >
+System > Report a problem** (in the launcher or a game), gathers what a
+report needs into one zip and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
    Sound, Controls or input, Something else; choosing one goes on. The choice
@@ -4116,8 +4116,8 @@ The rows, in three blocks:
   it stands, and **Game settings** (this game's own). Opened over a game for
   the first time, Game settings starts on **Picture and sound**, whose first
   row is **Tune the picture**.
-- **Settings** (for every game; marked while a device waits to be set up) and
-  **Back to games**.
+- **Settings** (for every game; marked while a device waits to be set up),
+  **Help** and **Back to games**.
 
 Under Game settings, **Cabinet** has the **Test menu**, **Factory settings**
 and, last, **Start the game over** (press it twice: the game starts again from
@@ -4125,7 +4125,7 @@ power-on, keeping its records, settings and save slots; not in a network
 game). **Cheats** is a chapter of Game settings too (for a game whose poke
 table has cheats; not in a network or link game), and so is **Players** (a game
 with more than one seat, not a network game). **Report a problem** is under
-Settings, System. To quit reModel, go **Back to games** and press B.
+Help on the panel and under Settings, System. To quit reModel, go **Back to games** and press B.
 
 The rows name their keys while the keyboard was last used, and **Quick load**
 is greyed ("None yet") with nothing quick saved.
@@ -4147,6 +4147,9 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   loading one resumes the sound exactly where it was. The one thing not saved
   is a replacement soundtrack voice that's playing (`docs/mods.md`). The
   thumbnails are described under "Files" below.
+- **Help**: a page of the panel with **Report a problem** (the game stays
+  paused; a network game runs on), **Controls** (the Controls chapter of this
+  game's Game settings) and the version. Back from either returns to Help.
 - **Cheats**: a page of the panel with one
   switch for each of the game's cheats, under a line saying they are off each
   time a game starts. Cheats

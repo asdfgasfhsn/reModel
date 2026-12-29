@@ -13,7 +13,19 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.30.0 (unreleased)
+
+The changes since rc3.
+
+**In a game**
+
+- **Help is in the Esc menu**, between Settings and Back to games. It has Report a problem, Controls (this game's, for when you don't know the keys) and the version. Report a problem is still under Settings, System too.
+- **Factory settings says that your place and play time are erased**, with the records and settings. It named only the last two.
+
+**Release files**
+
+- The third-party notices list the font the poster titles are set in.
+- The packaged README names the menu rows as they are, puts Virtua Cop's operator settings in the file that holds them, and no longer calls three games slow. The front page says how the downloads run games, and no longer mentions soundtracks, which the player does not load.
 
 ## 0.30.0-rc3 (2026-12-30): a bezel for every game, and a first start
 

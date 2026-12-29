@@ -356,6 +356,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     let panels = [
         ("real-esc", From::Game, Panel::Esc, None),
         ("real-esc-network", From::Network, Panel::Esc, None),
+        ("real-help", From::Game, Panel::Help, None),
         ("real-slots", From::Game, Panel::Slots, None),
         ("real-slot-list", From::Game, Panel::Slots, Some(0)),
     ];

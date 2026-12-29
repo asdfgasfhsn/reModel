@@ -1,10 +1,10 @@
-//! The Esc menu on the kit's side panel, and its short page, Save slots
-//! (and the rows of Game settings' Cheats chapter).
+//! The Esc menu on the kit's side panel, and its short pages, Save slots and
+//! Help (and the rows of Game settings' Cheats chapter).
 
 use super::{sound, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
-use crate::menu::{Action, SLOTS};
+use crate::menu::{self, Action, SLOTS};
 use crate::saves::{self, SlotInfo};
 
 /// The kit's picture handles for the slots' thumbnails start here.
@@ -13,6 +13,9 @@ pub(super) const SLOT_PICTURE: u64 = 10;
 pub(super) const RESUME: &str = "resume";
 /// The row to photo mode.
 pub(crate) const PHOTO: &str = "photo";
+/// The row to Help, and Help's row to the game's Controls.
+pub(super) const HELP: &str = "help";
+pub(super) const CONTROLS: &str = "help-controls";
 /// The row to Settings.
 pub(super) const SYSTEM: &str = "remodel-settings";
 
@@ -30,6 +33,7 @@ pub enum Panel {
     #[default]
     Esc,
     Slots,
+    Help,
 }
 
 /// What the panel says besides what the view does.
@@ -180,7 +184,8 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
     let games = act(out, Row::action("games", "Back to games", "", false), || Action::Games);
-    vec![top, middle, vec![Entry::Row(settings), games]]
+    let help = to(out, Row::link(HELP, "Help", ""), Panel::Help);
+    vec![top, middle, vec![Entry::Row(settings), help, games]]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
@@ -195,6 +200,22 @@ fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
         })
     });
     vec![cards.collect()]
+}
+
+/// What a player who is stuck is after: the report, the keys, and the version
+/// to name. (Settings, System has the same for the launcher.)
+fn help(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
+    let report = out.goto(cx, Row::link("report", "Report a problem", ""), menu::Page::Report);
+    let controls = Row::link(CONTROLS, "Controls", "");
+    out.wired.push(Wired {
+        id: CONTROLS.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.controls |= matches!(did, Did::Activate)),
+    });
+    // (The release, as at the panel's foot: a build's whole string is too long
+    // for the row, and the report has it.)
+    let version = Entry::Row(Row::info("version", "Version", release(remodel_version::VERSION)));
+    vec![vec![report, Entry::Row(controls)], vec![version]]
 }
 
 fn cheats(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
@@ -234,6 +255,7 @@ pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> Side
         // (A network game runs on underneath.)
         Panel::Esc => (if view.running { "Menu" } else { "Paused" }, main_blocks(cx, facts, out), ""),
         Panel::Slots => ("Save slots", slots(cx, facts), ""),
+        Panel::Help => ("Help", help(cx, out), ""),
     };
     SidePanel {
         game: super::title(view).unwrap_or("reModel").into(),

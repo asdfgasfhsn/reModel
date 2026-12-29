@@ -225,6 +225,8 @@ struct Target<'a, 'p> {
     panel: Option<Panel>,
     settings: bool,
     system: bool,
+    /// The settings screen on Controls, from the panel's Help.
+    controls: bool,
 }
 
 impl Target<'_, '_> {
@@ -475,6 +477,8 @@ pub enum Leave {
     Settings,
     /// From the Esc panel to Settings, reModel's own.
     System,
+    /// From the panel's Help to the game's Controls.
+    Controls,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -546,6 +550,9 @@ pub struct Pages {
     thumbs: Thumbs,
     /// The row the panel opens on next, when it isn't the first.
     returning: Option<&'static str>,
+    /// The panel's page and row to show again once the screen it opened is
+    /// left.
+    back_on: Option<(Panel, &'static str)>,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
@@ -689,8 +696,16 @@ impl Pages {
         if fresh {
             self.tune = None;
             (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, false);
+            self.back_on = None;
             self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+        }
+        // Back from a screen one of the panel's pages opened: that page.
+        if self.panel.is_none() {
+            if let Some((panel, row)) = self.back_on.take() {
+                self.panel = Some(panel);
+                self.kit.focus(row);
+            }
         }
         self.panel.get_or_insert(Panel::Esc);
     }
@@ -984,7 +999,7 @@ impl Pages {
             }
             Event::Close if self.slot.is_some() => self.slot = None,
             Event::Back if self.panel != Some(Panel::Esc) => {
-                let from = if self.panel == Some(Panel::Slots) { "slots" } else { "cheats" };
+                let from = if self.panel == Some(Panel::Help) { esc::HELP } else { "slots" };
                 self.panel = Some(Panel::Esc);
                 self.kit.focus(from);
             }
@@ -1700,6 +1715,7 @@ impl Pages {
             panel: None,
             settings: false,
             system: false,
+            controls: false,
         };
         let mut changed = false;
         // What the dock changes, for View.
@@ -1884,6 +1900,10 @@ impl Pages {
         }
         if target.system {
             leave = Some(Leave::System);
+        }
+        if target.controls {
+            self.back_on = Some((Panel::Help, esc::CONTROLS));
+            leave = Some(Leave::Controls);
         }
         self.asking |= target.ask_factory;
         if let Some((id, n)) = target.cab {

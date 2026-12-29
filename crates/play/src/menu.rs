@@ -554,6 +554,14 @@ impl Menu {
                         self.pages.open(crate::pages::Section::Controls, self.pad_used);
                     }
                 }
+                Some(Leave::Controls) => {
+                    self.go_to(Page::Pages);
+                    self.pages.open(crate::pages::Section::Controls, self.pad_used);
+                }
+                Some(Leave::To(page)) if self.page == Page::Pause => {
+                    // (Back from it shows the panel as it was left.)
+                    self.go_to(page);
+                }
                 Some(Leave::Settings) => {
                     self.go_to(Page::Pages);
                     if view.playing.is_some() {
@@ -1142,7 +1150,8 @@ mod tests {
     #[test]
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
-        let rows = ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "games"];
+        let rows =
+            ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "help", "games"];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
         assert_eq!(r.on(), "resume", "the menu opens on Resume");
@@ -1165,7 +1174,7 @@ mod tests {
             by_mouse.run(&[&[]]).click_row(id);
             assert_eq!(by_mouse.names(), [action], "{id} by a click");
         }
-        for (id, panel) in [("slots", Panel::Slots)] {
+        for (id, panel) in [("slots", Panel::Slots), ("help", Panel::Help)] {
             for how in 0..3 {
                 let mut r = Rig::with_cheats("topskatr");
                 r.run(&[&[]]);
@@ -1786,7 +1795,9 @@ mod tests {
         let mut r = Rig::with_cheats("topskatr");
         r.size = egui::vec2(1280.0, 720.0);
         r.run(&[&[], &[]]);
-        for id in ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "games"] {
+        let ids =
+            ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "help", "games"];
+        for id in ids {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");
         }
@@ -1886,6 +1897,66 @@ mod tests {
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "report"));
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.page, r.on()), (Page::Pause, "remodel-settings"));
+    }
+
+    /// Help on the panel: the report, the game's Controls and the version,
+    /// each coming back to where it was left; in a network game too.
+    #[test]
+    fn the_panels_help_reaches_the_report_and_the_controls_and_back() {
+        use super::report::Step;
+        use crate::pages::{Panel, Section};
+        for running in [false, true] {
+            for how in 0..3 {
+                let mut r = Rig::new("vf2");
+                r.running = running;
+                let take = |r: &mut Rig, id: &str| {
+                    match how {
+                        0 => r.take(id),
+                        1 => r.go(id).key(egui::Key::Enter),
+                        _ => r.click_row(id),
+                    };
+                };
+                let back = |r: &mut Rig| {
+                    match how {
+                        0 => r.run(&[&[Nav::Back], &[], &[]]),
+                        _ => r.key(egui::Key::Escape),
+                    };
+                };
+                r.run(&[&[]]);
+                take(&mut r, "help");
+                assert_eq!(r.menu.pages.panel(), Some(Panel::Help));
+                assert!(r.shows("Version") && r.shows("Back"), "{:?}", r.texts);
+                assert!(r.cut.is_empty(), "{:?}", r.cut);
+                take(&mut r, "report");
+                assert_eq!((r.menu.page, r.menu.report.step), (Page::Report, Step::Kind));
+                assert!(!r.menu.system, "it is this game's report");
+                r.pick("kind0");
+                for item in ["This run", "The settings in use", "This computer", "Controller check"] {
+                    assert!(r.shows(item), "{item}: {:?}", r.texts);
+                }
+                r.run(&[&[Nav::Back], &[], &[], &[Nav::Back], &[], &[]]);
+                assert_eq!((r.menu.page, r.menu.pages.panel()), (Page::Pause, Some(Panel::Help)));
+                assert_eq!(r.on(), "report");
+                take(&mut r, "help-controls");
+                assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, Section::Controls));
+                assert!(!r.menu.system, "the game's own settings");
+                back(&mut r);
+                r.run(&[&[]]);
+                assert_eq!((r.menu.page, r.menu.pages.panel()), (Page::Pause, Some(Panel::Help)));
+                assert_eq!(r.on(), "help-controls");
+                back(&mut r);
+                assert_eq!((r.menu.pages.panel(), r.on()), (Some(Panel::Esc), "help"));
+                assert!(r.actions.is_empty(), "{:?}", r.names());
+                // Closed from Controls, the menu opens on Resume again.
+                take(&mut r, "help");
+                take(&mut r, "help-controls");
+                r.menu.open = false;
+                r.run(&[&[], &[]]);
+                r.menu.open = true;
+                r.run(&[&[], &[]]);
+                assert_eq!((r.menu.pages.panel(), r.on()), (Some(Panel::Esc), "resume"));
+            }
+        }
     }
 
     #[test]
