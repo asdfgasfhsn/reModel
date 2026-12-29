@@ -1,0 +1,46 @@
+# Sunburst: a cream cabinet with sunburst stickers, a red lamp each side and a bar of bulbs under the screen.
+# The one Auto takes in the Three inks look for a game with no frame of its own or its kind's.
+# Art and prompts: assets/bezels/sunburst-zap.md.
+window = 471,56,1618,1213
+lighting = cabinet
+# What takes the screen's light: black is solid, grey (the stickers, the speakers) catches it.
+light_mask = sunburst-light.webp
+layer = spill rows
+extend = top 700-1860
+extend = bottom 510-710 1850-2050
+wing = both grille-wing.webp
+wide = wings
+# The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.
+image = lamp1 sunburst-lamp1.webp 130,14,332,286
+image = lamp2 sunburst-lamp2.webp 2098,14,332,286
+image = bulb1 sunburst-bulb1.webp 849,1309,108,108
+image = bulb2 sunburst-bulb2.webp 957,1309,108,108
+image = bulb3 sunburst-bulb3.webp 1066,1309,108,108
+image = bulb4 sunburst-bulb4.webp 1174,1309,108,108
+image = bulb5 sunburst-bulb5.webp 1281,1309,108,108
+image = bulb6 sunburst-bulb6.webp 1388,1309,108,108
+image = bulb7 sunburst-bulb7.webp 1494,1309,108,108
+image = bulb8 sunburst-bulb8.webp 1603,1309,108,108
+# The bulbs are on in play; while the game waits a light runs along them.
+bind = bulb1,bulb2,bulb3,bulb4,bulb5,bulb6,bulb7,bulb8 game.playing 0 1 0 0.6 smooth 300
+bind = bulb1,bulb2,bulb3,bulb4,bulb5,bulb6,bulb7,bulb8 input.start 0 1 0 0.6
+bind = bulb1 game.playing 1 0 0 0.9 pulse 0.6 after 0 add
+bind = bulb2 game.playing 1 0 0 0.9 pulse 0.6 after 208 add
+bind = bulb3 game.playing 1 0 0 0.9 pulse 0.6 after 417 add
+bind = bulb4 game.playing 1 0 0 0.9 pulse 0.6 after 625 add
+bind = bulb5 game.playing 1 0 0 0.9 pulse 0.6 after 833 add
+bind = bulb6 game.playing 1 0 0 0.9 pulse 0.6 after 1042 add
+bind = bulb7 game.playing 1 0 0 0.9 pulse 0.6 after 1250 add
+bind = bulb8 game.playing 1 0 0 0.9 pulse 0.6 after 1458 add
+bind = bulb1,bulb2,bulb3,bulb4,bulb5,bulb6,bulb7,bulb8 input.coin 0 1 0 0.4 decay 700 add
+# The lamps are low in play and flare on a hit, a fall, a place won or a round won.
+bind = lamp1,lamp2 game.playing 0 1 0 0.35 attack 900 release 850
+bind = lamp1,lamp2 input.start 0 1 0 0.35
+bind = lamp1,lamp2 event.hit.p1 0 0.5 0 0.65 decay 900 add
+bind = lamp1,lamp2 event.hit.p2 0 0.5 0 0.65 decay 900 add
+bind = lamp1,lamp2 event.wipeout 0 1 0 0.65 decay 1200 add
+bind = lamp1,lamp2 event.overtake 0 1 0 0.65 decay 1200 add
+bind = lamp1,lamp2 event.round_win.p1 0 1 0 0.65 decay 2500 add
+bind = lamp1,lamp2 event.round_win.p2 0 1 0 0.65 decay 2500 add
+bind = spill game.playing 0 1 0.16 0.38 smooth 400
+bind = spill input.start 0 1 0.18 0.35

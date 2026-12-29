@@ -52,7 +52,6 @@ mod gputime;
 mod gundump;
 mod hints;
 mod horizon;
-mod ink_bezel;
 mod inputcheck;
 mod joy;
 mod joydump;

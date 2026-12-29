@@ -515,13 +515,14 @@ fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
     out
 }
 
-/// The frame Auto takes for a game with none of its own or of its kind.
-pub const DEFAULT: &str = "remodel";
-
-/// [`DEFAULT`] for `game`, where Auto takes it. None for a game with a frame, or with its own
-/// border.
-pub fn stand_in(game: &romset::scopes::GameKey) -> Option<&'static str> {
-    (!model2::panels::has(game.id) && built_in_for(game).is_empty()).then_some(DEFAULT)
+/// The frame Auto takes in `look` for `game`, which has none of its own or of its kind. None for
+/// a game with a frame, or with its own border.
+pub fn stand_in(game: &romset::scopes::GameKey, look: crate::look::Look) -> Option<&'static str> {
+    let name = match look {
+        crate::look::Look::ThreeInks => "sunburst",
+        _ => "remodel",
+    };
+    (!model2::panels::has(game.id) && built_in_for(game).is_empty()).then_some(name)
 }
 
 /// Whether the built-in frame `name` fits any game: its name is no scope's, so every game
@@ -558,43 +559,6 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     Ok(Frame::new(shown, art, sidecar, extras, mask))
 }
 
-/// What the Three inks frame of a kind of game is called.
-pub fn ink_name(kind: romset::Kind) -> String {
-    let what = match kind {
-        romset::Kind::Racing => "driving",
-        romset::Kind::Fighting => "fighting",
-        romset::Kind::Shooting => "gun",
-        romset::Kind::Sports => "sport",
-    };
-    format!("{BUILT_IN}three inks {what}")
-}
-
-/// The Three inks frame for `game`: its kind of cabinet's, drawn here in the
-/// look's inks (`ink_bezel`), with no lamps and no live lighting.
-fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
-    let kind = romset::games::find(game.id).ok()?.kind;
-    let pal = crate::look::Look::ThreeInks.palette();
-    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
-    let inks = crate::ink_bezel::Inks {
-        paper: rgb(pal.ground),
-        navy: rgb(pal.floor),
-        red: rgb(pal.floor_2),
-        yellow: rgb(pal.floor_line),
-    };
-    let art = crate::ink_bezel::paint(kind, inks);
-    let name = ink_name(kind);
-    let text = "lighting = off\nwide = wings\nwing = both side.png seamless\n";
-    let (sidecar, _) = Sidecar::parse(text);
-    let wings = [0, 1].map(|i| {
-        let w = sidecar.wings[i].as_ref()?;
-        Some((Tex::from_rgba(art.wing_size, &art.wing), w.inner_left, w.seamless))
-    });
-    let art = bezel::frame::from_pixels(&name, art.size, art.rgba, Some(art.window))
-        .map_err(|e| eprintln!("bezel: {name}: {e}"))
-        .ok()?;
-    Some(Frame::new(name, art, sidecar, Extras { wings, ..Extras::default() }, None))
-}
-
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
 /// that is both only once (so a skipped one is logged once).
 fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<PathBuf> {
@@ -621,8 +585,7 @@ pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<
     lookup_in(dir, game, pick, crate::look::chosen())
 }
 
-/// [`lookup`] in `look`: a look's own frames stand in for the built-in ones
-/// where the player has chosen none (a pick or a file of theirs always wins).
+/// [`lookup`] in `look`, which decides the [`stand_in`].
 fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate::look::Look) -> Option<Frame> {
     // A pick of a built-in frame: used if it loads, else the automatic choice.
     if let Some(name) = pick.strip_prefix(BUILT_IN) {
@@ -648,12 +611,6 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
-    if look == crate::look::Look::ThreeInks && !model2::panels::has(game.id) {
-        if let Some(f) = ink_frame(game) {
-            eprintln!("bezel: {} uses {}", game.id, f.name);
-            return Some(f);
-        }
-    }
     for name in built_in_for(game) {
         match load_built_in(name) {
             Ok(f) => {
@@ -663,7 +620,7 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped built-in {name}: {e}"),
         }
     }
-    match load_built_in(stand_in(game)?) {
+    match load_built_in(stand_in(game, look)?) {
         Ok(f) => {
             eprintln!("bezel: {} uses {}", game.id, f.name);
             Some(f)
@@ -1285,21 +1242,19 @@ mod tests {
         Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
     }
 
-    /// Every kind of game has an ink frame with both its side panels, the
-    /// look's own; a file of the player's still wins.
+    /// The look decides the frame of a game that has none, and no other.
     #[test]
-    fn three_inks_frames_are_the_looks_own() {
+    fn each_look_has_its_default_frame() {
         let none = std::path::Path::new("no-bezels-here");
-        for (id, what) in [("daytona", "driving"), ("vf2", "fighting"), ("vcop", "gun"), ("waverunr", "driving")] {
+        let name = |id: &str, look| {
             let key = romset::scopes::GameKey::of(romset::games::find(id).unwrap());
-            let f = lookup_in(none, &key, "", crate::look::Look::ThreeInks).unwrap();
-            assert!(f.name.contains("three inks") && f.has_wings(), "{id}: {}", f.name);
-            assert_eq!(f.sidecar.lighting, Some(Lighting::Off), "{id}");
-            if id != "waverunr" {
-                assert!(f.name.ends_with(what), "{id}: {}", f.name);
-            }
-            let default = lookup_in(none, &key, "", crate::look::Look::Default).map(|f| f.name);
-            assert_ne!(Some(f.name), default, "{id}");
+            lookup_in(none, &key, "", look).map(|f| f.name)
+        };
+        use crate::look::Look;
+        assert_eq!(name("waverunr", Look::Default).unwrap(), "built-in: remodel");
+        assert_eq!(name("waverunr", Look::ThreeInks).unwrap(), "built-in: sunburst");
+        for id in ["daytona", "topskatr", "bel"] {
+            assert_eq!(name(id, Look::ThreeInks), name(id, Look::Default), "{id}");
         }
     }
 
@@ -2419,7 +2374,9 @@ mod tests {
                 "built-in: candy",
                 "built-in: remodel",
                 "built-in: summit",
-                "built-in: thunder"
+                "built-in: sunburst",
+                "built-in: thunder",
+                "built-in: zap"
             ]
         );
         // Without another frame of the player's the JPEG gives none, with a reason (the built-in one serves).
@@ -2444,7 +2401,19 @@ mod tests {
         let names: Vec<_> = FRAMES.iter().map(|f| f.0).collect();
         assert_eq!(
             names,
-            ["candy", "kind-driving", "kind-gun", "rchase2", "remodel", "summit", "thunder", "topskatr", "vf2"]
+            [
+                "candy",
+                "kind-driving",
+                "kind-gun",
+                "rchase2",
+                "remodel",
+                "summit",
+                "sunburst",
+                "thunder",
+                "topskatr",
+                "vf2",
+                "zap"
+            ]
         );
         let d = dir("built-in");
         // The set's own beats its kind's.
@@ -2463,11 +2432,18 @@ mod tests {
         }
         // One with neither has the default; one with its own border none.
         for id in ["fvipers", "skytargt", "waverunr", "vstriker"] {
-            assert_eq!(lookup(&d, &key(id), "").unwrap().name, format!("built-in: {DEFAULT}"), "{id}");
+            assert_eq!(lookup(&d, &key(id), "").unwrap().name, "built-in: remodel", "{id}");
         }
         assert!(lookup(&d, &key("bel"), "").is_none());
         // Those that fit any game are listed last.
-        let any = ["built-in: candy", "built-in: remodel", "built-in: summit", "built-in: thunder"];
+        let any = [
+            "built-in: candy",
+            "built-in: remodel",
+            "built-in: summit",
+            "built-in: sunburst",
+            "built-in: thunder",
+            "built-in: zap",
+        ];
         assert_eq!(listed(&d, &key("fvipers")), any);
         assert_eq!(any_game().collect::<Vec<_>>(), any);
         assert!(any.iter().all(|f| pick_only(f)) && !pick_only("built-in: vf2") && !pick_only("candy.png"));
@@ -2477,7 +2453,10 @@ mod tests {
         // The player's files beat them, at any scope (the default file beats a set's built-in frame).
         put(&d, "default.png", true);
         assert_eq!(lookup(&d, &key("topskatr"), "").unwrap().name, "default.png");
-        assert_eq!(listed(&d, &key("topskatr")), ["default.png", "built-in: topskatr", any[0], any[1], any[2], any[3]]);
+        assert_eq!(
+            listed(&d, &key("topskatr")),
+            ["default.png", "built-in: topskatr", any[0], any[1], any[2], any[3], any[4], any[5]]
+        );
         // A pick of a built-in frame wins over the player's files; one that is not there falls back.
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: topskatr").unwrap().name, "built-in: topskatr");
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: nothing").unwrap().name, "default.png");

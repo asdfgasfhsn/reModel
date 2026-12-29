@@ -22,9 +22,10 @@ a Shape and frame group with four rows, in this order:
    uses your own frame for the game if you have one, else a built-in frame if
    there is one for the game (Top Skater, Rail Chase 2, Virtua Fighter 2, and
    driving and light-gun cabinets: the list shows them as `built-in: NAME`),
-   else the reModel cabinet, which every other game has. Its value says which
-   ("Auto: daytona.png", "Auto: Driving cabinet (built-in)"). Summit, Candy and
-   Thunder, three more cabinets for any game, are at the end of the list.
+   else the reModel cabinet (Sunburst in the Three inks look), which every other game
+   has. Its value says which
+   ("Auto: daytona.png", "Auto: Driving cabinet (built-in)"). All six cabinets for any
+   game (reModel, Summit, Sunburst, Zap, Candy and Thunder) are at the end of the list.
 3. **Edge glow**: the game's own picture carried outwards as light behind
    the frame. Auto (the default) draws what the frame's own text file asks
    for (speed streaks, a spill) and nothing for a frame that asks for none;

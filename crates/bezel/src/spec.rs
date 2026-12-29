@@ -162,7 +162,7 @@ fn along(pts: &[(f64, f32)], t: f64) -> f32 {
 }
 
 /// A binding (`bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS]
-/// [decay MS] [pulse HZ | flicker KIND [after MS]] [add|sub]`; a list of targets is one bind each).
+/// [decay MS] [pulse HZ | flicker KIND] [after MS] [add|sub]`; a list of targets is one bind each).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
     /// `streaks` (its rate), `spill` (its brightness), a lamp's or an image's name.
@@ -187,8 +187,8 @@ pub struct Bind {
     /// `flicker KIND`: the value follows an uneven pattern while its signal is
     /// up. Not together with a pulse.
     pub flicker: Option<Flicker>,
-    /// `after MS`: the flicker's pattern runs this much later, so two lights
-    /// can answer each other.
+    /// `after MS`: the pulse or the flicker runs this much later, so lights
+    /// can answer each other, or run along a row.
     pub after_ms: f32,
     /// How long the bound value takes to fall from its peak back to rest,
     /// milliseconds: it follows the signal upwards at once and falls no
@@ -458,7 +458,7 @@ pub fn parse_color(s: &str) -> Option<[f32; 3]> {
 }
 
 const BIND_USAGE: &str =
-    "TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND [after MS]] [add|sub]";
+    "TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND] [after MS] [add|sub]";
 
 fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
     let bad = |why: &str| format!("bind: {why} in '{v}' ({BIND_USAGE})");
@@ -542,8 +542,8 @@ fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
     if flicker.is_some() && pulse_hz.is_some() {
         return Err(bad("pulse or flicker, not both"));
     }
-    if after_ms.is_some() && flicker.is_none() {
-        return Err(bad("after goes with flicker"));
+    if after_ms.is_some() && flicker.is_none() && pulse_hz.is_none() {
+        return Err(bad("after goes with pulse or flicker"));
     }
     let decay_ms = decay_ms.unwrap_or(if signal.starts_with("lamp.") {
         LAMP_DECAY_MS
@@ -585,6 +585,8 @@ mod tests {
     fn flicker_and_after_are_read_and_mistakes_are_said() {
         let b = bind("a game.playing 1 0 0 0.5 flicker storm after 1300 add").unwrap();
         assert_eq!((b.flicker, b.after_ms, b.add), (Some(Flicker::Storm), 1300.0, true));
+        let b = bind("a game.playing 1 0 0 0.9 pulse 0.6 after 208 add").unwrap();
+        assert_eq!((b.pulse_hz, b.after_ms), (0.6, 208.0));
         for k in Flicker::ALL {
             assert_eq!(bind(&format!("a input.coin flicker {}", k.name())).unwrap().flicker, Some(k));
         }

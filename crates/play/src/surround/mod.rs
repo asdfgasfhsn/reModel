@@ -374,7 +374,8 @@ impl Binder {
         }
         // A pulse multiplies the (held) value by a wave: it oscillates while the value is above 0, and the
         // amplitude is the value. The held peak itself is the value, not the wave.
-        Some(if b.pulse_hz > 0.0 { v * pulse_wave(self.phase[i]) } else { v })
+        let late = f64::from(b.after_ms) / 1000.0 * f64::from(b.pulse_hz);
+        Some(if b.pulse_hz > 0.0 { v * pulse_wave((self.phase[i] - late).rem_euclid(1.0)) } else { v })
     }
 
     /// One target's value this step: the first bind (not `add` or `sub`) whose
@@ -1165,6 +1166,19 @@ mod tests {
         }
         let at = lamp_value(&s3, &mut b, &sig, 0.0);
         assert_eq!(lamp_value(&s3, &mut b, &sig, 0.0), at);
+        // `after` moves the wave: half a period later is the other way up.
+        let (s5, bad) = spec(&[
+            ("lamp", "go 0,0,9,9 #fff"),
+            ("lamp", "late 20,0,9,9 #fff"),
+            ("bind", "go game.time_low pulse 0.5"),
+            ("bind", "late game.time_low pulse 0.5 after 1000"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let mut b = Binder::default();
+        for i in 0..240 {
+            let o = b.step(&s5, &sig, dt);
+            assert!(i < 60 || (o.lamps[0] + o.lamps[1] - 1.0).abs() < 0.02, "{i}: {:?}", &o.lamps[..2]);
+        }
         // Bad pulses: none, zero, too fast, twice.
         let (s4, bad) = spec(&[
             ("bind", "streaks game.speed pulse"),

@@ -1,0 +1,35 @@
+# Zap: a navy upright with lightning stickers, cream speaker grilles lit from behind and a coin slot either side.
+# Fits any game: never taken by itself, only picked in the Bezel row (built-in: zap).
+# Art and prompts: assets/bezels/sunburst-zap.md.
+window = 471,55,1618,1214
+lighting = cabinet
+# What takes the screen's light: black is solid, grey (the stickers, the speakers) catches it.
+light_mask = zap-light.webp
+layer = spill rows
+extend = top 700-1860
+extend = bottom 720-1840
+wing = both grille-wing.webp
+wide = wings
+# The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.
+image = vent1 zap-vent1.webp 118,50,294,218
+image = vent2 zap-vent2.webp 2148,50,294,218
+image = coin1 zap-coin1.webp 238,1220,144,170
+image = coin2 zap-coin2.webp 2280,1220,150,170
+# The light behind the speakers: on in play, brighter on a hit, a fall, a place won or a round won.
+bind = vent1,vent2 game.playing 0 1 0 0.75 attack 900 release 850
+bind = vent1,vent2 input.start 0 1 0 0.75
+bind = vent1,vent2 event.hit.p1 0 0.5 0 0.5 decay 900 add
+bind = vent1,vent2 event.hit.p2 0 0.5 0 0.5 decay 900 add
+bind = vent1,vent2 event.wipeout 0 1 0 0.5 decay 1200 add
+bind = vent1,vent2 event.overtake 0 1 0 0.5 decay 1200 add
+bind = vent1,vent2 event.round_win.p1 0 1 0 0.5 decay 2500 add
+bind = vent1,vent2 event.round_win.p2 0 1 0 0.5 decay 2500 add
+# The coin lamps take turns while the game waits, and one winks as a coin drops.
+bind = coin1,coin2 game.playing 0 1 0 0.5 smooth 400
+bind = coin1,coin2 input.start 0 1 0 0.5
+bind = coin1 game.playing 1 0 0 0.85 pulse 0.4 add
+bind = coin2 game.playing 1 0 0 0.85 pulse 0.4 after 1250 add
+bind = coin1 input.coin 0 1 0 0.8 decay 500 sub
+bind = coin2 input.coin 0 1 0 0.5 decay 700 add
+bind = spill game.playing 0 1 0.16 0.38 smooth 400
+bind = spill input.start 0 1 0.18 0.35

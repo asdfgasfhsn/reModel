@@ -20,7 +20,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Seven games' previews open on a better moment**, not on a title, a table or an empty room: Dynamite Cop, Motor Raid, Pilot Kids, Sky Target, Top Skater, Virtual-On and Virtua Striker. Each is made again once, the first time you select it.
 - **Together shows every game hosted on your network.** One you can't join, because that machine has another version of reModel or you don't have the game, is listed with the reason; before, the page said nobody was hosting. It also finds hosts on networks that block mDNS, as Join a network game does.
 - **Every game has a bezel.** The 17 that had none beside a wide picture get the new **reModel** cabinet, midnight blue with a light tube each side of the screen; it lights up as you play and widens with the picture. The game's picture is smaller for it: turn Bezel off in Settings, or in a game's settings, to fill the screen as before. Behind Enemy Lines keeps its own border. The old flat side art is gone.
-- **Summit**, a steel upright with mountains and amber lamps, is a second new bezel for any game. Pick it under Bezel.
+- **Sunburst** is the same for the Three inks look: a cream cabinet with stickers and a row of bulbs, where a light runs while the game waits. Games with their own bezel now keep it in Three inks too, in place of the flat printed ones.
+- **Summit**, a steel upright with mountains and amber lamps, and **Zap**, a navy one with lightning stickers, are two more for any game. Pick any of them under Bezel, in either look.
+- For bezel makers: `after MS` works with `pulse`, so a row of lamps can run ([reference](docs/bezels-reference.md)).
 - RecompLauncher shows Full screen as the default for a new install, which it is since rc1.
 
 ## 0.30.0-rc2 (2026-12-29): wide screens and bezels

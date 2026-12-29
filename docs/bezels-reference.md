@@ -25,7 +25,7 @@ drawn there, and the **Frame** and **Edge glow** rows of the Picture page
   cabinets and the light-gun games have one. It is drawn as a frame of your
   own is.
 - **The default frame** (Frame Auto, for a game with none of those): `remodel`,
-  a midnight blue cabinet. Behind Enemy Lines has none: it draws its own border.
+  a midnight blue cabinet, or `sunburst`, a cream one, in the Three inks look. Behind Enemy Lines has none: it draws its own border.
 - **Your own frame** (Frame Auto or a file): a PNG or WebP with a see-through
   window the game shows in, drawn at any picture shape, including a window
   4:3 or taller. It replaces the built-in frame. The [guide](bezels.md#make-your-first-frame) says how
@@ -138,11 +138,11 @@ A frame you pick for the game in the menu (or `--bezel FILE`) comes before
 all of these, and any file name works for it; if it is not in the folder,
 or cannot be used, the lookup above goes on without it. With none of your
 files found, the **built-in frames** are tried by the same five steps (their
-names are in the next paragraph), and with none of those the default
-frame, `remodel`. Your files always come first: a `default.png` of yours beats a
+names are in the next paragraph), and with none of those the look's default
+frame, `remodel` or `sunburst`. Your files always come first: a `default.png` of yours beats a
 built-in frame made for the game itself.
 
-**Built-in frames.** Nine frames are built into the player
+**Built-in frames.** Eleven frames are built into the player
 (`assets/bezels/frames/`, embedded by `crates/play/build.rs`), so they work
 with nothing in the bezels folder: `topskatr` (Top Skater), `rchase2` (Rail
 Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
@@ -150,9 +150,10 @@ Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
 500, the touring car games, ...) and every light-gun game that has no frame of
 its own. `remodel` (a midnight blue cabinet with light tubes), `summit` (a steel
 upright with mountains), `candy` (a cream sit-down cabinet) and `thunder` (a
-black upright with lightning side art) fit any game: every game's Bezel row lists
-them, last, and so does Settings for all games. Auto takes `remodel` for a game
-with no other, and the rest only when picked. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
+black upright with lightning side art), `sunburst` (a cream
+cabinet with a running light) and `zap` (a navy upright with stickers) fit any game: every game's Bezel row lists
+them, last, and so does Settings for all games. Auto takes `remodel` (`sunburst`
+in the Three inks look) for a game with no other, and the rest only when picked. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
 lighting), drawn and lit like yours. The Frame row lists them after your files
 as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one.
 Pick one by name (`bezel_frame = built-in: topskatr`) or pick a file of your
@@ -274,7 +275,7 @@ plain name beside the frame, no folders.
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
 | `image` | `NAME FILE x,y,w,h [on left\|right]` | a picture placed at a box in the art (or on a wing's picture), drawn over the art and under the lamps, its opacity a bind target ("Images", "On the wings"); may repeat |
-| `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ \| flicker KIND [after MS]] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
+| `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ \| flicker KIND] [after MS] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
 
@@ -582,7 +583,7 @@ check` makes it an error to say `on left` or `on right` with no `wing` line for
 that side, and warns when a box leaves the wing's picture. Boxes on a wing
 are not judged against the art or its window.
 
-*Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND [after MS]] [add|sub]`:
+*Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND] [after MS] [add|sub]`:
 `TARGET` is `streaks` (its rate), `spill` (its brightness), a lamp's name or an image's name (its opacity),
 or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
 saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
@@ -610,7 +611,9 @@ The words after the numbers may come in any order, each once:
   while the game does, and starts at 0 with the game and the sidecar), so the
   same run gives the same flashes. The swing limit holds it too: at 3 Hz a full-range pulse
   cannot reach its full height. There is no `blink`: a pulse is as fast as
-  a blink can be.
+  a blink can be. `after MS` (0 to 5000) runs the wave that much later: a row of
+  lamps with the same pulse, each a little later than the last, is a running
+  light (`sunburst.txt`).
 - `flicker KIND` makes a light behave like an old one. The value follows an
   uneven pattern, between the bind's two ends (`out_lo` is dark, `out_hi` is
   lit), while the signal is in the upper half of the bind's range; the pattern
