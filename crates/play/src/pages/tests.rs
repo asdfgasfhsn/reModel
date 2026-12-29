@@ -65,7 +65,6 @@ fn with_saves<R>(
         saves,
         max_anisotropy: 16,
         temporal_supported: true,
-        has_bezel: true,
         bezel_files: if playing { &files } else { &[] },
         pads,
         frame_name: None,

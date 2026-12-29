@@ -1,5 +1,4 @@
-//! Embed the art: every `assets/bezels/<set>.webp` becomes an entry of
-//! `BEZELS` (`bezel.rs`) and every `assets/posters/<set>.webp` one of
+//! Embed the art: every `assets/posters/<set>.webp` becomes an entry of
 //! `POSTERS` (the launcher's cards, `art.rs`), so adding a game's art needs
 //! no code.
 
@@ -109,8 +108,6 @@ fn main() {
         println!("cargo:rustc-cfg=force_feedback");
     }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
-    let bezels = embed("bezels", "BEZELS", "Bezel art by set name (WebP), from `assets/bezels`.");
-    std::fs::write(out.join("bezels.rs"), bezels).unwrap();
     let posters = embed(
         "posters",
         "POSTERS",

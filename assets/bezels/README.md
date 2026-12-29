@@ -1,8 +1,8 @@
 # Bezels
 
 Cabinet-style artwork drawn beside a game's 4:3 picture when the window is
-wider than it, in the native player (`docs/bezels.md`) and the browser
-(`docs/web.md`), one per ROM set. Each suits its game's theme, like its
+wider than it, in the browser (`docs/web.md`), one per ROM set. The native
+player uses the frames in `frames/` instead (`docs/bezels.md`). Each suits its game's theme, like its
 poster (`assets/posters/README.md`), in the same series look.
 
 **Format.** WebP, 1080 pixels tall: a plain black 1440x1080 middle, where
@@ -10,7 +10,6 @@ the picture goes (it covers it), between two side panels about 275 pixels
 wide, so each is about 1990x1080 (a little wider than 16:9). The art is
 scaled to the picture's height and centred on it; a wider window shows
 black beyond it, and a window 4:3 or taller has no room for it. The
-player embeds every file here at build time (`crates/play/build.rs`); the
 browser build copies them to `out/web/bezels/` and `games.json` names each
 game's (`remodel web-index`). Adding a game's bezel is adding its file.
 
@@ -93,7 +92,7 @@ docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
 driving and light-gun cabinet, and `candy` and `thunder` for any game, used
 only when picked. A `.webp` there with no `.txt` is a picture a sidecar names
 (a lit panel, a sticker, the grille beside the frame). `crates/play/build.rs` embeds them; they are
-tried after the player's own files and before the side strips
+tried after the player's own files
 (docs/bezels-reference.md, "Which frame is used"). About 2.7 MB in all.
 Frames only: nothing from the games is in them. The sidecars were written
 by a script from recipes that are not kept and hand-tuned since; the `.txt`
@@ -139,5 +138,5 @@ instead of "or people"; the reasons are in the Rules above).
 > Wide 16:9 image, 1672x941: a martial arts tournament arena at night built around a giant hanging video screen, stylised realistic illustration. In the upper middle is the screen opening: a 4:3 rectangle with slightly rounded corners, exactly 54 percent of the image width and 72 percent of the image height, horizontally centred, its top edge 5 percent below the image top; it is filled with plain flat pure black and is completely empty. The opening is framed by a heavy dark steel truss frame with bolts, hung on chains from above. To the left and right of the screen, tiered grandstands rise towards the image edges filled with an anonymous crowd drawn only as simple faceless dark silhouettes with a faint rim light, some with raised arms; the left grandstand has plain blue cloth banners hanging above it and the right grandstand has plain red cloth banners, with no symbols. In each top corner hangs a rig of four round stage spotlights, all switched off and dark. Everything behind the crowd and rigs is plain flat pure black. Across the bottom band is the edge of a raised square stone fighting stage seen from the front: a slab of pale carved stone tiles with a simple geometric border, and at its left and right ends a short wooden corner post each topped with an unlit round paper lantern, blue on the left and red on the right; in the bottom centre of the stage edge, a round bronze gong disc, unlit. Absolutely no text, letters, numbers, logos, brand marks, signage, stickers with writing, or recognisable characters anywhere. Original design, not based on any existing game, cabinet, film or product. Seen perfectly straight on, flat, symmetrical, no perspective tilt, filling the whole image edge to edge, crisp and detailed, moody low-key lighting.
 
 A player's own frames and covers
-(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence over the built-in frames and strips;
+(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence over the built-in frames;
 see docs/bezels.md and docs/bezels-reference.md ("What is drawn").

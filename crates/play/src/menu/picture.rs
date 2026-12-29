@@ -192,47 +192,20 @@ impl Menu {
     }
 }
 
-/// Whether the game has any art to draw: the built-in strips or a frame of
-/// the player's (System settings has no game to ask: any game's).
-pub(super) fn has_art(view: &View) -> bool {
-    view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
-}
-
 /// What the Frame lighting row says where the window's surface cannot be copied from.
 pub(crate) const LIGHT_UNAVAILABLE: &str = "Unavailable";
 
 /// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezel settings"), in
-/// the page's order: Frame, Edge glow, Frame lighting, Frame fit, Side
-/// fill (the last two are on the Advanced page). A row that cannot stays in place, dimmed, with the reason for its
-/// value and its stored setting kept; None: the row applies. Frame alone
-/// decides whether art is drawn, so the rows that belong to the frame look
-/// at it first.
-pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str>; 5] {
-    let art = has_art(view);
-    let on = st.bezel;
-    // A frame file of the player's is in use (System settings has none to ask).
+/// the page's order: Bezel lighting, Bezel fit, Side fill (the last two are in Fine tuning).
+/// A row that cannot stays in place, dimmed, with the reason for its value and its stored
+/// setting kept; None: the row applies. (Bezel itself and Edge glow always do.)
+pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str>; 3] {
+    // A bezel is in use (System settings has no game to ask).
     let file = view.has_frame || view.system.is_some();
-    let wide = if !on {
-        Some("Bezel is off")
-    } else if !file {
-        Some("No bezel file")
-    } else {
-        None
-    };
+    let off = (!st.bezel).then_some("Bezel is off");
+    let wide = off.or((!file).then_some("No bezel in use"));
     let hidden = st.bezel_wide == crate::bezel_frame::Wide::Hide;
-    [
-        (!art).then_some("No art found"),
-        None,
-        if !art {
-            Some("No art found")
-        } else if !on {
-            Some("Bezel is off")
-        } else {
-            view.no_surface_copy.then_some(LIGHT_UNAVAILABLE)
-        },
-        wide,
-        wide.or(hidden.then_some("No bezel when wide")),
-    ]
+    [off.or(view.no_surface_copy.then_some(LIGHT_UNAVAILABLE)), wide, wide.or(hidden.then_some("No bezel when wide"))]
 }
 
 /// The render resolution choices for a picture `height` lines high: the

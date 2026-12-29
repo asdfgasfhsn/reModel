@@ -12,12 +12,12 @@
 /// Edge glow row (`edge_glow`): the render path's one switch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
-    /// The frame's art (or the built-in strips) alone: Edge glow off.
+    /// The frame's art alone: Edge glow off.
     #[default]
     Art,
     /// The game's own picture carried outwards, no art: Frame off.
     Spill,
-    /// The frame's art (or the strips) over the glow.
+    /// The frame's art over the glow.
     Both,
     /// Nothing round the picture.
     Off,
@@ -96,7 +96,7 @@ impl Mode {
         }
     }
 
-    /// The frame's art (and the built-in strips) is drawn.
+    /// The frame's art is drawn.
     pub fn art(self) -> bool {
         matches!(self, Mode::Art | Mode::Both)
     }

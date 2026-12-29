@@ -198,8 +198,6 @@ replaced (before):
 | opaque frame, subtle | 0.244 | 0.130 | 0.790 | 0.377 |
 | opaque frame, cabinet | 0.305 | 0.192 | 0.993 | 0.569 |
 | opaque frame, showroom | 0.277 | 0.164 | 0.993 | 0.569 |
-| strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
-| strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
 The frame's art is drawn on the GPU too (`surround_frame.wgsl`). The player
 uploads the art, the light mask, the wings and the marquee once, as loaded
@@ -256,9 +254,7 @@ at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
 frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead
 of 0.02 and 0.07 with it Off; Off costs what it did. The art-only row has a
 see-through image (nothing written); an opaque frame adds the write of the
-window. Frame Off with Edge glow Off, or no frame and no lit strips (Lighting Off
-leaves the strips to egui), runs no pass at all; with lit strips the pass
-runs and draws them (one filtered read each pixel beside the picture).
+window. Frame Off with Edge glow Off, or no frame, runs no pass at all.
 On a slow GPU, set Edge glow Off and Lighting Off (or Frame Off): Lighting Off
 alone saves only about 10 to 15%, because the frame's own spill and streak
 layers keep drawing.

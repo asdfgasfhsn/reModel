@@ -41,25 +41,6 @@ fn picture_mean() -> vec3f {
     return sum / 16.0;
 }
 
-// A point beside the picture in the window, as the art has it: each panel is moved
-// out by pr.strip2.x, so a picture wider than 4:3 has the panels at its edges.
-fn strip_at(p: vec2f) -> vec2f {
-    let s = pr.strip2.x;
-    return vec2f(select(p.x - s, p.x + s, p.x < pr.pic.x + 0.5 * pr.pic.z), p.y);
-}
-
-// The built-in strips' art at `p` (beside the picture only; premultiplied, as egui draws it): the art
-// is as tall as the picture and centred on it (bezel.rs).
-fn strip_art(w: vec2f, inside: bool) -> vec4f {
-    let p = strip_at(w);
-    let r = pr.strip;
-    if (inside || p.x < r.x || p.x >= r.x + r.z || p.y < r.y || p.y >= r.y + r.w) {
-        return vec4f(0.0);
-    }
-    let c = textureSampleLevel(tex_b, smp, (p - r.xy) / max(r.zw, vec2f(1.0)), 0.0);
-    return c;
-}
-
 // How far `p` is from the frame's outer edge on the dark fill (pixels), or
 // -1 where it is not on the fill: the wall (pr.lit2.y is the fill's width at
 // each side).
@@ -183,23 +164,17 @@ fn lit_frame(p: vec2f, f: vec4f, flags: u32, mean_rgb: vec3f) -> vec4f {
     return mix(lit, lit_wall(p, f, max(s - p.x, p.x - (pr.size.x - s) + 1.0)), over);
 }
 
-// Whether a frame or strip is beside the picture's edge at `q` (just outside it).
+// Whether a frame is beside the picture's edge at `q` (just outside it).
 fn frame_beside(q: vec2f, flags: u32) -> f32 {
     if ((flags & 8u) != 0u) {
         return bezel_at(clamp(q, vec2f(0.5), pr.size - 0.5)).a;
-    }
-    if ((flags & 16u) != 0u) {
-        let r = pr.strip;
-        let q = strip_at(q);
-        let inside_rect = q.x >= r.x && q.x < r.x + r.z && q.y >= r.y && q.y < r.y + r.w;
-        return select(0.0, 1.0, inside_rect);
     }
     return 0.0;
 }
 
 // The glass inside the window, over the picture: premultiplied, the shadow
 // as alpha on black, the glare as light (alpha 0 adds). The shadow is cast
-// only by an edge with a frame (or strip) beside it.
+// only by an edge with a frame beside it.
 fn glass(p: vec2f, flags: u32) -> vec4f {
     let uv = (p - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
     let w = 0.035 * pr.pic.w;

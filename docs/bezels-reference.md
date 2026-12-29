@@ -20,25 +20,17 @@ A bezel is artwork round or beside the game's picture. Four things can be
 drawn there, and the **Frame** and **Edge glow** rows of the Picture page
 (below) pick which. **Frame** alone decides whether art is drawn:
 
-- **The built-in strips** (Frame Auto, for a game with no frame file of yours
-  and no built-in frame): with the
-  4:3 aspect in a wider window the game's own bezel fills the sides: original
-  artwork, one per game (`assets/bezels/README.md`; a clone uses its parent's),
-  as tall as the picture and centred on it. A wide view draws the game there
-  instead, so it shows none, nor does a window 4:3 or taller. They are built
-  into the binary (`crates/play/build.rs`) and drawn by
-  `crates/play/src/bezel.rs`, or by the surround pass when they are lit
-  ("Bezel lighting", below). They are what Auto falls back to last:
-  with Edge glow on too they are drawn over the glow, which then shows only
-  above and below a 4:3 picture (the strips cover both sides), or in a window
-  4:3 or taller. To see the glow without them, set Frame to Off.
 - **A built-in frame** (Frame Auto with no frame file of yours, or picked as
   `built-in: NAME`): Top Skater, Rail Chase 2, Virtua Fighter 2, the driving
   cabinets and the light-gun games have one. It is drawn as a frame of your
-  own is, in place of the strips.
+  own is.
+- **A stand-in** (Frame Auto, for a game with none of those): `thunder` for
+  fighting and shooting games, `candy` for racing and sports games, beside a 4:3
+  picture only (Screen shape 4:3). At any other shape the game fills the screen
+  and no art is drawn. Behind Enemy Lines has none: it draws its own border.
 - **Your own frame** (Frame Auto or a file): a PNG or WebP with a see-through
   window the game shows in, drawn at any picture shape, including a window
-  4:3 or taller. It replaces the built-in frame and the strips. The [guide](bezels.md#make-your-first-frame) says how
+  4:3 or taller. It replaces the built-in frame. The [guide](bezels.md#make-your-first-frame) says how
   to make one.
 - **The edge glow** (Edge glow On, or Auto with a frame whose sidecar asks
   for layers): the game's own picture carried outwards, behind any frame
@@ -69,10 +61,10 @@ pad each row is always where it was.
   differs; Settings, Picture adds that sentence to the row's help.
 - **Frame**: Off, Auto (the lookup in "Which frame is used"), one of the
   files found that apply to this game, or one of the built-in frames that do
-  (`built-in: NAME`). Auto's value says what it found: "Auto (daytona.png)",
-  "Auto (built-in: kind-driving)", or "Auto (strips)" for the built-in strips,
-  also when a frame was found but Frame fit is No frame when wide and the
-  picture's shape hides it, so the strips are what is drawn. Keys `bezel =
+  (`built-in: NAME`). Auto's value says what it found: "Auto: daytona.png",
+  "Auto: Driving cabinet (built-in)", "Auto: Thunder cabinet at 4:3" for a
+  stand-in the picture's shape leaves out, or "Auto: none", also when Frame fit is
+  No frame when wide and the picture's shape hides the frame. Keys `bezel =
   true|false` (`on` and `auto` also read as true, `off` as false; `--bezel
   on|off|auto`) and `bezel_frame = NAME` (a plain file name in the bezels
   folder, or `built-in: NAME`; empty for Auto; `--bezel NAME` sets both).
@@ -81,13 +73,12 @@ pad each row is always where it was.
   adds), behind any frame. Auto draws what the frame in use asks for with
   `layer = ...` lines (as if Edge glow were On for that frame, but only the
   layers it names: a frame that asks only for streaks gets no spill rows),
-  and nothing when the frame asks for none or there is no frame (the built-in
-  strips ask for none). On draws the glow with any frame, the spill as rows
+  and nothing when the frame asks for none or there is no frame. On draws the glow with any frame, the spill as rows
   unless a `layer` line says otherwise; Off draws none, even what a frame
   asks for. Key `edge_glow = auto|on|off` (a file without the key is auto),
   `--edge-glow auto|on|off`.
 - **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
-  lighting", below). It lights whatever Frame draws, the strips included.
+  lighting", below). It lights whatever Frame draws.
   Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
   the frame's own suggestion, else Subtle; the row says which, as "Auto
   (Subtle)"), `--lighting`.
@@ -111,13 +102,11 @@ the row applies again. The reasons, first match wins:
 
 | Row | Reason shown | When |
 |---|---|---|
-| Frame | No art found | the game has no strips, no built-in frame and no frame of yours |
-| Frame lighting | No art found | as above |
 | Frame lighting | Frame is off | Frame is Off |
 | Frame lighting | Unavailable | the window's surface cannot be copied from (the lighting reads the picture through a copy; see "Costs and limits") |
 | Frame fit | Frame is off | Frame is Off |
-| Frame fit | No frame file | no frame is in use, yours or built in: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
-| Side fill | Frame is off, No frame file | as Frame fit |
+| Frame fit | No bezel in use | no frame is in use, yours or built in: none applies to the game at this screen shape, or the lookup is still running |
+| Side fill | Frame is off, No bezel in use | as Frame fit |
 | Side fill | No frame when wide | Frame fit is No frame when wide |
 
 Edge glow is never dimmed. In System settings there is no game to ask, so
@@ -152,8 +141,8 @@ A frame you pick for the game in the menu (or `--bezel FILE`) comes before
 all of these, and any file name works for it; if it is not in the folder,
 or cannot be used, the lookup above goes on without it. With none of your
 files found, the **built-in frames** are tried by the same five steps (their
-names are in the next paragraph), and with none of those the built-in strips
-are used. Your files always come first: a `default.png` of yours beats a
+names are in the next paragraph), and with none of those the game's stand-in
+("What is drawn"). Your files always come first: a `default.png` of yours beats a
 built-in frame made for the game itself.
 
 **Built-in frames.** Seven frames are built into the player
@@ -164,7 +153,7 @@ Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
 500, the touring car games, ...) and every light-gun game that has no frame of
 its own. `candy` (a cream sit-down cabinet) and `thunder` (a black upright with
 lightning side art) fit any game: every game's Bezel row lists them, last, and so
-does Settings for all games, but Auto never takes them. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
+does Settings for all games. Auto takes them only as a stand-in, beside a 4:3 picture. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
 lighting), drawn and lit like yours. The Frame row lists them after your files
 as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one.
 Pick one by name (`bezel_frame = built-in: topskatr`) or pick a file of your
@@ -348,16 +337,12 @@ centred, and holds the picture to the art window's shape; Side fill takes what i
 left at the sides (or above and below), with the wing and marquee rules below,
 and nothing is stretched;
 **Plain frame** draws a generated frame in the art's colour, not the art;
-**No frame when wide** draws none (the built-in strips, if any, beside a 4:3 picture).
+**No frame when wide** draws none.
 
 *Screen shape 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
 centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
-picture: the built-in strips, the Edge glow spill and speed lines when a
-frame's layers ask for them, and lighting. The art of the built-in strips has
-a plain 4:3 opening between two side panels, so each panel is placed against
-the 16:9 picture's own edge (moved out by half of what the picture is wider
-than 4:3, at the art's proportions): the panels are the same size as beside a
-4:3 picture, and what is left of the side is the glow, or dark. Nothing is drawn into the sides
+picture: the Edge glow spill and speed lines when a
+frame's layers ask for them, and lighting. Nothing is drawn into the sides
 by the game, so the HUD, the light guns and the mouse see the 16:9 view as
 they do under Fill the screen (the sides count as off the screen). With a frame in use,
 the frame follows 16:9 as above. In a window narrower than 16:9 it behaves as Fill the screen.
@@ -439,17 +424,14 @@ A sidecar's `wide = mirror` is not a fill: it is logged as `bezel:` and ignored 
 ## Bezel lighting
 
 On a cabinet the screen lights the plastic round it. With a frame drawn
-(Frame not Off), or the built-in side strips (Frame Auto with no frame, yours or built in),
-the surround pass lights it from the game's picture. The level is the **Frame
+(Frame not Off), the surround pass lights it from the game's picture. The level is the **Frame
 lighting** row of the Picture page's Shape and frame group: **Subtle** (the default
 once a frame is on), **Cabinet**, **Showroom**, or **Off**, which draws
 exactly what was drawn before. A frame's sidecar may suggest a level
 (`lighting = cabinet`); **Auto**, the default, takes it (the row shows it,
 "Auto (Cabinet)", or "Auto (Subtle)"), else Subtle, and the player's own pick wins. `--lighting
 auto` goes back to it. Nothing is lit where nothing is drawn (Frame Off, a same-screen link window, photo mode) or where the window surface cannot be
-copied from (the glow needs the picture; the strips are then drawn by egui,
-unlit). A hidden frame's suggestion does not apply to the strips drawn
-instead.
+copied from (the glow needs the picture).
 
 A curved CRT filter leaves the picture's corners black outside the tube. The
 light and the spill are taken from the picture beside them instead (the small
@@ -484,8 +466,6 @@ plenty), and the art's see-through parts take none. What the glow shines
 *behind* a frame is the art's own transparency, not the mask: leave the sky of a
 scene see-through and everything standing in front of it solid. A frame cut out
 by its darkness lets the glow through its dark metal too, which looks wrong.
-The built-in strips are lit too: with lighting on, the pass draws them in place
-of egui, under the same effects, as a frame with no mask.
 
 *The picture is not touched.* The pass reads a small copy of the picture and
 draws round it; it draws on the picture itself only in a thin band along its
@@ -1100,8 +1080,7 @@ The surface is asked for `COPY_SRC` (where the GPU offers it) only while a
 pass reads the picture back (the spill, the lighting, kept a little after
 the last one) or `--frame-log` does, so the pass can copy the picture out of
 it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off, and a frame that asks for no layers with Edge glow Auto, never
-ask. Without it the spill is dark, the lighting is off (the strips are drawn
-by egui, unlit) and the rest still draws. The pass runs on the window only
+ask. Without it the spill is dark, the lighting is off and the rest still draws. The pass runs on the window only
 (not in a same-screen link or the launcher's previews; it is in network
 play) and the web build does not have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
@@ -1118,8 +1097,7 @@ about 0.02 ms, and Frame Off nothing.
 The pass's textures are held to what the GPU allows. A frame whose art, light mask,
 wing, marquee or image picture is larger on a side than the GPU's textures (2048
 on some older GPUs; the player scales pictures down to 4096 on loading) is not
-drawn: one `bezel:` line says so, and the picture is drawn as without it, with
-the built-in strips if there are any. The images' bake (only what lies outside
+drawn: one `bezel:` line says so, and the picture is drawn as without it. The images' bake (only what lies outside
 the picture, at the window's size) is held to twice the window's area and 8192
 pixels on a side; an image that would take it past either is left out whole,
 with a `bezel:` line naming it, and the rest are drawn. With nothing to draw

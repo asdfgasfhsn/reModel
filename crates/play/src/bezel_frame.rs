@@ -39,6 +39,8 @@ pub struct Frame {
     pub sidecar: Sidecar,
     /// The art, gloss mask, wings and marquee, uploaded once by the surround pass.
     sources: std::sync::Arc<Sources>,
+    /// Drawn beside a 4:3 picture only ([`stand_in`]).
+    pub only_four3: bool,
 }
 
 /// One thread that decodes the frames the window asks for, keeping only
@@ -235,24 +237,6 @@ impl Extras {
         Atlas::pack(side.spec.images.iter().map(|i| i.name.clone()).collect(), &pics)
     }
 }
-
-/// A picture made elsewhere (the built-in strips): premultiplied RGBA, and a
-/// number that changes whenever the pixels do (the surround pass uploads on change).
-#[derive(Clone)]
-pub struct Image {
-    pub id: u64,
-    pub pixels: std::sync::Arc<egui::ColorImage>,
-}
-
-impl Image {
-    /// An image of pixels, with its own id.
-    pub fn fresh(pixels: std::sync::Arc<egui::ColorImage>) -> Image {
-        let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Image { id, pixels }
-    }
-}
-
-static IMAGE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// How a frame is drawn in a window: the fit, and the picture's aspect.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -533,18 +517,31 @@ fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
     out
 }
 
-/// Whether the built-in frame `name` fits any game: its name is no scope's, so Auto never takes
-/// it and every game lists it.
+/// The frame Auto takes for a game with none of its own or of its kind: one of those that fit
+/// any game, by the kind of game. It is drawn beside a 4:3 picture only, so such a game still
+/// fills a wide screen. None for a game with a frame, or with its own border.
+pub fn stand_in(game: &romset::scopes::GameKey) -> Option<&'static str> {
+    if model2::panels::has(game.id) || !built_in_for(game).is_empty() {
+        return None;
+    }
+    Some(match romset::games::find(game.id).ok()?.kind {
+        romset::Kind::Fighting | romset::Kind::Shooting => "thunder",
+        romset::Kind::Racing | romset::Kind::Sports => "candy",
+    })
+}
+
+/// Whether the built-in frame `name` fits any game: its name is no scope's, so every game
+/// lists it and Auto takes it only as a [`stand_in`].
 fn for_any_game(name: &str) -> bool {
     bezel::names::classify(name) == bezel::names::NameKind::Unknown
 }
 
-/// The built-in frames that fit any game, as the menu lists them (after those Auto may take).
+/// The built-in frames that fit any game, as the menu lists them (after the game's own).
 pub fn any_game() -> impl Iterator<Item = String> {
     FRAMES.iter().filter(|f| for_any_game(f.0)).map(|f| format!("{BUILT_IN}{}", f.0))
 }
 
-/// Whether `file`, a name in the menu's list, is there to be picked only (never what Auto takes).
+/// Whether `file`, a name in the menu's list, fits any game (Auto takes it only as a [`stand_in`]).
 pub fn pick_only(file: &str) -> bool {
     file.strip_prefix(BUILT_IN).is_some_and(for_any_game)
 }
@@ -623,7 +620,8 @@ fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<Path
 
 /// The frame for `game`: the player's pick (a file name in `dir`, or a built-in
 /// frame's name, "" for none), else the first usable file `files` finds in
-/// `dir`, else the first built-in frame that applies to the game (same scopes).
+/// `dir`, else the first built-in frame that applies to the game (same scopes), else its
+/// [`stand_in`].
 /// Files that cannot be frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<Frame> {
     lookup_in(dir, game, pick, crate::look::chosen())
@@ -671,7 +669,16 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped built-in {name}: {e}"),
         }
     }
-    None
+    match load_built_in(stand_in(game)?) {
+        Ok(f) => {
+            eprintln!("bezel: {} uses {} beside a 4:3 picture", game.id, f.name);
+            Some(Frame { only_four3: true, ..f })
+        }
+        Err(e) => {
+            eprintln!("bezel: {e}");
+            None
+        }
+    }
 }
 
 impl Frame {
@@ -682,7 +689,7 @@ impl Frame {
         sources.sidecar = std::path::Path::new(&name).with_extension("txt").to_string_lossy().into_owned();
         let sources = sources.into();
         art.rgba = Vec::new();
-        Frame { name, art: art.into(), sidecar, sources }
+        Frame { name, art: art.into(), sidecar, sources, only_four3: false }
     }
 }
 
@@ -2436,7 +2443,7 @@ mod tests {
         let names: Vec<_> = FRAMES.iter().map(|f| f.0).collect();
         assert_eq!(names, ["candy", "kind-driving", "kind-gun", "rchase2", "thunder", "topskatr", "vf2"]);
         let d = dir("built-in");
-        // The set's own beats its kind's; a game with neither has none.
+        // The set's own beats its kind's.
         for (id, want) in [
             ("topskatr", "topskatr"),
             ("rchase2", "rchase2"),
@@ -2450,14 +2457,23 @@ mod tests {
             assert_eq!(f.name, format!("built-in: {want}"), "{id}");
             assert_eq!(listed(&d, &key(id)).first().map(String::as_str), Some(f.name.as_str()), "{id}");
         }
-        assert!(lookup(&d, &key("fvipers"), "").is_none(), "no built-in frame for a game with no scope of one");
-        // Candy and Thunder fit any game: listed last, used only when picked.
+        // One with neither has a stand-in, for a 4:3 picture only; one with its own border none.
+        for (id, want) in
+            [("fvipers", "thunder"), ("skytargt", "thunder"), ("waverunr", "candy"), ("vstriker", "candy")]
+        {
+            let f = lookup(&d, &key(id), "").unwrap_or_else(|| panic!("{id}: a stand-in"));
+            assert_eq!((f.name, f.only_four3), (format!("built-in: {want}"), true), "{id}");
+        }
+        assert!(!lookup(&d, &key("daytona"), "").unwrap().only_four3);
+        assert!(lookup(&d, &key("bel"), "").is_none());
+        // Candy and Thunder fit any game: listed last, and at any shape when picked.
         let any = ["built-in: candy", "built-in: thunder"];
         assert_eq!(listed(&d, &key("fvipers")), any);
         assert_eq!(any_game().collect::<Vec<_>>(), any);
         assert!(any.iter().all(|f| pick_only(f)) && !pick_only("built-in: vf2") && !pick_only("candy.png"));
         for f in any {
-            assert_eq!(lookup(&d, &key("fvipers"), f).unwrap().name, f);
+            let got = lookup(&d, &key("fvipers"), f).unwrap();
+            assert_eq!((got.name.as_str(), got.only_four3), (f, false));
         }
         // The player's files beat them, at any scope (the default file beats a set's built-in frame).
         put(&d, "default.png", true);

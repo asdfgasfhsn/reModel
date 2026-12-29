@@ -22,9 +22,8 @@ struct Params {
     // The picture's rectangle: x, y, width, height in pixels.
     pic: vec4f,
     // The streaks' phase (seconds, each at its draw's rate), streaks' rate, the spill's brightness, flags (bit 0
-    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame, bit 4 the
-    // built-in strips' art (instead, in tex_b), bit 5 lighting on, bit 6 a
-    // gloss mask).
+    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame, bit 5
+    // lighting on, bit 6 a gloss mask).
     misc: vec4f,
     // Easing, per-channel cap, snap (1: take the picture at once), lamps.
     ease: vec4f,
@@ -33,14 +32,11 @@ struct Params {
     lamp_col: array<vec4f, 32>,
     // Lighting (surround_light.wgsl): glow, reflection, glare and room light
     // strengths; the screen shadow's, the width of the dark fill on each
-    // side of the frame (0: none) and the wall glow's strength; the built-in
-    // strips' rectangle.
+    // side of the frame (0: none) and the wall glow's strength.
     lit: vec4f,
     lit2: vec4f,
-    strip: vec4f,
-    // x: how far each panel of the strips' art moves out from the 4:3 place
-    // (bezel::shift; 0 for a 4:3 picture); y: how many images.
-    strip2: vec4f,
+    // x: how many images.
+    images: vec4f,
     // The sidecar's images (surround_frame.wgsl): each one's rectangle in
     // pixels, where it is in the atlas (texels), and its opacity.
     img_rect: array<vec4f, 16>,
@@ -61,7 +57,7 @@ struct Params {
 @group(0) @binding(1) var smp: sampler;
 // The picture's copy (full size) for fs_down; the small copy for fs_main.
 @group(0) @binding(2) var tex_a: texture_2d<f32>;
-// The small copy before, for fs_down; the built-in strips' art for fs_main.
+// The small copy before, for fs_down.
 @group(0) @binding(3) var tex_b: texture_2d<f32>;
 // The player's frame (surround_frame.wgsl): the art, its gloss mask (red: the
 // mask's luma times the art's alpha, green: that alpha), the two wings and the
@@ -270,9 +266,6 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
         if (!inside) {
             frame = images_over(p, frame);
         }
-    }
-    if ((flags & 16u) != 0u) {
-        frame = strip_art(p, inside);
     }
     if (inside) {
         // Over the picture the art is only what it covers: premultiplied

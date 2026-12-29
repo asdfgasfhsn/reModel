@@ -28,13 +28,17 @@ fn frame_name(file: &str) -> String {
     }
 }
 
-/// The bezel a game takes by itself, as its settings name it: the frame
-/// shown, else the first it would take, else its side art.
-fn auto_bezel(shown: Option<&str>, file: Option<&str>, has_art: bool) -> String {
-    match shown.or(file) {
-        Some(f) => format!("Auto: {}", frame_name(f)),
-        None if has_art => "Auto: side art".to_string(),
-        None => "Auto".to_string(),
+/// The bezel a game takes by itself, as its settings name it: the frame shown,
+/// else the first it would take, else the one it has beside a 4:3 picture only
+/// (`four3`: the picture is that). With no `game`, Auto is each game's own.
+fn auto_bezel(shown: Option<&str>, file: Option<&str>, stand_in: Option<&str>, four3: bool, game: bool) -> String {
+    let named = |f: &str| frame_name(&format!("{}{f}", crate::bezel_frame::BUILT_IN));
+    match (shown.or(file), stand_in) {
+        (Some(f), _) => format!("Auto: {}", frame_name(f)),
+        (None, Some(f)) if four3 => format!("Auto: {}", named(f)),
+        (None, Some(f)) => format!("Auto: {} at 4:3", named(f).trim_end_matches(" (built-in)")),
+        (None, None) if game => "Auto: none".to_string(),
+        (None, None) => "Auto".to_string(),
     }
 }
 
@@ -48,9 +52,6 @@ fn would_take(files: &[String], kind: Option<romset::Kind>, look: crate::look::L
         None => first.cloned(),
     }
 }
-
-/// [`bezel_dims`]'s reason that no setting changes.
-const NO_ART: &str = "No art found";
 
 /// The picture's shape and the bezel, with its light. A game's chapter has
 /// no HUD position.
@@ -135,7 +136,10 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
             would_take(view.bezel_files, kind, crate::look::chosen())
         })
         .flatten();
-    let auto = auto_bezel(view.frame_name, file.as_deref(), view.has_bezel);
+    let key = view.game.map(romset::scopes::GameKey::of);
+    let stand_in = key.as_ref().and_then(crate::bezel_frame::stand_in);
+    let four3 = s.aspect == Aspect::Four3;
+    let auto = auto_bezel(view.frame_name, file.as_deref(), stand_in, four3, key.is_some());
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
     let at = match (s.bezel, files.iter().position(|f| *f == s.bezel_frame)) {
         (false, _) => 0,
@@ -143,21 +147,18 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
         (true, None) => 1,
     };
     let help = "Art around the picture. Auto takes the first found for the game; yours go in the bezels folder.";
-    // (With no art at all, or a display that can't light it, there is no row:
-    // nothing on this screen would change that.)
-    let mut rows = Vec::new();
-    if dims[0].is_none() {
-        let row = Row::new("frame", "Bezel", Control::List { choices: names, at }).help(help);
-        rows.push(out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
-            if let Did::Set(Value::Index(i)) = did {
-                t.s.bezel = *i != 0;
-                t.s.bezel_frame = i.checked_sub(2).and_then(|i| files.get(i)).cloned().unwrap_or_default();
-            }
-        }));
-    }
+    let row = Row::new("frame", "Bezel", Control::List { choices: names, at }).help(help);
+    let mut rows = vec![out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
+        if let Did::Set(Value::Index(i)) = did {
+            t.s.bezel = *i != 0;
+            t.s.bezel_frame = i.checked_sub(2).and_then(|i| files.get(i)).cloned().unwrap_or_default();
+        }
+    })];
+    // (No row for the light on a display that can't show it: nothing on this
+    // screen would change that.)
     let (id, help) = (("lighting", "Bezel lighting"), "Lights the bezel from the picture.");
-    match dims[2] {
-        Some(why) if why != LIGHT_UNAVAILABLE && why != NO_ART => {
+    match dims[0] {
+        Some(why) if why != LIGHT_UNAVAILABLE => {
             rows.push(out.unavailable(cx, id, &["lighting"], why, help));
         }
         Some(_) => {}
@@ -184,7 +185,7 @@ pub(super) fn fine(cx: &Cx, out: &mut Out) {
     );
     let (id, help) =
         (("bezel_wide", "Bezel fit"), "For a wider picture: widen the bezel, keep its window, or draw a plain one.");
-    rows.push(match dims[3] {
+    rows.push(match dims[1] {
         Some(why) => out.unavailable(cx, id, &["bezel_wide"], why, help),
         None => {
             let list = Wide::ALL.iter().map(|w| (*w, w.label().to_string())).collect();
@@ -196,7 +197,7 @@ pub(super) fn fine(cx: &Cx, out: &mut Out) {
         }
     });
     let (id, help) = (("bezel_fill", "Side fill"), "What fills the sides of a very wide display.");
-    rows.push(match dims[4] {
+    rows.push(match dims[2] {
         Some(why) => out.unavailable(cx, id, &["bezel_fill"], why, help),
         None => {
             let hint = view.fill_hint.unwrap_or(if s.edge_glow == crate::surround::Glow::On {
@@ -228,17 +229,20 @@ mod tests {
     fn auto_names_the_look_s_own_bezel_unless_the_player_has_one() {
         let name = |files: &[&str], look| {
             let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
-            auto_bezel(None, would_take(&files, Some(Kind::Racing), look).as_deref(), true)
+            auto_bezel(None, would_take(&files, Some(Kind::Racing), look).as_deref(), Some("candy"), false, true)
         };
         let driving = format!("{}kind-driving", crate::bezel_frame::BUILT_IN);
         assert_eq!(name(&[&driving], Look::ThreeInks), "Auto: Three inks driving (built-in)");
         assert_eq!(name(&[], Look::ThreeInks), "Auto: Three inks driving (built-in)");
         assert_eq!(name(&["mine.png", &driving], Look::ThreeInks), "Auto: mine.png");
         assert_eq!(name(&[&driving], Look::default()), "Auto: Driving cabinet (built-in)");
-        assert_eq!(name(&[], Look::default()), "Auto: side art");
-        // The ones for any game are there to be picked: Auto never names them.
+        assert_eq!(name(&[], Look::default()), "Auto: Candy cabinet at 4:3");
+        assert_eq!(auto_bezel(None, None, Some("candy"), true, true), "Auto: Candy cabinet (built-in)");
+        assert_eq!(auto_bezel(None, None, None, true, true), "Auto: none");
+        assert_eq!(auto_bezel(None, None, None, true, false), "Auto");
+        // Those for any game are not what it takes at every shape.
         let candy = format!("{}candy", crate::bezel_frame::BUILT_IN);
-        assert_eq!(name(&[&candy], Look::default()), "Auto: side art");
+        assert_eq!(name(&[&candy], Look::default()), "Auto: Candy cabinet at 4:3");
         assert_eq!(frame_name(&candy), "Candy cabinet (built-in)");
     }
 }

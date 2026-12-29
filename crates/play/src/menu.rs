@@ -199,8 +199,6 @@ pub struct View<'a> {
     pub max_anisotropy: u8,
     /// The GPU can do temporal anti-aliasing (`gpu::temporal_supported`).
     pub temporal_supported: bool,
-    /// The game has the built-in bezel art.
-    pub has_bezel: bool,
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Frame row's choices.
     pub bezel_files: &'a [String],
@@ -834,8 +832,7 @@ mod tests {
         pad: crate::controls::PadLive,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
-        /// The Picture page's Bezel rows: built-in art, the player's frames.
-        has_bezel: bool,
+        /// The Picture page's Bezel rows: the player's frames.
         bezel_files: Vec<String>,
         /// The frame drawn, and whether its lookup is still running.
         frame_name: Option<String>,
@@ -858,7 +855,6 @@ mod tests {
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: false,
                 bezel_files: &[],
                 pads: 0,
                 frame_name: None,
@@ -915,7 +911,6 @@ mod tests {
                 no_quick: false,
                 over_launcher: false,
                 look: None,
-                has_bezel: false,
                 bezel_files: Vec::new(),
                 frame_name: None,
                 frame_loading: false,
@@ -962,7 +957,6 @@ mod tests {
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
                 pads: 0,
                 frame_name: self.frame_name.as_deref(),
@@ -1556,7 +1550,6 @@ mod tests {
         use crate::pages::Section;
         let shown = |set: &dyn Fn(&mut Rig), row: &str| {
             let mut r = Rig::new("daytona");
-            r.has_bezel = true;
             set(&mut r);
             r.run(&[&[]]).take("settings");
             r.menu.pages.open(Section::Picture, true);
@@ -1584,14 +1577,13 @@ mod tests {
             "frame",
         );
         assert!(has(&t, "Auto: daytona.png"), "{t:?}");
-        // Done, with none usable or the frame hidden: the built-in strips.
+        // Done, with none usable or the frame hidden: none.
         let t = shown(&files, "frame");
-        assert!(has(&t, "Auto: side art") && !has(&t, "daytona.png"), "{t:?}");
+        assert!(has(&t, "Auto: none") && !has(&t, "daytona.png"), "{t:?}");
         // With no game on screen: what the game would take.
         let t = shown(
             &|r| {
                 files(r);
-                r.has_bezel = true;
                 r.over_launcher = true;
             },
             "frame",
@@ -1954,39 +1946,32 @@ mod tests {
         use crate::bezel_frame::Wide;
         let r = Rig::new("daytona");
         let mut s = GameSettings::default();
-        let dims = |s: &GameSettings, art: bool, frame: bool| {
+        let dims = |s: &GameSettings, frame: bool| {
             let mut v = r.view_for_test();
-            v.has_bezel = art;
             v.has_frame = frame;
             picture::bezel_dims(s, &v)
         };
-        // [Frame, Edge glow, Frame lighting, Frame fit, Side fill]
-        // Strips only: wide and fill have no file of the player's to apply to.
-        assert_eq!(dims(&s, true, false), [None, None, None, Some("No bezel file"), Some("No bezel file")]);
-        // A frame file: everything applies.
-        assert_eq!(dims(&s, true, true), [None; 5]);
-        // No art at all: Frame and Frame lighting say so; Edge glow never dims.
-        assert_eq!(
-            dims(&s, false, false),
-            [Some("No art found"), None, Some("No art found"), Some("No bezel file"), Some("No bezel file")]
-        );
+        // [Bezel lighting, Bezel fit, Side fill]
+        // None in use: fit and fill have nothing to apply to.
+        assert_eq!(dims(&s, false), [None, Some("No bezel in use"), Some("No bezel in use")]);
+        assert_eq!(dims(&s, true), [None; 3]);
         // No frame when wide: Side fill only.
         s.bezel_wide = Wide::Hide;
-        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No bezel when wide")]);
+        assert_eq!(dims(&s, true), [None, None, Some("No bezel when wide")]);
         // Frame off: the three that belong to it; the stored values are kept.
         s.bezel = false;
         s.edge_glow = crate::surround::Glow::On;
         let off = Some("Bezel is off");
-        assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
+        assert_eq!(dims(&s, true), [off, off, off]);
         assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, crate::surround::Glow::On));
         // System settings has no game to ask: only Frame decides.
         let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
         let v = View { system: Some(&sv), ..r.view_for_test() };
         s.bezel_wide = Wide::AsMade;
         s.bezel = true;
-        assert_eq!(picture::bezel_dims(&s, &v), [None; 5]);
+        assert_eq!(picture::bezel_dims(&s, &v), [None; 3]);
         s.bezel = false;
-        assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
+        assert_eq!(picture::bezel_dims(&s, &v), [off, off, off]);
     }
 
     #[test]

@@ -19,6 +19,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - **Picture style shows what it does.** It is now a row like the others, with a close-up of one of your games beside it: the arcade original on the left, the style you are on at the right. The five cards are gone, and Custom is listed only once Fine tuning has made one.
 - **Seven games' previews open on a better moment**, not on a title, a table or an empty room: Dynamite Cop, Motor Raid, Pilot Kids, Sky Target, Top Skater, Virtual-On and Virtua Striker. Each is made again once, the first time you select it.
 - **Together shows every game hosted on your network.** One you can't join, because that machine has another version of reModel or you don't have the game, is listed with the reason; before, the page said nobody was hosting. It also finds hosts on networks that block mDNS, as Join a network game does.
+- **Thunder and Candy replace the flat side art beside a 4:3 picture**, for the 17 games without a bezel of their own: Thunder for fighting and shooting games, Candy for the rest. At any other screen shape those games fill the screen as before. Pick one under Bezel to have it at every shape. Behind Enemy Lines, with its side panels off, has plain black sides.
 - RecompLauncher shows Full screen as the default for a new install, which it is since rc1.
 
 ## 0.30.0-rc2 (2026-12-29): wide screens and bezels

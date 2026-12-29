@@ -27,10 +27,6 @@ pub enum ShotState {
 #[derive(Clone, Copy)]
 pub struct Shot {
     pub texture: egui::TextureId,
-    /// The width in pixels it was composed at.
-    pub width: f32,
-    /// The built-in strips over it: their art, place and the picture's sides.
-    pub strips: Option<(egui::TextureId, [f32; 4], (f32, f32))>,
     pub state: ShotState,
 }
 
@@ -54,10 +50,6 @@ pub(crate) fn screen_figure(shot: Shot) -> DrawFigure {
         p.rect_filled(r, 0.0, Color32::BLACK);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         p.image(shot.texture, r, uv, Color32::WHITE);
-        if let Some((art, rect, pic)) = shot.strips {
-            let clipped = p.with_clip_rect(r);
-            crate::bezel::paint_at(&clipped, art, r.min, rect, pic, shot.width, shot.width / r.width());
-        }
         let edge = if printed { pal().screen_edge } else { super::pen::white(60) };
         p.rect_stroke(r, 0.0, Stroke::new(1.0 * s, edge), egui::StrokeKind::Outside);
     })
