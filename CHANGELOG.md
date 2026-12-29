@@ -13,22 +13,38 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.30.0-rc2 (2026-12-29): wide screens and bezels
 
-- **Two new bezels for any game**: Candy, a cream sit-down cabinet, and Thunder, a black upright with lightning down its sides. Candy has an instruction card, an ashtray and a few old stickers under the screen; Thunder has two coin slots. Both light up when you play, on tubes that take a moment to catch, and react to hits where the game reports them. Watch them while a game waits for a coin. Both widen with a 16:9 picture. Pick them under Bezel in a game's settings, or in Settings for every game; Auto keeps to what it used before.
-- **Bezels look solid**: the light from the screen stays round the screen and takes the colour of what it falls on, so a black cabinet stays black beside a blue sky. Candy's stripes and Thunder's bolts glow with their side of the picture. The racing and Top Skater bezels had see-through metal, now solid, with the sky behind them still lit by the game. In your own bezels, `light_mask` says which parts take the light (docs/bezels-reference.md).
-- **Top Skater in a wide picture**: "Total Score" stays with its number on the result screen, and no line of the scene shows beside the staff roll (#57).
-- **The racing and Top Skater bezels are redrawn**, with solid posts and frames in place of the lattices, clean edges, and light strips that brighten with speed on the racing one. Their lights have the shape of their lenses and are dark when off. Top Skater's floodlights light the ramps under them.
-- **Photo mode without the HUD** leaves out Daytona USA's map and radar, and the gauge needles of Sega Rally and Over Rev.
+The second release candidate for 0.30.0. These are the changes since rc1. As with rc1, it has been played by hand on Linux only; the Windows and Mac files pass the automatic tests.
+
+**Wide screens**
+
+- **Behind Enemy Lines fills a wide screen with its own cockpit.** The metal border the game draws round its picture now carries on to both sides, in the game's own pixels, so CRT filters cover it too. **Side panels** in its Game settings turns it off, which leaves a 4:3 picture.
 - **Top Skater's title, course select and how-to screens fill a wide screen.** Their white pages and the course names' bars go on to the sides, which were black, and INSERT COIN(S) slides the whole way across.
 - **Sonic Championship's wipe between matches fills a wide screen.** The black and white panels close from the screen's sides, with the text staying where it is until they cover it; both used to jump about. The NEXT MATCH card goes on to the sides too. The same goes for Sonic the Fighters.
-- **Behind Enemy Lines fills a wide screen with its own cockpit.** The metal border the game draws round its picture now carries on to both sides, in the game's own pixels, so CRT filters cover it too. **Side panels** in its Game settings turns it off, which leaves a 4:3 picture.
+- **Top Skater in a wide picture**: "Total Score" stays with its number on the result screen, and no line of the scene shows beside the staff roll (#57).
+- **Photo mode without the HUD** leaves out Daytona USA's map and radar, and the gauge needles of Sega Rally and Over Rev.
+
+**Bezels**
+
+- **Two new bezels for any game**: Candy, a cream sit-down cabinet, and Thunder, a black upright with lightning down its sides. Candy has an instruction card, an ashtray and a few old stickers under the screen; Thunder has two coin slots. Both light up when you play, on tubes that take a moment to catch, and react to hits where the game reports them. Watch them while a game waits for a coin. Both widen with a 16:9 picture. Pick them under Bezel in a game's settings, or in Settings for every game; Auto keeps to what it used before.
+- **The racing and Top Skater bezels are redrawn**, with solid posts and frames in place of the lattices, clean edges, and light strips that brighten with speed on the racing one. Their lights have the shape of their lenses and are dark when off. Top Skater's floodlights light the ramps under them.
+- **Bezels look solid**: the light from the screen stays round the screen and takes the colour of what it falls on, so a black cabinet stays black beside a blue sky. Candy's stripes and Thunder's bolts glow with their side of the picture. The racing and Top Skater bezels had see-through metal, now solid, with the sky behind them still lit by the game. In your own bezels, `light_mask` says which parts take the light (docs/bezels-reference.md).
 - **Bezel lights react to the game in 30 more versions of the games**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo. Before, only each title's main version had them, and the others' lights followed your controls alone. The five versions still without are the ones that don't play yet.
-- **Two controllers of one model are remembered**: a game that uses them differently, such as Virtual-On with two sticks, asks which is which once, not at every start (#42). Tested with simulated controllers only.
-- Two identical gamepads both keep their seats between starts.
+
+**Network games**
+
 - **Your name can be changed in the lobby** when you host a network game. Those who have joined see the new name.
 - **Joining a network game works with a controller alone**: the address can be typed on the on-screen keyboard, and the list takes hosts of your other games and versions too.
 - A game's Play together now offers a host playing another version of it that you have; joining switches to that version.
+
+**Controllers**
+
+- **Two controllers of one model are remembered**: a game that uses them differently, such as Virtual-On with two sticks, asks which is which once, not at every start (#42). Tested with simulated controllers only.
+- Two identical gamepads both keep their seats between starts.
+
+**Launcher**
+
 - **Change controls** on a game's page opens Controls. In the pause menu, Settings opens Controls when it says a controller is to be set up.
 - Y on a game's page continues that game, whatever you played last. F9 over the pause menu loads the quick save and goes on playing.
 - Back from a title's main version, the launcher shows that version again.
