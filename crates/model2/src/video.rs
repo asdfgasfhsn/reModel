@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod slide;
+mod wipe;
 pub use slide::Slides;
 
 pub const WIDTH: usize = 496;
@@ -1166,6 +1167,9 @@ fn cover_sides(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: boo
     }
     let left = view.pad.round() as usize;
     let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+    if let Some(w) = &shift.wipe {
+        return w.sides(ext_w).collect();
+    }
     let rows = cover_rows(hud);
     let sides = |y: usize| {
         // (The first pixel drawn in the row, from each side: the outermost.)
@@ -1193,14 +1197,14 @@ const BAR_ROWS: usize = 16;
 /// How many pixels in from the edge a page's row is of one colour.
 const FLAT_EDGE: usize = 4;
 
-/// The rows of a page's side at `edge` (the columns from there on): its plain
+/// The rows of a page's side (`at(n, y)`: `n` columns in from it): its plain
 /// colour, or that of a bar that touches the edge (`topskatr`'s course names).
 /// What is neither (a line of text on its way past) counts as the plain
 /// colour. None where most of the edge is not plain: a picture.
-fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3], edge: usize) -> Option<Vec<[u8; 3]>> {
+fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3]) -> Option<Vec<[u8; 3]>> {
     let row = |y: usize| {
-        let c = at(edge, y);
-        (1..FLAT_EDGE).all(|x| at(edge + x, y) == c).then_some(c)
+        let c = at(0, y);
+        (1..FLAT_EDGE).all(|n| at(n, y) == c).then_some(c)
     };
     let rows: Vec<Option<[u8; 3]>> = (0..HEIGHT).map(row).collect();
     let mut counts = HashMap::<[u8; 3], usize>::new();
@@ -1210,7 +1214,9 @@ fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3], edge: usize) -> Option<Vec<[u
     let mut known = counts[&plain];
     let mut y = 0;
     for run in rows.chunk_by(|a, b| a == b) {
-        if let Some(c) = run[0].filter(|&c| c != plain && run.len() >= BAR_ROWS) {
+        // (A line along the top or the bottom is the page's outline.)
+        let outline = y == 0 || y + run.len() == HEIGHT;
+        if let Some(c) = run[0].filter(|&c| c != plain && (run.len() >= BAR_ROWS || outline)) {
             out[y..y + run.len()].fill(c);
             known += run.len();
         }
@@ -1219,18 +1225,43 @@ fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3], edge: usize) -> Option<Vec<[u
     (known * 4 >= HEIGHT * 3).then_some(out)
 }
 
+/// The widest line a page or a panel is outlined with at the screen's side.
+const OUTLINE: usize = 4;
+
+/// The width of the outline at a side, from the lengths of the rows' runs of one
+/// colour there: a thin line of one width in nearly every row; 0 for none.
+fn outline(runs: impl Iterator<Item = usize> + Clone) -> usize {
+    (1..=OUTLINE).find(|&n| runs.clone().filter(|&r| r == n).count() * 4 >= HEIGHT * 3).unwrap_or(0)
+}
+
+/// What a flat page's sides are filled with, left and right: the rows'
+/// colours, and how many columns of the page they start inside its edge (its
+/// outline's). None for a side whose edge is a picture, or for no such page.
+type FlatSides = [Option<(Vec<[u8; 3]>, usize)>; 2];
+
+fn flat_sides(base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> FlatSides {
+    if !flat_page(view, has_3d) {
+        return [None, None];
+    }
+    let at = |x: usize, y: usize| hud[y * WIDTH + x].unwrap_or(base[y * WIDTH + x]);
+    [false, true].map(|right| {
+        let from = |n: usize| if right { WIDTH - 1 - n } else { n };
+        let run = |y: usize| (0..=OUTLINE).take_while(|&n| at(from(n), y) == at(from(0), y)).count();
+        let inset = outline((0..HEIGHT).map(run));
+        flat_edge(|n, y| at(from(inset + n), y)).map(|rows| (rows, inset))
+    })
+}
+
 /// Carry a flat page's plain edges on to the sides of `wide` (the widened
 /// base layer), for the games that have such pages ([`FLAT_SIDES`]). A side
 /// whose edge is a picture stays as it is.
 fn fill_flat_sides(wide: &mut [[u8; 3]], base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) {
-    if !flat_page(view, has_3d) {
-        return;
-    }
     let side = view.side();
-    let at = |x: usize, y: usize| hud[y * WIDTH + x].unwrap_or(base[y * WIDTH + x]);
-    for (edge, cols) in [(0, 0..side), (WIDTH - FLAT_EDGE, side + WIDTH..2 * side + WIDTH)] {
-        let Some(rows) = flat_edge(at, edge) else { continue };
-        for (row, c) in wide.chunks_exact_mut(2 * side + WIDTH).zip(rows) {
+    let w = 2 * side + WIDTH;
+    for (right, flat) in [false, true].into_iter().zip(flat_sides(base, hud, view, has_3d)) {
+        let Some((rows, inset)) = flat else { continue };
+        let cols = if right { side + WIDTH - inset..w } else { 0..side + inset };
+        for (row, c) in wide.chunks_exact_mut(w).zip(rows) {
             row[cols.clone()].fill(c);
         }
     }
@@ -1599,6 +1630,8 @@ pub struct PanTracker {
     pan: Pan,
     /// The lines that slide, for [`PanTracker::slides`].
     slides: slide::Tracker,
+    /// The HUD held while a wipe is on, for the same.
+    wipe: wipe::Tracker,
 }
 
 impl PanTracker {
@@ -1641,10 +1674,11 @@ impl PanTracker {
     pub fn slides(&mut self, frame: u64, tiles: &[u8], palette: &[u8], view: &View) -> Slides {
         if view.hud != Hud::Edges || view.pad <= 0.0 {
             self.slides = Default::default();
+            self.wipe = Default::default();
             return Slides::default();
         }
         self.slides.update(frame, tiles, palette, view);
-        self.slides.slides
+        self.slides.slides.with_held(self.wipe.update(frame, tiles, palette, view))
     }
 }
 
@@ -1710,7 +1744,9 @@ pub fn frame_view_with(
         return *view;
     }
     let planes = planes();
-    if page_rows(&planes, tiles, palette, view) < PAGE_ROWS || !no_scene() {
+    // (A wipe that is still open is no page, however little is left to see.)
+    let open = || wipe::Wipe::of(&planes.hud, view).is_some_and(|w| w.is_open());
+    if page_rows(&planes, tiles, palette, view) < PAGE_ROWS || !no_scene() || open() {
         return *view;
     }
     let glares = || TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0)).iter().any(|&c| c > PAGE_SIDE_MAX);
@@ -1779,17 +1815,12 @@ impl Planes {
         Planes { base, hud, slides: view.slides, slid, elements: Default::default() }
     }
 
-    /// The HUD without the sliding pieces: what the elements are made of.
-    fn still(&self) -> std::borrow::Cow<'_, [Option<[u8; 3]>]> {
-        still(&self.hud, self.slid.as_ref().map(|m| &m[..]), &self.slides)
-    }
-
     fn elements(&self, view: &View) -> std::sync::Arc<Elements> {
         let key = (view.pad.to_bits(), view.hud_element_windows & (1 << FINE_ROWS) != 0, view.hud_split);
         let mut kept = self.elements.lock().unwrap();
         match &*kept {
             Some((k, e)) if *k == key => e.clone(),
-            _ => kept.insert((key, hud_elements(&self.still(), view).into())).1.clone(),
+            _ => kept.insert((key, elements_of(&self.hud, self.slid.as_ref().map(|m| &m[..]), view).into())).1.clone(),
         }
     }
 }
@@ -1800,7 +1831,8 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
     debug_assert!(planes.slides == view.slides);
-    let shift = Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone());
+    let shift =
+        Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone()).with_sides(base, hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d, &shift.past(tiles), (&tt, palette));
     let side = view.side();
     let mut wide = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
@@ -1907,9 +1939,9 @@ pub fn layers_2d_replaced_logged(
     let elements = || match planes {
         // (The HUD plane is of the original patterns here too.)
         Some(p) => p.elements(view),
-        None => hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into(),
+        None => elements_of(&hud, slid.as_ref().map(|m| &m[..]), view).into(),
     };
-    let shift = Shifts::new(view, has_3d, elements, slid.clone());
+    let shift = Shifts::new(view, has_3d, elements, slid.clone()).with_sides(&base, &hud, view, has_3d);
     debug_assert!(planes.is_none_or(|p| p.hud == hud));
     let past = shift.past(tiles);
     let past_cells: Vec<u16> = past
@@ -2005,8 +2037,8 @@ fn compose_impl(
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
     let slid = view.slides.mask(tiles).map(std::sync::Arc::new);
-    let elements = || hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into();
-    let shift = Shifts::new(view, has_3d, elements, slid.clone());
+    let elements = || elements_of(&hud, slid.as_ref().map(|m| &m[..]), view).into();
+    let shift = Shifts::new(view, has_3d, elements, slid.clone()).with_sides(&base, &hud, view, has_3d);
     let past = shift.past(tiles);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
 
@@ -2253,6 +2285,21 @@ impl TileLayers<'_> {
 
 const CELLS_X: usize = WIDTH / 8 + 1;
 const CELLS_Y: usize = HEIGHT / 8;
+
+/// The elements of a frame's HUD plane ([`hud_elements`]) without what is
+/// placed by itself: the sliding pieces (`slid`, [`Slides::mask`]) and a wipe's
+/// panels ([`wipe`]), while which the rest stays where it was.
+fn elements_of(hud: &[Option<[u8; 3]>], slid: Option<&[u8]>, view: &View) -> Elements {
+    let still = still(hud, slid, &view.slides);
+    let Some(wipe) = wipe::Wipe::of(hud, view) else { return hud_elements(&still, view) };
+    let mut left = still.into_owned();
+    wipe.clear(&mut left);
+    let mut elements = hud_elements(&left, view);
+    for (members, shift) in &mut elements {
+        *shift = view.slides.held().shift(members, view).unwrap_or(*shift);
+    }
+    elements
+}
 
 /// The 2D HUD split into elements: groups of touching 8x8 cells (allowing
 /// a one-cell gap so words stay together), each as its cells and its
@@ -3328,6 +3375,11 @@ struct Shifts {
     /// The pieces slide over a page drawn in tiles too ([`flat_page`]), not a
     /// scene: they go in front of it, and leave it whole where they were.
     over_page: bool,
+    /// The panels of a wipe, placed by themselves.
+    wipe: Option<wipe::Placed>,
+    /// The columns of a flat page's outline at the left and the right, which
+    /// its filled sides cover ([`flat_sides`]).
+    trim: (usize, usize),
 }
 
 impl Shifts {
@@ -3355,7 +3407,14 @@ impl Shifts {
         let moves = view.pad > 0.0 && (view.hud == Hud::Edges && has_3d || flat_page(view, has_3d));
         let slid = slid.filter(|_| moves).map(|m| (m, *view));
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
-        Shifts { cells: hud_shifts(view, has_3d, elements), ext_w, slid, over_page: flat_page(view, has_3d) }
+        Shifts {
+            cells: hud_shifts(view, has_3d, elements),
+            ext_w,
+            slid,
+            over_page: flat_page(view, has_3d),
+            wipe: None,
+            trim: (0, 0),
+        }
     }
 
     /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]),
@@ -3382,7 +3441,30 @@ impl Shifts {
         past
     }
 
+    /// With what of `hud` is placed for the sides: the panels of a wipe over a
+    /// scene, and a flat page's outline, left out.
+    fn with_sides(mut self, base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Shifts {
+        let [left, right] = flat_sides(base, hud, view, has_3d).map(|s| s.map_or(0, |s| s.1));
+        self.trim = (left, right);
+        if has_3d && !matches!(view.hud, Hud::Page { .. }) {
+            self.wipe = wipe::Wipe::of(hud, view).map(|w| wipe::Placed::new(w, view));
+        }
+        self
+    }
+
+    /// The shift of pixel (x, y); past the layer's width if a side covers it.
     fn at(&self, x: usize, y: usize) -> usize {
+        if x < self.trim.0 || x >= WIDTH - self.trim.1 {
+            return self.ext_w;
+        }
+        let standing = self.standing(x, y);
+        match &self.wipe {
+            Some(w) => w.column(x, y, standing).map_or(self.ext_w, |ex| ex - x),
+            None => standing,
+        }
+    }
+
+    fn standing(&self, x: usize, y: usize) -> usize {
         let standing = self.cells[(y / 8) * CELLS_X + x / 8];
         match &self.slid {
             Some((mask, view)) => match mask[y * WIDTH + x] {

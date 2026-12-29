@@ -168,31 +168,45 @@ pub(super) fn past_hits(past: &[Past]) -> impl Iterator<Item = (&Past, usize)> {
 
 /// The frame's sliding pieces ([`super::PanTracker::slides`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Slides([Band; SLIDES]);
+pub struct Slides {
+    bands: [Band; SLIDES],
+    /// Where the HUD was before the wipe that is on ([`super::wipe`]).
+    held: super::wipe::Held,
+}
 
 impl From<&[Band]> for Slides {
     fn from(bands: &[Band]) -> Slides {
-        Slides(std::array::from_fn(|n| bands.get(n).copied().unwrap_or_default()))
+        Slides { bands: std::array::from_fn(|n| bands.get(n).copied().unwrap_or_default()), ..Slides::default() }
     }
 }
 
 impl Slides {
     pub(super) fn bands(&self) -> impl Iterator<Item = &Band> {
-        self.0.iter().take_while(|b| b.bottom > 0)
+        self.bands.iter().take_while(|b| b.bottom > 0)
     }
 
     /// The band the mask calls `n`.
     pub(super) fn band(&self, n: u8) -> &Band {
-        &self.0[n as usize - 1]
+        &self.bands[n as usize - 1]
+    }
+
+    /// These, with the HUD held for a wipe.
+    pub(super) fn with_held(mut self, held: super::wipe::Held) -> Slides {
+        self.held = held;
+        self
+    }
+
+    pub(super) fn held(&self) -> &super::wipe::Held {
+        &self.held
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0[0].bottom == 0
+        self.bands[0].bottom == 0
     }
 
     /// Which bands (the mask's numbers) are out of the elements.
     pub(super) fn out(&self) -> [bool; SLIDES + 1] {
-        std::array::from_fn(|n| n > 0 && !self.0[n - 1].settles())
+        std::array::from_fn(|n| n > 0 && !self.bands[n - 1].settles())
     }
 
     /// For each pixel of the frame, the band (its number + 1; 0: none) whose
@@ -523,7 +537,7 @@ impl Tracker {
                 .bands()
                 .filter(|b| b.plane == band.plane && b.top < band.bottom && band.top < b.bottom)
                 .min_by_key(|b| (place(b) - place(band)).abs());
-            let found = &mut self.slides.0[n];
+            let found = &mut self.slides.bands[n];
             if let Some(b) = before {
                 let went = near(band.scroll as i32 - b.scroll as i32);
                 let there = b.middle as i32 + 2 * went;
@@ -594,7 +608,7 @@ impl Tracker {
                 lines.iter().for_each(|&i| self.lines[i] = Followed::stands(self.lines[i].at));
                 continue;
             }
-            self.slides.0[kept] = Band { settled, ..*band };
+            self.slides.bands[kept] = Band { settled, ..*band };
             self.stands[kept] = stood;
             kept += 1;
             for i in lines {
@@ -677,7 +691,7 @@ impl Tracker {
                     if right - left > PIECE_WIDTH {
                         continue;
                     }
-                    self.slides.0[n] = Band {
+                    self.slides.bands[n] = Band {
                         plane: plane as u8,
                         top: top as u16,
                         bottom: bottom as u16,

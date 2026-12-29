@@ -930,7 +930,8 @@ pub const HUD_FINE_ROWS: usize = 28;
 
 /// A [`Game::hud_element_windows`] entry that carries the plain edges of a
 /// flat page (a title, a select screen on one colour) on to a wide view's
-/// sides, where they are black otherwise (`topskatr`); not a window number.
+/// sides, where they are black otherwise (`topskatr`), and lets two panels that
+/// close to such a page come in from there (`schamp`); not a window number.
 pub const HUD_FLAT_SIDES: usize = 27;
 
 /// A [`Game::hud_element_windows`] entry (not a window number) naming a game
