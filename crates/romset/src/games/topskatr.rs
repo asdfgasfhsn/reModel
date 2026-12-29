@@ -13,7 +13,8 @@ pub static TOPSKATR: Game = Game {
     kind: crate::Kind::Sports,
     cabinet: crate::Cabinet::RideOn,
     board: Board::Model2C,
-    attract_frame: 1650,
+    // The attract demo: a skater up close, just before the skating.
+    attract_frame: 1600,
     // Named moments of a coin-start run (frame numbers are the machine's own; `remodel scene verify` checks them).
     scenes: &[
         Scene { name: "coin-up", title: "Credit in, press start", input: "coin-start", frame: 1200, tags: &["menu"] },
