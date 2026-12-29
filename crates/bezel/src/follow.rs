@@ -625,7 +625,8 @@ mod tests {
     #[test]
     fn every_built_in_frame_with_spans_reaches_the_common_shapes() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
-        for name in ["candy", "kind-driving", "kind-gun", "rchase2", "thunder", "topskatr", "vf2"] {
+        for name in ["candy", "kind-driving", "kind-gun", "rchase2", "remodel", "summit", "thunder", "topskatr", "vf2"]
+        {
             let (a, _, _) = crate::frame::load_art_notes(&dir.join(format!("{name}.webp"))).unwrap();
             assert!(can_follow(&a), "{name} has spans for Follow picture");
             let (ww, wh) = (a.win.x1 - a.win.x0, a.win.y1 - a.win.y0);

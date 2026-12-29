@@ -24,10 +24,8 @@ drawn there, and the **Frame** and **Edge glow** rows of the Picture page
   `built-in: NAME`): Top Skater, Rail Chase 2, Virtua Fighter 2, the driving
   cabinets and the light-gun games have one. It is drawn as a frame of your
   own is.
-- **A stand-in** (Frame Auto, for a game with none of those): `thunder` for
-  fighting and shooting games, `candy` for racing and sports games, beside a 4:3
-  picture only (Screen shape 4:3). At any other shape the game fills the screen
-  and no art is drawn. Behind Enemy Lines has none: it draws its own border.
+- **The default frame** (Frame Auto, for a game with none of those): `remodel`,
+  a midnight blue cabinet. Behind Enemy Lines has none: it draws its own border.
 - **Your own frame** (Frame Auto or a file): a PNG or WebP with a see-through
   window the game shows in, drawn at any picture shape, including a window
   4:3 or taller. It replaces the built-in frame. The [guide](bezels.md#make-your-first-frame) says how
@@ -62,8 +60,7 @@ pad each row is always where it was.
 - **Frame**: Off, Auto (the lookup in "Which frame is used"), one of the
   files found that apply to this game, or one of the built-in frames that do
   (`built-in: NAME`). Auto's value says what it found: "Auto: daytona.png",
-  "Auto: Driving cabinet (built-in)", "Auto: Thunder cabinet at 4:3" for a
-  stand-in the picture's shape leaves out, or "Auto: none", also when Frame fit is
+  "Auto: Driving cabinet (built-in)", or "Auto: none", also when Frame fit is
   No frame when wide and the picture's shape hides the frame. Keys `bezel =
   true|false` (`on` and `auto` also read as true, `off` as false; `--bezel
   on|off|auto`) and `bezel_frame = NAME` (a plain file name in the bezels
@@ -141,19 +138,21 @@ A frame you pick for the game in the menu (or `--bezel FILE`) comes before
 all of these, and any file name works for it; if it is not in the folder,
 or cannot be used, the lookup above goes on without it. With none of your
 files found, the **built-in frames** are tried by the same five steps (their
-names are in the next paragraph), and with none of those the game's stand-in
-("What is drawn"). Your files always come first: a `default.png` of yours beats a
+names are in the next paragraph), and with none of those the default
+frame, `remodel`. Your files always come first: a `default.png` of yours beats a
 built-in frame made for the game itself.
 
-**Built-in frames.** Seven frames are built into the player
+**Built-in frames.** Nine frames are built into the player
 (`assets/bezels/frames/`, embedded by `crates/play/build.rs`), so they work
 with nothing in the bezels folder: `topskatr` (Top Skater), `rchase2` (Rail
 Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
 `kind-gun` for every driving cabinet (Daytona USA, Sega Rally, Indianapolis
 500, the touring car games, ...) and every light-gun game that has no frame of
-its own. `candy` (a cream sit-down cabinet) and `thunder` (a black upright with
-lightning side art) fit any game: every game's Bezel row lists them, last, and so
-does Settings for all games. Auto takes them only as a stand-in, beside a 4:3 picture. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
+its own. `remodel` (a midnight blue cabinet with light tubes), `summit` (a steel
+upright with mountains), `candy` (a cream sit-down cabinet) and `thunder` (a
+black upright with lightning side art) fit any game: every game's Bezel row lists
+them, last, and so does Settings for all games. Auto takes `remodel` for a game
+with no other, and the rest only when picked. They are all ordinary frames with `.txt` sidecars (lamps, bindings,
 lighting), drawn and lit like yours. The Frame row lists them after your files
 as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one.
 Pick one by name (`bezel_frame = built-in: topskatr`) or pick a file of your

@@ -39,8 +39,6 @@ pub struct Frame {
     pub sidecar: Sidecar,
     /// The art, gloss mask, wings and marquee, uploaded once by the surround pass.
     sources: std::sync::Arc<Sources>,
-    /// Drawn beside a 4:3 picture only ([`stand_in`]).
-    pub only_four3: bool,
 }
 
 /// One thread that decodes the frames the window asks for, keeping only
@@ -517,17 +515,13 @@ fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
     out
 }
 
-/// The frame Auto takes for a game with none of its own or of its kind: one of those that fit
-/// any game, by the kind of game. It is drawn beside a 4:3 picture only, so such a game still
-/// fills a wide screen. None for a game with a frame, or with its own border.
+/// The frame Auto takes for a game with none of its own or of its kind.
+pub const DEFAULT: &str = "remodel";
+
+/// [`DEFAULT`] for `game`, where Auto takes it. None for a game with a frame, or with its own
+/// border.
 pub fn stand_in(game: &romset::scopes::GameKey) -> Option<&'static str> {
-    if model2::panels::has(game.id) || !built_in_for(game).is_empty() {
-        return None;
-    }
-    Some(match romset::games::find(game.id).ok()?.kind {
-        romset::Kind::Fighting | romset::Kind::Shooting => "thunder",
-        romset::Kind::Racing | romset::Kind::Sports => "candy",
-    })
+    (!model2::panels::has(game.id) && built_in_for(game).is_empty()).then_some(DEFAULT)
 }
 
 /// Whether the built-in frame `name` fits any game: its name is no scope's, so every game
@@ -671,8 +665,8 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
     }
     match load_built_in(stand_in(game)?) {
         Ok(f) => {
-            eprintln!("bezel: {} uses {} beside a 4:3 picture", game.id, f.name);
-            Some(Frame { only_four3: true, ..f })
+            eprintln!("bezel: {} uses {}", game.id, f.name);
+            Some(f)
         }
         Err(e) => {
             eprintln!("bezel: {e}");
@@ -689,7 +683,7 @@ impl Frame {
         sources.sidecar = std::path::Path::new(&name).with_extension("txt").to_string_lossy().into_owned();
         let sources = sources.into();
         art.rgba = Vec::new();
-        Frame { name, art: art.into(), sidecar, sources, only_four3: false }
+        Frame { name, art: art.into(), sidecar, sources }
     }
 }
 
@@ -2419,7 +2413,14 @@ mod tests {
         assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
         assert_eq!(
             listed(&d, game),
-            ["kind-driving.png", "built-in: kind-driving", "built-in: candy", "built-in: thunder"]
+            [
+                "kind-driving.png",
+                "built-in: kind-driving",
+                "built-in: candy",
+                "built-in: remodel",
+                "built-in: summit",
+                "built-in: thunder"
+            ]
         );
         // Without another frame of the player's the JPEG gives none, with a reason (the built-in one serves).
         std::fs::remove_file(d.join("kind-driving.png")).unwrap();
@@ -2441,7 +2442,10 @@ mod tests {
     fn built_in_frames_come_after_the_players_files_and_are_listed_and_picked() {
         let key = |id| romset::scopes::GameKey::of(romset::games::find(id).unwrap());
         let names: Vec<_> = FRAMES.iter().map(|f| f.0).collect();
-        assert_eq!(names, ["candy", "kind-driving", "kind-gun", "rchase2", "thunder", "topskatr", "vf2"]);
+        assert_eq!(
+            names,
+            ["candy", "kind-driving", "kind-gun", "rchase2", "remodel", "summit", "thunder", "topskatr", "vf2"]
+        );
         let d = dir("built-in");
         // The set's own beats its kind's.
         for (id, want) in [
@@ -2457,28 +2461,23 @@ mod tests {
             assert_eq!(f.name, format!("built-in: {want}"), "{id}");
             assert_eq!(listed(&d, &key(id)).first().map(String::as_str), Some(f.name.as_str()), "{id}");
         }
-        // One with neither has a stand-in, for a 4:3 picture only; one with its own border none.
-        for (id, want) in
-            [("fvipers", "thunder"), ("skytargt", "thunder"), ("waverunr", "candy"), ("vstriker", "candy")]
-        {
-            let f = lookup(&d, &key(id), "").unwrap_or_else(|| panic!("{id}: a stand-in"));
-            assert_eq!((f.name, f.only_four3), (format!("built-in: {want}"), true), "{id}");
+        // One with neither has the default; one with its own border none.
+        for id in ["fvipers", "skytargt", "waverunr", "vstriker"] {
+            assert_eq!(lookup(&d, &key(id), "").unwrap().name, format!("built-in: {DEFAULT}"), "{id}");
         }
-        assert!(!lookup(&d, &key("daytona"), "").unwrap().only_four3);
         assert!(lookup(&d, &key("bel"), "").is_none());
-        // Candy and Thunder fit any game: listed last, and at any shape when picked.
-        let any = ["built-in: candy", "built-in: thunder"];
+        // Those that fit any game are listed last.
+        let any = ["built-in: candy", "built-in: remodel", "built-in: summit", "built-in: thunder"];
         assert_eq!(listed(&d, &key("fvipers")), any);
         assert_eq!(any_game().collect::<Vec<_>>(), any);
         assert!(any.iter().all(|f| pick_only(f)) && !pick_only("built-in: vf2") && !pick_only("candy.png"));
         for f in any {
-            let got = lookup(&d, &key("fvipers"), f).unwrap();
-            assert_eq!((got.name.as_str(), got.only_four3), (f, false));
+            assert_eq!(lookup(&d, &key("fvipers"), f).unwrap().name, f);
         }
         // The player's files beat them, at any scope (the default file beats a set's built-in frame).
         put(&d, "default.png", true);
         assert_eq!(lookup(&d, &key("topskatr"), "").unwrap().name, "default.png");
-        assert_eq!(listed(&d, &key("topskatr")), ["default.png", "built-in: topskatr", any[0], any[1]]);
+        assert_eq!(listed(&d, &key("topskatr")), ["default.png", "built-in: topskatr", any[0], any[1], any[2], any[3]]);
         // A pick of a built-in frame wins over the player's files; one that is not there falls back.
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: topskatr").unwrap().name, "built-in: topskatr");
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: nothing").unwrap().name, "default.png");

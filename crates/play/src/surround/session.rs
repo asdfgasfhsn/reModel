@@ -106,11 +106,9 @@ impl Surround {
         values.surround_for(self.frame_layers(values))
     }
 
-    /// The frame as the settings have it drawn: Bezel not Off, and the picture 4:3 for one
-    /// that is only for that (`Frame::only_four3`).
+    /// The frame, unless Bezel is Off.
     pub fn frame_used(&self, values: &GameSettings) -> Option<&bezel_frame::Frame> {
-        let fits = |f: &&bezel_frame::Frame| !f.only_four3 || values.aspect == crate::settings::Aspect::Four3;
-        self.frame.as_ref().filter(|_| values.bezel).filter(fits)
+        self.frame.as_ref().filter(|_| values.bezel)
     }
 
     /// The frame in use declares surround layers.

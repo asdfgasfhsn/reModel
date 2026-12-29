@@ -1,0 +1,37 @@
+# reModel: a midnight blue sit-down cabinet with a light tube each side of the screen and the logo's mountains in a
+# glass panel under it.
+# The one Auto takes for a game with no frame of its own or its kind's.
+# Art and prompts: assets/bezels/remodel-summit.md.
+window = 471,56,1618,1213
+lighting = cabinet
+# What takes the screen's light: black is solid, white glows with its side of the picture (the painted flashes).
+light_mask = remodel-light.webp
+layer = spill rows
+extend = top 700-1860
+extend = bottom 530-790 1770-2030
+wing = both grille-wing.webp
+wide = wings
+# The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.
+image = left remodel-left.webp 288,21,181,1302
+image = right remodel-right.webp 2092,21,199,1302
+image = panel remodel-panel.webp 812,1296,936,144
+# The tubes: on in play, short of full so there is room to flare,
+bind = left,right game.playing 0 1 0.35 0.7 attack 900 release 850
+bind = left,right input.start 0 1 0.35 0.7
+bind = left,right input.start 0 1 0 0.5 decay 900 add
+# brighter on a hit, a fall, a place won or a round won,
+bind = left,right event.hit.p1 0 0.5 0 0.5 decay 900 add
+bind = left,right event.hit.p2 0 0.5 0 0.5 decay 900 add
+bind = left,right event.wipeout 0 1 0 0.5 decay 1200 add
+bind = left,right event.overtake 0 1 0 0.5 decay 1200 add
+bind = left,right event.round_win.p1 0 1 0 0.6 decay 2500 add
+bind = left,right event.round_win.p2 0 1 0 0.6 decay 2500 add
+# and breathing slowly, the two drifting apart, while the game waits.
+bind = left game.playing 1 0 0 0.5 pulse 0.2 add
+bind = right game.playing 1 0 0 0.5 pulse 0.17 add
+# The panel is on an old tube, slow to catch as a game starts.
+bind = panel game.playing 0 1 0.6 0.95 flicker old-tube
+bind = panel input.start 0 1 0.6 0.95
+bind = panel input.coin 0 1 0 0.4 decay 700 add
+bind = spill game.playing 0 1 0.16 0.38 smooth 400
+bind = spill input.start 0 1 0.18 0.35

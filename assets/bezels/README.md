@@ -85,11 +85,11 @@ Themes:
 
 ## Built-in frames (`frames/`)
 
-Seven full frames, each a WebP (1672x941; Candy, Thunder, `kind-driving` and `topskatr` 2560 wide) with a see-through window and a `.txt`
+Nine full frames, each a WebP (1672x941; reModel, Summit, Candy, Thunder, `kind-driving` and `topskatr` 2560 wide) with a see-through window and a `.txt`
 sidecar of the same name (lamps, bindings, lighting; format in
 docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
 2), `vf2` (Virtua Fighter 2), `kind-driving` and `kind-gun` for every
-driving and light-gun cabinet, and `candy` and `thunder` for any game, used
+driving and light-gun cabinet, `remodel` for every other game, and `summit`, `candy` and `thunder` for any game, used
 only when picked. A `.webp` there with no `.txt` is a picture a sidecar names
 (a lit panel, a sticker, the grille beside the frame). `crates/play/build.rs` embeds them; they are
 tried after the player's own files
@@ -98,7 +98,8 @@ Frames only: nothing from the games is in them. The sidecars were written
 by a script from recipes that are not kept and hand-tuned since; the `.txt`
 files are the source.
 
-**Provenance.** Candy and Thunder's prompts and edits are in
+**Provenance.** reModel's and Summit's prompts and edits are in
+[remodel-summit.md](remodel-summit.md). Candy and Thunder's prompts and edits are in
 [candy-thunder.md](candy-thunder.md). The rest of the art is original too, made with the Codex CLI's image
 generation (`codex exec`, 1672x941) from the prompts below, with the black
 screen opening cut to see-through.
