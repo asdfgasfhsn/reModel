@@ -214,10 +214,10 @@ Windows (or data beside the player in portable mode):
 
     play-settings.txt           settings, as key = value lines
     <set>/eeprom.bin            the game's EEPROM (settings, records)
-    <set>/io-settings.bin       operator-menu settings for daytona, vcop
-                                and desert (kept on the I/O board)
+    <set>/io-settings.bin       operator-menu settings for daytona and
+                                desert (kept on the I/O board)
     <set>/sram.bin              backup RAM: operator-menu settings for
-                                vcop2, vf2, fvipers, schamp, sfight,
+                                vcop, vcop2, vf2, fvipers, schamp, sfight,
                                 vstriker, von and sgt24h
     <set>/saves/*.save          save states (quick, slot1 ... slot4)
     play.log                    what the last session printed (play.prev.log

@@ -1198,7 +1198,7 @@ impl Pages {
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
-                sentence: "This game's high scores, records and settings are erased, and it starts again. Save slots, controls and reModel's settings are kept.".into(),
+                sentence: "This game's high scores, records, settings and play time are erased, and so is your place in it. Then it starts again. Save slots, controls and reModel's settings are kept.".into(),
                 buttons: ["Erase and reset".into(), "Keep them".into()],
                 safe: 1,
                 ..Question::default()
