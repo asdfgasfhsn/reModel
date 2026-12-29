@@ -18,6 +18,7 @@ mod beside;
 pub(crate) mod controls;
 mod esc;
 mod find;
+pub mod first_look;
 mod game;
 mod picture;
 mod save;

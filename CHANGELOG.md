@@ -15,6 +15,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- **A new install is asked how it wants the picture**, on its way into the launcher: clean or with a CRT filter, with or without a bezel, and which screen shape, with one of your games behind the questions. It can be skipped, and Settings, Picture changes all of it later. Starting a game directly asks nothing, and an existing install is never asked.
+- **RecompLauncher's settings page has Picture, Bezel and Screen shape**, and each game is listed as opening straight into the game.
+- The settings file records the version that made it and the version that last wrote it.
 - **A game starts from its file**: `remodel-play roms/daytona.zip`, as many front ends do it. Your own ROM folder stays as it is.
 - **Picture style shows what it does.** It is now a row like the others, with a close-up of one of your games beside it: the arcade original on the left, the style you are on at the right. The five cards are gone, and Custom is listed only once Fine tuning has made one.
 - **Seven games' previews open on a better moment**, not on a title, a table or an empty room: Dynamite Cop, Motor Raid, Pilot Kids, Sky Target, Top Skater, Virtual-On and Virtua Striker. Each is made again once, the first time you select it.
