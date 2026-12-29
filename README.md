@@ -14,18 +14,20 @@
 
 # reModel
 
-**A static-recompilation and emulation toolkit for Sega Model 2 arcade games.**
+**A player and toolkit for Sega Model 2 arcade games.**
 
-reModel runs Model 2 arcade games on a modern PC. It turns each game's own
-program code into native code ahead of time (static recompilation) and
-replaces the custom hardware, the geometry processors, the renderer and the
+reModel runs Model 2 arcade games on a modern PC. It translates each game's own
+program code into native code as it runs (a just-in-time compiler, with an
+interpreter behind it; building from source, you can also recompile a game
+ahead of time from your own ROMs) and replaces the custom hardware, the geometry processors, the renderer and the
 sound boards, with reimplementations, so the games run at full speed with the
 original behaviour intact. There is a native player (`make play`) and a
 browser build (WebAssembly and WebGPU, `make web`). On top of the faithful
 picture it can add what the hardware never had: any resolution and widescreen
 views with the HUD moved to the edges, smooth motion for fast displays,
 run-ahead to cut input lag, anti-aliasing and an optional depth buffer, smooth
-shading, texture packs with material maps, and custom soundtracks. Everything that is not specific to one game is
+shading, bezels whose lights follow the game, and texture packs with material
+maps. Everything that is not specific to one game is
 built to be reused across the Model 2 family.
 
 > **Bring your own ROMs.** reModel contains no game code or data. See
@@ -83,14 +85,13 @@ sound in the native player; the details, and what each game needed, are in
 - **Whole games, not demos:** attract mode, coin-up, menus and full play
   through to game over, with sound and music, controls (keyboard, gamepad,
   touch, light guns), and save states.
-- **Fast:** most games run at 2x to 4x real time natively, recompiled;
-  native geometrizers replace the geometry programs (see [docs/gpu.md](docs/gpu.md),
-  [docs/recompiler.md](docs/recompiler.md)).
+- **Fast:** the games' code runs through just-in-time compilers, and
+  native geometrizers replace the geometry programs (see [docs/performance.md](docs/performance.md),
+  [docs/jit.md](docs/jit.md), [docs/gpu.md](docs/gpu.md)).
 - **Enhancements:** widescreen views, smooth motion, run-ahead, anti-aliasing
   (multisampled, or temporal with upscaling in the native player), a lower
-  render resolution for slower graphics cards, a depth buffer, smooth shading, bezels, texture packs and soundtrack mods
-  ([docs/enhancements.md](docs/enhancements.md),
-  [docs/mods.md](docs/mods.md)).
+  render resolution for slower graphics cards, a depth buffer, smooth shading, bezels and texture packs
+  ([docs/enhancements.md](docs/enhancements.md)).
 - **In the browser:** the same games on WebGPU, with a settings panel, gamepad
   and touch controls ([docs/web.md](docs/web.md)).
 - **Documented hardware:** what the games' own code shows about the boards,
@@ -159,7 +160,7 @@ Guides:
 - [docs/texture-packs.md](docs/texture-packs.md): texture dumps and packs, the pack format and material maps.
 - [docs/uplift-studio.md](docs/uplift-studio.md): the uplift studio: restyling a game's art through texture packs (concept, texture map, select, restyle, check, show); `make texmap` says which texture is where, and the `make studio-*` targets (`remodel studio`) select, restyle, generate, check and compare a project of textures. `make catalogue` (and `remodel-play --catalogue`) build a catalogue of every texture, tile, layout and object a game shows, and the textures it loads, by observing it; `make tour-run` and `make coverage` run a game's tours and say how much of its polygon and texture ROM they have read.
 - [docs/uplift-vision.md](docs/uplift-vision.md): where uplift is going: the vision, a map of capabilities and a ranked roadmap, with one spec per capability in [docs/uplift/](docs/uplift/README.md) (a design; not built).
-- [docs/mods.md](docs/mods.md): custom soundtracks and other mods.
+- [docs/mods.md](docs/mods.md): custom soundtracks, for music rendered with the command-line tool (the player does not load them).
 - [docs/mame-defects.md](docs/mame-defects.md): where MAME differs from the hardware, written up for upstream.
 - [CONTRIBUTING.md](CONTRIBUTING.md): reporting bugs, the clean-room and no-game-data rules, and what a pull request needs.
 
