@@ -122,6 +122,10 @@ impl Launcher {
                 clicks.push(Click::OpenAt(page::Level::Version));
             }
             let join_key = !self.lan_hosts.is_empty() && key(egui::Key::J);
+            let z = |i: &mut egui::InputState| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
+            if self.newcomer().is_some() && ctx.input_mut(z) {
+                clicks.push(Click::Players);
+            }
             if self.together {
                 // (There the lit host is the one meant.)
                 if (join || join_key) && self.together_lit().is_some() {
@@ -156,6 +160,8 @@ impl Launcher {
                 continue;
             }
             match event {
+                // (The note's own hint, clicked.)
+                Event::Press(Nav::View) if self.newcomer().is_some() => clicks.push(Click::Players),
                 Event::Press(nav) => self.front_nav(nav, clicks),
                 Event::Place(i) => clicks.extend(Section::ALL.get(i).map(|&s| Click::Place(s))),
                 Event::Filter(i) => {
@@ -514,7 +520,8 @@ impl Launcher {
         };
         let toast = self.newcomer().cloned();
         let mut hints = self.hints(view);
-        if toast.is_some() {
+        // (A pad's View only where it has no other job; Ctrl+Z always has none.)
+        if toast.is_some() && (!self.pad_used || self.view_free(view)) {
             let cap = crate::kit::hints::undo_cap(self.pad_used);
             hints.push(Entry { cap, what: crate::kit::PLAYERS_OFFER.into(), spare: false, press: Nav::View });
         }

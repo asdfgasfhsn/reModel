@@ -535,7 +535,7 @@ impl Launcher {
             match event {
                 Event::Back | Event::Close => clicks.push(Click::PageBack),
                 Event::ToastButton(id) if id == super::NEWCOMER => clicks.push(Click::Players),
-                Event::Undo if self.newcomer.is_some() => clicks.push(Click::Players),
+                Event::Undo if self.newcomer().is_some() => clicks.push(Click::Players),
                 Event::SubTab(i) => {
                     page.tab = i;
                     (page.covers, page.cover_seek) = (None, i == COVER);
@@ -1234,6 +1234,17 @@ mod tests {
                     r.frame(&[], vec![egui::Event::PointerMoved(at), button(true)]);
                     r.frame(&[], vec![button(false)]);
                     r.frame(&[], Vec::new());
+                } else if page {
+                    // (On a page View is Back: the key is Ctrl+Z.)
+                    let z = |pressed| egui::Event::Key {
+                        key: egui::Key::Z,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    };
+                    r.frame(&[], vec![z(true)]);
+                    r.frame(&[], vec![z(false)]);
                 } else {
                     r.press(1, Nav::View);
                 }
@@ -1244,6 +1255,62 @@ mod tests {
                 assert!(!kit.painted_part("DualSense"), "gone once taken");
             }
         }
+    }
+
+    fn ctrl_z(r: &mut Rig) {
+        let z = |pressed| egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        r.frame(&[], vec![z(true)]);
+        r.frame(&[], vec![z(false)]);
+    }
+
+    fn players_opened(r: &Rig) -> usize {
+        r.actions.iter().filter(|a| matches!(a, Action::Players { .. })).count()
+    }
+
+    #[test]
+    fn a_note_gone_by_opens_nothing() {
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&["vf2"]), &[]);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Saves);
+        r.l.new_controller("DualSense");
+        r.frame(&[], Vec::new());
+        r.l.newcomer.as_mut().unwrap().1 = Instant::now() - std::time::Duration::from_secs(60);
+        r.actions.clear();
+        ctrl_z(&mut r);
+        assert_eq!(players_opened(&r), 0);
+    }
+
+    /// While the note shows, View still joins and goes back where it does;
+    /// the hint bar offers it for Players only where it does that.
+    #[test]
+    fn the_note_leaves_view_its_own_job() {
+        // Home, on a game that links: View is Link play.
+        let mut r = Rig::new(&[], &[]);
+        r.l.set_games(&games(&["stcc"]), &[]);
+        r.l.pad_used = true;
+        r.frame(&[], Vec::new());
+        r.l.new_controller("DualSense");
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        let offers = |r: &Rig| r.texts().iter().filter(|t| t.0 == "Players").count();
+        assert_eq!(offers(&r), 1, "the note's button, and no hint: {:?}", r.texts());
+        r.actions.clear();
+        r.press(1, Nav::View);
+        assert_eq!(players_opened(&r), 0);
+        assert!(r.l.page.is_some(), "Link play");
+        // And on a page it is Back.
+        r.frame(&[], Vec::new());
+        assert_eq!(offers(&r), 2, "the button and the page's own row: {:?}", r.texts());
+        r.press(1, Nav::View);
+        assert_ne!(r.l.page.as_ref().map(|p| p.level), Some(Level::Together), "back");
+        assert_eq!(players_opened(&r), 0);
     }
 
     #[test]

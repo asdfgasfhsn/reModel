@@ -82,6 +82,8 @@ pub struct PlayersScreen {
     pub goes: Goes,
     /// The seat whose new place is being asked.
     moving: Option<usize>,
+    /// Opened straight into setting: Back from it leaves the page.
+    pub opened_setting: bool,
 }
 
 /// A row of seat `i`'s card.
@@ -109,7 +111,7 @@ impl PlayersScreen {
         kit.set_source(if pad_used { Source::Pad } else { Source::Keys });
         // One press starts.
         kit.focus(kit_seats::GO);
-        PlayersScreen { game, kit, n: n.clamp(1, players::MAX), link, goes, moving: None }
+        PlayersScreen { game, kit, n: n.clamp(1, players::MAX), link, goes, moving: None, opened_setting: false }
     }
 
     /// A press to join (`press`: which) on controller `id` while the page is
@@ -674,7 +676,7 @@ impl PlayersScreen {
             }
             Event::Button(_) => return Some(Outcome::Go(self.goes.clone())),
             Event::Back => {
-                if seats.cancel_setting() {
+                if seats.cancel_setting() && !self.opened_setting {
                     done = true;
                 } else {
                     return Some(Outcome::Back);
@@ -1103,12 +1105,11 @@ mod tests {
         assert!(r.press(Nav::Back).is_none(), "out of setting, not of the page");
         assert!(r.state() == State::Set && r.seats.to_text() == before);
         assert_eq!(r.seats.kept_as(&r.game()), Some(Scope::Kind));
-        // With somebody in, Back leaves and they stay.
+        // With somebody in halfway, it is as before all the same.
         r.act(crate::kit::seats::SECOND);
         r.hold(1);
-        assert!(matches!(r.press(Nav::Back), Some(Outcome::Back)));
-        assert!(!r.seats.setting());
-        assert_eq!(r.seated(&[P1]), [Some(0)]);
+        assert!(r.press(Nav::Back).is_none());
+        assert!(!r.seats.setting() && r.seats.to_text() == before);
     }
 
     #[test]

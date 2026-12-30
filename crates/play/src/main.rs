@@ -2436,6 +2436,42 @@ fn wheel_input(wheel: &mut wheel_force::Force, e: &joy::source::SrcEvent, now: I
     }
 }
 
+/// A frame of the box over a game that lost a controller: it is drawn, and
+/// what it was told is returned.
+fn box_frame(
+    lost: &mut lost::LostBox,
+    who: &mut players::Players<gilrs::GamepadId>,
+    ctx: &egui::Context,
+    navs: &[launcher::Nav],
+    seating: &players::Ctx<gilrs::GamepadId>,
+    now: Instant,
+) -> Option<lost::Answer> {
+    let pad = controls::pad_in_use();
+    let shoulders =
+        format!("{} and {}", pad.name(romset::PadButton::LeftShoulder), pad.name(romset::PadButton::RightShoulder));
+    let out = lost.ui(ctx, navs, &shoulders, now);
+    // Space takes a lost place for the mouse and keyboard.
+    if !lost.players.is_empty() && !lost.guarded(now) && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+        who.join(players::Who::Desk, players::presses::SPACE, seating, now);
+    }
+    out
+}
+
+/// One thing a controller said, as `poll_pads` hears it from gilrs.
+struct Heard {
+    id: gilrs::GamepadId,
+    /// What it says of who plays, and what of it the menus and game take.
+    said: Option<players::wiring::PadEv>,
+    input: Option<pad::Event>,
+    /// Read as a named device (a wheel, a gun set up).
+    named: bool,
+    at: Instant,
+    name: String,
+    vendor: Option<u16>,
+    /// Its key and line of detail, where it is new.
+    key: Option<(players::PadKey, String)>,
+}
+
 struct Play {
     opts: Options,
     settings: Settings,
@@ -2479,6 +2515,9 @@ struct Play {
     /// Every pad's buttons, each with its own gate (`padhub`).
     hub: padhub::PadHub<gilrs::GamepadId>,
     gilrs: Option<Gilrs>,
+    /// What controllers say in a test, heard by `poll_pads` as gilrs's own.
+    #[cfg(test)]
+    fake_pads: Vec<Heard>,
     /// Wheels, pedals and other devices that are not pads (`joy`), and a
     /// dump played as if its devices were here (`--joy-replay`).
     joy: joy::Joy,
@@ -2532,6 +2571,8 @@ struct Play {
     /// The box over a game that has lost a player's controller, and those
     /// played on without.
     lost: Option<lost::LostBox>,
+    /// Keys pressed under that box: not the game's until let go.
+    held_back: std::collections::HashSet<KeyCode>,
     waived: Vec<usize>,
     /// The controls of the Players screen's game, as it was opened with.
     players_bindings: Option<romset::Bindings>,
@@ -3107,7 +3148,7 @@ impl Play {
         let live = |s: &&Session| !s.preview && s.net.is_none() && s.script.is_none();
         let playing = self.session.as_ref().filter(live).is_some() && !self.launcher.open && self.live.is_none();
         let aside = self.menu.open || self.photo.is_some() || self.players.is_some() || self.players_held.is_some();
-        if !playing || aside {
+        if !playing || aside || unattended(&self.opts) {
             self.lost = None;
             return;
         }
@@ -3160,14 +3201,14 @@ impl Play {
             return;
         }
         if self.players.is_some() || self.players_held.is_some() {
-            self.who.arrivals();
+            self.who.arrivals(Instant::now());
             return;
         }
         // (Under Settings or photo mode it waits.)
         if self.photo.is_some() || self.launcher.open && self.menu.open {
             return;
         }
-        let new = self.who.arrivals();
+        let new = self.who.arrivals(Instant::now());
         let devices = if new.iter().any(|d| d.named) { self.joy.devices(None) } else { Vec::new() };
         let not_set_up = |id: gilrs::GamepadId| {
             let own = devices.iter().find(|d| self.joy.id_of(d.key) == Some(id.into()));
@@ -5476,7 +5517,9 @@ impl Play {
         }
         let unpointed = self.pointing && !pointing;
         self.pointing = pointing;
-        if let Some(g) = &mut self.gilrs {
+        // (Out of `self` while it is read, so what is heard can be acted on.)
+        let mut gilrs = self.gilrs.take();
+        if let Some(g) = &mut gilrs {
             // What was read past the dead zone while pointing is put behind it.
             if unpointed {
                 joy::source::rest_sticks(g);
@@ -5510,144 +5553,20 @@ impl Play {
                 });
                 // When it happened, which a stall can leave well before now.
                 let at = now.checked_sub(ev.time.elapsed().unwrap_or_default()).unwrap_or(now);
-                // Whose it is, and what it says about who is in charge.
-                if let Some(said) = players::wiring::PadEv::of(&ev.event) {
-                    let describe = || {
-                        let p = g.gamepad(ev.id);
-                        (players::pad_key(&p), players::pad_detail(&p))
-                    };
-                    let lost = players::wiring::seen(&mut self.who, ev.id, said, named, describe, &seating.ctx(), at);
-                    for p in &lost {
-                        println!("players       player {} lost their controller", p + 1);
-                    }
-                    // A network game can't be paused for it: the others would
-                    // wait. Every device plays, so this player isn't locked out.
-                    let net = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-                    if net && !lost.is_empty() {
-                        self.who.play_on(&seating.ctx());
-                        self.menu.warn("Your controller is gone: any device plays now");
-                    }
-                    // Under the box, a press that joins takes the lost place.
-                    if let Some(lost) = self.lost.as_ref().filter(|_| !self.menu.open && self.players.is_none()) {
-                        let (kind, waits) = (seating.kind, !lost.guarded(now));
-                        let seated = self.who.seat(players::Who::Pad(ev.id), &seating.ctx()).is_some();
-                        let running = self.session.as_ref().filter(|_| kind == romset::Cabinet::Gun);
-                        let gun = running.and_then(|s| {
-                            let gilrs::EventType::ButtonPressed(button, _) = ev.event else { return None };
-                            let mine =
-                                |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(ev.id.into());
-                            players::wiring::gun_fire(&s.bindings, button, mine, |t| self.joy.button(t))
-                        });
-                        if waits && !seated {
-                            let (all, press) = players::wiring::join_press(
-                                &mut self.shoulders,
-                                ev.id,
-                                said,
-                                named,
-                                gun,
-                                kind,
-                                seated,
-                                at,
-                            );
-                            if let Some(press) = press {
-                                if let Some(p) = self.who.join(players::Who::Pad(ev.id), press, &seating.ctx(), at) {
-                                    say_joined(g.gamepad(ev.id).name(), p);
-                                }
-                            }
-                            if all {
-                                continue;
-                            }
-                        }
-                    }
-                    if let Some(screen) = &mut self.players {
-                        let ctx = screen_seating.ctx();
-                        // Whether it is set up as this gun game's gun.
-                        // (Not `screen_bindings`: the screen is borrowed.)
-                        let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == screen.game.id);
-                        let bindings = running.map(|s| &s.bindings).or(self.players_bindings.as_ref());
-                        let gun = bindings.filter(|_| ctx.kind == romset::Cabinet::Gun).and_then(|b| {
-                            let gilrs::EventType::ButtonPressed(button, _) = ev.event else { return None };
-                            let mine =
-                                |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(ev.id.into());
-                            players::wiring::gun_fire(b, button, mine, |t| self.joy.button(t))
-                        });
-                        let (all, done) = players::wiring::on_screen(
-                            screen,
-                            &mut self.shoulders,
-                            &mut self.who,
-                            ev.id,
-                            said,
-                            named,
-                            gun,
-                            &ctx,
-                            at,
-                        );
-                        if let Some(done) = done {
-                            say_joined(g.gamepad(ev.id).name(), done);
-                        }
-                        if all {
-                            continue;
-                        }
-                    }
-                }
-                // Named devices (wheels, pedals) are read by `joy` alone: no menu.
-                if named {
-                    match ev.event {
-                        gilrs::EventType::Connected => {
-                            println!("controller    connected: {} (not a gamepad: bind it)", g.gamepad(ev.id).name())
-                        }
-                        gilrs::EventType::Disconnected => {
-                            println!("controller    disconnected: {}", g.gamepad(ev.id).name());
-                            self.hub.forget(ev.id);
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
-                // Caps and sentences follow the pad last pressed or pushed well over.
-                if let Some(e) = pad::Event::from_gilrs(&ev.event) {
-                    let p = g.gamepad(ev.id);
-                    controls::note_pad_use(ev.id.into(), e, p.name(), p.vendor_id());
-                }
-                match ev.event {
-                    gilrs::EventType::Connected => println!("controller    connected: {}", g.gamepad(ev.id).name()),
-                    gilrs::EventType::Disconnected => {
-                        println!("controller    disconnected: {}", g.gamepad(ev.id).name());
-                        if let Some(f) = &mut self.ff {
-                            f.stop();
-                        }
-                        self.hub.forget(ev.id);
-                        controls::pad_gone(ev.id.into());
-                        if self.pad == Some(ev.id) {
-                            self.pad = None;
-                        }
-                    }
-                    _ => {}
-                }
-                // Its press answers which of two it is: neither the game's nor the menu's.
-                if pad::Event::from_gilrs(&ev.event).is_some_and(|e| self.joy.who_pad(ev.id.into(), e)) {
-                    continue;
-                }
-                // A pad the game's bindings name: its ordinary layout is off.
-                if self.hub.is_claimed(ev.id) {
-                    if let Some(e) = pad::Event::from_gilrs(&ev.event) {
-                        let r = self.hub.claimed_event(ev.id, e, self.pad, playing);
-                        if r.took_over {
-                            self.pad = Some(ev.id);
-                        }
-                        events.extend(r.forward.map(|e| (e, false, Src::Pad(ev.id))));
-                    }
-                    continue;
-                }
-                // Each pad has its own gate, and its buttons reach whoever's it
-                // is; the menus' sticks follow the pad in use (`padhub`).
-                if let Some(e) = pad::Event::from_gilrs(&ev.event) {
-                    let r = self.hub.event(ev.id, e, self.pad);
-                    if r.took_over {
-                        self.pad = Some(ev.id);
-                    }
-                    events.extend(r.forward.map(|e| (e, false, Src::Pad(ev.id))));
-                }
+                let p = g.gamepad(ev.id);
+                let said = players::wiring::PadEv::of(&ev.event);
+                let new = matches!(said, Some(players::wiring::PadEv::Here)) || !self.who.knows(ev.id);
+                let heard = Heard {
+                    id: ev.id,
+                    said,
+                    input: pad::Event::from_gilrs(&ev.event),
+                    named,
+                    at,
+                    name: p.name().to_string(),
+                    vendor: p.vendor_id(),
+                    key: (new && said.is_some()).then(|| (players::pad_key(&p), players::pad_detail(&p))),
+                };
+                self.heard(heard, &mut events, playing, &seating, &screen_seating, now);
             }
             // Before any is used, the first pad there stands in (the first
             // notice of a direct start may name its buttons).
@@ -5656,6 +5575,11 @@ impl Play {
                     controls::pad_stands_in(id.into(), p.name(), p.vendor_id());
                 }
             }
+        }
+        self.gilrs = gilrs;
+        #[cfg(test)]
+        for heard in std::mem::take(&mut self.fake_pads) {
+            self.heard(heard, &mut events, playing, &seating, &screen_seating, now);
         }
         // Both shoulder buttons held long enough on the Players screen.
         match &mut self.players {
@@ -5667,7 +5591,7 @@ impl Play {
                     say_joined(&name, done);
                 }
             }
-            None if self.lost.is_some() && !self.menu.open => {
+            None if self.lost.as_ref().is_some_and(|l| !l.players.is_empty()) && !self.menu.open => {
                 for (id, at, press) in self.shoulders.due(now) {
                     if let Some(p) = self.who.join(players::Who::Pad(id), press, &seating.ctx(), at) {
                         let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
@@ -5686,7 +5610,7 @@ impl Play {
         }
         // A press in the launcher, the menu or photo mode is not the game's.
         let playing = self.session.as_ref().is_some_and(|s| !s.preview);
-        let away = !playing || self.launcher.open || self.menu.open;
+        let away = !playing || self.launcher.open || self.menu.open || self.lost.is_some();
         if away || self.photo.is_some() {
             self.joy.end_read();
         }
@@ -5789,6 +5713,168 @@ impl Play {
         }
         // (A rumble chosen by a press is kept.)
         self.who.save();
+    }
+
+    /// What one controller said, told to whoever it is for: who plays, the
+    /// Players page, the box over a lost controller, and what it gives the
+    /// menus and the game (`events`).
+    #[allow(clippy::too_many_arguments)]
+    fn heard(
+        &mut self,
+        h: Heard,
+        events: &mut Vec<(pad::Event, bool, Src)>,
+        playing: bool,
+        seating: &Seating,
+        screen_seating: &Seating,
+        now: Instant,
+    ) {
+        let (at, named) = (h.at, h.named);
+        // What is pressed under the box is not the game's until let go.
+        // (Start and Select are `hold_back_inputs`'.)
+        if let (Some(_), Some(pad::Event::Pressed(b))) = (&self.lost, h.input) {
+            if !matches!(b, gilrs::Button::Start | gilrs::Button::Select) {
+                self.hub.gate_mut(h.id).keep(b);
+            }
+        }
+        // Whose it is, and what it says about who is in charge.
+        if let Some(said) = h.said {
+            let key = h.key.clone();
+            let describe = || key.expect("asked of a new one only");
+            let lost = players::wiring::seen(&mut self.who, h.id, said, named, describe, &seating.ctx(), at);
+            for p in &lost {
+                let alone = if unattended(&self.opts) { " (nobody sits at this run: no box)" } else { "" };
+                println!("players       player {} lost their controller{alone}", p + 1);
+            }
+            // A network game can't be paused for it: the others would
+            // wait. Every device plays, so this player isn't locked out.
+            let net = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
+            if net && !lost.is_empty() {
+                self.who.play_on(&seating.ctx());
+                self.menu.warn("Your controller is gone: any device plays now");
+            }
+            // Under the box, a press that joins takes the lost place.
+            let under = !self.menu.open && self.players.is_none();
+            let seated = self.who.seat(players::Who::Pad(h.id), &seating.ctx()).is_some();
+            let missing = self.lost.as_ref().is_some_and(|l| !l.players.is_empty());
+            if let Some(lost) = self.lost.as_ref().filter(|_| under && missing) {
+                let (kind, waits) = (seating.kind, !lost.guarded(now));
+                let running = self.session.as_ref().filter(|_| kind == romset::Cabinet::Gun);
+                let gun = running.and_then(|s| {
+                    let players::wiring::PadEv::Down(button) = said else { return None };
+                    let mine = |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(h.id.into());
+                    players::wiring::gun_fire(&s.bindings, button, mine, |t| self.joy.button(t))
+                });
+                if waits && !seated {
+                    let (all, press) =
+                        players::wiring::join_press(&mut self.shoulders, h.id, said, named, gun, kind, seated, at);
+                    if let Some(press) = press {
+                        if let Some(p) = self.who.join(players::Who::Pad(h.id), press, &seating.ctx(), at) {
+                            say_joined(&h.name, p);
+                        }
+                    }
+                    if all {
+                        return;
+                    }
+                }
+            }
+            // A wheel is not read by the menus: its presses work the box.
+            let answers = named && under && self.lost.is_some() && (seated || !missing);
+            if let (true, players::wiring::PadEv::Down(button)) = (answers, said) {
+                let mine = |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(h.id.into());
+                let turn = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| players::wiring::wheel_move(&s.bindings, button, mine, |t| self.joy.button(t)));
+                self.navs.push((turn.unwrap_or(launcher::Nav::Accept), false));
+                return;
+            }
+            if let Some(screen) = &mut self.players {
+                let ctx = screen_seating.ctx();
+                // Whether it is set up as this gun game's gun.
+                // (Not `screen_bindings`: the screen is borrowed.)
+                let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == screen.game.id);
+                let bindings = running.map(|s| &s.bindings).or(self.players_bindings.as_ref());
+                let gun = bindings.filter(|_| ctx.kind == romset::Cabinet::Gun).and_then(|b| {
+                    let players::wiring::PadEv::Down(button) = said else { return None };
+                    let mine = |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(h.id.into());
+                    players::wiring::gun_fire(b, button, mine, |t| self.joy.button(t))
+                });
+                let (all, done) = players::wiring::on_screen(
+                    screen,
+                    &mut self.shoulders,
+                    &mut self.who,
+                    h.id,
+                    said,
+                    named,
+                    gun,
+                    &ctx,
+                    at,
+                );
+                if let Some(done) = done {
+                    say_joined(&h.name, done);
+                }
+                if all {
+                    return;
+                }
+            }
+        }
+        // Named devices (wheels, pedals) are read by `joy` alone: no menu.
+        if named {
+            match h.said {
+                Some(players::wiring::PadEv::Here) => {
+                    println!("controller    connected: {} (not a gamepad: bind it)", h.name)
+                }
+                Some(players::wiring::PadEv::Gone) => {
+                    println!("controller    disconnected: {}", h.name);
+                    self.hub.forget(h.id);
+                }
+                _ => {}
+            }
+            return;
+        }
+        // Caps and sentences follow the pad last pressed or pushed well over.
+        if let Some(e) = h.input {
+            controls::note_pad_use(h.id.into(), e, &h.name, h.vendor);
+        }
+        match h.said {
+            Some(players::wiring::PadEv::Here) => println!("controller    connected: {}", h.name),
+            Some(players::wiring::PadEv::Gone) => {
+                println!("controller    disconnected: {}", h.name);
+                if let Some(f) = &mut self.ff {
+                    f.stop();
+                }
+                self.hub.forget(h.id);
+                controls::pad_gone(h.id.into());
+                if self.pad == Some(h.id) {
+                    self.pad = None;
+                }
+            }
+            _ => {}
+        }
+        // Its press answers which of two it is: neither the game's nor the menu's.
+        if h.input.is_some_and(|e| self.joy.who_pad(h.id.into(), e)) {
+            return;
+        }
+        // A pad the game's bindings name: its ordinary layout is off.
+        if self.hub.is_claimed(h.id) {
+            if let Some(e) = h.input {
+                let r = self.hub.claimed_event(h.id, e, self.pad, playing);
+                if r.took_over {
+                    self.pad = Some(h.id);
+                }
+                events.extend(r.forward.map(|e| (e, false, Src::Pad(h.id))));
+            }
+            return;
+        }
+        // Each pad has its own gate, and its buttons reach whoever's it
+        // is; the menus' sticks follow the pad in use (`padhub`).
+        if let Some(e) = h.input {
+            let r = self.hub.event(h.id, e, self.pad);
+            if r.took_over {
+                self.pad = Some(h.id);
+            }
+            events.extend(r.forward.map(|e| (e, false, Src::Pad(h.id))));
+        }
     }
 
     /// A pad's event while the settings screen waits for an input to bind:
@@ -7988,18 +8074,7 @@ impl Play {
                 key_cue = typed_cue(ctx);
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(lost) = lost.as_mut().filter(|_| !menu.open) {
-                    let pad_in_use = controls::pad_in_use();
-                    let shoulders = format!(
-                        "{} and {}",
-                        pad_in_use.name(romset::PadButton::LeftShoulder),
-                        pad_in_use.name(romset::PadButton::RightShoulder)
-                    );
-                    let now = Instant::now();
-                    lost_out = lost.ui(ctx, &presses(&pad), &shoulders, now);
-                    // Space takes a lost place for the mouse and keyboard.
-                    if !lost.guarded(now) && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-                        held.join(players::Who::Desk, players::presses::SPACE, &screen_seating.ctx(), now);
-                    }
+                    lost_out = box_frame(lost, held, ctx, &presses(&pad), &screen_seating.ctx(), Instant::now());
                 }
                 if let Some(f) = fade {
                     let painter =
@@ -8606,6 +8681,13 @@ impl Play {
             None => launcher::PlayersGoes::Play(set.to_string()),
         };
         self.show_players(game, link, goes);
+        // Play together asks who plays: just you opens setting, its places
+        // waiting.
+        let seating = self.players_seating();
+        if let Some(screen) = self.players.as_mut().filter(|_| !self.who.is_set(&seating.ctx())) {
+            self.who.start_setting();
+            screen.opened_setting = true;
+        }
     }
 
     /// Open it over the menu of the running game (to swap who plays P1, say).
@@ -8662,7 +8744,7 @@ impl Play {
             _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
         };
         self.players_bindings = Some(bindings);
-        self.who.end_setting();
+        self.who.cancel_setting();
         let pad_used = self.launcher.pad_used || self.menu.pad_used;
         self.players = Some(launcher::PlayersScreen::new(game, n, link.is_some(), goes, pad_used));
     }
@@ -9772,7 +9854,7 @@ impl Play {
         // Closed under the Players page (a pad's Start): the page goes too.
         if !open && self.menu.open {
             if self.players.take().is_some() {
-                self.who.end_setting();
+                self.who.cancel_setting();
                 self.who.save();
             }
             // (Over a game, closing it all from Controls leaves Players too;
@@ -9804,6 +9886,43 @@ impl Play {
         self.slot_cache = None;
         self.hold_back_inputs();
         self.menu.pad_used = false;
+    }
+
+    /// A key the menus and shortcuts left: the game's.
+    fn game_key(&mut self, code: KeyCode, pressed: bool, repeat: bool, to_menu: bool) {
+        // Pressed under the box over a lost controller, it is not the game's
+        // until let go, repeats and all.
+        if !pressed || self.lost.is_none() && !repeat {
+            self.held_back.remove(&code);
+        } else if self.lost.is_some() {
+            self.held_back.insert(code);
+        }
+        if self.held_back.contains(&code) {
+            return;
+        }
+        if self.menu.open || to_menu {
+            return;
+        }
+        if pressed {
+            if !repeat {
+                self.who.press(players::Who::Desk, Instant::now());
+            }
+            self.keys.insert(code);
+            self.taps.key_press(code);
+        } else {
+            self.keys.remove(&code);
+        }
+    }
+
+    /// A mouse button the menus left (0 left, 1 right): the game's.
+    fn game_button(&mut self, i: usize, pressed: bool) {
+        if pressed && self.lost.is_some() {
+            return;
+        }
+        self.mouse_buttons[i] = pressed;
+        if pressed {
+            self.who.click(Instant::now());
+        }
     }
 
     /// Keys held would stay pressed otherwise; the pad's Start and Select are
@@ -11202,18 +11321,7 @@ impl ApplicationHandler<Wake> for Play {
                         _ => {}
                     }
                 }
-                if self.menu.open || to_menu {
-                    return;
-                }
-                if pressed {
-                    if !event.repeat {
-                        self.who.press(players::Who::Desk, Instant::now());
-                    }
-                    self.keys.insert(code);
-                    self.taps.key_press(code);
-                } else {
-                    self.keys.remove(&code);
-                }
+                self.game_key(code, pressed, event.repeat, to_menu);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = Some((position.x, position.y));
@@ -11231,10 +11339,7 @@ impl ApplicationHandler<Wake> for Play {
                     MouseButton::Right => 1,
                     _ => return,
                 };
-                self.mouse_buttons[i] = state == ElementState::Pressed;
-                if state == ElementState::Pressed {
-                    self.who.click(Instant::now());
-                }
+                self.game_button(i, state == ElementState::Pressed);
             }
             WindowEvent::RedrawRequested if self.opts.fast => {}
             WindowEvent::RedrawRequested => {
@@ -11315,6 +11420,8 @@ impl Play {
             taps: controls::Taps::default(),
             hub: padhub::PadHub::default(),
             gilrs,
+            #[cfg(test)]
+            fake_pads: Vec::new(),
             joy,
             joy_replay,
             ff_main,
@@ -11338,6 +11445,7 @@ impl Play {
             players: None,
             players_held: None,
             lost: None,
+            held_back: Default::default(),
             waived: Vec::new(),
             players_bindings: None,
             epoch: Instant::now(),
@@ -13534,6 +13642,313 @@ mod lost_controller_tests {
 
     fn gone(play: &Play) -> Option<Vec<usize>> {
         play.lost.as_ref().map(|l| l.players.clone())
+    }
+
+    /// Controller `n` says `said`, heard by `poll_pads`; `ago`: how long since.
+    fn hears(play: &mut Play, n: usize, said: PadEv, named: bool, ago: Duration) {
+        let name = format!("Pad {n}");
+        let new = said == PadEv::Here || !play.who.knows(pad(n));
+        let input = match said {
+            PadEv::Down(b) => Some(pad::Event::Pressed(b)),
+            PadEv::Up(b) => Some(pad::Event::Released(b)),
+            _ => None,
+        };
+        let key = PadKey { uuid: name.clone(), name: name.clone(), serial: None, place: None };
+        play.fake_pads.push(Heard {
+            id: pad(n),
+            said: Some(said),
+            input,
+            named,
+            at: Instant::now().checked_sub(ago).unwrap(),
+            name,
+            vendor: None,
+            key: new.then(|| (key, "Wired".to_string())),
+        });
+        play.poll_pads();
+    }
+
+    fn hear(play: &mut Play, n: usize, said: PadEv) {
+        hears(play, n, said, false, Duration::ZERO);
+    }
+
+    fn press(play: &mut Play, n: usize, b: gilrs::Button) {
+        hear(play, n, PadEv::Down(b));
+    }
+
+    fn lift(play: &mut Play, n: usize, b: gilrs::Button) {
+        hear(play, n, PadEv::Up(b));
+    }
+
+    /// Both shoulders of controller `n` held long enough to join.
+    fn shoulders(play: &mut Play, n: usize) {
+        let ago = Duration::from_secs(2) + Duration::from_millis(200 * n as u64);
+        // (A box takes no join in its first second.)
+        if let Some(lost) = &mut play.lost {
+            lost.age();
+        }
+        for b in [gilrs::Button::LeftTrigger, gilrs::Button::RightTrigger] {
+            hears(play, n, PadEv::Down(b), false, ago);
+        }
+        play.poll_pads();
+        for b in [gilrs::Button::LeftTrigger, gilrs::Button::RightTrigger] {
+            lift(play, n, b);
+        }
+    }
+
+    /// `set` running, with these pads there and set as players in this order.
+    fn running(set: &str, pads: &[usize], change: impl FnOnce(&mut Options)) -> Option<Play> {
+        let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        if !rom.join(set).exists() && !rom.join(format!("{set}.zip")).exists() {
+            eprintln!("skipped: no {set} in {}", rom.display());
+            return None;
+        }
+        let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        joy.no_write = true;
+        let mut settings = Settings::for_test();
+        settings.rom = rom;
+        let mut opts = default_options();
+        opts.sound = false;
+        change(&mut opts);
+        let mut play = Play::new(opts, settings, None, joy, false, None);
+        play.who = players::Players::default();
+        play.launcher.open = false;
+        play.start_game_n(set, library::Start::New, 0);
+        assert!(play.session.is_some(), "it starts");
+        // (A first press would only skip it.)
+        play.splash.skip();
+        play.who.start_setting();
+        for &n in pads {
+            hear(&mut play, n, PadEv::Here);
+        }
+        for &n in pads {
+            let seating = play.seating();
+            let at = Instant::now() + Duration::from_secs(n as u64);
+            play.who.join(Who::Pad(pad(n)), players::presses::SHOULDERS, &seating.ctx(), at);
+        }
+        play.who.end_setting();
+        play.poll_pads();
+        assert!(play.lost.is_none(), "everyone is here");
+        Some(play)
+    }
+
+    /// Past the box's deaf second, a frame of it with what the pads gave the
+    /// menus, and what was answered done.
+    fn answers(play: &mut Play, ctx: &egui::Context) -> Option<lost::Answer> {
+        let seating = play.seating();
+        let later = Instant::now() + Duration::from_secs(2);
+        let navs = presses(&std::mem::take(&mut play.navs));
+        let mut out = None;
+        // (A move and a press a frame apart, as they are pressed.)
+        let each = navs.chunks(1).flat_map(|n| [n, &[]]);
+        for navs in std::iter::once(&[][..]).chain(each) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                ..Default::default()
+            };
+            let lost = play.lost.as_mut()?;
+            let who = &mut play.who;
+            let mut full = ctx.run_ui(input, |ui| {
+                out = out.or(box_frame(lost, who, ui.ctx(), navs, &seating.ctx(), later));
+            });
+            full.textures_delta.clear();
+        }
+        if let Some(out) = out {
+            play.lost_answer(out);
+        }
+        out
+    }
+
+    /// Frames run as the window's redraws would, to `to` or past it.
+    fn run_to(play: &mut Play, to: u64) {
+        for _ in 0..to {
+            play.poll_pads();
+            if play.session.as_ref().unwrap().machine.frames >= to {
+                return;
+            }
+            play.emulate().expect("it runs");
+        }
+        panic!("stuck at frame {}", play.session.as_ref().unwrap().machine.frames);
+    }
+
+    fn at(play: &mut Play) -> (u64, u64) {
+        let s = play.session.as_mut().unwrap();
+        (s.machine.frames, s.machine.bus.state_hash())
+    }
+
+    /// A recorded run in which a controller is lost under the box and another
+    /// takes its place plays back to the same state.
+    #[test]
+    fn a_recording_with_a_controller_lost_and_replaced_plays_back_the_same() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../out/scratch/lost-rec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = dir.join("lost").display().to_string();
+        let Some(mut p) = running("vf2", &[1], |o| {
+            o.record = Some(Some(name.clone()));
+            o.fast = true;
+        }) else {
+            return;
+        };
+        let ctx = crate::kit::gallery::context(egui::vec2(1280.0, 720.0));
+        // The keyboard is player 1, so its keys are in the recording, and the
+        // pad player 2.
+        p.who.start_setting();
+        let seating = p.seating();
+        p.who.join(Who::Desk, players::presses::SPACE, &seating.ctx(), Instant::now() + Duration::from_secs(9));
+        p.who.join(
+            Who::Pad(pad(1)),
+            players::presses::SHOULDERS,
+            &seating.ctx(),
+            Instant::now() + Duration::from_secs(11),
+        );
+        p.who.end_setting();
+        let coins = |p: &mut Play, from: u64| {
+            for (i, key) in [KeyCode::Digit5, KeyCode::Digit1].into_iter().enumerate() {
+                p.game_key(key, true, false, false);
+                run_to(p, from + 60 * (i as u64 + 1));
+                p.game_key(key, false, false, false);
+            }
+        };
+        coins(&mut p, 0);
+        hear(&mut p, 1, PadEv::Gone);
+        assert_eq!(gone(&p), Some(vec![1]));
+        let stopped = at(&mut p);
+        for _ in 0..20 {
+            p.emulate().expect("it waits");
+        }
+        assert_eq!(at(&mut p), stopped, "no frames under the box");
+        hear(&mut p, 3, PadEv::Here);
+        shoulders(&mut p, 3);
+        press(&mut p, 3, gilrs::Button::South);
+        lift(&mut p, 3, gilrs::Button::South);
+        p.navs.clear();
+        press(&mut p, 3, gilrs::Button::South);
+        assert_eq!(answers(&mut p, &ctx), Some(lost::Answer::Resume));
+        lift(&mut p, 3, gilrs::Button::South);
+        coins(&mut p, stopped.0);
+        run_to(&mut p, 400);
+        let end = at(&mut p);
+        let path = p.rec.as_ref().expect("recording").path();
+        p.leave_game();
+
+        let mut q = running("vf2", &[], |o| o.fast = true).unwrap();
+        q.leave_game();
+        q.launcher.open = false;
+        q.live = Some(live::Live::open(&path, live::Timing::Frame).unwrap_or_else(|e| panic!("{e}")));
+        q.start_game_n("vf2", library::Start::New, 0);
+        q.live_begin();
+        run_to(&mut q, end.0);
+        assert!(!q.live.as_ref().unwrap().failed, "a hash on the way differs");
+        assert_eq!(at(&mut q), end);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_one_player_game_shows_the_box_too() {
+        let Some(mut p) = running("daytona", &[1], |_| {}) else { return };
+        hear(&mut p, 1, PadEv::Gone);
+        assert_eq!(gone(&p), Some(vec![0]));
+    }
+
+    #[test]
+    fn what_answers_the_box_never_reaches_the_game() {
+        use gilrs::Button as B;
+        let Some(mut p) = running("vf2", &[1, 2], |_| {}) else { return };
+        let ctx = crate::kit::gallery::context(egui::vec2(1280.0, 720.0));
+        hear(&mut p, 2, PadEv::Gone);
+        for b in [B::DPadRight, B::South] {
+            press(&mut p, 1, b);
+        }
+        assert_eq!(answers(&mut p, &ctx), Some(lost::Answer::PlayOn));
+        assert!(p.hub.gate_mut(pad(1)).keeps(B::South), "A is kept until let go");
+        lift(&mut p, 1, B::South);
+        assert!(!p.hub.gate_mut(pad(1)).keeps(B::South));
+
+        // Keys and clicks, held over the answer and repeating after it.
+        hear(&mut p, 2, PadEv::Here);
+        p.waived.clear();
+        p.who.start_setting();
+        for n in [1, 2] {
+            let seating = p.seating();
+            let at = Instant::now() + Duration::from_secs(n as u64);
+            p.who.join(Who::Pad(pad(n)), players::presses::SHOULDERS, &seating.ctx(), at);
+        }
+        p.who.end_setting();
+        p.watch_players(Instant::now());
+        hear(&mut p, 2, PadEv::Gone);
+        assert!(p.lost.is_some());
+        p.game_key(KeyCode::Enter, true, false, false);
+        p.game_button(0, true);
+        assert!(p.keys.is_empty() && p.mouse_buttons == [false; 2], "nothing under the box");
+        p.lost_answer(lost::Answer::PlayOn);
+        p.game_key(KeyCode::Enter, true, true, false);
+        assert!(p.keys.is_empty(), "a held key's repeat");
+        p.game_key(KeyCode::Enter, false, false, false);
+        p.game_key(KeyCode::Enter, true, false, false);
+        assert!(p.keys.contains(&KeyCode::Enter), "pressed afresh it is the game's");
+    }
+
+    #[test]
+    fn a_run_nobody_sits_at_has_no_box() {
+        let Some(mut p) = running("vf2", &[1, 2], |o| o.frames = Some(100)) else { return };
+        hear(&mut p, 2, PadEv::Gone);
+        assert!(p.lost.is_none());
+    }
+
+    #[test]
+    fn leaving_setting_any_way_but_done_puts_the_setup_back() {
+        let Some(mut p) = running("vf2", &[1, 2], |_| {}) else { return };
+        p.set_menu(true);
+        p.open_players_in_game();
+        p.who.start_setting();
+        p.who.start_again();
+        shoulders(&mut p, 1);
+        assert_eq!(p.who.count_in(&p.seating().ctx()), 1, "one joined");
+        // Guide closes it all, halfway.
+        press(&mut p, 1, gilrs::Button::Mode);
+        assert!(!p.menu.open && p.players.is_none());
+        assert_eq!(p.who.count_in(&p.seating().ctx()), 2, "as before");
+    }
+
+    #[test]
+    fn play_together_opens_players_setting() {
+        let Some(mut p) = running("vf2", &[], |_| {}) else { return };
+        p.leave_game();
+        p.launcher.open = true;
+        p.open_players("vf2", None);
+        assert!(p.who.setting());
+        assert_eq!(p.players.as_ref().map(|s| s.n), Some(2), "two places waiting");
+    }
+
+    #[test]
+    fn a_join_on_the_box_counts_only_while_somebody_is_missing() {
+        let Some(mut p) = running("vf2", &[1], |_| {}) else { return };
+        hear(&mut p, 1, PadEv::Gone);
+        hear(&mut p, 1, PadEv::Here);
+        assert_eq!(gone(&p), Some(vec![]), "back, the box still up");
+        hear(&mut p, 3, PadEv::Here);
+        shoulders(&mut p, 3);
+        assert_eq!(p.who.seat(Who::Pad(pad(3)), &p.seating().ctx()), None);
+    }
+
+    #[test]
+    fn a_wheel_answers_the_box() {
+        use gilrs::Button as B;
+        let Some(mut p) = running("daytona", &[1], |_| {}) else { return };
+        let ctx = crate::kit::gallery::context(egui::vec2(1280.0, 720.0));
+        hear(&mut p, 1, PadEv::Gone);
+        hear(&mut p, 1, PadEv::Here);
+        // A wheel (read as a named device) that is nobody's: any button.
+        hears(&mut p, 5, PadEv::Here, true, Duration::ZERO);
+        hears(&mut p, 5, PadEv::Down(B::South), true, Duration::ZERO);
+        assert_eq!(answers(&mut p, &ctx), Some(lost::Answer::Resume));
+        // Its paddle moves to the other button.
+        hear(&mut p, 1, PadEv::Gone);
+        hears(&mut p, 1, PadEv::Here, false, Duration::ZERO);
+        p.watch_players(Instant::now());
+        hears(&mut p, 5, PadEv::Down(B::LeftTrigger), true, Duration::ZERO);
+        hears(&mut p, 5, PadEv::Down(B::South), true, Duration::ZERO);
+        assert_eq!(answers(&mut p, &ctx), Some(lost::Answer::Players));
     }
 
     /// One scenario after another on one game, which takes a while to start.

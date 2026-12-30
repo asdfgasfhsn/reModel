@@ -55,6 +55,12 @@ impl LostBox {
         }
     }
 
+    /// As if it had been up a while.
+    #[cfg(test)]
+    pub fn age(&mut self) {
+        self.since = self.since.checked_sub(GUARD * 2).unwrap_or(self.since);
+    }
+
     pub fn guarded(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.since) < GUARD
     }
@@ -100,9 +106,11 @@ impl LostBox {
         let deaf = self.guarded(now);
         if deaf {
             // (What is pressed meanwhile is not kept for later.)
-            ctx.input_mut(|i| {
-                i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::PointerButton { .. }))
-            });
+            // (Let go is let through, or egui would hold it down.)
+            let press = |e: &egui::Event| {
+                matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. })
+            };
+            ctx.input_mut(|i| i.events.retain(|e| !press(e)));
             ctx.request_repaint_after(GUARD);
         }
         let pad: Vec<(Nav, bool)> = if deaf { Vec::new() } else { navs.iter().map(|&n| (n, false)).collect() };

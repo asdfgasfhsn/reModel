@@ -1043,6 +1043,14 @@ impl Launcher {
         self.newcomer.as_ref().filter(live).map(|n| &n.0)
     }
 
+    /// Whether View does nothing here: at home, with no game to join or link
+    /// and nothing over it. (On a page or a panel it is Back.)
+    fn view_free(&self, view: &View) -> bool {
+        let links = self.cur.is_some_and(|c| crate::link::title_links(c.id));
+        let over = view.menu_open || self.net_page.is_some() || self.page.is_some();
+        !over && !self.together && !links && self.lan_hosts.is_empty()
+    }
+
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
     /// the keyboard's and mouse's are read here.
     pub fn ui(&mut self, ctx: &egui::Context, navs: Vec<Nav>, view: &View) -> Vec<Action> {
@@ -1078,9 +1086,10 @@ impl Launcher {
         // The menu and the network panel take the input; the page behind
         // gets none.
         let blocked = view.menu_open || self.net_page.is_some();
-        // While a new controller is told of, View takes its button.
+        // While a new controller is told of, View takes its button where it has
+        // no job of its own.
         let mut players = false;
-        let all: Vec<Nav> = match self.newcomer().is_some() && !blocked && all.contains(&Nav::View) {
+        let all: Vec<Nav> = match self.newcomer().is_some() && self.view_free(view) && all.contains(&Nav::View) {
             true => {
                 players = true;
                 all.into_iter().filter(|&n| n != Nav::View).collect()

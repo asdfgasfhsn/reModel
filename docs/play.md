@@ -2250,7 +2250,7 @@ touch.
 
 **Play together** is there only for some games. For a game with a second
 player's controls on one cabinet (Virtua Fighter 2, Dead or Alive, the
-light-gun games, ...) it opens the Players page. For a title that links (the
+light-gun games, ...) it opens the Players page, setting who plays. For a title that links (the
 Link play games below) it opens a list:
 
 - "On this screen" with 2, 3 or 4 players (each opens the Players screen for that
@@ -2872,10 +2872,11 @@ card, **Buttons** (**Wheel and pedals** for a wheel in a driving game) opens
 Controls on that device's tab, and Back returns to the card.
 
 **Notes.** A controller connected while reModel runs, and nobody's, is named
-once: in the launcher with a **Players** button (View on a pad), in a game by a
+once: in the launcher with a **Players** button (Ctrl+Z, or View on the home
+screen where View has nothing else to do), in a game by a
 corner notice (not in a one player game with just you). A game that starts with
-players set or kept says who plays ("Players: 1 mouse and keyboard, 2
-DualShock 4. Kept for light gun games.").
+players set or kept says who plays ("Player 1: mouse and keyboard.
+Player 2: DualShock 4. Kept for light gun games.").
 
 The **Players screen** has the settings screen's bar ("Players", the game at
 the right), a line saying where things stand, a card per player, the devices

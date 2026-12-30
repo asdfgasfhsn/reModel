@@ -2,7 +2,7 @@
 //! loop hands each event here, so what it does is tested without a device.
 
 use super::{presses, Ctx, PadKey, Players, Shoulders, Who};
-use crate::launcher::PlayersScreen;
+use crate::launcher::{Nav, PlayersScreen};
 use gilrs::Button;
 use romset::bindings::joy::{Element, JoyToken};
 use romset::bindings::{Bindings, Slot};
@@ -52,9 +52,7 @@ pub fn seen<I: Copy + PartialEq>(
     if ev == PadEv::Gone {
         let before = who.missing(ctx);
         who.unplug(id);
-        let lost = who.missing(ctx).into_iter().filter(|p| !before.contains(p)).collect();
-        who.fall_back(ctx);
-        return lost;
+        return who.missing(ctx).into_iter().filter(|p| !before.contains(p)).collect();
     }
     if ev == PadEv::Here || !who.knows(id) {
         let (key, detail) = describe();
@@ -90,6 +88,30 @@ pub fn gun_fire(
     (!tokens.is_empty()).then(|| tokens.iter().any(fired))
 }
 
+/// Which way a wheel's press moves a box's focus: its paddles (`bindings`'
+/// gear down and up, or what it calls its shoulders) left and right, any other
+/// button (None) pressing what is lit. `mine`, `down`: as for [`gun_fire`].
+pub fn wheel_move(
+    bindings: &Bindings,
+    button: Button,
+    mine: impl Fn(&JoyToken) -> bool,
+    down: impl Fn(&JoyToken) -> bool,
+) -> Option<Nav> {
+    let c = bindings.controls();
+    let held = |name: &str| {
+        let buttons = c.buttons.iter().enumerate().filter(|(_, b)| b.name == name);
+        buttons.flat_map(|(i, _)| bindings.joy_for(Slot::Button(i))).any(|t| mine(t) && down(t))
+    };
+    let shift = c.shifter.as_ref();
+    match button {
+        Button::LeftTrigger | Button::DPadLeft => Some(Nav::Left),
+        Button::RightTrigger | Button::DPadRight => Some(Nav::Right),
+        _ if shift.is_some_and(|s| held(s.down)) => Some(Nav::Left),
+        _ if shift.is_some_and(|s| held(s.up)) => Some(Nav::Right),
+        _ => None,
+    }
+}
+
 /// What `ev` of controller `id` does towards joining (`seated`: it is in).
 /// Returns whether that was all it did, and the press it joins by at once: a
 /// gun's fire button (`gun`: [`gun_fire`]), or a wheel's any button; the two
@@ -120,11 +142,11 @@ pub fn join_press<I: Copy + PartialEq>(
         }
         // A gun read as a pad may have no two shoulders, and fire by an axis:
         // in a gun game Start held joins too. In, its Start is the screen's.
-        PadEv::Down(Button::Start) if !named && kind == Cabinet::Gun && !seated => {
+        PadEv::Down(Button::Start) if (!named || gun.is_some()) && kind == Cabinet::Gun && !seated => {
             shoulders.start(id, true, now);
             (true, None)
         }
-        PadEv::Up(Button::Start) if !named => {
+        PadEv::Up(Button::Start) => {
             shoulders.start(id, false, now);
             (false, None)
         }

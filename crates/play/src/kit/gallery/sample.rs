@@ -951,7 +951,7 @@ fn players() -> Vec<Scene> {
     // The corner notices of a game, as the menu words them.
     for (name, text) in [
         ("players-notice-new-controller", "New controller: DualSense. For a second player, pause and choose Players."),
-        ("players-notice-start", "Players: 1 mouse and keyboard, 2 DualShock 4. Kept for light gun games."),
+        ("players-notice-start", "Player 1: mouse and keyboard. Player 2: DualShock 4. Kept for light gun games."),
     ] {
         let mut s = scene(name, Layout::Under);
         s.toasts = vec![Toast { id: name.into(), word: String::new(), text: text.into(), button: None }];

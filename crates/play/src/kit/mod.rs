@@ -802,6 +802,9 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
     let pressable = |t: &&(Toast, f64)| matches!(t.0.button.as_deref(), Some(hints::UNDO | hints::PLAYERS));
     let offer = cx.st.toasts.iter().find(pressable).and_then(|t| t.0.button.clone());
+    // (A pad's View is Back where a kit screen takes it: only the keys reach
+    // Players.)
+    let offer = offer.filter(|w| !(w == hints::PLAYERS && cx.st.source == Source::Pad));
     // (The dock's tab line names what View takes back.)
     let dock = matches!(layout, Layout::Dock(_));
     if let Some(word) = offer.filter(|_| !dock && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none())

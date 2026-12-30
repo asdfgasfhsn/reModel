@@ -650,4 +650,24 @@ mod toast_width_tests {
         let r = ctx.memory(|m| m.area_rect(egui::Id::unique("toasts"))).expect("drawn");
         assert!(r.right() <= size.x && r.height() > 50.0, "{r:?}");
     }
+
+    /// The line a game starting says of four players stays inside the window.
+    #[test]
+    fn a_long_start_line_wraps_inside_the_window() {
+        let name = "8BitDo Ultimate 2C Wireless Controller for Windows and Android";
+        let line: Vec<String> = (1..=4).map(|p| format!("Player {p}: {name}.")).collect();
+        for size in [egui::vec2(1280.0, 720.0), egui::vec2(900.0, 1600.0)] {
+            let ctx = crate::kit::gallery::context(size);
+            let mut toasts = Toasts::default();
+            toasts.push(Level::Ok, line.join(" "));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                let mut full = ctx.run_ui(input, |ui| toasts.show(ui.ctx()));
+                full.textures_delta.clear();
+            }
+            let at = ctx.memory(|m| m.area_rect(egui::Id::unique("toasts"))).expect("drawn");
+            assert!(screen.contains_rect(at), "{size:?}: {at:?}");
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! The rules of who plays, without a controller, a window or a file.
 
 use super::*;
+use crate::players::Shoulders;
 
 const DESK: Who<u32> = Who::Desk;
 
@@ -679,7 +680,7 @@ fn a_setup_for_two_does_not_silence_a_one_player_game() {
     // Player 1's controller gone, in a one-player game.
     join(&mut m, &mut t, pad(1), &two);
     m.unplug(1);
-    m.fall_back(&one);
+    m.play_on(&one);
     assert_eq!(who(&m, &one, &[DESK, pad(2)]), [Some(0); 2]);
     assert_eq!(m.begin_game(&one), Some("a".to_string()));
     // Nobody set for this game has a device here: just you.
@@ -980,6 +981,8 @@ mod as_the_player_does_it {
         let t = r.t;
         r.join(1, t);
         r.say(1, PadEv::Gone, &one, t);
+        // ("Play on without" at the box.)
+        r.m.play_on(&one);
         assert_eq!(r.who(&one, &[10]), [Some(0)]);
         r.plug(1, &one);
         assert_eq!(r.who(&one, &[10, 1]), [Some(0), Some(0)]);
@@ -996,6 +999,8 @@ mod as_the_player_does_it {
         let t = r.t;
         r.m.join(pad(1), presses::SPACE, &together, t);
         r.say(1, PadEv::Gone, &one, t);
+        assert_eq!(r.m.lost_now(&one), [0]);
+        r.m.play_on(&one);
         assert_eq!(r.who(&one, &[10]), [Some(0)]);
     }
 
@@ -1133,7 +1138,9 @@ fn the_row_names_your_device_while_it_is_just_you() {
 fn a_new_controller_is_news_once_and_never_a_players() {
     let (mut m, c, mut t) = (with(&[(1, "a", 1)]), of(Cabinet::Gun, 2), Clock::new());
     m.settle_arrivals();
-    let news = |m: &mut Players<u32>| m.arrivals().into_iter().map(|d| d.name).collect::<Vec<_>>();
+    let news = |m: &mut Players<u32>| {
+        m.arrivals(Instant::now() + std::time::Duration::from_secs(10)).into_iter().map(|d| d.name).collect::<Vec<_>>()
+    };
     assert!(!m.has_arrivals());
     plug(&mut m, 2, "b", 2);
     assert_eq!(news(&mut m), ["b"]);
@@ -1171,11 +1178,63 @@ fn the_start_line_says_who_plays_unless_it_is_just_you() {
     assert_eq!(m.start_line(&c), None);
     join(&mut m, &mut t, DESK, &c);
     join(&mut m, &mut t, pad(1), &c);
-    assert_eq!(m.start_line(&c).unwrap(), "Players: 1 mouse and keyboard, 2 DualShock 4.");
+    assert_eq!(m.start_line(&c).unwrap(), "Player 1: mouse and keyboard. Player 2: DualShock 4.");
     m.keep(Some(Scope::Kind), &c);
     assert!(m.is_from_kept(&c));
-    let kept = "Players: 1 mouse and keyboard, 2 DualShock 4. Kept for light gun games.";
+    let kept = "Player 1: mouse and keyboard. Player 2: DualShock 4. Kept for light gun games.";
     assert_eq!(m.start_line(&c).unwrap(), kept);
     m.unplug(1);
     assert_eq!(m.start_line(&c), None, "the box says it");
+}
+
+/// A pad seen twice (beside a virtual one) is told of once, and one moved to
+/// another port not at all.
+#[test]
+fn a_doubled_pad_is_one_note_and_a_moved_one_none() {
+    let mut m = with(&[(1, "a", 1)]);
+    m.settle_arrivals();
+    let now = Instant::now();
+    let later = |ms| now + std::time::Duration::from_millis(ms);
+    plug(&mut m, 2, "b", 2);
+    plug(&mut m, 3, "virtual", 3);
+    assert_eq!(m.arrivals(now).len(), 1);
+    plug(&mut m, 4, "c", 4);
+    assert_eq!(m.arrivals(later(400)).len(), 0, "within a second of it");
+    plug(&mut m, 5, "d", 5);
+    assert_eq!(m.arrivals(later(3000)).len(), 1);
+    m.unplug(2);
+    plug(&mut m, 6, "b", 9);
+    assert_eq!(m.arrivals(later(6000)).len(), 0, "the same one, on another port");
+    // A second of a model, beside the first, is news.
+    plug(&mut m, 7, "d", 11);
+    assert_eq!(m.arrivals(later(9000)).len(), 1);
+}
+
+/// A gun read as a named device that fires by an axis joins by Start held.
+#[test]
+fn a_named_gun_joins_by_start_held() {
+    use crate::players::wiring::{join_press, PadEv};
+    let mut shoulders = Shoulders::default();
+    let now = Instant::now();
+    let start = gilrs::Button::Start;
+    let (all, _) = join_press(&mut shoulders, 1, PadEv::Down(start), true, Some(false), Cabinet::Gun, false, now);
+    assert!(all);
+    assert_eq!(shoulders.due(now + std::time::Duration::from_secs(2)).len(), 1);
+    join_press(&mut shoulders, 1, PadEv::Down(start), true, Some(false), Cabinet::Gun, false, now);
+    join_press(&mut shoulders, 1, PadEv::Up(start), true, None, Cabinet::Gun, false, now);
+    assert_eq!(shoulders.due(now + std::time::Duration::from_secs(4)).len(), 0, "let go");
+}
+
+/// Set again, or Start again, and left with one in: the setup from before.
+#[test]
+fn backing_out_of_setting_puts_the_setup_back() {
+    let (mut m, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), Clock::new());
+    let c = of(Cabinet::Gun, 2);
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.start_setting();
+    m.start_again();
+    join(&mut m, &mut t, pad(2), &c);
+    assert!(m.cancel_setting());
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
 }

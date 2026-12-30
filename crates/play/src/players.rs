@@ -255,7 +255,9 @@ pub struct Players<I> {
     /// It was so when the game started, which was said then.
     absent: bool,
     /// While who plays is being set: what was set before, to go back to.
-    setting: Option<Option<Lineup<I>>>,
+    setting: Option<(Option<Lineup<I>>, bool)>,
+    /// When a new controller was last told of: those just after are it too.
+    noted: Option<Instant>,
     /// The mouse and keyboard are kept out (`--link-keyboard off`).
     desk_off: bool,
     /// Devices by when they were last used on purpose, the latest last.
@@ -290,6 +292,7 @@ impl<I> Default for Players<I> {
             anyone: false,
             absent: false,
             setting: None,
+            noted: None,
             desk_off: false,
             recent: Vec::new(),
             used: Vec::new(),
@@ -322,8 +325,16 @@ impl<I: Copy + PartialEq> Players<I> {
             match self.live.iter_mut().find(|l| l.id == id) {
                 Some(l) => (l.detail, l.named) = (detail, named),
                 None => {
+                    // (On another port it is the one seen before, unless
+                    // that one is still here.)
+                    let known = self.seen.iter().any(|k| {
+                        let same = k.like(&key) && k.serial == key.serial;
+                        same && (k.serial.is_some() || k.place == key.place || !self.live.iter().any(|l| l.key == *k))
+                    });
                     if !self.seen.contains(&key) {
                         self.seen.push(key.clone());
+                    }
+                    if !known {
                         self.arrived.push(id);
                     }
                     self.live.push(Live { id, key, detail, named });
@@ -348,11 +359,20 @@ impl<I: Copy + PartialEq> Players<I> {
 
     /// The new controllers, each told of once: never one that is a player's,
     /// set or kept, and never one already unplugged again.
-    pub fn arrivals(&mut self) -> Vec<Device<I>> {
+    pub fn arrivals(&mut self, now: Instant) -> Vec<Device<I>> {
         let arrived = std::mem::take(&mut self.arrived);
         let theirs: Vec<I> = self.alts().filter_map(|a| a.id).collect();
         let new = |d: &Device<I>| arrived.contains(&d.id) && !theirs.contains(&d.id);
-        self.connected().into_iter().filter(new).collect()
+        let mut out: Vec<Device<I>> = self.connected().into_iter().filter(new).collect();
+        // (A pad seen twice comes as two at once: one note.)
+        if self.noted.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1)) {
+            out.clear();
+        }
+        out.truncate(1);
+        if !out.is_empty() {
+            self.noted = Some(now);
+        }
+        out
     }
 
     /// What a game says of a new controller, if it is worth saying: with one
@@ -488,16 +508,6 @@ impl<I: Copy + PartialEq> Players<I> {
     /// Those in force now.
     fn lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
         self.set_lineup(ctx)
-    }
-
-    /// A controller has gone from a running game. A one-player game has no
-    /// screen to set it right on, so without the whole of its player's devices
-    /// everything plays it from here on, until the next game.
-    pub fn fall_back(&mut self, ctx: &Ctx<I>) {
-        let short = |l: &Lineup<I>| !l[0].as_ref().is_some_and(Player::whole);
-        if ctx.players == 1 && self.set_lineup(ctx).is_some_and(short) {
-            self.anyone = true;
-        }
     }
 
     /// The game is over: what it fell back to ends with it.
@@ -669,7 +679,7 @@ impl<I: Copy + PartialEq> Players<I> {
     /// Empty the players and wait for presses. Again, from the start.
     pub fn start_setting(&mut self) {
         if self.setting.is_none() {
-            self.setting = Some(self.session.clone());
+            self.setting = Some((self.session.clone(), self.anyone));
         }
         self.start_again();
     }
@@ -683,16 +693,11 @@ impl<I: Copy + PartialEq> Players<I> {
         self.setting = None;
     }
 
-    /// Backed out: with nobody in yet, as it was before. True if so.
+    /// Left any way but Done: as it was before. True if it was setting.
     pub fn cancel_setting(&mut self) -> bool {
-        let nobody = self.session.as_ref().is_some_and(|l| !anyone_in(l));
-        match self.setting.take() {
-            Some(before) if nobody => {
-                self.session = before;
-                true
-            }
-            _ => false,
-        }
+        let Some((session, anyone)) = self.setting.take() else { return false };
+        (self.session, self.anyone) = (session, anyone);
+        true
     }
 
     /// `who` asked to play (both shoulders, Space, a click, a trigger, a wheel
@@ -1003,7 +1008,7 @@ impl<I: Copy + PartialEq> Players<I> {
         let player = |p: usize| {
             let name = self.describe(p, ctx)?.0;
             let name = if name == "Mouse and keyboard" { "mouse and keyboard".into() } else { name };
-            Some(format!("{} {name}", p + 1))
+            Some(format!("Player {}: {name}.", p + 1))
         };
         let who: Vec<String> = (0..ctx.players.min(MAX)).filter_map(player).collect();
         let kept = match self.kept_as(ctx) {
@@ -1011,7 +1016,7 @@ impl<I: Copy + PartialEq> Players<I> {
             Some(Scope::Every) => " Kept for every game.".into(),
             None => String::new(),
         };
-        Some(format!("Players: {}.{kept}", who.join(", ")))
+        Some(format!("{}{kept}", who.join(" ")))
     }
 
     /// What applies here comes from a kept setup, not from this run.
