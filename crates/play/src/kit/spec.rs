@@ -838,6 +838,8 @@ pub struct Question {
     pub buttons: [String; 2],
     /// The one focus starts on.
     pub safe: usize,
+    /// Back does nothing here, so no hint offers it: it takes a button.
+    pub stays: bool,
 }
 
 /// Something that happened and needs no answer. It starts with a word that

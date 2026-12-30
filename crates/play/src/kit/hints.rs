@@ -146,7 +146,9 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Some(Over::Question(q)) => {
             h.push(hint(vec![Cap::Arrows], "Button", Some(Press::Right), Rank::Normal));
             h.push(one(Press::Accept, "Choose", Rank::Normal));
-            h.push(back(if q.close.is_empty() { "Cancel" } else { &q.buttons[1 - q.safe.min(1)] }));
+            if !q.stays {
+                h.push(back(if q.close.is_empty() { "Cancel" } else { &q.buttons[1 - q.safe.min(1)] }));
+            }
             return out;
         }
         Some(Over::List(list)) => {

@@ -89,6 +89,7 @@ impl LostBox {
             sentence,
             buttons: ["Players".into(), other],
             safe: usize::from(!gone),
+            stays: true,
             ..Default::default()
         };
         Screen { layout: Layout::Under, over: Some(Over::Question(question)) }
@@ -167,6 +168,7 @@ mod tests {
         r.frame(&[]);
         assert!(r.b.kit.painted_part("Player 2's controller has gone"));
         assert!(r.b.kit.painted("Players") && r.b.kit.painted("Play on without player 2"));
+        assert!(!r.b.kit.painted("Cancel"), "B does nothing, so no hint offers it");
         assert_eq!(r.press(Nav::Accept), None);
         r.after(0.9);
         assert_eq!(r.press(Nav::Accept), None);

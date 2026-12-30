@@ -244,6 +244,7 @@ fn welcome() -> Question {
         close: "The look is a matter of taste: set it now, or later in Settings.".into(),
         buttons: ["Choose the look".into(), "Skip".into()],
         safe: 0,
+        stays: false,
     }
 }
 
