@@ -214,6 +214,8 @@ impl Any {
 enum Set {
     /// In every test run.
     Short,
+    /// The short set's wheels at the strengths above 60%.
+    Strong,
     Long,
     /// The held-back one.
     Last,
@@ -222,7 +224,7 @@ enum Set {
 impl Set {
     fn seeds(self, short: u64, long: u64) -> std::ops::Range<u64> {
         match self {
-            Set::Short => 1..short + 1,
+            Set::Short | Set::Strong => 1..short + 1,
             Set::Long => 1000..1000 + long,
             Set::Last => 5_000_000..5_000_000 + long,
         }
@@ -231,6 +233,7 @@ impl Set {
     fn tuned(self, any: &mut Any) -> (u8, u8) {
         match self {
             Set::Last => (any.of(&[22, 40, 52, 58]), any.of(&[3, 7, 12])),
+            Set::Strong => (any.of(&[80, 100]), any.of(&[0, 8, 15])),
             _ => (any.of(&[25, 30, 50, 60]), any.of(&[0, 8, 15])),
         }
     }
@@ -351,7 +354,7 @@ fn reversed(set: Set, writes: u64) -> u32 {
             far.count(w.far, PUSHED_FAR, said);
             near.count(w.near, PUSHED, said);
         };
-    for (strength, min) in [(25, 0), (50, 0), (50, 15), (60, 8)] {
+    for (strength, min) in [(25, 0), (50, 0), (50, 15), (60, 8), (100, 0), (100, 15)] {
         for drag in [0.8, 1.5] {
             for part in [0.5, 0.8] {
                 one(G29, road, strength, min, 15.0, Some((part, drag)), "slowed");
@@ -705,6 +708,18 @@ fn f2_f4_a_reversed_wheel_is_noticed_early_and_never_held_out() {
 #[test]
 fn f3_the_second_run_is_the_last() {
     assert_eq!(runs_again(Set::Short, 0), 0);
+}
+
+/// Above 60%, which no real wheel has been driven at: still stopped, and never
+/// held out. (How far it turns first is longer: docs/force-feedback.md, 9.4.)
+#[test]
+fn at_the_highest_strengths_a_reversed_wheel_is_still_stopped() {
+    for writes in [0, SLOW] {
+        println!("RIDE at 80 and 100%, writes of {writes} ms");
+        let (free, again) = (reversed(Set::Strong, writes), runs_again(Set::Strong, writes));
+        assert!(free == 0 && again <= 1, "{free} {again}");
+    }
+    assert_eq!(clamped(Set::Strong), 0);
 }
 
 /// The slowest writes that must do, milliseconds.

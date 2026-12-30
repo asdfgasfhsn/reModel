@@ -918,10 +918,10 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     }
     s.pointer(from + egui::vec2(200.0, 0.0), false);
     s.frames(2);
-    assert_eq!(s.pages.wheel.run().unwrap().saved.strength, Some(60));
+    assert_eq!(s.pages.wheel.run().unwrap().saved.strength, Some(100));
     s.button(1);
     let saved = s.saved();
-    assert!(saved.on && saved.tested && saved.strength == Some(60), "{saved:?}");
+    assert!(saved.on && saved.tested && saved.strength == Some(100), "{saved:?}");
 }
 
 #[test]

@@ -5,10 +5,10 @@ what you should feel, how strong it is, how to stop it and what to do when somet
 wrong. Setting the wheel up as a controller is in [wheels.md](wheels.md); how it all works
 inside is in [force-feedback.md](force-feedback.md).
 
-**It is experimental and off until you turn it on.** Nobody has yet driven with this version
-on a real wheel. Earlier versions were driven with one G29 on Windows: the walls' kicks were felt and good at 60%
-strength, and the pull to the middle was not felt at all. That pull is now sent the way the kicks are, and **whether
-you feel it is what we most want to know**. What it should feel like, below, comes from the commands the game sends, from
+**It is experimental and off until you turn it on.** It has been driven on one real
+wheel, on Windows, at up to 60% Strength: the pull to the middle, hits on cars and the grass were all felt, the wheel did not
+swing when let go, walls were felt least, and all of it was on the soft side. Strength has gone up to 100% since, and **nobody
+has tried it above 60% yet**. What it should feel like, below, comes from the commands the game sends, from
 a description of the cabinet's board that is second-hand and unconfirmed, and from calculations. Please tell us what you do feel.
 
 ## Before you start
@@ -101,7 +101,7 @@ at the pedals or buttons all force ends after a minute.
 ## How strong
 
 **Strength** is the most the wheel is ever pushed with, as a part of what it can do. It
-starts at 50% and goes to 60%; one you set yourself, before the test too, is kept when you
+starts at 50% and goes to 100%; one you set yourself, before the test too, is kept when you
 test again. The wall and the road stay under it: at 50%, on a wheel held still, they are a
 fifth to a quarter or so of what the wheel can do. Turning it quickly adds to that: a brake
 against the movement, more the faster you turn.
@@ -110,7 +110,7 @@ Gear driven wheels such as the G29 do not move at all below some 15% of their fo
 test notices, and small forces are then lifted over that point, so that a light pull is
 light and not lost.
 
-If all of it is too weak, raise Strength by 5 at a time. If the wheel shakes or feels rough
+If all of it is too weak, raise Strength by 5 at a time, and go gently above 60%, which is untried. If the wheel shakes or feels rough
 around the middle, or swings when you let go, lower it.
 
 ## Stopping it
@@ -207,7 +207,7 @@ it to a report. Settings are kept for each wheel model in `devices.txt`:
 | Line | What |
 |---|---|
 | `wheel_force = on` | turned on |
-| `wheel_strength = 0..60` | percent of the wheel's full force; beside it `wheel_strength_auto = yes` when reModel chose it, `no` when you did (neither: an earlier version wrote it) |
+| `wheel_strength = 0..100` | percent of the wheel's full force; beside it `wheel_strength_auto = yes` when reModel chose it, `no` when you did (neither: an earlier version wrote it) |
 | `wheel_min = 0..15` | the smallest force, percent: the test sets it to where the wheel begins to move |
 | `wheel_stop` | the stop key or button |
 | `wheel_tested`, `wheel_tested_reversed`, `wheel_invert` | the test writes them: passed, with the steering reversed in reModel or not, and whether the wheel's forces go the other way |

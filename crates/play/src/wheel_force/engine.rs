@@ -21,7 +21,7 @@ pub struct Limits {
 }
 
 /// The one place the cap is set, for every system.
-const HERE: Limits = Limits { total: 0.60, strength: 60, default: 50 };
+const HERE: Limits = Limits { total: 1.0, strength: 100, default: 50 };
 
 impl Default for Limits {
     fn default() -> Self {

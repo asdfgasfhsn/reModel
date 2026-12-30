@@ -739,12 +739,14 @@ Whether that is too strong needs a pad.
 
 ## 8. Wheel force (built 2026-12-25, experimental)
 
-**What this version sends has not been tried on a real wheel.** Releases before the board model (section 9)
-were, on one G29 on Windows, in the push test and in races: the kicks, a constant force, were felt and
-called good at 60% strength; the swing guard of that time cut the force by mistake while the player weaved; the
-pull to the middle, sent as the wheel's own spring effect, was not felt at all, even at 100%. So **the pull as a
-constant force is the untested part that matters most**. What else was tested used a recorder, made-up wheels and a
-virtual device made through uinput. For players: [wheel-force.md](wheel-force.md).
+**Tried on one real wheel**, a G29 on Windows [the player's words, issue #25, 2026-12-30]: with the board model (section 9),
+25% Strength was barely felt and the 60% that was the most then was "soft but better". The pull to the middle, hits on cars
+and the grass were felt, and the wheel did not swing when let go. Walls were felt least: at 60% a wall's push (21.0%) is
+less than the road's pull (24.7%, table in 9.2), and towards a wall both go the same way. Strength goes to 100% since;
+**nobody has tried it above 60%**. Releases before the board model sent a wall at 34.3%, which was called good, and the pull
+as the wheel's own spring effect, which was not felt at all, even at 100%. That player's log: about 5 minutes of force at 60%, writes under
+0.1 ms on average, and one stop as a runaway in a race, on a wheel that was the right way round; what the wheel did then is not in it. What else was tested used a recorder, made-up
+wheels and a virtual device made through uinput. For players: [wheel-force.md](wheel-force.md).
 
 **Since 2026-12-28 the force itself is the steering board's**, section 9: one signed motor
 force, played as a constant force, the pull to the middle included. This section is what is
@@ -815,7 +817,7 @@ force, section 9.2), `engine.rs` (limits and stops), `guard.rs` (sections 9.3 an
   of the way.
 - The device opened must have the vendor and product it was taken to have. Two connected
   wheels of one model get no force.
-- Strength 50% of full to start, 60% at most; that is of everything together,
+- Strength 50% of full to start, 100% at most (60% until 2026-12-30: a player who drove at 60% called it soft); that is of everything together,
   the pull to the middle and its damping included. (Until 2026-12-28
   it started at 30 to 50% by the push the wheel first moved at.) A strength the player
   set is kept (`wheel_strength_auto` marks reModel's own).
@@ -917,7 +919,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   not need.
 - On quit the test and the game's output are closed and every device thread waited for
   (1.2 s at most) while the window is still there.
-- Total 60% of full, strength 50% to start and 60% at most, as on Linux. Set in `engine::Limits`. A wheel never
+- Strength 50% to start and 100% at most, as on Linux. Set in `engine::Limits`. A wheel never
   passed starts from these, whatever an earlier release wrote in its file.
 - A constant force is the only effect ever made. The driver's spring is not used: how a driver
   applies one is not known, and it cannot be the board's.
@@ -926,7 +928,7 @@ system), `directinput/win.rs` the calls (`windows` crate, DirectInput 8).
   it cannot be eased back. A marker file has the next start set it on after a killed run.
   Asking is all this is: a maker's software may not follow, and the wheel may need
   plugging in again or its centring slider moved in G HUB. If it cannot be read or turned
-  off, the page says the wheel may pull by itself and that the cap is of what reModel
+  off, the page says the wheel may pull by itself and that Strength is of what reModel
   sends.
 - If DirectInput cannot read the wheel's position for 1 s, off until restart.
 - Only its X axis is read, so a wheel that steers by another axis than its first gets no force. That the first
@@ -1096,6 +1098,8 @@ wheel's autocentre.
 | 50% | 15% | 18.6% | 22.2% | 29.4% | 27.2% |
 | 60% | 0 | 6.2% | 12.4% | 24.7% | 21.0% |
 | 60% | 15% | 19.7% | 24.3% | 33.5% | 30.7% |
+| 100% | 0 | 10.3% | 20.7% | 41.2% | 34.9% |
+| 100% | 15% | 23.8% | 32.6% | 50.1% | 44.7% |
 
 **Kicks are weaker than in the releases before the board model**, which sent 4/7 of the strength for `0x54`: 34.3% at 60% strength
 (now 21.0%), 40.7% with a smallest force of 15% (now 30.7%). What was felt as good was that.
@@ -1179,6 +1183,11 @@ wrong way round is still cut each time and stopped for good after its second run
 7 of 673 and 7 of 669, 149 (180 degrees) at most, and 6 of 300 on each set run more than twice. Worse, both sets together: hard driving is cut two
 to three times as often (55 stops as a runaway in 16 hours, not 16), corners held are cut in 40 of 1200 (none), a wheel the right way round
 let go is stopped in 25 of 1200 (9), and of the settings below 260 of 648 still swing after a minute (168).
+
+**At 80 and 100% Strength** (2026-12-30; the first set's wheels with only the strengths changed, against 25 to 60%): every wheel the wrong way
+round was still stopped for good, in no more runs than before. Its free run before the force ends is longer: over the 100 steps
+in 36 of 673 (7 at 25 to 60%), 154 (185 degrees) at most, not 117. With slow writes 6 of 673 were over (none). Of the wheels the right way round and let go, 8 of 600
+were stopped as a runaway (3). The test's pushes stay at 35%, and it is what finds a wheel that is the wrong way round.
 
 **Let go**, nothing but the damping stills the wheel; force ends after a minute with no pedal or button, and Strength is what to turn
 down. Let go at 45 degrees on a 2.2 Nm wheel of 900 degrees, of 18

@@ -363,8 +363,8 @@ impl Controls {
         } else if status.held == Some(Cause::Runaway) {
             "The pause menu turns it on again. If it pulls the wrong way, test the direction.".to_string()
         } else if v.force.own_pull() {
-            // (The limit is of what reModel sends: the wheel may add to it.)
-            format!("The wheel may centre by itself too, past the {} limit.", percent(v.force.limits().total))
+            // (Strength is of what reModel sends: the wheel may add to it.)
+            "The wheel may centre by itself too, on top of the Strength set.".to_string()
         } else {
             format!("{name}{caps}. Force fades in once you drive and turn.")
         };
@@ -769,11 +769,8 @@ impl Controls {
                 };
                 // (Only what bears on safety: the whole step, its button too,
                 // has to be on a small window without scrolling.)
-                let mut wheel = vec![info(
-                    "most",
-                    "Most reModel will send",
-                    &format!("{} of its strength", percent(v.force.limits().total)),
-                )];
+                let mut wheel =
+                    vec![info("most", "Most this test sends", &format!("{} of its strength", percent(PULSE_MAX)))];
                 if v.force.own_pull() {
                     wheel.push(info("own", "Its own centring", "May still pull"));
                 }

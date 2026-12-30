@@ -273,14 +273,14 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
 }
 
 #[test]
-fn windows_sends_60_percent_at_most_in_all() {
+fn windows_sends_no_more_than_all_of_it() {
     let limits = Limits::default();
-    assert_eq!((limits.total, limits.strength), (0.60, 60));
+    assert_eq!((limits.total, limits.strength), (1.0, 100));
     let fake = Fake::new(Some(true));
     let mut s = sender(&fake);
     s.backend.acquire().unwrap();
-    // (A strength from a Linux devices.txt: held to the cap.)
-    let mut engine = Engine::new(Tune { strength: 100, min: 20, invert: false });
+    // (A strength no menu sets: held to the most.)
+    let mut engine = Engine::new(Tune { strength: 200, min: 20, invert: false });
     let mut now = Instant::now();
     let mut most = 0;
     for i in 0..600 {
@@ -289,7 +289,7 @@ fn windows_sends_60_percent_at_most_in_all() {
         let (board, wheel) = (told(&[0x73, byte]), if i == 0 { 0.0 } else { wheel });
         engine.frame(Frame { at: now, board, wheel: Some(wheel), steps: 373.0, driven: true, present: true });
         let c = engine.tick(now, Some(wheel / 450.0));
-        assert!(c.push.abs() <= 0.60001, "{c:?}");
+        assert!(c.push.abs() <= 1.0, "{c:?}");
         s.apply(&c, now).unwrap();
         now += 4 * MS;
     }
@@ -299,7 +299,7 @@ fn windows_sends_60_percent_at_most_in_all() {
         }
     }
     // (The board's strongest spring is not all of its motor.)
-    assert!((4000..=6000).contains(&most), "{most}");
+    assert!((5500..=8500).contains(&most), "{most}");
 }
 
 #[test]

@@ -186,8 +186,8 @@ fn on_windows_the_settings_start_at_50() {
     let mut d = windows();
     d.reach_strength_step();
     assert_eq!(saved(&d).strength, Some(50));
-    d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
-    assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
+    d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
+    assert_eq!(saved(&d).strength, Some(100), "no more than all of it");
 }
 
 /// The first try: strength first, then the test, which keeps it.
@@ -249,7 +249,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may centre by itself too, past the 60% limit"), "{help}");
+    assert!(help.contains("may centre by itself too, on top of the Strength set"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -275,7 +275,7 @@ fn windows_says_it_is_untried_and_sends_half() {
     assert!(page.contains("barely tried on real wheels"), "{page}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
-    assert!(step.contains("60% of its strength"), "{step}");
+    assert!(step.contains("35% of its strength"), "{step}");
     assert!(step.contains("keep a hand near the plug"), "{step}");
 }
 
@@ -491,8 +491,9 @@ fn the_pages_send_no_force_of_their_own() {
     d.act(Event::Set("wheel-force".into(), Value::Index(1)));
     assert!(saved(&d).on && d.force.run().is_none(), "tested: it is just turned on");
     d.act(Event::Set("wheel-strength".into(), Value::Number(60.0)));
-    d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
     assert_eq!(saved(&d).strength, Some(60));
+    d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
+    assert_eq!(saved(&d).strength, Some(100));
     d.force_run(5000);
     d.act(Event::Set("wheel-force".into(), Value::Index(0)));
     assert!(!saved(&d).on);

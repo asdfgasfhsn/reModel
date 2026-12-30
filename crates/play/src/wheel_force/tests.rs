@@ -231,13 +231,13 @@ fn the_rim_is_the_device_s_reading_while_it_agrees_with_the_player_s() {
 /// Finding 9: the last step before the device holds the cap by itself.
 #[test]
 fn the_sender_keeps_the_cap_and_sends_no_nonsense() {
-    let cap = (0.6f32 * 32767.0).round() as i16;
+    let cap = 32767;
     let sent = |push: f32| {
         let mut s = Sender::new(Recorder::new(), Driver::Logitech);
         s.apply(&Command { state: State::On, on: true, push }, Instant::now()).unwrap();
         s.backend.calls.iter().rev().find_map(|c| level(c.1)).unwrap()
     };
-    assert_eq!([0.3, 0.7, 5.0, -5.0].map(sent), [-9830, -cap, -cap, cap]);
+    assert_eq!([0.3, 0.7, 5.0, -5.0].map(sent), [-9830, -22937, -cap, cap]);
     assert_eq!([f32::NAN, f32::INFINITY, f32::NEG_INFINITY].map(sent), [0, 0, 0]);
     let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
     for v in odd {
@@ -454,7 +454,7 @@ fn a_chosen_strength_is_told_from_our_own() {
 #[test]
 fn t04_nothing_passes_the_cap() {
     let odd = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -7.0, 450.0, -450.0];
-    for strength in [0, 30, 60, 61, 200, 255] {
+    for strength in [0, 30, 60, 100, 101, 200, 255] {
         let mut r = Rig::new(Tune { strength, min: 255, invert: false }, Driver::Logitech);
         r.run(20);
         r.wheel = Some(10.0);
@@ -469,7 +469,7 @@ fn t04_nothing_passes_the_cap() {
             r.wheel = Some(v);
             r.run(1200);
         }
-        let limit = (f32::from(strength.min(60)) / 100.0 * 32767.0).round() as i16;
+        let limit = (f32::from(strength.min(100)) / 100.0 * 32767.0).round() as i16;
         let levels: Vec<i16> = r.calls().iter().filter_map(|c| level(c.1)).collect();
         assert!(levels.iter().all(|l| l.abs() <= limit), "{strength}");
         assert!(strength == 0 || levels.iter().any(|l| l.abs() > limit / 2), "{strength}");
@@ -480,7 +480,7 @@ fn t04_nothing_passes_the_cap() {
 #[test]
 fn t05_random_targets_keep_the_slew_and_the_rates() {
     for (driver, most) in [(Driver::Logitech, 251), (Driver::HidPp, 60)] {
-        let mut r = Rig::new(Tune { strength: 60, ..Tune::default() }, driver);
+        let mut r = Rig::new(Tune { strength: STRENGTH_MAX, ..Tune::default() }, driver);
         r.run(20);
         r.wheel = Some(10.0);
         let mut seed = 0x2545_f491u32;
@@ -729,8 +729,10 @@ fn settings_are_kept_in_devices_txt() {
     // (The centring setting of older releases is read over, and not kept.)
     assert!(!f.text("linux").contains("wheel_centring") && !f.text("linux").contains("80"));
     assert_eq!(DeviceFile::parse(&f.text("linux"), "linux"), f);
-    let bad =
-        DeviceFile::parse("os = linux\n[046d:c24f]\nwheel_strength = 90\nwheel_min = 50\nwheel_force = yes\n", "linux");
+    let bad = DeviceFile::parse(
+        "os = linux\n[046d:c24f]\nwheel_strength = 101\nwheel_min = 50\nwheel_force = yes\n",
+        "linux",
+    );
     let k = bad.models.values().next().unwrap();
     assert_eq!((k.wheel, k.wheel.tune()), (Saved::default(), Tune::default()));
 }
