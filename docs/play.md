@@ -2800,33 +2800,43 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
 `crates/play/src/launcher/players.rs`, one cabinet's routing in `cabinet.rs`.
 
 - **Just you** (how reModel starts). The mouse, keyboard and every controller
-  play player 1. Buttons from all of them count. Sticks, pedals and aim come
-  from the one last used on purpose: any button, key or click at once; a stick
+  play player 1. Buttons from all of them count. Sticks, triggers and pedals
+  come from the controller last used on purpose: any button at once; a stick
   or trigger held past half its travel for a tenth of a second (a worn stick
-  drifts to about a quarter and a knock is shorter); the mouse moved 40 pixels
-  over a tenth of a second or more (a bumped desk is smaller or quicker).
+  drifts to about a quarter and a knock is shorter). The keyboard and mouse
+  never take them. What one controller still holds when another takes over
+  stays until it is let go, or the other moves that same axis. A light gun is
+  aimed by whichever was used last of a controller and the mouse (moved 40
+  pixels over a tenth of a second or more, or clicked); a key takes nothing.
   Moving the mouse never makes a controller player 2. A second player exists
   only where a named device or key is bound to player 2's controls.
-- **Players set.** On the Players screen a button press on a controller, or
-  **J** for the keyboard, takes the lowest free place: two on one cabinet, four
-  in split screen. The mouse and keyboard are one player's; a wheel brings the
-  pedals and shifter bound with it, and twin sticks bound together are one
-  player's. Each player's coin and Start are on their own device; Service and
-  Test on the keyboard always work. A device that is nobody's does nothing in
-  the game and still works the menus. It lasts until reModel closes. Taking the
-  last player out is Just you again.
-- **One controller seen twice** (the same button within 50 ms, issue #32)
-  joins one player.
+- **Players set.** On the Players screen, **both shoulder buttons** held
+  together, a trigger, a wheel's button, or **Space** (or **J**, or **Use the
+  keyboard here**) for the keyboard takes the lowest free place: two on one
+  cabinet, four in split screen. Every other button works the screen. The mouse
+  and keyboard are one player's; a wheel brings the pedals and shifter bound
+  with it, and twin sticks bound together are one player's. Each player's coin
+  and Start are on their own device; Service and Test on the keyboard always
+  work. A device that is nobody's does nothing in the game and still works the
+  menus. It lasts until reModel closes. Taking the last player out is Just you
+  again. A game with fewer players looks only at its own places: with none of
+  them taken it is Just you.
+- **One controller seen twice** (joins within 50 ms, issue #32) joins one
+  player. The first time one of the two presses alone, they are two, and the
+  second to join takes the next place.
 - **A lost controller** leaves its player's controls at rest, with a message
-  saying whose. It takes its place back when it returns, or another controller
-  takes it from the Players screen. A kept one-player setup whose controller is
-  not connected when a game starts is set aside: the game starts as Just you.
+  saying whose. It comes back by its serial number, or in the same port, or, in
+  another port, when it is the only one of its model connected and no other
+  lost controller could be it. A spare that was already connected never takes
+  over by itself; otherwise join with one, which fills the lost place first.
+  When a game starts and none of its players' devices are there, or in a one
+  player game whose controller is gone, everything plays.
 - **One player games.** There is nothing to set: the screen chooses only which
-  controller rumbles, remembered between runs. With players set, player 1's
+  controller rumbles (held shoulders or a trigger choose it), remembered between runs. With players set, player 1's
   controller rumbles.
 - **Kept** (in `players.txt` in the data folder): the same, saved for one kind
   of cabinet or for every game, the narrower winning. A controller is told apart
-  by its name, gilrs' UUID and where it is plugged in. The screen does not offer
+  by its name, gilrs' UUID, its serial number where it has one (Linux) and where it is plugged in. The screen does not offer
   this yet. An earlier version's `seats.txt` is not read.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`,
@@ -2854,18 +2864,18 @@ yellow, P4 green), where it plays ("Left side", "Bottom left"), "Player N", and
 the device holding it in large letters: the keyboard (with the game's keys), or
 the pad with its name and how it is connected ("Wired", "Wireless · 80%"), and
 a square that lights while that device is used (press a button to find which
-pad is whose). An empty seat says "Press a button on a controller". Two seats
+pad is whose). An empty seat says "Hold both shoulder buttons". Two seats
 stand side by side; three or four two by two, where their pictures are (with
 three, the bottom right is empty). The rows of a card: **Move to the right
 side** (with two) or **Move…** (with three or four: a list of the other places,
-saying who is there), **Leave this seat** (X or Delete; LB RB and Q E move the player over), and on an empty one **Use the
+saying who is there), **Leave this seat** (X or Delete; Q E move the player over), and on an empty one **Use the
 keyboard here**. Under the cards a line says who is in ("Everyone is in.", "1
 of 2 seats taken. Nobody plays the right side.", "3 of 4 seats taken. An empty
 seat's car stays on the grid."), and the button starts the game: **Play**, or
 **Start, N players** for Play together (always as many machines as were
 chosen); from the pause menu it is **Done**. The focus starts on the button, so
-one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
-(Delete) and J work without being listed. It is opened from the game page
+one press starts. The hint bar names A (Enter) and B (Esc); Q E, X
+(Delete), Space and J work without being listed. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**), over a running
 game (Game settings > Players, to swap who is P1 without leaving). Opening it moves nobody.
 
