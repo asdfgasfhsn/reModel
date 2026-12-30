@@ -425,6 +425,12 @@ impl Kit {
         self.st.focus.focused()
     }
 
+    /// The focus is on the row `id`.
+    #[cfg(test)]
+    pub fn on_row(&self, id: &str) -> bool {
+        self.st.focus.focused() == Some(rows::row_id(id, false))
+    }
+
     /// The focus is on the game page's button `id`, or nowhere yet.
     pub fn on_action_or_nothing(&self, id: &str) -> bool {
         self.st.focus.focused().is_none_or(|on| on == game::action_id(id))

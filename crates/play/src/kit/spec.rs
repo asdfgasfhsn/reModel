@@ -135,6 +135,10 @@ pub struct GameView {
     pub version: Option<Row>,
     /// Beside it, "1 of 6"; with one version, its name.
     pub version_note: String,
+    /// Who plays: a Link under the version, and its value where the whole
+    /// one does not fit.
+    pub players: Row,
+    pub players_short: String,
     /// Where the player stands: the first line is the headline.
     pub played: Vec<String>,
     pub tabs: Vec<Tab>,

@@ -179,10 +179,17 @@ struct Live<I> {
 /// Who plays, as every row that opens Players says it.
 pub fn words(players: usize) -> String {
     match players {
-        0 => "Just you".into(),
-        1 => "1 player".into(),
+        0 | 1 => "Just you".into(),
         n => format!("{n} players"),
     }
+}
+
+/// Who plays, for a row with room to say it: `short` where `value` does not
+/// fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub value: String,
+    pub short: String,
 }
 
 /// A controller that is here, as a page lists it.
@@ -803,6 +810,40 @@ impl<I: Copy + PartialEq> Players<I> {
     /// How many players are set here; none: just you.
     pub fn count_in(&self, ctx: &Ctx<I>) -> usize {
         self.set_lineup(ctx).map_or(0, |l| l.iter().take(ctx.players.min(MAX)).flatten().count())
+    }
+
+    /// Who plays this game, naming your device where it is just you: the one
+    /// you set, else the one last used.
+    pub fn summary(&self, ctx: &Ctx<I>) -> Summary {
+        let n = self.count_in(ctx);
+        let both = |v: String| Summary { short: v.clone(), value: v };
+        if n > 1 {
+            return both(words(n));
+        }
+        let pads = self.connected();
+        let pad = |id| pads.iter().find(|d| Who::Pad(d.id) == id);
+        let set = || (0..ctx.players).find_map(|p| self.describe(p, ctx)).map(|d| d.0);
+        // (Touched, not in charge: a key takes nothing over, but is the hand.)
+        let touched = self.used.last().map(|u| u.0);
+        let (name, device) = match (n, touched) {
+            (1, _) => {
+                let name = set();
+                let device = pads.iter().find(|d| Some(&d.name) == name.as_ref());
+                (name, device)
+            }
+            (_, Some(who @ Who::Pad(_))) => (pad(who).map(|d| d.name.clone()), pad(who)),
+            (_, Some(Who::Desk)) => (Some("Mouse and keyboard".into()), None),
+            (_, None) => (None, None),
+        };
+        let Some(name) = name else { return both(words(0)) };
+        let kind = match device {
+            None if name == "Mouse and keyboard" => "keyboard",
+            Some(d) if d.named && ctx.kind == Cabinet::Driving => "wheel",
+            _ => "controller",
+        };
+        // (Said as words in a sentence.)
+        let name = if name == "Mouse and keyboard" { "mouse and keyboard".to_string() } else { name };
+        Summary { value: format!("{}, {name}", words(0)), short: format!("{}, {kind}", words(0)) }
     }
 
     /// Something is kept that applies to this game.

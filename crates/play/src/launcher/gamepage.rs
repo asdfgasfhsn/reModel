@@ -41,6 +41,8 @@ struct Now<'a> {
     played: Option<crate::playtime::Record>,
     /// Where Back goes: "Games", "Together".
     home: &'static str,
+    /// Who plays this version.
+    players: crate::players::Summary,
 }
 
 fn act(id: &str, name: &str) -> Row {
@@ -70,9 +72,10 @@ fn actions(info: &Info, now: &Now) -> (Vec<GameAction>, String) {
         reason = format!("Can't start: {why}.");
     }
     out.push(play);
-    if info.cabinet > 1 {
-        // (The words a game that links has for the same thing.)
-        out.push(one("players", if info.links { "Players" } else { "Play together" }));
+    // (One button about other people: a linked game asks how many first, one
+    // cabinet has nothing to ask.)
+    if info.cabinet > 1 && !info.links {
+        out.push(one("players", "Play together"));
     }
     if info.links {
         let mut a = one("together", "Play together");
@@ -379,6 +382,8 @@ fn screen(
         reason,
         version,
         version_note,
+        players: Row::link("who", "Players", &now.players.value).help("Who plays, and which controller is whose."),
+        players_short: now.players.short.clone(),
         played,
         tabs: TABS.iter().map(|t| Tab::new(t)).collect(),
         tab,
@@ -473,6 +478,7 @@ impl Launcher {
             no_preview: view.no_preview,
             played: self.played,
             home: if self.section() == super::Section::Together { "Together" } else { "Games" },
+            players: view.players.clone(),
         };
         let tall = (marquee::LOGO_H * crate::theme::scale(ctx) * ctx.pixels_per_point()).round().max(1.0) as usize;
         let logo = self.logo_at(ctx, tall).map(|t| (t.id(), t.size()[0] as f32 / t.size()[1].max(1) as f32));
@@ -630,7 +636,7 @@ fn activated(id: &str) -> Option<Click> {
     Some(match id {
         "continue" => Click::Resume,
         "play" => Click::Play,
-        "players" => Click::Players,
+        "players" | "who" => Click::Players,
         "together" => Click::Enter(Level::Together),
         "settings" => Click::GameSettings,
         "controls" => Click::GameControls,
@@ -1089,6 +1095,7 @@ mod tests {
             no_preview: None,
             played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
             home: "Games",
+            players: Default::default(),
         };
         let view = tests_view();
         let mut screens = Vec::new();
@@ -1127,7 +1134,14 @@ mod tests {
         let info = r.l.page_info(&ctx, &mut page, card, game);
         for (why, off) in [("a.63: not in stcc/, stcc.zip, stcc.7z or ", false), ("stcc.zip: not a zip archive", true)]
         {
-            let now = Now { covers: Shelf::default(), place: None, no_preview: Some(why), played: None, home: "Games" };
+            let now = Now {
+                covers: Shelf::default(),
+                place: None,
+                no_preview: Some(why),
+                played: None,
+                home: "Games",
+                players: Default::default(),
+            };
             let (buttons, reason) = actions(&info, &now);
             assert_eq!(buttons.iter().find(|a| a.id == "play").unwrap().off, off, "{why}");
             assert!(reason.starts_with("Can't start: stcc.zip"), "{reason}");
@@ -1140,6 +1154,7 @@ mod tests {
             covers: Shelf::default(),
             played: None,
             home: "Games",
+            players: Default::default(),
         };
         let (buttons, _) = actions(&info, &now);
         assert_eq!((buttons[0].id.as_str(), buttons[0].off), ("continue", true));
@@ -1151,7 +1166,34 @@ mod tests {
         r.l.set_games(&games(&["vf2"]), &[]);
         r.frame(&[], Vec::new());
         r.press(1, Nav::Saves);
-        assert!(r.l.panel.painted("Play together") && !r.l.panel.painted("Players"), "{:?}", r.texts());
+        assert!(r.l.panel.painted("Play together") && r.l.panel.painted("Players"), "{:?}", r.texts());
+    }
+
+    /// Every game's page has the Players row under Version; A on it opens the
+    /// page and Back finds the focus where it was. Play together is the one
+    /// button about other people.
+    #[test]
+    fn every_page_has_a_players_row_and_one_button_about_others() {
+        for (id, together) in [("vf2", true), ("topskatr", false), ("daytona", true)] {
+            let mut r = Rig::new(&[], &[]);
+            r.l.set_games(&games(&[id]), &[]);
+            r.frame(&[], Vec::new());
+            r.press(1, Nav::Saves);
+            assert_eq!(r.l.panel.painted("Play together"), together, "{id}: {:?}", r.texts());
+            assert!(r.l.panel.painted("Players"), "{id}: {:?}", r.texts());
+            for _ in 0..3 {
+                if r.l.panel.on_row("who") {
+                    break;
+                }
+                r.press(1, Nav::Down);
+            }
+            assert!(r.l.panel.on_row("who"), "{id}");
+            r.actions.clear();
+            r.press(1, Nav::Accept);
+            assert!(r.actions.iter().any(|a| matches!(a, Action::Players { link: None, .. })), "{id}");
+            r.press(1, Nav::Down).press(1, Nav::Up);
+            assert!(r.l.panel.on_row("who"), "{id}: up from the tabs");
+        }
     }
 
     #[test]
@@ -1270,6 +1312,7 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
+            players: Default::default(),
         }
     }
 }
@@ -1483,6 +1526,7 @@ pub fn samples() -> Vec<super::coverpage::Sample> {
             no_preview: None,
             played: None,
             home: "Games",
+            players: Default::default(),
         };
         let hero = r.l.channel_data(&ctx, &view);
         let mut screen = screen(COVER, &info, &now, &[], hero, Look { logo: None, poster: None }, None);

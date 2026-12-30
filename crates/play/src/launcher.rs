@@ -208,6 +208,8 @@ pub struct View<'a> {
     pub menu_owns_keys: bool,
     /// Left alone: the preview holds still and silent until a press.
     pub resting: bool,
+    /// Who plays the selected game, for its page's Players row.
+    pub players: crate::players::Summary,
 }
 
 /// The preview as a texture, and where the game's picture is in it.
@@ -1325,6 +1327,7 @@ mod tests {
             capturing: false,
             menu_owns_keys: false,
             resting: false,
+            players: Default::default(),
         }
     }
 

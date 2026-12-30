@@ -10,7 +10,7 @@ use super::grid::{self, Style};
 use super::log::Role;
 use super::motion::{self, Pace};
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Entry, GameAction, GameView, Shelf, Slot};
+use super::spec::{Control, Entry, GameAction, GameView, Shelf, Slot};
 use super::state::Hit;
 use super::{detail, hints, marquee, parts, rows, Cx, Event, Source};
 use crate::look::{pal, printed};
@@ -84,6 +84,11 @@ fn opacity(come: f32) -> f32 {
         come
     }
 }
+
+/// The Players row at its widest, and what of it is neither its name nor its
+/// value.
+const PLAYERS_W: f32 = 340.0;
+const PLAYERS_PAD: f32 = 84.0;
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &GameView, hint: hints::Bar, screen: Rect) {
     let s = cx.s;
@@ -272,11 +277,24 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
             (30.0 * s, pen.width("Version", dim) + 18.0 * s + name)
         }
     };
+    // Who plays, under the version: as wide as its row and note together, and
+    // the value's short form where the whole one does not fit.
+    let players_w = (room + grid::SIDE_NAME_PAD * s).min(PLAYERS_W * s);
+    let players_h = Style::Side.height() * s;
+    let mut players = page.players.clone();
+    if let Control::Link { value, .. } = &mut players.control {
+        let pen = Pen::new(ui, s, cx.log);
+        let label = pen.width(&players.name, look(grid::TEXT, Face::Semi, pal().text));
+        if label + pen.width(value, look(grid::TEXT, Face::Regular, pal().text_dim)) + PLAYERS_PAD * s > players_w {
+            value.clone_from(&page.players_short);
+        }
+    }
+    let need = need.max(players_w - grid::SIDE_NAME_PAD * s);
     // The cabinet at the right, on the picture's foot line; the poster where
     // there is no drawing, and beside it in a wide window.
     let floor = hero.bottom() - 30.0 * s;
     let beside_row = (floor - under - 4.0 * s).min(right - x - need - 16.0 * s);
-    let below_row = floor - (under + 12.0 * s + row_h) - 4.0 * s;
+    let below_row = floor - (under + 12.0 * s + row_h + players_h) - 4.0 * s;
     let side = beside_row.max(below_row).min(CABINET * s);
     let mut free = right;
     if side >= 90.0 * s {
@@ -337,6 +355,14 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
         }
         y += 38.0 * s;
     }
+    rows::row(
+        cx,
+        ui,
+        &players,
+        Style::Side,
+        Rect::from_min_size(pos2(x - grid::SIDE_NAME_PAD * s, y), vec2(players_w, players_h)),
+    );
+    y += players_h + 10.0 * s;
     let mut pen = Pen::new(ui, s, cx.log);
     let said = [page.state.as_str(), page.reason.as_str()];
     let lines = said.iter().filter(|l| !l.is_empty()).map(|l| (*l, false));
@@ -357,7 +383,9 @@ fn column(cx: &mut Cx, ui: &mut Ui, page: &GameView, hero: Rect, right: f32, dx:
             pos2(x - 12.0 * s, under + 8.0 * s),
             pos2(
                 // (Round the "1 of 6" too.)
-                (x + beside.min(row_w + 40.0 * s)).max(said_to + 14.0 * s),
+                (x + beside.min(row_w + 40.0 * s))
+                    .max(said_to + 14.0 * s)
+                    .max(x - grid::SIDE_NAME_PAD * s + players_w + 8.0 * s),
                 (y + 8.0 * s).min(hero.bottom() + 6.0 * s),
             ),
         );

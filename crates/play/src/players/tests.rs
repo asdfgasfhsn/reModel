@@ -1109,3 +1109,20 @@ fn the_wiring_tells_the_model_a_device_is_named_now() {
     seen(&mut m, 1, PadEv::Down(Button::South), true, describe, &c, t);
     assert_eq!(m.in_charge(0, &c), None);
 }
+
+/// A row that says who plays names your device while it is just you.
+#[test]
+fn the_row_names_your_device_while_it_is_just_you() {
+    let (mut m, c, mut t) = (with(&[(1, "DualShock 4", 1), (2, "Pad", 2)]), of(Cabinet::Driving, 2), Clock::new());
+    assert_eq!((m.summary(&c).value.as_str(), m.summary(&c).short.as_str()), ("Just you", "Just you"));
+    m.press(pad(1), t.next());
+    assert_eq!(m.summary(&c).value, "Just you, DualShock 4");
+    assert_eq!(m.summary(&c).short, "Just you, controller");
+    m.press(DESK, t.next());
+    assert_eq!(m.summary(&c).value, "Just you, mouse and keyboard");
+    assert_eq!(m.summary(&c).short, "Just you, keyboard");
+    join(&mut m, &mut t, pad(2), &c);
+    assert_eq!(m.summary(&c).value, "Just you, Pad", "set as player 1: that one");
+    join(&mut m, &mut t, pad(1), &c);
+    assert_eq!(m.summary(&c), Summary { value: "2 players".into(), short: "2 players".into() });
+}

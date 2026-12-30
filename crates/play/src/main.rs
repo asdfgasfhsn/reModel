@@ -8810,6 +8810,10 @@ impl Play {
             capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             resting: self.launcher_rested,
+            players: selected.map_or_else(Default::default, |g| {
+                let seating = Seating::new(g, None, None, self.gilrs.as_ref(), &self.joy, self.hub.claimed());
+                self.who.summary(&seating.ctx())
+            }),
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
