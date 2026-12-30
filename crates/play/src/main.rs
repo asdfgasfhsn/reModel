@@ -3336,6 +3336,7 @@ impl Play {
         self.playtime.stop();
         self.place_kept = false;
         self.starting = None;
+        self.who.end_game();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview && keep {
