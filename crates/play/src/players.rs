@@ -472,19 +472,42 @@ impl<I: Copy + PartialEq> Players<I> {
     /// A button or a game's key went down. A controller's takes charge of its
     /// player at once; a key takes nothing from anybody.
     pub fn press(&mut self, who: Who<I>, now: Instant) {
-        let Who::Pad(id) = who else { return self.light(who, now) };
-        self.take_over(who, now);
+        match who {
+            Who::Desk => self.light(who, now),
+            Who::Pad(_) => self.take_over(who, now),
+        }
+    }
+
+    // Two controllers taken for one. Only the Players screen parts them
+    // ([`wiring`]): never play.
+
+    /// With the screen open, controller `id` pressed a button at `at`. If it is
+    /// one of two taken for one, the other has [`DOUBLED`] to say the same.
+    pub fn heard(&mut self, id: I, at: Instant) {
         let twins = self.twins(id);
         if twins.is_empty() {
             return;
         }
-        let echoed = |l: &(I, Instant)| twins.contains(&l.0) && now.saturating_duration_since(l.1) <= DOUBLED;
-        match self.lone.iter().position(echoed) {
+        let apart = |t: Instant| at.saturating_duration_since(t).max(t.saturating_duration_since(at));
+        match self.lone.iter().position(|l| twins.contains(&l.0) && apart(l.1) <= DOUBLED) {
             Some(i) => {
                 self.lone.remove(i);
             }
-            None => self.lone.push((id, now)),
+            None => self.lone.push((id, at)),
         }
+    }
+
+    /// Every press up to `now` has been heard: part those that pressed alone.
+    pub fn part(&mut self, ctx: &Ctx<I>, now: Instant) {
+        let alone = |l: &(I, Instant)| now.saturating_duration_since(l.1) > DOUBLED;
+        let parted: Vec<I> = self.lone.iter().filter(|l| alone(l)).map(|l| l.0).collect();
+        self.lone.retain(|l| !alone(l));
+        parted.into_iter().for_each(|id| self.split(id, ctx));
+    }
+
+    /// The screen has closed: what was not parted stays one.
+    pub fn forget_lone(&mut self) {
+        self.lone.clear();
     }
 
     /// The controllers taken to be the same one as `id`.
@@ -494,8 +517,8 @@ impl<I: Copy + PartialEq> Players<I> {
         parts.filter(part).flat_map(|p| p.iter().filter_map(|a| a.id)).filter(|&o| o != id).collect()
     }
 
-    /// `lone` pressed by itself: it and what it was taken for are two. The
-    /// later to join is the next player, if there is room.
+    /// `lone` pressed by itself: it and what it was taken for are two. It stays
+    /// where it is; the other is the next player, if there is room.
     fn split(&mut self, lone: I, ctx: &Ctx<I>) {
         let holds = |part: &Vec<Alt<I>>| part.len() > 1 && part.iter().any(|a| a.id == Some(lone));
         if !self.source(ctx).is_some_and(|l| l.iter().flatten().any(|p| p.parts.iter().any(holds))) {
@@ -505,7 +528,9 @@ impl<I: Copy + PartialEq> Players<I> {
         let parts = lineup.iter_mut().flatten().flat_map(|p| &mut p.parts);
         let mut others = Vec::new();
         for part in parts.filter(|p| holds(p)) {
-            others.extend(part.drain(1..));
+            let (stays, goes): (Vec<_>, Vec<_>) = part.drain(..).partition(|a| a.id == Some(lone));
+            *part = stays;
+            others.extend(goes);
         }
         if let Some(free) = (0..ctx.players.min(MAX)).find(|&p| lineup[p].is_none()) {
             lineup[free] = Some(Player { parts: others.into_iter().map(|a| vec![a]).collect() });
@@ -528,11 +553,7 @@ impl<I: Copy + PartialEq> Players<I> {
         }
     }
 
-    pub fn tick(&mut self, ctx: &Ctx<I>, now: Instant) {
-        let alone = |l: &(I, Instant)| now.saturating_duration_since(l.1) > DOUBLED;
-        let split: Vec<I> = self.lone.iter().filter(|l| alone(l)).map(|l| l.0).collect();
-        self.lone.retain(|l| !alone(l));
-        split.into_iter().for_each(|id| self.split(id, ctx));
+    pub fn tick(&mut self, now: Instant) {
         let mut due = Vec::new();
         for p in &mut self.pushed {
             if !p.3 && now.saturating_duration_since(p.2) >= AXIS_HOLD {
@@ -1027,15 +1048,17 @@ impl<I: Copy + PartialEq> Shoulders<I> {
         }
     }
 
-    /// The pads that have now held both long enough, each told once.
-    pub fn due(&mut self, now: Instant) -> Vec<I> {
+    /// The pads that have now held both long enough, each told once, with when
+    /// that was.
+    pub fn due(&mut self, now: Instant) -> Vec<(I, Instant)> {
         let mut due = Vec::new();
         for h in &mut self.held {
-            if !h.3 && h.2.is_some_and(|t| now.saturating_duration_since(t) >= SHOULDERS_HOLD) {
+            if let Some(at) = h.2.map(|t| t + SHOULDERS_HOLD).filter(|&at| !h.3 && now >= at) {
                 h.3 = true;
-                due.push(h.0);
+                due.push((h.0, at));
             }
         }
+        due.sort_by_key(|d| d.1);
         due
     }
 }

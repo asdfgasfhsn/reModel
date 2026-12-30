@@ -409,11 +409,11 @@ fn both_shoulders_held_together_is_told_once() {
     assert!(s.due(t + SHOULDERS_HOLD).is_empty(), "one is not both");
     s.button(1, true, true, t);
     assert!(s.due(t + SHOULDERS_HOLD / 2).is_empty(), "not held long enough");
-    assert_eq!(s.due(t + SHOULDERS_HOLD), [1]);
+    assert_eq!(s.due(t + SHOULDERS_HOLD), [(1, t + SHOULDERS_HOLD)]);
     assert!(s.due(t + SHOULDERS_HOLD * 3).is_empty(), "once");
     s.button(1, true, false, t);
     s.button(1, true, true, t);
-    assert_eq!(s.due(t + SHOULDERS_HOLD), [1]);
+    assert_eq!(s.due(t + SHOULDERS_HOLD).len(), 1);
 }
 
 // What says a device was used on purpose.
@@ -427,7 +427,7 @@ fn a_drifting_stick_or_a_nudged_mouse_takes_nothing_over() {
     m.axis(2, 0, 0.3, t);
     m.axis(2, 0, 0.9, t);
     m.axis(2, 0, 0.1, t + AXIS_HOLD / 2);
-    m.tick(&ctx(2), t + AXIS_HOLD * 2);
+    m.tick(t + AXIS_HOLD * 2);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
     // A bump of the desk: a few pixels, then a jump that is over at once.
     for (x, at) in [(0.0, 0), (6.0, 40), (12.0, 400), (90.0, 410), (90.0, 420)] {
@@ -442,13 +442,13 @@ fn a_drifting_stick_or_a_nudged_mouse_takes_nothing_over() {
     // Held over, or moved in earnest, they do.
     let later = t + Duration::from_secs(20);
     m.axis(2, 0, -0.8, later);
-    m.tick(&ctx(2), later + AXIS_HOLD / 2);
+    m.tick(later + AXIS_HOLD / 2);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
-    m.tick(&ctx(2), later + AXIS_HOLD);
+    m.tick(later + AXIS_HOLD);
     assert_eq!(m.in_charge(0, &c), Some(pad(2)));
     // One that stays held does not take it back again from a press.
     m.press(pad(1), later + AXIS_HOLD);
-    m.tick(&ctx(2), later + AXIS_HOLD * 5);
+    m.tick(later + AXIS_HOLD * 5);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
     for i in 0..10 {
         m.mouse_moved((f64::from(i) * 8.0, 0.0), later + Duration::from_millis(1000 + u64::from(i as u32) * 20));
@@ -546,7 +546,7 @@ fn unasked_6_a_button_joins_nobody() {
     m.join(DESK, presses::SPACE, &c, t);
     m.press(pad(1), t);
     m.axis(2, 0, 1.0, t);
-    m.tick(&ctx(2), t + AXIS_HOLD);
+    m.tick(t + AXIS_HOLD);
     assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [Some(0), None, None]);
 }
 
@@ -557,7 +557,7 @@ fn unasked_7_a_spare_cannot_take_a_set_players_pedals() {
     join(&mut m, &mut t, pad(1), &c);
     m.press(pad(2), t.next());
     m.axis(2, 0, 1.0, t.next());
-    m.tick(&ctx(2), t.next());
+    m.tick(t.next());
     assert_eq!((m.in_charge(0, &c), m.pads_of(0, &c)), (Some(pad(1)), vec![1]));
 }
 
@@ -764,8 +764,8 @@ fn the_file_is_written_whole() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Two pressing within a moment are taken for one controller only until one
-/// of them presses alone.
+/// Two pressing within a moment are taken for one controller until, on the
+/// Players screen, one of them presses alone.
 #[test]
 fn two_that_joined_as_one_part_at_the_first_lone_press() {
     let c = ctx(2);
@@ -776,13 +776,12 @@ fn two_that_joined_as_one_part_at_the_first_lone_press() {
     assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
     // Echoes: still one.
     let later = t + Duration::from_secs(1);
-    m.press(pad(1), later);
-    m.press(pad(2), later + DOUBLED / 3);
-    m.tick(&c, later + DOUBLED * 4);
+    m.heard(1, later);
+    m.heard(2, later + DOUBLED / 3);
+    m.part(&c, later + DOUBLED * 4);
     assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
-    // Either alone: the second to join is the next player.
-    m.press(pad(1), later + DOUBLED * 10);
-    m.tick(&c, later + DOUBLED * 20);
+    m.heard(1, later + DOUBLED * 10);
+    m.part(&c, later + DOUBLED * 20);
     assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
 }
 
@@ -905,7 +904,7 @@ mod as_the_player_does_it {
         let mut r = Room::new();
         let t = r.doubled();
         r.frame(t + 100 * MS);
-        r.m.tick(&ctx(2), t + 100 * MS);
+        r.m.tick(t + 100 * MS);
         assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
     }
 
@@ -914,7 +913,7 @@ mod as_the_player_does_it {
         let mut r = Room::new();
         let t = r.doubled() + 1000 * MS;
         r.say(2, PadEv::Down(Button::South), &ctx(2), t);
-        r.m.tick(&ctx(2), t + 500 * MS);
+        r.m.tick(t + 500 * MS);
         assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
     }
 
@@ -924,7 +923,7 @@ mod as_the_player_does_it {
         let mut r = Room::new();
         let t = r.doubled() + 1000 * MS;
         r.press_on_screen(1, Button::South, t);
-        r.m.tick(&ctx(2), t + 500 * MS);
+        r.m.tick(t + 500 * MS);
         r.press_on_screen(2, Button::South, t + 3 * MS);
         r.frame(t + 500 * MS);
         assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
@@ -937,7 +936,7 @@ mod as_the_player_does_it {
         let t = r.doubled() + 1000 * MS;
         r.press_on_screen(2, Button::South, t);
         r.frame(t + 100 * MS);
-        r.m.tick(&ctx(2), t + 100 * MS);
+        r.m.tick(t + 100 * MS);
         assert_eq!(r.who(&ctx(2), &[2, 1]), [Some(0), Some(1)]);
     }
 
@@ -990,7 +989,7 @@ mod as_the_player_does_it {
         let mut r = Room::new();
         let t = r.doubled() + 1000 * MS;
         r.press_on_screen(1, Button::South, t);
-        r.m.tick(&ctx(1), t + 100 * MS);
+        r.m.tick(t + 100 * MS);
         r.frame(t + 100 * MS);
         assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(1)]);
     }

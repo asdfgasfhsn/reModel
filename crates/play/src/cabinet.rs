@@ -814,7 +814,7 @@ pub(super) mod tests {
         pub(super) fn frame(&mut self) -> Read {
             self.now += players::AXIS_HOLD * 2;
             let ctx = self.ctx();
-            self.who.tick(&ctx, self.now);
+            self.who.tick(self.now);
             let pads = self.pads;
             let axes = move |id: usize| Some(pads[id]);
             let f = Frame {

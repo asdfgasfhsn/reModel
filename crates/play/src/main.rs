@@ -5365,7 +5365,7 @@ impl Play {
         watch::run!(watch::MAIN, "gamepad poll");
         let seating = self.seating();
         let screen_seating = self.players_seating();
-        self.who.tick(&seating.ctx(), now);
+        self.who.tick(now);
         self.ff_housekeeping();
         // Sticks that point a gun are read past gilrs' own filters, and are
         // not the menu's.
@@ -5408,13 +5408,15 @@ impl Play {
                         l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
                     }
                 });
+                // When it happened, which a stall can leave well before now.
+                let at = now.checked_sub(ev.time.elapsed().unwrap_or_default()).unwrap_or(now);
                 // Whose it is, and what it says about who is in charge.
                 if let Some(said) = players::wiring::PadEv::of(&ev.event) {
                     let describe = || {
                         let p = g.gamepad(ev.id);
                         (players::pad_key(&p), players::pad_detail(&p))
                     };
-                    let lost = players::wiring::seen(&mut self.who, ev.id, said, named, describe, &seating.ctx(), now);
+                    let lost = players::wiring::seen(&mut self.who, ev.id, said, named, describe, &seating.ctx(), at);
                     for p in lost {
                         println!("players       player {} lost their controller", p + 1);
                         self.menu.warn(format!("Player {}'s controller is gone", p + 1));
@@ -5429,7 +5431,7 @@ impl Play {
                             said,
                             named,
                             &ctx,
-                            now,
+                            at,
                         );
                         if let Some(done) = done {
                             say_joined(screen, g.gamepad(ev.id).name(), done);
@@ -5516,7 +5518,10 @@ impl Play {
                     say_joined(screen, &name, done);
                 }
             }
-            None => self.shoulders.clear(),
+            None => {
+                self.shoulders.clear();
+                self.who.forget_lone();
+            }
         }
         let secs = (now - self.started).as_secs_f64();
         if let Some(r) = &mut self.joy_replay {

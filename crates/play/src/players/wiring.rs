@@ -82,6 +82,10 @@ pub fn on_screen<I: Copy + PartialEq>(
     now: Instant,
 ) -> (bool, Option<PlayersPressed>) {
     let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
+    // (Before it joins: the press that joins is nobody's lone one.)
+    if matches!(ev, PadEv::Down(b) if b != Button::Mode) {
+        who.heard(id, now);
+    }
     match ev {
         PadEv::Down(b) if !named && shoulder(b) => {
             shoulders.button(id, b == Button::RightTrigger, true, now);
@@ -104,7 +108,8 @@ pub fn on_screen<I: Copy + PartialEq>(
 }
 
 /// The controllers that have now held both shoulder buttons long enough, and
-/// what that did.
+/// what that did; then, every press having been heard, two that are not one
+/// after all are parted. `ctx`: the screen's.
 pub fn screen_tick<I: Copy + PartialEq>(
     screen: &mut PlayersScreen,
     shoulders: &mut Shoulders<I>,
@@ -112,8 +117,10 @@ pub fn screen_tick<I: Copy + PartialEq>(
     ctx: &Ctx<I>,
     now: Instant,
 ) -> Vec<(I, PlayersPressed)> {
-    let due = shoulders.due(now);
-    due.into_iter()
-        .filter_map(|id| screen.pad_press(id, presses::SHOULDERS, who, ctx, now).map(|done| (id, done)))
-        .collect()
+    let due = shoulders.due(now).into_iter();
+    let joined = due
+        .filter_map(|(id, at)| screen.pad_press(id, presses::SHOULDERS, who, ctx, at).map(|done| (id, done)))
+        .collect();
+    who.part(ctx, now);
+    joined
 }
