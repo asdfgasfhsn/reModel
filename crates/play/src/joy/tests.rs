@@ -824,19 +824,18 @@ fn a_wheel_reaches_what_the_game_reads() {
     r.j.end_read();
     r.set(0, A(0), -1.0);
     r.set(0, B(2), 1.0);
-    let (keys, taps, gate) = (Default::default(), Default::default(), crate::pad::Gate::default());
+    let keys = Default::default();
     for on in [true, false] {
         let d = Devices {
             keys: &keys,
             pad: None,
-            taps: &taps,
-            pads: None,
-            gate: &gate,
+            buttons: None,
             tuning: Tuning::default(),
             dirs: Default::default(),
             steer: [0.0; 8],
             // None: the menu is open.
             joy: on.then_some(&r.j),
+            mine: None,
             wheel: WheelTuning::default(),
         };
         let (steer, up) = (r.b.joy_for(r.slot("wheel.axis"))[0], r.b.joy_for(r.slot("shiftup"))[0]);

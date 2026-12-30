@@ -52,7 +52,7 @@ impl Launcher {
                 };
                 host.push((Target::Host(card), detail));
             }
-            if crate::seats::cabinet_players(&version.controls) > 1 {
+            if crate::cabinet::cabinet_players(&version.controls) > 1 {
                 here.push((Target::Cabinet(card), "One cabinet".to_string()));
             } else if split {
                 here.push((Target::Split(card), "Split screen".to_string()));

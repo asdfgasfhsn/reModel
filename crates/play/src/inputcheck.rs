@@ -242,7 +242,7 @@ impl PadSnap {
         let st = p.state();
         let mut elems: Vec<(u32, bool, f32)> = st.buttons().map(|(c, d)| (c.into_u32(), false, d.value())).collect();
         elems.extend(st.axes().map(|(c, d)| (c.into_u32(), true, d.value())));
-        PadSnap { name: p.name().to_string(), id: crate::seats::uuid_hex(p), usb, mapping, elems }
+        PadSnap { name: p.name().to_string(), id: crate::players::uuid_hex(p), usb, mapping, elems }
     }
 }
 

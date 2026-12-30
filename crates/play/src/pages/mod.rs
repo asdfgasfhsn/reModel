@@ -2005,7 +2005,7 @@ fn seated(view: &View) -> bool {
     // A one-player game asks only when there is a controller to choose.
     let many = view.link.is_some()
         || view.pads > 1
-        || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
+        || view.game.is_some_and(|g| crate::cabinet::cabinet_players(&g.controls) > 1);
     view.playing.is_some() && !view.running && many
 }
 

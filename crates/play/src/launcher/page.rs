@@ -107,7 +107,7 @@ pub(super) struct Info {
     pub(super) on_screen: usize,
     pub(super) hosted: Option<Hosted>,
     pub(super) version_label: String,
-    /// How many players one cabinet of the game seats (`seats::cabinet_players`).
+    /// How many players one cabinet of the game seats (`cabinet::cabinet_players`).
     pub(super) cabinet: usize,
 }
 
@@ -222,7 +222,7 @@ impl Launcher {
             machines: crate::link::title_machines(card.id),
             on_screen: play.map_or(2, crate::link::max_players),
             hosted: self.page_host(page, card, game.id),
-            cabinet: crate::seats::cabinet_players(&game.controls),
+            cabinet: crate::cabinet::cabinet_players(&game.controls),
             version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
             versions,
         }

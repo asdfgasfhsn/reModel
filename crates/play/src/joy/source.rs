@@ -345,20 +345,12 @@ pub fn pump<L: PadLib>(
     }
 }
 
-/// Take a named device `id` out of all that is a pad's: the hub, the seats
-/// and the pad in use.
-pub fn leave_pads<I: Copy + Eq + std::hash::Hash>(
-    id: I,
-    pad: &mut Option<I>,
-    hub: &mut crate::padhub::PadHub<I>,
-    seats: &mut crate::seats::Seats<I>,
-) {
+/// Take a named device `id` out of all that is a pad's: the hub and the pad
+/// in use. (Its player stays its player.)
+pub fn leave_pads<I: Copy + Eq + std::hash::Hash>(id: I, pad: &mut Option<I>, hub: &mut crate::padhub::PadHub<I>) {
     hub.forget(id);
     if *pad == Some(id) {
         *pad = None;
-    }
-    if seats.knows(id) {
-        seats.unplug(id);
     }
 }
 
@@ -645,24 +637,19 @@ mod tests {
     }
 
     #[test]
-    fn a_named_device_leaves_the_seats_and_the_pads() {
+    fn a_named_device_leaves_the_pads() {
         use crate::pad::Event;
-        use crate::seats::{Seats, Who};
-        let (mut hub, mut seats) = (crate::padhub::PadHub::default(), Seats::default());
-        let key = |n: &str| crate::seats::PadKey { name: n.into(), uuid: String::new(), place: None };
-        for (id, n) in [(0, "Pad"), (1, "Wheel")] {
-            seats.sight(id, key(n), String::new());
+        let mut hub = crate::padhub::PadHub::default();
+        for id in [0, 1] {
             hub.event(id, Event::Pressed(gilrs::Button::South), None);
             hub.end_read();
         }
-        seats.join_pad(1, 2);
         let mut pad = Some(1);
-        assert!(hub.button(gilrs::Button::South));
-        leave_pads(1, &mut pad, &mut hub, &mut seats);
-        assert_eq!((pad, seats.knows(1), seats.seat_of(Who::Pad(1))), (None, false, None));
-        assert!(seats.knows(0) && hub.button(gilrs::Button::South), "the pad beside it stays");
-        leave_pads(0, &mut pad, &mut hub, &mut seats);
-        assert!(!hub.button(gilrs::Button::South), "no button is left held");
+        leave_pads(1, &mut pad, &mut hub);
+        assert_eq!(pad, None);
+        assert!(hub.pad_button(0, gilrs::Button::South), "the pad beside it stays");
+        leave_pads(0, &mut pad, &mut hub);
+        assert!(!hub.pad_button(0, gilrs::Button::South), "no button is left held");
     }
 
     #[test]

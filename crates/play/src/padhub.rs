@@ -1,4 +1,5 @@
-//! Every gamepad that holds no seat, together: they all drive player 1.
+//! Every gamepad's buttons, each through its own gate. Whose they are is
+//! `players::Players::plays`'s to say; here is what one pad holds.
 //!
 //! A pad's buttons play whenever it is connected: a second pad, or a second
 //! device for one pad (Steam Input adds a virtual pad beside the real one), no
@@ -7,14 +8,9 @@
 //! Mode timing, hotkeys, what the menu keeps from the game), so Start held on
 //! one pad is not dropped when another twitches.
 //!
-//! What one pad alone can give stays with **the pad in use**: its sticks and
-//! triggers (steering, pedals, the gun's aim), the menu's stick navigation,
-//! and its rumble. That is the pad that last had a *deliberate* input, a
-//! button press or a stick or trigger moved at least half way
-//! ([`pad::takes_over`]). Merging analog values across pads would be wrong
-//! (a trigger that rests at -1 on one pad would beat a pedal held on another,
-//! and a noisy second device would add jitter to a stick), and a pad that only
-//! drifts or jitters is never the one in use.
+//! The menus' stick navigation follows **the pad in use**: the one that last
+//! had a *deliberate* input, a button press or a stick or trigger moved at
+//! least half way ([`pad::takes_over`]).
 //!
 //! The hub is generic over the pad's id and fed [`pad::Event`]s, so tests drive
 //! it with two fake pads; the player feeds it from gilrs.
@@ -23,6 +19,7 @@ use crate::pad::{self, Event, Gate};
 use gilrs::Button;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+#[cfg(test)]
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -58,7 +55,9 @@ impl<I> Default for PadHub<I> {
     }
 }
 
+#[cfg(test)]
 static NO_BUTTONS: LazyLock<HashSet<Button>> = LazyLock::new(HashSet::new);
+#[cfg(test)]
 static NO_GATE: LazyLock<Gate> = LazyLock::new(Gate::default);
 
 impl<I: Copy + Eq + Hash> PadHub<I> {
@@ -128,9 +127,9 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
         }
     }
 
-    /// Whether the game sees `b`: held (or pressed since the last read) on any pad, through
-    /// that pad's gate. (Not a claimed pad's.)
-    pub fn button(&self, b: Button) -> bool {
+    /// Whether any pad's `b` is seen (not a claimed pad's).
+    #[cfg(test)]
+    pub(crate) fn button(&self, b: Button) -> bool {
         self.pads.iter().any(|(id, p)| !self.is_claimed(*id) && Self::sees(p, b))
     }
 
@@ -150,13 +149,15 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
         &mut self.pads.entry(id).or_default().gate
     }
 
-    /// The buttons pad `id` pressed since the game last read, for the cabinet's loose pad.
-    pub fn taps(&self, id: Option<I>) -> &HashSet<Button> {
+    /// The buttons pad `id` pressed since the game last read.
+    #[cfg(test)]
+    fn taps(&self, id: Option<I>) -> &HashSet<Button> {
         id.and_then(|i| self.pads.get(&i)).map_or(&*NO_BUTTONS, |p| &p.taps)
     }
 
     /// Pad `id`'s gate, or a fresh one.
-    pub fn gate(&self, id: Option<I>) -> &Gate {
+    #[cfg(test)]
+    fn gate(&self, id: Option<I>) -> &Gate {
         id.and_then(|i| self.pads.get(&i)).map_or(&*NO_GATE, |p| &p.gate)
     }
 
@@ -308,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_pad_set_elsewhere_is_taken_back_by_a_press_after_link_play() {
-        // Link play set the pad in use to B by hand; back in single play, A's press takes over
+        // The player set the pad in use to B by hand; back in single play, A's press takes over
         // (the hub does not keep a copy that could say A is already the one).
         let mut s = Sim::new();
         s.feed(1, Event::Pressed(JUMP), 0, true);
@@ -369,8 +370,8 @@ mod tests {
     }
 
     #[test]
-    fn the_cabinets_loose_pad_reads_its_taps_and_gate_from_the_hub() {
-        // What the cabinet's loose source does: the pad's gate over (held or tapped).
+    fn a_pads_taps_and_gate_are_the_hubs() {
+        // The pad's gate over (held or tapped).
         let mut s = Sim::new();
         s.feed(1, Event::Pressed(JUMP), 0, true);
         s.feed(1, Event::Released(JUMP), 4, true);

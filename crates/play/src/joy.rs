@@ -1265,6 +1265,35 @@ impl Joy {
         v
     }
 
+    /// The connected device `key` is, by its id.
+    pub fn id_of(&self, key: DeviceKey) -> Option<Id> {
+        self.dev(key).map(|d| d.id)
+    }
+
+    /// Whether `b` binds button `button` of connected pad `id` by name.
+    pub fn claims_button(&self, b: &Bindings, id: Id, button: PadButton) -> bool {
+        let element = Element::of_pad_button(button);
+        let tokens = b.slots().iter().flat_map(|s| b.joy_for(s.0));
+        tokens.filter(|t| t.element == element).any(|t| self.id_of(t.device) == Some(id))
+    }
+
+    /// The connected devices `b` binds, together by the player they are bound
+    /// for: those set up as one player's (a wheel and its pedals, two sticks
+    /// as twin sticks).
+    pub fn rigs(&self, b: &Bindings) -> Vec<Vec<Id>> {
+        let mut rigs: [Vec<Id>; 2] = Default::default();
+        for &(slot, _) in b.slots() {
+            let player = b.role_slot(slot).map_or(1, |r| r.player);
+            for id in b.joy_for(slot).iter().filter_map(|t| self.id_of(t.device)) {
+                let rig = &mut rigs[usize::from(player > 1)];
+                if !rig.contains(&id) {
+                    rig.push(id);
+                }
+            }
+        }
+        rigs.into_iter().filter(|r| r.len() > 1).collect()
+    }
+
     /// What a claimed pad reads this frame: its axes (`controls::raw_axes`)
     /// and the buttons the game may see; `dead`: the sticks' dead zone.
     pub fn feed_pad(&mut self, id: Id, axes: [f32; 8], held: impl Fn(PadButton) -> bool, dead: f32) {
