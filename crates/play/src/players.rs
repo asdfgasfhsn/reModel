@@ -18,6 +18,8 @@
 //! The model is generic over the controller's id (gilrs' `GamepadId` in the
 //! player) and takes the time from its caller, so it tests without a device.
 
+pub mod wiring;
+
 use crate::joy::place::Place;
 use romset::Cabinet;
 use std::time::{Duration, Instant};
@@ -47,12 +49,13 @@ pub const SHOULDERS_HOLD: Duration = Duration::from_millis(250);
 /// seen twice (a Steam Input virtual pad beside the real one).
 pub const DOUBLED: Duration = Duration::from_millis(50);
 
-/// A controller as remembered between runs: gilrs' name and UUID, and where
-/// it is plugged in.
+/// A controller as remembered between runs: gilrs' name and UUID, its own
+/// serial number if it has one, and where it is plugged in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PadKey {
     pub name: String,
     pub uuid: String,
+    pub serial: Option<Place>,
     pub place: Option<Place>,
 }
 
@@ -60,11 +63,6 @@ impl PadKey {
     /// A controller of the same model.
     fn like(&self, o: &PadKey) -> bool {
         self.name == o.name && self.uuid == o.uuid
-    }
-
-    /// The very same one: same model, in the same place.
-    fn exact(&self, o: &PadKey) -> bool {
-        self.like(o) && self.place.is_some() && self.place == o.place
     }
 }
 
@@ -88,6 +86,9 @@ enum Ident {
 struct Alt<I> {
     ident: Ident,
     id: Option<I>,
+    /// The controllers that were already there when this one went: none of
+    /// them takes its place by itself.
+    spares: Vec<I>,
 }
 
 impl<I: Copy + PartialEq> Alt<I> {
@@ -111,6 +112,11 @@ struct Player<I> {
 }
 
 impl<I: Copy + PartialEq> Player<I> {
+    /// One of their devices is here.
+    fn here(&self) -> bool {
+        self.parts.iter().flatten().any(Alt::here)
+    }
+
     fn has(&self, who: Who<I>) -> bool {
         self.parts.iter().flatten().any(|a| a.is(who))
     }
@@ -128,6 +134,40 @@ fn none<I>() -> Lineup<I> {
 
 fn anyone_in<I>(l: &Lineup<I>) -> bool {
     l.iter().any(Option::is_some)
+}
+
+/// Which of the connected controllers a lost one can be.
+#[derive(Clone, Copy, PartialEq)]
+enum Rule {
+    /// The one with its serial number.
+    Serial,
+    /// The one of its model in its place.
+    Place,
+    /// The one of its model.
+    Model,
+}
+
+impl Rule {
+    fn fits(self, kept: &PadKey, there: &PadKey) -> bool {
+        kept.like(there)
+            && match self {
+                Rule::Serial => kept.serial.is_some() && kept.serial == there.serial,
+                // (Two serial numbers that differ are two controllers.)
+                Rule::Place => {
+                    kept.place.is_some()
+                        && kept.place == there.place
+                        && (kept.serial.is_none() || there.serial.is_none() || kept.serial == there.serial)
+                }
+                Rule::Model => true,
+            }
+    }
+}
+
+/// The players of `l` this game takes who have lost a device.
+fn lost<I: Copy + PartialEq>(l: Option<&Lineup<I>>, ctx: &Ctx<I>) -> Vec<usize> {
+    let Some(l) = l else { return Vec::new() };
+    let gone = |p: &usize| l[*p].as_ref().is_some_and(|p| !p.whole());
+    (0..ctx.players.min(MAX)).filter(gone).collect()
 }
 
 /// A controller connected now.
@@ -187,7 +227,9 @@ pub struct Players<I> {
     pushed: Vec<(I, u32, Instant, bool)>,
     /// The mouse's travel: from where and when, and when it last moved.
     travel: Option<((f64, f64), Instant, Instant)>,
-    mouse_meant: bool,
+    /// Presses by one of two controllers taken for one, still waiting for the
+    /// other's ([`DOUBLED`]).
+    lone: Vec<(I, Instant)>,
     /// The last press to join: by whom, what, when, and whether it put its
     /// controller in.
     last_join: Option<(I, u32, Instant, bool)>,
@@ -211,7 +253,7 @@ impl<I> Default for Players<I> {
             used: Vec::new(),
             pushed: Vec::new(),
             travel: None,
-            mouse_meant: false,
+            lone: Vec::new(),
             last_join: None,
             rumble: None,
             rumble_id: None,
@@ -238,6 +280,10 @@ impl<I: Copy + PartialEq> Players<I> {
                 Some(l) => (l.detail, l.named) = (detail, named),
                 None => {
                     self.live.push(Live { id, key, detail, named });
+                    // (It has arrived: not one that was there all along.)
+                    for a in self.alts() {
+                        a.spares.retain(|&s| s != id);
+                    }
                     new = true;
                 }
             }
@@ -251,21 +297,28 @@ impl<I: Copy + PartialEq> Players<I> {
         self.live.iter().any(|l| l.id == id)
     }
 
-    /// A controller went away. Its player keeps the place for it.
+    /// Whether controller `id` is read as a named device now (a game's or a
+    /// wheel's), which can change while it is connected.
+    pub fn set_named(&mut self, id: I, named: bool) {
+        if let Some(l) = self.live.iter_mut().find(|l| l.id == id) {
+            l.named = named;
+        }
+    }
+
+    /// A controller went away. Its player keeps the place for it, and nothing
+    /// that is there already is given it.
     pub fn unplug(&mut self, id: I) {
         self.live.retain(|l| l.id != id);
         self.recent.retain(|w| *w != Who::Pad(id));
         self.pushed.retain(|p| p.0 != id);
         self.used.retain(|u| u.0 != Who::Pad(id));
-        for l in self.lineups() {
-            for a in l.iter_mut().flatten().flat_map(|p| p.parts.iter_mut().flatten()) {
-                if a.id == Some(id) {
-                    a.id = None;
-                }
+        self.lone.retain(|l| l.0 != id);
+        let there: Vec<I> = self.live.iter().map(|l| l.id).collect();
+        for a in self.alts() {
+            if a.id == Some(id) {
+                (a.id, a.spares) = (None, there.clone());
             }
         }
-        // (Another of its model may now be the only one that can be it.)
-        self.resolve();
     }
 
     /// How many gamepads are connected.
@@ -277,50 +330,69 @@ impl<I: Copy + PartialEq> Players<I> {
         self.session.iter_mut().chain(self.kinds.iter_mut().map(|k| &mut k.1)).chain(self.every.iter_mut())
     }
 
+    fn alts(&mut self) -> impl Iterator<Item = &mut Alt<I>> {
+        self.lineups().flat_map(|l| l.iter_mut().flatten()).flat_map(|p| p.parts.iter_mut().flatten())
+    }
+
     /// Give the devices that are waited for to the controllers that are here:
-    /// the very one where it was, else one of its model when the place cannot
-    /// be told and there is no doubt which.
+    /// by serial number; else the one in the same place; else the only one of
+    /// its model. Each only where there is no doubt, and only when a game
+    /// begins or a controller arrives.
     fn resolve(&mut self) {
         let live = std::mem::take(&mut self.live);
+        let mut moved = false;
         for l in self.lineups() {
             let mut alts: Vec<&mut Alt<I>> =
                 l.iter_mut().flatten().flat_map(|p| p.parts.iter_mut().flatten()).collect();
-            let mut taken: Vec<I> = alts.iter().filter_map(|a| a.id).collect();
-            for a in &mut alts {
-                let Ident::Pad(key) = &a.ident else { continue };
-                if a.id.is_none() {
-                    if let Some(d) = live.iter().find(|d| !taken.contains(&d.id) && d.key.exact(key)) {
-                        a.id = Some(d.id);
-                        taken.push(d.id);
+            for rule in [Rule::Serial, Rule::Place, Rule::Model] {
+                for i in 0..alts.len() {
+                    let Ident::Pad(key) = alts[i].ident.clone() else { continue };
+                    if alts[i].id.is_some() {
+                        continue;
                     }
-                }
-            }
-            for i in 0..alts.len() {
-                let Ident::Pad(key) = alts[i].ident.clone() else { continue };
-                let waiting =
-                    alts.iter().filter(|a| a.id.is_none() && matches!(&a.ident, Ident::Pad(k) if k.like(&key)));
-                if alts[i].id.is_some() || waiting.count() != 1 {
-                    continue;
-                }
-                let mut free = live.iter().filter(|d| !taken.contains(&d.id) && d.key.like(&key));
-                let (Some(d), None) = (free.next(), free.next()) else { continue };
-                if key.place.is_none() || d.key.place.is_none() {
+                    // The controllers it could be, and how many others wait for those.
+                    let could = |k: &PadKey, d: &Live<I>| rule.fits(k, &d.key);
+                    let mut there = live.iter().filter(|d| could(&key, d));
+                    let (Some(d), None) = (there.next(), there.next()) else { continue };
+                    let wanted = |a: &&&mut Alt<I>| a.id.is_none() && matches!(&a.ident, Ident::Pad(k) if could(k, d));
+                    let taken = alts.iter().any(|a| a.id == Some(d.id));
+                    let spare = rule != Rule::Serial && alts[i].spares.contains(&d.id);
+                    if taken || spare || alts.iter().filter(wanted).count() != 1 {
+                        continue;
+                    }
                     alts[i].id = Some(d.id);
-                    taken.push(d.id);
+                    let now =
+                        PadKey { serial: d.key.serial.or(key.serial), place: d.key.place.or(key.place), ..key.clone() };
+                    moved |= now != key;
+                    alts[i].ident = Ident::Pad(now);
                 }
             }
         }
         self.live = live;
+        self.dirty |= moved && (self.every.is_some() || !self.kinds.is_empty());
     }
 
     // The question.
 
-    fn lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
-        if !ctx.applies || self.anyone {
+    /// What has been set or kept for this game, whether or not it applies.
+    fn source(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
+        if !ctx.applies {
             return None;
         }
         let kept = || self.kinds.iter().find(|k| k.0 == ctx.kind).map(|k| &k.1).or(self.every.as_ref());
         self.session.as_ref().or_else(kept).filter(|l| anyone_in(l))
+    }
+
+    /// The players set for this game: those it takes. None of them: just you.
+    fn set_lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
+        let n = ctx.players.min(MAX);
+        self.source(ctx).filter(|l| !self.anyone && l[..n].iter().any(Option::is_some))
+    }
+
+    /// Those in force now. A one-player game has no screen to set it right
+    /// on, so with its player's devices away it is just you.
+    fn lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
+        self.set_lineup(ctx).filter(|l| ctx.players > 1 || l[0].as_ref().is_some_and(Player::here))
     }
 
     /// Whether players are set here; else it is just you.
@@ -358,36 +430,30 @@ impl<I: Copy + PartialEq> Players<I> {
         }
     }
 
-    fn latest(&self, p: usize, ctx: &Ctx<I>, pads_only: bool) -> Option<Who<I>> {
-        let fits = |w: &&Who<I>| {
-            !(pads_only && **w == Who::Desk) && self.plays(**w, ctx) == Some(p) && self.ordinary(**w, ctx)
-        };
-        self.recent.iter().rev().find(fits).copied()
+    /// The device of player `p` used last on purpose, of those `fits`.
+    fn latest(&self, p: usize, ctx: &Ctx<I>, fits: impl Fn(Who<I>) -> bool) -> Option<Who<I>> {
+        let of = |w: &&Who<I>| fits(**w) && self.plays(**w, ctx) == Some(p) && self.ordinary(**w, ctx);
+        self.recent.iter().rev().find(of).copied()
     }
 
-    /// The device that player `p`'s sticks and pedals are read from: the one
-    /// used last on purpose. A player who is set and has one gamepad needs no
-    /// use of it first.
+    /// The controller that player `p`'s sticks, triggers and pedals are read
+    /// from: the one used last on purpose, else the only one they have. The
+    /// mouse and keyboard never take these.
     pub fn in_charge(&self, p: usize, ctx: &Ctx<I>) -> Option<Who<I>> {
-        self.latest(p, ctx, false).or_else(|| {
+        self.latest(p, ctx, |w| w != Who::Desk).or_else(|| {
             let mut pads = self.pads_of(p, ctx).into_iter().filter(|&id| self.ordinary(Who::Pad(id), ctx));
-            match (self.is_set(ctx), pads.next(), pads.next()) {
-                (true, Some(id), None) => Some(Who::Pad(id)),
+            match (pads.next(), pads.next()) {
+                (Some(id), None) => Some(Who::Pad(id)),
                 _ => None,
             }
         })
     }
 
-    /// What aims player `p`'s gun: the mouse, a gamepad's sticks, or nothing
-    /// yet. A key pressed leaves the aim where it was until the mouse has been
-    /// used.
+    /// What aims player `p`'s gun: whichever of the mouse (moved or clicked)
+    /// and their controllers was used last; before either, the mouse.
     pub fn aim(&self, p: usize, ctx: &Ctx<I>) -> Option<Who<I>> {
         let desk = (self.plays(Who::Desk, ctx) == Some(p)).then_some(Who::Desk);
-        match self.in_charge(p, ctx) {
-            Some(Who::Desk) if !self.mouse_meant => self.latest(p, ctx, true).or(desk),
-            Some(w) => Some(w),
-            None => desk,
-        }
+        self.latest(p, ctx, |_| true).or(desk).or_else(|| self.in_charge(p, ctx))
     }
 
     // Use.
@@ -403,9 +469,47 @@ impl<I: Copy + PartialEq> Players<I> {
         self.used.push((who, now));
     }
 
-    /// A button or a game's key went down: that is on purpose at once.
+    /// A button or a game's key went down. A controller's takes charge of its
+    /// player at once; a key takes nothing from anybody.
     pub fn press(&mut self, who: Who<I>, now: Instant) {
+        let Who::Pad(id) = who else { return self.light(who, now) };
         self.take_over(who, now);
+        let twins = self.twins(id);
+        if twins.is_empty() {
+            return;
+        }
+        let echoed = |l: &(I, Instant)| twins.contains(&l.0) && now.saturating_duration_since(l.1) <= DOUBLED;
+        match self.lone.iter().position(echoed) {
+            Some(i) => {
+                self.lone.remove(i);
+            }
+            None => self.lone.push((id, now)),
+        }
+    }
+
+    /// The controllers taken to be the same one as `id`.
+    fn twins(&mut self, id: I) -> Vec<I> {
+        let part = |part: &&mut Vec<Alt<I>>| part.iter().any(|a| a.id == Some(id));
+        let parts = self.lineups().flat_map(|l| l.iter_mut().flatten()).flat_map(|p| p.parts.iter_mut());
+        parts.filter(part).flat_map(|p| p.iter().filter_map(|a| a.id)).filter(|&o| o != id).collect()
+    }
+
+    /// `lone` pressed by itself: it and what it was taken for are two. The
+    /// later to join is the next player, if there is room.
+    fn split(&mut self, lone: I, ctx: &Ctx<I>) {
+        let holds = |part: &Vec<Alt<I>>| part.len() > 1 && part.iter().any(|a| a.id == Some(lone));
+        if !self.source(ctx).is_some_and(|l| l.iter().flatten().any(|p| p.parts.iter().any(holds))) {
+            return;
+        }
+        let lineup = self.edit(ctx);
+        let parts = lineup.iter_mut().flatten().flat_map(|p| &mut p.parts);
+        let mut others = Vec::new();
+        for part in parts.filter(|p| holds(p)) {
+            others.extend(part.drain(1..));
+        }
+        if let Some(free) = (0..ctx.players.min(MAX)).find(|&p| lineup[p].is_none()) {
+            lineup[free] = Some(Player { parts: others.into_iter().map(|a| vec![a]).collect() });
+        }
     }
 
     /// A stick or trigger moved. It counts once it has been half way over for
@@ -424,7 +528,11 @@ impl<I: Copy + PartialEq> Players<I> {
         }
     }
 
-    pub fn tick(&mut self, now: Instant) {
+    pub fn tick(&mut self, ctx: &Ctx<I>, now: Instant) {
+        let alone = |l: &(I, Instant)| now.saturating_duration_since(l.1) > DOUBLED;
+        let split: Vec<I> = self.lone.iter().filter(|l| alone(l)).map(|l| l.0).collect();
+        self.lone.retain(|l| !alone(l));
+        split.into_iter().for_each(|id| self.split(id, ctx));
         let mut due = Vec::new();
         for p in &mut self.pushed {
             if !p.3 && now.saturating_duration_since(p.2) >= AXIS_HOLD {
@@ -443,13 +551,11 @@ impl<I: Copy + PartialEq> Players<I> {
         self.travel = Some((from, since, now));
         let far = (at.0 - from.0).hypot(at.1 - from.1) >= MOUSE_PX;
         if far && now.saturating_duration_since(since) >= MOUSE_HOLD {
-            self.mouse_meant = true;
             self.take_over(Who::Desk, now);
         }
     }
 
     pub fn click(&mut self, now: Instant) {
-        self.mouse_meant = true;
         self.take_over(Who::Desk, now);
     }
 
@@ -462,23 +568,23 @@ impl<I: Copy + PartialEq> Players<I> {
 
     /// The players as they are here, to change: from now on this run's own.
     fn edit(&mut self, ctx: &Ctx<I>) -> &mut Lineup<I> {
-        let now = self.lineup(ctx).cloned().unwrap_or_else(none);
+        let now = self.source(ctx).cloned().unwrap_or_else(none);
         self.anyone = false;
         self.session.insert(now)
     }
 
     fn alt(&self, who: Who<I>) -> Option<Alt<I>> {
         match who {
-            Who::Desk => Some(Alt { ident: Ident::Desk, id: None }),
+            Who::Desk => Some(Alt { ident: Ident::Desk, id: None, spares: Vec::new() }),
             Who::Pad(id) => {
                 let l = self.live.iter().find(|l| l.id == id)?;
-                Some(Alt { ident: Ident::Pad(l.key.clone()), id: Some(id) })
+                Some(Alt { ident: Ident::Pad(l.key.clone()), id: Some(id), spares: Vec::new() })
             }
         }
     }
 
     fn seat_of(&self, who: Who<I>, ctx: &Ctx<I>) -> Option<usize> {
-        self.lineup(ctx)?.iter().position(|p| p.as_ref().is_some_and(|p| p.has(who)))
+        self.source(ctx)?.iter().position(|p| p.as_ref().is_some_and(|p| p.has(who)))
     }
 
     /// `who` asked to play (both shoulders, Space, a click, a trigger, a wheel
@@ -540,9 +646,9 @@ impl<I: Copy + PartialEq> Players<I> {
                 mates.filter(|&&m| self.seat_of(Who::Pad(m), ctx).is_none()).filter_map(|&m| self.alt(Who::Pad(m))),
             );
         }
-        let lost = self.missing(ctx).first().copied();
+        let lost = lost(self.source(ctx), ctx).first().copied();
         let free = || {
-            let l = self.lineup(ctx);
+            let l = self.source(ctx);
             (0..ctx.players.min(MAX)).find(|&p| l.is_none_or(|l| l[p].is_none()))
         };
         let to = lost.or_else(free)?;
@@ -583,7 +689,7 @@ impl<I: Copy + PartialEq> Players<I> {
     /// Take player `p` out; the others keep their numbers. With nobody left it
     /// is just you again.
     pub fn take_out(&mut self, p: usize, ctx: &Ctx<I>) {
-        if p < MAX && self.lineup(ctx).is_some_and(|l| l[p].is_some()) {
+        if p < MAX && self.source(ctx).is_some_and(|l| l[p].is_some()) {
             self.edit(ctx)[p] = None;
         }
     }
@@ -592,7 +698,7 @@ impl<I: Copy + PartialEq> Players<I> {
     /// False if neither is in, or a number is out of this game's.
     pub fn swap(&mut self, a: usize, b: usize, ctx: &Ctx<I>) -> bool {
         let n = ctx.players.min(MAX);
-        if a >= n || b >= n || a == b || self.lineup(ctx).is_none_or(|l| l[a].is_none() && l[b].is_none()) {
+        if a >= n || b >= n || a == b || self.source(ctx).is_none_or(|l| l[a].is_none() && l[b].is_none()) {
             return false;
         }
         self.edit(ctx).swap(a, b);
@@ -626,7 +732,7 @@ impl<I: Copy + PartialEq> Players<I> {
     /// one; None: not kept (they stay until reModel closes, and what was kept
     /// for this game is dropped).
     pub fn keep(&mut self, to: Option<Scope>, ctx: &Ctx<I>) {
-        let now = self.lineup(ctx).cloned().unwrap_or_else(none);
+        let now = self.source(ctx).cloned().unwrap_or_else(none);
         let has_kind = self.kinds.iter().any(|k| k.0 == ctx.kind);
         match to {
             Some(scope) => {
@@ -656,21 +762,24 @@ impl<I: Copy + PartialEq> Players<I> {
 
     /// The players of this game who have lost a device.
     pub fn missing(&self, ctx: &Ctx<I>) -> Vec<usize> {
-        let Some(l) = self.lineup(ctx) else { return Vec::new() };
-        let gone = |p: &usize| l[*p].as_ref().is_some_and(|p| !p.whole());
-        (0..ctx.players.min(MAX)).filter(gone).collect()
+        lost(self.set_lineup(ctx), ctx)
     }
 
-    /// A game starts. If one player is set and their device is not here,
-    /// everything plays this time: returns that device's name.
+    /// A game starts. If none of the players set for it has a device here,
+    /// everything plays this time: returns the first one's device's name.
     pub fn begin_game(&mut self, ctx: &Ctx<I>) -> Option<String> {
         self.anyone = false;
-        let l = self.lineup(ctx)?;
-        if l.iter().flatten().count() != 1 {
+        self.resolve();
+        let n = ctx.players.min(MAX);
+        let l = self.set_lineup(ctx)?;
+        if l[..n].iter().flatten().any(Player::here) {
             return None;
         }
-        let p = *self.missing(ctx).first()?;
-        let name = self.describe(p, ctx)?.0;
+        let first = l[..n].iter().flatten().next()?;
+        let name = match &first.parts.first()?.first()?.ident {
+            Ident::Desk => "Keyboard".to_string(),
+            Ident::Pad(key) => key.name.clone(),
+        };
         self.anyone = true;
         Some(name)
     }
@@ -785,7 +894,8 @@ impl<I: Copy + PartialEq> Players<I> {
                         match &a.ident {
                             Ident::Desk => t += &format!("{} {also} desk\n", n + 1),
                             Ident::Pad(k) => {
-                                t += &format!("{} {also} pad {} {} {}\n", n + 1, k.uuid, place(k.place), k.name)
+                                let (serial, port) = (place(k.serial), place(k.place));
+                                t += &format!("{} {also} pad {} {serial} {port} {}\n", n + 1, k.uuid, k.name)
                             }
                         }
                     }
@@ -795,7 +905,7 @@ impl<I: Copy + PartialEq> Players<I> {
         };
         let mut t = String::new();
         if let Some(k) = &self.rumble {
-            t += &format!("rumble {} {} {}\n", k.uuid, place(k.place), k.name);
+            t += &format!("rumble {} {} {} {}\n", k.uuid, place(k.serial), place(k.place), k.name);
         }
         if let Some(l) = &self.every {
             t += &section("every".to_string(), l);
@@ -810,10 +920,10 @@ impl<I: Copy + PartialEq> Players<I> {
     /// are passed over.
     pub fn from_text(text: &str) -> Self {
         let key = |s: &str| {
-            let mut w = s.splitn(3, ' ');
-            let (uuid, place, name) = (w.next()?, w.next()?, w.next()?);
-            let place = Place::from_str_radix(place, 16).ok();
-            Some(PadKey { name: name.trim().to_string(), uuid: uuid.to_string(), place })
+            let mut w = s.splitn(4, ' ');
+            let (uuid, serial, place, name) = (w.next()?, w.next()?, w.next()?, w.next()?);
+            let hex = |s| Place::from_str_radix(s, 16).ok();
+            Some(PadKey { name: name.to_string(), uuid: uuid.to_string(), serial: hex(serial), place: hex(place) })
         };
         let mut me = Players::default();
         // The section being read: None: none; Some(None): every game.
@@ -849,7 +959,7 @@ impl<I: Copy + PartialEq> Players<I> {
             };
             let Some(ident) = ident else { continue };
             let player = lineup[n - 1].get_or_insert_with(|| Player { parts: Vec::new() });
-            let alt = Alt { ident, id: None };
+            let alt = Alt { ident, id: None, spares: Vec::new() };
             match player.parts.last_mut().filter(|_| how == "also") {
                 Some(part) => part.push(alt),
                 None => player.parts.push(vec![alt]),
@@ -867,8 +977,6 @@ impl<I: Copy + PartialEq> Players<I> {
 
 /// What a press to join was ([`Players::join`]'s `press`).
 pub mod presses {
-    // (For the Players page: stage 1 keeps what it will call.)
-    #[cfg_attr(not(test), allow(dead_code))]
     pub const SHOULDERS: u32 = 1;
     pub const SPACE: u32 = 2;
     // (For the Players page: stage 1 keeps what it will call.)
@@ -879,16 +987,28 @@ pub mod presses {
 }
 
 /// Watches gamepads for both shoulder buttons held together.
-#[derive(Default)]
-#[cfg_attr(not(test), allow(dead_code))] // The Players page (stage 2) joins with it.
 pub struct Shoulders<I> {
     /// A pad's buttons held (left, right), since when both, and whether that
     /// has been told.
     held: Vec<(I, [bool; 2], Option<Instant>, bool)>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+impl<I> Default for Shoulders<I> {
+    fn default() -> Self {
+        Shoulders { held: Vec::new() }
+    }
+}
+
 impl<I: Copy + PartialEq> Shoulders<I> {
+    /// Pad `id` is gone.
+    pub fn forget(&mut self, id: I) {
+        self.held.retain(|h| h.0 != id);
+    }
+
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+
     /// A shoulder button (`right`: which) of pad `id` went down or up.
     pub fn button(&mut self, id: I, right: bool, down: bool, now: Instant) {
         let i = match self.held.iter().position(|h| h.0 == id) {
@@ -935,9 +1055,18 @@ impl Players<gilrs::GamepadId> {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            let _ = std::fs::write(path, self.to_text());
+            if let Err(e) = write_whole(&path, &self.to_text()) {
+                eprintln!("players       could not save {}: {e}", path.display());
+            }
         }
     }
+}
+
+/// Write `text` to `path` all or nothing: to a file beside it, then moved over.
+fn write_whole(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let beside = path.with_extension("tmp");
+    std::fs::write(&beside, text)?;
+    std::fs::rename(&beside, path)
 }
 
 /// A gamepad's UUID as lower-case hex (what saved device keys hold).
@@ -945,9 +1074,10 @@ pub fn uuid_hex(p: &gilrs::Gamepad) -> String {
     p.uuid().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A gamepad's key: gilrs' name and UUID, and where it is.
+/// A gamepad's key: gilrs' name and UUID, its serial number, and where it is.
 pub fn pad_key(p: &gilrs::Gamepad) -> PadKey {
-    PadKey { name: p.name().to_string(), uuid: uuid_hex(p), place: crate::joy::place::of(p) }
+    let (serial, place) = crate::joy::place::serial_and_port(p);
+    PadKey { name: p.name().to_string(), uuid: uuid_hex(p), serial, place }
 }
 
 /// A line of detail under a gamepad's name: how it is connected, and its charge.

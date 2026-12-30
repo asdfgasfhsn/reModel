@@ -12,6 +12,7 @@ fn key(name: &str, place: u64) -> PadKey {
     PadKey {
         name: name.to_string(),
         uuid: format!("u-{}", name.replace(' ', "_")),
+        serial: None,
         place: (place > 0).then_some(place),
     }
 }
@@ -253,7 +254,7 @@ fn saving_and_reading_keeps_every_device() {
     m.choose_rumble(3);
     let text = m.to_text();
     assert_eq!(Players::<u32>::from_text(&text).to_text(), text);
-    assert!(text.contains("3 also pad u-virtual - virtual\n"), "{text}");
+    assert!(text.contains("3 also pad u-virtual - - virtual\n"), "{text}");
     assert!(text.contains("2 has desk\n"), "{text}");
     assert_eq!(Players::<u32>::from_text("garbage\n[kind nothing]\n1 has desk\n[every]\n9 has desk\n").to_text(), "");
 }
@@ -426,7 +427,7 @@ fn a_drifting_stick_or_a_nudged_mouse_takes_nothing_over() {
     m.axis(2, 0, 0.3, t);
     m.axis(2, 0, 0.9, t);
     m.axis(2, 0, 0.1, t + AXIS_HOLD / 2);
-    m.tick(t + AXIS_HOLD * 2);
+    m.tick(&ctx(2), t + AXIS_HOLD * 2);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
     // A bump of the desk: a few pixels, then a jump that is over at once.
     for (x, at) in [(0.0, 0), (6.0, 40), (12.0, 400), (90.0, 410), (90.0, 420)] {
@@ -441,26 +442,27 @@ fn a_drifting_stick_or_a_nudged_mouse_takes_nothing_over() {
     // Held over, or moved in earnest, they do.
     let later = t + Duration::from_secs(20);
     m.axis(2, 0, -0.8, later);
-    m.tick(later + AXIS_HOLD / 2);
+    m.tick(&ctx(2), later + AXIS_HOLD / 2);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
-    m.tick(later + AXIS_HOLD);
+    m.tick(&ctx(2), later + AXIS_HOLD);
     assert_eq!(m.in_charge(0, &c), Some(pad(2)));
     // One that stays held does not take it back again from a press.
     m.press(pad(1), later + AXIS_HOLD);
-    m.tick(later + AXIS_HOLD * 5);
+    m.tick(&ctx(2), later + AXIS_HOLD * 5);
     assert_eq!(m.in_charge(0, &c), Some(pad(1)));
     for i in 0..10 {
         m.mouse_moved((f64::from(i) * 8.0, 0.0), later + Duration::from_millis(1000 + u64::from(i as u32) * 20));
     }
-    assert_eq!(m.in_charge(0, &c), Some(DESK));
+    // The mouse takes the aim; the sticks and pedals are never its.
+    assert_eq!((m.aim(0, &c), m.in_charge(0, &c)), (Some(DESK), Some(pad(1))));
 }
 
 #[test]
-fn a_key_leaves_the_aim_until_the_mouse_is_used() {
+fn a_key_takes_neither_the_aim_nor_the_pedals() {
     let (mut m, c, mut t) = (with(&[(1, "gun", 1)]), ctx(2), Clock::new());
     m.press(pad(1), t.next());
     m.press(DESK, t.next());
-    assert_eq!((m.in_charge(0, &c), m.aim(0, &c)), (Some(DESK), Some(pad(1))));
+    assert_eq!((m.in_charge(0, &c), m.aim(0, &c)), (Some(pad(1)), Some(pad(1))));
     m.click(t.next());
     assert_eq!(m.aim(0, &c), Some(DESK));
 }
@@ -523,8 +525,11 @@ fn unasked_5_another_pad_of_the_model_takes_no_place() {
     join(&mut m, &mut t, pad(1), &c);
     join(&mut m, &mut t, pad(2), &c);
     m.unplug(1);
+    // A spare that was there when it went does not take over; one of the model
+    // arriving, the only one, is the same one in another port.
+    assert_eq!(m.missing(&c), vec![0]);
     plug(&mut m, 3, "a", 77);
-    assert_eq!((m.plays(pad(3), &c), m.missing(&c)), (None, vec![0]));
+    assert_eq!((m.plays(pad(3), &c), m.missing(&c)), (Some(0), vec![]));
     // Where the system cannot tell them apart, one of one is taken to be it.
     let mut m = with(&[(1, "a", 0), (2, "b", 2)]);
     join(&mut m, &mut t, pad(1), &c);
@@ -541,7 +546,7 @@ fn unasked_6_a_button_joins_nobody() {
     m.join(DESK, presses::SPACE, &c, t);
     m.press(pad(1), t);
     m.axis(2, 0, 1.0, t);
-    m.tick(t + AXIS_HOLD);
+    m.tick(&ctx(2), t + AXIS_HOLD);
     assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [Some(0), None, None]);
 }
 
@@ -552,7 +557,7 @@ fn unasked_7_a_spare_cannot_take_a_set_players_pedals() {
     join(&mut m, &mut t, pad(1), &c);
     m.press(pad(2), t.next());
     m.axis(2, 0, 1.0, t.next());
-    m.tick(t.next());
+    m.tick(&ctx(2), t.next());
     assert_eq!((m.in_charge(0, &c), m.pads_of(0, &c)), (Some(pad(1)), vec![1]));
 }
 
@@ -604,9 +609,11 @@ fn unasked_11_twins_that_cannot_be_told_apart_are_not_guessed() {
     assert_eq!(join(&mut next, &mut t, pad(6), &c), Some(0));
     assert_eq!(join(&mut next, &mut t, pad(5), &c), Some(1));
     // One unplugged while the other stays can only be itself.
+    // (Its twin stays connected: it waits to be asked.)
     next.unplug(5);
     plug(&mut next, 7, "a", 0);
-    assert_eq!(next.plays(pad(7), &c), Some(1));
+    assert_eq!(next.plays(pad(7), &c), None);
+    assert_eq!(join(&mut next, &mut t, pad(7), &c), Some(1));
 }
 
 /// 12: moving or clicking the mouse hid another player's crosshair.
@@ -653,4 +660,175 @@ fn the_rumble_choice_survives_unplugging_and_a_restart() {
     assert_eq!(m.rumble_pad(), Some(1), "the other of its model meanwhile");
     m.clear_rumble();
     assert!(!m.rumble_chosen() && m.to_text().is_empty());
+}
+
+/// A second number of players in the same game: a one-player game is not left
+/// dead by a setup for two.
+#[test]
+fn a_setup_for_two_does_not_silence_a_one_player_game() {
+    let mut t = Clock::new();
+    let mut m = with(&[(1, "a", 1), (2, "b", 2)]);
+    let two = ctx(2);
+    join(&mut m, &mut t, pad(1), &two);
+    join(&mut m, &mut t, pad(2), &two);
+    m.take_out(0, &two);
+    let one = ctx(1);
+    assert!(!m.is_set(&one));
+    assert_eq!(who(&m, &one, &[DESK, pad(1), pad(2)]), [Some(0); 3]);
+    assert!(m.is_set(&two), "and the two-player game keeps its second");
+    // Player 1's controller gone, in a one-player game.
+    join(&mut m, &mut t, pad(1), &two);
+    m.unplug(1);
+    assert_eq!(who(&m, &one, &[DESK, pad(2)]), [Some(0); 2]);
+    assert_eq!(m.begin_game(&one), Some("a".to_string()));
+    // Nobody set for this game has a device here: just you.
+    m.unplug(2);
+    assert_eq!(m.begin_game(&two), Some("a".to_string()));
+    assert_eq!(who(&m, &two, &[DESK]), [Some(0)]);
+}
+
+#[test]
+fn unplugging_gives_the_place_to_no_spare() {
+    let mut t = Clock::new();
+    let mut m = with(&[(1, "a", 0), (2, "a", 0)]);
+    let c = ctx(2);
+    join(&mut m, &mut t, pad(1), &c);
+    m.unplug(1);
+    assert_eq!((m.plays(pad(2), &c), m.missing(&c)), (None, vec![0]));
+    assert_eq!(m.begin_game(&c), Some("a".to_string()), "nor at a game's start");
+    assert_eq!(m.missing(&c), Vec::<usize>::new(), "everything plays this time");
+}
+
+#[test]
+fn a_place_two_controllers_share_tells_nothing() {
+    let kept = "[every]\n1 has pad u-a - 0000000000000007 a\n";
+    let mut m = Players::<u32>::from_text(kept);
+    m.sight_all(vec![(1, key("a", 7), String::new(), false), (2, key("a", 7), String::new(), false)]);
+    let c = ctx(2);
+    assert_eq!(m.missing(&c), [0]);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [None, None]);
+}
+
+#[test]
+fn another_port_is_followed_only_when_there_is_no_doubt() {
+    let c = ctx(2);
+    let mut t = Clock::new();
+    // The one of its model, plugged back elsewhere: its place, and kept there.
+    let mut m = with(&[(1, "a", 1)]);
+    join(&mut m, &mut t, pad(1), &c);
+    m.keep(Some(Scope::Every), &c);
+    m.unplug(1);
+    plug(&mut m, 1, "a", 5);
+    assert_eq!(m.plays(pad(1), &c), Some(0));
+    assert!(m.to_text().contains("0000000000000005"), "{}", m.to_text());
+    // With its own serial number it is followed past its twin.
+    let with_serial = |serial, place| PadKey { serial: Some(serial), ..key("a", place) };
+    let mut m = Players::<u32>::default();
+    m.sight(1, with_serial(10, 1), String::new(), false);
+    m.sight(2, with_serial(20, 2), String::new(), false);
+    join(&mut m, &mut t, pad(1), &c);
+    m.unplug(1);
+    m.sight(3, with_serial(10, 9), String::new(), false);
+    assert_eq!((m.plays(pad(3), &c), m.plays(pad(2), &c)), (Some(0), None));
+    // Two players lost, one of the model back elsewhere: it could be either.
+    let mut m = with(&[(1, "a", 1), (2, "a", 2)]);
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.unplug(1);
+    m.unplug(2);
+    plug(&mut m, 3, "a", 9);
+    assert_eq!((m.plays(pad(3), &c), m.missing(&c)), (None, vec![0, 1]));
+    // Until it joins, which fills the lost place first.
+    assert_eq!(join(&mut m, &mut t, pad(3), &c), Some(0));
+}
+
+#[test]
+fn names_are_kept_as_they_are() {
+    let mut m = Players::<u32>::default();
+    m.sight(1, key(" Pad  with spaces ", 1), String::new(), false);
+    m.choose_rumble(1);
+    let read = Players::<u32>::from_text(&m.to_text());
+    assert_eq!(read.to_text(), m.to_text());
+    assert!(m.to_text().ends_with(" Pad  with spaces \n"));
+}
+
+#[test]
+fn the_file_is_written_whole() {
+    let dir = std::env::temp_dir().join(format!("remodel-players-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("players.txt");
+    write_whole(&path, "one").unwrap();
+    write_whole(&path, "two").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Two pressing within a moment are taken for one controller only until one
+/// of them presses alone.
+#[test]
+fn two_that_joined_as_one_part_at_the_first_lone_press() {
+    let c = ctx(2);
+    let mut m = with(&[(1, "a", 1), (2, "b", 2)]);
+    let t = Instant::now();
+    m.join(pad(1), presses::SHOULDERS, &c, t);
+    m.join(pad(2), presses::SHOULDERS, &c, t + DOUBLED / 2);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
+    // Echoes: still one.
+    let later = t + Duration::from_secs(1);
+    m.press(pad(1), later);
+    m.press(pad(2), later + DOUBLED / 3);
+    m.tick(&c, later + DOUBLED * 4);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
+    // Either alone: the second to join is the next player.
+    m.press(pad(1), later + DOUBLED * 10);
+    m.tick(&c, later + DOUBLED * 20);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
+}
+
+#[test]
+fn a_change_of_class_is_noticed() {
+    let mut m = with(&[(1, "a", 1)]);
+    let c = ctx(1);
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    m.set_named(1, true);
+    assert_eq!(m.in_charge(0, &c), None);
+}
+
+mod on_the_screen {
+    use super::*;
+    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::players::wiring::{on_screen, screen_tick, PadEv};
+    use gilrs::Button;
+
+    fn screen(n: usize) -> PlayersScreen {
+        let game = romset::games::find("vf2").unwrap();
+        PlayersScreen::new(game, n, false, PlayersGoes::Done, true)
+    }
+
+    /// B and every other button are the screen's; the two shoulders held
+    /// together, a trigger and a wheel's button join.
+    #[test]
+    fn only_the_joining_gestures_join() {
+        let (mut s, mut sh, c) = (screen(2), Shoulders::default(), ctx(2));
+        let mut m = with(&[(1, "a", 1), (2, "b", 2), (3, "wheel", 3)]);
+        let t = Instant::now();
+        for b in [Button::East, Button::South, Button::North, Button::Start, Button::DPadUp] {
+            assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, &c, t), (false, None), "{b:?}");
+        }
+        assert!(!m.is_set(&c));
+        for b in [Button::LeftTrigger, Button::RightTrigger] {
+            assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, &c, t), (true, None));
+        }
+        assert!(screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD / 2).is_empty());
+        let done = screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD);
+        assert_eq!(done, [(1, PlayersPressed::Player(0))]);
+        let trigger = PadEv::Down(Button::RightTrigger2);
+        let second = on_screen(&mut s, &mut sh, &mut m, 2, trigger, false, &c, t + Duration::from_secs(1));
+        assert_eq!(second, (true, Some(PlayersPressed::Player(1))));
+        m.take_out(1, &c);
+        let wheel = PadEv::Down(Button::East);
+        let third = on_screen(&mut s, &mut sh, &mut m, 3, wheel, true, &c, t + Duration::from_secs(2));
+        assert_eq!(third, (true, Some(PlayersPressed::Player(1))));
+    }
 }

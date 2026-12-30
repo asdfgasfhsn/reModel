@@ -828,8 +828,8 @@ fn a_wheel_reaches_what_the_game_reads() {
     for on in [true, false] {
         let d = Devices {
             keys: &keys,
-            pad: None,
-            buttons: None,
+            axes: None,
+            buttons: Default::default(),
             tuning: Tuning::default(),
             dirs: Default::default(),
             steer: [0.0; 8],

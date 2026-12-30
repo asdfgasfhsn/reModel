@@ -50,14 +50,34 @@ fn in_sysfs(phys: &str, uniq: &str) -> Option<Place> {
     (!phys.is_empty() || !uniq.is_empty()).then(|| hash(&format!("{phys}\n{uniq}")))
 }
 
+/// Gamepad `p`'s own number and the port it is in, apart. Only Linux tells
+/// them apart; elsewhere the place stands for the port and there is no number.
+pub fn serial_and_port(p: &gilrs::Gamepad) -> (Option<Place>, Option<Place>) {
+    #[cfg(target_os = "linux")]
+    {
+        let (phys, uniq) = sysfs(p);
+        let told = |s: &str| (!s.trim().is_empty()).then(|| hash(s.trim()));
+        (told(&uniq), told(&phys))
+    }
+    #[cfg(not(target_os = "linux"))]
+    (None, of(p))
+}
+
+/// The kernel's `phys` and `uniq` of `p`.
+#[cfg(target_os = "linux")]
+fn sysfs(p: &gilrs::Gamepad) -> (String, String) {
+    use gilrs::LinuxGamepadExt;
+    let dir = p.devpath().file_name().map(|n| std::path::Path::new("/sys/class/input").join(n).join("device"));
+    let read = |f: &str| dir.as_ref().and_then(|d| std::fs::read_to_string(d.join(f)).ok()).unwrap_or_default();
+    (read("phys"), read("uniq"))
+}
+
 /// Where gamepad `p` is; None: the system does not say.
 pub fn of(p: &gilrs::Gamepad) -> Option<Place> {
     #[cfg(target_os = "linux")]
     {
-        use gilrs::LinuxGamepadExt;
-        let dir = std::path::Path::new("/sys/class/input").join(p.devpath().file_name()?).join("device");
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
-        in_sysfs(&read("phys"), &read("uniq"))
+        let (phys, uniq) = sysfs(p);
+        in_sysfs(&phys, &uniq)
     }
     #[cfg(not(target_os = "linux"))]
     in_text(&format!("{p:?}"), romset::bindings::joy::this_os())

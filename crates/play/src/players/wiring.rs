@@ -1,0 +1,119 @@
+//! What controllers say, told to the model (`players`): the player's event
+//! loop hands each event here, so what it does is tested without a device.
+
+use super::{presses, Ctx, PadKey, Players, Shoulders, Who};
+use crate::launcher::{PlayersPressed, PlayersScreen};
+use gilrs::Button;
+use std::time::Instant;
+
+/// One thing a controller said.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PadEv {
+    Down(Button),
+    Up(Button),
+    /// An axis (or an analog trigger), by a code of the caller's.
+    Axis(u32, f32),
+    Here,
+    Gone,
+}
+
+impl PadEv {
+    pub fn of(e: &gilrs::EventType) -> Option<PadEv> {
+        use gilrs::EventType as E;
+        Some(match *e {
+            E::ButtonPressed(b, _) => PadEv::Down(b),
+            E::ButtonReleased(b, _) => PadEv::Up(b),
+            E::AxisChanged(a, v, _) => PadEv::Axis(a as u32, v),
+            E::ButtonChanged(b @ (Button::LeftTrigger2 | Button::RightTrigger2), v, _) => {
+                PadEv::Axis(100 + b as u32, v)
+            }
+            E::Connected => PadEv::Here,
+            E::Disconnected => PadEv::Gone,
+            _ => return None,
+        })
+    }
+}
+
+/// Controller `id` said `ev`; `named`: it is read as a named device now.
+/// `describe`: its key and line of detail, asked when it is new. Returns the
+/// players who have lost a device by it.
+pub fn seen<I: Copy + PartialEq>(
+    who: &mut Players<I>,
+    id: I,
+    ev: PadEv,
+    named: bool,
+    describe: impl FnOnce() -> (PadKey, String),
+    ctx: &Ctx<I>,
+    now: Instant,
+) -> Vec<usize> {
+    if ev == PadEv::Gone {
+        let before = who.missing(ctx);
+        who.unplug(id);
+        return who.missing(ctx).into_iter().filter(|p| !before.contains(p)).collect();
+    }
+    if ev == PadEv::Here || !who.knows(id) {
+        let (key, detail) = describe();
+        who.sight(id, key, detail, named);
+    }
+    who.set_named(id, named);
+    match ev {
+        // (Steam takes the guide button for itself: a pad it shows twice
+        // would part over it.)
+        PadEv::Down(b) if b != Button::Mode => who.press(Who::Pad(id), now),
+        PadEv::Axis(code, v) => who.axis(id, code, v, now),
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// With the Players screen open, what `ev` of controller `id` does to who
+/// plays. True: that was all it did (the screen is not worked by it). A
+/// trigger, or a wheel's button, joins at once; the two shoulder buttons only
+/// held together ([`screen_tick`]); every other button works the screen.
+#[allow(clippy::too_many_arguments)]
+pub fn on_screen<I: Copy + PartialEq>(
+    screen: &mut PlayersScreen,
+    shoulders: &mut Shoulders<I>,
+    who: &mut Players<I>,
+    id: I,
+    ev: PadEv,
+    named: bool,
+    ctx: &Ctx<I>,
+    now: Instant,
+) -> (bool, Option<PlayersPressed>) {
+    let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
+    match ev {
+        PadEv::Down(b) if !named && shoulder(b) => {
+            shoulders.button(id, b == Button::RightTrigger, true, now);
+            (true, None)
+        }
+        PadEv::Up(b) if !named && shoulder(b) => {
+            shoulders.button(id, b == Button::RightTrigger, false, now);
+            (false, None)
+        }
+        PadEv::Down(b) if named || b == Button::RightTrigger2 => {
+            let done = screen.pad_press(id, presses::BUTTON + b as u32, who, ctx, now);
+            (done.is_some(), done)
+        }
+        PadEv::Gone => {
+            shoulders.forget(id);
+            (false, None)
+        }
+        _ => (false, None),
+    }
+}
+
+/// The controllers that have now held both shoulder buttons long enough, and
+/// what that did.
+pub fn screen_tick<I: Copy + PartialEq>(
+    screen: &mut PlayersScreen,
+    shoulders: &mut Shoulders<I>,
+    who: &mut Players<I>,
+    ctx: &Ctx<I>,
+    now: Instant,
+) -> Vec<(I, PlayersPressed)> {
+    let due = shoulders.due(now);
+    due.into_iter()
+        .filter_map(|id| screen.pad_press(id, presses::SHOULDERS, who, ctx, now).map(|done| (id, done)))
+        .collect()
+}

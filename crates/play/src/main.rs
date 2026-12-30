@@ -179,9 +179,9 @@ usage: remodel-play [options] [FILE]
                      a histogram and the audio's state. F7 cycles it
                      (docs/play.md, \"Performance overlay\")
   --players N        link play: N machines of the game (2 to 4, where the
-                     game can) linked on one screen, one controller each:
-                     the keyboard plays P1, gamepads join P2 up as a
-                     button is pressed; players: docs/play.md, \"Players\"
+                     game can) linked on one screen; everything plays P1
+                     until players join on the Players screen (the menu;
+                     docs/play.md, \"Players\")
   --input2 S .. --input4 S
                      link play: scripted inputs for players 2 to 4
                      (--input is player 1's, and everyone's without their own)
@@ -2520,7 +2520,9 @@ struct Play {
     /// Who plays (`players`), and what each player's controls keep between
     /// frames (`cabinet`).
     who: players::Players<gilrs::GamepadId>,
-    cabinet: cabinet::Cabinet,
+    cabinet: cabinet::Cabinet<gilrs::GamepadId>,
+    /// Both shoulder buttons held, on the Players screen.
+    shoulders: players::Shoulders<gilrs::GamepadId>,
     /// The Players screen, while it is open (over the launcher or the menu), and the
     /// keys it names for the keyboard's line.
     players: Option<launcher::PlayersScreen>,
@@ -5257,12 +5259,15 @@ impl Play {
         let n = b.controls().buttons.len();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
+        let axes = pad.as_ref().map(controls::raw_axes);
         let mut dirs = romset::StickDirs::default();
-        let dirs = controls::read_sticks(&mut dirs, pad.as_ref(), tuning);
+        let dirs = controls::read_sticks(&mut dirs, axes.as_ref(), tuning);
+        let down = |b: &gilrs::Button| pad.as_ref().is_some_and(|p| p.is_pressed(*b));
+        let buttons = romset::PadButton::ALL.into_iter().map(controls::button).filter(down).collect();
         let devices = controls::Devices {
             keys: &self.keys,
-            pad,
-            buttons: None,
+            axes,
+            buttons,
             tuning,
             dirs,
             steer: [0.0; 8],
@@ -5360,7 +5365,7 @@ impl Play {
         watch::run!(watch::MAIN, "gamepad poll");
         let seating = self.seating();
         let screen_seating = self.players_seating();
-        self.who.tick(now);
+        self.who.tick(&seating.ctx(), now);
         self.ff_housekeeping();
         // Sticks that point a gun are read past gilrs' own filters, and are
         // not the menu's.
@@ -5403,56 +5408,33 @@ impl Play {
                         l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
                     }
                 });
-                // Whose it is: known whatever it is (a wheel too).
-                let lost = |who: &players::Players<_>, seating: &Seating| who.missing(&seating.ctx());
-                match ev.event {
-                    gilrs::EventType::Disconnected => {
-                        let before = lost(&self.who, &seating);
-                        self.who.unplug(ev.id);
-                        for p in lost(&self.who, &seating).into_iter().filter(|p| !before.contains(p)) {
-                            println!("players       player {} lost their controller", p + 1);
-                            self.menu.warn(format!("Player {}'s controller is gone", p + 1));
+                // Whose it is, and what it says about who is in charge.
+                if let Some(said) = players::wiring::PadEv::of(&ev.event) {
+                    let describe = || {
+                        let p = g.gamepad(ev.id);
+                        (players::pad_key(&p), players::pad_detail(&p))
+                    };
+                    let lost = players::wiring::seen(&mut self.who, ev.id, said, named, describe, &seating.ctx(), now);
+                    for p in lost {
+                        println!("players       player {} lost their controller", p + 1);
+                        self.menu.warn(format!("Player {}'s controller is gone", p + 1));
+                    }
+                    if let Some(screen) = &mut self.players {
+                        let ctx = screen_seating.ctx();
+                        let (all, done) = players::wiring::on_screen(
+                            screen,
+                            &mut self.shoulders,
+                            &mut self.who,
+                            ev.id,
+                            said,
+                            named,
+                            &ctx,
+                            now,
+                        );
+                        if let Some(done) = done {
+                            say_joined(screen, g.gamepad(ev.id).name(), done);
                         }
-                    }
-                    gilrs::EventType::Connected => {
-                        let p = g.gamepad(ev.id);
-                        let detail = players::pad_detail(&p);
-                        self.who.sight(ev.id, players::pad_key(&p), detail, named);
-                    }
-                    _ if !self.who.knows(ev.id) => {
-                        let p = g.gamepad(ev.id);
-                        let detail = players::pad_detail(&p);
-                        self.who.sight(ev.id, players::pad_key(&p), detail, named);
-                    }
-                    _ => {}
-                }
-                // What it says about who is in charge.
-                match ev.event {
-                    gilrs::EventType::ButtonPressed(..) => self.who.press(players::Who::Pad(ev.id), now),
-                    gilrs::EventType::AxisChanged(axis, v, _) => self.who.axis(ev.id, axis as u32, v, now),
-                    gilrs::EventType::ButtonChanged(
-                        b @ (gilrs::Button::LeftTrigger2 | gilrs::Button::RightTrigger2),
-                        v,
-                        _,
-                    ) => self.who.axis(ev.id, 100 + b as u32, v, now),
-                    _ => {}
-                }
-                // The Players screen: a press joins (and is no move on the screen).
-                if let Some(screen) = &mut self.players {
-                    if let gilrs::EventType::ButtonPressed(b, _) = ev.event {
-                        let press = players::presses::BUTTON + b as u32;
-                        if let Some(done) = screen.pad_press(ev.id, press, &mut self.who, &screen_seating.ctx(), now) {
-                            let name = g.gamepad(ev.id).name().to_string();
-                            match done {
-                                launcher::PlayersPressed::Rumbles => {
-                                    println!("players       {name} rumbles in one-player games");
-                                    screen.note(format!("{name} gets the rumble"));
-                                }
-                                launcher::PlayersPressed::Player(p) => {
-                                    println!("players       {name} is player {}", p + 1);
-                                    screen.note(format!("{name} is player {}", p + 1));
-                                }
-                            }
+                        if all {
                             continue;
                         }
                     }
@@ -5523,6 +5505,18 @@ impl Play {
                     controls::pad_stands_in(id.into(), p.name(), p.vendor_id());
                 }
             }
+        }
+        // Both shoulder buttons held long enough on the Players screen.
+        match &mut self.players {
+            Some(screen) => {
+                let ctx = screen_seating.ctx();
+                let done = players::wiring::screen_tick(screen, &mut self.shoulders, &mut self.who, &ctx, now);
+                for (id, done) in done {
+                    let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
+                    say_joined(screen, &name, done);
+                }
+            }
+            None => self.shoulders.clear(),
         }
         let secs = (now - self.started).as_secs_f64();
         if let Some(r) = &mut self.joy_replay {
@@ -6046,17 +6040,6 @@ impl Play {
         }
     }
 
-    /// Whether `code` is the cabinet's Coin, Service or Test: pressing it is
-    /// no player taking over.
-    fn cabinet_key(&self, code: KeyCode) -> bool {
-        let Some(s) = &self.session else { return false };
-        let b = &s.bindings;
-        let buttons = b.controls().buttons.iter().enumerate();
-        let cabinets = buttons.filter(|(_, x)| matches!(x.name, "coin1" | "coin2" | "service" | "test"));
-        let is = |i: &romset::bindings::Input| matches!(i, romset::bindings::Input::Key(k) if controls::key_code(k) == Some(code));
-        cabinets.flat_map(|(i, _)| b.button(i)).any(is)
-    }
-
     /// How many players the running game has: those set on one cabinet, else one.
     fn seated(&self) -> usize {
         let seating = self.seating();
@@ -6092,10 +6075,12 @@ impl Play {
                 g.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
             }
         }
+        let gilrs = self.gilrs.as_ref();
+        let axes = |id| gilrs.map(|g| controls::raw_axes(&g.gamepad(id)));
         let frame = cabinet::Frame {
             keys: &keys_now,
             hub: &self.hub,
-            gilrs: self.gilrs.as_ref(),
+            axes: &axes,
             players: &self.who,
             ctx: seating.ctx(),
             joy,
@@ -9784,6 +9769,20 @@ fn known_players(gil: Option<&Gilrs>, joy: &joy::Joy) -> players::Players<gilrs:
     who
 }
 
+/// Say on the Players screen (and in the log) what a controller's press did.
+fn say_joined(screen: &mut launcher::PlayersScreen, name: &str, done: launcher::PlayersPressed) {
+    match done {
+        launcher::PlayersPressed::Rumbles => {
+            println!("players       {name} rumbles in one-player games");
+            screen.note(format!("{name} gets the rumble"));
+        }
+        launcher::PlayersPressed::Player(p) => {
+            println!("players       {name} is player {}", p + 1);
+            screen.note(format!("{name} is player {}", p + 1));
+        }
+    }
+}
+
 /// Where a pad event comes from: the player's own (scripted `--nav`), or a pad.
 #[derive(Clone, Copy)]
 enum Src {
@@ -10949,7 +10948,7 @@ impl ApplicationHandler<Wake> for Play {
                     return;
                 }
                 if pressed {
-                    if !event.repeat && !self.cabinet_key(code) {
+                    if !event.repeat {
                         self.who.press(players::Who::Desk, Instant::now());
                     }
                     self.keys.insert(code);
@@ -11077,6 +11076,7 @@ impl Play {
             mouse_buttons: [false; 2],
             who,
             cabinet: cabinet::Cabinet::default(),
+            shoulders: Default::default(),
             players: None,
             players_keys: String::new(),
             epoch: Instant::now(),
@@ -11555,9 +11555,6 @@ mod gun_border_overlay_tests {
         assert!((aspect - 1324.0 / 1004.0).abs() < 1e-4);
     }
 }
-
-#[cfg(test)]
-mod mouse_jitter_tests {}
 
 #[cfg(test)]
 mod shot_option_tests {

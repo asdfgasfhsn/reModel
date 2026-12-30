@@ -3,8 +3,8 @@
 //! lamp lights while that is used) and rows to move it, take it out or give
 //! the place to the keyboard; under them a line that says how many are in and
 //! the button that starts the game. A press on a controller joins (the player
-//! does that: [`PlayersScreen::pad_press`]); J gives the keyboard a place. LB
-//! and RB (Q and E) move the selected player one place over, X (Delete) takes
+//! does that: [`PlayersScreen::pad_press`]); Space or J gives the keyboard a
+//! place. Q and E move the selected player one place over, X (Delete) takes
 //! them out.
 //!
 //! The screen is opened for the launcher's game page (a cabinet of two
@@ -82,7 +82,7 @@ fn rumble_card<I: Copy + PartialEq>(seats: &Players<I>) -> SeatCard {
         name,
         detail,
         lit: seats.rumble_lit(),
-        pressed: ("This one is being pressed".into(), "Press another controller to move the rumble".into()),
+        pressed: ("This one is being pressed".into(), "Hold both shoulders on another to move the rumble".into()),
     });
     let rows = if seats.rumble_chosen() {
         vec![Row::action(&row_id(0, "follow"), "Follow the controller in use", "", false)]
@@ -94,7 +94,7 @@ fn rumble_card<I: Copy + PartialEq>(seats: &Players<I>) -> SeatCard {
         player: String::new(),
         colour: seat_ink(0, SEAT_COLORS[0]),
         device,
-        ask: ("The controller in use".into(), "Press a button on one to keep the rumble there.".into()),
+        ask: ("The controller in use".into(), "Hold both shoulder buttons on one to keep the rumble there.".into()),
         rows,
     }
 }
@@ -247,9 +247,9 @@ impl PlayersScreen {
             },
         });
         let ask = if self.n > 2 {
-            ("Press a button".to_string(), "on a controller".to_string())
+            ("Hold both".to_string(), "shoulder buttons".to_string())
         } else {
-            ("Press a button on a controller".to_string(), "That press only takes the seat.".to_string())
+            ("Hold both shoulder buttons".to_string(), "on a controller, or press Space.".to_string())
         };
         let row = |what: &str, name: &str| Row::action(&row_id(i, what), name, "", false);
         let mut rows = Vec::new();
@@ -385,6 +385,11 @@ impl PlayersScreen {
                 i.consume_key(none, egui::Key::J),
             )
         });
+        // Space joins too, while the keyboard has no place; after that it
+        // presses what is focused.
+        let unseated = self.n > 1 && self.keyboard_at(seats, at).is_none();
+        let space = unseated && ctx.input_mut(|i| i.consume_key(none, egui::Key::Space));
+        let join = join || space;
         // The lamps: a keyboard key lights the keyboard's.
         let typed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
         if typed || q || e || delete || join {
@@ -453,7 +458,7 @@ fn ctx_of(game: &romset::Game, n: usize) -> Ctx<'static, u32> {
 /// Connect controller `id` to `seats`.
 #[cfg(test)]
 fn plug(seats: &mut Players<u32>, id: u32, name: &str, detail: &str) {
-    let key = players::PadKey { name: name.to_string(), uuid: format!("u{id}"), place: None };
+    let key = players::PadKey { name: name.to_string(), uuid: format!("u{id}"), serial: None, place: None };
     seats.sight(id, key, detail.to_string(), false);
 }
 
@@ -765,7 +770,7 @@ mod tests {
         assert_eq!(r.on(), "seat0-keys");
     }
 
-    /// LB and RB (Q and E) move the selected player, X (Delete) takes them out;
+    /// Q and E move the selected player, X (Delete) takes them out;
     /// the keyboard comes back with J.
     #[test]
     fn the_old_shortcuts_still_work() {

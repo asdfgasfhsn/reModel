@@ -388,32 +388,13 @@ impl Taps {
     }
 }
 
-/// The gamepads whose buttons are one player's, each through its own gate
-/// (`padhub::PadHub`, taps included). For one the game's controls name, only
-/// its Start and Select, those of them that are free.
-pub struct PadButtons<'a> {
-    pub hub: &'a crate::padhub::PadHub<gilrs::GamepadId>,
-    /// Each pad, and None for all its buttons or Start and Select as said.
-    pub pads: Vec<(gilrs::GamepadId, Option<[bool; 2]>)>,
-}
-
-impl PadButtons<'_> {
-    fn down(&self, b: Button) -> bool {
-        let own = |only: Option<[bool; 2]>| match only {
-            None => true,
-            Some([start, select]) => start && b == Button::Start || select && b == Button::Select,
-        };
-        self.pads.iter().any(|&(id, only)| own(only) && self.hub.pad_button(id, b))
-    }
-}
-
 /// One player's devices as the game reads them.
 pub struct Devices<'a> {
     pub keys: &'a HashSet<KeyCode>,
-    /// The pad whose sticks and triggers are read: the one in charge.
-    pub pad: Option<gilrs::Gamepad<'a>>,
-    /// The buttons of every pad of the player's.
-    pub buttons: Option<PadButtons<'a>>,
+    /// The sticks and triggers read ([`raw_axes`]): the pad's in charge.
+    pub axes: Option<[f32; 8]>,
+    /// The pad buttons down, those of all the player's pads.
+    pub buttons: HashSet<Button>,
     /// The player's tuning of the sticks and triggers.
     pub tuning: Tuning,
     /// What the sticks hold as directions ([`read_sticks`]).
@@ -430,11 +411,16 @@ pub struct Devices<'a> {
 }
 
 /// Move `dirs` by one frame of `pad`'s sticks, past the player's dead zone.
-pub fn read_sticks(dirs: &mut StickDirs, pad: Option<&gilrs::Gamepad>, tuning: Tuning) -> StickDirs {
-    let Some(p) = pad else { return dirs.update((0.0, 0.0), (0.0, 0.0), 0.0) };
-    let xy = |x, y| (raw_axis(p, x), raw_axis(p, y));
+pub fn read_sticks(dirs: &mut StickDirs, axes: Option<&[f32; 8]>, tuning: Tuning) -> StickDirs {
+    let Some(axes) = axes else { return dirs.update((0.0, 0.0), (0.0, 0.0), 0.0) };
+    let xy = |x, y| (of_axes(axes, x), of_axes(axes, y));
     let (l, r) = (xy(PadAxis::LeftStickX, PadAxis::LeftStickY), xy(PadAxis::RightStickX, PadAxis::RightStickY));
     dirs.update(l, r, tuning.stick.dead as f32 / 100.0)
+}
+
+/// Axis `a` of what [`raw_axes`] read.
+fn of_axes(axes: &[f32; 8], a: PadAxis) -> f32 {
+    PadAxis::ALL.iter().position(|x| *x == a).map_or(0.0, |i| axes[i])
 }
 
 impl Devices<'_> {
@@ -442,11 +428,11 @@ impl Devices<'_> {
     /// when it steers (`steering`), else the stick one; a trigger's the
     /// pedal one.
     fn axis(&self, a: PadAxis, steering: bool) -> f32 {
-        let Some(p) = &self.pad else { return 0.0 };
+        let Some(axes) = &self.axes else { return 0.0 };
         match a {
             PadAxis::None => 0.0,
             a if steering && is_stick(a) => PadAxis::ALL.iter().position(|x| *x == a).map_or(0.0, |i| self.steer[i]),
-            a => self.tuning.for_axis(a, steering).apply(raw_axis(p, a)),
+            a => self.tuning.for_axis(a, steering).apply(of_axes(axes, a)),
         }
     }
 
@@ -468,7 +454,7 @@ impl model2::input::PlayerInput for Devices<'_> {
         if b.is_stick_dir() {
             return self.dirs.held(b);
         }
-        self.buttons.as_ref().is_some_and(|p| p.down(button(b)))
+        self.buttons.contains(&button(b))
     }
 
     fn pad_axis(&self, a: PadAxis) -> f32 {
@@ -480,15 +466,15 @@ impl model2::input::PlayerInput for Devices<'_> {
     }
 
     fn raw_axis(&self, a: PadAxis) -> f32 {
-        self.pad.as_ref().map_or(0.0, |p| raw_axis(p, a))
+        self.axes.as_ref().map_or(0.0, |x| of_axes(x, a))
     }
 
     fn has_pad(&self) -> bool {
-        self.pad.is_some()
+        self.axes.is_some()
     }
 
     fn skip_game_dead(&self, a: PadAxis) -> bool {
-        self.pad.is_some() && is_stick(a) && self.tuning.shaping().skip
+        self.axes.is_some() && is_stick(a) && self.tuning.shaping().skip
     }
 
     fn joy_axis(&self, t: &JoyToken, how: AxisUse) -> f32 {
@@ -776,8 +762,8 @@ mod tap_tests {
             let keys = taps.keys(held);
             let devices = Devices {
                 keys: &keys,
-                pad: None,
-                buttons: None,
+                axes: None,
+                buttons: HashSet::new(),
                 tuning: Tuning::default(),
                 dirs: StickDirs::default(),
                 steer: [0.0; 8],
