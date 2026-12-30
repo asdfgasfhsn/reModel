@@ -2517,6 +2517,11 @@ struct Play {
     /// player 1; the pad's stick cursor aims player 2 then, else player 1.
     mouse: Option<(f64, f64)>,
     mouse_used: bool,
+    /// Where the pointer last was that counted as moving it, and whether it
+    /// has been used in earnest (moved by more than a jitter, or clicked):
+    /// what hides the stick's crosshair. The aim takes any movement, as ever.
+    mouse_anchor: Option<(f64, f64)>,
+    mouse_meant: bool,
     mouse_buttons: [bool; 2],
     stick: model2::input::StickCursor,
     /// The sticks as 8-way levers (`romset::StickDirs`), with their memory.
@@ -3519,6 +3524,7 @@ impl Play {
         players: usize,
         net: Option<(linknet::Session, linknet::Params)>,
     ) {
+        self.hide_sights();
         // The session stays here until the game is up: if the start fails, the others are told at
         // once (BYE) instead of waiting out the start grace for a machine that never speaks.
         let mut net = net;
@@ -4286,6 +4292,9 @@ impl Play {
         let ok = result.is_ok();
         match result {
             Ok(()) => {
+                // (`self.hide_sights`, while `s` is held.)
+                self.stick.hide();
+                self.cabinet.hide_sights();
                 if let Some(l) = &mut s.link {
                     println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "loaded"));
                 }
@@ -6244,6 +6253,23 @@ impl Play {
         }
     }
 
+    /// The mouse is in use: the gun it has shows no stick crosshair. Once
+    /// is enough, as from then on the loose pad aims another gun, whose
+    /// crosshair is not the mouse's to hide.
+    fn mouse_takes_over(&mut self) {
+        if !self.mouse_meant {
+            self.mouse_meant = true;
+            self.stick.hide();
+        }
+    }
+
+    /// No stick crosshair until its pad is used again: a game starting, being
+    /// reset or loading a state.
+    fn hide_sights(&mut self) {
+        self.stick.hide();
+        self.cabinet.hide_sights();
+    }
+
     /// The guns gamepad sticks point in the running game (`stick_aim =
     /// point`); 0 when none do.
     fn pointing_guns(&self) -> usize {
@@ -6287,7 +6313,7 @@ impl Play {
         let loose = self.game_pad().is_some().then_some(&self.stick);
         let players = seated_players(s, &self.seats, self.hub.claimed());
         if players < 2 {
-            let loose = loose.filter(|_| !c.gun_has_stick(0));
+            let loose = loose.filter(|cursor| cursor.shown() && !c.gun_has_stick(0));
             return loose.map(|c| (c.at, None)).into_iter().collect();
         }
         let held: Vec<_> = (0..players).map(|p| cabinet::holder(&self.seats, p, self.hub.claimed())).collect();
@@ -6297,8 +6323,8 @@ impl Play {
         if romset::games::draws_own_sight(s.game.id) {
             sights.retain(|&(_, p)| !matches!(held[p], Some(seats::Who::Pad(_))));
         }
-        // Numbered once a seated gun is among them.
-        let seated = sights.iter().any(|&(_, p)| matches!(held[p], Some(seats::Who::Pad(_))));
+        // Numbered while pads hold seats, whichever of them shows yet.
+        let seated = held.iter().any(|w| matches!(w, Some(seats::Who::Pad(_))));
         sights.into_iter().map(|(at, p)| (at, seated.then_some(p))).collect()
     }
 
@@ -10048,6 +10074,12 @@ fn number_at(at: egui::Pos2, inside: Option<egui::Rect>) -> egui::Pos2 {
     at + off
 }
 
+/// Whether the pointer going `from` one place `to` another is more than the
+/// jitter of a mouse lying still.
+fn moved_in_earnest(from: (f64, f64), to: (f64, f64)) -> bool {
+    (to.0 - from.0).hypot(to.1 - from.1) > 4.0
+}
+
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
 /// the window's scaling), building the UI with `ui`; returns what it
 /// returned. `clear` clears to black first (no game under it).
@@ -11043,6 +11075,12 @@ impl ApplicationHandler<Wake> for Play {
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse = Some((position.x, position.y));
                 self.mouse_used = true;
+                let at = (position.x, position.y);
+                let from = *self.mouse_anchor.get_or_insert(at);
+                if moved_in_earnest(from, at) {
+                    self.mouse_anchor = Some(at);
+                    self.mouse_takes_over();
+                }
             }
             WindowEvent::CursorLeft { .. } => self.mouse = None,
             WindowEvent::MouseInput { state, button, .. }
@@ -11054,6 +11092,10 @@ impl ApplicationHandler<Wake> for Play {
                     _ => return,
                 };
                 self.mouse_buttons[i] = state == ElementState::Pressed;
+                // (A click before the pointer ever moved aims nothing.)
+                if state == ElementState::Pressed && self.mouse_used {
+                    self.mouse_takes_over();
+                }
             }
             WindowEvent::RedrawRequested if self.opts.fast => {}
             WindowEvent::RedrawRequested => {
@@ -11150,6 +11192,8 @@ impl Play {
             operator_armed: None,
             mouse: None,
             mouse_used: false,
+            mouse_anchor: None,
+            mouse_meant: false,
             mouse_buttons: [false; 2],
             stick: model2::input::StickCursor::default(),
             stick_dirs: romset::StickDirs::default(),
@@ -11634,6 +11678,16 @@ mod gun_border_overlay_tests {
         assert!(with.contains_rect(bare) && with != bare);
         assert_eq!(border.outer(), [298, 38, 1324, 1004]);
         assert!((aspect - 1324.0 / 1004.0).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod mouse_jitter_tests {
+    #[test]
+    fn a_jitter_is_not_using_the_mouse() {
+        use super::moved_in_earnest;
+        assert!(!moved_in_earnest((10.0, 10.0), (12.0, 13.0)));
+        assert!(moved_in_earnest((10.0, 10.0), (15.0, 10.0)));
     }
 }
 

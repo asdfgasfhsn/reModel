@@ -483,11 +483,19 @@ pub struct StickCursor {
     /// Pointing: where each stick (left, right) was when it last moved
     /// clearly.
     was: [(f32, f32); 2],
+    /// Whether the pad has aimed, so that its crosshair is drawn
+    /// ([`Self::shown`]). Nothing the game reads depends on it.
+    shown: bool,
+    /// While hidden and pointing: where the sticks were first read.
+    rest: Option<[(f32, f32); 2]>,
+    /// While hidden: whether fire or reload was held at the last read (None:
+    /// not read yet, so a button held from before is no press).
+    held: Option<bool>,
 }
 
 impl Default for StickCursor {
     fn default() -> Self {
-        StickCursor { at: (0.5, 0.5), right: false, was: [(0.0, 0.0); 2] }
+        StickCursor { at: (0.5, 0.5), right: false, was: [(0.0, 0.0); 2], shown: false, rest: None, held: None }
     }
 }
 
@@ -500,6 +508,13 @@ impl StickCursor {
     /// clearly. Far more than an idle stick's noise or drift.
     const MOVED: f32 = 0.25;
 
+    /// How far a stick is pushed, past its dead zone, to count as aiming.
+    const PUSHED: f32 = 0.2;
+
+    /// Pointing: how far a stick goes from where it was, while hidden, to
+    /// count as aiming. More than a resting gun's jitter.
+    const AIMED: f32 = 0.1;
+
     /// Read one frame of the pad's sticks and its fire and reload buttons
     /// (`b`'s). `point`: the crosshair goes where the stick points
     /// ([`Self::point`]), rather than being moved by it.
@@ -509,7 +524,42 @@ impl StickCursor {
         } else {
             self.push(p);
         }
+        if !self.shown {
+            self.notice(p, b, point);
+        }
         GunState { at: Some(self.at), trigger: held(p, b.pad_fire()), reload: held(p, b.pad_reload()) }
+    }
+
+    /// Whether to draw this cursor's crosshair: its pad has been used to aim
+    /// since it was last hidden.
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Draw no crosshair until the pad is used again. The aim stays.
+    pub fn hide(&mut self) {
+        (self.shown, self.rest, self.held) = (false, None, None);
+    }
+
+    /// Show the crosshair if the pad is being used: a stick clearly pushed
+    /// (pointing: moved), or fire or reload pressed.
+    fn notice(&mut self, p: &dyn PlayerInput, b: &Bindings, point: bool) {
+        use romset::PadAxis::*;
+        if !p.has_pad() {
+            return;
+        }
+        let down = held(p, b.pad_fire()) || held(p, b.pad_reload());
+        self.shown = down && self.held == Some(false);
+        self.held = Some(down);
+        if point {
+            let now =
+                [(LeftStickX, LeftStickY), (RightStickX, RightStickY)].map(|(x, y)| (p.raw_axis(x), p.raw_axis(y)));
+            let rest = *self.rest.get_or_insert(now);
+            self.shown |= now.iter().zip(rest).any(|(n, r)| (n.0 - r.0).hypot(n.1 - r.1) > Self::AIMED);
+        } else {
+            let pushed = |a| p.pad_axis(a).abs() > Self::PUSHED;
+            self.shown |= [LeftStickX, LeftStickY, RightStickX, RightStickY].into_iter().any(pushed);
+        }
     }
 
     /// Pointing, whether the right stick is the one that aims.
@@ -1137,6 +1187,8 @@ mod tests {
         left: (f32, f32),
         right: (f32, f32),
         pad: bool,
+        /// Every button held.
+        down: bool,
     }
 
     impl PlayerInput for Sticks {
@@ -1144,7 +1196,7 @@ mod tests {
             false
         }
         fn pad_button(&self, _: romset::PadButton) -> bool {
-            false
+            self.down
         }
         fn pad_axis(&self, a: romset::PadAxis) -> f32 {
             let v = self.raw_axis(a);
@@ -1170,7 +1222,7 @@ mod tests {
     }
 
     fn sticks(left: (f32, f32), right: (f32, f32)) -> Sticks {
-        Sticks { left, right, pad: true }
+        Sticks { left, right, pad: true, down: false }
     }
 
     /// Where it aims, to a hundredth.
@@ -1246,8 +1298,46 @@ mod tests {
         assert_eq!(aim(&mut c, &sticks((0.5, -0.5), (-0.5, 0.0))), (0.75, 0.25));
         // Both at once: the one aiming stays.
         assert_eq!(aim(&mut c, &sticks((-0.5, -0.5), (0.5, 0.5))), (0.25, 0.25));
-        let gone = Sticks { left: (0.0, 0.0), right: (0.0, 0.0), pad: false };
+        let gone = Sticks { left: (0.0, 0.0), right: (0.0, 0.0), pad: false, down: false };
         assert_eq!(aim(&mut c, &gone), (0.25, 0.25));
+    }
+
+    /// A cursor's crosshair is drawn only once its pad aims: not for noise,
+    /// jitter or a button held from before; hidden, it takes a new use.
+    #[test]
+    fn a_crosshair_shows_once_the_pad_is_used() {
+        let b = Bindings::defaults(&romset::games::HOTD.controls);
+        let read = |c: &mut StickCursor, x: f32, down: bool, point: bool| {
+            let p = Sticks { left: (x, 0.0), right: (0.0, 0.0), pad: true, down };
+            c.update(&p, &b, point);
+            c.shown()
+        };
+        // Moving the crosshair: a push, not drift.
+        let mut c = StickCursor::default();
+        assert!(!read(&mut c, 0.0, false, false) && !read(&mut c, 0.15, false, false));
+        assert!(read(&mut c, 0.6, false, false));
+        assert!(read(&mut c, 0.0, false, false), "it does not time out");
+        let at = c.at;
+        c.hide();
+        assert!(!c.shown() && c.at == at, "hiding keeps the aim");
+        assert!(!read(&mut c, 0.0, false, false) && read(&mut c, -0.6, false, false));
+        // Fire or reload, pressed rather than held from before.
+        let mut c = StickCursor::default();
+        assert!(!read(&mut c, 0.0, true, false) && !read(&mut c, 0.0, true, false));
+        assert!(!read(&mut c, 0.0, false, false) && read(&mut c, 0.0, true, false));
+        // Pointing: a clear change from where it was, wherever that was.
+        let mut c = StickCursor::default();
+        assert!(!read(&mut c, 0.7, false, true) && !read(&mut c, 0.73, false, true));
+        assert!(!read(&mut c, 0.68, false, true));
+        assert!(read(&mut c, 0.85, false, true));
+        c.hide();
+        assert!(!read(&mut c, 0.85, false, true) && read(&mut c, 0.6, false, true));
+        // The aim is the same shown or hidden.
+        let (mut a, mut h) = (StickCursor::default(), StickCursor::default());
+        read(&mut a, 0.6, false, true);
+        h.hide();
+        read(&mut h, 0.6, false, true);
+        assert_eq!(a.at, h.at);
     }
 
     /// Two players' guns each go where their own pad points, past the

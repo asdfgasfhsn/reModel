@@ -152,6 +152,11 @@ impl Cabinet {
         aim_guns(&mut self.sticks, bus, base, &held, &all_of, f.loose_stick, pointer);
     }
 
+    /// Draw no seat's crosshair until its pad is used again.
+    pub fn hide_sights(&mut self) {
+        self.sticks.iter_mut().for_each(StickCursor::hide);
+    }
+
     /// Pointing, whether seat `seat`'s gun is aimed with the right stick.
     pub fn points_right(&self, seat: usize) -> bool {
         self.sticks.get(seat).is_some_and(StickCursor::points_right)
@@ -159,7 +164,8 @@ impl Cabinet {
 
     /// Where the sticks aim the guns, for their crosshairs, each with its
     /// player (0 for the first): the seated pads' guns, and player 1's when
-    /// the loose pad (`loose`, its cursor) aims it.
+    /// the loose pad (`loose`, its cursor) aims it. Only those whose pad has
+    /// been used to aim ([`StickCursor::shown`]).
     pub fn sights<I: Copy + PartialEq>(
         &self,
         controls: &romset::Controls,
@@ -175,8 +181,8 @@ impl Cabinet {
                 return None;
             }
             match who {
-                Some(Who::Pad(_)) => Some((self.sticks[g].at, g)),
-                who if g == 0 && !mouse_aims(who, kb, &pointer) => loose.map(|c| (c.at, g)),
+                Some(Who::Pad(_)) => Some(&self.sticks[g]).filter(|c| c.shown()).map(|c| (c.at, g)),
+                who if g == 0 && !mouse_aims(who, kb, &pointer) => loose.filter(|c| c.shown()).map(|c| (c.at, g)),
                 _ => None,
             }
         };
@@ -345,6 +351,15 @@ mod tests {
             let sources: [Source; 2] = [(Some(0), &base, of(0)), (Some(1), &second, of(1))];
             let (mut cab, mut loose) = (Cabinet::default(), StickCursor::default());
             let pointer = Pointer { mouse: Mouse::default(), in_menu: false, point: true };
+            // At rest first: no crosshair, until each pad's own stick moves.
+            let still = [Gun { stick: (0.0, 0.0), fire: false }, Gun { stick: (0.0, 0.0), fire: false }];
+            let rest: [Source; 2] = [(Some(0), &base, &still[0]), (Some(1), &second, &still[1])];
+            aim_guns(&mut cab.sticks, &mut bus, &base, &held, &rest, &mut loose, pointer);
+            assert!(cab.sights(bus.controls, &held, None, Mouse::default()).is_empty());
+            let one: [Source; 2] = [(Some(0), &base, &still[0]), sources[1]];
+            aim_guns(&mut cab.sticks, &mut bus, &base, &held, &one, &mut loose, pointer);
+            let seen: Vec<_> = cab.sights(bus.controls, &held, None, Mouse::default()).iter().map(|s| s.1).collect();
+            assert_eq!(seen, [1]);
             aim_guns(&mut cab.sticks, &mut bus, &base, &held, &sources, &mut loose, pointer);
             let guns = bus.controls.guns;
             for seat in 0..2 {
@@ -365,8 +380,16 @@ mod tests {
     #[test]
     fn the_loose_pads_sight_is_player_ones() {
         let c = &romset::games::HOTD.controls;
-        let cab = Cabinet::default();
-        let loose = StickCursor::default();
+        let mut cab = Cabinet::default();
+        let mut loose = StickCursor::default();
+        let held_two = [Some(Who::Keyboard), Some(Who::Pad(1))];
+        assert!(cab.sights(c, &held_two, Some(&loose), Mouse::default()).is_empty(), "no pad used yet");
+        // Every pad's stick pushed once.
+        let base = Bindings::defaults(c);
+        let pushed = Gun { stick: (1.0, 0.0), fire: false };
+        cab.sticks.iter_mut().chain([&mut loose]).for_each(|s| {
+            s.update(&pushed, &base, false);
+        });
         let mouse = |used| Mouse { used, ..Mouse::default() };
         let of = |held: [Option<Who<u32>>; 2], used| {
             let sights = cab.sights(c, &held, Some(&loose), mouse(used));
@@ -378,6 +401,8 @@ mod tests {
         assert_eq!(of([pad, kb], true), [0]);
         assert_eq!(of([None, pad], true), [1]);
         assert!(cab.sights(&romset::games::RCHASE2.controls, &[pad, pad], None, mouse(false)).is_empty());
+        cab.hide_sights();
+        assert!(cab.sights(c, &[pad, pad], None, mouse(false)).is_empty());
     }
 
     /// Pads the game's bindings name hold no seat in it, and have theirs again in the next.

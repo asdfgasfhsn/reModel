@@ -4739,7 +4739,10 @@ it, set Stick aim back to Moves crosshair first. The stick that is aiming
 flies no photo camera. (The launcher, with no game running, still follows the
 left stick.)
 
-A crosshair is drawn where a pad's stick aims a gun. With two guns in seats
+A crosshair is drawn where a pad's stick aims a gun, once that pad is used:
+a stick pushed (with Points, moved), or its fire or reload pressed. It goes
+when the mouse takes the gun, and after a new game, a reset or a loaded state,
+until the pad is used again. With two guns in seats
 each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
 their own, so seated guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
