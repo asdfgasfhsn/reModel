@@ -86,9 +86,9 @@ enum Ident {
 struct Alt<I> {
     ident: Ident,
     id: Option<I>,
-    /// The controllers that were already there when this one went: none of
-    /// them takes its place by itself.
-    spares: Vec<I>,
+    /// Controllers of its model seen while its own was here: spares, none of
+    /// which takes its place for being one of its model.
+    spares: Vec<(I, PadKey)>,
 }
 
 impl<I: Copy + PartialEq> Alt<I> {
@@ -153,7 +153,7 @@ impl Rule {
                         && kept.place == there.place
                         && (kept.serial.is_none() || there.serial.is_none() || kept.serial == there.serial)
                 }
-                Rule::Model => true,
+                Rule::Model => kept.serial.is_none() || there.serial.is_none() || kept.serial == there.serial,
             }
     }
 }
@@ -275,16 +275,13 @@ impl<I: Copy + PartialEq> Players<I> {
                 Some(l) => (l.detail, l.named) = (detail, named),
                 None => {
                     self.live.push(Live { id, key, detail, named });
-                    // (It has arrived: not one that was there all along.)
-                    for a in self.alts() {
-                        a.spares.retain(|&s| s != id);
-                    }
                     new = true;
                 }
             }
         }
         if new {
             self.resolve();
+            self.note_spares();
         }
     }
 
@@ -300,18 +297,32 @@ impl<I: Copy + PartialEq> Players<I> {
         }
     }
 
+    /// Remember which controllers are spares to a player's own that is here.
+    fn note_spares(&mut self) {
+        let live: Vec<(I, PadKey)> = self.live.iter().map(|l| (l.id, l.key.clone())).collect();
+        for a in self.alts() {
+            let Ident::Pad(key) = &a.ident else { continue };
+            let Some(own) = a.id else { continue };
+            for (id, other) in &live {
+                if *id != own && other.like(key) && !a.spares.iter().any(|s| s.0 == *id && s.1 == *other) {
+                    a.spares.push((*id, other.clone()));
+                }
+            }
+        }
+    }
+
     /// A controller went away. Its player keeps the place for it, and nothing
     /// that is there already is given it.
     pub fn unplug(&mut self, id: I) {
+        self.note_spares();
         self.live.retain(|l| l.id != id);
         self.recent.retain(|w| *w != Who::Pad(id));
         self.pushed.retain(|p| p.0 != id);
         self.used.retain(|u| u.0 != Who::Pad(id));
         self.lone.retain(|l| l.0 != id);
-        let there: Vec<I> = self.live.iter().map(|l| l.id).collect();
         for a in self.alts() {
             if a.id == Some(id) {
-                (a.id, a.spares) = (None, there.clone());
+                a.id = None;
             }
         }
     }
@@ -351,7 +362,14 @@ impl<I: Copy + PartialEq> Players<I> {
                     let (Some(d), None) = (there.next(), there.next()) else { continue };
                     let wanted = |a: &&&mut Alt<I>| a.id.is_none() && matches!(&a.ident, Ident::Pad(k) if could(k, d));
                     let taken = alts.iter().any(|a| a.id == Some(d.id));
-                    let spare = rule != Rule::Serial && alts[i].spares.contains(&d.id);
+                    // (By its id, or by what tells it apart: gilrs gives
+                    // ids again.)
+                    let same = |a: Option<Place>, b: Option<Place>| a.is_some() && a == b;
+                    let spare = rule == Rule::Model
+                        && alts[i]
+                            .spares
+                            .iter()
+                            .any(|(id, k)| *id == d.id || same(k.serial, d.key.serial) || same(k.place, d.key.place));
                     if taken || spare || alts.iter().filter(wanted).count() != 1 {
                         continue;
                     }
@@ -690,6 +708,7 @@ impl<I: Copy + PartialEq> Players<I> {
         let player = lineup[to].get_or_insert_with(|| Player { parts: Vec::new() });
         player.parts.retain(|p| p.iter().any(Alt::here));
         player.parts.extend(members.into_iter().map(|m| vec![m]));
+        self.note_spares();
         joined(self);
         Some(to)
     }
