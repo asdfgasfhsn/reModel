@@ -184,6 +184,20 @@ pub fn words(players: usize) -> String {
     }
 }
 
+/// The kinds of cabinet, as a setup kept for one is called.
+pub fn kind_name(kind: Cabinet) -> &'static str {
+    match kind {
+        Cabinet::Driving => "Driving games",
+        Cabinet::Handlebar => "Handlebar games",
+        Cabinet::RideOn => "Ride-on games",
+        Cabinet::Gun => "Light gun games",
+        Cabinet::TwinStick => "Twin stick games",
+        Cabinet::StickAndButtons => "Stick games",
+        Cabinet::FlightStick => "Flight games",
+        Cabinet::Special => "Other games",
+    }
+}
+
 /// Who plays, for a row with room to say it: `short` where `value` does not
 /// fit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -956,6 +970,31 @@ impl<I: Copy + PartialEq> Players<I> {
         };
         self.anyone = true;
         Some(name)
+    }
+
+    /// What a game starting says of who plays it: nothing while it is just
+    /// you, or while a player's device is away (that is said by itself).
+    pub fn start_line(&self, ctx: &Ctx<I>) -> Option<String> {
+        if self.count_in(ctx) == 0 || self.anyone || !self.missing(ctx).is_empty() {
+            return None;
+        }
+        let player = |p: usize| {
+            let name = self.describe(p, ctx)?.0;
+            let name = if name == "Mouse and keyboard" { "mouse and keyboard".into() } else { name };
+            Some(format!("{} {name}", p + 1))
+        };
+        let who: Vec<String> = (0..ctx.players.min(MAX)).filter_map(player).collect();
+        let kept = match self.kept_as(ctx) {
+            Some(Scope::Kind) => format!(" Kept for {}.", kind_name(ctx.kind).to_lowercase()),
+            Some(Scope::Every) => " Kept for every game.".into(),
+            None => String::new(),
+        };
+        Some(format!("Players: {}.{kept}", who.join(", ")))
+    }
+
+    /// What applies here comes from a kept setup, not from this run.
+    pub fn from_kept(&self, ctx: &Ctx<I>) -> bool {
+        self.session.is_none() && self.has_kept(ctx)
     }
 
     /// The name and a line of detail of player `p`'s devices: the one that has

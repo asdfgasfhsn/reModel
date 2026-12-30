@@ -1163,3 +1163,19 @@ fn a_game_says_of_a_new_controller_only_what_there_is_to_do() {
     let set = "New controller: Pad. It is not playing: pause and choose Players.";
     assert_eq!(m.arrival_note("Pad", &two).unwrap(), set);
 }
+
+/// A game starting says who plays it, and nothing while it is just you.
+#[test]
+fn the_start_line_says_who_plays_unless_it_is_just_you() {
+    let (mut m, c, mut t) = (with(&[(1, "DualShock 4", 1)]), of(Cabinet::Gun, 2), Clock::new());
+    assert_eq!(m.start_line(&c), None);
+    join(&mut m, &mut t, DESK, &c);
+    join(&mut m, &mut t, pad(1), &c);
+    assert_eq!(m.start_line(&c).unwrap(), "Players: 1 mouse and keyboard, 2 DualShock 4.");
+    m.keep(Some(Scope::Kind), &c);
+    assert!(m.from_kept(&c));
+    let kept = "Players: 1 mouse and keyboard, 2 DualShock 4. Kept for light gun games.";
+    assert_eq!(m.start_line(&c).unwrap(), kept);
+    m.unplug(1);
+    assert_eq!(m.start_line(&c), None, "the box says it");
+}

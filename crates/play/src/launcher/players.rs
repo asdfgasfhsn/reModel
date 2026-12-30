@@ -18,7 +18,7 @@ use crate::kit::spec::{
     Layout, List, ListItem, Over, Row, Screen, SeatCard, SeatDevice, SeatInfo, SeatPicture, SeatsPage,
 };
 use crate::kit::{seat_ink, seats as kit_seats, Event, Input, Kit, Source, Value};
-use crate::players::{self, presses, Ctx, Players, Scope, Who};
+use crate::players::{self, kind_name, presses, Ctx, Players, Scope, Who};
 use romset::bindings::Input as Bound;
 use romset::{Bindings, Cabinet, PadButton};
 
@@ -59,20 +59,6 @@ pub const SEAT_COLORS: [Color32; players::MAX] = [crate::look::DEFAULT.accent, t
 const SET: &str = "set";
 const RUMBLE: &str = "rumble";
 const KEEP: &str = "keep";
-
-/// The kinds of cabinet, as a setup kept for one is called.
-fn kind_name(kind: Cabinet) -> &'static str {
-    match kind {
-        Cabinet::Driving => "Driving games",
-        Cabinet::Handlebar => "Handlebar games",
-        Cabinet::RideOn => "Ride-on games",
-        Cabinet::Gun => "Light gun games",
-        Cabinet::TwinStick => "Twin stick games",
-        Cabinet::StickAndButtons => "Stick games",
-        Cabinet::FlightStick => "Flight games",
-        Cabinet::Special => "Other games",
-    }
-}
 
 /// A number of players or machines, as a sentence starts with it.
 fn count(n: usize) -> &'static str {
