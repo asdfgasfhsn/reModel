@@ -4,6 +4,9 @@
 use super::{presses, Ctx, PadKey, Players, Shoulders, Who};
 use crate::launcher::{PlayersPressed, PlayersScreen};
 use gilrs::Button;
+use romset::bindings::joy::{Element, JoyToken};
+use romset::bindings::{Bindings, Slot};
+use romset::PadButton;
 use std::time::Instant;
 
 /// One thing a controller said.
@@ -68,10 +71,30 @@ pub fn seen<I: Copy + PartialEq>(
     Vec::new()
 }
 
+/// Whether a controller is set up as the game's gun (`bindings` name it for a
+/// gun's trigger), and if so whether `button` is the one that fires. `mine`:
+/// the token is this controller's; `down`: a named device's element is held.
+pub fn gun_fire(
+    bindings: &Bindings,
+    button: Button,
+    mine: impl Fn(&JoyToken) -> bool,
+    down: impl Fn(&JoyToken) -> bool,
+) -> Option<bool> {
+    let c = bindings.controls();
+    let fires = |name| c.guns.iter().any(|g| g.trigger == name);
+    let buttons = c.buttons.iter().enumerate().filter(|(_, b)| fires(b.name));
+    let tokens: Vec<&JoyToken> =
+        buttons.flat_map(|(i, _)| bindings.joy_for(Slot::Button(i))).filter(|t| mine(t)).collect();
+    let pad = PadButton::ALL.into_iter().find(|&p| crate::controls::button(p) == button).map(Element::of_pad_button);
+    let fired = |t: &&JoyToken| if t.element.is_pad() { Some(t.element) == pad } else { down(t) };
+    (!tokens.is_empty()).then(|| tokens.iter().any(fired))
+}
+
 /// With the Players screen open, what `ev` of controller `id` does to who
 /// plays. True: that was all it did (the screen is not worked by it). A
-/// trigger, or a wheel's button, joins at once; the two shoulder buttons only
-/// held together ([`screen_tick`]); every other button works the screen.
+/// gun's fire button (`gun`: [`gun_fire`]), or a wheel's any button, joins at
+/// once; the two shoulder buttons only held together ([`screen_tick`]); every
+/// other button works the screen.
 #[allow(clippy::too_many_arguments)]
 pub fn on_screen<I: Copy + PartialEq>(
     screen: &mut PlayersScreen,
@@ -80,6 +103,7 @@ pub fn on_screen<I: Copy + PartialEq>(
     id: I,
     ev: PadEv,
     named: bool,
+    gun: Option<bool>,
     ctx: &Ctx<I>,
     now: Instant,
 ) -> (bool, Option<PlayersPressed>) {
@@ -89,6 +113,11 @@ pub fn on_screen<I: Copy + PartialEq>(
         who.heard(id, now);
     }
     match ev {
+        // A gun joins by the button that fires it.
+        PadEv::Down(b) if gun == Some(true) => {
+            let done = screen.pad_press(id, presses::BUTTON + b as u32, who, ctx, now);
+            (done.is_some(), done)
+        }
         PadEv::Down(b) if !named && shoulder(b) => {
             shoulders.button(id, b == Button::RightTrigger, true, now);
             (true, None)
@@ -97,7 +126,8 @@ pub fn on_screen<I: Copy + PartialEq>(
             shoulders.button(id, b == Button::RightTrigger, false, now);
             (false, None)
         }
-        PadEv::Down(b) if named || b == Button::RightTrigger2 => {
+        // A wheel joins by any of its buttons.
+        PadEv::Down(b) if named && gun.is_none() => {
             let done = screen.pad_press(id, presses::BUTTON + b as u32, who, ctx, now);
             (done.is_some(), done)
         }

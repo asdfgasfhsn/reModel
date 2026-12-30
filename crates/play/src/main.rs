@@ -5424,6 +5424,15 @@ impl Play {
                     }
                     if let Some(screen) = &mut self.players {
                         let ctx = screen_seating.ctx();
+                        // Whether it is set up as this gun game's gun.
+                        let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == screen.game.id);
+                        let bindings = running.map(|s| &s.bindings).or(self.launcher_bindings.as_ref());
+                        let gun = bindings.filter(|_| ctx.kind == romset::Cabinet::Gun).and_then(|b| {
+                            let gilrs::EventType::ButtonPressed(button, _) = ev.event else { return None };
+                            let mine =
+                                |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(ev.id.into());
+                            players::wiring::gun_fire(b, button, mine, |t| self.joy.button(t))
+                        });
                         let (all, done) = players::wiring::on_screen(
                             screen,
                             &mut self.shoulders,
@@ -5431,6 +5440,7 @@ impl Play {
                             ev.id,
                             said,
                             named,
+                            gun,
                             &ctx,
                             at,
                         );

@@ -807,28 +807,32 @@ mod on_the_screen {
     }
 
     /// B and every other button are the screen's; the two shoulders held
-    /// together, a trigger and a wheel's button join.
+    /// together, a gun's fire button and a wheel's button join.
     #[test]
     fn only_the_joining_gestures_join() {
         let (mut s, mut sh, c) = (screen(2), Shoulders::default(), ctx(2));
         let mut m = with(&[(1, "a", 1), (2, "b", 2), (3, "wheel", 3)]);
         let t = Instant::now();
         for b in [Button::East, Button::South, Button::North, Button::Start, Button::DPadUp] {
-            assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, &c, t), (false, None), "{b:?}");
+            assert_eq!(
+                on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, None, &c, t),
+                (false, None),
+                "{b:?}"
+            );
         }
         assert!(!m.is_set(&c));
         for b in [Button::LeftTrigger, Button::RightTrigger] {
-            assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, &c, t), (true, None));
+            assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, PadEv::Down(b), false, None, &c, t), (true, None));
         }
         assert!(screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD / 2).is_empty());
         let done = screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD);
         assert_eq!(done, [(1, PlayersPressed::Player(0))]);
         let trigger = PadEv::Down(Button::RightTrigger2);
-        let second = on_screen(&mut s, &mut sh, &mut m, 2, trigger, false, &c, t + Duration::from_secs(1));
+        let second = on_screen(&mut s, &mut sh, &mut m, 2, trigger, false, Some(true), &c, t + Duration::from_secs(1));
         assert_eq!(second, (true, Some(PlayersPressed::Player(1))));
         m.take_out(1, &c);
         let wheel = PadEv::Down(Button::East);
-        let third = on_screen(&mut s, &mut sh, &mut m, 3, wheel, true, &c, t + Duration::from_secs(2));
+        let third = on_screen(&mut s, &mut sh, &mut m, 3, wheel, true, None, &c, t + Duration::from_secs(2));
         assert_eq!(third, (true, Some(PlayersPressed::Player(1))));
     }
 }
@@ -872,7 +876,7 @@ mod as_the_player_does_it {
         fn press_on_screen(&mut self, id: u32, b: Button, at: Instant) -> Option<PlayersPressed> {
             let c = ctx(2);
             self.say(id, PadEv::Down(b), &c, at);
-            on_screen(&mut self.s, &mut self.sh, &mut self.m, id, PadEv::Down(b), false, &c, at).1
+            on_screen(&mut self.s, &mut self.sh, &mut self.m, id, PadEv::Down(b), false, None, &c, at).1
         }
 
         /// What the screen's frame does at `at`.
@@ -1061,4 +1065,40 @@ mod as_the_player_does_it {
         let t = r.t;
         assert_eq!(r.press_on_screen(1, Button::RightTrigger2, t), None);
     }
+}
+
+/// A gun joins by the button that fires it, and by no other.
+#[test]
+fn r8_a_gun_joins_by_its_fire_button() {
+    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::players::wiring::{on_screen, PadEv};
+    use gilrs::Button;
+    let game = romset::games::find("vcop2").unwrap();
+    let mut s = PlayersScreen::new(game, 2, false, PlayersGoes::Done, true);
+    let (mut sh, c, t) = (Shoulders::default(), ctx(2), Instant::now());
+    let mut m = with(&[(1, "gun", 1)]);
+    let ev = PadEv::Down(Button::South);
+    // Another of its buttons; then the one that fires.
+    assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, ev, true, Some(false), &c, t), (false, None));
+    let fired = on_screen(&mut s, &mut sh, &mut m, 1, ev, false, Some(true), &c, t);
+    assert_eq!(fired, (true, Some(PlayersPressed::Player(0))));
+}
+
+#[test]
+fn r8_a_gun_is_a_device_bound_to_a_trigger() {
+    use crate::players::wiring::gun_fire;
+    use gilrs::Button;
+    use romset::bindings::joy::{DeviceKey, Element, JoyToken, Model, Part};
+    use romset::bindings::{Bindings, Slot};
+    let c = &romset::games::find("vcop2").unwrap().controls;
+    let mut b = Bindings::defaults(c);
+    let none = |_: &JoyToken| false;
+    assert_eq!(gun_fire(&b, Button::South, |_| true, none), None, "nothing bound by name");
+    let device = DeviceKey { model: Model::parse("1234:5678").unwrap(), unit: 1 };
+    let element = Element::of_pad_button(romset::PadButton::South);
+    let i = c.buttons.iter().position(|x| x.name == c.guns[0].trigger).unwrap();
+    assert!(b.set_joy(Slot::Button(i), Some(vec![JoyToken { device, element, part: Part::Whole }])));
+    assert_eq!(gun_fire(&b, Button::South, |_| true, none), Some(true));
+    assert_eq!(gun_fire(&b, Button::East, |_| true, none), Some(false));
+    assert_eq!(gun_fire(&b, Button::South, |_| false, none), None, "another device");
 }
