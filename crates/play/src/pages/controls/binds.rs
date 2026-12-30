@@ -215,7 +215,8 @@ fn end(role: RoleRef, side: Side, two_way: bool, name: &str, label: String) -> S
 fn pad_text(cell: &Cell, style: PadStyle) -> String {
     let word = |t: &String| match (Input::parse(t), Axis::parse(t)) {
         (Some(Input::Pad(p)), _) => style.name(p).to_string(),
-        (_, Some(a)) => a.text(),
+        (_, Some(a)) if a.invert => format!("{} (inverted)", style.axis_name(a.axis)),
+        (_, Some(a)) => style.axis_name(a.axis).to_string(),
         _ => t.clone(),
     };
     cell.tokens.iter().map(word).collect::<Vec<_>>().join(", ")

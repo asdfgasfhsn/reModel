@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- With a PlayStation controller, button hints now show its own buttons: Cross, Circle, Square and Triangle, L1 R1, L2 R2 and Options. They follow the controller you used last.
+
 ## 0.31.0-rc1 (2026-12-30): light guns
 
 A test build for light guns, with the changes since 0.30.1. Both new settings are off unless you turn them on. Neither has been tried with a real gun yet.

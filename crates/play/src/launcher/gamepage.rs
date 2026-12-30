@@ -162,7 +162,7 @@ fn played_with(cabinet: romset::Cabinet) -> Option<&'static str> {
 }
 
 /// What a pad's inputs do in the game, the first player's.
-fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
+fn pad_controls(game: &romset::Game, style: PadStyle) -> Vec<(String, String)> {
     let c = &game.controls;
     let first = |name: &str| c.role_of(name).is_none_or(|r| r.player == 1);
     let mut out: Vec<(String, String)> = Vec::new();
@@ -170,8 +170,8 @@ fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
         out.push(("Mouse, touch or a stick".into(), "Aim".into()));
     }
     for a in c.analogs.iter().filter(|a| first(a.name)) {
-        if !a.axis.label().is_empty() {
-            let axis = a.axis.label();
+        let axis = style.axis_name(a.axis);
+        if !axis.is_empty() {
             let axis =
                 axis.chars().next().map_or_else(String::new, |f| f.to_uppercase().to_string() + &axis[f.len_utf8()..]);
             out.push((axis, a.label()));
@@ -179,7 +179,7 @@ fn pad_controls(game: &romset::Game) -> Vec<(String, String)> {
     }
     for b in c.buttons.iter().filter(|b| first(b.name)) {
         if let Some(pad) = b.pad.first() {
-            out.push((pad.label().to_string(), b.label()));
+            out.push((style.name(*pad).to_string(), b.label()));
         }
     }
     let mut seen = std::collections::HashSet::new();
@@ -255,7 +255,7 @@ fn shelf(tab: usize, info: &Info, now: &Now, saves: &[SaveItem]) -> Shelf {
         }
         Some("Controls") => Shelf {
             lead: "On a gamepad, as the game comes.".into(),
-            binds: pad_controls(info.game),
+            binds: pad_controls(info.game, crate::controls::pad_in_use()),
             drawn: true,
             entries: vec![row("controls", "Change controls")],
             ..Shelf::default()

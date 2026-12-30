@@ -134,6 +134,8 @@ palette! {
     cap_b, "cap-b", rgb(255, 77, 94);
     cap_x, "cap-x", rgb(58, 160, 255);
     cap_y, "cap-y", rgb(255, 210, 63);
+    /// A PlayStation pad's Square, which has a colour of its own.
+    cap_square, "cap-square", rgb(240, 130, 200);
 }
 
 impl Palette {
@@ -549,7 +551,7 @@ mod tests {
             assert!(ratio(p.ink, p.accent) >= 4.5, "{part}: ink on accent");
         }
         assert!(ratio(band.on_plate, band.plate_lit) >= 4.5);
-        for cap in [band.cap_a, band.cap_b, band.cap_x, band.cap_y] {
+        for cap in [band.cap_a, band.cap_b, band.cap_x, band.cap_y, band.cap_square] {
             assert!(ratio(band.ink, cap) >= 4.5, "a pad letter on its button");
         }
     }

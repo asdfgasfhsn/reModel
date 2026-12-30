@@ -1897,3 +1897,78 @@ fn a_full_side_panel_needs_no_scrolling() {
         assert_eq!(kit.painted("reModel 0.0.0"), version, "{rows:?}");
     }
 }
+
+// ---- a PlayStation pad's caps ----
+
+/// Every page drawn with the pad's caps: the samples and the player's own.
+fn pad_scenes() -> Vec<Scene> {
+    let real = crate::pages::gallery_screens().into_iter().map(|(name, screen)| Scene {
+        name,
+        screen,
+        focus: None,
+        source: Source::Pad,
+        armed: None,
+        typing: None,
+        board: None,
+        open: None,
+        toasts: Vec::new(),
+        figure: None,
+        front: None,
+        art: Vec::new(),
+    });
+    gallery::scenes().into_iter().filter(|s| s.source == Source::Pad).chain(real).collect()
+}
+
+#[test]
+fn a_playstation_pad_leaves_no_xbox_cap_on_any_page() {
+    use crate::controls::{set_pad_in_use, PadStyle};
+    let caps = |log: &Log| -> Vec<String> {
+        log.texts.iter().filter(|t| t.role == Role::Cap).map(|t| t.text.clone()).collect()
+    };
+    let xbox = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "View", "≡"];
+    let mut seen = std::collections::BTreeSet::new();
+    for scene in pad_scenes() {
+        for size in SIZES {
+            set_pad_in_use(PadStyle::SideBySide);
+            let (log, ..) = lay(&scene, size);
+            let at = format!("{} at {}x{}", scene.name, size.0, size.1);
+            for cap in caps(&log) {
+                assert!(!xbox.contains(&cap.as_str()), "{at}: {cap}");
+                seen.insert(cap);
+            }
+            // The longer names still stand clear of the words beside them.
+            let line: Vec<_> = log.texts.iter().filter(|t| matches!(t.role, Role::Cap | Role::Other)).collect();
+            for (i, a) in line.iter().enumerate().filter(|a| a.1.role == Role::Cap) {
+                for (j, b) in line.iter().enumerate() {
+                    let over = a.ink.shrink(0.5).intersect(b.ink.shrink(0.5));
+                    assert!(i == j || !over.is_positive(), "{at}: {} over {}", a.text, b.text);
+                }
+            }
+        }
+    }
+    for name in ["L1", "R1", "L2", "R2", "Options"] {
+        assert!(seen.contains(name), "{name} is on no page: {seen:?}");
+    }
+    set_pad_in_use(PadStyle::Offset);
+}
+
+#[test]
+fn a_caps_width_follows_the_pad() {
+    use super::bar::Cap;
+    use crate::controls::{set_pad_in_use, PadStyle};
+    let ctx = gallery::context(vec2(1024.0, 768.0));
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        let mut log = Log::default();
+        let pen = super::pen::Pen::new(ui, 1.0, &mut log);
+        let widths = |style| {
+            set_pad_in_use(style);
+            [Cap::A, Cap::B, Cap::X, Cap::Y, Cap::Key("LB"), Cap::Key("Start")].map(|c| pen.cap_width(&c))
+        };
+        let (xbox, ps) = (widths(PadStyle::Offset), widths(PadStyle::SideBySide));
+        assert_eq!(xbox[..4], ps[..4], "a face button's cap keeps its size");
+        assert!(ps[4] <= xbox[4], "L1 takes no more room than LB: {ps:?} {xbox:?}");
+        assert!(ps[5] > xbox[5], "Options is longer than Start: {ps:?} {xbox:?}");
+        set_pad_in_use(PadStyle::Offset);
+    });
+    out.textures_delta.clear();
+}

@@ -80,6 +80,7 @@ cap-a = #4cc26f
 cap-b = #f2705f
 cap-x = #62a9ea
 cap-y = #f1b424
+cap-square = #ea83b6
 
 # A page of words on the navy ground (Together, Library, Settings, the game
 # page, the pause menu): paper on navy, with cream slips for what is read

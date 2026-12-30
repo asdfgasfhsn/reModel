@@ -3,16 +3,24 @@
 //! questions themselves are `pages::first_look`.
 
 use crate::bezel_frame::{self, Frame};
+use crate::controls::PadStyle;
 use crate::pages::first_look::{Choices, FirstLook, Out, SHAPES};
 use crate::settings::{Aspect, GameSettings, Settings, FIRST_LOOK_TOLD};
+use romset::PadButton;
 use std::sync::mpsc;
 
 /// The games worth looking at, best first; else the first there is.
 const PREFERRED: [&str; 4] = ["topskatr", "vf2", "daytona", "srallyc"];
 
 /// What a direct start says, once, on a new install.
-pub const TOLD: &str =
-    "Picture, bezel and screen shape: Settings, Picture, in the menu (Esc, or Start and Select together).";
+pub fn told() -> String {
+    let style = crate::controls::pad_in_use();
+    let [start, select] = match style {
+        PadStyle::Offset => ["Start", "Select"],
+        PadStyle::SideBySide => [style.name(PadButton::Start), style.name(PadButton::Select)],
+    };
+    format!("Picture, bezel and screen shape: Settings, Picture, in the menu (Esc, or {start} and {select} together).")
+}
 
 /// What this start owes a new install: (the questions, the notice). `direct`:
 /// it was started into a game or a linked session, which is never stopped to

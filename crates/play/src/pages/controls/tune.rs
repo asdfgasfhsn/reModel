@@ -419,10 +419,12 @@ impl Controls {
             );
             return Row::action(id, name, "", false).help(&help);
         }
+        // (The pad's middle button, by its maker's name for it.)
+        let guide = if v.pad.style == PadStyle::SideBySide { "PS" } else { "Guide" };
         let prompt = if hold { format!("Hold {b} to end") } else { "Esc to end".into() };
         let help = if hold {
             format!(
-                "Move and press anything. Hold {b} for a second or press Guide to end; so does 30 seconds of nothing."
+                "Move and press anything. Hold {b} for a second or press {guide} to end; so does 30 seconds of nothing."
             )
         } else {
             "Move and press anything. Esc on the keyboard ends it, as does 30 seconds of nothing.".into()

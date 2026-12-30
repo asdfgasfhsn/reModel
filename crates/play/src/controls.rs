@@ -189,6 +189,68 @@ impl PadStyle {
             other => other.label(),
         }
     }
+
+    /// The name in a boxed cap that reads `xbox` on an Xbox pad (Start is
+    /// "Options" on a PlayStation one); any other cap as it is.
+    pub fn key_cap(self, xbox: &'static str) -> &'static str {
+        if self == PadStyle::Offset {
+            return xbox;
+        }
+        use PadButton::{LeftShoulder, LeftTrigger, RightShoulder, RightTrigger, Select, Start};
+        let all = [LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, Start];
+        match all.into_iter().find(|b| b.label() == xbox) {
+            Some(b) => self.name(b),
+            // (The cap for Select says "View", as an Xbox pad prints it.)
+            None if xbox == "View" => self.name(Select),
+            None => xbox,
+        }
+    }
+
+    /// An axis' name on a pad of this style (the triggers are L2 and R2).
+    pub fn axis_name(self, a: PadAxis) -> &'static str {
+        match (self, a) {
+            (PadStyle::SideBySide, PadAxis::LeftTrigger) => "L2",
+            (PadStyle::SideBySide, PadAxis::RightTrigger) => "R2",
+            (PadStyle::SideBySide, PadAxis::Triggers) => "R2 − L2",
+            _ => a.label(),
+        }
+    }
+}
+
+thread_local! {
+    /// The style of the pad last used (None: none has been there yet). The
+    /// drawing thread's own, like the look.
+    static IN_USE: std::cell::Cell<Option<PadStyle>> = const { std::cell::Cell::new(None) };
+}
+
+/// The style every cap and sentence follows: the pad last used.
+pub fn pad_in_use() -> PadStyle {
+    IN_USE.get().unwrap_or_default()
+}
+
+/// A pad was pressed or pushed: caps follow it.
+pub fn set_pad_in_use(style: PadStyle) {
+    IN_USE.set(Some(style));
+}
+
+/// A pad's event: a press, or a stick or trigger well over, makes that pad
+/// the one caps follow. (Steam Input shows a PlayStation pad as an Xbox one,
+/// and so it is taken.)
+pub fn note_pad_use(event: crate::pad::Event, name: &str, vendor: Option<u16>) {
+    let used = match event {
+        crate::pad::Event::Pressed(_) => true,
+        crate::pad::Event::Axis(_, v) => v.abs() > 0.5,
+        crate::pad::Event::Released(_) => false,
+    };
+    if used {
+        set_pad_in_use(pad_style(name, vendor));
+    }
+}
+
+/// Whether any pad's style is known yet. Until one is used, the first one
+/// there stands in.
+pub fn pad_in_use_known() -> bool {
+    IN_USE.get().is_some()
 }
 
 /// Sony's USB vendor id.
@@ -510,6 +572,38 @@ fn pad_button(b: Button) -> Option<PadButton> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_style_names_its_own_buttons() {
+        let ps = PadStyle::SideBySide;
+        let caps = |s: PadStyle| ["LB", "RB", "LT", "RT", "Start", "View", "D-pad", "Keyboard"].map(|k| s.key_cap(k));
+        assert_eq!(caps(ps), ["L1", "R1", "L2", "R2", "Options", "Share", "D-pad", "Keyboard"]);
+        assert_eq!(caps(PadStyle::Offset), ["LB", "RB", "LT", "RT", "Start", "View", "D-pad", "Keyboard"]);
+        assert_eq!(ps.axis_name(PadAxis::RightTrigger), "R2");
+        assert_eq!(ps.axis_name(PadAxis::Triggers), "R2 − L2");
+        assert_eq!(PadStyle::Offset.axis_name(PadAxis::LeftTrigger), "LT");
+    }
+
+    #[test]
+    fn caps_follow_the_pad_last_used() {
+        use crate::pad::Event;
+        let ds4 = |e| note_pad_use(e, "Wireless Controller", Some(0x054c));
+        let xbox = |e| note_pad_use(e, "Xbox Wireless Controller", Some(0x045e));
+        let press = Event::Pressed(gilrs::Button::South);
+        ds4(press);
+        assert_eq!(pad_in_use(), PadStyle::SideBySide);
+        // A release or a resting stick's drift is no use of a pad.
+        xbox(Event::Released(gilrs::Button::South));
+        xbox(Event::Axis(gilrs::Axis::LeftStickX, 0.2));
+        assert_eq!(pad_in_use(), PadStyle::SideBySide);
+        xbox(Event::Axis(gilrs::Axis::LeftStickX, -0.9));
+        assert_eq!(pad_in_use(), PadStyle::Offset);
+        ds4(press);
+        assert_eq!(pad_in_use(), PadStyle::SideBySide);
+        // Steam Input shows a PlayStation pad as an Xbox one, and so it is taken.
+        note_pad_use(press, "Microsoft X-Box 360 pad 0", Some(0x28de));
+        assert_eq!(pad_in_use(), PadStyle::Offset);
+    }
 
     #[test]
     fn every_bound_key_maps() {

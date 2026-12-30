@@ -3060,7 +3060,7 @@ impl Play {
             return;
         }
         self.tell_picture = false;
-        self.menu.notify(first_walk::TOLD);
+        self.menu.notify(first_walk::told());
         self.settings.first_look = Some(settings::FIRST_LOOK_TOLD.into());
         self.settings.save();
     }
@@ -5439,6 +5439,11 @@ impl Play {
                     }
                     continue;
                 }
+                // Caps and sentences follow the pad last pressed or pushed well over.
+                if let Some(e) = pad::Event::from_gilrs(&ev.event) {
+                    let p = g.gamepad(ev.id);
+                    controls::note_pad_use(e, p.name(), p.vendor_id());
+                }
                 match ev.event {
                     gilrs::EventType::Connected => {
                         let p = g.gamepad(ev.id);
@@ -5557,6 +5562,13 @@ impl Play {
                         self.pad = Some(ev.id);
                     }
                     events.extend(r.forward.map(|e| (e, false, Src::Pad(ev.id))));
+                }
+            }
+            // Before any is used, the first pad there stands in (the first
+            // notice of a direct start may name its buttons).
+            if !controls::pad_in_use_known() {
+                if let Some((_, p)) = g.gamepads().find(|(id, _)| !self.joy.is_named(usize::from(*id))) {
+                    controls::set_pad_in_use(controls::pad_style(p.name(), p.vendor_id()));
                 }
             }
         }
@@ -5894,7 +5906,11 @@ impl Play {
                     self.start_operator(true);
                 } else {
                     self.operator_armed = Some(now);
-                    self.menu.warn("Select+X again: operator menu (ends the game in progress)");
+                    let pad = match controls::pad_in_use() {
+                        controls::PadStyle::Offset => "Select+X",
+                        controls::PadStyle::SideBySide => "Share+Square",
+                    };
+                    self.menu.warn(format!("{pad} again: operator menu (ends the game in progress)"));
                 }
             }
         }
@@ -6293,7 +6309,8 @@ impl Play {
     /// What the pad reads now, for the Controls page.
     fn pad_live(&self) -> controls::PadLive {
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
-        controls::PadLive::of(pad.as_ref())
+        // (Its picture and words follow the pad last used, seated or not.)
+        controls::PadLive { style: controls::pad_in_use(), ..controls::PadLive::of(pad.as_ref()) }
     }
 
     /// Where the mouse points in the game's view (fractions), None off it.
@@ -8731,7 +8748,7 @@ impl Play {
             !quiet && flat.floor_dots && self.launcher.selected().is_some_and(|g| g.kind == romset::Kind::Fighting),
         );
         self.launcher.played = self.launcher.selected().and_then(|g| self.playtime.get(g.id));
-        self.launcher.pad_style = self.pad_live().style;
+        self.launcher.pad_style = controls::pad_in_use();
         // Print's ground steps aside and back on a change of game.
         if at != self.print_step.0 {
             let side = if at > self.print_step.0 { 1.0 } else { -1.0 };

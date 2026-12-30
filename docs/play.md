@@ -2167,6 +2167,13 @@ the header says which; go back without moving and Showcase has yours again.
 | Settings | Start | Start | Tab | the hint bar |
 | Back | B: quit (asks) | B: all games, then quit (asks) | Esc | the hint bar |
 
+**Button names.** These pages name buttons as an Xbox pad does. With a
+PlayStation pad the screen shows its own, by place: Cross for A, Circle for
+B, Square for X, Triangle for Y, L1 R1 for LB RB, L2 R2 for LT RT, Options
+for Start and Share for Back (View). The caps follow the pad used last.
+Steam Input shows a PlayStation pad as an Xbox one, so under it they stay
+Xbox's.
+
 A goes on from where the **chosen version** was: the newest of where you
 left off, the quick save and the slots, and the hint bar says **Continue**.
 With none of them it says **Play** and starts from power-on. Another

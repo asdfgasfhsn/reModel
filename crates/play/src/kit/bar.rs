@@ -7,7 +7,9 @@ use super::pen::{self, look, At, Face, Pen};
 use super::spec::Tab;
 use super::{Cx, Press, Source};
 use crate::look::{pal, printed, variants};
+use crate::theme::face_disc;
 use egui::{pos2, vec2, Id, Rect, Sense, Stroke, Ui};
+use romset::PadButton;
 
 /// A key cap's height.
 pub const CAP_H: f32 = 26.0;
@@ -60,12 +62,18 @@ pub fn cap(press: Press, source: Source) -> Cap {
     }
 }
 
+/// A boxed cap's name on the pad last used ("LB" is "L1" on a PlayStation
+/// one). No keyboard key is called as a pad's button is.
+fn named(k: &'static str) -> &'static str {
+    crate::controls::pad_in_use().key_cap(k)
+}
+
 impl Pen<'_> {
     pub fn cap_width(&self, c: &Cap) -> f32 {
         match c {
             Cap::A | Cap::B | Cap::X | Cap::Y => self.px(CAP_H),
             Cap::Key(k) => {
-                let w = self.width(k, look(grid::CAP_SIZE, Face::Semi, pal().text));
+                let w = self.width(named(k), look(grid::CAP_SIZE, Face::Semi, pal().text));
                 (w + self.px(14.0)).max(self.px(28.0))
             }
             Cap::Arrows => self.px(32.0),
@@ -79,17 +87,19 @@ impl Pen<'_> {
         let r = Rect::from_min_size(pos2(x, y - h / 2.0), vec2(w, h));
         let base = self.centre_baseline(y, grid::CAP_SIZE);
         let face = match c {
-            Cap::A => Some(("A", pal().cap_a)),
-            Cap::B => Some(("B", pal().cap_b)),
-            Cap::X => Some(("X", pal().cap_x)),
-            Cap::Y => Some(("Y", pal().cap_y)),
+            Cap::A => Some(PadButton::South),
+            Cap::B => Some(PadButton::East),
+            Cap::X => Some(PadButton::West),
+            Cap::Y => Some(PadButton::North),
             _ => None,
         };
-        if let Some((letter, fill)) = face {
-            self.p.circle_filled(r.center(), h / 2.0, fill);
+        if let Some(button) = face {
+            let letter = face_disc(&self.p, r.center(), h, button);
             self.painted(r);
-            let l = look(grid::CAP_SIZE, Face::Bold, pal().ink);
-            self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
+            if let Some(letter) = letter {
+                let l = look(grid::CAP_SIZE, Face::Bold, pal().ink);
+                self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
+            }
             return w;
         }
         self.outline(r, grid::SMALL, 1.0, pen::white(102));
@@ -104,7 +114,7 @@ impl Pen<'_> {
         match c {
             Cap::Key(k) => {
                 let l = look(grid::CAP_SIZE, Face::Semi, pal().text);
-                self.text(k, l, At::Centre, r.center().x, base, None, Role::Cap, within);
+                self.text(named(k), l, At::Centre, r.center().x, base, None, Role::Cap, within);
             }
             Cap::Arrows => {
                 self.p.add(tri(vec2(-10.0, 0.0), vec2(-3.0, -5.0), vec2(-3.0, 5.0)));

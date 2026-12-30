@@ -7,11 +7,13 @@
 //! Headings are Inter Bold in sentence case, like the rest in Inter.
 //! The faces are bundled (`assets/fonts/`, SIL OFL 1.1).
 
+use crate::controls::{pad_in_use, PadStyle};
 use crate::look::pal;
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, RichText,
     Sense, Stroke, StrokeKind, TextStyle, Ui,
 };
+use romset::PadButton;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -247,17 +249,86 @@ impl<'a> Chip<'a> {
         }
     }
 
-    /// The cap's text and, for a face button, its colour.
-    fn face(self) -> (&'a str, Option<Color32>) {
+    /// The face button, if the chip is one's.
+    fn button(self) -> Option<PadButton> {
         match self {
-            Chip::A => ("A", Some(pal().cap_a)),
-            Chip::B => ("B", Some(pal().cap_b)),
-            Chip::X => ("X", Some(pal().cap_x)),
-            Chip::Y => ("Y", Some(pal().cap_y)),
-            Chip::Menu => ("≡", None),
-            Chip::LeftRight => ("◂ ▸", None),
-            Chip::Key(k) => (k, None),
-            Chip::None => ("", None),
+            Chip::A => Some(PadButton::South),
+            Chip::B => Some(PadButton::East),
+            Chip::X => Some(PadButton::West),
+            Chip::Y => Some(PadButton::North),
+            _ => None,
+        }
+    }
+
+    /// The chip as the pad last used has it: a PlayStation pad's menu button
+    /// is "Options".
+    fn for_pad(self) -> Chip<'a> {
+        match self {
+            Chip::Menu if pad_in_use() == PadStyle::SideBySide => Chip::Key(pad_in_use().key_cap("Start")),
+            other => other,
+        }
+    }
+
+    /// The text of a chip that is no face button.
+    fn text(self) -> &'a str {
+        match self {
+            Chip::Menu => "≡",
+            Chip::LeftRight => "◂ ▸",
+            Chip::Key(k) => k,
+            _ => "",
+        }
+    }
+}
+
+/// The disc of a face button's cap, `d` points across, for the pad last
+/// used. On an Xbox-style pad it returns the letter for the caller to set on
+/// it, in its own face; on a PlayStation one the button's shape is painted
+/// here and there is nothing to set. The one place that chooses.
+pub fn face_disc(p: &Painter, c: egui::Pos2, d: f32, button: PadButton) -> Option<&'static str> {
+    let ps = pad_in_use() == PadStyle::SideBySide;
+    let pal = pal();
+    // (Each pad's own usual colours, by where the button is.)
+    let fill = match (button, ps) {
+        (PadButton::East, _) => pal.cap_b,
+        (PadButton::South, false) => pal.cap_a,
+        (PadButton::West, false) => pal.cap_x,
+        (PadButton::North, false) => pal.cap_y,
+        (PadButton::South, true) => pal.cap_x,
+        (PadButton::West, true) => pal.cap_square,
+        _ => pal.cap_a,
+    };
+    p.circle_filled(c, d / 2.0, fill);
+    if !ps {
+        return Some(button.label());
+    }
+    face_shape(p, c, d, button, pal.ink);
+    None
+}
+
+/// The shape on a PlayStation pad's face button, painted for a button `d`
+/// points across.
+pub fn face_shape(p: &Painter, c: egui::Pos2, d: f32, button: PadButton, ink: Color32) {
+    let line = Stroke::new((0.095 * d).max(1.3), ink);
+    match button {
+        PadButton::South => {
+            let a = 0.19 * d;
+            p.line_segment([c + vec2(-a, -a), c + vec2(a, a)], line);
+            p.line_segment([c + vec2(-a, a), c + vec2(a, -a)], line);
+        }
+        PadButton::East => {
+            p.circle_stroke(c, 0.235 * d, line);
+        }
+        PadButton::West => {
+            let a = 0.2 * d;
+            let square = Rect::from_center_size(c, vec2(2.0 * a, 2.0 * a));
+            p.rect_stroke(square, 0.0, line, StrokeKind::Middle);
+        }
+        _ => {
+            // (Its middle below the disc's, so it looks centred.)
+            let r = 0.29 * d;
+            let corner = |x: f32, y: f32| c + vec2(x * r, y * r - 0.02 * d);
+            let points = vec![corner(0.0, -1.0), corner(0.866, 0.5), corner(-0.866, 0.5)];
+            p.add(egui::Shape::closed_line(points, line));
         }
     }
 }
@@ -273,21 +344,20 @@ fn chip_width(p: &Painter, chip: Chip, s: f32) -> f32 {
 /// How wide `chip` draws, `d` design points across.
 pub fn chip_width_at(p: &Painter, chip: Chip, s: f32, d: f32) -> f32 {
     let (d, f) = (d * s, d * 0.58 * s);
+    let chip = chip.for_pad();
     if chip == Chip::None {
         return 0.0;
     }
-    match chip.face() {
-        (_, Some(_)) => d,
-        (text, None) => {
-            let w = p.layout_no_wrap(text.to_owned(), FontId::new(f, bold()), pal().text).size().x + 0.6 * d;
-            if chip == Chip::LeftRight {
-                1.55 * d
-            } else if chip == Chip::Menu {
-                w.max(d)
-            } else {
-                w
-            }
-        }
+    if chip.button().is_some() {
+        return d;
+    }
+    let w = p.layout_no_wrap(chip.text().to_owned(), FontId::new(f, bold()), pal().text).size().x + 0.6 * d;
+    if chip == Chip::LeftRight {
+        1.55 * d
+    } else if chip == Chip::Menu {
+        w.max(d)
+    } else {
+        w
     }
 }
 
@@ -299,16 +369,18 @@ fn paint_chip(p: &Painter, chip: Chip, at: egui::Pos2, s: f32) {
 /// Paint `chip` `d` design points across, its left edge at `at` (centred on
 /// `at.y`).
 pub fn paint_chip_at(p: &Painter, chip: Chip, at: egui::Pos2, s: f32, d: f32) {
+    let chip = chip.for_pad();
     if chip == Chip::None {
         return;
     }
     let font = FontId::new(d * 0.58 * s, bold());
-    let (text, circle) = chip.face();
+    let text = chip.text();
     let (w, d) = (chip_width_at(p, chip, s, d), d * s);
-    if let Some(fill) = circle {
+    if let Some(button) = chip.button() {
         let c = pos2(at.x + d / 2.0, at.y);
-        p.circle_filled(c, d / 2.0, fill);
-        p.text(c, Align2::CENTER_CENTER, text, font, pal().ink);
+        if let Some(letter) = face_disc(p, c, d, button) {
+            p.text(c, Align2::CENTER_CENTER, letter, font, pal().ink);
+        }
         return;
     }
     let r = Rect::from_min_size(pos2(at.x, at.y - d / 2.0), vec2(w, d));

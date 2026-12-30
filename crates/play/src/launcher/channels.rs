@@ -492,7 +492,11 @@ impl Launcher {
         let lobby = self.net_page.is_some();
         let banner = self.lan_hosts.first().filter(|_| !self.together && !lobby).map(|f| {
             let title = romset::games::find(&f.game).map_or_else(|_| f.game.clone(), |g| g.title.to_string());
-            format!("{} is hosting {title} · {} to join", f.name, if pad { "View" } else { "J" })
+            format!(
+                "{} is hosting {title} · {} to join",
+                f.name,
+                if pad { crate::controls::pad_in_use().key_cap("View") } else { "J" }
+            )
         });
         // What has just been said stands in the header's right for a while.
         let note = self.note.clone().filter(|(_, at)| at.elapsed() < NOTE);
