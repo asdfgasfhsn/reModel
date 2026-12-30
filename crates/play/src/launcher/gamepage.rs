@@ -662,6 +662,14 @@ mod tests {
     }
 
     #[test]
+    fn the_drawn_pad_is_the_one_in_use() {
+        let game = romset::games::playable("daytona").unwrap();
+        for style in [PadStyle::Offset, PadStyle::SideBySide, PadStyle::Offset] {
+            assert_eq!(pad_figure(game, style).art, Some(Art::pad(style)));
+        }
+    }
+
+    #[test]
     fn a_after_x_starts_continue_where_it_is_there_and_play_where_not() {
         for view in [ViewMode::Channels, ViewMode::Wall] {
             let mut r = rig("stcc");

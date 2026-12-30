@@ -2365,3 +2365,21 @@ fn the_last_page_stays_true_after_a_swap() {
     assert!(shot(&before, 0).unwrap().starts_with("Right"), "{before:?}");
     assert!(shot(&after, 0).unwrap().starts_with("Left"), "{after:?}");
 }
+
+#[test]
+fn the_pad_tabs_picture_changes_with_the_pad_in_use() {
+    use crate::controls::PadStyle;
+    use crate::figure::Art;
+    let mut d = Desk::new("vf2");
+    d.act(Event::SubTab(PAD));
+    // Resting and trying the pad, one pad after the other.
+    for trying in [false, true] {
+        if trying {
+            d.act(Event::Listen("try-pad".into()));
+        }
+        for style in [PadStyle::Offset, PadStyle::SideBySide, PadStyle::Offset] {
+            d.pad.style = style;
+            assert_eq!(d.figure().and_then(|f| f.art), Some(Art::pad(style)), "trying: {trying}");
+        }
+    }
+}

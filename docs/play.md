@@ -2170,7 +2170,8 @@ the header says which; go back without moving and Showcase has yours again.
 **Button names.** These pages name buttons as an Xbox pad does. With a
 PlayStation pad the screen shows its own, by place: Cross for A, Circle for
 B, Square for X, Triangle for Y, L1 R1 for LB RB, L2 R2 for LT RT, Options
-for Start and Share for Back (View). The caps follow the pad used last.
+for Start and Share for Back (View). The caps, and the pad drawn on the
+Controls and game pages (sticks side by side), follow the pad used last.
 Steam Input shows a PlayStation pad as an Xbox one, so under it they stay
 Xbox's.
 

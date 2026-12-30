@@ -218,37 +218,52 @@ impl PadStyle {
 }
 
 thread_local! {
-    /// The style of the pad last used (None: none has been there yet). The
-    /// drawing thread's own, like the look.
-    static IN_USE: std::cell::Cell<Option<PadStyle>> = const { std::cell::Cell::new(None) };
+    /// The pad last used, by its id, and its style (None: none is there).
+    /// The drawing thread's own, like the look.
+    static IN_USE: std::cell::Cell<Option<(Option<usize>, PadStyle)>> = const { std::cell::Cell::new(None) };
 }
 
-/// The style every cap and sentence follows: the pad last used.
+/// The style every cap, sentence and picture of a pad follows: the pad last
+/// used.
 pub fn pad_in_use() -> PadStyle {
-    IN_USE.get().unwrap_or_default()
+    IN_USE.get().map_or_else(PadStyle::default, |p| p.1)
 }
 
-/// A pad was pressed or pushed: caps follow it.
+/// Draw for a pad of this style, with no device behind it.
+#[cfg(test)]
 pub fn set_pad_in_use(style: PadStyle) {
-    IN_USE.set(Some(style));
+    IN_USE.set(Some((None, style)));
+}
+
+/// Before any pad is used, one that is there stands in.
+pub fn pad_stands_in(id: usize, name: &str, vendor: Option<u16>) {
+    if IN_USE.get().is_none() {
+        IN_USE.set(Some((Some(id), pad_style(name, vendor))));
+    }
+}
+
+/// A pad has gone: if it was the one followed, another may stand in.
+pub fn pad_gone(id: usize) {
+    if IN_USE.get().is_some_and(|p| p.0 == Some(id)) {
+        IN_USE.set(None);
+    }
 }
 
 /// A pad's event: a press, or a stick or trigger well over, makes that pad
 /// the one caps follow. (Steam Input shows a PlayStation pad as an Xbox one,
 /// and so it is taken.)
-pub fn note_pad_use(event: crate::pad::Event, name: &str, vendor: Option<u16>) {
+pub fn note_pad_use(id: usize, event: crate::pad::Event, name: &str, vendor: Option<u16>) {
     let used = match event {
         crate::pad::Event::Pressed(_) => true,
         crate::pad::Event::Axis(_, v) => v.abs() > 0.5,
         crate::pad::Event::Released(_) => false,
     };
     if used {
-        set_pad_in_use(pad_style(name, vendor));
+        IN_USE.set(Some((Some(id), pad_style(name, vendor))));
     }
 }
 
-/// Whether any pad's style is known yet. Until one is used, the first one
-/// there stands in.
+/// Whether any pad's style is known.
 pub fn pad_in_use_known() -> bool {
     IN_USE.get().is_some()
 }
@@ -587,8 +602,8 @@ mod tests {
     #[test]
     fn caps_follow_the_pad_last_used() {
         use crate::pad::Event;
-        let ds4 = |e| note_pad_use(e, "Wireless Controller", Some(0x054c));
-        let xbox = |e| note_pad_use(e, "Xbox Wireless Controller", Some(0x045e));
+        let ds4 = |e| note_pad_use(0, e, "Wireless Controller", Some(0x054c));
+        let xbox = |e| note_pad_use(1, e, "Xbox Wireless Controller", Some(0x045e));
         let press = Event::Pressed(gilrs::Button::South);
         ds4(press);
         assert_eq!(pad_in_use(), PadStyle::SideBySide);
@@ -601,8 +616,20 @@ mod tests {
         ds4(press);
         assert_eq!(pad_in_use(), PadStyle::SideBySide);
         // Steam Input shows a PlayStation pad as an Xbox one, and so it is taken.
-        note_pad_use(press, "Microsoft X-Box 360 pad 0", Some(0x28de));
+        note_pad_use(2, press, "Microsoft X-Box 360 pad 0", Some(0x28de));
         assert_eq!(pad_in_use(), PadStyle::Offset);
+
+        // Another pad's going changes nothing; the followed one's does, and
+        // one still there stands in. With none, the usual picture.
+        ds4(press);
+        pad_gone(1);
+        assert_eq!(pad_in_use(), PadStyle::SideBySide);
+        pad_stands_in(1, "Xbox Wireless Controller", Some(0x045e));
+        assert_eq!(pad_in_use(), PadStyle::SideBySide, "one already followed");
+        pad_gone(0);
+        assert_eq!((pad_in_use(), pad_in_use_known()), (PadStyle::Offset, false));
+        pad_stands_in(0, "Wireless Controller", Some(0x054c));
+        assert_eq!(pad_in_use(), PadStyle::SideBySide);
     }
 
     #[test]

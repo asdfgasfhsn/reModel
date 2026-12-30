@@ -5442,7 +5442,7 @@ impl Play {
                 // Caps and sentences follow the pad last pressed or pushed well over.
                 if let Some(e) = pad::Event::from_gilrs(&ev.event) {
                     let p = g.gamepad(ev.id);
-                    controls::note_pad_use(e, p.name(), p.vendor_id());
+                    controls::note_pad_use(ev.id.into(), e, p.name(), p.vendor_id());
                 }
                 match ev.event {
                     gilrs::EventType::Connected => {
@@ -5459,6 +5459,7 @@ impl Play {
                             f.stop();
                         }
                         self.hub.forget(ev.id);
+                        controls::pad_gone(ev.id.into());
                         if self.pad == Some(ev.id) {
                             self.pad = None;
                         }
@@ -5567,8 +5568,8 @@ impl Play {
             // Before any is used, the first pad there stands in (the first
             // notice of a direct start may name its buttons).
             if !controls::pad_in_use_known() {
-                if let Some((_, p)) = g.gamepads().find(|(id, _)| !self.joy.is_named(usize::from(*id))) {
-                    controls::set_pad_in_use(controls::pad_style(p.name(), p.vendor_id()));
+                if let Some((id, p)) = g.gamepads().find(|(id, _)| !self.joy.is_named(usize::from(*id))) {
+                    controls::pad_stands_in(id.into(), p.name(), p.vendor_id());
                 }
             }
         }
