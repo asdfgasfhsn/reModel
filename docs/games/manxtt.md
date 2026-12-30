@@ -119,7 +119,7 @@ lap.
     board's output is the same to the sample whatever `nn` those carry,
     so they are for another listener: these two boards split the line.
   - *Unconfirmed:* how a cabinet is wired (no board to look at), the
-    board's level against the main one (summed at unity,
+    board's level against the main one (summed at unity, which sounded right in play on 2026-12-31,
     `model2::audio::SECOND_BOARD_DB`) and where its speaker is.
   - *Confirmed (by running it):* what it plays. **The rider's exhaust
     note:** `ad 77 nn` follows the rev counter (`nn` `09`-`75`) through

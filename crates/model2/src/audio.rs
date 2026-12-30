@@ -25,8 +25,8 @@ pub const DEFAULT_MIX: (f32, f32) = (8.0, -8.0);
 /// The level of a cabinet's second sound board (the deluxe `manxtt`'s)
 /// against its main sound board, in dB. **Unknown**: nothing in the ROMs
 /// gives the two amplifiers' levels or says where the speakers are, so
-/// they are summed at unity until the owner chooses by ear or a cabinet
-/// is measured. It follows the sound board's gain ([`Live::set_mix`]).
+/// they are summed at unity, which sounded right in play (2026-12-31);
+/// a measured cabinet would settle it. It follows the sound board's gain ([`Live::set_mix`]).
 pub const SECOND_BOARD_DB: f32 = 0.0;
 
 /// A board the sound link feeds: the sound board (the SCSP one on Model
