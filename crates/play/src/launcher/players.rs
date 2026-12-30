@@ -29,8 +29,8 @@ pub enum Goes {
     Play(String),
     /// Start it as link play on this screen: this many machines.
     Link(String, usize),
-    /// Just go back (the seats were the point): the pause menu's.
-    Done,
+    /// Back to the paused game it was opened over.
+    Resume,
 }
 
 pub enum Outcome {
@@ -258,7 +258,7 @@ impl PlayersScreen {
                 1 => "Start, 1 player".into(),
                 k => format!("Start, {k} players"),
             },
-            Goes::Done => "Done".into(),
+            Goes::Resume => "Resume".into(),
         }
     }
 

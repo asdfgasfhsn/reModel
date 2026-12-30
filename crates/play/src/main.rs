@@ -4672,6 +4672,7 @@ impl Play {
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let seating = Seating::of(s, self.gilrs.as_ref(), &self.joy, self.hub.claimed());
+            let who_plays = players::words(self.who.count_in(&seating.ctx()));
             let (menu, joy) = (&mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
             let mut values = system_values.unwrap_or_else(|| self.values.clone());
@@ -4684,7 +4685,6 @@ impl Play {
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
                 bezel_files: &bezel_files,
-                pads: self.who.pads(),
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
@@ -4695,6 +4695,7 @@ impl Play {
                 shape,
                 inherit: inherit.as_ref().filter(|_| system_view.is_none()),
                 system: system_view.as_ref(),
+                players: &who_plays,
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: s.run_ahead_dropped,
                 run_ahead_room: room,
@@ -6041,6 +6042,9 @@ impl Play {
     /// And of `game`, running or not (the Players screen's).
     fn seating_for(&self, game: &'static romset::Game, machines: Option<usize>) -> Seating {
         let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == game.id);
+        if let Some(s) = running.filter(|s| s.net.is_some()) {
+            return Seating::of(s, self.gilrs.as_ref(), &self.joy, self.hub.claimed());
+        }
         let machines = machines.or_else(|| running?.link.as_ref().map(|l| l.n()));
         let bindings = self.screen_bindings(game);
         Seating::new(game, machines, bindings, self.gilrs.as_ref(), &self.joy, self.hub.claimed())
@@ -7604,6 +7608,7 @@ impl Play {
                 self.menu.pages.refresh(&mut self.settings, set);
             }
             let cheats = self.session.as_ref().map(|s| s.cheat_rows()).unwrap_or_default();
+            let who_plays = players::words(self.who.count_in(&self.seating().ctx()));
             let g = self.gpu.as_mut().unwrap();
             let picture = self
                 .session
@@ -7617,7 +7622,6 @@ impl Play {
                 picture,
                 keeps,
                 bezel_files: &bezel_files,
-                pads: self.who.pads(),
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
@@ -7628,6 +7632,7 @@ impl Play {
                 shape,
                 inherit: inherit.as_ref(),
                 system: system_view.as_ref(),
+                players: &who_plays,
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
                 run_ahead_room: room,
@@ -7843,8 +7848,12 @@ impl Play {
             });
             overlay = Some(paint);
             cue = pad_cue.or(key_cue);
-            if players_out.is_some() {
-                // From the menu the seats are the point (Done): Done and Back return to it.
+            if let Some(out) = &players_out {
+                // Back returns to the row that opened the page, the game still
+                // paused; its button goes on to the game.
+                if matches!(out, launcher::PlayersOutcome::Go(launcher::PlayersGoes::Resume)) {
+                    actions.push(menu::Action::Resume);
+                }
                 self.players = None;
                 self.who.save();
             }
@@ -8432,8 +8441,13 @@ impl Play {
     /// Open it over the menu of the running game (to swap who plays P1, say).
     fn open_players_in_game(&mut self) {
         let Some(s) = &self.session else { return };
-        let (game, link) = (s.game, s.link.as_ref().map(|l| l.n()));
-        self.show_players(game, link, launcher::PlayersGoes::Done);
+        // (A network game seats this machine's own player, one.)
+        let link = s.link.as_ref().filter(|_| s.net.is_none()).map(|l| l.n());
+        let (game, n) = (s.game, s.net.is_some().then_some(1));
+        self.show_players(game, link, launcher::PlayersGoes::Resume);
+        if let (Some(n), Some(screen)) = (n, &mut self.players) {
+            screen.n = n;
+        }
     }
 
     fn show_players(&mut self, game: &'static romset::Game, link: Option<usize>, goes: launcher::PlayersGoes) {
@@ -8833,7 +8847,6 @@ impl Play {
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
             bezel_files: &bezel_files,
-            pads: self.who.pads(),
             frame_name: None,
             frame_loading: false,
             light_hint: None,
@@ -8844,6 +8857,7 @@ impl Play {
             shape: Default::default(),
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
+            players: "Just you",
             menu_sounds: self.settings.menu_sounds,
             run_ahead_dropped: game
                 .is_some_and(|g| self.session.as_ref().is_some_and(|s| s.game.id == g.id && s.run_ahead_dropped)),
@@ -9168,7 +9182,7 @@ impl Play {
                     launcher::PlayersGoes::Link(set, players) => {
                         actions.push(launcher::Action::PlayLink { set, players })
                     }
-                    launcher::PlayersGoes::Done => {}
+                    launcher::PlayersGoes::Resume => {}
                 }
             }
             self.who.save();
@@ -9544,6 +9558,11 @@ impl Play {
     }
 
     fn set_menu(&mut self, open: bool) {
+        // Closed under the Players page (a pad's Start): the page goes too.
+        if !open && self.menu.open && self.players.take().is_some() {
+            self.who.end_setting();
+            self.who.save();
+        }
         if open != self.menu.open {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
         }
@@ -9844,12 +9863,15 @@ impl Seating {
         }
     }
 
-    /// The running session's. In a network game, a preview or a scripted run
-    /// everything is player 1.
+    /// The running session's. A network game has one player here, this
+    /// machine's; in a preview or a scripted run everything is player 1.
     fn of(s: &Session, gil: Option<&Gilrs>, joy: &joy::Joy, claimed: &[gilrs::GamepadId]) -> Seating {
         let machines = s.link.as_ref().map(|l| l.n());
         let mut seating = Seating::new(s.game, machines, Some(&s.bindings), gil, joy, claimed);
-        seating.applies = !(s.preview || s.net.is_some() || s.script.is_some() && s.link.is_none());
+        if s.net.is_some() {
+            seating.players = 1;
+        }
+        seating.applies = !(s.preview || s.script.is_some() && (s.link.is_none() || s.net.is_some()));
         seating
     }
 }
@@ -11887,7 +11909,6 @@ mod menu_close_tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 bezel_files: &[],
-                pads: 0,
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
@@ -11898,6 +11919,7 @@ mod menu_close_tests {
                 shape: Default::default(),
                 inherit: inherit.as_ref(),
                 system: system.as_ref(),
+                players: "Just you",
                 menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
@@ -12263,6 +12285,18 @@ mod menu_close_tests {
         r.frame(None);
         let game = romset::games::find("vcop2").unwrap();
         assert!(r.play.screen_bindings(game).is_some());
+    }
+
+    /// Closing the menu under the Players page (a pad's Start) takes the page
+    /// with it and ends a setting of players.
+    #[test]
+    fn the_players_page_goes_with_the_menu_under_it() {
+        let mut r = Rig::new();
+        r.play.set_menu(true);
+        r.play.open_players("vcop2", None);
+        r.play.who.start_setting();
+        r.play.set_menu(false);
+        assert!(r.play.players.is_none() && !r.play.who.setting());
     }
 
     /// Devices that wait are said once, together, and not over a game being

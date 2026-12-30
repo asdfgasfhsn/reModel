@@ -144,6 +144,8 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let used = view.saves.iter().flatten().count();
     let key = |name: &'static str| if facts.keys { name } else { "" };
     let mut top = vec![act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume)];
+    // (Always there, and second: who plays is not to be looked for.)
+    top.push(Entry::Row(Row::link(super::PLAYERS, "Players", view.players)));
     if view.running {
         // (A network game keeps none.)
         top.push(Entry::Row(Row::action("qsave", "Save states", "", false).unavailable("Not in a network game")));

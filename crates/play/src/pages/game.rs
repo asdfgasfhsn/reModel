@@ -1,6 +1,6 @@
 //! A game's Cabinet and Players chapters, and the rows for testing reModel.
 
-use super::{seated, Cx, Did, Out, PLAYERS, PLAYERS_HELP};
+use super::{Cx, Did, Out};
 use crate::kit::spec::{Entry, Row};
 use crate::menu::{Action, View};
 
@@ -16,7 +16,7 @@ pub(super) fn has_cabinet(view: &View) -> bool {
 
 /// The Players chapter has a row.
 pub(super) fn has_players(view: &View) -> bool {
-    view.game.and_then(|g| crate::link::play_for(g.id)).is_some() || seated(view)
+    view.game.and_then(|g| crate::link::play_for(g.id)).is_some()
 }
 
 /// The rows of the game's own record (`cabset`): none where the game is
@@ -103,17 +103,6 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
 /// Who plays, and what a game for two or more machines takes.
 pub(super) fn players(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
-    if seated(view) {
-        let alone = view.link.is_none() && view.game.is_some_and(|g| crate::cabinet::cabinet_players(&g.controls) == 1);
-        let row = match alone {
-            true => {
-                Row::link(PLAYERS, "Rumble controller", "").help("Which controller gets the rumble. Every one plays.")
-            }
-            false => Row::link(PLAYERS, "Players", "").help(PLAYERS_HELP),
-        };
-        let row = out.row(cx, row, &[], |_, _| {});
-        out.group("This cabinet", vec![row]);
-    }
     if view.game.and_then(|g| crate::link::play_for(g.id)).is_none() {
         return;
     }

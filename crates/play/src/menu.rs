@@ -202,8 +202,6 @@ pub struct View<'a> {
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Frame row's choices.
     pub bezel_files: &'a [String],
-    /// Gamepads connected: with two or more, a one-player game asks which.
-    pub pads: usize,
     /// The name of the frame of the player's that is loaded and drawn (None:
     /// none is in use), for the Frame row's Auto label.
     pub frame_name: Option<&'a str>,
@@ -228,6 +226,8 @@ pub struct View<'a> {
     pub inherit: Option<&'a Inherit>,
     /// System settings' scope: what its pages say besides the settings.
     pub system: Option<&'a SystemView>,
+    /// Who plays, as the Players row says it.
+    pub players: &'a str,
     /// Whether the launcher and menus make their sounds.
     pub menu_sounds: bool,
     /// Run-ahead was switched off because the machine could not keep up.
@@ -864,7 +864,6 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 bezel_files: &[],
-                pads: 0,
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
@@ -875,6 +874,7 @@ mod tests {
                 shape: Default::default(),
                 inherit: None,
                 system: None,
+                players: "Just you",
                 menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
@@ -966,7 +966,6 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 bezel_files: &self.bezel_files,
-                pads: 0,
                 frame_name: self.frame_name.as_deref(),
                 frame_loading: self.frame_loading,
                 light_hint: None,
@@ -977,6 +976,7 @@ mod tests {
                 shape: self.shape,
                 inherit: self.inherit.as_ref().filter(|_| system.is_none()),
                 system: system.as_ref(),
+                players: "Just you",
                 menu_sounds: true,
                 run_ahead_dropped: self.dropped,
                 run_ahead_room: None,
@@ -1152,6 +1152,7 @@ mod tests {
         use crate::pages::Panel;
         let rows = [
             "resume",
+            "players",
             "qsave",
             "qload",
             "slots",
@@ -1173,7 +1174,7 @@ mod tests {
         r.run(&[&[Nav::Down], &[]]);
         assert_eq!(r.on(), "resume", "and round");
         for (id, action) in
-            [("resume", "resume"), ("qsave", "save"), ("qload", "load"), ("photo", "photo"), ("games", "games")]
+            [("resume", "resume"), ("players", "players"), ("qsave", "save"), ("qload", "load"), ("photo", "photo")]
         {
             let mut by_pad = Rig::with_cheats("topskatr");
             by_pad.run(&[&[]]).take(id);
@@ -1262,26 +1263,23 @@ mod tests {
         assert!(r.shows("Effects") || r.shows("Volume"), "{:?}", r.texts);
     }
 
-    /// A game with two seats has Players on Controls' This device, and search
-    /// finds it; a game of one has none.
+    /// The panel's Players row asks for the page, and keeps the focus for
+    /// when it is closed again; Game settings has no such row.
     #[test]
-    fn players_has_a_row_for_a_game_with_seats() {
+    fn the_panels_players_row_opens_the_page_and_keeps_the_focus() {
         use crate::pages::Section;
-        for (id, seats) in [("vf2", true), ("topskatr", false)] {
+        for id in ["vf2", "topskatr"] {
+            let mut r = Rig::new(id);
+            r.run(&[&[]]).take("players");
+            assert_eq!(r.names(), ["players"]);
+            // (The page over it takes the input; the panel is drawn meanwhile.)
+            r.run(&[&[], &[]]);
+            assert_eq!(r.on(), "players", "{id}");
             let mut r = Rig::new(id);
             r.run(&[&[]]).take("settings");
             r.menu.pages.open(Section::Players, true);
             r.run(&[&[], &[]]);
-            assert_eq!(r.shows("Players"), seats, "{id}: {:?}", r.texts);
-            if seats {
-                r.take("players");
-                assert_eq!(r.names(), ["players"]);
-            }
-            let mut r = Rig::new(id);
-            r.run(&[&[]]).take("settings").key(egui::Key::Slash);
-            r.frame(&[], vec![egui::Event::Text("players".into())]);
-            r.run(&[&[], &[]]);
-            assert_eq!(r.shows("Nothing found."), !seats, "{id}: {:?}", r.texts);
+            assert!(!r.shows("Rumble controller") && !r.shows("This cabinet"), "{id}: {:?}", r.texts);
         }
     }
 
@@ -1645,7 +1643,7 @@ mod tests {
     fn an_opening_no_frame_saw_closed_still_starts_on_resume() {
         let mut r = Rig::new("topskatr");
         r.run(&[&[], &[Nav::Down], &[], &[Nav::Down], &[]]);
-        assert_eq!(r.on(), "qload");
+        assert_eq!(r.on(), "qsave");
         r.menu.closed();
         r.menu.pages.hide();
         r.run(&[&[], &[]]);
@@ -1843,6 +1841,7 @@ mod tests {
         r.run(&[&[], &[]]);
         let ids = [
             "resume",
+            "players",
             "qsave",
             "qload",
             "slots",
@@ -1877,7 +1876,7 @@ mod tests {
     #[test]
     fn the_panels_hints_agree_with_its_keys() {
         let mut r = Rig::new("topskatr");
-        r.run(&[&[], &[Nav::Down], &[]]);
+        r.run(&[&[], &[Nav::Down], &[], &[Nav::Down], &[]]);
         assert!(r.shows("Resume") && r.shows("Choose"), "{:?}", r.texts);
         r.take("slots");
         assert!(r.shows("Back"), "{:?}", r.texts);

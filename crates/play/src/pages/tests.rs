@@ -34,15 +34,10 @@ pub(super) struct Scene {
 }
 
 pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
-    with_saves(scene, &[], 0, f)
+    with_saves(scene, &[], f)
 }
 
-fn with_saves<R>(
-    scene: &Scene,
-    saves: &[Option<crate::saves::SlotInfo>],
-    pads: usize,
-    f: impl FnOnce(&View) -> R,
-) -> R {
+fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: impl FnOnce(&View) -> R) -> R {
     let (from, game) = (scene.from, scene.game);
     let playing = matches!(from, From::Game | From::Link(_) | From::Network);
     let look = model2::look::Look::default();
@@ -66,7 +61,6 @@ fn with_saves<R>(
         max_anisotropy: 16,
         temporal_supported: true,
         bezel_files: if playing { &files } else { &[] },
-        pads,
         frame_name: None,
         frame_loading: false,
         light_hint: None,
@@ -77,6 +71,7 @@ fn with_saves<R>(
         shape: Default::default(),
         inherit: (from == From::GamePage || playing).then_some(&inherit),
         system: (from == From::Launcher).then_some(&system),
+        players: "Just you",
         menu_sounds: true,
         run_ahead_dropped: false,
         run_ahead_room: Some(2),
@@ -1023,7 +1018,7 @@ fn the_pause_menu_says_why_a_slot_cannot_be_loaded() {
         let mut texts = Vec::new();
         for _ in 0..3 {
             let mut picture = Default::default();
-            let out = with_saves(&scene, &saves, 0, |view| {
+            let out = with_saves(&scene, &saves, |view| {
                 let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
                 let prefs =
                     &mut Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
@@ -1167,8 +1162,7 @@ fn every_old_row_is_in_one_of_the_two_places() {
         roms run_ahead shading shading_balance shading_fine smooth speed_lines startup stipple temporal \
         tex_filter toon_cut toon_floor toon_gain toon_steps version vrr";
     const BOTH: &str = "black_level brightness frame gamma lighting preset sfx_db shader wide";
-    const GAME: &str =
-        "factory free_play link_audio link_layout link_pack net_delay light operator pack players tune-over";
+    const GAME: &str = "factory free_play link_audio link_layout link_pack net_delay light operator pack tune-over";
     let mut pages = Pages::default();
     let (mut settings, mut game) = (BTreeSet::new(), BTreeSet::new());
     for scene in scenes() {
@@ -1283,21 +1277,48 @@ fn the_style_is_shown_close_up_beside_the_original() {
     assert_eq!(close(Preset::Comic, "preset", false), (None, "Starting Daytona USA".to_string()));
 }
 
-/// A one-player game gets to the Players screen for its rumble only: over the
-/// paused game, with two or more pads.
+/// The rows of a side panel's screen.
+fn panel_rows(screen: &Screen) -> Vec<Row> {
+    let Layout::Side(panel) = &screen.layout else { panic!("a panel") };
+    panel.blocks.iter().flatten().filter_map(|e| if let Entry::Row(r) = e { Some(r.clone()) } else { None }).collect()
+}
+
+/// Players is second in the pause panel of every game, a network game's too,
+/// and Game settings has no row for it.
 #[test]
-fn one_player_has_a_rumble_row_with_two_pads() {
-    let game = romset::games::playable("daytona").unwrap();
-    let shown = |from, pads| {
-        let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
-        let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
-        let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
-        let pages = Pages { section: Section::Players, ..Pages::default() };
-        with_saves(&scene, &[], pads, |view| format!("{:?}", pages.build(&scene.s, &prefs, view).0))
-    };
-    assert!(shown(From::Game, 2).contains("Rumble controller"));
-    assert!(!shown(From::Game, 1).contains("Rumble controller"));
-    assert!(!shown(From::GamePage, 2).contains("Rumble controller"));
+fn players_is_second_in_the_pause_panel_and_nowhere_in_game_settings() {
+    for name in ["daytona", "vf2", "topskatr"] {
+        let game = romset::games::playable(name).unwrap();
+        for from in [From::Game, From::Network] {
+            let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+            let mut pages = Pages { panel: Some(Panel::Esc), ..Pages::default() };
+            let rows = panel_rows(&build(&mut pages, &scene, (Section::Picture, None)).0);
+            assert_eq!((rows[0].id.as_str(), rows[1].name.as_str()), ("resume", "Players"), "{name}");
+            assert!(matches!(&rows[1].control, Control::Link { value, .. } if value == "Just you"), "{name}");
+        }
+        for from in [From::Game, From::GamePage] {
+            let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+            let pages = Pages { section: Section::Players, ..Pages::default() };
+            let mut pages = pages;
+            let text = format!("{:?}", build(&mut pages, &scene, (Section::Players, None)).0);
+            assert!(!text.contains("Rumble controller") && !text.contains("This cabinet"), "{name}");
+        }
+    }
+}
+
+/// The fullest panel (every row of a game, a stopped wheel's too) is within
+/// the panel's thirteen.
+#[test]
+fn the_fullest_pause_panel_holds_thirteen_rows() {
+    let mut most = 0;
+    for game in romset::games::ALL.iter().copied() {
+        let mut pages = Pages { panel: Some(Panel::Esc), ..Pages::default() };
+        pages.wheel.stop_key();
+        let scene =
+            Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        most = most.max(panel_rows(&build(&mut pages, &scene, (Section::Picture, None)).0).len());
+    }
+    assert_eq!(most, crate::kit::limits::SIDE_ROWS);
 }
 
 /// Opened from the game's page, its settings are a page of their own under

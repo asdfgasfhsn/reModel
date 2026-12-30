@@ -176,6 +176,15 @@ struct Live<I> {
     named: bool,
 }
 
+/// Who plays, as every row that opens Players says it.
+pub fn words(players: usize) -> String {
+    match players {
+        0 => "Just you".into(),
+        1 => "1 player".into(),
+        n => format!("{n} players"),
+    }
+}
+
 /// A controller that is here, as a page lists it.
 #[derive(Clone, Debug)]
 pub struct Device<I> {
@@ -201,8 +210,8 @@ pub struct Ctx<'a, I> {
     /// Gamepads the game's controls name (`joy::Joy::claims`): their sticks are
     /// read by what names them.
     pub claimed: &'a [I],
-    /// The players set apply here. Not in a network game, a preview or a
-    /// scripted run: there everything is player 1.
+    /// The players set apply here. Not in a preview or a scripted run: there
+    /// everything is player 1.
     pub applies: bool,
 }
 
@@ -790,6 +799,11 @@ impl<I: Copy + PartialEq> Players<I> {
     }
 
     // What the page lists.
+
+    /// How many players are set here; none: just you.
+    pub fn count_in(&self, ctx: &Ctx<I>) -> usize {
+        self.set_lineup(ctx).map_or(0, |l| l.iter().take(ctx.players.min(MAX)).flatten().count())
+    }
 
     /// Something is kept that applies to this game.
     pub fn has_kept(&self, ctx: &Ctx<I>) -> bool {
