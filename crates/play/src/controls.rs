@@ -486,6 +486,12 @@ impl model2::input::PlayerInput for Devices<'_> {
     }
 }
 
+/// The pad buttons down on a controller as `pressed` says, with no gate: what
+/// the controller check reads.
+pub fn buttons_down(pressed: impl Fn(Button) -> bool) -> HashSet<Button> {
+    PadButton::ALL.into_iter().map(button).filter(|&b| pressed(b)).collect()
+}
+
 /// gilrs names the shoulder buttons triggers, and the triggers trigger 2.
 pub fn button(b: PadButton) -> Button {
     match b {
@@ -807,5 +813,24 @@ mod tap_tests {
                 && !crate::pad::tappable(Button::Select)
                 && !crate::pad::tappable(Button::Mode)
         );
+    }
+
+    /// The controller check reads a pad's buttons as they are.
+    #[test]
+    fn the_check_sees_a_pads_buttons() {
+        let base = romset::bindings::Bindings::defaults(&romset::games::find("vf2").unwrap().controls);
+        let punch = base.controls().buttons.iter().position(|b| b.name == "punch").unwrap();
+        let devices = Devices {
+            keys: &HashSet::new(),
+            axes: None,
+            buttons: buttons_down(|b| b == Button::South),
+            tuning: Tuning::default(),
+            dirs: Default::default(),
+            steer: [0.0; 8],
+            joy: None,
+            mine: None,
+            wheel: Default::default(),
+        };
+        assert!(model2::input::held(&devices, base.button(punch)));
     }
 }

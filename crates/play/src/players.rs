@@ -1095,25 +1095,36 @@ impl<I: Copy + PartialEq> Shoulders<I> {
     }
 }
 
+impl<I: Copy + PartialEq> Players<I> {
+    /// As [`Players::load`], from `path`.
+    fn load_from(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path).map(|t| Self::from_text(&t)).unwrap_or_default()
+    }
+
+    /// Write what has changed to `path`.
+    fn save_to(&mut self, path: &std::path::Path) {
+        if self.take_dirty() {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(e) = write_whole(path, &self.to_text()) {
+                eprintln!("players       could not save {}: {e}", path.display());
+            }
+        }
+    }
+}
+
 impl Players<gilrs::GamepadId> {
     fn file() -> std::path::PathBuf {
         crate::settings::data_dir().join("players.txt")
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::file()).map(|t| Self::from_text(&t)).unwrap_or_default()
+        Self::load_from(&Self::file())
     }
 
     pub fn save(&mut self) {
-        if self.take_dirty() {
-            let path = Self::file();
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if let Err(e) = write_whole(&path, &self.to_text()) {
-                eprintln!("players       could not save {}: {e}", path.display());
-            }
-        }
+        self.save_to(&Self::file());
     }
 }
 

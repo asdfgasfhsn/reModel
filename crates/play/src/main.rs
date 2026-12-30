@@ -5263,8 +5263,7 @@ impl Play {
         let axes = pad.as_ref().map(controls::raw_axes);
         let mut dirs = romset::StickDirs::default();
         let dirs = controls::read_sticks(&mut dirs, axes.as_ref(), tuning);
-        let down = |b: &gilrs::Button| pad.as_ref().is_some_and(|p| p.is_pressed(*b));
-        let buttons = romset::PadButton::ALL.into_iter().map(controls::button).filter(down).collect();
+        let buttons = controls::buttons_down(|b| pad.as_ref().is_some_and(|p| p.is_pressed(b)));
         let devices = controls::Devices {
             keys: &self.keys,
             axes,

@@ -1102,3 +1102,34 @@ fn r8_a_gun_is_a_device_bound_to_a_trigger() {
     assert_eq!(gun_fire(&b, Button::East, |_| true, none), Some(false));
     assert_eq!(gun_fire(&b, Button::South, |_| false, none), None, "another device");
 }
+
+/// What the screen chose is there the next time, by the calls the player makes
+/// (`save` and `load` are these over the data folder).
+#[test]
+fn what_the_screen_chose_is_saved_and_read() {
+    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    let game = romset::games::find("daytona").unwrap();
+    let mut s = PlayersScreen::new(game, 1, false, PlayersGoes::Done, true);
+    let mut m = with(&[(1, "a", 1)]);
+    let chosen = s.pad_press(1, presses::SHOULDERS, &mut m, &ctx(1), Instant::now());
+    assert_eq!(chosen, Some(PlayersPressed::Rumbles));
+    let dir = std::env::temp_dir().join(format!("remodel-players-saved-{}", std::process::id()));
+    let path = dir.join("players.txt");
+    m.save_to(&path);
+    let mut next = Players::<u32>::load_from(&path);
+    plug(&mut next, 7, "a", 1);
+    assert_eq!(next.rumble_pad(), Some(7));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A device's class can change while it is connected.
+#[test]
+fn the_wiring_tells_the_model_a_device_is_named_now() {
+    use crate::players::wiring::{seen, PadEv};
+    use gilrs::Button;
+    let (mut m, c, t) = (with(&[(1, "a", 1)]), ctx(1), Instant::now());
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    let describe = || (key("a", 1), String::new());
+    seen(&mut m, 1, PadEv::Down(Button::South), true, describe, &c, t);
+    assert_eq!(m.in_charge(0, &c), None);
+}
