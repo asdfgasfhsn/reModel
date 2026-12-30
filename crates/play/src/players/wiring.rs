@@ -49,7 +49,9 @@ pub fn seen<I: Copy + PartialEq>(
     if ev == PadEv::Gone {
         let before = who.missing(ctx);
         who.unplug(id);
-        return who.missing(ctx).into_iter().filter(|p| !before.contains(p)).collect();
+        let lost = who.missing(ctx).into_iter().filter(|p| !before.contains(p)).collect();
+        who.fall_back(ctx);
+        return lost;
     }
     if ev == PadEv::Here || !who.knows(id) {
         let (key, detail) = describe();

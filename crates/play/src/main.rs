@@ -6018,12 +6018,13 @@ impl Play {
     fn seating(&self) -> Seating {
         match self.session.as_ref().filter(|s| !s.preview) {
             Some(s) => Seating::of(s, self.gilrs.as_ref(), &self.joy, self.hub.claimed()),
+            // (No game: nobody's controls, and nothing to fall back from.)
             None => Seating {
                 kind: romset::Cabinet::Driving,
                 players: 1,
                 rigs: Vec::new(),
                 claimed: Vec::new(),
-                applies: true,
+                applies: false,
             },
         }
     }

@@ -679,6 +679,7 @@ fn a_setup_for_two_does_not_silence_a_one_player_game() {
     // Player 1's controller gone, in a one-player game.
     join(&mut m, &mut t, pad(1), &two);
     m.unplug(1);
+    m.fall_back(&one);
     assert_eq!(who(&m, &one, &[DESK, pad(2)]), [Some(0); 2]);
     assert_eq!(m.begin_game(&one), Some("a".to_string()));
     // Nobody set for this game has a device here: just you.

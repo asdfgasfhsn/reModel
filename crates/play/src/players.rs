@@ -112,11 +112,6 @@ struct Player<I> {
 }
 
 impl<I: Copy + PartialEq> Player<I> {
-    /// One of their devices is here.
-    fn here(&self) -> bool {
-        self.parts.iter().flatten().any(Alt::here)
-    }
-
     fn has(&self, who: Who<I>) -> bool {
         self.parts.iter().flatten().any(|a| a.is(who))
     }
@@ -389,10 +384,24 @@ impl<I: Copy + PartialEq> Players<I> {
         self.source(ctx).filter(|l| !self.anyone && l[..n].iter().any(Option::is_some))
     }
 
-    /// Those in force now. A one-player game has no screen to set it right
-    /// on, so with its player's devices away it is just you.
+    /// Those in force now.
     fn lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
-        self.set_lineup(ctx).filter(|l| ctx.players > 1 || l[0].as_ref().is_some_and(Player::here))
+        self.set_lineup(ctx)
+    }
+
+    /// A controller has gone from a running game. A one-player game has no
+    /// screen to set it right on, so without the whole of its player's devices
+    /// everything plays it from here on, until the next game.
+    pub fn fall_back(&mut self, ctx: &Ctx<I>) {
+        let short = |l: &Lineup<I>| !l[0].as_ref().is_some_and(Player::whole);
+        if ctx.players == 1 && self.set_lineup(ctx).is_some_and(short) {
+            self.anyone = true;
+        }
+    }
+
+    /// The game is over: what it fell back to ends with it.
+    pub fn end_game(&mut self) {
+        self.anyone = false;
     }
 
     /// Whether players are set here; else it is just you.
@@ -618,6 +627,9 @@ impl<I: Copy + PartialEq> Players<I> {
             return None;
         }
         let new = self.alt(who)?;
+        // After a fallback the screen shows nobody, and so nobody is in: who
+        // joins then finds the players as set, itself among them or not.
+        let revived = std::mem::take(&mut self.anyone);
         // The same press from another controller a moment ago.
         let twin = match (who, self.last_join) {
             (Who::Pad(id), Some((other, p, t, fresh)))
@@ -657,7 +669,7 @@ impl<I: Copy + PartialEq> Players<I> {
             }
         }
         if at.is_some() {
-            return None;
+            return at.filter(|_| revived);
         }
         // What was set up together with it, and is in nobody's.
         let mut members = vec![new];
@@ -786,18 +798,19 @@ impl<I: Copy + PartialEq> Players<I> {
         lost(self.set_lineup(ctx), ctx)
     }
 
-    /// A game starts. If none of the players set for it has a device here,
+    /// A game starts. If none of the players set for it has all their devices here,
     /// everything plays this time: returns the first one's device's name.
     pub fn begin_game(&mut self, ctx: &Ctx<I>) -> Option<String> {
         self.anyone = false;
         self.resolve();
         let n = ctx.players.min(MAX);
         let l = self.set_lineup(ctx)?;
-        if l[..n].iter().flatten().any(Player::here) {
+        if l[..n].iter().flatten().any(Player::whole) {
             return None;
         }
         let first = l[..n].iter().flatten().next()?;
-        let name = match &first.parts.first()?.first()?.ident {
+        let part = first.parts.iter().find(|p| !p.iter().any(Alt::here))?;
+        let name = match &part.first()?.ident {
             Ident::Desk => "Keyboard".to_string(),
             Ident::Pad(key) => key.name.clone(),
         };
