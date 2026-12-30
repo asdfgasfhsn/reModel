@@ -79,8 +79,11 @@ def main():
     # Fonts bundled in the package itself (<crate>/assets/fonts/<family>/OFL.txt).
     own = next(p for p in metadata["packages"] if p["name"] == package and p["source"] is None)
     own_dir = os.path.dirname(own["manifest_path"])
-    for licence in sorted(glob.glob(os.path.join(own_dir, "assets", "fonts", "*", "OFL*"))):
-        family = os.path.basename(os.path.dirname(licence))
+    licences = [(os.path.basename(os.path.dirname(f)), f) for f in glob.glob(os.path.join(own_dir, "assets", "fonts", "*", "OFL*"))]
+    # The cuts the poster titles are set in, which the player embeds from the repository's assets.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    licences += [("saira for posters", f) for f in glob.glob(os.path.join(root, "assets", "posters", "fonts", "OFL*"))]
+    for family, licence in sorted(licences):
         faces = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(os.path.dirname(licence), "*.ttf")))
         lines.append(f"  {family + ' (font)':40} OFL-1.1: {', '.join(faces)}")
         with open(licence, encoding="utf-8", errors="replace") as f:

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod slide;
+mod wipe;
 pub use slide::Slides;
 
 pub const WIDTH: usize = 496;
@@ -414,6 +415,9 @@ pub struct View {
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
+    /// Art drawn beside the game's own border in a wide view
+    /// (`crate::panels`), over whatever is there.
+    pub panels: Option<&'static crate::panels::SidePanels>,
     /// The rows of a scrolled tile map that is passing scroll zero
     /// ([`PanTracker`]); none for a frame drawn on its own.
     pub pan: Pan,
@@ -452,6 +456,10 @@ pub const LONE_BOXED_POLY_WINDOWS: usize = 29;
 /// its own third, instead of the pieces riding with the text above them.
 pub const FINE_ROWS: usize = 28;
 
+/// The bit of [`View::hud_element_windows`] (27) that carries a flat page's
+/// plain edges on to the sides ([`fill_flat_sides`]).
+pub const FLAT_SIDES: usize = 27;
+
 /// An entry of a game's element list at or above this is not a window
 /// number: it is `SPLIT` plus `y << 10 | x`, a column x and a height y in
 /// game pixels ([`View::hud_split`]): a line the 2D HUD's elements never
@@ -476,6 +484,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            panels: None,
             pan: Pan::default(),
             slides: Slides::default(),
             black_lift: false,
@@ -502,6 +511,7 @@ impl View {
             hud_split: (0, 0),
             hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
+            panels: None,
             pan: Pan::default(),
             slides: Slides::default(),
             black_lift: false,
@@ -551,6 +561,16 @@ impl View {
     /// This view with the game's sky panorama (`Machine::sky`).
     pub fn with_sky(mut self, sky: Option<&'static crate::sky::SkySource>) -> View {
         self.sky = sky;
+        self
+    }
+
+    /// This view with the game's side panels ([`crate::panels`]): its HUD then
+    /// stays in the middle, inside its border.
+    pub fn with_panels(mut self, panels: Option<&'static crate::panels::SidePanels>) -> View {
+        self.panels = panels;
+        if panels.is_some() {
+            self.hud = Hud::Center;
+        }
         self
     }
 
@@ -1074,8 +1094,8 @@ fn place_hud(
 ) -> (Vec<Option<[u8; 3]>>, usize) {
     let ext_w = shift.ext_w;
     let mut hud_ext = vec![None; ext_w * HEIGHT];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    for (pass, y) in shift.passes() {
+        for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
             if let Some(c) = hud[y * WIDTH + x] {
                 let ex = x + shift.at(x, y);
                 if ex < ext_w {
@@ -1090,6 +1110,9 @@ fn place_hud(
     for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
         let out = &mut hud_ext[y * ext_w + ex];
         *out = out.or(hud[y * WIDTH + x]);
+    }
+    if let Some(p) = view.panels.filter(|_| view.is_wide()) {
+        p.draw(&mut hud_ext, ext_w, view.pad.round() as usize, WIDTH);
     }
     (hud_ext, ext_w)
 }
@@ -1144,6 +1167,9 @@ fn cover_sides(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: boo
     }
     let left = view.pad.round() as usize;
     let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+    if let Some(w) = &shift.wipe {
+        return w.sides(ext_w).collect();
+    }
     let rows = cover_rows(hud);
     let sides = |y: usize| {
         // (The first pixel drawn in the row, from each side: the outermost.)
@@ -1154,6 +1180,91 @@ fn cover_sides(hud: &[Option<[u8; 3]>], shift: &Shifts, view: &View, has_3d: boo
     };
     let centred = |y: usize| [0, WIDTH - 1].iter().all(|&x| shift.at(x, y) == left);
     (0..HEIGHT).filter(|&y| rows[y] && centred(y)).flat_map(|y| sides(y).map(move |(ex, x)| (y, ex, x))).collect()
+}
+
+/// Whether the frame is a page whose sides are to be filled from its edges:
+/// a game that has them ([`FLAT_SIDES`]), and no scene.
+fn flat_page(view: &View, has_3d: bool) -> bool {
+    view.hud_element_windows & (1 << FLAT_SIDES) != 0
+        && view.is_wide()
+        && (!has_3d || matches!(view.hud, Hud::Page { .. }))
+}
+
+/// The fewest rows (two tiles) a bar at a page's edge has; anything shorter
+/// there is text.
+const BAR_ROWS: usize = 16;
+
+/// How many pixels in from the edge a page's row is of one colour.
+const FLAT_EDGE: usize = 4;
+
+/// The rows of a page's side (`at(n, y)`: `n` columns in from it): its plain
+/// colour, or that of a bar that touches the edge (`topskatr`'s course names).
+/// What is neither (a line of text on its way past) counts as the plain
+/// colour. None where most of the edge is not plain: a picture.
+fn flat_edge(at: impl Fn(usize, usize) -> [u8; 3]) -> Option<Vec<[u8; 3]>> {
+    let row = |y: usize| {
+        let c = at(0, y);
+        (1..FLAT_EDGE).all(|n| at(n, y) == c).then_some(c)
+    };
+    let rows: Vec<Option<[u8; 3]>> = (0..HEIGHT).map(row).collect();
+    let mut counts = HashMap::<[u8; 3], usize>::new();
+    rows.iter().flatten().for_each(|&c| *counts.entry(c).or_default() += 1);
+    let plain = *counts.iter().max_by_key(|&(c, n)| (*n, *c))?.0;
+    let mut out = vec![plain; HEIGHT];
+    let mut known = counts[&plain];
+    let mut y = 0;
+    for run in rows.chunk_by(|a, b| a == b) {
+        // (A line along the top or the bottom is the page's outline.)
+        let outline = y == 0 || y + run.len() == HEIGHT;
+        if let Some(c) = run[0].filter(|&c| c != plain && (run.len() >= BAR_ROWS || outline)) {
+            out[y..y + run.len()].fill(c);
+            known += run.len();
+        }
+        y += run.len();
+    }
+    (known * 4 >= HEIGHT * 3).then_some(out)
+}
+
+/// The widest line a page or a panel is outlined with at the screen's side.
+const OUTLINE: usize = 4;
+
+/// The width of the outline at a side, from the lengths of the rows' runs of one
+/// colour there: a thin line of one width in nearly every row; 0 for none.
+fn outline(runs: impl Iterator<Item = usize> + Clone) -> usize {
+    (1..=OUTLINE).find(|&n| runs.clone().filter(|&r| r == n).count() * 4 >= HEIGHT * 3).unwrap_or(0)
+}
+
+/// What a flat page's sides are filled with, left and right: the rows'
+/// colours, and how many columns of the page they start inside its edge (its
+/// outline's). None for a side whose edge is a picture, or for no such page.
+type FlatSides = [Option<(Vec<[u8; 3]>, usize)>; 2];
+
+fn flat_sides(base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> FlatSides {
+    if !flat_page(view, has_3d) {
+        return [None, None];
+    }
+    let at = |x: usize, y: usize| hud[y * WIDTH + x].unwrap_or(base[y * WIDTH + x]);
+    [false, true].map(|right| {
+        let from = |n: usize| if right { WIDTH - 1 - n } else { n };
+        let run = |y: usize| (0..=OUTLINE).take_while(|&n| at(from(n), y) == at(from(0), y)).count();
+        let inset = outline((0..HEIGHT).map(run));
+        flat_edge(|n, y| at(from(inset + n), y)).map(|rows| (rows, inset))
+    })
+}
+
+/// Carry a flat page's plain edges on to the sides of `wide` (the widened
+/// base layer), for the games that have such pages ([`FLAT_SIDES`]). A side
+/// whose edge is a picture stays as it is.
+fn fill_flat_sides(wide: &mut [[u8; 3]], base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) {
+    let side = view.side();
+    let w = 2 * side + WIDTH;
+    for (right, flat) in [false, true].into_iter().zip(flat_sides(base, hud, view, has_3d)) {
+        let Some((rows, inset)) = flat else { continue };
+        let cols = if right { side + WIDTH - inset..w } else { 0..side + inset };
+        for (row, c) in wide.chunks_exact_mut(w).zip(rows) {
+            row[cols.clone()].fill(c);
+        }
+    }
 }
 
 /// The 2D layers of a frame for a compositor that blends them with the 3D
@@ -1519,6 +1630,8 @@ pub struct PanTracker {
     pan: Pan,
     /// The lines that slide, for [`PanTracker::slides`].
     slides: slide::Tracker,
+    /// The HUD held while a wipe is on, for the same.
+    wipe: wipe::Tracker,
 }
 
 impl PanTracker {
@@ -1561,10 +1674,11 @@ impl PanTracker {
     pub fn slides(&mut self, frame: u64, tiles: &[u8], palette: &[u8], view: &View) -> Slides {
         if view.hud != Hud::Edges || view.pad <= 0.0 {
             self.slides = Default::default();
+            self.wipe = Default::default();
             return Slides::default();
         }
         self.slides.update(frame, tiles, palette, view);
-        self.slides.slides
+        self.slides.slides.with_held(self.wipe.update(frame, tiles, palette, view))
     }
 }
 
@@ -1630,7 +1744,9 @@ pub fn frame_view_with(
         return *view;
     }
     let planes = planes();
-    if page_rows(&planes, tiles, palette, view) < PAGE_ROWS || !no_scene() {
+    // (A wipe that is still open is no page, however little is left to see.)
+    let open = || wipe::Wipe::of(&planes.hud, view).is_some_and(|w| w.is_open());
+    if page_rows(&planes, tiles, palette, view) < PAGE_ROWS || !no_scene() || open() {
         return *view;
     }
     let glares = || TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0)).iter().any(|&c| c > PAGE_SIDE_MAX);
@@ -1699,17 +1815,12 @@ impl Planes {
         Planes { base, hud, slides: view.slides, slid, elements: Default::default() }
     }
 
-    /// The HUD without the sliding pieces: what the elements are made of.
-    fn still(&self) -> std::borrow::Cow<'_, [Option<[u8; 3]>]> {
-        still(&self.hud, self.slid.as_ref().map(|m| &m[..]), &self.slides)
-    }
-
     fn elements(&self, view: &View) -> std::sync::Arc<Elements> {
         let key = (view.pad.to_bits(), view.hud_element_windows & (1 << FINE_ROWS) != 0, view.hud_split);
         let mut kept = self.elements.lock().unwrap();
         match &*kept {
             Some((k, e)) if *k == key => e.clone(),
-            _ => kept.insert((key, hud_elements(&self.still(), view).into())).1.clone(),
+            _ => kept.insert((key, elements_of(&self.hud, self.slid.as_ref().map(|m| &m[..]), view).into())).1.clone(),
         }
     }
 }
@@ -1720,12 +1831,14 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
     debug_assert!(planes.slides == view.slides);
-    let shift = Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone());
+    let shift =
+        Shifts::new(view, has_3d, || planes.elements(view), planes.slid.clone()).with_sides(base, hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d, &shift.past(tiles), (&tt, palette));
     let side = view.side();
-    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, base, hud, view, has_3d);
     Layers2d {
-        base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        base: wide.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
         hud: hud_ext.iter().flat_map(|c| c.map_or([0; 4], |c| [c[0], c[1], c[2], 255])).collect(),
         ext_w,
@@ -1826,9 +1939,9 @@ pub fn layers_2d_replaced_logged(
     let elements = || match planes {
         // (The HUD plane is of the original patterns here too.)
         Some(p) => p.elements(view),
-        None => hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into(),
+        None => elements_of(&hud, slid.as_ref().map(|m| &m[..]), view).into(),
     };
-    let shift = Shifts::new(view, has_3d, elements, slid.clone());
+    let shift = Shifts::new(view, has_3d, elements, slid.clone()).with_sides(&base, &hud, view, has_3d);
     debug_assert!(planes.is_none_or(|p| p.hud == hud));
     let past = shift.past(tiles);
     let past_cells: Vec<u16> = past
@@ -1841,13 +1954,14 @@ pub fn layers_2d_replaced_logged(
     replaced += region_replaced;
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, &base, &hud, view, has_3d);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
         let mut hud_src = vec![u32::MAX; ext_w * HEIGHT];
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
+        for (pass, y) in shift.passes() {
+            for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
                 let i = y * WIDTH + x;
                 let prio = |h: u32| h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY;
                 if !prio(hits[i * 2]) && !prio(hits[i * 2 + 1]) {
@@ -1923,13 +2037,14 @@ fn compose_impl(
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
     let slid = view.slides.mask(tiles).map(std::sync::Arc::new);
-    let elements = || hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into();
-    let shift = Shifts::new(view, has_3d, elements, slid.clone());
+    let elements = || elements_of(&hud, slid.as_ref().map(|m| &m[..]), view).into();
+    let shift = Shifts::new(view, has_3d, elements, slid.clone()).with_sides(&base, &hud, view, has_3d);
     let past = shift.past(tiles);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d, &past, (&tt, palette));
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    let mut wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), (view.sky, &view.pan));
+    fill_flat_sides(&mut wide, &base, &hud, view, has_3d);
     if let Some(hooks) = hooks {
         // The pixels past the sides, as hits after the screen's.
         let mut past_src: Vec<(usize, u32)> = Vec::new();
@@ -2104,8 +2219,8 @@ impl TileLayers<'_> {
         // drawn pixel lands on the same spot.
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
         let mut hud_src = vec![u32::MAX; ext_w * HEIGHT];
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
+        for (pass, y) in shift.passes() {
+            for x in (0..WIDTH).filter(|&x| shift.goes_in(pass, x, y)) {
                 if !self.hits[y * WIDTH + x].iter().flatten().any(|h| h.entry & 0x8000 != 0) {
                     continue;
                 }
@@ -2170,6 +2285,21 @@ impl TileLayers<'_> {
 
 const CELLS_X: usize = WIDTH / 8 + 1;
 const CELLS_Y: usize = HEIGHT / 8;
+
+/// The elements of a frame's HUD plane ([`hud_elements`]) without what is
+/// placed by itself: the sliding pieces (`slid`, [`Slides::mask`]) and a wipe's
+/// panels ([`wipe`]), while which the rest stays where it was.
+fn elements_of(hud: &[Option<[u8; 3]>], slid: Option<&[u8]>, view: &View) -> Elements {
+    let still = still(hud, slid, &view.slides);
+    let Some(wipe) = wipe::Wipe::of(hud, view) else { return hud_elements(&still, view) };
+    let mut left = still.into_owned();
+    wipe.clear(&mut left);
+    let mut elements = hud_elements(&left, view);
+    for (members, shift) in &mut elements {
+        *shift = view.slides.held().shift(members, view).unwrap_or(*shift);
+    }
+    elements
+}
 
 /// The 2D HUD split into elements: groups of touching 8x8 cells (allowing
 /// a one-cell gap so words stay together), each as its cells and its
@@ -2855,6 +2985,14 @@ fn join_by_style(
             let stacked =
                 stacks && b.2 > a.3 && b.2 - a.3 - 1 <= COLUMN_GAP && 2 * over >= (a.1 - a.0 + 1).min(b.1 - b.0 + 1);
             let pair = mirrored(boxes[i], boxes[k]);
+            // A label in a panel's own style, in the space inside it.
+            let inside = stacks && !tall(i) && tall(k) && {
+                let within = a.0 >= b.0 && a.1 <= b.1 && a.2 >= b.2 && a.3 <= b.3;
+                within && b.1 - b.0 < FULL_WIDTH_CELLS
+            };
+            if inside && colour_share(&ink.piece(&pieces[i]), &ink.piece(&pieces[k])) >= STACK_SHARE {
+                join_groups(&mut group, i, k);
+            }
             if stacked || pair {
                 for p in [i, k] {
                     colours[p].get_or_insert_with(|| ink.piece(&pieces[p]));
@@ -3182,14 +3320,16 @@ fn join_text_lines(
 
 /// Where the extended layer puts original game pixel x for a HUD element
 /// centred at game x `mid` (edges): `x + offset`, whole pixels. Left third
-/// 0, right third `2 * pad`, middle `pad`. The tile HUD and the polygons
+/// 0, right third `2 * pad` (rounded up, so that what ends at the screen's
+/// side covers the layer's last column: rounded down it left a line of the
+/// scene beside `topskatr`'s credits at 1920x1080), middle `pad`. The tile HUD and the polygons
 /// that go with it (`HudLayout::anchor`) both take it from here, so a
 /// polygon frame and the tiles round the same way and stay together.
 fn third_offset(view: &View, mid: f32) -> usize {
     match third_of(mid) {
         0 => 0,
         1 => view.pad.round() as usize,
-        _ => (2.0 * view.pad).round() as usize,
+        _ => (2.0 * view.pad).ceil() as usize,
     }
 }
 
@@ -3232,25 +3372,56 @@ struct Shifts {
     ext_w: usize,
     /// [`Planes`]' mask of sliding pixels, and the bands for their shifts.
     slid: Option<(std::sync::Arc<Vec<u8>>, View)>,
+    /// The pieces slide over a page drawn in tiles too ([`flat_page`]), not a
+    /// scene: they go in front of it, and leave it whole where they were.
+    over_page: bool,
+    /// The panels of a wipe, placed by themselves.
+    wipe: Option<wipe::Placed>,
+    /// The columns of a flat page's outline at the left and the right, which
+    /// its filled sides cover ([`flat_sides`]).
+    trim: (usize, usize),
 }
 
 impl Shifts {
+    /// The rows of the screen in the order they are placed in, with the pass:
+    /// over a page, the sliding pieces have the second to themselves.
+    fn passes(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
+        (0..1 + usize::from(self.over_page && self.slid.is_some())).flat_map(|pass| (0..HEIGHT).map(move |y| (pass, y)))
+    }
+
+    /// Whether pixel (x, y) is placed in `pass`.
+    fn goes_in(&self, pass: usize, x: usize, y: usize) -> bool {
+        match &self.slid {
+            Some((mask, _)) if self.over_page => (mask[y * WIDTH + x] != 0) == (pass == 1),
+            _ => true,
+        }
+    }
+
     fn new(
         view: &View,
         has_3d: bool,
         elements: impl FnOnce() -> std::sync::Arc<Elements>,
         slid: Option<std::sync::Arc<Vec<u8>>>,
     ) -> Self {
-        let moves = view.hud == Hud::Edges && has_3d && view.pad > 0.0;
+        // (A flat page's lines cross its filled sides too.)
+        let moves = view.pad > 0.0 && (view.hud == Hud::Edges && has_3d || flat_page(view, has_3d));
         let slid = slid.filter(|_| moves).map(|m| (m, *view));
         let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
-        Shifts { cells: hud_shifts(view, has_3d, elements), ext_w, slid }
+        Shifts {
+            cells: hud_shifts(view, has_3d, elements),
+            ext_w,
+            slid,
+            over_page: flat_page(view, has_3d),
+            wipe: None,
+            trim: (0, 0),
+        }
     }
 
-    /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]).
+    /// The sliding pieces' pixels past the screen's sides ([`Slides::past`]),
+    /// and what of a page they covered ([`Slides::under`]).
     fn past(&self, tiles: &[u8]) -> Vec<slide::Past> {
         let Some((mask, view)) = &self.slid else { return Vec::new() };
-        view.slides.past(tiles, self.ext_w, |n, y, right| {
+        let mut past = view.slides.past(tiles, self.ext_w, |n, y, right| {
             let band = view.slides.band(n);
             // One that settles goes as its pixel nearest that side does.
             let row = &mask[y * WIDTH..][..WIDTH];
@@ -3260,10 +3431,40 @@ impl Shifts {
             });
             let standing = near.flatten().map(|i| self.cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8]);
             band.shift(view, standing.unwrap_or(view.pad.round() as usize))
-        })
+        });
+        if self.over_page {
+            past.extend(
+                view.slides.under(tiles, mask, |x, y| y * self.ext_w + self.cells[y / 8 * CELLS_X + x / 8] + x),
+            );
+            slide::sort(&mut past);
+        }
+        past
     }
 
+    /// With what of `hud` is placed for the sides: the panels of a wipe over a
+    /// scene, and a flat page's outline, left out.
+    fn with_sides(mut self, base: &[[u8; 3]], hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Shifts {
+        let [left, right] = flat_sides(base, hud, view, has_3d).map(|s| s.map_or(0, |s| s.1));
+        self.trim = (left, right);
+        if has_3d && !matches!(view.hud, Hud::Page { .. }) {
+            self.wipe = wipe::Wipe::of(hud, view).map(|w| wipe::Placed::new(w, view));
+        }
+        self
+    }
+
+    /// The shift of pixel (x, y); past the layer's width if a side covers it.
     fn at(&self, x: usize, y: usize) -> usize {
+        if x < self.trim.0 || x >= WIDTH - self.trim.1 {
+            return self.ext_w;
+        }
+        let standing = self.standing(x, y);
+        match &self.wipe {
+            Some(w) => w.column(x, y, standing).map_or(self.ext_w, |ex| ex - x),
+            None => standing,
+        }
+    }
+
+    fn standing(&self, x: usize, y: usize) -> usize {
         let standing = self.cells[(y / 8) * CELLS_X + x / 8];
         match &self.slid {
             Some((mask, view)) => match mask[y * WIDTH + x] {
@@ -3438,25 +3639,10 @@ impl HudLayout {
         if self.boxes.is_empty() {
             return;
         }
-        let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
-        let boxed = view.hud_element_windows & (1 << LONE_BOXED_POLY_WINDOWS) != 0;
-        let mut count = std::collections::HashMap::<usize, usize>::new();
-        if lone || boxed {
-            for p in polys.iter() {
-                *count.entry(p.window).or_default() += 1;
-            }
-        }
+        let lone = lone_polys(polys, view);
         let element = |p: &crate::raster::Poly| {
             let named = p.window < FINE_ROWS && view.hud_element_windows & (1 << p.window) != 0;
-            named
-                || (boxed && p.window >= 1 && count[&p.window] == 1)
-                || (lone
-                    && p.window >= 1
-                    && count[&p.window] == 1
-                    && p.clip.0 <= 0.0
-                    && p.clip.1 <= 0.0
-                    && p.clip.2 >= WIDTH as f32
-                    && p.clip.3 >= HEIGHT as f32)
+            named || lone(p)
         };
         for p in polys.iter_mut().filter(|p| element(p)) {
             let (x0, x1, y0, y1) = p.points.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |a, v| {
@@ -3465,6 +3651,23 @@ impl HudLayout {
             let dx = self.shift_at((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             shift_poly(p, dx);
         }
+    }
+}
+
+/// Picks the polygons alone in their window that `view`'s
+/// [`LONE_POLY_WINDOWS`] and [`LONE_BOXED_POLY_WINDOWS`] stand for.
+fn lone_polys(polys: &[crate::raster::Poly], view: &View) -> impl Fn(&crate::raster::Poly) -> bool + use<> {
+    let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
+    let boxed = view.hud_element_windows & (1 << LONE_BOXED_POLY_WINDOWS) != 0;
+    let mut count = std::collections::HashMap::<usize, usize>::new();
+    if lone || boxed {
+        for p in polys {
+            *count.entry(p.window).or_default() += 1;
+        }
+    }
+    move |p| {
+        let all = p.clip.0 <= 0.0 && p.clip.1 <= 0.0 && p.clip.2 >= WIDTH as f32 && p.clip.3 >= HEIGHT as f32;
+        p.window >= 1 && count.get(&p.window) == Some(&1) && (boxed || (lone && all))
     }
 }
 
@@ -3504,8 +3707,9 @@ fn depth_models(polys: &[crate::raster::Poly], entry: usize) -> std::collections
 }
 
 /// The polygons of the HUD models at `view`'s listed depths
-/// ([`View::hud_depths`]), each by its object block and texture header: so
-/// they are known again in the same frame drawn from another camera, where
+/// ([`View::hud_depths`]), of a map drawn flat ([`SCREEN_POLYS`]) and of a
+/// needle in a window of its own ([`LONE_POLY_WINDOWS`]), each by its object
+/// block and texture header: so they are known again in the same frame drawn from another camera, where
 /// they are at no such depth. A model that would go with another and is on
 /// none (the flash of a shot at the depth of `vcop`'s bar) is not one.
 pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::collections::HashSet<(u32, [u16; 4])> {
@@ -3520,8 +3724,25 @@ pub fn hud_model_parts(polys: &[crate::raster::Poly], view: &View) -> std::colle
         parts.extend(polys.iter().filter(of).map(|p| (p.block, p.header)));
         found.extend(models.values());
     }
+    if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
+        if let Some(mine) = screen_polys(polys) {
+            parts.extend(polys.iter().filter(|p| mine(p) || rev_needle(p)).map(|p| (p.block, p.header)));
+        }
+    }
+    // (A large one alone in its window is scenery.)
+    let lone = lone_polys(polys, view);
+    let small = |p: &crate::raster::Poly| {
+        let e = p.points.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |e: Box2, v| {
+            (e.0.min(v.x), e.1.min(v.y), e.2.max(v.x), e.3.max(v.y))
+        });
+        (e.2 - e.0).max(e.3 - e.1) < WIDTH as f32 * NEEDLE_MAX
+    };
+    parts.extend(polys.iter().filter(|p| lone(p) && small(p)).map(|p| (p.block, p.header)));
     parts
 }
+
+/// The share of the screen's width that a needle's length stays under.
+const NEEDLE_MAX: f32 = 0.25;
 
 fn area(b: Box2) -> f32 {
     (b.2 - b.0) * (b.3 - b.1)
@@ -3567,9 +3788,41 @@ const SCREEN_DEPTH: f32 = 1e-3;
 const RADAR_DEPTH: f32 = 1.5;
 const RADAR_DEPTH_TOLERANCE: f32 = 1e-3;
 
+/// The sort depth of the rev counter's needle (`daytona`: one flat yellow
+/// polygon under the tile gauge, which stays in the middle with it).
+const REV_NEEDLE_DEPTH: f32 = 0.3;
+
+/// Whether a polygon is that needle: at its depth all over, untextured and small.
+fn rev_needle(p: &crate::raster::Poly) -> bool {
+    let (x0, x1) = extent(std::iter::once(p));
+    let flat = p.points.iter().all(|v| (v.iz * REV_NEEDLE_DEPTH - 1.0).abs() < 1e-3);
+    p.texture.is_none()
+        && (p.key - REV_NEEDLE_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
+        && flat
+        && x1 - x0 < WIDTH as f32 * NEEDLE_MAX
+}
+
 /// How far (game pixels) a radar polygon may reach outside the map's
 /// columns and still go with it.
 const RADAR_REACH: f32 = 24.0;
+
+/// The sideways extent of polygons.
+fn extent<'a>(it: impl Iterator<Item = &'a crate::raster::Poly>) -> (f32, f32) {
+    it.flat_map(|p| p.points.iter()).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)))
+}
+
+/// Picks the flat polygons at sort depth 0 ([`SCREEN_POLYS`]: a map and its
+/// markers) and the radar's beside them; None when there are none.
+fn screen_polys(polys: &[crate::raster::Poly]) -> Option<impl Fn(&crate::raster::Poly) -> bool + use<>> {
+    let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
+    let (map_lo, map_hi) = extent(polys.iter().filter(|p| screen(p)));
+    let radar = move |p: &crate::raster::Poly| {
+        p.texture.is_none()
+            && (p.key - RADAR_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
+            && p.points.iter().all(|v| v.x >= map_lo - RADAR_REACH && v.x <= map_hi + RADAR_REACH)
+    };
+    (map_lo <= map_hi).then_some(move |p: &crate::raster::Poly| screen(p) || radar(p))
+}
 
 /// The flat polygons at sort depth 0 ([`SCREEN_POLYS`]) move together, by
 /// the third of the screen their group's box centre is in (`View::hud_shift`),
@@ -3579,21 +3832,8 @@ const RADAR_REACH: f32 = 24.0;
 /// the map, drawn by the game in the radar's own frame, whose corners are
 /// tiles) go with them, so the radar, CONDITION box and map stay one column.
 fn anchor_screen_polys(polys: &mut [crate::raster::Poly], view: &View) {
-    let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
-    let extent = |it: &mut dyn Iterator<Item = &crate::raster::Poly>| {
-        it.flat_map(|p| p.points.iter()).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)))
-    };
-    let (map_lo, map_hi) = extent(&mut polys.iter().filter(|p| screen(p)));
-    if map_lo > map_hi {
-        return;
-    }
-    let radar = |p: &crate::raster::Poly| {
-        p.texture.is_none()
-            && (p.key - RADAR_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
-            && p.points.iter().all(|v| v.x >= map_lo - RADAR_REACH && v.x <= map_hi + RADAR_REACH)
-    };
-    let mine = |p: &crate::raster::Poly| screen(p) || radar(p);
-    let (lo, hi) = extent(&mut polys.iter().filter(|p| mine(p)));
+    let Some(mine) = screen_polys(polys) else { return };
+    let (lo, hi) = extent(polys.iter().filter(|p| mine(p)));
     let dx = if view.hud == Hud::Edges { third_offset(view, (lo + hi) / 2.0) as f32 - view.pad.round() } else { 0.0 };
     if dx == 0.0 {
         return;
@@ -3886,7 +4126,7 @@ mod tests {
         let mut view = View::new(768, 16.0 / 9.0, Hud::Edges);
         view.hud_element_windows = 1 << SCREEN_POLYS;
         // The tile HUD's effective shift for the right third: whole pixels.
-        let pad = (2.0 * view.pad).round() - view.pad.round();
+        let pad = (2.0 * view.pad).ceil() - view.pad.round();
         // A map on the right, its marker and an outline piece; a scene
         // polygon of the same place and a textured depth-0 one.
         let mut p = vec![
@@ -4097,6 +4337,43 @@ mod tests {
         }
     }
 
+    /// A flat page's edges go on to the sides: its colour, a bar that touches
+    /// the edge, but not a line of text there; a picture's do not, nor any
+    /// page's of a game without the entry, nor a scene's.
+    #[test]
+    fn a_flat_page_goes_on_to_the_sides() {
+        const WHITE: [u8; 3] = [255; 3];
+        const RED: [u8; 3] = [200, 0, 0];
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_FLAT_SIDES]);
+        let (side, w) = (view.side(), WIDTH + 2 * view.side());
+        let mut base = vec![WHITE; WIDTH * HEIGHT];
+        for y in 20..60 {
+            base[y * WIDTH..][..100].fill(RED);
+        }
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for y in 300..308 {
+            hud[y * WIDTH..][..30].fill(Some([0; 3]));
+        }
+        let fill = |base: &[[u8; 3]], view: &View, has_3d| {
+            let mut wide = vec![[0; 3]; w * HEIGHT];
+            fill_flat_sides(&mut wide, base, &hud, view, has_3d);
+            // The left side's and the right side's colour in some rows.
+            [10, 40, 304].map(|y| {
+                let (l, r) = (&wide[y * w..][..side], &wide[y * w + side + WIDTH..][..side]);
+                assert!(l.iter().all(|c| *c == l[0]) && r.iter().all(|c| *c == r[0]));
+                (l[0], r[0])
+            })
+        };
+        let filled = [(WHITE, WHITE), (RED, WHITE), (WHITE, WHITE)];
+        assert_eq!(fill(&base, &view, false), filled);
+        assert_eq!(fill(&base, &View { hud: Hud::Page { black: true }, ..view }, true), filled);
+        let black = [([0; 3], [0; 3]); 3];
+        assert_eq!(fill(&base, &view, true), black, "a scene");
+        assert_eq!(fill(&base, &View { hud_element_windows: 0, ..view }, false), black, "another game");
+        let picture: Vec<[u8; 3]> = (0..WIDTH * HEIGHT).map(|i| [(i % 251) as u8, (i / WIDTH) as u8, 9]).collect();
+        assert_eq!(fill(&picture, &view, false), black, "a picture");
+    }
+
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank
     /// cell row apart in separate elements (`daytona`'s radar corners under
     /// the POSITION box); without it they are one element and move alike.
@@ -4123,7 +4400,7 @@ mod tests {
         let split = hud_elements(&hud, &view);
         assert_eq!(split.len(), 2);
         // Both are in the right third: each goes out by 2 * pad.
-        assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).round() as usize));
+        assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).ceil() as usize));
     }
 
     /// A split far outside the screen is clamped, not indexed past the grid.
@@ -4173,7 +4450,7 @@ mod tests {
         assert!(low.0.contains(&(30 * CELLS_X + 50)));
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
         // Text that runs across the column (a title) is not cut: with a
         // cell of it in the column, the pieces stay one element.
         let mut crossing = hud.clone();
@@ -4214,7 +4491,7 @@ mod tests {
         let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
         let els = hud_elements(&hud, &view);
         assert_eq!(els.len(), 1);
-        assert_eq!(els[0].1, (2.0 * view.pad).round() as usize);
+        assert_eq!(els[0].1, (2.0 * view.pad).ceil() as usize);
     }
 
     /// A table (Daytona's ranking: rank, name, time in columns) keeps its
@@ -4267,7 +4544,7 @@ mod tests {
             }
         };
         let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
-        let (mid, far) = (view.pad.round() as usize, (2.0 * view.pad).round() as usize);
+        let (mid, far) = (view.pad.round() as usize, (2.0 * view.pad).ceil() as usize);
         let shifts = |hud: &Vec<Option<[u8; 3]>>, view: &View| -> Vec<usize> {
             let mut v: Vec<usize> = hud_elements(hud, view).iter().map(|e| e.1).collect();
             v.sort();
@@ -4466,6 +4743,28 @@ mod tests {
         // Two lines are no table: a race's labels on both sides.
         let two = [([2, 8, 2, 3], RED), ([2, 8, 8, 9], RED), ([50, 58, 2, 3], RED), ([50, 58, 8, 9], RED)];
         assert_eq!(word_moves(&two), [-1, -1, 1, 1]);
+    }
+
+    /// A label inside a panel, in its style, goes with it: `topskatr`'s
+    /// "Total Score", four cells from a total in another colour that hangs
+    /// under the rows above. One in other colours stays on its own.
+    #[test]
+    fn a_label_inside_a_panel_goes_with_it() {
+        let panel = [([3, 40, 12, 17], RED), ([28, 40, 18, 23], GOLD)];
+        let with = |c| word_moves(&[panel[0], panel[1], ([3, 23, 21, 22], c)]);
+        assert_eq!(with(RED), [0, 0, 0]);
+        assert_eq!(with(BLUE), [0, 0, -1]);
+    }
+
+    /// What stands at the screen's right side reaches the last column of a
+    /// wide picture, at any shape: no line of the scene beside it.
+    #[test]
+    fn the_right_side_is_covered_at_every_shape() {
+        for w in (1300..2600).step_by(7) {
+            let view = View::new(720, w as f32 / 720.0, Hud::Edges);
+            let last = view.hud_x((view.width as f32 - 0.5) / view.sx) as usize;
+            assert!(last < WIDTH + third_offset(&view, 480.0), "{w}: column {last}");
+        }
     }
 
     /// Two panels that mirror each other close to the middle are a pair
@@ -4797,6 +5096,41 @@ mod tests {
         assert_eq!(blocks, [1, 2]);
     }
 
+    /// With no depth listed: a map drawn flat with the radar beside it, and
+    /// a needle alone in its window, but not what is large there.
+    #[test]
+    fn maps_and_needles_are_hud_models() {
+        let blocks = |polys: &[crate::raster::Poly], entry| {
+            let view = View::new(384, 16.0 / 9.0, Hud::Center).with_hud_windows(&[], &[entry]);
+            let mut b: Vec<u32> = hud_model_parts(polys, &view).into_iter().map(|p| p.0).collect();
+            b.sort_unstable();
+            b
+        };
+        let untextured = |mut p: crate::raster::Poly| {
+            p.texture = None;
+            p
+        };
+        let map = (400.0, 200.0, 460.0, 300.0);
+        let polys = [
+            untextured(hud_quad(map, 0.0, 1, 0.0)),
+            untextured(hud_quad((410.0, 100.0, 450.0, 140.0), RADAR_DEPTH, 2, 0.0)),
+            untextured(hud_quad((50.0, 100.0, 90.0, 140.0), RADAR_DEPTH, 3, 0.0)), // not over the map
+            untextured(hud_quad(map, 0.5, 4, 0.0)),                                // elsewhere
+            untextured(hud_quad((242.0, 56.0, 246.0, 74.0), REV_NEEDLE_DEPTH, 7, 0.0)),
+            untextured(hud_quad((242.0, 56.0, 246.0, 74.0), REV_NEEDLE_DEPTH, 8, 0.1)), // tilted
+            untextured(hud_quad((0.0, 56.0, 400.0, 74.0), REV_NEEDLE_DEPTH, 9, 0.0)),   // large
+        ];
+        assert_eq!(blocks(&polys, romset::HUD_SCREEN_POLYS), [1, 2, 7]);
+        let mut needle = hud_quad((400.0, 300.0, 430.0, 340.0), 0.5, 5, 0.0);
+        needle.window = 2;
+        let mut wide = hud_quad((0.0, 0.0, 400.0, 300.0), 0.5, 6, 0.0);
+        wide.window = 3;
+        // (The scene's own window doesn't count, whatever is in it.)
+        let mut scene = polys[0].clone();
+        scene.window = 0;
+        assert_eq!(blocks(&[scene, needle, wide], romset::HUD_LONE_POLY_WINDOWS), [5]);
+    }
+
     /// A gauge whose text grows over the split column (daytona in a crash)
     /// moves the split to the clear column beside it: POSITION keeps its edge.
     #[test]
@@ -4821,7 +5155,7 @@ mod tests {
         assert_eq!(els.len(), 2);
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
     }
 
     /// Text that crosses the split column (a message under the gauge)
@@ -4850,7 +5184,7 @@ mod tests {
         let els = hud_elements(&hud, &view);
         let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(5 * CELLS_X + col))).unwrap().1;
         assert_eq!(shift_of(40), view.pad.round() as usize);
-        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).ceil() as usize);
     }
 
     /// The radar's polygons (the dark square, the map) move by exactly what

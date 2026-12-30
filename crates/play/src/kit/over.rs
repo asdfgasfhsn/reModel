@@ -206,20 +206,26 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
     }
 }
 
-/// The Question: title, one sentence, two buttons.
+/// Between a welcome's two paragraphs, design points.
+const PARAGRAPH: f32 = 10.0;
+
+/// The Question: title, one sentence, two buttons; a welcome has a second
+/// paragraph.
 pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     let s = cx.s;
     dim(ui, screen);
     let _sheet = crate::look::sheet();
-    let w = (grid::QUESTION_W * s).min(screen.width() - 32.0 * s);
+    let welcome = !q.close.is_empty();
+    let w = (if welcome { grid::WELCOME_W } else { grid::QUESTION_W } * s).min(screen.width() - 32.0 * s);
     let text_w = w - 40.0 * s;
-    let lines = {
+    let mut lines = |text: &str| {
         let pen = Pen::new(ui, s, cx.log);
-        let job = pen.job(&q.sentence, look(grid::TEXT, Face::Regular, pal().text_2));
-        pen.wrapped(job, text_w, 4).rows.len()
+        let job = pen.job(text, look(grid::TEXT, Face::Regular, pal().text_2));
+        pen.wrapped(job, text_w, 4).rows.len() as f32 * grid::TEXT * grid::LINE
     };
-    let h =
-        (18.0 + 18.0 * grid::LINE + 4.0 + lines as f32 * grid::TEXT * grid::LINE + 16.0 + grid::BUTTON_H + 18.0) * s;
+    let more = if welcome { PARAGRAPH + lines(&q.close) } else { 0.0 };
+    let lines = lines(&q.sentence);
+    let h = (18.0 + 18.0 * grid::LINE + 4.0 + lines + more + 16.0 + grid::BUTTON_H + 18.0) * s;
     let r = Rect::from_center_size(screen.center(), vec2(w, h));
     let x = r.left() + 20.0 * s;
     let y = {
@@ -236,7 +242,11 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
             r,
         );
         let l = look(grid::TEXT, Face::Regular, pal().text_2);
-        detail::paragraph(&mut pen, &q.sentence, l, pos2(x, r.top() + 46.0 * s), text_w, 4, r, Role::Help)
+        let mut y = detail::paragraph(&mut pen, &q.sentence, l, pos2(x, r.top() + 46.0 * s), text_w, 4, r, Role::Help);
+        if welcome {
+            y = detail::paragraph(&mut pen, &q.close, l, pos2(x, y + PARAGRAPH * s), text_w, 4, r, Role::Help);
+        }
+        y
     };
     let mut at = pos2(x, y + 16.0 * s);
     for (i, label) in q.buttons.iter().enumerate() {

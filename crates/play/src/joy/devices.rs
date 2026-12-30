@@ -8,10 +8,12 @@
 //! [1209:0001]
 //! name = Example Wheel
 //! rotation = 540
+//! units = 2:00c0ffee00c0ffee 1:-
 //! a0 = steer min=-1.000 max=1.000 centre=0.000 noise=0.0040
 //! ```
 
 use super::cal::AxisCal;
+use super::place::{Place, Unit};
 use super::Class;
 use romset::bindings::joy::{Element, ElementKind, Model};
 use std::collections::BTreeMap;
@@ -56,6 +58,18 @@ pub struct Known {
     /// Its force feedback settings (`wheel_force`).
     pub wheel: crate::wheel_force::Saved,
     pub axes: BTreeMap<Element, AxisCal>,
+    /// Which of several is which, in the order they came: each one's number
+    /// (`joy:VID:PID#2`) and where it was.
+    pub units: Vec<Unit>,
+}
+
+fn units(v: &str) -> Vec<Unit> {
+    let mut out: Vec<Unit> = Vec::new();
+    for (n, at) in v.split_whitespace().filter_map(|u| u.split_once(':')) {
+        let Some(n) = n.parse().ok().filter(|n| *n > 0 && !out.iter().any(|o| o.0 == *n)) else { continue };
+        out.push((n, Place::from_str_radix(at, 16).ok()));
+    }
+    out
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -122,6 +136,7 @@ impl DeviceFile {
             pick(&a.ignored, &b.ignored, &mut t.ignored);
             pick(&a.told, &b.told, &mut t.told);
             pick(&a.wheel, &b.wheel, &mut t.wheel);
+            pick(&a.units, &b.units, &mut t.units);
             for (e, c) in a.axes.iter().filter(|(e, c)| b.axes.get(e) != Some(c)) {
                 t.axes.insert(*e, *c);
             }
@@ -147,6 +162,7 @@ impl DeviceFile {
                 "class" => known.class = Class::parse(v),
                 "rotation" => known.rotation = v.parse().ok().filter(|r| ROTATION.contains(r)),
                 "rotation_measured" => known.measured = v == "yes",
+                "units" => known.units = units(v),
                 "ignored" => known.ignored = v == "yes",
                 "seen" => known.told = [Told::Early, Told::Yes].into_iter().find(|t| t.name() == v).unwrap_or_default(),
                 k if known.wheel.parse(k, v) => {}
@@ -184,6 +200,10 @@ impl DeviceFile {
             }
             if k.told != Told::No {
                 s += &format!("seen = {}\n", k.told.name());
+            }
+            if !k.units.is_empty() {
+                let one = |u: &Unit| format!("{}:{}", u.0, u.1.map_or("-".into(), |p| format!("{p:016x}")));
+                s += &format!("units = {}\n", k.units.iter().map(one).collect::<Vec<_>>().join(" "));
             }
             s += &k.wheel.text();
             for (e, c) in &k.axes {

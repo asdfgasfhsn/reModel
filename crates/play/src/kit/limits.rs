@@ -29,8 +29,6 @@ pub const CHOICE: usize = 20;
 pub const SWITCH_NAMES: usize = 24;
 pub const HEADING: usize = 20;
 pub const SUB_TAB: usize = 18;
-pub const CARD_TITLE: usize = 16;
-pub const CARD_NOTE: usize = 18;
 
 fn long(out: &mut Vec<String>, at: &str, what: &str, text: &str, most: usize) {
     let n = text.chars().count();
@@ -66,15 +64,6 @@ fn row(out: &mut Vec<String>, at: &str, r: &Row) {
                 out.push(format!("{at}: a Slider needs 7 or more steps"));
             }
         }
-        Control::Presets { cards, .. } => {
-            if !(2..=6).contains(&cards.len()) {
-                out.push(format!("{at}: {} preset cards (2 to 6)", cards.len()));
-            }
-            for c in cards {
-                long(out, &at, "card title", &c.title, CARD_TITLE);
-                long(out, &at, "card note", &c.note, CARD_NOTE);
-            }
-        }
         _ => {}
     }
 }
@@ -88,7 +77,7 @@ fn group(out: &mut Vec<String>, at: &str, g: &Group) {
     if let Some(t) = &g.title {
         long(out, at, "group heading", t, HEADING);
     }
-    let rows = g.entries.iter().filter(|e| matches!(e, Entry::Row(r) if !matches!(r.control, Control::Presets { .. })));
+    let rows = g.entries.iter().filter(|e| matches!(e, Entry::Row(_)));
     many(out, at, "rows in a group", rows.count(), GROUP_ROWS);
 }
 
@@ -125,7 +114,7 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 // Game inputs are one row each, however many: the limits are
                 // for the rows and groups beside them.
                 let binding = |r: &&Row| matches!(r.control, Control::Binding { .. });
-                let other = |r: &&Row| !binding(r) && !matches!(r.control, Control::Presets { .. });
+                let other = |r: &&Row| !binding(r);
                 many(&mut out, &at, "rows", rows.iter().filter(|r| other(r)).count(), PAGE_ROWS);
                 let groups = p.groups.iter().filter(|g| {
                     let mut rows = g.entries.iter().filter_map(super::row_of).peekable();
@@ -170,9 +159,13 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 many(&mut out, &at, "buttons", s.buttons.len(), STEP_BUTTONS);
                 long(&mut out, &at, "prompt", &s.prompt, PROMPT);
                 for block in s.columns.iter().flatten() {
-                    if let StepBlock::Rows(g) = block {
-                        group(&mut out, &at, g);
-                        rows.extend(g.entries.iter().filter_map(super::row_of));
+                    match block {
+                        StepBlock::Rows(g) => {
+                            group(&mut out, &at, g);
+                            rows.extend(g.entries.iter().filter_map(super::row_of));
+                        }
+                        StepBlock::Choice(r) => rows.push(r),
+                        _ => {}
                     }
                 }
                 at

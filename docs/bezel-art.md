@@ -207,7 +207,7 @@ Other recipe lines set the frame's layers and signals:
 | `streaks = speed` | streaks that follow the game's speed (`game.speed`), else the accelerator (`input.gas`) |
 | `streaks = gas`, `streaks = steady N` | the accelerator only; a constant rate |
 | `spill = time_low`, `spill = playing`, `spill = steady N` | brighten the glow when the clock is low; with a credit in play; a constant |
-| `layer`, `keep`, `extend`, `extend_max`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `gloss` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks`. A wing made by outpainting the frame's art takes `seamless` (`wing = left FILE seamless`): it is drawn at the frame's scale and rows with no join shadow, so the art continues across the join |
+| `layer`, `keep`, `extend`, `extend_max`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `light_mask` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks`. A wing made by outpainting the frame's art takes `seamless` (`wing = left FILE seamless`): it is drawn at the frame's scale and rows with no join shadow, so the art continues across the join |
 | `bind = ...` | written as it is, after the generated ones |
 
 `game = SET` names the game the signals are asked of; `GAME=SET` on the make
@@ -304,7 +304,7 @@ path may be given. `--placement WxH` is a different output, described under
   value, an entry over the limits) is an error; an unknown signal in a `bind`
   is an error;
 - **lighting**, **keep** spans (a span past the image's width is a warning),
-  **layers**, the **wing**, **marquee** and **gloss** files (missing, or a
+  **layers**, the **wing**, **marquee** and **light mask** files (missing, or a
   shape they may not have, is an error);
 - **lamps**: each rectangle and colour, with a warning for a lamp that has no
   bind (it stays off), leaves the image, or lies over the window;

@@ -363,10 +363,10 @@ pictures looked at):
   like the game's machine (`Machine::configure_like`), so it runs the
   recompiled code when the game does, as run-ahead's machine does;
   `make photo-check RECOMP=1` is the check to run.
-- 3D HUD parts a game doesn't list as HUD windows in its manifest (the
-  speedometer needle in `srallyc`, `daytona`'s map, `overrev`'s needle) stay
-  with the HUD off and move with the free camera; windows drawn with another camera (mirrors)
-  move too.
+- With the HUD on, 3D parts of it that are not in a HUD window (the
+  speedometer needle in `srallyc`, `daytona`'s map, `overrev`'s needle) move
+  with the free camera; windows drawn with another camera (mirrors) move too.
+  With it off they are left out (`model2::video::hud_model_parts`).
 - Things the game culled are missing from the free camera's view (above),
   and a sky drawn in tiles stays fixed (the **2D background** row).
 

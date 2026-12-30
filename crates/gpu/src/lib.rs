@@ -757,9 +757,9 @@ struct OwnFrame {
 }
 
 struct CachedLayers {
-    /// The view's part in them (`pad`, `sx`, `sy`, `hud`) and whether the
-    /// frame has 3D.
-    view: (f32, f32, f32, model2::video::Hud),
+    /// The view's part in them (`pad`, `sx`, `sy`, `hud`, whether it has side
+    /// panels) and whether the frame has 3D.
+    view: (f32, f32, f32, model2::video::Hud, bool),
     has_3d: bool,
     layers: std::sync::Arc<Layers2d>,
     /// Which layers these are (for `Renderer::uploaded`).
@@ -1861,7 +1861,7 @@ impl Renderer {
             self.layers_generation = None;
             return std::sync::Arc::new(self.layers_2d(tiles, palette, view, has_3d));
         }
-        let key = (view.pad, view.sx, view.sy, view.hud);
+        let key = (view.pad, view.sx, view.sy, view.hud, view.panels.is_some());
         let cache = self.tile_cache(tiles, palette, view);
         let hit = cache
             .layers
@@ -1928,7 +1928,7 @@ impl Renderer {
     }
 
     /// A photo without the HUD: its HUD windows' polygons left out too, and
-    /// the HUD models known by their depth (needles, bars). `own`: as for
+    /// the HUD models known by how they are drawn (needles, bars, maps). `own`: as for
     /// `frame_view`; from a moved camera those are at no such depth.
     fn photo_drop_hud(
         &self,
@@ -1942,7 +1942,7 @@ impl Renderer {
             return;
         }
         let parts = match own {
-            _ if view.hud_depths[0] == 0 => Default::default(),
+            _ if view.hud_depths[0] == 0 && view.hud_element_windows == 0 => Default::default(),
             Some((stream, points, z_low)) => {
                 let own = model2::raster::build(stream, &b.sources(points, z_low));
                 model2::video::hud_model_parts(&own, view)

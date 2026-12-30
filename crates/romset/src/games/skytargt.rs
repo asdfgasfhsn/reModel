@@ -22,7 +22,8 @@ pub static SKYTARGT: Game = Game {
     kind: crate::Kind::Shooting,
     cabinet: crate::Cabinet::FlightStick,
     board: Board::Model2A,
-    attract_frame: 2000,
+    // The attract demo: the player's jet with an enemy ahead, after the title.
+    attract_frame: 3400,
     scenes: &[],
     input_lag: 1,
     run_ahead_max: 1,

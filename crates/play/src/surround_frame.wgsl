@@ -306,7 +306,7 @@ fn bezel_bake(p: vec2f) -> vec4f {
 // treat the images as the art.
 fn images_over(p: vec2f, f: vec4f) -> vec4f {
     var o = f;
-    let n = min(u32(pr.strip2.y), 16u);
+    let n = min(u32(pr.images.x), 16u);
     // Which strip of an image outside the picture `p` is in.
     var k = 3u;
     if (p.y < pr.pic.y) { k = 0u; } else if (p.y >= pr.pic.y + pr.pic.w) { k = 1u; } else if (p.x < pr.pic.x) { k = 2u; }
@@ -363,7 +363,7 @@ fn wing_k(i: u32, p: vec2f) -> f32 {
 // the window or the layout changes, not each frame.
 @fragment
 fn fs_bake_images(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let n = min(u32(pr.strip2.y), 16u);
+    let n = min(u32(pr.images.x), 16u);
     for (var i = 0u; i < n; i++) {
         for (var k = 0u; k < 4u; k++) {
             let b = pr.img_bake[i * 4u + k];

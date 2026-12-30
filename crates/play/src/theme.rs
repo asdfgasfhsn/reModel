@@ -9,8 +9,8 @@
 
 use crate::look::pal;
 use egui::{
-    pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, Response,
-    RichText, Sense, Stroke, StrokeKind, TextStyle, Ui,
+    pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, RichText,
+    Sense, Stroke, StrokeKind, TextStyle, Ui,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,8 +29,6 @@ pub const TAG_FILL: Color32 = Color32::from_black_alpha(178);
 
 /// Radii in points at scale 1.
 pub const ROW_RADIUS: f32 = 4.0;
-/// A menu row's height in design points.
-pub const ROW_H: f32 = 40.0;
 /// The Esc menu's rows: a little closer, so all of them fit at 720 high.
 pub const CARD_RADIUS: f32 = 4.0;
 
@@ -85,12 +83,6 @@ pub fn scale(ctx: &Context) -> f32 {
 
 fn shadow(offset_y: i8, blur: u8, alpha: u8) -> egui::Shadow {
     egui::Shadow { offset: [0, offset_y], blur, spread: 0, color: crate::look::soft(pal().shade_at(alpha)) }
-}
-
-/// The shadow a side panel throws on the picture (none in print).
-pub fn panel_shadow(p: &Painter, panel: egui::Rect) {
-    let color = crate::look::soft(pal().shade_at(140));
-    p.add(egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, color }.as_shape(panel, 0.0));
 }
 
 /// egui's style at scale `s`: the palette, the type scale (body 16, small
@@ -165,14 +157,6 @@ pub fn sync(ctx: &Context, height: f32) {
     }
 }
 
-/// An old side panel's heading at `at`, set smaller where it is wider than
-/// `room`.
-pub fn panel_heading(p: &Painter, at: egui::Pos2, text: &str, room: f32, s: f32) {
-    let font = |size: f32| FontId::new(size * s, bold());
-    let wide = p.layout_no_wrap(text.to_string(), font(24.0), pal().text).size().x;
-    p.text(at, Align2::LEFT_TOP, text, font(if wide > room { 18.0 } else { 24.0 }), pal().text);
-}
-
 /// The focus ring round `r`: a 4 point cyan outline standing outside it
 /// (drawn over any clip, so a row at a list's edge keeps its ring), and a
 /// faint cyan fill inside.
@@ -226,82 +210,6 @@ pub fn dashed(p: &Painter, r: Rect, s: f32) {
     let r = r.shrink(0.75 * s);
     let line = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     p.extend(egui::Shape::dashed_line(&line, Stroke::new(1.5 * s, pal().panel_edge), 6.0 * s, 4.0 * s));
-}
-
-/// A menu row's focus: the ring, with a 4 point cyan bar down its left.
-pub fn menu_row_focus(p: &Painter, r: Rect, s: f32) {
-    focus_ring(p, r, s, ROW_RADIUS);
-    let bar = Rect::from_min_size(r.min, vec2(4.0 * s, r.height())).shrink2(vec2(0.0, 6.0 * s));
-    p.rect_filled(bar, 2.0 * s, pal().accent);
-}
-
-/// A menu row, `h` design points tall. In a disabled `ui` the text is dim.
-pub fn menu_row_h(ui: &mut Ui, label: &str, hint: &str, focused: bool, h: f32) -> Response {
-    let id = ui.make_persistent_id(("menu-row", label));
-    menu_row_with(ui, id, label, hint, focused, h)
-}
-
-/// `menu_row_h` with its own `id`.
-pub fn menu_row_with(ui: &mut Ui, id: egui::Id, label: &str, hint: &str, focused: bool, h: f32) -> Response {
-    let s = scale(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h * s), Sense::hover());
-    let r = ui.interact(rect, id, Sense::click());
-    let enabled = ui.is_enabled();
-    let p = ui.painter();
-    if focused {
-        menu_row_focus(p, rect, s);
-    } else if r.hovered() && enabled {
-        p.rect_filled(rect, ROW_RADIUS * s, pal().light(14));
-    }
-    let pad = 20.0 * s;
-    let (c1, c2) = if enabled { (pal().text, pal().text_dim) } else { (pal().text_dim, pal().text_off) };
-    p.text(rect.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::new(18.0 * s, semibold()), c1);
-    if !hint.is_empty() {
-        p.text(
-            rect.right_center() - vec2(pad, 0.0),
-            Align2::RIGHT_CENTER,
-            hint,
-            FontId::new(15.0 * s, FontFamily::Proportional),
-            c2,
-        );
-    }
-    r
-}
-
-/// A taller menu row of two lines: `title` over `sub` (dim), each cut to the
-/// row's width with an ellipsis so nothing overlaps; dimmed when the row is
-/// disabled.
-pub fn menu_row2(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focused: bool) -> Response {
-    menu_row2_inset(ui, id, title, sub, focused, 0.0)
-}
-
-/// `menu_row2` with `inset` design points kept free on its right, for what
-/// the page paints there.
-pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focused: bool, inset: f32) -> Response {
-    let s = scale(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0 * s), Sense::hover());
-    let r = ui.interact(rect, id, Sense::click());
-    let enabled = ui.is_enabled();
-    let p = ui.painter();
-    if focused {
-        menu_row_focus(p, rect, s);
-    } else if r.hovered() && enabled {
-        p.rect_filled(rect, ROW_RADIUS * s, pal().light(14));
-    }
-    let pad = 20.0 * s;
-    let width = (rect.width() - 2.0 * pad - inset * s).max(10.0);
-    let line = |text: &str, font: FontId, color: Color32| {
-        let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat::simple(font, color));
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
-    let (c1, c2) = if enabled { (pal().text, pal().text_dim) } else { (pal().text_dim, pal().text_off) };
-    let g1 = line(title, FontId::new(18.0 * s, semibold()), c1);
-    let g2 = line(sub, FontId::new(14.0 * s, FontFamily::Proportional), c2);
-    let top = rect.center().y - (g1.size().y + 2.0 * s + g2.size().y) / 2.0;
-    p.galley(pos2(rect.left() + pad, top), g1.clone(), c1);
-    p.galley(pos2(rect.left() + pad, top + g1.size().y + 2.0 * s), g2, c2);
-    r
 }
 
 /// A button hint's cap: a face button, the menu button or a key.

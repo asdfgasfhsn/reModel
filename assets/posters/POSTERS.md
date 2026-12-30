@@ -362,11 +362,6 @@ table from `posters.json`.)
 | `dynabb97` | Dynamite Baseball '97 | sports | A batter's full swing, the ball leaving the bat at you, night game | The ball huge over the floodlights |
 <!-- ideas:end -->
 
-## Ink bezels
-
-The Three inks theme's frames are not generated pictures: they are drawn in
-code, in `crates/play/src/ink_bezel.rs`.
-
 ## Where everything is
 
 | Path | What |

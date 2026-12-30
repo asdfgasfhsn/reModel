@@ -22,8 +22,10 @@ a Shape and frame group with four rows, in this order:
    uses your own frame for the game if you have one, else a built-in frame if
    there is one for the game (Top Skater, Rail Chase 2, Virtua Fighter 2, and
    driving and light-gun cabinets: the list shows them as `built-in: NAME`),
-   else the built-in strips; its value says which ("Auto (daytona.png)", "Auto
-   (built-in: kind-driving)", "Auto (strips)").
+   else the reModel cabinet (Sunburst in the Three inks look), which every other game
+   has. Its value says which
+   ("Auto: daytona.png", "Auto: Driving cabinet (built-in)"). All six cabinets for any
+   game (reModel, Summit, Sunburst, Zap, Candy and Thunder) are at the end of the list.
 3. **Edge glow**: the game's own picture carried outwards as light behind
    the frame. Auto (the default) draws what the frame's own text file asks
    for (speed streaks, a spill) and nothing for a frame that asks for none;
@@ -36,8 +38,7 @@ Two more rows are on the Advanced page, in the Frame group: **Frame fit**
 **Side fill** (what fills the sides on a very wide display). Frames are never
 stretched.
 
-A row that cannot do anything now is dimmed and says why. The built-in
-strips show only beside a 4:3 picture in a wider window. Details:
+A row that cannot do anything now is dimmed and says why. Details:
 [Bezel settings](bezels-reference.md#bezel-settings).
 
 ## Make your first frame
@@ -210,9 +211,9 @@ the ROM folder is scanned again, so a new cover shows up then
 
 ## My frame is not showing
 
-- **Check the Frame row.** "Auto (strips)" means no frame of yours applies to
-  this game is in use (there is none, or the one found could not be used:
-  see the log); "No art found" means there is none at all. A frame you picked
+- **Check the Frame row.** Auto with a built-in frame's name, or "Auto: none",
+  means no frame of yours is in use for this game (there is none, or the one
+  found could not be used: see the log). A frame you picked
   by name that is not in the folder is replaced by the automatic choice.
 - **Check the name.** The file is looked for by the game's set name
   (the ROM zip's name without `.zip`: `daytona`), then `kind-driving`, a board name, and `default`, each as

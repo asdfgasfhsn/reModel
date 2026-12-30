@@ -118,7 +118,8 @@ impl Launcher {
         let Some(card) = self.cur else { return };
         let level = match level {
             Level::Version if self.versions_of(card).len() < 2 => Level::Main,
-            Level::Together if !crate::link::title_links(card.id) => Level::Main,
+            // (A version that can't be linked: the page's greyed button says so.)
+            Level::Together if self.version().is_none_or(|v| crate::link::play_for(v.id).is_none()) => Level::Main,
             other => other,
         };
         // The panel starts fresh: on its first row (Continue, else Play).
@@ -220,23 +221,29 @@ impl Launcher {
             link_ok: play.is_some(),
             machines: crate::link::title_machines(card.id),
             on_screen: play.map_or(2, crate::link::max_players),
-            hosted: self.page_host(page, game.id),
+            hosted: self.page_host(page, card, game.id),
             cabinet: crate::seats::cabinet_players(&game.controls),
             version_label: if versions.len() > 1 { library::version_label(game) } else { String::new() },
             versions,
         }
     }
 
-    /// The page's host for `set`, choosing the first heard if it has none.
-    fn page_host(&self, page: &mut GamePage, set: &'static str) -> Option<Hosted> {
-        if page.host.as_ref().is_some_and(|h| h.0 != set) {
+    /// The page's host, choosing the first heard if it has none: of the
+    /// version shown, `set`, else of another of the title's the player has
+    /// (joining takes that version).
+    fn page_host(&self, page: &mut GamePage, card: &'static romset::Game, set: &'static str) -> Option<Hosted> {
+        if page.host.as_ref().is_some_and(|h| !library::is_version_of(h.0, card)) {
             page.host = None;
         }
         if page.host.is_none() {
-            page.host = self.lan_hosts.iter().find(|f| f.game == set).map(|f| (set, f.addr, f.name.clone()));
+            let others = self.versions_of(card).into_iter().map(|v| v.id).filter(|&v| v != set);
+            page.host = std::iter::once(set).chain(others).find_map(|v| {
+                let f = self.lan_hosts.iter().find(|f| f.game == v)?;
+                Some((v, f.addr, f.name.clone()))
+            });
         }
-        let (_, addr, name) = page.host.as_ref()?;
-        let found = self.lan_hosts.iter().find(|f| f.addr == *addr && f.game == set);
+        let (hosts, addr, name) = page.host.as_ref()?;
+        let found = self.lan_hosts.iter().find(|f| f.addr == *addr && f.game == *hosts);
         Some(Hosted {
             name: found.map_or_else(|| name.clone(), |f| f.name.clone()),
             players: found.map_or(0, |f| f.players),

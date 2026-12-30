@@ -78,6 +78,8 @@ pub struct HostCard {
     pub who: String,
     pub players: usize,
     pub max: usize,
+    /// Why it can't be joined, places or not.
+    pub why: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -309,9 +311,10 @@ fn lobby(
 ) -> bool {
     let mut pen = Pen::new(ui, s, log);
     let here = t.at.0 == LOBBY;
-    let joinable = t.hosts.iter().filter(|h| h.players < h.max).count();
+    let joinable = t.hosts.iter().filter(|h| h.why.is_none() && h.players < h.max).count();
     let summary = match joinable {
         _ if t.hosts.is_empty() => String::new(),
+        0 if t.hosts.iter().any(|h| h.why.is_some()) => "none you can join".to_string(),
         0 => "no places left".to_string(),
         1 => "1 game to join".to_string(),
         n => format!("{n} games to join"),
@@ -416,12 +419,18 @@ fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
     let (w, mh, step) = MARK;
     let left = host.max.saturating_sub(host.players);
     let said = match left {
+        _ if host.why.is_some() => host.why.clone().unwrap_or_default(),
         0 => "Full".to_string(),
         1 => "1 place left".to_string(),
         n => format!("{n} places left"),
     };
-    let l = if left == 0 { look(16.0, Face::Regular, pal().text_dim) } else { look(16.0, Face::Semi, pal().text) };
-    let marks = host.max as f32 * step * s;
+    let l = if left == 0 && host.why.is_none() {
+        look(16.0, Face::Regular, pal().text_dim)
+    } else {
+        look(16.0, Face::Semi, pal().text)
+    };
+    let places = if host.why.is_some() { 0 } else { host.max };
+    let marks = places as f32 * step * s;
     // (The words go under the places where they don't fit beside them.)
     let beside = marks + 8.0 * s + pen.width(&said, l) <= wide;
     let block = name.size().y + 24.0 * s + 9.0 * s + mh * s + if beside { 0.0 } else { 24.0 * s };
@@ -433,7 +442,7 @@ fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
     let small = look(17.0, Face::Regular, pal().text_2);
     pen.text(&who, small, At::Left, x, y + 17.0 * s, Some(wide), Role::Other, r);
     y += 30.0 * s;
-    for i in 0..host.max {
+    for i in 0..places {
         let mark = Rect::from_min_size(pos2(x + i as f32 * step * s, y), vec2(w, mh) * s);
         if i < host.players {
             pen.fill(mark, 2.0, pal().text);
@@ -441,7 +450,13 @@ fn card(pen: &mut Pen, r: Rect, host: &HostCard, lit: bool) {
             pen.outline(mark, 2.0, 1.5, pen::white(128));
         }
     }
-    let (at, base) = if beside { (x + marks + 8.0 * s, y + 13.0 * s) } else { (x, y + mh * s + 20.0 * s) };
+    let (at, base) = if places == 0 {
+        (x, y + 13.0 * s)
+    } else if beside {
+        (x + marks + 8.0 * s, y + 13.0 * s)
+    } else {
+        (x, y + mh * s + 20.0 * s)
+    };
     pen.text(&said, l, At::Left, at, base, Some(r.right() - 8.0 * s - at), Role::Value, r);
     if left == 0 {
         pen.fill(r, grid::RADIUS, pen::veil(FULL_DARK));

@@ -31,6 +31,7 @@ pub mod look;
 pub mod pacing;
 pub mod pack;
 pub mod packlog;
+pub mod panels;
 pub mod photo;
 pub mod protection;
 pub mod raster;

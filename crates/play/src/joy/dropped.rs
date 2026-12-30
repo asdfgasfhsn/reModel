@@ -201,6 +201,7 @@ impl Dropped {
                         id,
                         name: node.name.clone(),
                         usb: node.usb,
+                        place: None,
                         auto: Class::Named,
                         // (As of gilrs' devices: not known until it moves.)
                         values: Vec::new(),

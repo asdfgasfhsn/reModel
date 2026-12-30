@@ -4,7 +4,7 @@
 use super::grid;
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{DeviceInfo, Meters, Page, Row};
+use super::spec::{DeviceInfo, Meters, Page, Preview, Row};
 use super::Cx;
 use crate::focus::LIST_PAD;
 use crate::look::pal;
@@ -21,6 +21,11 @@ const NARROW_METERS: usize = 3;
 /// What the list keeps at the least, design points: four rows and a group's
 /// heading. Meters nobody is waiting on give way to it.
 const LIST_LEAST: f32 = 4.0 * grid::ROW_H + 34.0;
+
+/// The game's picture beside the help at 4:3: its height, and the least worth
+/// drawing, design points.
+const FOOT_PICTURE: f32 = 200.0;
+const FOOT_PICTURE_LEAST: f32 = 120.0;
 
 /// Live meters in a box across `width` from `at`, in `columns` filled row by
 /// row; returns the box.
@@ -135,6 +140,55 @@ pub(super) fn tall(cx: &Cx, page: &Page) -> bool {
     picture.is_some_and(|p| p.2 > 0.0 && p.2 < 1.0)
 }
 
+/// How much of the picture's height a close-up shows, and where its middle is:
+/// below the picture's, where the games have their cars and fighters.
+const CLOSE: f32 = 0.42;
+const CLOSE_AT: f32 = 0.6;
+
+/// `preview` in `pic`, and what it is under it; returns the bottom.
+fn picture_box(
+    pen: &mut Pen,
+    preview: &Preview,
+    picture: Option<(egui::TextureId, Rect, f32)>,
+    pic: Rect,
+    within: Rect,
+) -> f32 {
+    let s = pen.s;
+    pen.p.rect_filled(pic, 0.0, Color32::BLACK);
+    let shape = pic.width() / pic.height();
+    if let Some((t, uv, aspect)) = picture {
+        let (at, uv) = match aspect {
+            a if a > 0.0 && preview.close.is_some() => {
+                // (Never wider than the picture.)
+                let part = vec2((CLOSE * shape / a).min(1.0), CLOSE);
+                (pic, Rect::from_center_size(uv.lerp_inside(vec2(0.5, CLOSE_AT)), uv.size() * part))
+            }
+            a if a > shape => (Rect::from_center_size(pic.center(), vec2(pic.width(), pic.width() / a)), uv),
+            a if a > 0.0 => (Rect::from_center_size(pic.center(), vec2(pic.height() * a, pic.height())), uv),
+            _ => (pic, uv),
+        };
+        pen.p.image(t, at, uv, Color32::WHITE);
+    }
+    let halves = preview.close.as_ref().filter(|h| !h[1].is_empty());
+    if halves.is_some() && picture.is_some() {
+        pen.p.vline(pic.center().x, pic.y_range(), egui::Stroke::new((2.0 * s).max(1.0), Color32::WHITE));
+    }
+    pen.outline(pic, 0.0, 1.0, pen::line());
+    let y = pic.bottom() + 6.0 * s;
+    let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
+    match (&preview.close, halves) {
+        (_, Some([left, right])) => {
+            let base = y + 15.0 * s;
+            let room = pic.width() / 2.0 - 8.0 * s;
+            pen.text(left, dim, At::Left, pic.left(), base, Some(room), Role::Other, within);
+            pen.text(right, dim, At::Right, pic.right(), base, Some(room), Role::Other, within);
+            y + grid::TEXT * grid::LINE * s
+        }
+        (Some([only, _]), None) => paragraph(pen, only, dim, pos2(pic.left(), y), pic.width(), 1, within, Role::Other),
+        _ => paragraph(pen, &preview.caption, dim, pos2(pic.left(), y), pic.width(), 2, within, Role::Other),
+    }
+}
+
 /// The detail panel in `r`.
 pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r: Rect) {
     let s = cx.s;
@@ -163,7 +217,6 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
                     d.insert_temp(super::front::window_size_id(), at.shrink(mount).size());
                 });
             }
-            cx.figure = Some(at);
             y = at.bottom() + 12.0 * s;
         }
         if !game.caption.is_empty() {
@@ -178,7 +231,6 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         if let Some(draw) = &cx.st.figure {
             draw(ui.painter(), at, s);
         }
-        cx.figure = Some(at);
         y = at.bottom() + 14.0 * s;
     }
     let stage = page.stage && page.figure.is_none();
@@ -199,20 +251,8 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             None => vec2(w, w * 9.0 / 16.0),
         };
         let pic = Rect::from_min_size(pos2(r.left(), y), size);
-        pen.p.rect_filled(pic, 0.0, Color32::BLACK);
         cx.st.picture_box = true;
-        if let Some((t, uv, aspect)) = picture {
-            let fitted = match aspect {
-                a if a > pic.width() / pic.height() => vec2(pic.width(), pic.width() / a),
-                a if a > 0.0 => vec2(pic.height() * a, pic.height()),
-                _ => pic.size(),
-            };
-            pen.p.image(t, Rect::from_center_size(pic.center(), fitted), uv, Color32::WHITE);
-        }
-        pen.outline(pic, 0.0, 1.0, pen::line());
-        y = pic.bottom() + 6.0 * s;
-        let dim = look(grid::TEXT, Face::Regular, pal().text_dim);
-        y = paragraph(&mut pen, &preview.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 16.0 * s;
+        y = picture_box(&mut pen, preview, picture, pic, r) + 16.0 * s;
     }
     if let Some(row) = row {
         let mut pen = Pen::new(ui, s, cx.log);
@@ -300,6 +340,13 @@ pub(super) fn narrow_foot(
     // not move as that does.)
     let left = |m: &Meters| bottom - tall(m) - help_h - 24.0 * s - list_top;
     let shown = shown.filter(|m| page.meters_needed || left(m) >= LIST_LEAST * s);
+    // A picture of the game stands left of the help, as tall as leaves the
+    // list its rows.
+    let caption = 6.0 * s + line_h;
+    let room = bottom - shown.map_or(0.0, tall) - 20.0 * s - caption - LIST_LEAST * s - list_top;
+    let preview = page.preview.as_ref().filter(|p| p.foot && room >= FOOT_PICTURE_LEAST * s);
+    let pic_h = room.min(FOOT_PICTURE * s);
+    let help_h = if preview.is_some() { help_h.max(pic_h + caption) } else { help_h };
     let top = bottom - shown.map_or(0.0, tall) - help_h - 20.0 * s;
     // On the list's column: the rows' edges, and their names' for the text.
     let edge = LIST_PAD * s;
@@ -312,11 +359,21 @@ pub(super) fn narrow_foot(
     if let Some(m) = shown {
         y = meters(cx, ui, m, pos2(inner.left(), y), inner.width(), columns).bottom() + 8.0 * s;
     }
+    let (mut inner, mut rows) = (inner, 2);
+    if let Some(p) = preview {
+        cx.st.picture_box = true;
+        let picture = p.picture.and_then(|p| cx.st.pictures.get(&p).copied());
+        let at = pos2(inner.left() + grid::NAME_PAD * s, y);
+        let mut pen = Pen::new(ui, s, cx.log);
+        let pic = Rect::from_min_size(at, vec2(pic_h * 16.0 / 9.0, pic_h));
+        picture_box(&mut pen, p, picture, pic, inner);
+        (inner.min.x, rows) = (pic.right() + (24.0 - grid::NAME_PAD) * s, 5);
+    }
     if let Some(row) = help {
         let mut pen = Pen::new(ui, s, cx.log);
         let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pal().text));
         job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pal().text_2)));
-        let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
+        let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, rows);
         let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
         if let Some(line) = &row.scope_line {

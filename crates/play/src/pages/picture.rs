@@ -1,7 +1,7 @@
 //! Picture: the style, the light of the whole picture, and Fine tuning (a row
 //! for each rendering setting, the texture pack and the comic look).
 
-use super::{style_cards, Cx, Did, Keys, Out};
+use super::{Cx, Did, Keys, Out};
 use crate::hints::{style_line, with_current, BLOOM, BLOOM_HELP};
 use crate::kit::spec::Preview;
 use crate::kit::spec::{Control, Entry, List, ListItem, Row, Slider, Tab};
@@ -17,7 +17,20 @@ pub(super) const HEIGHT: u32 = 1080;
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
     if cx.live {
-        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption: "The game as it is now".into() });
+        let caption = match cx.of {
+            None => "The game as it is now".to_string(),
+            Some(game) if cx.drawn => format!("{game}, with these settings"),
+            Some(game) => format!("Starting {game}"),
+        };
+        // The style's row: beside the arcade original, large enough to see.
+        let original = Preset::Original.label().to_string();
+        let close = (cx.close && cx.drawn).then(|| match cx.s.preset {
+            Preset::Original => [original, String::new()],
+            p => [original, p.label().into()],
+        });
+        // (Game settings over the game has the game itself beside it.)
+        let foot = !cx.game();
+        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption, close, foot });
     }
     // (A game's chapter has no link to Fine tuning; the dock takes its rows.)
     match cx.fine {
@@ -187,17 +200,16 @@ fn first_sentence(help: &str) -> String {
 fn top(cx: &Cx, out: &mut Out) {
     let (s, game) = (cx.s, cx.view.game);
     let at = Preset::ALL.iter().position(|p| *p == s.preset).unwrap_or(0);
-    // (A game's sheet has no room for the cards: a list of their names.)
-    let control = if cx.game() && !cx.docked {
-        Control::List { choices: style_cards().into_iter().map(|c| c.title).collect(), at }
-    } else {
-        Control::Presets { cards: style_cards(), at }
-    };
-    let mut row = Row::new("preset", "Picture style", control).help(&style_line(s.preset, game));
+    // (Custom is what Fine tuning makes, so it is there once it has.)
+    let custom = s.preset == Preset::Custom || cx.mixed;
+    let styles = Preset::ALL.iter().filter(|p| **p != Preset::Custom || custom);
+    let choices = styles.map(|p| p.label().to_string()).collect();
+    let mut row =
+        Row::new("preset", "Picture style", Control::Stepper { choices, at }).help(&style_line(s.preset, game));
     if cx.view.inherit.is_some() {
         row.scope_line = Some(format!("Other games use {}.", cx.view.keeps.all_games.label()));
     }
-    let cards = out.row(cx, row, style_keys(), |t, did| {
+    let chosen = out.row(cx, row, style_keys(), |t, did| {
         if let Did::Set(Value::Index(i)) = did {
             if let Some(p) = Preset::ALL.get(*i) {
                 t.picture.choose_style(t.s, *p, t.game);
@@ -230,7 +242,7 @@ fn top(cx: &Cx, out: &mut Out) {
         above.push(dock);
     }
     let mut style = above;
-    style.extend([cards, filter]);
+    style.extend([chosen, filter]);
     if cx.game() {
         style.push(pack_row(cx, out));
     }

@@ -22,6 +22,8 @@ pub struct Seen {
     pub id: Id,
     pub name: String,
     pub usb: Option<(u16, u16)>,
+    /// What tells it from another of its model at the next start.
+    pub place: Option<super::place::Place>,
     /// The class it has unless the player says otherwise.
     pub auto: Class,
     /// The values known already.
@@ -215,6 +217,7 @@ pub fn seen(id: gilrs::GamepadId, p: &Gamepad) -> Seen {
         id: id.into(),
         name: p.os_name().to_string(),
         usb: usb_of(p),
+        place: super::place::of(p),
         auto: class_of(p),
         values: Vec::new(),
         has: has(p),
@@ -381,7 +384,15 @@ impl Replay {
             let auto = auto_class(rest.contains("mapping SDL mapping"), &r.os, zero, |_| false);
             // (Clear of the numbers gilrs gives the devices that are here.)
             let id = REPLAY_ID + r.devices.len();
-            r.devices.push(Seen { id, name: name.to_string(), usb, auto, values: Vec::new(), has: Vec::new() });
+            r.devices.push(Seen {
+                id,
+                name: name.to_string(),
+                usb,
+                place: None,
+                auto,
+                values: Vec::new(),
+                has: Vec::new(),
+            });
         }
         for (n, line) in text.lines().enumerate() {
             let line = line.trim_end();
@@ -563,7 +574,7 @@ mod tests {
         use crate::pad::Event;
         use crate::seats::{Seats, Who};
         let (mut hub, mut seats) = (crate::padhub::PadHub::default(), Seats::default());
-        let key = |n: &str| crate::seats::PadKey { name: n.into(), uuid: String::new() };
+        let key = |n: &str| crate::seats::PadKey { name: n.into(), uuid: String::new(), place: None };
         for (id, n) in [(0, "Pad"), (1, "Wheel")] {
             seats.sight(id, key(n), String::new());
             hub.event(id, Event::Pressed(gilrs::Button::South), None);

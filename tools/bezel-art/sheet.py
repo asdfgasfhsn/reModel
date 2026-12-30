@@ -37,7 +37,7 @@ def is_set(name, remodel):
 
 def sidecar_pictures(text):
     """The picture files a sidecar's text names: `image = NAME FILE x,y,w,h`, `wing = left|right|both FILE
-    [mirror]`, `marquee = FILE` and `gloss = FILE` (file names keep their case)."""
+    [mirror]`, `marquee = FILE` and `light_mask = FILE` (file names keep their case)."""
     named = []
     for line in text.splitlines():
         # Only a line that starts with `#` is a comment here: a `#` inside a file name is part of it.
@@ -51,7 +51,7 @@ def sidecar_pictures(text):
             named.append(parts[1])
         elif key == "wing" and len(parts) >= 2:
             named.append(parts[1])
-        elif key in ("marquee", "gloss") and parts:
+        elif key in ("marquee", "light_mask", "gloss") and parts:
             named.append(parts[0])
     return named
 

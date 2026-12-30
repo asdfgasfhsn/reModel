@@ -120,7 +120,10 @@ impl Band {
         };
         let sliding = ramp(self.middle as f32 / 2.0);
         let from = self.from as f32;
-        view.pad * (from + (sliding - from) * self.begun as f32 / BEGIN as f32)
+        let thirds = from + (sliding - from) * self.begun as f32 / BEGIN as f32;
+        // (The right third's shift is [`third_offset`]'s, rounded up.)
+        let right = (2.0 * view.pad).ceil() - view.pad;
+        view.pad * thirds.min(1.0) + right * (thirds - 1.0).max(0.0)
     }
 
     /// [`Band::offset`] for what would have the shift `standing`, which it
@@ -165,31 +168,45 @@ pub(super) fn past_hits(past: &[Past]) -> impl Iterator<Item = (&Past, usize)> {
 
 /// The frame's sliding pieces ([`super::PanTracker::slides`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Slides([Band; SLIDES]);
+pub struct Slides {
+    bands: [Band; SLIDES],
+    /// Where the HUD was before the wipe that is on ([`super::wipe`]).
+    held: super::wipe::Held,
+}
 
 impl From<&[Band]> for Slides {
     fn from(bands: &[Band]) -> Slides {
-        Slides(std::array::from_fn(|n| bands.get(n).copied().unwrap_or_default()))
+        Slides { bands: std::array::from_fn(|n| bands.get(n).copied().unwrap_or_default()), ..Slides::default() }
     }
 }
 
 impl Slides {
     pub(super) fn bands(&self) -> impl Iterator<Item = &Band> {
-        self.0.iter().take_while(|b| b.bottom > 0)
+        self.bands.iter().take_while(|b| b.bottom > 0)
     }
 
     /// The band the mask calls `n`.
     pub(super) fn band(&self, n: u8) -> &Band {
-        &self.0[n as usize - 1]
+        &self.bands[n as usize - 1]
+    }
+
+    /// These, with the HUD held for a wipe.
+    pub(super) fn with_held(mut self, held: super::wipe::Held) -> Slides {
+        self.held = held;
+        self
+    }
+
+    pub(super) fn held(&self) -> &super::wipe::Held {
+        &self.held
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0[0].bottom == 0
+        self.bands[0].bottom == 0
     }
 
     /// Which bands (the mask's numbers) are out of the elements.
     pub(super) fn out(&self) -> [bool; SLIDES + 1] {
-        std::array::from_fn(|n| n > 0 && !self.0[n - 1].settles())
+        std::array::from_fn(|n| n > 0 && !self.bands[n - 1].settles())
     }
 
     /// For each pixel of the frame, the band (its number + 1; 0: none) whose
@@ -274,9 +291,32 @@ impl Slides {
                 }
             }
         }
-        past.sort_by_key(|p| (p.at, p.colour & 0xf == 0));
+        sort(&mut past);
         past
     }
+
+    /// The high-priority pixels of plane B under the pieces of plane A (`mask`
+    /// is [`Slides::mask`]'s), which the screen does not show, each at the place
+    /// `at` gives for its screen pixel.
+    pub(super) fn under(&self, tiles: &[u8], mask: &[u8], at: impl Fn(usize, usize) -> usize) -> Vec<Past> {
+        let covered = |i: &usize| mask[*i] != 0 && self.band(mask[*i]).plane == 0;
+        (0..WIDTH * HEIGHT)
+            .filter(covered)
+            .filter_map(|i| {
+                let (x, y) = (i % WIDTH, i / WIDTH);
+                let (map, scroll) = map_for(tiles, 1, x, y);
+                let (entry, row, col, cell) = locate_cell(tiles, map, scroll, x, y)?;
+                let colour = (entry & 0x7f80) >> 3 | pen(tiles, entry, row, col) as usize;
+                (entry & 0x8000 != 0).then(|| Past { at: at(x, y), plane: 1, map, cell, entry, row, col, colour })
+            })
+            .collect()
+    }
+}
+
+/// By place, drawn before pen 0 and then as they were: the first at a place
+/// counts.
+pub(super) fn sort(past: &mut [Past]) {
+    past.sort_by_key(|p| (p.at, p.colour & 0xf == 0, p.plane));
 }
 
 /// The scroll of `plane` on line `y`, and the width of the surface it goes
@@ -497,7 +537,7 @@ impl Tracker {
                 .bands()
                 .filter(|b| b.plane == band.plane && b.top < band.bottom && band.top < b.bottom)
                 .min_by_key(|b| (place(b) - place(band)).abs());
-            let found = &mut self.slides.0[n];
+            let found = &mut self.slides.bands[n];
             if let Some(b) = before {
                 let went = near(band.scroll as i32 - b.scroll as i32);
                 let there = b.middle as i32 + 2 * went;
@@ -568,7 +608,7 @@ impl Tracker {
                 lines.iter().for_each(|&i| self.lines[i] = Followed::stands(self.lines[i].at));
                 continue;
             }
-            self.slides.0[kept] = Band { settled, ..*band };
+            self.slides.bands[kept] = Band { settled, ..*band };
             self.stands[kept] = stood;
             kept += 1;
             for i in lines {
@@ -651,7 +691,7 @@ impl Tracker {
                     if right - left > PIECE_WIDTH {
                         continue;
                     }
-                    self.slides.0[n] = Band {
+                    self.slides.bands[n] = Band {
                         plane: plane as u8,
                         top: top as u16,
                         bottom: bottom as u16,
@@ -795,6 +835,60 @@ mod tests {
 
     fn views() -> [View; 3] {
         [16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0].map(|a| View::new(384, a, Hud::Edges))
+    }
+
+    /// A line crosses a flat page's sides as it does a scene's, and those of a
+    /// page of another game not at all.
+    #[test]
+    fn a_line_slides_past_a_flat_page_s_sides() {
+        let wide = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let pad = wide.pad.round() as i32;
+        for (entries, past) in [(&[romset::HUD_FLAT_SIDES][..], true), (&[][..], false)] {
+            let view = wide.with_hud_windows(&[], entries);
+            let mut s = Scene::new();
+            s.text(0, 20, 10, 1);
+            let mut least = 0;
+            for x in (-100..WIDTH as i32).rev().step_by(4) {
+                s.scroll(20..21, x);
+                s.frame += 1;
+                let slides = s.tracker.slides(s.frame, &s.tiles, &s.palette, &view);
+                let l = layers_2d(&s.tiles, &s.palette, &view.with_slides(slides), false);
+                let row = &l.hud[(20 * 8 + 4) * l.ext_w * 4..][..l.ext_w * 4];
+                let first = row.as_chunks::<4>().0.iter().position(|p| p[3] != 0);
+                least = first.map_or(least, |f| least.min(f as i32 - pad));
+            }
+            assert_eq!(least < -pad / 2, past, "{least} of {pad}");
+        }
+    }
+
+    /// Over a page drawn in tiles a line slides in front, and the page is whole
+    /// where the line is on the game's own screen.
+    #[test]
+    fn a_line_slides_over_a_flat_page_and_leaves_it_whole() {
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_FLAT_SIDES]);
+        let pad = view.pad.round() as usize;
+        let mut s = Scene::new();
+        put(&mut s.tiles, VSCROLL + 4, 0);
+        s.text(0, 20, 10, 1);
+        // Plane B, whole row: the page's picture.
+        for c in 0..64 {
+            put(&mut s.tiles, 2 * 0x2000 + (20 * 64 + c) * 2, 0x8000 | 2);
+        }
+        let mut seen = 0;
+        for x in (-60..WIDTH as i32).rev().step_by(4) {
+            s.scroll(20..21, x);
+            s.frame += 1;
+            let slides = s.tracker.slides(s.frame, &s.tiles, &s.palette, &view);
+            let l = layers_2d(&s.tiles, &s.palette, &view.with_slides(slides), false);
+            let row = &l.hud[(20 * 8 + 4) * l.ext_w * 4..][..l.ext_w * 4].as_chunks::<4>().0;
+            assert!(row[pad..pad + WIDTH].iter().all(|p| p[3] != 0), "a hole with the line at {x}");
+            if !slides.is_empty() && (0..WIDTH as i32 - 80).contains(&x) {
+                let red = row.iter().filter(|p| p[0] > p[1]).count();
+                assert_eq!(red, 80, "the line at {x}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 50, "{seen}");
     }
 
     /// Slide text `len` cells long from just past the right side to just past

@@ -43,7 +43,6 @@ use std::time::Duration;
 pub enum Kind {
     Wheel,
     Pedals,
-    Shifter,
     Handbrake,
 }
 
@@ -138,7 +137,6 @@ impl Known {
             (Kind::Wheel, Drive::Gear | Drive::Belt | Drive::BeltAndGear) => "Wheel · gear or belt drive",
             (Kind::Wheel, _) => "Wheel",
             (Kind::Pedals, _) => "Pedals",
-            (Kind::Shifter, _) => "Shifter",
             (Kind::Handbrake, _) => "Handbrake",
         }
     }

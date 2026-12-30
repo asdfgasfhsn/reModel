@@ -116,7 +116,7 @@ def generate(r, provided, comments=(), source_name="the recipe"):
     if r.get("window_in_sidecar", "yes" if glass else "no").lower() in ("yes", "true", "on"):
         x, y, w, h = R.window(r)
         L.append(f"window = {x},{y},{w},{h}")
-    for k in ("lighting", "wide", "marquee", "gloss"):
+    for k in ("lighting", "wide", "marquee", "light_mask", "gloss"):
         if r.get(k):
             L.append(f"{k} = {r[k]}")
     layers = list(r["layer"])

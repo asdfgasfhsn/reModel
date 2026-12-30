@@ -234,6 +234,12 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
                     }
                 }
             }
+        } else {
+            // No tile of the game's: a side panel (model2::panels), or nothing.
+            let h = textureLoad(hud, vec2i(i32(hx), gy), 0);
+            if h.a > 0.0 {
+                c = h.rgb;
+            }
         }
     }
     return vec4f(adjust(lift_black(c)), 1.0);

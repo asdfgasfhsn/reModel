@@ -22,6 +22,8 @@ pub struct ControlSignals {
     pub btn: [[Option<f32>; 3]; 2],
     /// The two select buttons (`selleft`, `selright`); None where the game has none.
     pub sel: [Option<f32>; 2],
+    /// A coin going in, either slot; None where the game has no coin switch.
+    pub coin: Option<f32>,
 }
 
 /// The control names `sel1` and `sel2` read.
@@ -40,12 +42,14 @@ pub const SEL_CONTROLS: [&str; 2] = ["selleft", "selright"];
 ///   already made keep their meaning when it changes. Games with such roles
 ///   (fighters, shoot-'em-ups, sports) all have them.
 /// - `selN`: the `selleft` / `selright` buttons.
+/// - `coin`: the `coin1` and `coin2` switches, either of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ExtraControls {
     pub start2: Option<&'static str>,
     pub fire: [Option<&'static str>; 2],
     pub btn: [[Option<&'static str>; 3]; 2],
     pub sel: [Option<&'static str>; 2],
+    pub coin: [Option<&'static str>; 2],
 }
 
 /// The buttons behind the extra control signals of a game's controls.
@@ -57,6 +61,9 @@ pub fn extra_controls(c: &crate::Controls) -> ExtraControls {
     }
     for (i, n) in SEL_CONTROLS.iter().enumerate() {
         e.sel[i] = c.button(n).map(|b| b.name);
+    }
+    for (i, n) in ["coin1", "coin2"].iter().enumerate() {
+        e.coin[i] = c.button(n).map(|b| b.name);
     }
     for (name, r) in c.roles {
         if let (RoleKind::Button(_), 1..=2, Some(b)) = (r.kind, r.player, c.button(name)) {
@@ -86,6 +93,9 @@ pub fn control_signals_of(c: &crate::Controls) -> Vec<&'static str> {
             v.push(n);
         }
     }
+    if e.coin.iter().any(|c| c.is_some()) {
+        v.push("input.coin");
+    }
     const BTN: [[&str; 3]; 2] =
         [["input.p1.btn1", "input.p1.btn2", "input.p1.btn3"], ["input.p2.btn1", "input.p2.btn2", "input.p2.btn3"]];
     for (row, names) in e.btn.iter().zip(BTN) {
@@ -103,11 +113,19 @@ pub trait SignalPort {
     /// `len` bytes of the game's memory at `addr`, if that range lies in
     /// memory the game keeps its variables in.
     fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]>;
-    /// The output lines the game last wrote (the lamps and motors it
-    /// drives), one byte each, in the board's own numbering.
-    fn signal_outputs(&self) -> &[u8];
+    /// The output register `reg` as the game last wrote it (the lamps and
+    /// motors it drives), in the board's own numbering; None where the
+    /// board has no such register.
+    fn signal_output(&self, reg: usize) -> Option<u8>;
     /// The player's controls.
     fn signal_controls(&self) -> ControlSignals;
+    /// The game's words are big-endian, most significant byte first, as on
+    /// a board whose memory is big-endian; false, the default: little-endian,
+    /// as on Model 2. A table's reader turns each word it reads by this, so
+    /// a table is written in the board's own addresses and widths.
+    fn big_endian(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

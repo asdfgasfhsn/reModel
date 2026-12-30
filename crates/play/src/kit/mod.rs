@@ -15,7 +15,7 @@
 
 // The player's pages move onto the kit in a later step; until then only the
 // gallery and the tests use most of it.
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 mod bar;
 mod channel;
@@ -96,8 +96,6 @@ pub type DrawFigure = Box<dyn Fn(&egui::Painter, egui::Rect, f32)>;
 #[derive(Debug, Default)]
 pub struct Frame {
     pub events: Vec<Event>,
-    /// Where the detail panel kept room for a device figure.
-    pub figure: Option<Rect>,
     /// The dock's strip as drawn (none while hidden).
     pub dock: Option<Rect>,
     /// The dock's hint bar, hidden or not.
@@ -117,7 +115,6 @@ struct Cx<'a> {
     covered: bool,
     /// Where the page's rows end: toasts stand on it.
     foot: f32,
-    figure: Option<Rect>,
     /// Typing ended this frame: keep what was typed, or drop it.
     typed: Option<bool>,
     dock: Option<Rect>,
@@ -199,12 +196,11 @@ fn rows_of(layout: &Layout) -> Vec<&Row> {
             .columns
             .iter()
             .flatten()
-            .filter_map(|b| match b {
-                StepBlock::Rows(g) => Some(&g.entries),
-                _ => None,
+            .flat_map(|b| match b {
+                StepBlock::Rows(g) => g.entries.iter().filter_map(row_of).collect(),
+                StepBlock::Choice(r) => vec![&**r],
+                _ => Vec::new(),
             })
-            .flatten()
-            .filter_map(row_of)
             .collect(),
     }
 }
@@ -257,10 +253,8 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
     for e in entries_of(layout) {
         match e {
             Entry::Device(d) => {
-                for (i, label) in d.info.state.buttons().iter().enumerate() {
-                    if parts::device_button_id(&d.id, i) == on {
-                        return Focused::Device(label);
-                    }
+                if (0..d.info.state.buttons().len()).any(|i| parts::device_button_id(&d.id, i) == on) {
+                    return Focused::Device;
                 }
             }
             Entry::Slot(s) if parts::slot_id(&s.id) == on => {
@@ -673,7 +667,6 @@ impl Kit {
             narrow,
             time,
             covered: shown.is_some() || board,
-            figure: None,
             dock: None,
             foot_rect: None,
             foot: full.bottom() - grid::HINT_H * s,
@@ -709,7 +702,7 @@ impl Kit {
             }
             draw(&mut cx, ui, layout, over, full);
         });
-        let Cx { mut out, figure, dock, foot_rect: foot, typed, .. } = cx;
+        let Cx { mut out, dock, foot_rect: foot, typed, .. } = cx;
         // A drag ends with the button, whether or not its slider is still there.
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.st.drag = None;
@@ -747,7 +740,7 @@ impl Kit {
         if waiting || !self.st.toasts.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
-        Frame { events: out, figure, dock, foot }
+        Frame { events: out, dock, foot }
     }
 }
 
@@ -1201,9 +1194,14 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             return;
         }
     }
-    if let Layout::Page(page) = layout {
+    let actions = match layout {
+        Layout::Page(page) => Some(&page.actions),
+        Layout::Steps(steps) => Some(&steps.actions),
+        _ => None,
+    };
+    if let Some(actions) = actions {
         let same = |a: Press| a == p || (a == Press::Extra && p == Press::Tune);
-        if let Some(i) = page.actions.iter().position(|a| same(a.0)) {
+        if let Some(i) = actions.iter().position(|a| same(a.0)) {
             cx.out.push(Event::PageAction(i));
             return;
         }
@@ -1235,6 +1233,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
         }
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
             cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))
+        }
+        // Steps judged on a picture are all open: the ends are ends.
+        (Press::SectionPrev | Press::SectionNext, Layout::Steps(s)) if s.behind.is_some() => {
+            let to = rows::step(s.at, d, s.steps.len(), true);
+            if to != s.at {
+                cx.out.push(Event::Section(to));
+            }
         }
         (Press::SubPrev | Press::SubNext, Layout::Page(page)) if page.sub_tabs.len() > 1 => {
             cx.out.push(Event::SubTab(turn(page.sub_tab, d, page.sub_tabs.len())))

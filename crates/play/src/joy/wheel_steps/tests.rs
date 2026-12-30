@@ -474,7 +474,15 @@ fn three_devices() {
     let mut t = Bench::new(G29, &start).hears(&start);
     let v = |id: Id, usb, n: u16| {
         let values = vec![(a(n), -1.0)];
-        SrcEvent::Connected(Seen { id, name: "P".into(), usb: Some(usb), auto: Class::Named, values, has: Vec::new() })
+        SrcEvent::Connected(Seen {
+            id,
+            name: "P".into(),
+            usb: Some(usb),
+            place: None,
+            auto: Class::Named,
+            values,
+            has: Vec::new(),
+        })
     };
     t.r.j.event(v(8, (0x0eb7, 0x6204), 0), t.r.now);
     t.r.j.event(v(9, (0x0eb7, 0x1a93), 0), t.r.now);

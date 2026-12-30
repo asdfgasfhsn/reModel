@@ -823,6 +823,7 @@ fn a_question_starts_on_the_safe_answer() {
         sentence: "It is erased.".into(),
         buttons: ["Erase".into(), "Keep".into()],
         safe: 1,
+        ..Question::default()
     });
     let mut r = Rig::page(kinds_rows());
     r.screen.over = Some(over);
@@ -1709,11 +1710,10 @@ fn the_dock_keeps_one_height_and_the_frames_edges() {
 }
 
 #[test]
-fn dock_cells_show_lists_and_presets() {
-    let cards = vec![Card::new("Plain", ""), Card::new("Vivid", "")];
+fn dock_cells_show_lists() {
     let cells = vec![
         Row::list("l", "List", &["aa", "bb", "cc", "dd", "ee", "ff", "gg"], 1),
-        Row::new("p", "Preset", Control::Presets { cards, at: 1 }),
+        Row::stepper("p", "Preset", &["Plain", "Vivid"], 1),
     ];
     let mut r = Rig::new(dock_screen(dock_of(cells)));
     r.find("bb");
@@ -1734,6 +1734,13 @@ fn a_layout_has_one_text_edge_per_column() {
             let (log, _, s) = lay(&scene, size);
             let Layout::Steps(steps) = &scene.screen.layout else { continue };
             let text = |t: &str| log.texts.iter().find(|x| x.text == t).map(|x| x.ink.left());
+            // (Over a picture there are no columns: the prompt and the lead
+            // share the panel's edge.)
+            if steps.behind.is_some() {
+                let (p, l) = (text(&steps.prompt).unwrap(), text(&steps.lead).unwrap());
+                assert!((p - l).abs() < 3.0 * s, "{} {size:?}: prompt at {p}, lead at {l}", scene.name);
+                continue;
+            }
             let edge = log.rows.iter().map(|r| r.name_left).fold(f32::MAX, f32::min);
             let edge = edge.min(*log.headings.iter().min_by(|a, b| a.total_cmp(b)).unwrap_or(&edge));
             // Prompt, lead and note stand on the first column's.

@@ -46,7 +46,7 @@ impl Joy {
     }
 
     /// The player sets a gamepad up as a wheel (or pedals): read it as one
-    /// from now on. [`Joy::settle`] takes it back if nothing came of it.
+    /// from now on. [`Joy::end_setup`] takes it back if nothing came of it.
     pub fn take_as_wheel(&mut self, key: DeviceKey) -> Result<(), JoyError> {
         if self.need(key).map(|d| self.class(d))? == Class::Pad {
             let was = self.file.models.get(&key.model).and_then(|k| k.class);
@@ -58,7 +58,7 @@ impl Joy {
 
     /// The set-up ended. A gamepad that got no binding by it is one again:
     /// else it would do nothing at all.
-    pub fn settle(&mut self) {
+    pub fn end_setup(&mut self) {
         let Some((key, was)) = self.taken.take() else { return };
         if self.setup(key.model, Class::Named, None) == Setup::NotSetUp {
             self.known(key).class = was;
@@ -142,14 +142,14 @@ mod tests {
         // Begun and left with nothing: a gamepad as before.
         r.j.take_as_wheel(key).unwrap();
         assert!(r.j.is_named(D));
-        r.j.settle();
+        r.j.end_setup();
         assert!(!r.j.is_named(D) && r.j.devices(None)[0].class_override.is_none());
         // With something bound it stays a wheel.
         r.j.take_as_wheel(key).unwrap();
         let token = Token::Joy(JoyToken { device: key, element: Element::axis(0), part: Part::Whole });
         let at = Target { role: RoleRef::Role(RoleKind::Steer), scope: Scope::Kind };
         r.j.bind(&at, token, How::default(), &mut r.b).unwrap();
-        r.j.settle();
+        r.j.end_setup();
         assert!(r.j.is_named(D));
         // A true gamepad is not offered; one the player calls a pad neither.
         r.pad(D + 1, (0x045e, 0x028e), "Xbox 360 pad");

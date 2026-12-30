@@ -73,7 +73,11 @@ fn page(section: usize, groups: Vec<Group>) -> Page {
         section,
         who: GAME.into(),
         groups,
-        preview: Some(Preview { picture: Some(PICTURE), caption: "The game as it is now.".into() }),
+        preview: Some(Preview {
+            picture: Some(PICTURE),
+            caption: "The game as it is now.".into(),
+            ..Preview::default()
+        }),
         ..Page::default()
     }
 }
@@ -89,14 +93,7 @@ fn brightness(id: &str, name: &str, value: f32) -> Row {
 }
 
 fn presets() -> Row {
-    let cards = vec![
-        Card::new("Arcade original", "as the cabinet"),
-        Card::new("Sharp", ""),
-        Card::new("Smooth modern", "Tuned per game"),
-        Card::new("Comic", ""),
-        Card::new("Custom", "your fine tuning"),
-    ];
-    Row::new("style", "Picture style", Control::Presets { cards, at: 2 })
+    Row::stepper("style", "Picture style", &["Arcade original", "Sharp", "Smooth modern", "Comic", "Custom"], 2)
         .saved_per_game()
         .help("A starting point for the whole picture. Each one sets several rows of Fine tuning at once.")
 }
@@ -381,7 +378,12 @@ fn esc() -> Layout {
                 Row::new("volume", "Volume", Control::Slider(volume)),
                 Row::link("settings", "Game settings", ""),
             ]),
-            entries(vec![Row::link("system", "Settings", ""), act("games", "Back to games", "")]),
+            entries(vec![
+                Row::link("system", "Settings", ""),
+                Row::link("help", "Help", ""),
+                act("games", "Back to games", ""),
+                act("quit", "Quit", ""),
+            ]),
         ],
     )
 }
@@ -584,6 +586,32 @@ fn question() -> Over {
         sentence: "The game's own settings go back to the factory's, and high scores and records are erased.".into(),
         buttons: ["Keep them".into(), "Erase and reset".into()],
         safe: 0,
+        ..Question::default()
+    })
+}
+
+/// Steps judged on the picture behind them, with a side-by-side choice.
+fn over_picture(at: usize, busy: Option<&str>) -> Layout {
+    let step = [
+        ("Which picture do you want?", Row::switch("picture", "Picture", ["Clean", "Arcade monitor"], 0)),
+        ("Do you want a bezel?", Row::switch("bezel", "Bezel", ["Off", "On"], 1)),
+        ("Which screen shape?", Row::stepper("wide", "Screen shape", &["4:3", "16:9", "Fill the screen"], 2)),
+    ];
+    let (prompt, mut row) = step[at].clone();
+    row.accept_hint = Some("Next".into());
+    Layout::Steps(Steps {
+        heading: "First look".into(),
+        steps: ["Picture", "Bezel", "Screen shape"].map(String::from).to_vec(),
+        at,
+        who: "Every game".into(),
+        prompt: prompt.into(),
+        lead: "What this choice does. It can be changed later in Settings, Picture.".into(),
+        columns: vec![vec![StepBlock::Choice(Box::new(row))]],
+        buttons: vec!["Next".into(), "Back".into()],
+        back: StepBack::PreviousStep,
+        pointer_only: true,
+        behind: Some(Behind { picture: Some(PICTURE), busy: busy.map(String::from) }),
+        ..Steps::default()
     })
 }
 
@@ -693,6 +721,9 @@ fn samples_of_everything() -> Vec<Scene> {
     lists.push(presets());
     out.push(scene("dock-list", dock(lists, false, 1, false)).on("res"));
     out.push(scene("steps-calibrate", calibrate()).at(steps::button_id(0)));
+    out.push(scene("steps-over", over_picture(0, None)).on("picture"));
+    out.push(scene("steps-over-shape", over_picture(2, None)).on("wide"));
+    out.push(scene("steps-over-wait", over_picture(0, Some("Loading the game"))).on("picture"));
     out.push(scene("steps-report", report()).on("log"));
     out.push(scene("steps-text", report()).at(steps::text_id("report")));
     out.push(scene("over-save-for", Layout::Page(picture_page())).on("black").over(save_for()));

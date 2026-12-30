@@ -142,39 +142,47 @@ pub fn values(game: &Game) -> &'static str {
 
 /// The set's surround signals (`games/signals/`, parsed by [`signals::parse`]):
 /// the work-RAM word that is the speed and the output register bits that
-/// drive the lamps, found by running the game. Empty where there are none.
+/// drive the lamps, found by running the game. Empty where there are none. A
+/// version shares its parent's table only where running both showed that the
+/// addresses hold the same values (docs/bezels-reference.md, "Versions of a game").
 pub fn signals_text(game: &crate::scopes::GameKey) -> &'static str {
     match game.id {
-        "daytona" => include_str!("signals/daytona.txt"),
-        "srallyc" => include_str!("signals/srallyc.txt"),
+        "daytona" | "daytonas" | "daytonase" | "daytonat" | "daytonata" => include_str!("signals/daytona.txt"),
+        "dayton93" => include_str!("signals/dayton93.txt"),
+        "srallyp" => include_str!("signals/srallyp.txt"),
+        "srallyc" | "srallycb" => include_str!("signals/srallyc.txt"),
         "indy500" => include_str!("signals/indy500.txt"),
+        "indy500d" => include_str!("signals/indy500d.txt"),
+        "indy500to" => include_str!("signals/indy500to.txt"),
         "stcc" => include_str!("signals/stcc.txt"),
+        "stcca" | "stccb" => include_str!("signals/stcca.txt"),
         "sgt24h" => include_str!("signals/sgt24h.txt"),
-        "overrev" => include_str!("signals/overrev.txt"),
+        "overrev" | "overrevb" => include_str!("signals/overrev.txt"),
         "segawski" => include_str!("signals/segawski.txt"),
-        "manxtt" => include_str!("signals/manxtt.txt"),
+        "manxtt" | "manxttc" => include_str!("signals/manxtt.txt"),
         "motoraid" => include_str!("signals/motoraid.txt"),
         "waverunr" => include_str!("signals/waverunr.txt"),
         "skisuprg" => include_str!("signals/skisuprg.txt"),
         "desert" => include_str!("signals/desert.txt"),
-        "vcop" => include_str!("signals/vcop.txt"),
+        "vcop" | "vcopa" => include_str!("signals/vcop.txt"),
         "hotd" => include_str!("signals/hotd.txt"),
-        "pltkids" => include_str!("signals/pltkids.txt"),
-        "zerogun" => include_str!("signals/zerogun.txt"),
+        "pltkids" | "pltkidsa" => include_str!("signals/pltkids.txt"),
+        "zerogun" | "zerogunj" | "zeroguna" | "zerogunaj" => include_str!("signals/zerogun.txt"),
         "skytargt" => include_str!("signals/skytargt.txt"),
         "rchase2" => include_str!("signals/rchase2.txt"),
         "gunblade" => include_str!("signals/gunblade.txt"),
         "vcop2" => include_str!("signals/vcop2.txt"),
-        "vf2" => include_str!("signals/vf2.txt"),
-        "doa" => include_str!("signals/doa.txt"),
-        "lastbrnx" => include_str!("signals/lastbrnx.txt"),
+        "vf2" | "vf2o" | "vf2a" | "vf2b" => include_str!("signals/vf2.txt"),
+        "doa" | "doaa" => include_str!("signals/doa.txt"),
+        "lastbrnx" | "lastbrnxj" | "lastbrnxu" => include_str!("signals/lastbrnx.txt"),
         "fvipers" => include_str!("signals/fvipers.txt"),
-        "schamp" => include_str!("signals/schamp.txt"),
-        "von" => include_str!("signals/von.txt"),
+        "schamp" | "sfight" => include_str!("signals/schamp.txt"),
+        "von" | "vonj" => include_str!("signals/von.txt"),
         "dynabb97" => include_str!("signals/dynabb97.txt"),
         "vstriker" => include_str!("signals/vstriker.txt"),
-        "dynamcop" => include_str!("signals/dynamcop.txt"),
-        "topskatr" => include_str!("signals/topskatr.txt"),
+        "vstrikro" => include_str!("signals/vstrikro.txt"),
+        "dynamcop" | "dyndeka2" => include_str!("signals/dynamcop.txt"),
+        "topskatr" | "topskatrj" | "topskatru" => include_str!("signals/topskatr.txt"),
         _ => "",
     }
 }

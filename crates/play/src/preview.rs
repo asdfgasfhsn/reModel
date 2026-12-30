@@ -6,8 +6,8 @@
 //! previewed, by running it headless from power-on to that frame (with its
 //! sound boards, so the preview has its sound), and kept in
 //! `<data dir>/<set>/preview-<geometrizer>.save` (the save state format of
-//! F5 and the slots), made again if it no longer loads. A fresh EEPROM is
-//! used, never the player's.
+//! F5 and the slots), made again if it no longer loads
+//! or is of another frame. A fresh EEPROM is used, never the player's.
 //!
 //! Each job runs on a thread of its own: loading the chips and the state
 //! (or making the state), then building the preview's machine and its sound
@@ -276,6 +276,11 @@ fn run(
             return made.then(|| Event::Failed(game.id.to_string(), e));
         }
     };
+    // Made when the game's attract frame was another one: make it again.
+    if !made && machine.frames != game.attract_frame {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
     let live = setup.sound.then(|| {
         let mut live = model2::audio::Live::new(&roms);
         model2::audio::load_state(&mut live, &sound).ok().map(|()| live)
@@ -549,6 +554,11 @@ mod job_tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, model2::save_session_parts(&mut machine, Some(state::to_bytes(&live)))).unwrap();
         let counted = AtomicU64::new(0);
+        // One of another frame than the game's is not shown, and goes.
+        let kept = std::fs::read(&path).unwrap();
+        assert!(run(game, rom, setup, &path, &Flags::default(), &counted, &slot).is_none() && !path.exists());
+        std::fs::write(&path, kept).unwrap();
+        let game: &'static romset::Game = Box::leak(Box::new(romset::Game { attract_frame: frames, ..game.clone() }));
         let event = run(game, rom, setup, &path, &Flags::default(), &counted, &slot);
         let Some(Event::Ready(r)) = event else { panic!("no machine") };
         assert_eq!((r.live.is_some(), r.made), (true, false));

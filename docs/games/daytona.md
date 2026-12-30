@@ -743,6 +743,10 @@ it.
   Advanced (the third panorama) and Expert (the second). One jump a run on some courses (the
   game moves the sky with no scroll, a camera cut at the start; re-anchored, not counted).
 
+- *Confirmed (by running it, frame 3,000 of a coin-start race):* the rev counter's needle is one
+  flat, untextured polygon at sort depth 0.3 in window 0, under the tile gauge. A photo without
+  the HUD leaves it out with the map and the radar (`video::hud_model_parts`).
+
 ## Settings persistence
 
 - *Confirmed (by running it, 2026-12-10):* **the settings are on the I/O board, and the game saves them there.** TEST MODE moves with the service switch (down) and START (selects, and changes a value; the on-screen help names the view buttons as green, red, yellow and blue); rows: BOOKKEEPING, GAME SYSTEM (2nd), COIN ASSIGNMENT (3rd), INPUT TEST, ..., EXIT. DIFFICULTY NORMAL to HARD, RIVAL ARROW ON to OFF, CREDIT TO START 1 to 2 and COIN/CREDIT SETTING #1 to #2 were changed. At boot the game issues the I/O board's load command (3) twice; leaving the GAME SYSTEM page and the COIN ASSIGNMENT page each issues the save command (2) and rewrites the 128-byte buffer at `0x1C00200` (5 and 6 bytes changed); in attract and play it issues command 1 every frame and nothing else. The EEPROM is never written. A second start with only the I/O record (what `io-settings.bin` holds) shows all four values on the boot settings screen, so the player's `io-settings.bin` keeps them, matching `Kept::of`.

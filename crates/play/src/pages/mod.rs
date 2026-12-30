@@ -18,6 +18,7 @@ mod beside;
 pub(crate) mod controls;
 mod esc;
 mod find;
+pub mod first_look;
 mod game;
 mod picture;
 mod save;
@@ -39,7 +40,7 @@ use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
 use crate::kit::poster;
 use crate::kit::spec::Scope as Scoping;
-use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
+use crate::kit::spec::{Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
 use crate::menu::{self, Action, PictureState, Prefs, View};
@@ -133,6 +134,14 @@ struct Cx<'a> {
     docked: bool,
     /// There is a picture of the running game to show.
     live: bool,
+    /// It has been drawn.
+    drawn: bool,
+    /// The style's close-up, not the whole picture.
+    close: bool,
+    /// The game in it, where that is not the one being played.
+    of: Option<&'static str>,
+    /// The player has made a Custom picture.
+    mixed: bool,
     /// The screen filters turned off for being too slow.
     slow: &'a [Slow],
     /// The game's own cabinet settings.
@@ -216,6 +225,10 @@ struct Target<'a, 'p> {
     panel: Option<Panel>,
     settings: bool,
     system: bool,
+    /// The settings screen on Controls, from the panel's Help.
+    controls: bool,
+    /// Ask "Quit reModel?", over the panel.
+    quit: bool,
 }
 
 impl Target<'_, '_> {
@@ -406,7 +419,8 @@ impl Out {
 }
 
 /// The settings Settings has no row for: a game's alone.
-const GAME_ONLY: [&str; 6] = ["pack", "trigger_flash", "link_layout", "link_audio", "link_pack", "net_delay"];
+const GAME_ONLY: [&str; 7] =
+    ["pack", "trigger_flash", "side_panels", "link_layout", "link_audio", "link_pack", "net_delay"];
 
 /// How the mark names a kind's or a board's scope.
 fn place_name(scope: Scope) -> String {
@@ -457,23 +471,6 @@ fn settings_rows(screen: &Screen) -> Vec<&Row> {
     }
 }
 
-/// The preset cards of the picture's styles.
-fn style_cards() -> Vec<Card> {
-    Preset::ALL
-        .iter()
-        .map(|p| {
-            let note = match p {
-                Preset::Original => "As the cabinet",
-                Preset::Sharp => "Clean and crisp",
-                Preset::Enhanced => "Tuned per game",
-                Preset::Comic => "Ink and dots",
-                Preset::Custom => "Your own mix",
-            };
-            Card::new(p.label(), note)
-        })
-        .collect()
-}
-
 /// Where to go when the settings screen is left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
@@ -482,6 +479,8 @@ pub enum Leave {
     Settings,
     /// From the Esc panel to Settings, reModel's own.
     System,
+    /// From the panel's Help to the game's Controls.
+    Controls,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
     /// The controller check, to come back from.
@@ -553,6 +552,9 @@ pub struct Pages {
     thumbs: Thumbs,
     /// The row the panel opens on next, when it isn't the first.
     returning: Option<&'static str>,
+    /// The panel's page and row to show again once the screen it opened is
+    /// left.
+    back_on: Option<(Panel, &'static str)>,
     /// Devices that wait to be set up, as the menu has them.
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
@@ -614,7 +616,14 @@ pub struct Pages {
     pub live: Option<Live>,
     /// A game is running whose picture can be had, if a page asks.
     pub has_game: bool,
-    /// The page shown has room for it (not at 4:3).
+    /// Its name, where it is not being played (the launcher's preview).
+    pub shown_game: Option<&'static str>,
+    /// The game being played has a style of its own, so its picture is not
+    /// the one Settings is on.
+    pub own_style: bool,
+    /// The player has made a Custom picture, to choose again.
+    mixed: bool,
+    /// The page shown has room for it.
     room: bool,
     find: Option<Find>,
     todo: Option<Todo>,
@@ -689,8 +698,16 @@ impl Pages {
         if fresh {
             self.tune = None;
             (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, false);
+            self.back_on = None;
             self.kit.focus(self.returning.take().unwrap_or(esc::RESUME));
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
+        }
+        // Back from a screen one of the panel's pages opened: that page.
+        if self.panel.is_none() {
+            if let Some((panel, row)) = self.back_on.take() {
+                self.panel = Some(panel);
+                self.kit.focus(row);
+            }
         }
         self.panel.get_or_insert(Panel::Esc);
     }
@@ -778,8 +795,9 @@ impl Pages {
         self.quitting = true;
     }
 
+    /// It asks that over the launcher (over the panel, the game's menu is up).
     pub fn quitting(&self) -> bool {
-        self.quitting
+        self.quitting && self.panel.is_none()
     }
 
     /// The launcher's header stands over the page: see
@@ -828,7 +846,7 @@ impl Pages {
         self.caught.clear();
         self.back = None;
         self.held = None;
-        (self.live, self.has_game, self.room) = (None, false, false);
+        (self.live, self.has_game, self.shown_game, self.room) = (None, false, None, false);
         (self.find, self.todo) = (None, None);
         self.filters = false;
         self.forget_undo();
@@ -952,6 +970,16 @@ impl Pages {
         self.has_game && self.room
     }
 
+    /// The style's row has focus (or nothing yet: it is the first).
+    fn on_style(&self) -> bool {
+        !self.own_style && self.fine.is_none() && self.focused.as_deref().is_none_or(|f| f == "preset")
+    }
+
+    /// The picture shown is the style's close-up: beside the arcade original.
+    pub fn closeup(&self) -> bool {
+        self.shows_picture() && self.on_style()
+    }
+
     /// Every key is the screen's: the caller acts on none.
     pub fn holds_keys(&self) -> bool {
         self.kit.holds_keys()
@@ -974,7 +1002,7 @@ impl Pages {
             }
             Event::Close if self.slot.is_some() => self.slot = None,
             Event::Back if self.panel != Some(Panel::Esc) => {
-                let from = if self.panel == Some(Panel::Slots) { "slots" } else { "cheats" };
+                let from = if self.panel == Some(Panel::Help) { esc::HELP } else { "slots" };
                 self.panel = Some(Panel::Esc);
                 self.kit.focus(from);
             }
@@ -1060,6 +1088,10 @@ impl Pages {
             docked: false,
             fine: None,
             live: false,
+            drawn: false,
+            close: false,
+            of: None,
+            mixed: self.mixed,
             slow: &self.slow,
             cabinet: &self.cabinet,
         };
@@ -1108,6 +1140,10 @@ impl Pages {
             docked: false,
             fine: self.fine,
             live: self.has_game,
+            drawn: self.live.is_some(),
+            close: self.on_style(),
+            of: self.shown_game,
+            mixed: self.mixed,
             slow: &self.slow,
             cabinet: &self.cabinet,
         };
@@ -1120,7 +1156,7 @@ impl Pages {
             }
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
-        if self.quitting {
+        if self.quitting() {
             return (Screen { layout: Layout::Under, over: Some(esc::quit_list()) }, out.wired);
         }
         if let Some(panel) = self.panel {
@@ -1130,7 +1166,8 @@ impl Pages {
             let keys = self.kit.source() == Source::Keys;
             let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
             let side = esc::build(&cx, panel, &facts, &mut out);
-            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            let slot = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            let over = if self.quitting { Some(esc::quit_list()) } else { slot };
             return (Screen { layout: Layout::Side(side), over }, out.wired);
         }
         match self.section {
@@ -1174,14 +1211,16 @@ impl Pages {
                 sentence: sentence.into(),
                 buttons: ["Change it".into(), "Cancel".into()],
                 safe: 1,
+                ..Question::default()
             })
         });
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
-                sentence: "This game's high scores, records and settings are erased, and it starts again. Save slots, controls and reModel's settings are kept.".into(),
+                sentence: "This game's high scores, records, settings and play time are erased, and so is your place in it. Then it starts again. Save slots, controls and reModel's settings are kept.".into(),
                 buttons: ["Erase and reset".into(), "Keep them".into()],
                 safe: 1,
+                ..Question::default()
             })
         });
         (Screen { layout: Layout::Page(page), over: over.or(cab) }, wired)
@@ -1242,6 +1281,8 @@ impl Pages {
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
         }
+        let close = self.on_style();
+        self.mixed = picture.stash.contains_key(view.game.map_or("", |g| g.id));
         let (mut built, wired) = self.build(settings, prefs, view);
         // The foot says why the focused slot can't be loaded.
         if let Some(why) = self.cannot_load(&built, view) {
@@ -1428,10 +1469,10 @@ impl Pages {
         } else {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
         };
-        let had = self.room;
+        let had = (self.room, close);
         self.room = self.kit.has_picture_box() && self.section == Section::Picture;
         // The first frame with room for the picture: the next one draws it.
-        if self.room != had {
+        if (self.room, self.on_style()) != had {
             ctx.request_repaint();
         }
         // While Controls is up it measures and waits, with no input to wake it.
@@ -1453,10 +1494,13 @@ impl Pages {
             // The question has all there is to do while it is up.
             if self.quitting {
                 match event {
-                    // Its first item is Quit; Stay, B and Esc close it.
+                    // Its first item is Quit; Stay, B and Esc close it, back to
+                    // the launcher or the panel.
                     Event::Choose(0) => actions.push(Action::Quit),
                     Event::Choose(_) | Event::Close | Event::Back => {
-                        leave = Some(Leave::Back);
+                        if self.panel.is_none() {
+                            leave = Some(Leave::Back);
+                        }
                     }
                     _ => continue,
                 }
@@ -1678,6 +1722,8 @@ impl Pages {
             panel: None,
             settings: false,
             system: false,
+            controls: false,
+            quit: false,
         };
         let mut changed = false;
         // What the dock changes, for View.
@@ -1863,6 +1909,11 @@ impl Pages {
         if target.system {
             leave = Some(Leave::System);
         }
+        if target.controls {
+            self.back_on = Some((Panel::Help, esc::CONTROLS));
+            leave = Some(Leave::Controls);
+        }
+        self.quitting |= target.quit;
         self.asking |= target.ask_factory;
         if let Some((id, n)) = target.cab {
             // Asked once, where there is something to lose: a game in

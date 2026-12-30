@@ -1,0 +1,5 @@
+# INDY 500 (the older Twin): the race clock at an address of its own. Read on a race with the gas held and
+# on 9,000 frames of attract from power-on (2026-12-28).
+game.time_left|0x5EE1DC:w|0 3240|The race clock in frames: 3240 (54 s) at the start here, falling 60 in 60 frames to 0. Of the words that count so, the one that is set as the race begins, as the parent's is, and not at the select
+game.time_low|0x5EE1DC:w|lt 360|The same clock under 6 s, as in indy500.txt
+gate|0x5EE1DC:w|gt 0|The clock running, as in indy500.txt: 0 through the attract run (every 200 frames) and after the race

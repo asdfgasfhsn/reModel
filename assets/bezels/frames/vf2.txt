@@ -3,7 +3,6 @@
 # Art: vf2-arena, prompt in assets/bezels/README.md. Each player's rig flashes with that player's
 # punch, kick and guard (input.p1.btn1-3, input.p2.btn1-3); the lanterns glow with the guard.
 # Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
-window = 383,47,906,680
 lighting = cabinet
 layer = spill ambient
 # Lamps: x,y,w,h in the art's pixels.

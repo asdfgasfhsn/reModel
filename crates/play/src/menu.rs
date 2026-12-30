@@ -1,7 +1,7 @@
 //! The in-game menu (Esc) and short notices, drawn with egui over the game.
 //!
 //! The pause menu is a short list: Resume, Save / Load, Picture, Display, Controls,
-//! Sound and speed, Photo mode, Back to games, Quit. Save / Load is
+//! Sound and speed, Photo mode, Help, Back to games, Quit. Save / Load is
 //! a small screen of its own (the slots). The picture has two pages of their
 //! own (`picture`): a list of styles (Arcade original, Sharp, Smooth modern,
 //! Comic, Custom) applied live to the paused game, with a before/after
@@ -30,7 +30,7 @@
 //! Tab and Shift+Tab) for tabs, Backspace to go back; Esc closes the menu.
 
 use crate::launcher::Nav;
-use crate::look::pal;
+
 use crate::pages::Leave;
 use crate::saves::SlotInfo;
 use crate::settings::{GameSettings, Preset, KEYS};
@@ -38,8 +38,7 @@ use crate::settings::{GameSettings, Preset, KEYS};
 mod picture;
 mod report;
 mod system;
-use crate::theme::{self, Chip, Level, Toasts};
-use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke};
+use crate::theme::{self, Level, Toasts};
 pub(crate) use picture::{
     bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
 };
@@ -200,8 +199,6 @@ pub struct View<'a> {
     pub max_anisotropy: u8,
     /// The GPU can do temporal anti-aliasing (`gpu::temporal_supported`).
     pub temporal_supported: bool,
-    /// The game has the built-in bezel art.
-    pub has_bezel: bool,
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Frame row's choices.
     pub bezel_files: &'a [String],
@@ -552,6 +549,18 @@ impl Menu {
                 Some(Leave::System) => {
                     (self.system, self.over_game) = (true, true);
                     self.go_to(Page::Pages);
+                    // (The row said a device waits there.)
+                    if self.waiting.is_some_and(|n| n > 0) {
+                        self.pages.open(crate::pages::Section::Controls, self.pad_used);
+                    }
+                }
+                Some(Leave::Controls) => {
+                    self.go_to(Page::Pages);
+                    self.pages.open(crate::pages::Section::Controls, self.pad_used);
+                }
+                Some(Leave::To(page)) if self.page == Page::Pause => {
+                    // (Back from it shows the panel as it was left.)
+                    self.go_to(page);
                 }
                 Some(Leave::Settings) => {
                     self.go_to(Page::Pages);
@@ -605,6 +614,12 @@ impl Menu {
         self.page = Page::Pages;
         self.direct = true;
         self.pages.open(self.first_section(), self.pad_used);
+    }
+
+    /// As [`Menu::open_pages`], on the game's Controls.
+    pub fn open_controls(&mut self) {
+        self.open_pages();
+        self.pages.open(crate::pages::Section::Controls, self.pad_used);
     }
 
     /// Where the settings screen opens: on Controls if the player was just
@@ -701,134 +716,10 @@ impl Menu {
     }
 }
 
-/// The side panel's width, and its header's and footer's heights, in
-/// design points (720 high).
-const PANEL_W: f32 = 380.0;
-const HEADER_H: f32 = 84.0;
-const FOOTER_H: f32 = 48.0;
-
-/// The panel's rectangle and the regions in it, tiling it top to bottom:
-/// header, body, extra (a page's own footer, `extra_h` design points, maybe
-/// none) and the hint chips' footer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Regions {
-    pub panel: Rect,
-    pub header: Rect,
-    pub body: Rect,
-    pub extra: Rect,
-    pub foot: Rect,
-}
-
-fn regions(screen: Rect, s: f32, extra_h: f32) -> Regions {
-    let panel = Rect::from_min_max(
-        pos2(screen.right() - (PANEL_W * s).min(screen.width()), screen.top()),
-        screen.right_bottom(),
-    );
-    let y = |v: f32| (panel.top() + v).clamp(panel.top(), panel.bottom());
-    let (header_b, foot_t) = (y(HEADER_H * s), y(panel.height() - FOOTER_H * s));
-    let extra_t = y(foot_t - panel.top() - extra_h * s).max(header_b);
-    let band = |top: f32, bottom: f32| Rect::from_x_y_ranges(panel.x_range(), top..=bottom);
-    Regions {
-        panel,
-        header: band(panel.top(), header_b),
-        body: band(header_b, extra_t),
-        extra: band(extra_t, foot_t),
-        foot: band(foot_t, panel.bottom()),
-    }
-}
-
-/// What a page tells the panel.
-pub(crate) struct PanelSpec<'a> {
-    /// The game (small, above the heading).
-    pub game: &'a str,
-    pub heading: &'a str,
-    /// A back arrow in the header.
-    pub back: bool,
-    /// Height of the page's own footer region (design points).
-    pub extra_h: f32,
-}
-
-/// The side panel the menu pages are in, docked on the right edge over the
-/// paused game: its shadow, edge, header and button hints; `content` fills
-/// the rest (its regions) and returns whether the page was asked to go back.
-/// True if it was, or the header's back arrow was clicked.
-pub(crate) fn side_panel(
-    ctx: &egui::Context,
-    spec: &PanelSpec,
-    hints: &[(Chip, &str)],
-    content: impl FnOnce(&mut egui::Ui, &Regions) -> bool,
-) -> bool {
-    let s = theme::scale(ctx);
-    let reg = regions(ctx.content_rect(), s, spec.extra_h);
-    let mut back = false;
-    egui::Area::new(egui::Id::unique("remodel-menu-panel"))
-        .order(egui::Order::Middle)
-        .fixed_pos(reg.panel.min)
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            // The panel takes the pointer, so the game's picture behind it
-            // doesn't.
-            ui.allocate_rect(reg.panel, Sense::click_and_drag());
-            let p = ui.painter().clone();
-            theme::panel_shadow(&p, reg.panel);
-            let _ground = crate::look::on_ground();
-            if crate::look::printed() {
-                crate::look::page_ground(&p, reg.panel);
-            } else {
-                p.rect_filled(reg.panel, 0.0, pal().panel);
-            }
-            p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
-            let rule = Stroke::new(1.0, pal().light(20));
-            p.hline(reg.header.x_range(), reg.header.bottom(), rule);
-            p.hline(reg.foot.x_range(), reg.foot.top(), rule);
-            // The header: the game, then the page's heading.
-            let x = reg.header.left() + 26.0 * s;
-            p.text(
-                pos2(x, reg.header.top() + 20.0 * s),
-                Align2::LEFT_TOP,
-                spec.game.to_uppercase(),
-                FontId::new(13.0 * s, theme::semibold()),
-                pal().accent_light,
-            );
-            // (Room up to the Back button.)
-            theme::panel_heading(
-                &p,
-                pos2(x, reg.header.top() + 40.0 * s),
-                spec.heading,
-                reg.header.right() - x - 70.0 * s,
-                s,
-            );
-            if spec.back {
-                let r = Rect::from_center_size(
-                    pos2(reg.header.right() - 26.0 * s - 16.0 * s, reg.header.top() + 30.0 * s),
-                    vec2(32.0 * s, 32.0 * s),
-                );
-                let resp = ui.interact(r, egui::Id::unique("remodel-menu-back"), Sense::click());
-                let fill = if resp.hovered() { pal().light(36) } else { pal().raised };
-                p.rect_filled(r, theme::ROW_RADIUS * s, fill);
-                p.text(
-                    r.center() - vec2(1.0, 2.0 * s),
-                    Align2::CENTER_CENTER,
-                    "‹",
-                    FontId::new(22.0 * s, theme::bold()),
-                    pal().text,
-                );
-                back |= resp.clicked();
-            }
-            back |= content(ui, &reg);
-            let chips = Rect::from_min_size(
-                pos2(reg.foot.left() + 26.0 * s, reg.foot.top() + 12.0 * s),
-                vec2(reg.foot.width() - 52.0 * s, 24.0 * s),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(chips), |ui| theme::chips(ui, hints));
-        });
-    back
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::vec2;
 
     /// The pause menu's Sound line names the level the Sound page has:
     /// Volume for a game with one, Music where there is a music board.
@@ -949,8 +840,7 @@ mod tests {
         pad: crate::controls::PadLive,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
-        /// The Picture page's Bezel rows: built-in art, the player's frames.
-        has_bezel: bool,
+        /// The Picture page's Bezel rows: the player's frames.
         bezel_files: Vec<String>,
         /// The frame drawn, and whether its lookup is still running.
         frame_name: Option<String>,
@@ -973,7 +863,6 @@ mod tests {
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: false,
                 bezel_files: &[],
                 pads: 0,
                 frame_name: None,
@@ -1030,7 +919,6 @@ mod tests {
                 no_quick: false,
                 over_launcher: false,
                 look: None,
-                has_bezel: false,
                 bezel_files: Vec::new(),
                 frame_name: None,
                 frame_loading: false,
@@ -1077,7 +965,6 @@ mod tests {
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
                 pads: 0,
                 frame_name: self.frame_name.as_deref(),
@@ -1263,7 +1150,19 @@ mod tests {
     #[test]
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
-        let rows = ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "games"];
+        let rows = [
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "sfx_db",
+            "settings",
+            "remodel-settings",
+            "help",
+            "games",
+            "quit",
+        ];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
         assert_eq!(r.on(), "resume", "the menu opens on Resume");
@@ -1286,7 +1185,7 @@ mod tests {
             by_mouse.run(&[&[]]).click_row(id);
             assert_eq!(by_mouse.names(), [action], "{id} by a click");
         }
-        for (id, panel) in [("slots", Panel::Slots)] {
+        for (id, panel) in [("slots", Panel::Slots), ("help", Panel::Help)] {
             for how in 0..3 {
                 let mut r = Rig::with_cheats("topskatr");
                 r.run(&[&[]]);
@@ -1671,7 +1570,6 @@ mod tests {
         use crate::pages::Section;
         let shown = |set: &dyn Fn(&mut Rig), row: &str| {
             let mut r = Rig::new("daytona");
-            r.has_bezel = true;
             set(&mut r);
             r.run(&[&[]]).take("settings");
             r.menu.pages.open(Section::Picture, true);
@@ -1699,14 +1597,13 @@ mod tests {
             "frame",
         );
         assert!(has(&t, "Auto: daytona.png"), "{t:?}");
-        // Done, with none usable or the frame hidden: the built-in strips.
+        // Done, with none usable or the frame hidden: none.
         let t = shown(&files, "frame");
-        assert!(has(&t, "Auto: side art") && !has(&t, "daytona.png"), "{t:?}");
+        assert!(has(&t, "Auto: none") && !has(&t, "daytona.png"), "{t:?}");
         // With no game on screen: what the game would take.
         let t = shown(
             &|r| {
                 files(r);
-                r.has_bezel = true;
                 r.over_launcher = true;
             },
             "frame",
@@ -1840,15 +1737,50 @@ mod tests {
         assert_eq!(r.names(), ["games"]);
     }
 
-    /// Leaving reModel from a game is Back to games, the last row, and then
-    /// the launcher's own question: the panel has no Quit.
+    /// Leaving reModel from a game: Quit, the panel's last row, asks over the
+    /// panel, in a network game too. Stay, B and Esc go back to the row.
     #[test]
-    fn back_to_games_is_the_panels_last_row() {
-        let mut r = Rig::new("topskatr");
-        r.run(&[&[], &[Nav::Up], &[]]);
-        assert_eq!(r.on(), "games");
-        r.run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.names(), ["games"]);
+    fn quit_is_the_panels_last_row_and_asks() {
+        for running in [false, true] {
+            let mut r = Rig::new("vf2");
+            r.running = running;
+            r.run(&[&[], &[Nav::Up], &[]]);
+            assert_eq!(r.on(), "quit");
+            let ask = |r: &mut Rig, how: usize| {
+                match how {
+                    0 => r.take("quit"),
+                    1 => r.go("quit").key(egui::Key::Enter),
+                    _ => r.click_row("quit"),
+                };
+                r.run(&[&[], &[]]);
+                assert!(r.shows("Quit reModel?") && r.shows("Stay") && r.shows("Resume"), "{:?}", r.texts);
+                assert!(!r.menu.quitting(), "it is the game's menu, not the launcher's question");
+                assert!(r.actions.is_empty(), "{:?}", r.names());
+            };
+            for how in 0..3 {
+                ask(&mut r, how);
+                match how {
+                    0 => r.run(&[&[Nav::Back], &[], &[]]),
+                    1 => r.key(egui::Key::Escape),
+                    // (Focus starts on Stay.)
+                    _ => r.run(&[&[Nav::Accept], &[], &[]]),
+                };
+                r.run(&[&[]]);
+                assert!(!r.shows("Quit reModel?") && r.actions.is_empty(), "{how}: {:?}", r.names());
+                assert_eq!((r.menu.page, r.on()), (Page::Pause, "quit"), "{how}");
+            }
+            // Closed with the question up, the menu opens without it.
+            ask(&mut r, 0);
+            r.menu.open = false;
+            r.run(&[&[], &[]]);
+            r.menu.open = true;
+            r.run(&[&[], &[]]);
+            assert!(!r.shows("Quit reModel?"), "{:?}", r.texts);
+            assert_eq!(r.on(), "resume");
+            ask(&mut r, 0);
+            r.run(&[&[Nav::Up], &[Nav::Accept], &[]]);
+            assert_eq!(r.names(), ["quit"]);
+        }
     }
 
     /// B on the launcher's first page: the question alone, over it.
@@ -1909,12 +1841,25 @@ mod tests {
         let mut r = Rig::with_cheats("topskatr");
         r.size = egui::vec2(1280.0, 720.0);
         r.run(&[&[], &[]]);
-        for id in ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "games"] {
+        let ids = [
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "sfx_db",
+            "settings",
+            "remodel-settings",
+            "help",
+            "games",
+            "quit",
+        ];
+        for id in ids {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");
         }
         // The other ways in are gone from it.
-        for gone in ["Operator menu", "Controls", "Tune the picture", "Reset game", "Report a problem", "Quit"] {
+        for gone in ["Operator menu", "Controls", "Tune the picture", "Reset game", "Report a problem"] {
             assert!(!r.shows(gone), "{gone}");
         }
         r.menu.open = false;
@@ -1966,6 +1911,12 @@ mod tests {
         assert!(r.shows("to set up"), "{:?}", r.texts);
         r.take("settings");
         assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, crate::pages::Section::Controls));
+        // The marked row itself, too.
+        let mut r = Rig::new("srallyc");
+        r.menu.waiting = Some(3);
+        r.run(&[&[], &[]]);
+        r.take("remodel-settings");
+        assert_eq!((r.menu.system, r.menu.pages.on().0), (true, crate::pages::Section::Controls));
     }
 
     #[test]
@@ -2003,6 +1954,66 @@ mod tests {
         assert_eq!((r.menu.page, r.on()), (Page::Pages, "report"));
         r.run(&[&[Nav::Back], &[], &[]]);
         assert_eq!((r.menu.page, r.on()), (Page::Pause, "remodel-settings"));
+    }
+
+    /// Help on the panel: the report, the game's Controls and the version,
+    /// each coming back to where it was left; in a network game too.
+    #[test]
+    fn the_panels_help_reaches_the_report_and_the_controls_and_back() {
+        use super::report::Step;
+        use crate::pages::{Panel, Section};
+        for running in [false, true] {
+            for how in 0..3 {
+                let mut r = Rig::new("vf2");
+                r.running = running;
+                let take = |r: &mut Rig, id: &str| {
+                    match how {
+                        0 => r.take(id),
+                        1 => r.go(id).key(egui::Key::Enter),
+                        _ => r.click_row(id),
+                    };
+                };
+                let back = |r: &mut Rig| {
+                    match how {
+                        0 => r.run(&[&[Nav::Back], &[], &[]]),
+                        _ => r.key(egui::Key::Escape),
+                    };
+                };
+                r.run(&[&[]]);
+                take(&mut r, "help");
+                assert_eq!(r.menu.pages.panel(), Some(Panel::Help));
+                assert!(r.shows("Version") && r.shows("Back"), "{:?}", r.texts);
+                assert!(r.cut.is_empty(), "{:?}", r.cut);
+                take(&mut r, "report");
+                assert_eq!((r.menu.page, r.menu.report.step), (Page::Report, Step::Kind));
+                assert!(!r.menu.system, "it is this game's report");
+                r.pick("kind0");
+                for item in ["This run", "The settings in use", "This computer", "Controller check"] {
+                    assert!(r.shows(item), "{item}: {:?}", r.texts);
+                }
+                r.run(&[&[Nav::Back], &[], &[], &[Nav::Back], &[], &[]]);
+                assert_eq!((r.menu.page, r.menu.pages.panel()), (Page::Pause, Some(Panel::Help)));
+                assert_eq!(r.on(), "report");
+                take(&mut r, "help-controls");
+                assert_eq!((r.menu.page, r.menu.pages.on().0), (Page::Pages, Section::Controls));
+                assert!(!r.menu.system, "the game's own settings");
+                back(&mut r);
+                r.run(&[&[]]);
+                assert_eq!((r.menu.page, r.menu.pages.panel()), (Page::Pause, Some(Panel::Help)));
+                assert_eq!(r.on(), "help-controls");
+                back(&mut r);
+                assert_eq!((r.menu.pages.panel(), r.on()), (Some(Panel::Esc), "help"));
+                assert!(r.actions.is_empty(), "{:?}", r.names());
+                // Closed from Controls, the menu opens on Resume again.
+                take(&mut r, "help");
+                take(&mut r, "help-controls");
+                r.menu.open = false;
+                r.run(&[&[], &[]]);
+                r.menu.open = true;
+                r.run(&[&[], &[]]);
+                assert_eq!((r.menu.pages.panel(), r.on()), (Some(Panel::Esc), "resume"));
+            }
+        }
     }
 
     #[test]
@@ -2056,26 +2067,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_panel_regions_tile_its_edge() {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
-        let r = regions(screen, 1.0, 80.0);
-        assert_eq!(r.panel, Rect::from_min_max(pos2(900.0, 0.0), pos2(1280.0, 720.0)));
-        assert_eq!(r.header.top(), 0.0);
-        assert_eq!(r.header.bottom(), r.body.top());
-        assert_eq!(r.body.bottom(), r.extra.top());
-        assert_eq!(r.extra.bottom(), r.foot.top());
-        assert_eq!(r.foot.bottom(), 720.0);
-        assert_eq!(r.extra.height(), 80.0);
-        // At 4K the panel is as much of the screen as at 720p.
-        let big = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(3840.0, 2160.0)), 3.0, 0.0);
-        assert_eq!(big.panel.width(), 1140.0);
-        assert_eq!(big.extra.height(), 0.0);
-        // A window too short for its regions squeezes the body to nothing.
-        let tiny = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 200.0)), 1.0, 80.0);
-        assert!(tiny.body.height() >= 0.0 && tiny.panel.width() == 380.0);
-    }
-
     /// Which rows cannot apply, and the reason each shows (the mockup's
     /// `applies`): Frame alone decides whether art is drawn.
     #[test]
@@ -2083,39 +2074,32 @@ mod tests {
         use crate::bezel_frame::Wide;
         let r = Rig::new("daytona");
         let mut s = GameSettings::default();
-        let dims = |s: &GameSettings, art: bool, frame: bool| {
+        let dims = |s: &GameSettings, frame: bool| {
             let mut v = r.view_for_test();
-            v.has_bezel = art;
             v.has_frame = frame;
             picture::bezel_dims(s, &v)
         };
-        // [Frame, Edge glow, Frame lighting, Frame fit, Side fill]
-        // Strips only: wide and fill have no file of the player's to apply to.
-        assert_eq!(dims(&s, true, false), [None, None, None, Some("No bezel file"), Some("No bezel file")]);
-        // A frame file: everything applies.
-        assert_eq!(dims(&s, true, true), [None; 5]);
-        // No art at all: Frame and Frame lighting say so; Edge glow never dims.
-        assert_eq!(
-            dims(&s, false, false),
-            [Some("No art found"), None, Some("No art found"), Some("No bezel file"), Some("No bezel file")]
-        );
+        // [Bezel lighting, Bezel fit, Side fill]
+        // None in use: fit and fill have nothing to apply to.
+        assert_eq!(dims(&s, false), [None, Some("No bezel in use"), Some("No bezel in use")]);
+        assert_eq!(dims(&s, true), [None; 3]);
         // No frame when wide: Side fill only.
         s.bezel_wide = Wide::Hide;
-        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No bezel when wide")]);
+        assert_eq!(dims(&s, true), [None, None, Some("No bezel when wide")]);
         // Frame off: the three that belong to it; the stored values are kept.
         s.bezel = false;
         s.edge_glow = crate::surround::Glow::On;
         let off = Some("Bezel is off");
-        assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
+        assert_eq!(dims(&s, true), [off, off, off]);
         assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, crate::surround::Glow::On));
         // System settings has no game to ask: only Frame decides.
         let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
         let v = View { system: Some(&sv), ..r.view_for_test() };
         s.bezel_wide = Wide::AsMade;
         s.bezel = true;
-        assert_eq!(picture::bezel_dims(&s, &v), [None; 5]);
+        assert_eq!(picture::bezel_dims(&s, &v), [None; 3]);
         s.bezel = false;
-        assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
+        assert_eq!(picture::bezel_dims(&s, &v), [off, off, off]);
     }
 
     #[test]

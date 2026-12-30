@@ -109,8 +109,6 @@ fn guess(name: &str, listed: Option<Kind>, axes: usize, task: Task, gears: bool)
         return match kind {
             Kind::Wheel => 0,
             Kind::Pedals => 1,
-            Kind::Shifter if gears => 2,
-            Kind::Shifter => 4,
             Kind::Handbrake => 3,
         };
     }
@@ -508,12 +506,12 @@ impl Controls {
             (Some(wheel_setup::MEASURE), _) => {
                 let key = s.key;
                 self.setup = None;
-                v.joy.settle();
+                v.joy.end_setup();
                 self.measure_range(Some(key), v)
             }
             (Some("Change something"), _) => {
                 self.setup = None;
-                v.joy.settle();
+                v.joy.end_setup();
                 self.sub = None;
                 let row = binds::rows(v, ClassSel::Named).into_iter().find(|r| r.analog).map(|r| r.id);
                 row.map(Outcome::Focus).into_iter().collect()
@@ -553,7 +551,7 @@ impl Controls {
             (_, end) => {
                 let fresh = matches!(end, Some(End::Kept)) && !s.again;
                 self.setup = None;
-                v.joy.settle();
+                v.joy.end_setup();
                 // What is left to set, if it is a new device's turn.
                 let next = binds::first_unset(v, |r| !r.analog).filter(|_| fresh);
                 let card = self.back_to(key, v);
@@ -595,7 +593,7 @@ impl Controls {
                 out.push(kept("Left and right".into(), false));
             }
         }
-        v.joy.settle();
+        v.joy.end_setup();
         out.push(Outcome::Focus(self.back_to(s.key, v)));
         out
     }

@@ -56,9 +56,9 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Settings > System > Report a problem** (from the Esc menu or the
-launcher) gathers what a report needs into one zip
-and opens a pre-filled bug report. Three steps:
+**Help > Report a problem** in the Esc menu (in a game), or **Settings >
+System > Report a problem** (in the launcher or a game), gathers what a
+report needs into one zip and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
    Sound, Controls or input, Something else; choosing one goes on. The choice
@@ -312,9 +312,9 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). To quit, choose **Back to games** (the Esc menu's last row), then
-B and **Quit**, or let Steam's Exit game or a front end stop it: either way its
-records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
+`vf2`, ...). To quit, choose **Quit** (the Esc menu's last row), or let
+Steam's Exit game or a front end stop it: either way its records and settings
+are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
 ### Everything in one folder (portable)
@@ -337,6 +337,14 @@ the ROM folder isn't the default one. On a Steam Deck the AppImage is added
 as a non-Steam game, once per game, with the options as its Launch Options:
 [steam-deck.md](steam-deck.md) has the steps.
 
+**A game by its file.** `remodel-play roms/daytona.zip` starts that game: a
+set's zip, 7z or folder, by its short name (either case; a version's too, as
+`sfight.zip`). This is how many front ends start a game, and on Windows a zip
+can be dropped on `remodel-play.exe`. The folder the file is in is the ROM
+folder for that run only, so a set that needs its parent's chips finds them
+there; the one in Settings stays. It goes without `--game` and `--rom`; other
+options can go before or after it. A name that is no game's is refused.
+
 **Stopped by a signal.** SIGTERM, SIGINT (Ctrl-C) and SIGHUP, and on
 Windows Ctrl-C or the console closing, quit the player as Quit reModel
 does: the game's EEPROM and its resume state are written, the settings
@@ -350,7 +358,8 @@ key, click or gamepad button skips it; `--no-splash` leaves it out. The
 logo (`assets/reModel-logo-1086.png`, half the size of the original) is
 built into the binary and decoded with `remodel-png`. A new install
 starts full screen (borderless); **F11** leaves it, as does Settings, Display,
-Full screen, and the first start says so in the launcher's header.
+Full screen, and the first start says so in the launcher's header, after the
+[first look](#first-look).
 `--windowed` starts in a window and `--fullscreen` full screen, each
 remembered as `--rom` is; an existing settings file keeps what it says. A run
 nobody sits at (`--shot`, `--frames`, `--seconds`, a replay) on a new data
@@ -359,6 +368,31 @@ i960 on the interpreter in a build with recompiled code. `--no-idle-skip`
 runs the games' idle loops instruction by instruction instead of
 fast-forwarding through them (`docs/idle-skip.md`): the game is the same
 either way, only slower.
+
+### First look
+
+A new install is told what reModel adds to the games, and asked three things, on
+its way into the launcher, once, after the games are found: **which picture** (Clean, or Arcade monitor, which is the
+Arcade CRT screen filter), **whether it wants a bezel** (On or Off) and
+**which screen shape** (4:3, 16:9 or Fill the screen). One of your games runs
+behind the questions at the window's size and changes as you choose: Top
+Skater, Virtua Fighter 2, Daytona USA or Sega Rally if you have one, else the
+first game found; **Other game** (Y, or T) shows it on another of yours. The shape question is left out where all three shapes would
+draw the same picture in this window with that bezel choice.
+
+Left and right choose, A or Enter takes the choice and goes on, B or Esc goes
+back a step; on the welcome and the first step it skips the lot. LB and RB (Tab
+and Shift+Tab, or a click on a step's name) go straight to a step. With a mouse, click a choice
+to see it, then **Next** or **Done**. Nothing is saved until the end, and
+skipping changes no setting. The choices are the ordinary settings for every
+game (`shader`, `bezel`, `wide`), changed later in Settings, Picture.
+
+It starts on Clean, On and Fill the screen. A run that starts a game directly
+(`--game`, a ROM file, a RecompLauncher tile) never stops to ask: on a new
+install it shows one notice saying where these are changed, and the launcher
+asks the next time you start in it. A run nobody sits at (`--shot`,
+`--frames`, `--seconds`, a replay) does neither. An install from before this
+version is never asked.
 
 **Geometrizer.** The geometrizer runs on the native implementation
 (`docs/hw/geometrizer-2b.md` for Model 2B, `docs/hw/geometrizer-2c.md`
@@ -428,6 +462,17 @@ layers have none to take off. Deeper and Deepest then take more off. The
 setting `table_black` (`--table-black off` for one run; the browser build
 always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
+
+**Side panels** (setting `side_panels`; `--side-panels on|off` for one run; On by
+default) is in Behind Enemy Lines' Game settings, under Shape and bezel. That game draws a
+gun sight's metal border round its 4:3 picture; in a wide picture the border goes on to both
+sides, in place of the scenery that would show beside it. The panels are drawn with the
+game's own 2D layer and at its pixel size, so a CRT filter and the brightness settings
+treat them as the rest of the picture (`model2::panels`; the art is original,
+`assets/panels/README.md`). The HUD stays in the middle, and Auto takes no built-in bezel
+for the game. Off, the game is 4:3 whatever **Screen shape** all games have, until its own
+Game settings say otherwise. A photo with the HUD left out has no panels either. The
+browser build has none.
 
 **Trigger flash** (setting `trigger_flash`; `--trigger-flash on|off` for one
 run; On by default) is in the Game settings of Virtua Cop, Virtua Cop 2 and
@@ -1876,7 +1921,7 @@ back to Together; B and Start return to where you came from. Which of Showcase
 and Library you were in is kept (`view = wall` for the Library) for next
 time.
 
-**Together** says who is hosting on your network. To host or join, open a
+**Together** says who is hosting on your network. Host or join there, or open a
 game and choose Play together.
 
 **The horizon.** Showcase and the Library stand on the wireframe floor and hills.
@@ -1917,9 +1962,12 @@ say that Continue will come back to it, only when the state was written. With Me
 
 Three bands. **On your network** has a card for each game hosted there: its
 poster, who hosts it and the places left; A joins (the game's Play together
-panel, on Join). A game with every place taken is listed and can't be joined.
-**Host a game** is a row of posters, the games that link over a network (A: the
-panel, on Host). **Two on this screen** is a row of the games for two here (one
+panel, on Join). A game with every place taken is listed and can't be joined;
+nor can one hosted by another version of reModel or one you don't have, and
+its card says which. While Together is open it looks by broadcast as well as
+mDNS ("Finding hosts and names").
+**Host a game** is a row of posters, the games that link over a network (A: its
+lobby). **Two on this screen** is a row of the games for two here (one
 cabinet: the Players screen; a linked game: the panel, on 2 players). Up and
 down go between the bands, left and right along one; each keeps its place. The
 row you are on is large and its heading names the game. The mouse
@@ -2052,7 +2100,7 @@ games**, and Y continues only this game (on the Cover tab Y is **More, title
 and fit**; C on a keyboard). A file that cannot be read is
 named beside the picture and Play is greyed out.
 
-**Your name**, under Play together, is what others see in a network game, up
+**Your name**, under Play together and in the lobby of a game you host, is what others see in a network game, up
 to 16 characters. With a keyboard or mouse you type it in its row (Enter
 keeps it, Esc drops it). A on a pad brings up an on-screen keyboard: QWERTY
 with a row of digits, a page of symbols and one of accented letters.
@@ -2244,7 +2292,8 @@ the joined line goes by the third its centre is in, so its words are not pulled
 apart when they fall in different thirds. A line across the whole screen has its
 centre in the middle and stays put. A taller piece (two stacked lines, a gauge,
 a frame) takes a word beside it only across at most two blank cells, and two
-tall pieces never join. A table keeps its columns: when joining would leave two
+tall pieces never join. A label in the space inside a taller panel, in the panel's
+colours, goes with the panel (`topskatr`'s "Total Score"). A table keeps its columns: when joining would leave two
 pieces of one column (one above the other, overlapping across, at most three
 blank rows apart) in different thirds although each alone was in the same
 third, as in `daytona`'s ranking where a row scrolling in is cut short, those
@@ -2319,6 +2368,13 @@ camera agree with it, and by every renderer.) When the
 backdrop colour beside a page would be bright, the blue many games leave in palette
 entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
 models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
+
+Top Skater's titles and select screens are pages on plain white. There the sides take the
+page's own edge, row by row: its plain colour, or that of a bar at least 16 lines tall that
+touches the edge (the course names); an edge that is mostly neither is a picture, and its
+side stays black. With the HUD at the edges its sliding lines (INSERT COIN(S), CREDIT) cross
+the whole width too, in front of the page. A game has this by an entry in its manifest
+(`romset::HUD_FLAT_SIDES`; `video::fill_flat_sides`).
 
 What a game lays over its picture for 4:3 goes on to the wide edges: letterbox bars,
 cards and fades drawn in tiles, if they are opaque from side to side, start at the top or
@@ -2627,8 +2683,8 @@ in `crates/play/src/launcher/players.rs`, the one-cabinet routing in
 `cabinet.rs`). A seat is only ever held by one device, and a device by one
 seat.
 
-- The keyboard starts in P1. A gamepad is told apart by its name and gilrs'
-  UUID, and a **known pad returns to the seat it had** when it is connected
+- The keyboard starts in P1. A gamepad is told apart by its name, gilrs'
+  UUID and where it is plugged in, so two of one model each keep their own seat, and a **known pad returns to the seat it had** when it is connected
   again (if that is free). A seat that was left stays free: nothing puts a
   pad or the keyboard back by itself.
 - **One player.** With one seat the screen chooses only which controller
@@ -2697,8 +2753,7 @@ chosen); from the pause menu it is **Done**. The focus starts on the button, so
 one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
 (Delete) and J work without being listed. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**), over a running
-game (Game settings > Players, to swap who is P1 without leaving), and from the
-home screen's Settings for the game selected on the launcher.
+game (Game settings > Players, to swap who is P1 without leaving).
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
@@ -2742,7 +2797,7 @@ over mDNS; when one is hosting a game you have, on the same reModel, with a
 seat free, a banner at the top says so ("Sam is hosting Daytona USA · 1/4")
 with **Join** (click it, press J, or move up to it with the pad), which opens
 that game's page at Play together, with **Join** that host the first row;
-choosing it opens the join page already connecting to the host. The join list shows
+choosing it opens the join page already connecting to the host. On the join page an address is typed in its row (A on a pad: the on-screen keyboard) and joined when it is kept. The join list shows
 each host on two lines: its name and game, then the players and address, or
 why it can't be joined.
 
@@ -2765,7 +2820,7 @@ join list merges them (one entry per host, found either way):
 
 Each player has a **user name**, kept with the player's settings
 (`player_name` in the settings file), edited on the game page's **Play together**
-level, `--name NAME` for one run. It is "Player" until you change it (never the
+level or in the lobby while hosting (those who have joined see the change), `--name NAME` for one run. It is "Player" until you change it (never the
 computer's or the account's name; a name already saved is kept); it is trimmed to printable characters, at most 16. The host's lobby
 lists the players by name, the join list shows the host's, and the status line
 and the leave notices use them ("Sam left - racing on"). Two
@@ -3962,8 +4017,8 @@ The rows, in three blocks:
   it stands, and **Game settings** (this game's own). Opened over a game for
   the first time, Game settings starts on **Picture and sound**, whose first
   row is **Tune the picture**.
-- **Settings** (for every game; marked while a device waits to be set up) and
-  **Back to games**.
+- **Settings** (for every game; marked while a device waits to be set up),
+  **Help**, **Back to games** and **Quit**.
 
 Under Game settings, **Cabinet** has the **Test menu**, **Factory settings**
 and, last, **Start the game over** (press it twice: the game starts again from
@@ -3971,7 +4026,8 @@ power-on, keeping its records, settings and save slots; not in a network
 game). **Cheats** is a chapter of Game settings too (for a game whose poke
 table has cheats; not in a network or link game), and so is **Players** (a game
 with more than one seat, not a network game). **Report a problem** is under
-Settings, System. To quit reModel, go **Back to games** and press B.
+Help on the panel and under Settings, System. **Quit** asks first, then closes
+reModel, keeping your place as Back to games does.
 
 The rows name their keys while the keyboard was last used, and **Quick load**
 is greyed ("None yet") with nothing quick saved.
@@ -3993,6 +4049,9 @@ resumes, and Start resumes from any of its pages. The menu opens on Resume.
   loading one resumes the sound exactly where it was. The one thing not saved
   is a replacement soundtrack voice that's playing (`docs/mods.md`). The
   thumbnails are described under "Files" below.
+- **Help**: a page of the panel with **Report a problem** (the game stays
+  paused; a network game runs on), **Controls** (the Controls chapter of this
+  game's Game settings) and the version. Back from either returns to Help.
 - **Cheats**: a page of the panel with one
   switch for each of the game's cheats, under a line saying they are off each
   time a game starts. Cheats
@@ -4146,12 +4205,16 @@ the game has a use for it:
   file renamed into place. `make operator-settings-test` checks them
   against what each game saves.
 
-  **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
-  *Smooth modern*, *Comic* and *Custom*; choosing one
-  applies it at once. *Custom* is whatever Fine tuning made: a row changed
+  **Picture styles.** Picture style is *Arcade original*, *Sharp*,
+  *Smooth modern* or *Comic*; choosing one
+  applies it at once. *Custom* is whatever Fine tuning made, and is listed
+  once there is one: a row changed
   there makes the style Custom, and choosing another style and then Custom
   again restores the last custom values of that game (kept while reModel
-  runs, not in the files).
+  runs, not in the files). Beside the row is a close-up of the game chosen in
+  the launcher (or the one being played): the arcade original left of the
+  line, the style right of it, both without the screen filter. The other rows
+  show the whole picture with the settings as they are.
 
   **Tuning over the game.** **Tune the picture**, at the top of Game settings > Picture and sound over a
   game, opens a dock along the bottom of
@@ -4317,9 +4380,9 @@ the game has a use for it:
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
-- **Quitting from a game**: **Back to games** (the menu's last row) leaves the
-  game, keeping the EEPROM, a resume state, recordings and settings; B there
-  asks **Quit reModel?**.
+- **Quit** (the menu's last row): asks **Quit reModel?**, starting on
+  **Stay**, then closes reModel, keeping the EEPROM, a resume state (Continue,
+  in the launcher), recordings and settings. In the launcher, B asks the same.
 
 ### Choosing the ROM folder
 
@@ -4727,7 +4790,7 @@ a wheel and a stick, the one turned further steers.
   as well, and binding never replaces what a calibration measured.
 - A wheel base that shows up as two devices with the same USB id looks like
   two of one model (`#2`), and the two share one section of `devices.txt`;
-  the player then [asks which is which](#which-is-which) once a session.
+  the player then [asks which is which](#which-is-which) the first time.
   No such device has been seen here; `--joy-dump` notes devices that share
   an id.
 - A wheel that worked as a "gamepad" before 0.23, without a layout of its
@@ -4847,9 +4910,8 @@ binding. **Swap the two** is under Devices there. **Reset twin stick
 bindings** (in Settings) makes them ordinary gamepads again, and unbinds any
 other device bound by name for twin stick games. The first set-up of two
 sticks is for every twin stick game; a later one from a game's own settings is
-that game's alone. Sticks of one model can't be
-told apart after a restart, so the game asks once a session for a press on
-the left one. Nobody here has tried this with real arcade sticks: it is
+that game's alone. Which of two sticks of one model is which [is
+remembered](#which-is-which). Nobody here has tried this with real arcade sticks: it is
 tested with simulated gamepads.
 
 #### One particular gamepad
@@ -4917,24 +4979,40 @@ game whose bindings name it:
   to one bound by name: the pad that steers by name may not be the one that
   rumbles.
 - Steam Input adds a virtual pad that may have the same id as a real Xbox 360
-  pad. If it has, the question below comes each session (unconfirmed: not
+  pad. If it has, the question below may come (unconfirmed: not
   tried here).
 
 #### Which is which
 
-Two devices of one model can only be told apart by the order they connected,
-and that can change with a restart or a replug. So a game that binds them
-differently (or binds one and not the other) asks, once a session: press a
+Two devices of one model look alike to a game. So a game that binds them
+differently (or binds one and not the other) asks the first time: press a
 button on the one it names ("Left stick", "Player 1"). Until then neither
 gives that game anything, and the press that answers is not the game's.
+
+The answer is kept (`units` in `devices.txt`) and nothing is asked at the next
+start, nor after a replug:
+
+- Each is known by where it is plugged in: its USB port, or the id Windows or a
+  Bluetooth pad gives. They may connect in any order.
+- One in another port is the one that is left, once the others are known.
+- If all were moved, they are taken in the order they connected last time, and
+  the game says so once. Wrong way round? **Swap the two** (below).
+- If the system tells no place, or says the same of both, they are taken in
+  last time's order too, with nothing said. Of two such that were both
+  unplugged in a game it asks again.
+- It also asks when more or fewer of them are connected than last time and
+  their places do not say which they are.
+
+*Tested with simulated controllers only.* Whether Windows gives a real stick
+the same id at every start is unconfirmed; the order is there for when it does
+not.
 
 - A pad's triggers answer too. Start and Select do not: they open the menu.
 - A pedal set with no buttons answers by a calibrated pedal pressed; letting
   one go does not.
 - A button that only the other one has bound is no answer, since it may be a
   wrong button on the right one: press another.
-- The answer holds for every game. One that is unplugged and comes back while
-  the other stayed is known; if both were unplugged it is asked again.
+- The answer holds for every game.
 - Nothing is asked while the menu is open, right after you bind them (it is
   known then), or where each has buttons and axes of its own, as one wheel
   that shows as two devices. Two like that which came the other way round do
@@ -4944,6 +5022,7 @@ gives that game anything, and the press that answers is not the game's.
 - **Swap the two**, under Devices on the Controls page (Esc menu > Settings >
   Controls), exchanges them at any time.
   The row is there while the game has different uses for two of one model.
+  With three or more, **Which is which** beside it has the game ask again.
 
 **Tuning** (settings keys, for all games, all driving games or one):
 `wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead
@@ -5025,7 +5104,13 @@ driver, under the user's cache folder).
   when chosen in Settings, System), the games played (most recent first),
   fullscreen, the version chosen of each title
   (`version.<title> = <set>`), `show_hacks`, and the system's game settings
-  (the defaults for all games). An old `scope` line is ignored.
+  (the defaults for all games). An old `scope` line is ignored. Three lines
+  are the player's bookkeeping: `written_by`, the version that last wrote the
+  file; `created_by`, the one that made it (`recomplauncher` where
+  RecompLauncher did, before the first run; a file without the line is from an
+  older version); and `first_look` (`done` once the [first look](#first-look)
+  has been shown, `told` after a direct start's notice). The log's first line
+  and a report's `system.txt` give the two versions.
 - `<set>/settings.txt`: the game's own settings, only where they differ
   from those for all games (and from the scope files below).
 - `scopes/board-<family>.txt`, `scopes/board-<revision>.txt` and
@@ -5142,7 +5227,7 @@ driver, under the user's cache folder).
   from its manifest (above, "Remapping").
 - `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,
   `default.png` and so on, each with an optional `.txt` sidecar, and the
-  wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
+  wing, marquee and light mask pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
 - `cabinets/`: cabinet drawings for Showcase, `<set or kind>.cab.json` (above, "Showcase").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
@@ -5199,8 +5284,12 @@ it ("A copy to hand out").
   chosen, else the first).
 - `{data}` is `RECOMPLAUNCHER_DATA` (see "Files"). Each set's saves, EEPROM,
   settings and controls are what the launcher backs up; `play-settings.txt`
-  is its settings file (`fullscreen` is the one setting it shows), and
-  `photos/` and the log are its folders.
+  is its settings file, and `photos/` and the log are its folders. It shows
+  four settings: Window (`fullscreen`), Picture (`shader`), Bezel (`bezel`)
+  and Screen shape (`wide`). A file it creates holds `created_by =
+  recomplauncher`, so the player takes it for a new install. Every tile says it
+  opens the game itself: a tile's start asks nothing ([First
+  look](#first-look)).
 - The player has no update check and writes nothing outside `{data}` under
   the launcher, so `RECOMPLAUNCHER=1` changes nothing.
 - The `games` list comes from the code: `make launcher-json` rewrites it

@@ -65,7 +65,6 @@ fn with_saves<R>(
         saves,
         max_anisotropy: 16,
         temporal_supported: true,
-        has_bezel: true,
         bezel_files: if playing { &files } else { &[] },
         pads,
         frame_name: None,
@@ -221,6 +220,7 @@ fn nothing_on_a_page_is_cut_short() {
 /// Settings with no row on these pages, and why.
 const ELSEWHERE: &[(&str, &str)] = &[
     ("table_black", "no row anywhere: the settings file and --table-black"),
+    ("side_panels", "the Game settings of the games that have them"),
     ("wheel_dead", "Controls' pages"),
     ("wheel_curve", "Controls' pages"),
     ("steer_lock", "Controls' pages"),
@@ -356,6 +356,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     let panels = [
         ("real-esc", From::Game, Panel::Esc, None),
         ("real-esc-network", From::Network, Panel::Esc, None),
+        ("real-help", From::Game, Panel::Help, None),
         ("real-slots", From::Game, Panel::Slots, None),
         ("real-slot-list", From::Game, Panel::Slots, Some(0)),
     ];
@@ -1239,12 +1240,48 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
     assert_eq!((q.buttons.join(" / "), q.safe), ("Change it / Cancel".to_string(), 1));
 }
 
-/// No style is tagged: a new install starts on Arcade original, so none is
-/// "Recommended" over it.
+/// The style is a row like the others: the four styles, and Custom once there
+/// is one.
 #[test]
-fn no_picture_style_is_called_recommended() {
-    let cards = super::style_cards();
-    assert!(cards.iter().all(|c| !c.note.eq_ignore_ascii_case("recommended")));
+fn custom_is_a_style_once_there_is_one() {
+    let game = romset::games::playable("daytona").unwrap();
+    let styles = |preset, mixed| {
+        let s = GameSettings { preset, ..GameSettings::default() };
+        let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
+        let mut pages = Pages { mixed, ..Pages::default() };
+        let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
+        let row = super::row_of(&screen, "preset").expect("the style's row");
+        let Control::Stepper { choices, at } = &row.control else { panic!("{:?}", row.control) };
+        (choices.len(), choices[*at].clone())
+    };
+    assert_eq!(styles(Preset::Original, false), (4, "Arcade original".to_string()));
+    assert_eq!(styles(Preset::Custom, false), (5, "Custom".to_string()));
+    assert_eq!(styles(Preset::Comic, true), (5, "Comic".to_string()));
+}
+
+/// The style's row shows a close-up beside the arcade original; the others,
+/// the whole picture.
+#[test]
+fn the_style_is_shown_close_up_beside_the_original() {
+    let game = romset::games::playable("daytona").unwrap();
+    let close = |preset, focused: &str, drawn: bool| {
+        let s = GameSettings { preset, ..GameSettings::default() };
+        let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
+        let texture = egui::TextureId::User(1);
+        let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        let live = drawn.then_some(Live { texture, uv, aspect: 4.0 / 3.0 });
+        let focused = Some(focused.to_string());
+        let mut pages = Pages { has_game: true, shown_game: Some("Daytona USA"), live, focused, ..Pages::default() };
+        let (screen, _) = build(&mut pages, &scene, (Section::Picture, None));
+        let Layout::Page(page) = screen.layout else { panic!("a page") };
+        let p = page.preview.expect("a picture");
+        (p.close.map(|c| c.join("/")), p.caption)
+    };
+    let said = "Daytona USA, with these settings".to_string();
+    assert_eq!(close(Preset::Comic, "preset", true), (Some("Arcade original/Comic".into()), said.clone()));
+    assert_eq!(close(Preset::Original, "preset", true), (Some("Arcade original/".into()), said.clone()));
+    assert_eq!(close(Preset::Comic, "shader", true), (None, said));
+    assert_eq!(close(Preset::Comic, "preset", false), (None, "Starting Daytona USA".to_string()));
 }
 
 /// A one-player game gets to the Players screen for its rumble only: over the
@@ -1293,6 +1330,22 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
     assert!(page.groups.iter().any(|g| g.title.as_deref() == Some("Sound")), "the sheet's names for them");
     let over = Scene { from: From::Game, ..scene };
     with_view(&over, |view| assert!(!beside::applies(view)));
+}
+
+/// Side panels are in the Game settings of the game that has them only, and
+/// can be turned on again from the 4:3 picture that Off leaves.
+#[test]
+fn the_side_panels_row_is_only_for_games_with_panels() {
+    let shown = |id: &str, from: From, on: bool| {
+        let game = romset::games::playable(id).unwrap();
+        let mut s = GameSettings { side_panels: on, ..Default::default() };
+        s.set("wide", if on { "true" } else { "false" });
+        let scene = Scene { from, game, s, own: [false; KEYS.len()], inherit: None };
+        let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
+        wired.iter().any(|w| w.id == "side_panels")
+    };
+    assert!(shown("bel", From::Game, true) && shown("bel", From::Game, false));
+    assert!(!shown("bel", From::Launcher, true) && !shown("daytona", From::Game, true));
 }
 
 /// The trigger flash's row is in the Game settings of the games that have a

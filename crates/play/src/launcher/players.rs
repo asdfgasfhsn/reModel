@@ -434,7 +434,7 @@ pub fn sample(n: usize, holders: &[Option<(&str, &str)>], moving: Option<usize>)
                 seats.join_keyboard_at(i, seats::MAX);
             }
             Some((name, detail)) => {
-                let key = seats::PadKey { name: name.to_string(), uuid: format!("u{i}") };
+                let key = seats::PadKey { name: name.to_string(), uuid: format!("u{i}"), place: None };
                 seats.sight(i as u32, key, detail.to_string());
                 seats.join_pad(i as u32, seats::MAX);
                 if let Some(at) = seats.seat_of(Who::Pad(i as u32)) {
@@ -532,7 +532,7 @@ mod tests {
         }
 
         fn pad(&mut self, id: u32, name: &str) {
-            let key = seats::PadKey { name: name.to_string(), uuid: format!("u{id}") };
+            let key = seats::PadKey { name: name.to_string(), uuid: format!("u{id}"), place: None };
             self.seats.sight(id, key, "Wired".to_string());
         }
 
@@ -559,7 +559,11 @@ mod tests {
         let mut seats = Seats::<u32>::default();
         seats.leave(0);
         for (k, &i) in held.iter().enumerate() {
-            seats.sight(k as u32, seats::PadKey { name: "Pad".into(), uuid: format!("u{k}") }, "Wired".into());
+            seats.sight(
+                k as u32,
+                seats::PadKey { name: "Pad".into(), uuid: format!("u{k}"), place: None },
+                "Wired".into(),
+            );
             seats.join_pad(k as u32, seats::MAX);
             let at = seats.seat_of(Who::Pad(k as u32)).unwrap();
             seats.move_seat(at, i, seats::MAX);

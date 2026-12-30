@@ -25,7 +25,8 @@ pub static SCHAMP: Game = Game {
     input_lag: 0,
     run_ahead_max: 1,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // Its wipe between matches, and the cards it closes to.
+    hud_element_windows: &[crate::HUD_FLAT_SIDES],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

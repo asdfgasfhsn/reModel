@@ -1,8 +1,8 @@
 # Bezels
 
 Cabinet-style artwork drawn beside a game's 4:3 picture when the window is
-wider than it, in the native player (`docs/bezels.md`) and the browser
-(`docs/web.md`), one per ROM set. Each suits its game's theme, like its
+wider than it, in the browser (`docs/web.md`), one per ROM set. The native
+player uses the frames in `frames/` instead (`docs/bezels.md`). Each suits its game's theme, like its
 poster (`assets/posters/README.md`), in the same series look.
 
 **Format.** WebP, 1080 pixels tall: a plain black 1440x1080 middle, where
@@ -10,7 +10,6 @@ the picture goes (it covers it), between two side panels about 275 pixels
 wide, so each is about 1990x1080 (a little wider than 16:9). The art is
 scaled to the picture's height and centred on it; a wider window shows
 black beyond it, and a window 4:3 or taller has no room for it. The
-player embeds every file here at build time (`crates/play/build.rs`); the
 browser build copies them to `out/web/bezels/` and `games.json` names each
 game's (`remodel web-index`). Adding a game's bezel is adding its file.
 
@@ -86,41 +85,50 @@ Themes:
 
 ## Built-in frames (`frames/`)
 
-Five full frames, each a 1672x941 WebP with a see-through window and a `.txt`
+Eleven full frames, each a WebP (1672x941; reModel, Summit, Sunburst, Zap, Candy, Thunder, `kind-driving` and `topskatr` 2560 wide) with a see-through window and a `.txt`
 sidecar of the same name (lamps, bindings, lighting; format in
 docs/bezels-reference.md): `topskatr` (Top Skater), `rchase2` (Rail Chase
-2), `vf2` (Virtua Fighter 2), and `kind-driving` and `kind-gun` for every
-driving and light-gun cabinet. `crates/play/build.rs` embeds them; they are
-tried after the player's own files and before the side strips
-(docs/bezels-reference.md, "Which frame is used"). About 1.3 MB in all.
+2), `vf2` (Virtua Fighter 2), `kind-driving` and `kind-gun` for every
+driving and light-gun cabinet, `remodel` for every other game (`sunburst` in the Three inks look), and `summit`, `zap`, `candy` and `thunder` for any game, used
+only when picked. A `.webp` there with no `.txt` is a picture a sidecar names
+(a lit panel, a sticker, the grille beside the frame). `crates/play/build.rs` embeds them; they are
+tried after the player's own files
+(docs/bezels-reference.md, "Which frame is used"). About 4.4 MB in all.
 Frames only: nothing from the games is in them. The sidecars were written
 by a script from recipes that are not kept and hand-tuned since; the `.txt`
 files are the source.
 
-**Provenance.** The art is original, made with the Codex CLI's image
+**Provenance.** reModel's and Summit's prompts and edits are in
+[remodel-summit.md](remodel-summit.md), Sunburst's and Zap's in [sunburst-zap.md](sunburst-zap.md). Candy and Thunder's prompts and edits are in
+[candy-thunder.md](candy-thunder.md). The rest of the art is original too, made with the Codex CLI's image
 generation (`codex exec`, 1672x941) from the prompts below, with the black
-screen opening cut to see-through. Top Skater's art was then re-made with
-OpenAI `gpt-image-2.5-sunburst` image edits: the frame was put in the middle
-of a wider canvas with its sides masked, the model redrew the whole image
-and extended it sideways, and the middle 1672x941 of the result is the art
-(the extended sides are not used). That edit's prompt is last.
+screen opening cut to see-through.
+
+`kind-driving` and `topskatr` were drawn again for 0.30.0, from the first
+ones as layout references, with the sky and the screen opening in flat magenta
+(`#ff00ff`): the art is cut by that colour, so its edges are clean and only the
+open sky is see-through. Draw new frames that way. Their lights are dark in the art, and each has a
+picture of its own lenses lit (`NAME-LIGHT.webp`), shown by the light's bind. (One white stripe of the racing kerb was copied into its
+longest red one.) The `NAME-light.webp` pictures are the frames'
+light masks (docs/bezels-reference.md, "Bezel lighting"), made from the art by
+colour and shape.
 
 Each prompt asked for "no text, letters, numbers, logos, brand
 marks, signage, stickers with writing, or recognisable characters or people
 anywhere" (the Virtua Fighter 2 prompt asks for the faceless crowd
 instead of "or people"; the reasons are in the Rules above).
 
-`kind-driving` (art `drv-gantry2`):
+`kind-driving`:
 
-> Wide 16:9 image, 1672x941: a race-control gantry over a night pit lane, built around a giant video screen, stylised realistic illustration. In the upper middle is the screen opening: a 4:3 rectangle with slightly rounded corners, exactly 54 percent of the image width and 72 percent of the image height, horizontally centred, its top edge 5 percent below the image top; it is filled with plain flat pure black and is completely empty. The opening is framed by a heavy steel gantry of bolted girders with a red and white chequered pattern band along its lower edge. Left and right of the screen two tall lattice towers rise to the image's top corners, each carrying a rectangular light bank of six round lamps, all switched off and dark; at the top of each tower, a wide round unlit amber beacon lamp with a chrome ring. Between the towers and the image edges the night sky is plain flat pure black, with a few steel guard rails and the dark silhouettes of grandstand roofs in the lower third. Across the bottom band is a dark brushed steel race-control dashboard console seen from the front and slightly above, with a thick red and white kerb stripe along its top edge: in the exact centre one very large round arcade start button, switched off, with a smoked translucent cap in a chrome ring; to the left of it a row of exactly four identical rounded-rectangle push buttons side by side, each about 80 pixels wide, switched off, with smoked translucent caps and chrome bezels, spaced evenly; to the right of the centre button a plain dark steel panel with two speaker grilles. Absolutely no text, letters, numbers, logos, brand marks, signage, stickers with writing, or recognisable characters or people anywhere. Original design, not based on any existing game, cabinet, film or product. Seen perfectly straight on, flat, symmetrical, no perspective tilt, filling the whole image edge to edge, crisp and detailed, moody low-key lighting.
+> Use ref.png in the current directory as the layout reference for image generation. Redraw it from scratch as a cleaner, better built bezel for an arcade racing game, 1672x941, wide 16:9, perfectly straight on, symmetrical, photorealistic product render, same night pit lane mood. KEY COLOUR: the open sky at both sides and the whole screen opening are one completely flat pure magenta #FF00FF, no gradient, no glow, no haze, no magenta light on any object. Everything else is a solid opaque object with a crisp clean edge against the magenta. No magenta seen through small gaps anywhere. SCREEN OPENING: rectangle from 23% to 77% of the width and 5% to 77% of the height, square corners. KEEP from the reference, same positions and sizes: two amber beacon lamps at the top left and top right; two traffic light panels with six round unlit lamps each in 2 columns and 3 rows; the red and white chequered strip under the screen; the dark steel dashboard along the bottom with a red and white kerb along its top edge, four square unlit buttons at the left, one big round unlit button in the centre, two round speaker grilles at the right. CHANGE: no lattice, no truss, no open scaffolding, no crossed braces. The screen frame is one solid slim machined gunmetal frame with bevelled edges and a few flush bolts. Each traffic light panel and beacon stands on one solid sculpted pylon like a modern pit wall start-light gantry post: smooth painted dark graphite steel with a carbon fibre inlay and one slim vertical inset strip of frosted unlit light diffuser, clear of the screen frame with open flat magenta sky between pylon and frame. Behind them low in the picture, simple solid dark silhouettes of a grandstand roof and tyre barrier with a clean top edge. The middle parts of the screen frame top bar and of the dashboard between the buttons are plain, so they can be stretched sideways. All lamps switched off. No text, letters, numbers, logos, brands or people.
 
 `kind-gun` (art `gun-booth2`):
 
 > Wide 16:9 image, 1672x941: a shooting gallery booth at night, built around a giant screen, stylised realistic illustration. In the upper middle is the screen opening: a 4:3 rectangle with slightly rounded corners, exactly 54 percent of the image width and 72 percent of the image height, horizontally centred, its top edge 5 percent below the image top; it is filled with plain flat pure black and is completely empty. The opening is framed by a heavy steel frame with a row of ten round unlit bulbs along its top beam, each in a chrome ring, switched off. Left and right of the screen, red-painted steel panels on the left and blue-painted steel panels on the right (deep colours, riveted, plain, no markings) rise towards the image edges, each with a vertical unlit light strip down its inner edge; behind and beside them the night is plain flat pure black. Across the bottom band is a dark counter of brushed steel with two stations mirrored left and right: each a black pistol-shaped light gun lying in a holster cradle (red grip at the left, blue grip at the right), a large round unlit lens beside it (red left, blue right) and a wide unlit rectangular lamp panel above it (red left, blue right); in the centre two small round unlit start buttons side by side. Absolutely no text, letters, numbers, logos, brand marks, signage, stickers with writing, or recognisable characters or people anywhere. Original design, not based on any existing game, cabinet, film or product. Seen perfectly straight on, flat, symmetrical, no perspective tilt, filling the whole image edge to edge, crisp and detailed, moody low-key lighting.
 
-`topskatr` (art `ts-c`):
+`topskatr`:
 
-> Wide 16:9 image, 1672x941: a neon-lit skate bowl at night built around a giant outdoor video screen, stylised realistic illustration. In the upper middle is the screen opening: a 4:3 rectangle with slightly rounded corners, exactly 54 percent of the image width and 72 percent of the image height, horizontally centred, its top edge 5 percent below the image top; it is filled with plain flat pure black and is completely empty. The opening is framed by a thick steel truss with bolts and, along the top beam, a row of seven small round unlit lamp lenses. Left and right of the screen, curved concrete bowl walls with steel coping sweep up towards the image edges, with graffiti-free teal and orange paint stripes, and a high chain-link fence behind them. A tall floodlight mast stands in each top corner with a big cluster of six round lamp heads, all switched off and dark, and a small red round warning beacon on top, switched off. Everything behind the bowl walls, fence and masts (the night sky) is plain flat pure black. Across the bottom band is a smooth concrete deck with a rounded steel coping edge along the very bottom; in its bottom centre one skateboard with black grip tape lying horizontally seen from directly above, about 33 percent of the image width, and on the deck either side of it big round unlit button lamps in chunky steel rings about 70 pixels wide: one amber to the left, one white and one amber to the right. Absolutely no text, letters, numbers, logos, brand marks, signage, stickers with writing, or recognisable characters or people anywhere. Original design, not based on any existing game, cabinet, film or product. Seen perfectly straight on, flat, symmetrical, no perspective tilt, filling the whole image edge to edge, crisp and detailed, moody low-key lighting.
+> Use ref.png in the current directory as the layout reference for image generation. Redraw it from scratch as a cleaner, better built bezel for an arcade skateboarding game, 1672x941, wide 16:9, perfectly straight on, symmetrical, photorealistic render, 1990s skate park at dusk, teal light from the left and orange light from the right as in the reference. KEY COLOUR: the open sky at both sides and the whole screen opening are one completely flat pure magenta #FF00FF, no gradient, no glow, no haze, no magenta light on any object. Everything else is a solid opaque object with a crisp clean edge against the magenta. No magenta seen through small gaps anywhere. SCREEN OPENING: rectangle from 23% to 77% of the width and 5% to 77% of the height, square corners. KEEP from the reference, same positions and sizes: the two floodlight heads with six round unlit lamps each (3 columns, 2 rows), a small red lamp on top, each on one round pole; the curved half-pipe ramps at both sides in worn teal and orange stripes with a bright steel coping rail; the polished concrete floor along the bottom with one square amber lamp at the left, a skateboard deck seen from above in the centre, one square white lamp and one square amber lamp at the right; seven small round unlit bulbs along the top bar. CHANGE: no lattice, no truss, no open scaffolding, no chain-link fence. The screen frame is one solid slim frame of thick weathered skate-park plywood edged with painted steel channel, covered with worn original abstract stickers and paint scuffs, few and small, with bolts at the corners. On top of each ramp, in place of the fence, a simple plain steel safety rail of two horizontal round tubes with a few posts, large clean open gaps. Clear flat magenta sky between floodlight poles and the screen frame. The middle parts of the frame's top bar and of the floor between the lamps are plain, so they can be stretched sideways. All lamps switched off. No text, letters, numbers, logos, brands or people.
 
 `rchase2` (art `rchase2-cart`):
 
@@ -130,10 +138,6 @@ instead of "or people"; the reasons are in the Rules above).
 
 > Wide 16:9 image, 1672x941: a martial arts tournament arena at night built around a giant hanging video screen, stylised realistic illustration. In the upper middle is the screen opening: a 4:3 rectangle with slightly rounded corners, exactly 54 percent of the image width and 72 percent of the image height, horizontally centred, its top edge 5 percent below the image top; it is filled with plain flat pure black and is completely empty. The opening is framed by a heavy dark steel truss frame with bolts, hung on chains from above. To the left and right of the screen, tiered grandstands rise towards the image edges filled with an anonymous crowd drawn only as simple faceless dark silhouettes with a faint rim light, some with raised arms; the left grandstand has plain blue cloth banners hanging above it and the right grandstand has plain red cloth banners, with no symbols. In each top corner hangs a rig of four round stage spotlights, all switched off and dark. Everything behind the crowd and rigs is plain flat pure black. Across the bottom band is the edge of a raised square stone fighting stage seen from the front: a slab of pale carved stone tiles with a simple geometric border, and at its left and right ends a short wooden corner post each topped with an unlit round paper lantern, blue on the left and red on the right; in the bottom centre of the stage edge, a round bronze gong disc, unlit. Absolutely no text, letters, numbers, logos, brand marks, signage, stickers with writing, or recognisable characters anywhere. Original design, not based on any existing game, cabinet, film or product. Seen perfectly straight on, flat, symmetrical, no perspective tilt, filling the whole image edge to edge, crisp and detailed, moody low-key lighting.
 
-Top Skater's outpaint edit (`gpt-image-2.5-sunburst`, the masked sides of a wider canvas):
-
-> Outpaint the transparent (masked) areas at the far left and far right of this 21:9 image, continuing the existing illustration outward seamlessly so the whole image reads as one wider picture. The existing middle is a neon-lit night skate bowl around a giant outdoor video screen on a steel truss, floodlight masts, chain-link fence, teal and orange striped concrete ramps with rounded steel coping, and a concrete deck with a skateboard and button lamps. Continue the quarter-pipe ramp walls curving up with the same stripes, the steel coping meeting the existing coping at exactly the same height and thickness at the join, the chain-link fence behind them at the same height and scale, and the concrete deck with its rounded steel coping edge along the bottom, level with the existing one. Match perspective, lighting, colour, grain and detail exactly at the joins. The sky above the fence is plain flat pure black. No new masts, lamps, screens or focal objects; no text, letters, numbers, logos, signage or people.
-
 A player's own frames and covers
-(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence over the built-in frames and strips;
+(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence over the built-in frames;
 see docs/bezels.md and docs/bezels-reference.md ("What is drawn").

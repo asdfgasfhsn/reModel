@@ -1,0 +1,5 @@
+# Daytona USA (Deluxe '93): the clock is Daytona USA's, the speed at another address. Read on coin-start with the gas
+# held (2026-12-28). Left out: the place (not found) and the lamps (output register 15 reads differently here).
+game.speed|0x504E18:w|360|The one word in work RAM that follows the parent's speed at 12 frames of the race; against it over frames 2300 to 7700, correlation 0.99, 287 at the start and 318 at the top as there
+game.time_left|0x5010D0:w|0 3200|The clock in frames, as in daytona.txt: the same values at the same frames
+gate|0x5010D0:w|ge 1 le 0xFFFE|The clock running, as in daytona.txt

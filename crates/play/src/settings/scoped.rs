@@ -4,7 +4,7 @@
 //!
 //! [`Settings::chain`] and [`Settings::places`] go through every game: they
 //! are for opening a list, not for every frame.
-#![allow(dead_code)]
+#![cfg_attr(not(test), allow(dead_code))]
 
 use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PICTURE_KEYS, PRESET_KEYS};
 use crate::joy::devices::{remove_whole, write_whole};
@@ -865,7 +865,8 @@ mod tests {
         let was = s.resolve("daytona");
         let r = s.save_at(DAYTONA, Scope::Default, &["aa"], &with(&[("aa", "8")]), true).unwrap();
         assert_eq!(text(&d, "daytona/settings.txt"), "# mine\nsfx_db = 4\n");
-        assert_eq!(text(&d, "play-settings.txt"), "rom = x\naa = 8\n");
+        let saved = concat!("rom = x\naa = 8\nwritten_by = ", env!("CARGO_PKG_VERSION"), "\n");
+        assert_eq!(text(&d, "play-settings.txt"), saved);
         assert_eq!((s.resolve("daytona").0.get("aa"), r.hidden.len()), ("8".into(), 0));
         s.undo(&r).unwrap();
         assert_eq!(s.resolve("daytona"), was);

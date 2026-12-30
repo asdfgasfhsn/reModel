@@ -179,9 +179,20 @@ impl Atlas {
     }
 }
 
+/// Where the pictures a sidecar names are: in the frame's folder, or built into the player.
+#[derive(Clone, Copy)]
+enum Beside<'a> {
+    Dir(&'a Path),
+    BuiltIn,
+}
+
 /// A wing or marquee picture from `dir` (`bezel::frame::load_extra`), as a texture.
-fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
-    let (pic, decoded) = bezel::frame::load_extra(dir, name, shape).map_err(|e| eprintln!("bezel: {e}")).ok()?;
+fn load_pic(from: Beside, name: &str, shape: [f32; 2]) -> Option<Tex> {
+    let pic = match from {
+        Beside::Dir(dir) => bezel::frame::load_extra(dir, name, shape),
+        Beside::BuiltIn => built_in_picture(name).and_then(|b| bezel::frame::load_extra_bytes(name, b, shape)),
+    };
+    let (pic, decoded) = pic.map_err(|e| eprintln!("bezel: {e}")).ok()?;
     let mut t = Tex::from_rgba(pic.size, &pic.rgba);
     if pic.size != [decoded[0] as usize, decoded[1] as usize] {
         t.decoded = decoded;
@@ -194,52 +205,36 @@ impl Extras {
     /// `wide` says (the player's Side fill may ask for Wings; `wide` only sets
     /// the Auto default). Each is scaled down once to a small size. A wing or
     /// marquee that cannot be read is logged and left out.
-    fn load(dir: &Path, side: &Sidecar) -> Extras {
+    fn load(from: Beside, side: &Sidecar) -> Extras {
         let wings = [0, 1].map(|i| {
-            side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left, w.seamless)))
+            side.wings[i].as_ref().and_then(|w| Some((load_pic(from, &w.file, WING_SHAPE)?, w.inner_left, w.seamless)))
         });
         Extras {
             wings,
-            marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)),
-            images: Extras::load_images(dir, side),
+            marquee: side.marquee.as_deref().and_then(|m| load_pic(from, m, MARQUEE_SHAPE)),
+            images: Extras::load_images(from, side),
         }
     }
 
     /// The sidecar's `image` files, each scaled down once to `IMAGE_SIDE`
     /// (alpha kept) and packed; one that cannot be read is logged and not
     /// drawn.
-    fn load_images(dir: &Path, side: &Sidecar) -> Option<Atlas> {
+    fn load_images(from: Beside, side: &Sidecar) -> Option<Atlas> {
         let pics: Vec<_> = side
             .spec
             .images
             .iter()
             .map(|im| {
-                bezel::frame::load_image(&dir.join(&im.file))
-                    .map_err(|e| eprintln!("bezel: image {} ({}): {e}", im.name, im.file))
-                    .ok()
+                let pic = match from {
+                    Beside::Dir(dir) => bezel::frame::load_image(&dir.join(&im.file)),
+                    Beside::BuiltIn => built_in_picture(&im.file).and_then(bezel::frame::load_image_bytes),
+                };
+                pic.map_err(|e| eprintln!("bezel: image {} ({}): {e}", im.name, im.file)).ok()
             })
             .collect();
         Atlas::pack(side.spec.images.iter().map(|i| i.name.clone()).collect(), &pics)
     }
 }
-
-/// A picture made elsewhere (the built-in strips): premultiplied RGBA, and a
-/// number that changes whenever the pixels do (the surround pass uploads on change).
-#[derive(Clone)]
-pub struct Image {
-    pub id: u64,
-    pub pixels: std::sync::Arc<egui::ColorImage>,
-}
-
-impl Image {
-    /// An image of pixels, with its own id.
-    pub fn fresh(pixels: std::sync::Arc<egui::ColorImage>) -> Image {
-        let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Image { id, pixels }
-    }
-}
-
-static IMAGE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// How a frame is drawn in a window: the fit, and the picture's aspect.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -505,15 +500,50 @@ pub fn pick_ok(pick: &str) -> bool {
 }
 
 /// The built-in frames that apply to `game`, in lookup order (the same scopes as the player's
-/// files: its set, its parent, its kind, its board, the default).
+/// files: its set, its parent, its kind, its board, the default). None for a game with side
+/// panels, whose own border is its bezel.
 fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
     let mut out = Vec::new();
+    if model2::panels::has(game.id) {
+        return out;
+    }
     for stem in bezel::frame::stems(game) {
         if let Some(f) = FRAMES.iter().find(|f| f.0 == stem) {
             out.push(f.0);
         }
     }
     out
+}
+
+/// The frame Auto takes in `look` for `game`, which has none of its own or of its kind. None for
+/// a game with a frame, or with its own border.
+pub fn stand_in(game: &romset::scopes::GameKey, look: crate::look::Look) -> Option<&'static str> {
+    let name = match look {
+        crate::look::Look::ThreeInks => "sunburst",
+        _ => "remodel",
+    };
+    (!model2::panels::has(game.id) && built_in_for(game).is_empty()).then_some(name)
+}
+
+/// Whether the built-in frame `name` fits any game: its name is no scope's, so every game
+/// lists it and Auto takes it only as a [`stand_in`].
+fn for_any_game(name: &str) -> bool {
+    bezel::names::classify(name) == bezel::names::NameKind::Unknown
+}
+
+/// The built-in frames that fit any game, as the menu lists them (after the game's own).
+pub fn any_game() -> impl Iterator<Item = String> {
+    FRAMES.iter().filter(|f| for_any_game(f.0)).map(|f| format!("{BUILT_IN}{}", f.0))
+}
+
+/// Whether `file`, a name in the menu's list, fits any game (Auto takes it only as a [`stand_in`]).
+pub fn pick_only(file: &str) -> bool {
+    file.strip_prefix(BUILT_IN).is_some_and(for_any_game)
+}
+
+/// The bytes of a picture a built-in frame's sidecar names.
+fn built_in_picture(file: &str) -> Result<&'static [u8], String> {
+    PICTURES.iter().find(|p| p.0 == file).map(|p| p.1).ok_or_else(|| format!("{file}: no built-in picture"))
 }
 
 /// A built-in frame loaded: its name in the menu is `built-in: NAME`.
@@ -524,44 +554,9 @@ fn load_built_in(name: &str) -> Result<Frame, String> {
     for n in notes {
         eprintln!("bezel: {shown}: {n}");
     }
-    Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
-}
-
-/// What the Three inks frame of a kind of game is called.
-pub fn ink_name(kind: romset::Kind) -> String {
-    let what = match kind {
-        romset::Kind::Racing => "driving",
-        romset::Kind::Fighting => "fighting",
-        romset::Kind::Shooting => "gun",
-        romset::Kind::Sports => "sport",
-    };
-    format!("{BUILT_IN}three inks {what}")
-}
-
-/// The Three inks frame for `game`: its kind of cabinet's, drawn here in the
-/// look's inks (`ink_bezel`), with no lamps and no live lighting.
-fn ink_frame(game: &romset::scopes::GameKey) -> Option<Frame> {
-    let kind = romset::games::find(game.id).ok()?.kind;
-    let pal = crate::look::Look::ThreeInks.palette();
-    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
-    let inks = crate::ink_bezel::Inks {
-        paper: rgb(pal.ground),
-        navy: rgb(pal.floor),
-        red: rgb(pal.floor_2),
-        yellow: rgb(pal.floor_line),
-    };
-    let art = crate::ink_bezel::paint(kind, inks);
-    let name = ink_name(kind);
-    let text = "lighting = off\nwide = wings\nwing = both side.png seamless\n";
-    let (sidecar, _) = Sidecar::parse(text);
-    let wings = [0, 1].map(|i| {
-        let w = sidecar.wings[i].as_ref()?;
-        Some((Tex::from_rgba(art.wing_size, &art.wing), w.inner_left, w.seamless))
-    });
-    let art = bezel::frame::from_pixels(&name, art.size, art.rgba, Some(art.window))
-        .map_err(|e| eprintln!("bezel: {name}: {e}"))
-        .ok()?;
-    Some(Frame::new(name, art, sidecar, Extras { wings, ..Extras::default() }, None))
+    let extras = Extras::load(Beside::BuiltIn, &sidecar);
+    let mask = load_light_mask(Beside::BuiltIn, &sidecar, &art);
+    Ok(Frame::new(shown, art, sidecar, extras, mask))
 }
 
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
@@ -583,14 +578,14 @@ fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<Path
 
 /// The frame for `game`: the player's pick (a file name in `dir`, or a built-in
 /// frame's name, "" for none), else the first usable file `files` finds in
-/// `dir`, else the first built-in frame that applies to the game (same scopes).
+/// `dir`, else the first built-in frame that applies to the game (same scopes), else its
+/// [`stand_in`].
 /// Files that cannot be frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<Frame> {
     lookup_in(dir, game, pick, crate::look::chosen())
 }
 
-/// [`lookup`] in `look`: a look's own frames stand in for the built-in ones
-/// where the player has chosen none (a pick or a file of theirs always wins).
+/// [`lookup`] in `look`, which decides the [`stand_in`].
 fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate::look::Look) -> Option<Frame> {
     // A pick of a built-in frame: used if it loads, else the automatic choice.
     if let Some(name) = pick.strip_prefix(BUILT_IN) {
@@ -608,17 +603,12 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Ok((art, sidecar)) => {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 eprintln!("bezel: {} uses {name}", game.id);
-                let extras = Extras::load(p.parent().unwrap_or(Path::new(".")), &sidecar);
-                let gloss = load_gloss(&p, &sidecar, &art);
-                return Some(Frame::new(name, art, sidecar, extras, gloss));
+                let beside = Beside::Dir(p.parent().unwrap_or(Path::new(".")));
+                let extras = Extras::load(beside, &sidecar);
+                let mask = load_light_mask(beside, &sidecar, &art);
+                return Some(Frame::new(name, art, sidecar, extras, mask));
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
-        }
-    }
-    if look == crate::look::Look::ThreeInks {
-        if let Some(f) = ink_frame(game) {
-            eprintln!("bezel: {} uses {}", game.id, f.name);
-            return Some(f);
         }
     }
     for name in built_in_for(game) {
@@ -630,7 +620,16 @@ fn lookup_in(dir: &Path, game: &romset::scopes::GameKey, pick: &str, look: crate
             Err(e) => eprintln!("bezel: skipped built-in {name}: {e}"),
         }
     }
-    None
+    match load_built_in(stand_in(game, look)?) {
+        Ok(f) => {
+            eprintln!("bezel: {} uses {}", game.id, f.name);
+            Some(f)
+        }
+        Err(e) => {
+            eprintln!("bezel: {e}");
+            None
+        }
+    }
 }
 
 impl Frame {
@@ -645,15 +644,18 @@ impl Frame {
     }
 }
 
-/// The sidecar's gloss mask beside the frame at `frame`, as the texture the
+/// The sidecar's light mask from `beside` the frame, as the texture the
 /// shader reads (the mask's luma times the art's alpha, and that alpha), the
 /// art's size so it follows the art's placement. Problems are logged and the
 /// mask is dropped.
-fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Tex> {
-    let name = side.gloss.as_ref()?;
-    let path = frame.with_file_name(name);
-    let bytes = std::fs::read(&path).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
-    let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
+fn load_light_mask(beside: Beside, side: &Sidecar, art: &Art) -> Option<Tex> {
+    let name = side.light_mask.as_ref()?;
+    let bytes = match beside {
+        Beside::Dir(dir) => std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}")),
+        Beside::BuiltIn => built_in_picture(name).map(|b| b.to_vec()),
+    };
+    let pic = bytes.and_then(|b| crate::art::decode_file(&b).map_err(|e| format!("{name}: {e}")));
+    let pic = pic.map_err(|e| eprintln!("bezel: light mask {e}")).ok()?;
     if pic.size[0] == 0 || pic.size[1] == 0 || pic.size[0] * pic.size[1] * 4 != pic.rgba.len() {
         return None;
     }
@@ -661,7 +663,7 @@ fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Tex> {
     let rgba = if pic.size == art.size { pic.rgba } else { resample(&pic.rgba, pic.size, art.size) };
     let mut out = Vec::with_capacity(rgba.len());
     for (m, a) in rgba.as_chunks::<4>().0.iter().zip(art.rgba.as_chunks::<4>().0) {
-        // The mask's luma where it is opaque (a see-through mask pixel is not glossy).
+        // The mask's luma where it is opaque (a see-through mask pixel takes no light).
         let l = (0.299 * m[0] as f32 + 0.587 * m[1] as f32 + 0.114 * m[2] as f32) * (m[3] as f32 / 255.0);
         let l = l.round().clamp(0.0, 255.0) as u8;
         out.extend_from_slice(&[l, l, l, a[3]]);
@@ -676,13 +678,14 @@ pub fn dir() -> PathBuf {
 
 /// The frames the menu lists for `game`: the player's files that apply and can
 /// be frames by their type (a JPEG cannot), then the built-in frames that apply
-/// (`built-in: NAME`).
+/// (`built-in: NAME`), then those that fit any game.
 pub fn listed(dir: &Path, game: &romset::scopes::GameKey) -> Vec<String> {
     files(dir, game)
         .iter()
         .filter(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg")))
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .chain(built_in_for(game).into_iter().map(|n| format!("{BUILT_IN}{n}")))
+        .chain(any_game())
         .collect()
 }
 
@@ -1205,7 +1208,7 @@ pub(crate) mod testkit {
             marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
             images: None,
         };
-        let gloss = sidecar.gloss.as_ref().map(|_| {
+        let gloss = sidecar.light_mask.as_ref().map(|_| {
             let mut rgba = Vec::with_capacity(art.rgba.len());
             for (i, a) in art.rgba.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % art.size[0], i / art.size[0]);
@@ -1239,21 +1242,28 @@ mod tests {
         Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
     }
 
-    /// Every kind of game has an ink frame with both its side panels, the
-    /// look's own; a file of the player's still wins.
+    /// A `window` line cuts the corners square, over art whose opening is round.
     #[test]
-    fn three_inks_frames_are_the_looks_own() {
+    fn the_cabinets_for_any_game_keep_their_round_corners() {
+        for name in ["remodel", "summit", "sunburst", "zap"] {
+            let f = load_built_in(name).unwrap();
+            assert!(f.art.win.r > 20.0, "{name}: {}", f.art.win.r);
+        }
+    }
+
+    /// The look decides the frame of a game that has none, and no other.
+    #[test]
+    fn each_look_has_its_default_frame() {
         let none = std::path::Path::new("no-bezels-here");
-        for (id, what) in [("daytona", "driving"), ("vf2", "fighting"), ("vcop", "gun"), ("waverunr", "driving")] {
+        let name = |id: &str, look| {
             let key = romset::scopes::GameKey::of(romset::games::find(id).unwrap());
-            let f = lookup_in(none, &key, "", crate::look::Look::ThreeInks).unwrap();
-            assert!(f.name.contains("three inks") && f.has_wings(), "{id}: {}", f.name);
-            assert_eq!(f.sidecar.lighting, Some(Lighting::Off), "{id}");
-            if id != "waverunr" {
-                assert!(f.name.ends_with(what), "{id}: {}", f.name);
-            }
-            let default = lookup_in(none, &key, "", crate::look::Look::Default).map(|f| f.name);
-            assert_ne!(Some(f.name), default, "{id}");
+            lookup_in(none, &key, "", look).map(|f| f.name)
+        };
+        use crate::look::Look;
+        assert_eq!(name("waverunr", Look::Default).unwrap(), "built-in: remodel");
+        assert_eq!(name("waverunr", Look::ThreeInks).unwrap(), "built-in: sunburst");
+        for id in ["daytona", "topskatr", "bel"] {
+            assert_eq!(name(id, Look::ThreeInks), name(id, Look::Default), "{id}");
         }
     }
 
@@ -2002,7 +2012,7 @@ mod tests {
         let (s, _) = Sidecar::parse(
             "image = a big.png 0,0,10,10\nimage = b missing.png 0,0,10,10\nimage = c small.png 0,0,10,10\nimage = d bad.png 0,0,10,10\n",
         );
-        let atlas = Extras::load_images(&d, &s).expect("two pictures");
+        let atlas = Extras::load_images(Beside::Dir(&d), &s).expect("two pictures");
         // `big` is scaled to 1024 a side at most, its alpha kept; the unreadable ones have no rectangle.
         assert_eq!(atlas.rects[0][2..], [1024.0, 256.0]);
         assert_eq!(atlas.rects[1], [0.0; 4]);
@@ -2140,25 +2150,25 @@ mod tests {
         let wide = png::encode_rgba(2048, 1, &vec![255u8; 2048 * 4]);
         std::fs::write(d.join("sliver.png"), wide).unwrap();
         std::fs::write(d.join("ok.png"), png::encode_rgba(20, 100, &vec![200u8; 20 * 100 * 4])).unwrap();
-        assert!(load_pic(&d, "sliver.png", WING_SHAPE).is_none());
-        assert!(load_pic(&d, "sliver.png", MARQUEE_SHAPE).is_none(), "wider than 12:1 is no sign");
+        assert!(load_pic(Beside::Dir(&d), "sliver.png", WING_SHAPE).is_none());
+        assert!(load_pic(Beside::Dir(&d), "sliver.png", MARQUEE_SHAPE).is_none(), "wider than 12:1 is no sign");
         std::fs::write(d.join("sign.png"), png::encode_rgba(600, 100, &vec![255u8; 600 * 100 * 4])).unwrap();
-        assert!(load_pic(&d, "sign.png", MARQUEE_SHAPE).is_some());
-        assert!(load_pic(&d, "ok.png", WING_SHAPE).is_some());
-        assert!(load_pic(&d, "ok.png", MARQUEE_SHAPE).is_none());
+        assert!(load_pic(Beside::Dir(&d), "sign.png", MARQUEE_SHAPE).is_some());
+        assert!(load_pic(Beside::Dir(&d), "ok.png", WING_SHAPE).is_some());
+        assert!(load_pic(Beside::Dir(&d), "ok.png", MARQUEE_SHAPE).is_none());
         // Extras are read for whatever `wing` and `marquee` lines there are, `wide` or not.
         let (with, _) = Sidecar::parse("wide = wings\nwing = both ok.png\nmarquee = sign.png\n");
-        let e = Extras::load(&d, &with);
+        let e = Extras::load(Beside::Dir(&d), &with);
         assert!(e.wings[0].is_some() && e.wings[1].is_some() && e.marquee.is_some());
         let (without, _) = Sidecar::parse("wide = dark\nwing = both ok.png\nmarquee = sign.png\n");
-        let e = Extras::load(&d, &without);
+        let e = Extras::load(Beside::Dir(&d), &without);
         assert!(e.wings[0].is_some() && e.wings[1].is_some() && e.marquee.is_some());
         assert_eq!(without.wide, Some(Fill::Dark), "and `wide` still only sets the Auto default");
         let (none, _) = Sidecar::parse("wide = wings\n");
-        let e = Extras::load(&d, &none);
+        let e = Extras::load(Beside::Dir(&d), &none);
         assert!(e.wings.iter().all(|w| w.is_none()) && e.marquee.is_none());
         let (bad, _) = Sidecar::parse("wide = wings\nwing = left sliver.png\n");
-        assert!(Extras::load(&d, &bad).wings.iter().all(|w| w.is_none()));
+        assert!(Extras::load(Beside::Dir(&d), &bad).wings.iter().all(|w| w.is_none()));
         // A panel 8 times as tall as wide on a window with 30 pixels beside the frame draws those
         // 30 columns (its scaled width is far more), and only on the side that has one.
         let wing = Tex::from_rgba([10, 80], &vec![200; 10 * 80 * 4]);
@@ -2365,7 +2375,19 @@ mod tests {
         std::fs::write(d.join("srallyc.jpg"), jpg).unwrap();
         put(&d, "kind-driving.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
-        assert_eq!(listed(&d, game), ["kind-driving.png", "built-in: kind-driving"]);
+        assert_eq!(
+            listed(&d, game),
+            [
+                "kind-driving.png",
+                "built-in: kind-driving",
+                "built-in: candy",
+                "built-in: remodel",
+                "built-in: summit",
+                "built-in: sunburst",
+                "built-in: thunder",
+                "built-in: zap"
+            ]
+        );
         // Without another frame of the player's the JPEG gives none, with a reason (the built-in one serves).
         std::fs::remove_file(d.join("kind-driving.png")).unwrap();
         assert_eq!(lookup(&d, game, "").unwrap().name, "built-in: kind-driving");
@@ -2386,9 +2408,24 @@ mod tests {
     fn built_in_frames_come_after_the_players_files_and_are_listed_and_picked() {
         let key = |id| romset::scopes::GameKey::of(romset::games::find(id).unwrap());
         let names: Vec<_> = FRAMES.iter().map(|f| f.0).collect();
-        assert_eq!(names, ["kind-driving", "kind-gun", "rchase2", "topskatr", "vf2"]);
+        assert_eq!(
+            names,
+            [
+                "candy",
+                "kind-driving",
+                "kind-gun",
+                "rchase2",
+                "remodel",
+                "summit",
+                "sunburst",
+                "thunder",
+                "topskatr",
+                "vf2",
+                "zap"
+            ]
+        );
         let d = dir("built-in");
-        // The set's own beats its kind's; a game with neither has none.
+        // The set's own beats its kind's.
         for (id, want) in [
             ("topskatr", "topskatr"),
             ("rchase2", "rchase2"),
@@ -2402,12 +2439,33 @@ mod tests {
             assert_eq!(f.name, format!("built-in: {want}"), "{id}");
             assert_eq!(listed(&d, &key(id)).first().map(String::as_str), Some(f.name.as_str()), "{id}");
         }
-        assert!(lookup(&d, &key("fvipers"), "").is_none(), "no built-in frame for a game with no scope of one");
-        assert!(listed(&d, &key("fvipers")).is_empty());
+        // One with neither has the default; one with its own border none.
+        for id in ["fvipers", "skytargt", "waverunr", "vstriker"] {
+            assert_eq!(lookup(&d, &key(id), "").unwrap().name, "built-in: remodel", "{id}");
+        }
+        assert!(lookup(&d, &key("bel"), "").is_none());
+        // Those that fit any game are listed last.
+        let any = [
+            "built-in: candy",
+            "built-in: remodel",
+            "built-in: summit",
+            "built-in: sunburst",
+            "built-in: thunder",
+            "built-in: zap",
+        ];
+        assert_eq!(listed(&d, &key("fvipers")), any);
+        assert_eq!(any_game().collect::<Vec<_>>(), any);
+        assert!(any.iter().all(|f| pick_only(f)) && !pick_only("built-in: vf2") && !pick_only("candy.png"));
+        for f in any {
+            assert_eq!(lookup(&d, &key("fvipers"), f).unwrap().name, f);
+        }
         // The player's files beat them, at any scope (the default file beats a set's built-in frame).
         put(&d, "default.png", true);
         assert_eq!(lookup(&d, &key("topskatr"), "").unwrap().name, "default.png");
-        assert_eq!(listed(&d, &key("topskatr")), ["default.png", "built-in: topskatr"]);
+        assert_eq!(
+            listed(&d, &key("topskatr")),
+            ["default.png", "built-in: topskatr", any[0], any[1], any[2], any[3], any[4], any[5]]
+        );
         // A pick of a built-in frame wins over the player's files; one that is not there falls back.
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: topskatr").unwrap().name, "built-in: topskatr");
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: nothing").unwrap().name, "default.png");
@@ -2433,8 +2491,18 @@ mod tests {
             assert_eq!(&on_disk, art, "{name}: embedded art is the file");
             assert_eq!(std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap(), *side);
             let r = bezel::check::check(&dir.join(format!("{name}.webp")), None);
-            assert!(r.errors() == 0 && r.warnings() == 0, "{name}:\n{}", r.render());
-            assert!(load_built_in(name).is_ok(), "{name}");
+            // (A frame for any game is told its name is never looked up: that is meant.)
+            let said = usize::from(for_any_game(name));
+            assert!(r.errors() == 0 && r.warnings() == said, "{name}:\n{}", r.render());
+            // Every picture its sidecar names is built in too.
+            let f = load_built_in(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let side = f.sidecar_for_test();
+            let named = side.spec.images.iter().map(|i| &i.file).chain(side.wings.iter().flatten().map(|w| &w.file));
+            for file in named.chain(&side.marquee) {
+                let on_disk = std::fs::read(dir.join(file)).unwrap();
+                assert_eq!(built_in_picture(file).unwrap(), on_disk, "{name}: {file}");
+            }
+            assert_eq!(f.has_wings(), side.wings.iter().any(|w| w.is_some()), "{name}");
         }
     }
 

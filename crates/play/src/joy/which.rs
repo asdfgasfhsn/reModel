@@ -1,12 +1,17 @@
 //! Which of several units of one model is which.
 //!
-//! Units of a model are told apart only by the order they connected
+//! Units of a model are numbered in the order they connect
 //! (`joy:VID:PID#2`), and that order can differ after a restart or a replug.
 //! So a game that binds them differently (a stick for each of Virtual-On's
-//! levers) asks once a session: "press a button on the left stick". Until it
-//! is answered they give the game nothing, and nothing is guessed. The answer
-//! holds for every game; one that is unplugged alone is known when it is back.
+//! levers) asks the first time: "press a button on the left stick". Until it
+//! is answered they give the game nothing. The answer holds for every game
+//! and is kept (`units` in `devices.txt`), with where each unit is plugged in
+//! ([`super::place`]): at the next start each has its number again, whatever
+//! order they come in. Units that nothing tells apart are
+//! taken in the order they came last time, with no question; the Swap row
+//! puts a wrong guess right.
 
+use super::place::{Place, Unit};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -72,6 +77,13 @@ pub(super) struct Which {
     pressed: Option<Model>,
     /// Something to say once of the two sticks.
     note: Option<String>,
+    /// Models whose units were somewhere else than last time and were taken
+    /// by their order: to be said in a game that tells them apart.
+    guessed: BTreeSet<Model>,
+    /// Models of which one came since [`Joy::settle`].
+    unmatched: BTreeSet<Model>,
+    /// The model last answered for, until its answers are kept.
+    answered: Option<Model>,
     /// Which of the two sticks were there when last looked.
     sticks_were: Option<[bool; 2]>,
 }
@@ -127,6 +139,11 @@ impl Joy {
     /// play, if there is one.
     pub fn who(&self, b: &Bindings) -> Option<WhoAsk> {
         self.models().into_iter().find_map(|m| self.who_of(m, b)).map(|a| a.who)
+    }
+
+    #[cfg(test)]
+    pub fn key_of(&self, id: Id) -> Option<DeviceKey> {
+        self.devs.iter().find(|d| d.id == id).map(|d| d.key)
     }
 
     /// The connected models that are not set aside.
@@ -237,14 +254,29 @@ impl Joy {
     /// ([`claims`](Self::claims)). `ask`: a press answers the question now
     /// (not while a menu needs those pads).
     pub fn playing(&mut self, b: Option<&Bindings>, ask: bool) -> Vec<Id> {
+        if b.is_some() {
+            self.settle();
+        }
         let open = |m: &Model| b.is_some_and(|b| self.who_of(*m, b).is_some());
         self.which.unsettled = self.models().into_iter().filter(open).collect();
+        // Nothing more to ask: kept as they are now, those too that needed no question.
+        if let Some(m) = self.which.answered.filter(|m| b.is_some() && !self.which.unsettled.contains(m)) {
+            self.which.answered = None;
+            self.keep_units(m);
+        }
         // (A capture's own question is `which_first`'s.)
         if self.which.waiting.is_none() {
             let asks = b.filter(|_| ask && !self.busy());
             let of = |b: &Bindings| self.models().into_iter().find_map(|m| self.who_of(m, b));
             let asking = asks.and_then(of);
             self.ask(asking);
+        }
+        if let Some((m, name)) = b.filter(|_| ask && !self.which.guessed.is_empty()).and_then(|b| self.swappable(b)) {
+            if self.which.guessed.remove(&m) {
+                self.which.note = Some(format!(
+                    "{name}: which is which is taken as last time. Wrong way round? Swap them in Settings, Controls."
+                ));
+            }
         }
         let mut v = b.map(|b| self.claims(b)).unwrap_or_default();
         // The other one of a pair may be the one that is meant.
@@ -293,6 +325,7 @@ impl Joy {
     /// A gamepad of `model` was pressed for `target`: true if it has to be
     /// asked about first. The capture waits.
     pub fn pad_first(&mut self, model: Model, target: Target, b: &Bindings) -> bool {
+        self.settle();
         if self.who_bound(model, b).is_none() {
             return false;
         }
@@ -302,6 +335,7 @@ impl Joy {
 
     /// A capture for `target` has to wait for an answer first.
     pub(super) fn ask_before(&mut self, target: Target, b: &Bindings) -> bool {
+        self.settle();
         let ask = self.capture_ask(b);
         let wait = ask.is_some();
         if wait {
@@ -347,6 +381,109 @@ impl Joy {
         let units = self.units(model).into_iter().collect();
         self.which.known.insert(model, units);
         self.which.missing.remove(&model);
+        self.keep_units(model);
+    }
+
+    /// Where device `d` is, unless another of its model says the same (two
+    /// sticks on one board): that tells nothing.
+    fn place(&self, d: &Dev) -> Option<Place> {
+        let same = |o: &&Dev| o.key.model == d.key.model && o.place == d.place;
+        d.place.filter(|_| self.devs.iter().filter(same).count() == 1)
+    }
+
+    /// Keep which unit is which for the next start, at once.
+    fn keep_units(&mut self, model: Model) {
+        let mut here: Vec<&Dev> = self.devs.iter().filter(|d| d.key.model == model).collect();
+        here.sort_by_key(|d| d.id);
+        let mut units: Vec<Unit> = here.iter().map(|d| (d.key.unit, self.place(d))).collect();
+        let Some(key) = here.first().map(|d| d.key) else { return };
+        let was = self.file.models.get(&model).map(|k| k.units.clone()).unwrap_or_default();
+        // One that is away is still known by its place.
+        let away = |w: &&Unit| w.1.is_some() && !units.iter().any(|u| u.0 == w.0 || u.1 == w.1);
+        let away: Vec<_> = was.iter().filter(away).copied().collect();
+        units.extend(away);
+        if units == was || units.len() < 2 {
+            return;
+        }
+        self.known(key).units = units;
+        if let Err(e) = self.save_file(DEVICES) {
+            println!("controller    {e}");
+        }
+    }
+
+    /// The units not known yet, in the order they came, and what is
+    /// remembered of those that are not here as far as is known.
+    fn unmatched(&self, model: Model) -> (Vec<(Id, Option<Place>)>, Vec<Unit>) {
+        let known = |u: u8| self.which.known.get(&model).is_some_and(|k| k.contains(&u));
+        let was = self.file.models.get(&model).map(|k| k.units.clone()).filter(|u| u.len() > 1).unwrap_or_default();
+        let mut open: Vec<_> = self
+            .devs
+            .iter()
+            .filter(|d| d.key.model == model && !known(d.key.unit))
+            .map(|d| (d.id, self.place(d)))
+            .collect();
+        open.sort();
+        (open, was.into_iter().filter(|w| !known(w.0)).collect())
+    }
+
+    /// Device `id` is unit `unit`.
+    fn is_unit(&mut self, model: Model, id: Id, unit: u8) {
+        let Some(now) = self.devs.iter().find(|d| d.id == id).map(|d| d.key.unit) else { return };
+        if now != unit {
+            self.exchange(model, now, unit);
+        }
+        self.which.known.entry(model).or_default().insert(unit);
+        if let Some(m) = self.which.missing.get_mut(&model) {
+            m.remove(&unit);
+        }
+        self.which.missing.retain(|_, m| !m.is_empty());
+    }
+
+    /// A unit of `model` came: each that is where one was last time is that
+    /// one. (The others wait for [`settle`](Self::settle): more may come.)
+    pub(super) fn recall(&mut self, model: Model) {
+        let (open, was) = self.unmatched(model);
+        for (id, place) in open {
+            if let Some(w) = was.iter().find(|w| place.is_some() && w.1 == place) {
+                self.is_unit(model, id, w.0);
+            }
+        }
+        self.which.unmatched.insert(model);
+    }
+
+    /// The units that no place tells are needed now: the last one left is
+    /// the last one, and several are taken in the order they came last time.
+    pub(super) fn settle(&mut self) {
+        for model in std::mem::take(&mut self.which.unmatched) {
+            let (open, was) = self.unmatched(model);
+            // (Of several unplugged in this run, which comes first says nothing.)
+            let order = open.len() == 1 || !self.which.missing.contains_key(&model);
+            if open.is_empty() || open.len() != was.len() || !order {
+                continue;
+            }
+            // Their places told them apart, and they are elsewhere now.
+            if open.len() > 1 && was.iter().any(|w| w.1.is_some()) {
+                self.which.guessed.insert(model);
+            }
+            for (o, w) in open.iter().zip(&was) {
+                self.is_unit(model, o.0, w.0);
+            }
+            self.keep_units(model);
+        }
+    }
+
+    /// Forget which unit is which: it is asked again. (Swapping is enough
+    /// for two.)
+    pub fn ask_again(&mut self, model: Model) {
+        self.which.known.remove(&model);
+        self.which.missing.remove(&model);
+        self.which.guessed.remove(&model);
+    }
+
+    /// Whether the units of the model that [`swappable`](Self::swappable)
+    /// names are more than two.
+    pub fn several(&self, model: Model) -> bool {
+        self.units(model).len() > 2
     }
 
     /// Not answered: the order they came in stands.
@@ -473,6 +610,7 @@ impl Joy {
                 Some(format!("{side}: the one you pressed. Wrong way round? Swap the two in Settings, Controls."));
         }
         self.which.quiet = Some((id, by));
+        self.which.answered = Some(model);
         // (`playing` asks for the next, if there is one.)
         self.which.asking = None;
     }
@@ -661,14 +799,6 @@ impl Joy {
         self.changed(Scope::Kind, b);
     }
 
-    /// Bind each role's tokens (none: unbound), for every game of `b`'s kind.
-    /// The sticks of one model are numbered left first, whatever order they
-    /// connected in: at the next start the left one is asked for, and alone
-    /// it is taken as the left.
-    pub fn set_sticks(&mut self, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
-        self.set_sticks_at(Scope::Kind, list, b)
-    }
-
     /// [`set_sticks`](Self::set_sticks), for the kind or for `b`'s game alone.
     pub fn set_sticks_at(&mut self, scope: Scope, list: &[(RoleKind, Vec<JoyToken>)], b: &mut Bindings) {
         let mut list = list.to_vec();
@@ -754,10 +884,16 @@ impl Joy {
         let [Some(l), Some(r)] = self.stick_sides(b) else { return };
         let here = [l, r].map(|k| self.dev(k).is_some());
         let was = self.which.sticks_were.replace(here);
+        let known = |k: DeviceKey| self.which.known.get(&k.model).is_some_and(|u| u.contains(&k.unit));
         let note = match (was, here) {
+            (None, [true, false]) if l.model == r.model && !known(l) => {
+                "One of the two sticks is connected. It plays the left lever. Connect the other one too."
+            }
             (None, [true, false]) if l.model == r.model => {
-                "One of the two sticks is connected. It plays the left \
-                lever. Connect the other and you are asked which is which."
+                "Only the left stick is connected. Connect the other one too."
+            }
+            (None, [false, true]) if l.model == r.model => {
+                "Only the right stick is connected. Connect the other one too."
             }
             (Some([true, true]), [false, true]) => {
                 "Left stick unplugged. The right one plays on. Plug it back in: \

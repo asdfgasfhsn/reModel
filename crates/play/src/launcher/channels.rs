@@ -121,10 +121,13 @@ impl Launcher {
             if !self.together && self.cur.is_some_and(|c| self.versions_of(c).len() > 1) && key(egui::Key::V) {
                 clicks.push(Click::OpenAt(page::Level::Version));
             }
-            if !self.lan_hosts.is_empty() && key(egui::Key::J) {
-                clicks.push(Click::LanJoin);
-            }
-            if join && !self.lan_hosts.is_empty() {
+            let join_key = !self.lan_hosts.is_empty() && key(egui::Key::J);
+            if self.together {
+                // (There the lit host is the one meant.)
+                if (join || join_key) && self.together_lit().is_some() {
+                    clicks.push(Click::TogetherChoose(self.together_cursor()));
+                }
+            } else if (join || join_key) && !self.lan_hosts.is_empty() {
                 clicks.push(Click::LanJoin);
             } else if join && links {
                 clicks.push(Click::OpenAt(page::Level::Together));
@@ -604,6 +607,42 @@ mod tests {
         assert_eq!((front.banner, front.who), (None, String::new()));
         r.l.hear(vec![found(format!("127.0.0.1:{port}"))], &ctx);
         assert!(r.l.lan_hosts.is_empty(), "our own");
+    }
+
+    /// From Together a game is hosted at once, with no page to name yourself
+    /// on: the lobby has the row, and the pad reaches it from Start.
+    #[test]
+    fn the_host_is_renamed_in_the_lobby_with_a_pad() {
+        let mut r = rig(&SET, &["stcc"]);
+        r.l.open_together();
+        settle(&mut r);
+        let game = r.l.version().unwrap();
+        let cfg = linknet::Config {
+            game: "stcc".into(),
+            rom_hash: 1,
+            version: "0".into(),
+            name: "Sam".into(),
+            block: 448,
+            max_hosts: 2,
+            fps: model2::pacing::FPS,
+            faults: linknet::Faults::default(),
+            timeout: std::time::Duration::from_secs(1),
+            check_every: 10,
+        };
+        let host = linknet::Host::bind(cfg.clone(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        r.l.show_net(crate::netpage::NetPage::host(game, cfg, host, 0));
+        settle(&mut r);
+        r.actions.clear();
+        r.press(1, Nav::Up).press(1, Nav::Accept);
+        assert!(r.l.net_page.as_ref().unwrap().keyboard_up(&r.ctx), "{:?}", r.texts());
+        // The first letter replaces the old name; Start is Done and leaves the lobby open.
+        r.press(1, Nav::Accept).press(1, Nav::Start);
+        let named = |a: &Action| matches!(a, Action::SetPlayerName(n) if n == "Q");
+        assert!(r.actions.iter().any(named), "{:?}", r.texts());
+        assert_eq!(r.l.player_name, "Q");
+        let page = r.l.net_page.as_ref().unwrap();
+        assert_eq!(page.cfg.name, "Q");
+        assert!(page.hosted().is_some() && !page.keyboard_up(&r.ctx));
     }
 
     /// The first time, with nothing played, the Wall opens. A view kept

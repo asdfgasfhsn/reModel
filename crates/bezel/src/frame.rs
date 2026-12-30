@@ -205,8 +205,12 @@ fn resample_rows(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2], mut emit:
 /// A sidecar `image` file, decoded (PNG, WebP or JPEG; its alpha kept) and
 /// scaled down once so no side is over `IMAGE_SIDE`.
 pub fn load_image(path: &Path) -> Result<crate::art::Picture, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let pic = crate::art::decode_file(&bytes)?;
+    load_image_bytes(&std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+/// [`load_image`] of a picture already in memory.
+pub fn load_image_bytes(bytes: &[u8]) -> Result<crate::art::Picture, String> {
+    let pic = crate::art::decode_file(bytes)?;
     if pic.size[0] == 0 || pic.size[1] == 0 || pic.size[0] * pic.size[1] * 4 != pic.rgba.len() {
         return Err("the picture has no pixels".into());
     }

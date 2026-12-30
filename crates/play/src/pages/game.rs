@@ -77,8 +77,10 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
                 }
             }),
         });
-        let (id, help) =
-            (("factory", "Factory settings"), "Erases this game's records and settings, and starts it again.");
+        let (id, help) = (
+            ("factory", "Factory settings"),
+            "Erases this game's records, settings and your place in it, and starts it again.",
+        );
         rows.push(if !playing {
             out.unavailable(cx, id, &[], "Start the game first", help)
         } else {

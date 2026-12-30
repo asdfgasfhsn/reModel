@@ -35,7 +35,10 @@
         {
           "path": "{data}/play-settings.txt"
         }
-      ]
+      ],
+      "new": {
+        "created_by": "recomplauncher"
+      }
     }
   ],
   "settings": [
@@ -58,7 +61,79 @@
         }
       ],
       "defaults": {
-        "fullscreen": "false"
+        "fullscreen": "true"
+      }
+    },
+    {
+      "id": "picture",
+      "label": "Picture",
+      "help": "Arcade monitor adds a CRT filter. Also in the game's menu, under Settings, Picture.",
+      "choices": [
+        {
+          "label": "Clean",
+          "set": {
+            "shader": "off"
+          }
+        },
+        {
+          "label": "Arcade monitor",
+          "set": {
+            "shader": "arcade-crt"
+          }
+        }
+      ],
+      "defaults": {
+        "shader": "off"
+      }
+    },
+    {
+      "id": "bezel",
+      "label": "Bezel",
+      "help": "Artwork round the game's picture.",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "bezel": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "bezel": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "bezel": "true"
+      }
+    },
+    {
+      "id": "shape",
+      "label": "Screen shape",
+      "help": "4:3 is the arcade's shape. Fill the screen widens the game's view to the window.",
+      "choices": [
+        {
+          "label": "4:3",
+          "set": {
+            "wide": "false"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "wide": "16:9"
+          }
+        },
+        {
+          "label": "Fill the screen",
+          "set": {
+            "wide": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "wide": "true"
       }
     }
   ],
@@ -141,7 +216,8 @@
         "{data}/topskatru/sram.bin",
         "{data}/topskatru/controls.txt",
         "{data}/topskatru/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "skisuprg",
@@ -157,7 +233,8 @@
         "{data}/skisuprg/sram.bin",
         "{data}/skisuprg/controls.txt",
         "{data}/skisuprg/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "stcc",
@@ -185,7 +262,8 @@
         "{data}/stccb/sram.bin",
         "{data}/stccb/controls.txt",
         "{data}/stccb/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "segawski",
@@ -201,7 +279,8 @@
         "{data}/segawski/sram.bin",
         "{data}/segawski/controls.txt",
         "{data}/segawski/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "waverunr",
@@ -217,7 +296,8 @@
         "{data}/waverunr/sram.bin",
         "{data}/waverunr/controls.txt",
         "{data}/waverunr/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "overrev",
@@ -239,7 +319,8 @@
         "{data}/overrevb/sram.bin",
         "{data}/overrevb/controls.txt",
         "{data}/overrevb/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "hotd",
@@ -255,7 +336,8 @@
         "{data}/hotd/sram.bin",
         "{data}/hotd/controls.txt",
         "{data}/hotd/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "bel",
@@ -271,7 +353,8 @@
         "{data}/bel/sram.bin",
         "{data}/bel/controls.txt",
         "{data}/bel/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "sgt24h",
@@ -287,7 +370,8 @@
         "{data}/sgt24h/sram.bin",
         "{data}/sgt24h/controls.txt",
         "{data}/sgt24h/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "dynabb97",
@@ -303,7 +387,8 @@
         "{data}/dynabb97/sram.bin",
         "{data}/dynabb97/controls.txt",
         "{data}/dynabb97/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "doa",
@@ -325,7 +410,8 @@
         "{data}/doaa/sram.bin",
         "{data}/doaa/controls.txt",
         "{data}/doaa/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "indy500",
@@ -353,7 +439,8 @@
         "{data}/indy500to/sram.bin",
         "{data}/indy500to/controls.txt",
         "{data}/indy500to/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "fvipers",
@@ -369,7 +456,8 @@
         "{data}/fvipers/sram.bin",
         "{data}/fvipers/controls.txt",
         "{data}/fvipers/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "schamp",
@@ -391,7 +479,8 @@
         "{data}/sfight/sram.bin",
         "{data}/sfight/controls.txt",
         "{data}/sfight/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "vstriker",
@@ -413,7 +502,8 @@
         "{data}/vstrikro/sram.bin",
         "{data}/vstrikro/controls.txt",
         "{data}/vstrikro/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "lastbrnx",
@@ -441,7 +531,8 @@
         "{data}/lastbrnxu/sram.bin",
         "{data}/lastbrnxu/controls.txt",
         "{data}/lastbrnxu/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "srallyc",
@@ -469,7 +560,8 @@
         "{data}/srallyp/sram.bin",
         "{data}/srallyp/controls.txt",
         "{data}/srallyp/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "vf2",
@@ -503,7 +595,8 @@
         "{data}/vf2b/sram.bin",
         "{data}/vf2b/controls.txt",
         "{data}/vf2b/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "daytona",
@@ -561,7 +654,8 @@
         "{data}/daytonam/sram.bin",
         "{data}/daytonam/controls.txt",
         "{data}/daytonam/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "vcop",
@@ -583,7 +677,8 @@
         "{data}/vcopa/sram.bin",
         "{data}/vcopa/controls.txt",
         "{data}/vcopa/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "desert",
@@ -599,7 +694,8 @@
         "{data}/desert/sram.bin",
         "{data}/desert/controls.txt",
         "{data}/desert/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "vcop2",
@@ -615,7 +711,8 @@
         "{data}/vcop2/sram.bin",
         "{data}/vcop2/controls.txt",
         "{data}/vcop2/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "skytargt",
@@ -631,7 +728,8 @@
         "{data}/skytargt/sram.bin",
         "{data}/skytargt/controls.txt",
         "{data}/skytargt/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "manxtt",
@@ -653,7 +751,8 @@
         "{data}/manxttc/sram.bin",
         "{data}/manxttc/controls.txt",
         "{data}/manxttc/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "motoraid",
@@ -669,7 +768,8 @@
         "{data}/motoraid/sram.bin",
         "{data}/motoraid/controls.txt",
         "{data}/motoraid/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "gunblade",
@@ -685,7 +785,8 @@
         "{data}/gunblade/sram.bin",
         "{data}/gunblade/controls.txt",
         "{data}/gunblade/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "dynamcop",
@@ -725,7 +826,8 @@
         "{data}/dynmcopc/sram.bin",
         "{data}/dynmcopc/controls.txt",
         "{data}/dynmcopc/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "zerogun",
@@ -759,7 +861,8 @@
         "{data}/zerogunaj/sram.bin",
         "{data}/zerogunaj/controls.txt",
         "{data}/zerogunaj/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "pltkids",
@@ -781,7 +884,8 @@
         "{data}/pltkidsa/sram.bin",
         "{data}/pltkidsa/controls.txt",
         "{data}/pltkidsa/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "rchase2",
@@ -797,7 +901,8 @@
         "{data}/rchase2/sram.bin",
         "{data}/rchase2/controls.txt",
         "{data}/rchase2/settings.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "von",
@@ -819,7 +924,8 @@
         "{data}/vonj/sram.bin",
         "{data}/vonj/controls.txt",
         "{data}/vonj/settings.txt"
-      ]
+      ],
+      "opens": "game"
     }
   ]
 }

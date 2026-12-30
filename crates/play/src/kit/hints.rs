@@ -16,8 +16,8 @@ pub struct Bar {
 #[derive(Clone, Copy, Debug)]
 pub enum Focused<'a> {
     Row(&'a Row),
-    /// A Device card's button, by its words.
-    Device(&'static str),
+    /// A Device card's button.
+    Device,
     /// A save slot's card: with or without a save in it, and what the page
     /// says A does with it.
     Slot {
@@ -131,10 +131,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         return dock(d, focused, source);
     }
     match over {
-        Some(Over::Question(_)) => {
+        Some(Over::Question(q)) => {
             h.push(hint(vec![Cap::Arrows], "Button", Some(Press::Right), Rank::Normal));
             h.push(one(Press::Accept, "Choose", Rank::Normal));
-            h.push(back("Cancel"));
+            h.push(back(if q.close.is_empty() { "Cancel" } else { &q.buttons[1 - q.safe.min(1)] }));
             return out;
         }
         Some(Over::List(list)) => {
@@ -177,8 +177,12 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     match focused {
         Focused::Row(row) if row.unavailable.is_none() => {
             match &row.control {
-                Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) | Control::Presets { .. } => {
+                Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) => {
                     h.push(change("Change"));
+                    // A step's side-by-side choice is taken with A.
+                    if let (Layout::Steps(_), Some(what)) = (layout, row.accept_hint.as_deref()) {
+                        h.push(one(Press::Accept, what, Rank::Normal));
+                    }
                     // The Esc panel names A too: most of its rows use it.
                     if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
                         h.push(one(Press::Accept, "Choose", Rank::Normal));
@@ -221,7 +225,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             }
         }
         Focused::Nothing => {}
-        Focused::Device(_) => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+        Focused::Device => h.push(one(Press::Accept, "Choose", Rank::Normal)),
         // (An empty slot of the panel is saved to at once.)
         Focused::Slot { empty, verb } => {
             let what = match layout {
@@ -273,12 +277,17 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Layout::Side(s) => h.push(back(match s.back {
             BackTo::Back => "Back",
             BackTo::Resume => "Resume",
-            BackTo::Games => "Back to games",
         })),
-        Layout::Steps(s) => h.push(back(match s.back {
-            StepBack::Leave => "Leave",
-            StepBack::PreviousStep => "Previous step",
-        })),
+        Layout::Steps(s) => {
+            for (press, what) in &s.actions {
+                h.push(one(*press, what, Rank::Normal));
+            }
+            h.push(back(match s.back {
+                StepBack::Leave => "Leave",
+                StepBack::PreviousStep => "Previous step",
+                StepBack::Skip => "Skip",
+            }))
+        }
         Layout::Game(g) => h.push(back(match g.home {
             "Together" => "Back to Together",
             _ => "Back to games",

@@ -21,8 +21,8 @@ pub static PLTKIDS: Game = Game {
     kind: crate::Kind::Shooting,
     cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
-    // The title screen.
-    attract_frame: 3010,
+    // The attract demo: both planes setting off, before the title.
+    attract_frame: 2200,
     scenes: &[],
     input_lag: 0,
     run_ahead_max: 0,
