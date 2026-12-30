@@ -124,7 +124,7 @@ impl Steering {
     /// DirectInput is read for its X axis only (`directinput.rs`), and
     /// this wheel steers by another: its force could not be watched. (That
     /// number 0 is X on every wheel is unconfirmed.)
-    fn not_x(&self, windows: bool) -> bool {
+    pub(crate) fn not_x(&self, windows: bool) -> bool {
         windows && self.axis.is_none_or(|a| a.code != 0)
     }
 

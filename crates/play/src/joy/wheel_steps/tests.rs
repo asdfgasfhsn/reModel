@@ -504,6 +504,23 @@ fn three_devices() {
     assert_eq!(t.gets(), [1.0, 1.0, 0.0]);
 }
 
+/// The first axis as Windows numbers it, set up: force takes it there. By
+/// any other it does not.
+#[test]
+fn a_wheel_set_up_on_windows_first_axis_may_have_force() {
+    for (code, refused) in [(0x10000, false), (0x10001, true)] {
+        let e = source::element(code, "windows").unwrap();
+        let start = [(e.n, 0.0)];
+        let mut t = Bench::new(G29, &start).hears(&start);
+        t.start(&[CalPart::Wheel], true);
+        t.ends(e.n, -1.0);
+        let token = JoyToken { device: t.key, element: e, part: Part::Whole };
+        let (_, wheel) = t.r.j.wheel_of(&token).unwrap();
+        assert!(wheel.calibrated);
+        assert_eq!(wheel.not_x(true), refused, "{code:#x}");
+    }
+}
+
 /// Two wheels alike: the one asked is measured, and neither gets force.
 #[test]
 fn identical_twins() {
