@@ -17,7 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 reModel has a new launcher, with a page for every game and settings you can find your way around. Several games also fill a wide screen better, and there are new and redrawn bezels. These are the changes since 0.26.5.
 
-The new launcher has been used by hand on Linux only. The Windows and Mac files pass the automatic tests.
+The new launcher has been used by hand on Linux and Mac. The Windows files pass the automatic tests, but nobody has sat down with them yet.
 
 **The launcher**
 
