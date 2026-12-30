@@ -13,20 +13,84 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## 0.30.0 (unreleased)
+## 0.30.0 (2026-12-30): a new launcher
 
-The changes since rc3.
+reModel has a new launcher, with a page for every game and settings you can find your way around. Several games also fill a wide screen better, and there are new and redrawn bezels. These are the changes since 0.26.5.
 
-**In a game**
+The new launcher has been used by hand on Linux only. The Windows and Mac files pass the automatic tests.
 
-- **Help is in the Esc menu**, between Settings and Back to games. It has Report a problem, Controls (this game's, for when you don't know the keys) and the version. Report a problem is still under Settings, System too.
-- **Quit is the last row of the Esc menu.** It asks first, then closes reModel and keeps your place. Before, a game started from a shortcut could only be left through the launcher.
-- **Factory settings says that your place and play time are erased**, with the records and settings. It named only the last two.
+**The launcher**
+
+- **Showcase** shows one game at a time, its preview running, with the other games' posters either side. Left and right change the game, up and down its version, and A goes on from where you were.
+- **The Library** shows every game at once, with filters by kind. A new library opens here; after that the launcher opens on the view you left it on.
+- **Each game has a page** (X): continue or play from the start, version, playing together, settings, and tabs for saves with their pictures, controls, facts and covers.
+- **Together** lists the games hosted on your network, the ones you can host, and the ones two can play on this screen.
+- LB and RB (Q and E) go between Showcase, Library, Together and Settings. The old carousel and grid are gone.
+- **Two looks**: the usual one, with its moving horizon, and **Three inks**, printed flat in cream, red and navy with its own posters, bezels and controller drawings (Settings > System > Launcher look).
+- **New posters** for every game, and a drawing of its kind of cabinet.
+- **Your own covers**: the Cover tab on a game's page takes one of your pictures or photos, with or without the title.
+- **Full screen by default** on a new install; F11 leaves it (Ctrl+Cmd+F on a Mac). An existing settings file keeps what it says.
+- **Start-up is covered** by the game's picture instead of the board's test screens. Settings > System > Start-up screens shows them again.
+- Quiet menu sounds and menu motion, each with its own setting. Last played and play time are kept on your computer only.
+- **A game starts from its file**: `remodel-play roms/daytona.zip`, as many front ends do it.
+
+**Settings**
+
+- **Settings and Game settings are two places.** Settings is for reModel and this machine; Game settings, on a game's page or in the pause menu, is for that game alone. A game follows Settings until you change something there, and X hands it back. "Save for..." is gone.
+- **Picture style shows what it does**, with a close-up of one of your games: the arcade original on the left, the style on the right.
+- **Game settings shows the game running** beside the picture and sound rows.
+- **Cabinet settings** for 31 games, without the arcade's test menu: difficulty, race length or rounds, lives, country, free play and more, as each game has them.
+- **Trigger flash**, for Virtua Cop, Virtua Cop 2 and The House of the Dead: Off leaves out the white frame on each shot. Only the picture changes. It is on unless you change it (#20).
+- **A tidier pause menu.** **Help** has Report a problem, the game's controls and the version. **Quit** closes reModel from a game, however you started it, and keeps your place. Reset game is now **Start the game over**, in Game settings > Cabinet.
+- **Factory settings says what it erases**: the records, the settings, your place and your play time.
+
+**Wide screens**
+
+- **Behind Enemy Lines fills a wide screen with its own cockpit.** The metal border the game draws round its picture carries on to both sides, in the game's own pixels. **Side panels** in its Game settings turns it off.
+- **Top Skater's title, course select and how-to screens** go on to the sides, which were black. "Total Score" stays with its number on the result screen (#57).
+- **Sonic Championship and Sonic the Fighters**: the wipe between matches closes from the screen's sides, and its text no longer jumps about.
+- **Photo mode without the HUD** also leaves out Daytona USA's map and radar, and the gauge needles of Sega Rally and Over Rev.
+
+**First start**
+
+- **A new install asks how you want the picture**: clean or like an arcade monitor, with or without a bezel, and which screen shape, with one of your games running behind the questions. You can skip it, and change any of it later in Settings, Picture. Nobody who already has reModel is asked, and neither is a game started from another launcher.
+- **RecompLauncher** has the same three choices on its settings page.
+- The settings file records which version made it and which last wrote it, to help with problem reports.
+
+**Bezels**
+
+- **Every game has a bezel.** The 17 games that had none beside a wide picture get a new one: **reModel**, a midnight blue cabinet with light tubes, or **Sunburst**, a cream one with stickers and a running light, in the Three inks look. The game's picture is smaller for it: turn Bezel off in Settings to fill the screen as before. Behind Enemy Lines keeps its own border.
+- **Four more to pick for any game**: Summit, Zap, Candy and Thunder. All six light up when you play and react to hits where the game reports them. Watch them while a game waits for a coin.
+- **The racing and Top Skater bezels are redrawn**, with solid posts and clean edges. The racing one's light strips brighten with speed, and Top Skater's floodlights light the ramps under them.
+- **Bezels look solid**: the light from the screen stays round the screen and takes the colour of what it falls on. In your own bezels, `light_mask` says which parts take the light (docs/bezels-reference.md).
+- **Bezel lights react to the game in 30 more versions**, such as Top Skater (USA and Japan), the older Virtua Fighter 2s and Daytona USA Turbo.
+
+**Playing together**
+
+- **The Players screen is laid out like the seats.** Whoever opens Play together is player 1, on the left. LB and RB swap the sides.
+- **Your network name is yours to choose**, also in the lobby while you host. It is "Player" until you change it, no longer your computer account's name; one already saved is kept.
+- **Joining works with a controller alone**: names and addresses can be typed on an on-screen keyboard.
+- **You can join more hosts**: the list takes your other games and versions. One you can't join is listed with the reason. Both machines need the same version of reModel.
+
+**Controllers**
+
+- **Two controllers of one model are remembered**: a game that uses them differently, such as Virtual-On with two sticks, asks which is which once, not at every start (#42). Tested with simulated controllers only.
+- **A binding or stick set-up changed in Game settings is that game's alone.** Settings > Controls sets a whole kind of cabinet.
+- **With two or more pads you can choose which one rumbles** in a one-player game (Game settings > Players, over the paused game).
+
+**Fixes**
+
+- **Wheel force: turning the wheel back and forth by hand no longer halves the force**, and a force stopped for a swinging wheel comes back when you turn it. Not yet tried on a real wheel (#25).
+- Starting a game from the beginning no longer loses where you were: the old place stays in Saves as "Before that". A full disk no longer costs it either.
+- Continue is greyed when a game's files are missing or damaged, and your place is kept.
+- Starting a preview no longer freezes the launcher, and Continue and Play start sooner after one.
+- F9 over the pause menu loads the quick save and goes on playing.
+- Very tall and very wide windows no longer break the launcher. The smallest window is 854x480.
 
 **Release files**
 
 - The third-party notices list the font the poster titles are set in.
-- The packaged README names the menu rows as they are, puts Virtua Cop's operator settings in the file that holds them, and no longer calls three games slow. The front page says how the downloads run games, and no longer mentions soundtracks, which the player does not load.
+- The packaged README names the menu rows as they are, puts Virtua Cop's operator settings in the file that holds them, and no longer calls three games slow.
 
 ## 0.30.0-rc3 (2026-12-30): a bezel for every game, and a first start
 
