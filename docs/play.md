@@ -2824,7 +2824,8 @@ seat.
   player's controls ignores the seats.
 - **Light guns.** The mouse aims the keyboard's seat's gun, and a pad aims its
   own seat's gun with its sticks (a crosshair per seat), fires with its fire
-  button (the right trigger or A) and reloads with the left trigger or B. A
+  button (the right trigger or A) and reloads with the left trigger or B (no
+  crosshair from the player in the games that draw their own). A
   stick can instead point the gun ("Aiming a gun with a stick", below).
 - **Play together** on one screen: seat N plays machine N (P1 top left, ...);
   seats past the count are not played, and a seat nobody holds has neutral
@@ -4707,9 +4708,13 @@ Pointing reads one stick: the left one, until the other is moved clearly (a
 quarter of its travel), so an idle stick's noise changes nothing. A stick at
 an edge is aim at the edge of the picture, not off the screen: reload is its
 button. With two guns, give each a seat on the Players screen
-("[Players](#players)"); without seats all pads play player 1 together. The
-Esc menu still follows the left stick, so a gun held well off the middle
-scrolls it. `rchase2`, whose gun is itself a stick, has no such row, and the
+("[Players](#players)"); without seats all pads play player 1 together. While
+a game's guns are pointed, that left stick moves no menu and flies no photo
+camera: use the D-pad. (The launcher, with no game running, still follows it.)
+
+A crosshair is drawn where a pad's stick aims a gun. With two guns in seats
+each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
+their own, so seated guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`

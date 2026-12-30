@@ -2484,6 +2484,8 @@ struct Play {
     /// The gamepad driving the launcher or menu, and what it asked for
     /// this frame.
     pad_nav: pad::PadNav,
+    /// Sticks pointed guns at the last pad poll ([`Play::pointing_guns`]).
+    pointing: bool,
     view_tap: pages::ViewTap,
     /// LT and RT down in the scripted presses (`--nav`), which no gamepad's
     /// state shows.
@@ -5333,10 +5335,14 @@ impl Play {
         };
         watch::run!(watch::MAIN, "gamepad poll");
         self.ff_housekeeping();
-        // Sticks that point a gun are read past gilrs' own filters.
-        let pointing = self.values.stick_point
-            && !self.launcher.open
-            && self.session.as_ref().is_some_and(|s| s.game.controls.stick_aims_gun());
+        // Sticks that point a gun are read past gilrs' own filters, and are
+        // not the menu's.
+        let guns = self.pointing_guns();
+        let pointing = guns > 0;
+        if pointing && !self.pointing {
+            self.pad_nav.release_stick();
+        }
+        self.pointing = pointing;
         if let Some(g) = &mut self.gilrs {
             // The controller check lists every connected device, with its elements' state.
             inputcheck::with(|l| {
@@ -5573,8 +5579,15 @@ impl Play {
                 }
                 Src::Player => false,
             };
+            let seat = match src {
+                Src::Seat(i, _) => Some(i),
+                Src::Pad(id) if !self.hub.is_claimed(id) => None,
+                // Not a gun's: a pad bound by name, a scripted event.
+                _ => Some(usize::MAX),
+            };
+            let guns_stick = pad::gun_stick(&ev, seat, guns);
             let swapped = swap(self);
-            if !self.pages_input(ev, src, now) {
+            if !guns_stick && !self.pages_input(ev, src, now) {
                 self.pad_event(ev, scripted, now);
             }
             // A press over before the game reads still lasts a frame (`controls::Taps`), unless
@@ -6186,6 +6199,13 @@ impl Play {
         }
     }
 
+    /// The guns gamepad sticks point in the running game (`stick_aim =
+    /// point`); 0 when none do.
+    fn pointing_guns(&self) -> usize {
+        let game = self.session.as_ref().filter(|_| self.values.stick_point && !self.launcher.open).map(|s| s.game);
+        game.filter(|g| g.controls.stick_aims_gun()).map_or(0, |g| g.controls.guns.len())
+    }
+
     /// What the pad reads now, for the Controls page.
     fn pad_live(&self) -> controls::PadLive {
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
@@ -6198,21 +6218,40 @@ impl Play {
         g.view.to_view_fraction(x as f32 - g.origin.0 as f32, y as f32 - g.origin.1 as f32)
     }
 
-    /// The stick cursor's crosshair, in window pixels, while a gamepad
-    /// aims a gun in a gun game (the mouse has the system cursor).
-    fn stick_crosshair(&self) -> Option<(f32, f32)> {
-        let (g, s) = (self.gpu.as_ref()?, self.session.as_ref()?);
-        if s.game.controls.guns.is_empty()
-            || s.game.controls.gun_has_stick(0)
-            || self.game_pad().is_none()
-            || s.script.is_some()
-            || s.preview
-        {
-            return None;
+    /// Where gamepad sticks aim guns, in view fractions, each with the
+    /// player to say beside its crosshair (None: the one pad's, unnumbered).
+    fn stick_sights(&self) -> Vec<((f32, f32), Option<usize>)> {
+        let Some(s) = self.session.as_ref() else { return Vec::new() };
+        let c = &s.game.controls;
+        if c.guns.is_empty() || s.script.is_some() || s.preview {
+            return Vec::new();
         }
-        let (x, y) = self.stick.at;
-        let (ox, oy) = g.view.to_output(x * model2::video::WIDTH as f32, y * model2::video::HEIGHT as f32);
-        Some((ox + g.origin.0 as f32, oy + g.origin.1 as f32))
+        let loose = self.game_pad().is_some().then_some(&self.stick);
+        let players = seated_players(s, &self.seats, self.hub.claimed());
+        if players < 2 {
+            let loose = loose.filter(|_| !c.gun_has_stick(0));
+            return loose.map(|c| (c.at, None)).into_iter().collect();
+        }
+        let held: Vec<_> = (0..players).map(|p| cabinet::holder(&self.seats, p, self.hub.claimed())).collect();
+        let mouse = cabinet::Mouse { used: self.mouse_used, ..Default::default() };
+        let mut sights = self.cabinet.sights(c, &held, loose, mouse);
+        // A game that draws its own gets no second one at a seated gun.
+        if romset::games::draws_own_sight(s.game.id) {
+            sights.retain(|&(_, p)| !matches!(held[p], Some(seats::Who::Pad(_))));
+        }
+        // Numbered once a seated gun is among them.
+        let seated = sights.iter().any(|&(_, p)| matches!(held[p], Some(seats::Who::Pad(_))));
+        sights.into_iter().map(|(at, p)| (at, seated.then_some(p))).collect()
+    }
+
+    /// [`Self::stick_sights`] in window pixels.
+    fn stick_crosshairs(&self) -> Vec<((f32, f32), Option<usize>)> {
+        let Some(g) = self.gpu.as_ref() else { return Vec::new() };
+        let place = |((x, y), player): ((f32, f32), Option<usize>)| {
+            let (ox, oy) = g.view.to_output(x * model2::video::WIDTH as f32, y * model2::video::HEIGHT as f32);
+            ((ox + g.origin.0 as f32, oy + g.origin.1 as f32), player)
+        };
+        self.stick_sights().into_iter().map(place).collect()
     }
 
     /// Start the game's controller rumble if the setting is on (or
@@ -7472,7 +7511,7 @@ impl Play {
         self.overlay_sample(ran, emulate_time);
         let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
-        let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
+        let crosshairs = if self.menu.visible() { Vec::new() } else { self.stick_crosshairs() };
         if self.refresh_frame() {
             self.refit();
         }
@@ -7526,7 +7565,7 @@ impl Play {
         if self.menu.visible()
             || self.session.is_none()
             || self.splash.active()
-            || crosshair.is_some()
+            || !crosshairs.is_empty()
             || fade.is_some()
             || self.starting.is_some()
             || linked
@@ -7771,8 +7810,8 @@ impl Play {
             menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(lsize), &lview, lorigin);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
-                if let Some((x, y)) = crosshair {
-                    draw_crosshair(ctx, egui::pos2(x / scale, y / scale));
+                for &((x, y), player) in &crosshairs {
+                    draw_crosshair(ctx, egui::pos2(x / scale, y / scale), player);
                 }
                 if let Some((cells, views, empty, seats, title)) = &link_ui {
                     link_labels(ctx, scale, cells, views, *empty, seats, title);
@@ -9898,7 +9937,8 @@ fn link_labels(
     }
 }
 
-fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
+/// With two guns, `player`'s number (0 for the first) stands beside it.
+fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2, player: Option<usize>) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crosshair")));
     for (w, c) in [(4.0, egui::Color32::BLACK), (2.0, egui::Color32::WHITE)] {
         let stroke = egui::Stroke::new(w, c);
@@ -9908,6 +9948,13 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2) {
             painter.line_segment([at + d * 5.0, at + d * 16.0], stroke);
         }
     }
+    let Some(player) = player else { return };
+    let (at, text) = (at + egui::vec2(14.0, 14.0), (player + 1).to_string());
+    let font = egui::FontId::proportional(18.0);
+    for d in [egui::vec2(-1.5, 0.0), egui::vec2(1.5, 0.0), egui::vec2(0.0, -1.5), egui::vec2(0.0, 1.5)] {
+        painter.text(at + d, egui::Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::BLACK);
+    }
+    painter.text(at, egui::Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
 }
 
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
@@ -11002,6 +11049,7 @@ impl Play {
             ff_test: None,
             pad: None,
             pad_nav: pad::PadNav::default(),
+            pointing: false,
             view_tap: Default::default(),
             navs: Vec::new(),
             scripted_triggers: [false; 2],

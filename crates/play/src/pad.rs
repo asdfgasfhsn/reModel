@@ -48,6 +48,14 @@ pub fn tappable(b: Button) -> bool {
     !matches!(b, Button::Start | Button::Select | Button::Mode)
 }
 
+/// Whether `ev` is the stick a pad points a gun with, which then moves
+/// nothing else (a gun held off centre would scroll a menu for ever): the
+/// left stick of an unseated pad (`seat` None), or of one in a seat among the
+/// first `guns` (those with a gun to point; 0 when no stick points).
+pub fn gun_stick(ev: &Event, seat: Option<usize>, guns: usize) -> bool {
+    matches!(ev, Event::Axis(Axis::LeftStickX | Axis::LeftStickY, _)) && seat.unwrap_or(0) < guns
+}
+
 /// Whether an axis value is a stick or trigger moved on purpose, not drift or jitter.
 fn deliberate(v: f32) -> bool {
     v.abs() >= TAKE_OVER_DEFLECTION
@@ -82,6 +90,15 @@ impl PadNav {
         (self.held, self.dpad) = (None, None);
         if matches!(ev, Event::Axis(..)) {
             self.spent = !self.centred();
+        }
+    }
+
+    /// Forget where the stick is: it has become a gun's ([`gun_stick`]), and
+    /// sends the menu nothing more.
+    pub fn release_stick(&mut self) {
+        (self.stick, self.spent) = ((0.0, 0.0), false);
+        if self.dpad.is_none() {
+            self.held = None;
         }
     }
 
@@ -628,5 +645,25 @@ mod tests {
         p.event(Event::Released(Button::DPadUp), t);
         assert_eq!(p.event(Event::Pressed(Button::DPadUp), t), Some(Nav::Up));
         assert_eq!(p.repeat(t + REPEAT_DELAY), Some(Nav::Up));
+    }
+
+    /// A pointing gun's stick is not the menu's: the d-pad, a right stick and
+    /// a pad in a seat without a gun are as they were; a stick held when the
+    /// pointing began is let go.
+    #[test]
+    fn a_pointing_guns_stick_moves_no_menu() {
+        let held = |seat, guns| gun_stick(&Event::Axis(Axis::LeftStickX, 1.0), seat, guns);
+        assert!(held(None, 2) && held(Some(0), 2) && held(Some(1), 2));
+        assert!(!held(Some(2), 2) && !held(None, 0) && !held(Some(0), 0));
+        assert!(!gun_stick(&Event::Pressed(Button::DPadDown), Some(0), 2));
+        assert!(!gun_stick(&Event::Axis(Axis::RightStickX, 1.0), Some(0), 2));
+        let t = Instant::now();
+        let mut p = PadNav::default();
+        assert_eq!(p.event(Event::Axis(Axis::LeftStickY, -1.0), t), Some(Nav::Down));
+        p.release_stick();
+        assert_eq!(p.repeat(t + Duration::from_secs(1)), None);
+        assert_eq!(p.event(Event::Pressed(Button::DPadUp), t), Some(Nav::Up));
+        p.release_stick();
+        assert_eq!(p.repeat(t + Duration::from_secs(1)), Some(Nav::Up), "the d-pad's stays");
     }
 }

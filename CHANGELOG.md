@@ -15,7 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- **Stick aim** (Controls, Pad, Triggers and sticks): for a light gun that shows up as a gamepad, a stick can point the crosshair where it is, instead of moving it. Off by default.
+- **Stick aim** (Controls, Pad, Triggers and sticks): for a light gun that shows up as a gamepad, a stick can point the crosshair where it is, instead of moving it. Off by default. While it points, that stick moves no menu.
+- Two seated light guns each get their own numbered crosshair.
 
 ## 0.30.1 (2026-12-30): bezels on taller screens
 

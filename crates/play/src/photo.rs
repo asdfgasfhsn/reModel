@@ -1473,6 +1473,8 @@ impl crate::Play {
     pub(crate) fn photo_update(&mut self) {
         let now = Instant::now();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
+        // A stick that points a gun does not fly the camera.
+        let gun = self.pointing_guns() > 0;
         let Some(m) = &mut self.photo else { return };
         let dt = (now - m.last_update).as_secs_f32().min(0.1);
         m.last_update = now;
@@ -1503,8 +1505,10 @@ impl crate::Play {
                 }
             };
             let button = |b: gilrs::Button| p.button_data(b).map_or(0.0, |d| d.value());
-            mv[0] += axis(gilrs::Axis::LeftStickX);
-            mv[2] += axis(gilrs::Axis::LeftStickY);
+            if !gun {
+                mv[0] += axis(gilrs::Axis::LeftStickX);
+                mv[2] += axis(gilrs::Axis::LeftStickY);
+            }
             look[0] += axis(gilrs::Axis::RightStickX);
             look[1] -= axis(gilrs::Axis::RightStickY);
             // LB and RB switch the dock's tabs: the stick clicks roll.
