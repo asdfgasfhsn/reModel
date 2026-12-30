@@ -16,6 +16,8 @@ modelled on any real product.
   twin-stick games.
 - `art-S.webp`: an arcade stick with eight buttons and two menu buttons, for
   games played on a stick and buttons.
+- `art-K.webp`: a keyboard and a mouse, the Players page's picture for them
+  (the usual look only; there is no Three inks one yet).
 
 **Provenance.** Made with Codex CLI image generation (`codex exec`,
 1536x1024 landscape, 2026-11-16; `art-T` and `art-S` 2026-12-23), then
@@ -53,9 +55,13 @@ the picture. To see the measurements over the art:
 
 > Generate an image: A generic arcade fighting stick controller seen straight from above in flat orthographic view: a wide rectangular case with rounded corners, one joystick with a plain round ball top on the left, eight plain round face buttons on the right in two slightly curved rows of four, all clearly separated, and two small plain oval menu buttons near the top right edge. No other buttons, no screen, no cable, no artwork on the case. Centred with generous margin on a pure flat black background (#000000), 1536x1024 landscape. Crisp flat vector illustration with soft shading: dark graphite body, slightly lighter graphite sticks and buttons, a thin cyan neon edge highlight around the outline, subtle electric-blue accent. All buttons plain and blank. Absolutely no text, letters, numbers, symbols, icons, logos or brand marks anywhere. A generic original design, not resembling any specific real product. Save it as art-S.png in the current directory. Reply with the file path only.
 
+`art-K` (2026-12-30):
+
+> Generate an image: A generic compact computer keyboard and a computer mouse side by side, seen straight from above in flat orthographic view: a compact rectangular keyboard with rounded corners and plain blank keys in neat rows with one long space bar on the left, taking about two thirds of the width, and a plain symmetrical two-button mouse with one small scroll wheel on the right, no cables. Centred with generous margin on a pure flat black background (#000000), 1536x1024 landscape. Crisp flat vector illustration with soft shading: dark graphite bodies, slightly lighter graphite keys and buttons, a thin cyan neon edge highlight around both outlines, subtle electric-blue accent. All keys and buttons plain and blank. Absolutely no text, letters, numbers, symbols, icons, logos or brand marks anywhere. A generic original design, not resembling any specific real product. Save it as art-K.png in the current directory. Reply with the file path only.
+
 ## Three inks (`three-inks/`)
 
-The same six objects as printed illustrations, for the Three inks look: cream
+The six controller objects as printed illustrations, for the Three inks look: cream
 paper, navy ink line, halftone and hatching, red only on the gun's stripe and
 the wheel's hub. Made the
 same day as each other with `codex exec` image generation, 1536x1024 on a real
