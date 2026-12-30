@@ -410,6 +410,7 @@ impl<I: Copy + PartialEq> Players<I> {
     }
 
     /// How many gamepads are connected.
+    #[cfg(test)]
     pub fn pads(&self) -> usize {
         self.live.iter().filter(|l| !l.named).count()
     }
@@ -1014,7 +1015,7 @@ impl<I: Copy + PartialEq> Players<I> {
     }
 
     /// What applies here comes from a kept setup, not from this run.
-    pub fn from_kept(&self, ctx: &Ctx<I>) -> bool {
+    pub fn is_from_kept(&self, ctx: &Ctx<I>) -> bool {
         self.session.is_none() && self.has_kept(ctx)
     }
 

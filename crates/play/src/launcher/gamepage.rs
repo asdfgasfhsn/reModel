@@ -1585,7 +1585,7 @@ pub fn samples() -> Vec<super::coverpage::Sample> {
             players: Default::default(),
         };
         let hero = r.l.channel_data(&ctx, &view);
-        let mut screen = screen(COVER, &info, &now, &[], hero, Look { logo: None, poster: None }, None);
+        let mut screen = screen(COVER, info, &now, &[], hero, Look { logo: None, poster: None }, None);
         if let Screens::Game(g) = &mut screen.layout {
             g.title = "Sample Racer".into();
         }

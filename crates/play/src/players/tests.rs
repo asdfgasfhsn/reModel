@@ -1173,7 +1173,7 @@ fn the_start_line_says_who_plays_unless_it_is_just_you() {
     join(&mut m, &mut t, pad(1), &c);
     assert_eq!(m.start_line(&c).unwrap(), "Players: 1 mouse and keyboard, 2 DualShock 4.");
     m.keep(Some(Scope::Kind), &c);
-    assert!(m.from_kept(&c));
+    assert!(m.is_from_kept(&c));
     let kept = "Players: 1 mouse and keyboard, 2 DualShock 4. Kept for light gun games.";
     assert_eq!(m.start_line(&c).unwrap(), kept);
     m.unplug(1);

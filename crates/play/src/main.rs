@@ -3938,7 +3938,7 @@ impl Play {
                 let seating = self.seating();
                 if let Some(name) = self.who.begin_game(&seating.ctx()) {
                     println!("players       {name} is not connected, so anything plays this time");
-                    let kept = if self.who.from_kept(&seating.ctx()) { "Kept setup: " } else { "" };
+                    let kept = if self.who.is_from_kept(&seating.ctx()) { "Kept setup: " } else { "" };
                     self.menu.warn(format!("{kept}{name} is not connected, so anything plays this time"));
                 } else if let Some(line) = self.who.start_line(&seating.ctx()) {
                     self.menu.notify(line);
