@@ -26,7 +26,7 @@ crates/play/src/launcher.rs	pixels.extend(vec![Color32::from_rgb(0, 0, 200); 40 
 crates/play/src/launcher.rs	pixels.push(Color32::from_rgb((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8));
 crates/play/src/launcher.rs	use egui::{FontFamily, FontId, Pos2};
 crates/play/src/launcher.rs	use egui::{pos2, vec2, Color32, Rect, Vec2};
-crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; seats::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
+crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; players::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
 crates/play/src/menu/picture.rs	let g = p.layout_no_wrap(text, FontId::new(16.0 * s, theme::semibold()), colour);
 crates/play/src/menu/picture.rs	let p = ui.painter();

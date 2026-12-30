@@ -3840,6 +3840,7 @@ impl Play {
                 let seating = self.seating();
                 if let Some(name) = self.who.begin_game(&seating.ctx()) {
                     println!("players       {name} is not connected, so anything plays this time");
+                    self.menu.warn(format!("{name} is not connected: anything plays"));
                 }
                 self.epoch = Instant::now();
                 self.refresh_frame();
