@@ -90,11 +90,56 @@ pub fn gun_fire(
     (!tokens.is_empty()).then(|| tokens.iter().any(fired))
 }
 
+/// What `ev` of controller `id` does towards joining (`seated`: it is in).
+/// Returns whether that was all it did, and the press it joins by at once: a
+/// gun's fire button (`gun`: [`gun_fire`]), or a wheel's any button; the two
+/// shoulder buttons only held together, or in a gun game Start held
+/// ([`Shoulders::due`]).
+#[allow(clippy::too_many_arguments)]
+pub fn join_press<I: Copy + PartialEq>(
+    shoulders: &mut Shoulders<I>,
+    id: I,
+    ev: PadEv,
+    named: bool,
+    gun: Option<bool>,
+    kind: Cabinet,
+    seated: bool,
+    now: Instant,
+) -> (bool, Option<u32>) {
+    let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
+    match ev {
+        // A gun joins by the button that fires it.
+        PadEv::Down(b) if gun == Some(true) => (false, Some(presses::BUTTON + b as u32)),
+        PadEv::Down(b) if !named && shoulder(b) => {
+            shoulders.button(id, b == Button::RightTrigger, true, now);
+            (true, None)
+        }
+        PadEv::Up(b) if !named && shoulder(b) => {
+            shoulders.button(id, b == Button::RightTrigger, false, now);
+            (false, None)
+        }
+        // A gun read as a pad may have no two shoulders, and fire by an axis:
+        // in a gun game Start held joins too. In, its Start is the screen's.
+        PadEv::Down(Button::Start) if !named && kind == Cabinet::Gun && !seated => {
+            shoulders.start(id, true, now);
+            (true, None)
+        }
+        PadEv::Up(Button::Start) if !named => {
+            shoulders.start(id, false, now);
+            (false, None)
+        }
+        // A wheel joins by any of its buttons.
+        PadEv::Down(b) if named && gun.is_none() => (false, Some(presses::BUTTON + b as u32)),
+        PadEv::Gone => {
+            shoulders.forget(id);
+            (false, None)
+        }
+        _ => (false, None),
+    }
+}
+
 /// With the Players screen open, what `ev` of controller `id` does to who
-/// plays. True: that was all it did (the screen is not worked by it). A
-/// gun's fire button (`gun`: [`gun_fire`]), or a wheel's any button, joins at
-/// once; the two shoulder buttons only held together, or in a gun game Start
-/// held ([`screen_tick`]); every other button works the screen.
+/// plays. True: that was all it did (the screen is not worked by it).
 #[allow(clippy::too_many_arguments)]
 pub fn on_screen<I: Copy + PartialEq>(
     screen: &mut PlayersScreen,
@@ -107,42 +152,14 @@ pub fn on_screen<I: Copy + PartialEq>(
     ctx: &Ctx<I>,
     now: Instant,
 ) -> (bool, Option<usize>) {
-    let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
-    match ev {
-        // A gun joins by the button that fires it.
-        PadEv::Down(b) if gun == Some(true) => {
-            let done = screen.pad_press(id, presses::BUTTON + b as u32, who, ctx, now);
-            (done.is_some(), done)
-        }
-        PadEv::Down(b) if !named && shoulder(b) => {
-            shoulders.button(id, b == Button::RightTrigger, true, now);
-            (true, None)
-        }
-        PadEv::Up(b) if !named && shoulder(b) => {
-            shoulders.button(id, b == Button::RightTrigger, false, now);
-            (false, None)
-        }
-        // A gun read as a pad may have no two shoulders, and fire by an axis:
-        // in a gun game Start held joins too. In, its Start is the screen's.
-        PadEv::Down(Button::Start) if !named && ctx.kind == Cabinet::Gun && who.seat(Who::Pad(id), ctx).is_none() => {
-            shoulders.start(id, true, now);
-            (true, None)
-        }
-        PadEv::Up(Button::Start) if !named => {
-            shoulders.start(id, false, now);
-            (false, None)
-        }
-        // A wheel joins by any of its buttons.
-        PadEv::Down(b) if named && gun.is_none() => {
-            let done = screen.pad_press(id, presses::BUTTON + b as u32, who, ctx, now);
-            (done.is_some(), done)
-        }
-        PadEv::Gone => {
-            shoulders.forget(id);
-            (false, None)
-        }
-        _ => (false, None),
+    let seated = who.seat(Who::Pad(id), ctx).is_some();
+    let (mut all, press) = join_press(shoulders, id, ev, named, gun, ctx.kind, seated, now);
+    let mut done = None;
+    if let Some(press) = press {
+        done = screen.pad_press(id, press, who, ctx, now);
+        all = done.is_some();
     }
+    (all, done)
 }
 
 /// The controllers that have now held both shoulder buttons long enough, and

@@ -62,7 +62,7 @@ pub mod together;
 pub use event::{Event, Input, Press, Value};
 pub use hints::PLAYERS as PLAYERS_OFFER;
 pub use seats::seat_ink;
-pub use spec::{Layout, Over, Screen, Toast};
+pub use spec::{Layout, Over, Question, Screen, Toast};
 pub use state::{Source, HOLD_BACK};
 /// Where a test's pointer finds things.
 #[cfg(test)]

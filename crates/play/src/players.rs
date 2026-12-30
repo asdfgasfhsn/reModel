@@ -252,6 +252,8 @@ pub struct Players<I> {
     every: Option<Lineup<I>>,
     /// The game started without its one player's device: everything plays.
     anyone: bool,
+    /// It was so when the game started, which was said then.
+    absent: bool,
     /// While who plays is being set: what was set before, to go back to.
     setting: Option<Option<Lineup<I>>>,
     /// The mouse and keyboard are kept out (`--link-keyboard off`).
@@ -286,6 +288,7 @@ impl<I> Default for Players<I> {
             kinds: Vec::new(),
             every: None,
             anyone: false,
+            absent: false,
             setting: None,
             desk_off: false,
             recent: Vec::new(),
@@ -498,7 +501,7 @@ impl<I: Copy + PartialEq> Players<I> {
 
     /// The game is over: what it fell back to ends with it.
     pub fn end_game(&mut self) {
-        self.anyone = false;
+        (self.anyone, self.absent) = (false, false);
     }
 
     /// Whether players are set here; else it is just you.
@@ -952,10 +955,28 @@ impl<I: Copy + PartialEq> Players<I> {
         lost(self.set_lineup(ctx), ctx)
     }
 
+    /// The players a running game has lost: none in one that began without
+    /// them.
+    pub fn lost_now(&self, ctx: &Ctx<I>) -> Vec<usize> {
+        if self.absent {
+            return Vec::new();
+        }
+        self.missing(ctx)
+    }
+
+    /// Play on without those who are gone. Their places stay theirs; with
+    /// nobody left whole, every device plays.
+    pub fn play_on(&mut self, ctx: &Ctx<I>) {
+        let n = ctx.players.min(MAX);
+        if self.set_lineup(ctx).is_some_and(|l| !l[..n].iter().flatten().any(Player::whole)) {
+            self.anyone = true;
+        }
+    }
+
     /// A game starts. If none of the players set for it has all their devices here,
     /// everything plays this time: returns the first one's device's name.
     pub fn begin_game(&mut self, ctx: &Ctx<I>) -> Option<String> {
-        self.anyone = false;
+        (self.anyone, self.absent) = (false, false);
         self.resolve();
         let n = ctx.players.min(MAX);
         let l = self.set_lineup(ctx)?;
@@ -968,7 +989,7 @@ impl<I: Copy + PartialEq> Players<I> {
             Ident::Desk => "Keyboard".to_string(),
             Ident::Pad(key) => key.name.clone(),
         };
-        self.anyone = true;
+        (self.anyone, self.absent) = (true, true);
         Some(name)
     }
 

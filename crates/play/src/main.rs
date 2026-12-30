@@ -64,6 +64,7 @@ mod link;
 mod live;
 mod log;
 mod look;
+mod lost;
 mod menu;
 mod menusound;
 mod netpage;
@@ -2528,6 +2529,10 @@ struct Play {
     players: Option<launcher::PlayersScreen>,
     /// That page while its card's Buttons has Controls up.
     players_held: Option<launcher::PlayersScreen>,
+    /// The box over a game that has lost a player's controller, and those
+    /// played on without.
+    lost: Option<lost::LostBox>,
+    waived: Vec<usize>,
     /// The controls of the Players screen's game, as it was opened with.
     players_bindings: Option<romset::Bindings>,
     /// Real time that emulated frame 0 corresponds to.
@@ -3095,6 +3100,58 @@ impl Play {
         }
     }
 
+    /// A game that has lost the controller of a player who was set or kept
+    /// is paused under a box, once it is in play (not under a menu). A network
+    /// game can't be, and a script or a replay has no controllers.
+    fn watch_players(&mut self, now: Instant) {
+        let live = |s: &&Session| !s.preview && s.net.is_none() && s.script.is_none();
+        let playing = self.session.as_ref().filter(live).is_some() && !self.launcher.open && self.live.is_none();
+        let aside = self.menu.open || self.photo.is_some() || self.players.is_some() || self.players_held.is_some();
+        if !playing || aside {
+            self.lost = None;
+            return;
+        }
+        let seating = self.seating();
+        let ctx = seating.ctx();
+        self.lose(self.who.lost_now(&ctx), &ctx, now);
+    }
+
+    /// Put up, or bring up to date, the box for those `missing`.
+    fn lose(&mut self, missing: Vec<usize>, ctx: &players::Ctx<gilrs::GamepadId>, now: Instant) {
+        self.waived.retain(|p| missing.contains(p));
+        let gone: Vec<usize> = missing.into_iter().filter(|p| !self.waived.contains(p)).collect();
+        let names = gone.iter().filter_map(|&p| self.who.describe(p, ctx)).map(|d| d.0).collect();
+        match &mut self.lost {
+            Some(lost) => lost.update(gone, names, now),
+            None if !gone.is_empty() => {
+                self.lost = Some(lost::LostBox::new(gone, names, now));
+                // (What is held stays out of the game until let go.)
+                self.hold_back_inputs();
+                self.shoulders.clear();
+            }
+            None => {}
+        }
+    }
+
+    /// What was said to the box over a game that lost a controller.
+    fn lost_answer(&mut self, answer: lost::Answer) {
+        let Some(lost) = self.lost.take() else { return };
+        self.hold_back_inputs();
+        match answer {
+            lost::Answer::Players => {
+                self.set_menu(true);
+                self.menu.pad_used = true;
+                self.open_players_in_game();
+            }
+            lost::Answer::PlayOn => {
+                self.waived.extend(lost.players);
+                let seating = self.seating();
+                self.who.play_on(&seating.ctx());
+            }
+            lost::Answer::Resume => {}
+        }
+    }
+
     /// Say that a controller came: over the launcher with a button to
     /// Players, in a game in the corner. Never while Players is up (it shows
     /// there), and a device that needs setting up is told of as that.
@@ -3373,6 +3430,8 @@ impl Play {
         self.place_kept = false;
         self.starting = None;
         self.who.end_game();
+        self.lost = None;
+        self.waived.clear();
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview && keep {
@@ -5458,9 +5517,47 @@ impl Play {
                         (players::pad_key(&p), players::pad_detail(&p))
                     };
                     let lost = players::wiring::seen(&mut self.who, ev.id, said, named, describe, &seating.ctx(), at);
-                    for p in lost {
+                    for p in &lost {
                         println!("players       player {} lost their controller", p + 1);
-                        self.menu.warn(format!("Player {}'s controller is gone", p + 1));
+                    }
+                    // A network game can't be paused for it: the others would
+                    // wait. Every device plays, so this player isn't locked out.
+                    let net = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
+                    if net && !lost.is_empty() {
+                        self.who.play_on(&seating.ctx());
+                        self.menu.warn("Your controller is gone: any device plays now");
+                    }
+                    // Under the box, a press that joins takes the lost place.
+                    if let Some(lost) = self.lost.as_ref().filter(|_| !self.menu.open && self.players.is_none()) {
+                        let (kind, waits) = (seating.kind, !lost.guarded(now));
+                        let seated = self.who.seat(players::Who::Pad(ev.id), &seating.ctx()).is_some();
+                        let running = self.session.as_ref().filter(|_| kind == romset::Cabinet::Gun);
+                        let gun = running.and_then(|s| {
+                            let gilrs::EventType::ButtonPressed(button, _) = ev.event else { return None };
+                            let mine =
+                                |t: &romset::bindings::joy::JoyToken| self.joy.id_of(t.device) == Some(ev.id.into());
+                            players::wiring::gun_fire(&s.bindings, button, mine, |t| self.joy.button(t))
+                        });
+                        if waits && !seated {
+                            let (all, press) = players::wiring::join_press(
+                                &mut self.shoulders,
+                                ev.id,
+                                said,
+                                named,
+                                gun,
+                                kind,
+                                seated,
+                                at,
+                            );
+                            if let Some(press) = press {
+                                if let Some(p) = self.who.join(players::Who::Pad(ev.id), press, &seating.ctx(), at) {
+                                    say_joined(g.gamepad(ev.id).name(), p);
+                                }
+                            }
+                            if all {
+                                continue;
+                            }
+                        }
                     }
                     if let Some(screen) = &mut self.players {
                         let ctx = screen_seating.ctx();
@@ -5570,6 +5667,14 @@ impl Play {
                     say_joined(&name, done);
                 }
             }
+            None if self.lost.is_some() && !self.menu.open => {
+                for (id, at, press) in self.shoulders.due(now) {
+                    if let Some(p) = self.who.join(players::Who::Pad(id), press, &seating.ctx(), at) {
+                        let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
+                        say_joined(&name, p);
+                    }
+                }
+            }
             None => self.shoulders.clear(),
         }
         let secs = (now - self.started).as_secs_f64();
@@ -5588,6 +5693,7 @@ impl Play {
         self.joy.tick(now);
         self.tell_devices(away);
         self.announce_controllers();
+        self.watch_players(now);
         if let Some(s) = self.session.as_ref().filter(|s| !away && !s.preview && s.script.is_none()) {
             self.joy.watch_sticks(&s.bindings);
         }
@@ -5657,6 +5763,7 @@ impl Play {
                 _ => None,
             };
             let playing = !self.menu.open
+                && self.lost.is_none()
                 && !self.launcher.open
                 && self.photo.is_none()
                 && self.session.as_ref().is_some_and(|s| !s.preview);
@@ -5665,7 +5772,7 @@ impl Play {
                 self.hub.tap(id, b);
             }
         }
-        if (self.launcher.open || self.menu.open) && !self.menu.pages_listen() {
+        if (self.launcher.open || self.menu.open || self.lost.is_some()) && !self.menu.pages_listen() {
             // A held direction's repeat is an event too (it wakes an idle menu).
             if let Some(nav) = self.pad_nav.repeat(now) {
                 self.navs.push((nav, true));
@@ -5786,7 +5893,7 @@ impl Play {
                 return;
             }
         }
-        if self.menu.open {
+        if self.menu.open || self.lost.is_some() {
             self.menu_nav(ev, now);
         }
     }
@@ -6552,7 +6659,8 @@ impl Play {
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
         let presented = self.session.as_ref().is_some_and(|s| s.runs_beside(self.preview.from));
-        if (self.menu.open && !net_game && !presented) || self.session.is_none() || self.net_paused_now() {
+        let waits = self.menu.open && !net_game && !presented || self.lost.is_some();
+        if waits || self.session.is_none() || self.net_paused_now() {
             // A network game keeps its link alive while paused (the others wait for it): its
             // pacer, paused, does that on its timer.
             if net_game {
@@ -7576,6 +7684,7 @@ impl Play {
         let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
         let netted = self.session.as_ref().is_some_and(|s| s.net.is_some());
         if self.menu.visible()
+            || self.lost.is_some()
             || self.session.is_none()
             || self.splash.active()
             || !crosshairs.is_empty()
@@ -7802,6 +7911,8 @@ impl Play {
             let stacked = link::stacked((g.config.width, g.config.height), self.values.link_layout);
             let (players, held, theirs) = (&mut self.players, &mut self.who, self.players_bindings.as_ref());
             let mut players_out = None;
+            let lost = &mut self.lost;
+            let mut lost_out = None;
             let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
             if system_mode {
                 // (Controls is about a kind of game there.)
@@ -7876,6 +7987,20 @@ impl Play {
                 }
                 key_cue = typed_cue(ctx);
                 let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
+                if let Some(lost) = lost.as_mut().filter(|_| !menu.open) {
+                    let pad_in_use = controls::pad_in_use();
+                    let shoulders = format!(
+                        "{} and {}",
+                        pad_in_use.name(romset::PadButton::LeftShoulder),
+                        pad_in_use.name(romset::PadButton::RightShoulder)
+                    );
+                    let now = Instant::now();
+                    lost_out = lost.ui(ctx, &presses(&pad), &shoulders, now);
+                    // Space takes a lost place for the mouse and keyboard.
+                    if !lost.guarded(now) && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                        held.join(players::Who::Desk, players::presses::SPACE, &screen_seating.ctx(), now);
+                    }
+                }
                 if let Some(f) = fade {
                     let painter =
                         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("game fade")));
@@ -7898,6 +8023,9 @@ impl Play {
                 }
                 self.players = None;
                 self.who.save();
+            }
+            if let Some(answer) = lost_out {
+                self.lost_answer(answer);
             }
             compare = self.menu.wipe_rect().map(|rect| draw::Compare {
                 before: GameSettings::default().quality(self.temporal_supported),
@@ -9674,8 +9802,13 @@ impl Play {
             self.menu.system = false;
         }
         self.slot_cache = None;
-        // Keys held when the menu opened would stay pressed otherwise; the
-        // pad's Start and Select are kept from the game until released.
+        self.hold_back_inputs();
+        self.menu.pad_used = false;
+    }
+
+    /// Keys held would stay pressed otherwise; the pad's Start and Select are
+    /// kept from the game until released.
+    fn hold_back_inputs(&mut self) {
         self.keys.clear();
         self.taps.clear();
         self.cabinet.steer = Default::default();
@@ -9686,7 +9819,6 @@ impl Play {
         self.pad_nav = pad::PadNav::default();
         self.view_tap = Default::default();
         self.navs.clear();
-        self.menu.pad_used = false;
     }
 
     /// `--record-tour`: write the tour line the game was played with.
@@ -11205,6 +11337,8 @@ impl Play {
             shoulders: Default::default(),
             players: None,
             players_held: None,
+            lost: None,
+            waived: Vec::new(),
             players_bindings: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),
@@ -13340,5 +13474,163 @@ mod preview_volume_tests {
         play.values.sfx_db = -6.0;
         play.apply_values();
         assert_eq!(mixes(), []);
+    }
+}
+
+#[cfg(test)]
+mod lost_controller_tests {
+    use super::*;
+    use players::wiring::{seen, PadEv};
+    use players::{PadKey, Who};
+
+    /// A two-player cabinet.
+    const SET: &str = "vf2";
+
+    fn pad(n: usize) -> gilrs::GamepadId {
+        // SAFETY: an id is a `usize` alone (the size is checked as it is
+        // compiled), and gilrs, which hands them out, is not here.
+        unsafe { std::mem::transmute::<usize, gilrs::GamepadId>(n) }
+    }
+
+    fn says(play: &mut Play, n: usize, ev: PadEv) {
+        let ctx = play.seating();
+        let key = || {
+            let name = format!("Pad {n}");
+            (PadKey { uuid: name.clone(), name, serial: None, place: None }, "Wired".to_string())
+        };
+        seen(&mut play.who, pad(n), ev, false, key, &ctx.ctx(), Instant::now());
+    }
+
+    /// `SET` running with pads 1 and 2 set as its players; None without the
+    /// game.
+    fn playing() -> Option<Play> {
+        let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        if !rom.join(SET).exists() && !rom.join(format!("{SET}.zip")).exists() {
+            eprintln!("skipped: no {SET} in {}", rom.display());
+            return None;
+        }
+        let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+        joy.no_write = true;
+        let mut settings = Settings::for_test();
+        settings.rom = rom;
+        let mut opts = default_options();
+        opts.sound = false;
+        let mut play = Play::new(opts, settings, None, joy, false, None);
+        play.who = players::Players::default();
+        play.launcher.open = false;
+        play.start_game_n(SET, library::Start::New, 0);
+        assert!(play.session.is_some(), "it starts");
+        for n in [1, 2] {
+            says(&mut play, n, PadEv::Here);
+            let seating = play.seating();
+            // (Apart: two that press together are one pad seen twice.)
+            let at = Instant::now() + Duration::from_secs(n as u64);
+            play.who.join(Who::Pad(pad(n)), players::presses::SHOULDERS, &seating.ctx(), at);
+        }
+        play.watch_players(Instant::now());
+        assert!(play.lost.is_none(), "everyone is here");
+        Some(play)
+    }
+
+    fn gone(play: &Play) -> Option<Vec<usize>> {
+        play.lost.as_ref().map(|l| l.players.clone())
+    }
+
+    /// One scenario after another on one game, which takes a while to start.
+    #[test]
+    fn a_lost_controller_pauses_the_game_under_a_box() {
+        let Some(mut p) = playing() else { return };
+        let now = Instant::now();
+
+        // Lost in play: the box, and keys held are let go of.
+        p.keys.insert(KeyCode::KeyZ);
+        says(&mut p, 2, PadEv::Gone);
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![1]));
+        assert!(p.keys.is_empty(), "a held key does not reach the game");
+        // It comes back by itself: the box stays, to be answered.
+        says(&mut p, 2, PadEv::Here);
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![]));
+        p.lost_answer(lost::Answer::Resume);
+        p.watch_players(now);
+        assert!(p.lost.is_none());
+
+        // Lost under a menu: the box once the menu is closed, both at once.
+        p.set_menu(true);
+        says(&mut p, 1, PadEv::Gone);
+        says(&mut p, 2, PadEv::Gone);
+        p.watch_players(now);
+        assert!(p.lost.is_none(), "not under the menu");
+        p.set_menu(false);
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![0, 1]));
+
+        // Lost in photo mode: the box once it is left.
+        p.lost_answer(lost::Answer::PlayOn);
+        p.leave_game();
+        p.launcher.open = false;
+        for n in [1, 2] {
+            says(&mut p, n, PadEv::Here);
+        }
+        p.start_game_n(SET, library::Start::New, 0);
+        p.watch_players(now);
+        p.enter_photo().expect("photo mode");
+        says(&mut p, 1, PadEv::Gone);
+        says(&mut p, 2, PadEv::Gone);
+        p.watch_players(now);
+        assert!(p.lost.is_none(), "not over photo mode");
+        p.photo = None;
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![0, 1]));
+
+        // A state loaded under it changes nothing of who is there.
+        p.save_slot(1);
+        assert!(p.load_slot(1));
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![0, 1]));
+
+        // Playing on without them: not asked again, everything plays.
+        p.lost_answer(lost::Answer::PlayOn);
+        p.watch_players(now);
+        assert!(p.lost.is_none());
+        let seating = p.seating();
+        assert_eq!(p.who.plays(Who::Desk, &seating.ctx()), Some(0), "nobody whole: every device plays");
+
+        // A new game: asked again. Players opens the page over the menu, and
+        // Back and Resume come to the box again while the controller is away.
+        for n in [1, 2] {
+            says(&mut p, n, PadEv::Here);
+        }
+        p.leave_game();
+        p.launcher.open = false;
+        p.start_game_n(SET, library::Start::New, 0);
+        p.watch_players(now);
+        assert!(p.lost.is_none());
+        says(&mut p, 2, PadEv::Gone);
+        p.watch_players(now);
+        p.lost_answer(lost::Answer::Players);
+        assert!(p.menu.open && p.players.is_some());
+        p.watch_players(now);
+        assert!(p.lost.is_none(), "not over the page");
+        p.set_menu(false);
+        p.watch_players(now);
+        assert_eq!(gone(&p), Some(vec![1]));
+
+        // Play on without one: the other stays theirs alone.
+        p.lost_answer(lost::Answer::PlayOn);
+        p.watch_players(now);
+        assert!(p.lost.is_none());
+        let seating = p.seating();
+        assert_eq!(p.who.plays(Who::Desk, &seating.ctx()), None);
+        assert_eq!(p.who.plays(Who::Pad(pad(1)), &seating.ctx()), Some(0));
+
+        // A scripted or replayed run has no controllers to lose.
+        says(&mut p, 2, PadEv::Here);
+        p.watch_players(now);
+        p.session.as_mut().unwrap().script = Some(Default::default());
+        says(&mut p, 2, PadEv::Gone);
+        p.watch_players(now);
+        assert!(p.lost.is_none());
     }
 }
