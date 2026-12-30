@@ -296,6 +296,9 @@ struct SheetCover {
     texture: Option<egui::TextureHandle>,
 }
 
+/// The new controller's note, by its id.
+const NEWCOMER: &str = "new-controller";
+
 pub struct Launcher {
     /// Where photo mode keeps its pictures, if the command line says.
     pub photo_dir: Option<std::path::PathBuf>,
@@ -394,6 +397,10 @@ pub struct Launcher {
     small_logo: Option<(usize, egui::TextureHandle)>,
     /// What draws Channels and the Wall.
     front: crate::kit::Kit,
+    /// Whether the page's own kit has the note.
+    newcomer_said: bool,
+    /// The note of a new controller, and when it came.
+    newcomer: Option<(crate::kit::Toast, Instant)>,
     cue: Option<Cue>,
     /// What the header has to say, and since when.
     note: Option<(String, Instant)>,
@@ -468,6 +475,8 @@ impl Default for Launcher {
             logo: None,
             small_logo: None,
             front: Default::default(),
+            newcomer: None,
+            newcomer_said: false,
             note: None,
             cue: None,
             panel: Default::default(),
@@ -1016,6 +1025,24 @@ impl Launcher {
         self.logo.clone()
     }
 
+    /// A controller came: the note with its way to Players.
+    pub fn new_controller(&mut self, name: &str) {
+        let toast = crate::kit::Toast {
+            id: NEWCOMER.into(),
+            word: "New controller:".into(),
+            text: name.into(),
+            button: Some(crate::kit::PLAYERS_OFFER.into()),
+        };
+        self.newcomer = Some((toast, Instant::now()));
+        self.newcomer_said = false;
+    }
+
+    /// The note while it lasts.
+    fn newcomer(&self) -> Option<&crate::kit::Toast> {
+        let live = |n: &&(crate::kit::Toast, Instant)| n.1.elapsed().as_secs_f64() < n.0.life();
+        self.newcomer.as_ref().filter(live).map(|n| &n.0)
+    }
+
     /// Draw the launcher and act on the input. `navs` are the gamepad's;
     /// the keyboard's and mouse's are read here.
     pub fn ui(&mut self, ctx: &egui::Context, navs: Vec<Nav>, view: &View) -> Vec<Action> {
@@ -1051,12 +1078,24 @@ impl Launcher {
         // The menu and the network panel take the input; the page behind
         // gets none.
         let blocked = view.menu_open || self.net_page.is_some();
+        // While a new controller is told of, View takes its button.
+        let mut players = false;
+        let all: Vec<Nav> = match self.newcomer().is_some() && !blocked && all.contains(&Nav::View) {
+            true => {
+                players = true;
+                all.into_iter().filter(|&n| n != Nav::View).collect()
+            }
+            false => all,
+        };
         // View opens Link play from the home screen; over a page or a panel it's Back.
         let page_view = !blocked && self.page.is_none() && all.contains(&Nav::View);
         // (Used up here, so the page it opens doesn't see a Back.)
         let all =
             if page_view { all.into_iter().filter(|&n| n != Nav::View).collect() } else { Nav::view_as_back(&all) };
         let mut clicks = Vec::new();
+        if players {
+            clicks.push(Click::Players);
+        }
         self.poll_lan(ctx);
         let before = self.heard_state();
         if self.beneath_settings {
@@ -1153,7 +1192,10 @@ impl Launcher {
                 self.open_page(page::Level::Main);
             }
             Click::SetVersion(g) => self.choose_version(g, actions),
-            Click::Players => actions.extend(set.map(|set| Action::Players { set, link: None })),
+            Click::Players => {
+                self.newcomer = None;
+                actions.extend(set.map(|set| Action::Players { set, link: None }));
+            }
             Click::Together(players) => actions.extend(set.map(|set| Action::Players { set, link: Some(players) })),
             Click::NetHost => actions.extend(set.map(|set| Action::NetHost { set })),
             Click::NetJoin => actions.extend(set.map(|set| Action::NetJoin { set })),

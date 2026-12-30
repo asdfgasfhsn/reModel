@@ -523,12 +523,19 @@ impl Launcher {
             }
         }
         self.panel.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
+        match self.newcomer().cloned() {
+            Some(toast) if !std::mem::replace(&mut self.newcomer_said, true) => self.panel.toast(ctx, toast),
+            Some(_) => {}
+            None => self.panel.dismiss(super::NEWCOMER),
+        }
         // (Under the menu it is seen and takes nothing.)
         let input = Input { pad: &pad, from_keys, deaf: blocked, ..Input::default() };
         let events = self.panel.show(ctx, &screen, &input).events;
         for event in events.into_iter().filter(|_| !blocked) {
             match event {
                 Event::Back | Event::Close => clicks.push(Click::PageBack),
+                Event::ToastButton(id) if id == super::NEWCOMER => clicks.push(Click::Players),
+                Event::Undo if self.newcomer.is_some() => clicks.push(Click::Players),
                 Event::SubTab(i) => {
                     page.tab = i;
                     (page.covers, page.cover_seek) = (None, i == COVER);
@@ -1193,6 +1200,49 @@ mod tests {
             assert!(r.actions.iter().any(|a| matches!(a, Action::Players { link: None, .. })), "{id}");
             r.press(1, Nav::Down).press(1, Nav::Up);
             assert!(r.l.panel.on_row("who"), "{id}: up from the tabs");
+        }
+    }
+
+    /// A new controller is told of over the launcher, front and page alike,
+    /// and View or a click on the note opens Players.
+    #[test]
+    fn a_new_controllers_note_opens_players() {
+        for page in [false, true] {
+            for click in [false, true] {
+                let mut r = Rig::new(&[], &[]);
+                r.l.set_games(&games(&["vf2"]), &[]);
+                r.frame(&[], Vec::new());
+                if page {
+                    r.press(1, Nav::Saves);
+                }
+                r.l.new_controller("DualSense");
+                r.frame(&[], Vec::new());
+                r.frame(&[], Vec::new());
+                let kit = if page { &r.l.panel } else { &r.l.front };
+                assert!(kit.painted_part("DualSense"), "{page}: {:?}", r.texts());
+                assert!(kit.painted("Players"), "{page}");
+                r.actions.clear();
+                if click {
+                    // (The button is the note's "Players", above the page's own row.)
+                    let at = kit.text_at("Players").unwrap().center();
+                    let button = |pressed| egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    };
+                    r.frame(&[], vec![egui::Event::PointerMoved(at), button(true)]);
+                    r.frame(&[], vec![button(false)]);
+                    r.frame(&[], Vec::new());
+                } else {
+                    r.press(1, Nav::View);
+                }
+                let opened = r.actions.iter().filter(|a| matches!(a, Action::Players { .. })).count();
+                assert_eq!(opened, 1, "page {page}, click {click}");
+                r.frame(&[], Vec::new());
+                let kit = if page { &r.l.panel } else { &r.l.front };
+                assert!(!kit.painted_part("DualSense"), "gone once taken");
+            }
         }
     }
 

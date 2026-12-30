@@ -13,6 +13,7 @@ use super::marquee;
 use super::pen::{self, look, At, Face, Pen};
 use super::poster::{self, Tile};
 use super::spec::Tab;
+use super::spec::Toast;
 use super::{Cx, Kit, Press, Source};
 use crate::launcher::Nav;
 use crate::look::{pal, variants};
@@ -56,6 +57,8 @@ pub struct Front {
     pub filtered: bool,
     /// A game hosted on the network, in place of `who`; a click joins.
     pub banner: Option<String>,
+    /// A note with a button, under the header.
+    pub toast: Option<Toast>,
     pub hints: Vec<Hint>,
     /// The hint bar is left to what lies over this (the menu's).
     pub covered: bool,
@@ -102,6 +105,8 @@ pub enum Event {
     Press(Nav),
     /// A plate, a cap, or the edge of the place beside.
     Place(usize),
+    /// The button of [`Front::toast`].
+    ToastButton,
     Filter(usize),
     /// A tile clicked, and the chosen one clicked.
     Tile(usize),
@@ -232,6 +237,20 @@ impl Kit {
                 ui.painter().rect_filled(pane, 0.0, pal().shade_at(DIM_ALPHA));
             }
             header(&mut cx, ui, front, full, pad, &mut out);
+            if let Some(t) = front.toast.as_ref().filter(|_| !front.covered) {
+                let at = full.min + vec2(grid::TOAST_PAD, marquee::HEADER_H + 10.0) * s;
+                super::over::toast(
+                    &mut cx,
+                    ui,
+                    t,
+                    at,
+                    (full.width() - 2.0 * grid::TOAST_PAD * s).min(grid::TOAST_W * s),
+                );
+                let pressed = cx.out.iter().any(|e| matches!(e, super::Event::ToastButton(_)));
+                if pressed {
+                    out.push(Event::ToastButton);
+                }
+            }
             if !front.covered {
                 foot(&mut cx, ui, front, full);
             }

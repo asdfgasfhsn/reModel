@@ -845,6 +845,7 @@ fn front(tab: usize, who: String, body: Body) -> Front {
     hints[0].spare = true;
     let beside = Vec::new();
     Front {
+        toast: None,
         logo: None,
         place: tab,
         who,

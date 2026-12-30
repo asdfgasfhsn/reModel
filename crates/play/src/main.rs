@@ -3095,6 +3095,39 @@ impl Play {
         }
     }
 
+    /// Say that a controller came: over the launcher with a button to
+    /// Players, in a game in the corner. Never while Players is up (it shows
+    /// there), and a device that needs setting up is told of as that.
+    fn announce_controllers(&mut self) {
+        if !self.who.has_arrivals() {
+            return;
+        }
+        if self.players.is_some() || self.players_held.is_some() {
+            self.who.arrivals();
+            return;
+        }
+        // (Under Settings or photo mode it waits.)
+        if self.photo.is_some() || self.launcher.open && self.menu.open {
+            return;
+        }
+        let new = self.who.arrivals();
+        let devices = if new.iter().any(|d| d.named) { self.joy.devices(None) } else { Vec::new() };
+        let not_set_up = |id: gilrs::GamepadId| {
+            let own = devices.iter().find(|d| self.joy.id_of(d.key) == Some(id.into()));
+            own.is_some_and(|d| d.setup == joy::Setup::NotSetUp)
+        };
+        for d in new.into_iter().filter(|d| !(d.named && not_set_up(d.id))) {
+            if self.launcher.open {
+                self.launcher.new_controller(&d.name);
+            } else if self.session.as_ref().is_some_and(|s| !s.preview) {
+                let seating = self.seating();
+                if let Some(text) = self.who.arrival_note(&d.name, &seating.ctx()) {
+                    self.menu.notify(text);
+                }
+            }
+        }
+    }
+
     /// Tell the pages what Settings > Controls chooses from: the games found,
     /// starting on the kind of the one running, else the last one played.
     fn offer_kinds(&mut self) {
@@ -5551,6 +5584,7 @@ impl Play {
         }
         self.joy.tick(now);
         self.tell_devices(away);
+        self.announce_controllers();
         if let Some(s) = self.session.as_ref().filter(|s| !away && !s.preview && s.script.is_none()) {
             self.joy.watch_sticks(&s.bindings);
         }
@@ -9860,6 +9894,7 @@ fn known_players(gil: Option<&Gilrs>, joy: &joy::Joy) -> players::Players<gilrs:
     let mut who = players::Players::load();
     let pads = gil.into_iter().flat_map(|g| g.gamepads());
     who.sight_all(pads.map(|(id, p)| (id, players::pad_key(&p), players::pad_detail(&p), joy.names(id, &p))).collect());
+    who.settle_arrivals();
     who
 }
 

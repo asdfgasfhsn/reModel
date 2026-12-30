@@ -258,6 +258,10 @@ pub struct Players<I> {
     rumble: Option<PadKey>,
     rumble_id: Option<I>,
     dirty: bool,
+    /// Every controller seen this run, and those just come that nothing has
+    /// been said of yet.
+    seen: Vec<PadKey>,
+    arrived: Vec<I>,
 }
 
 impl<I> Default for Players<I> {
@@ -278,6 +282,8 @@ impl<I> Default for Players<I> {
             rumble: None,
             rumble_id: None,
             dirty: false,
+            seen: Vec::new(),
+            arrived: Vec::new(),
         }
     }
 }
@@ -299,6 +305,10 @@ impl<I: Copy + PartialEq> Players<I> {
             match self.live.iter_mut().find(|l| l.id == id) {
                 Some(l) => (l.detail, l.named) = (detail, named),
                 None => {
+                    if !self.seen.contains(&key) {
+                        self.seen.push(key.clone());
+                        self.arrived.push(id);
+                    }
                     self.live.push(Live { id, key, detail, named });
                     new = true;
                 }
@@ -308,6 +318,37 @@ impl<I: Copy + PartialEq> Players<I> {
             self.resolve();
             self.note_spares();
         }
+    }
+
+    /// The controllers there at the start are no news.
+    pub fn settle_arrivals(&mut self) {
+        self.arrived.clear();
+    }
+
+    pub fn has_arrivals(&self) -> bool {
+        !self.arrived.is_empty()
+    }
+
+    /// The new controllers, each told of once: never one that is a player's,
+    /// set or kept, and never one already unplugged again.
+    pub fn arrivals(&mut self) -> Vec<Device<I>> {
+        let arrived = std::mem::take(&mut self.arrived);
+        let theirs: Vec<I> = self.alts().filter_map(|a| a.id).collect();
+        let new = |d: &Device<I>| arrived.contains(&d.id) && !theirs.contains(&d.id);
+        self.connected().into_iter().filter(new).collect()
+    }
+
+    /// What a game says of a new controller, if it is worth saying: with one
+    /// player and just you it plays, and there is nothing to do.
+    pub fn arrival_note(&self, name: &str, ctx: &Ctx<I>) -> Option<String> {
+        let what = if self.count_in(ctx) > 0 {
+            "It is not playing: pause and choose Players."
+        } else if ctx.players > 1 {
+            "For a second player, pause and choose Players."
+        } else {
+            return None;
+        };
+        Some(format!("New controller: {name}. {what}"))
     }
 
     pub fn knows(&self, id: I) -> bool {

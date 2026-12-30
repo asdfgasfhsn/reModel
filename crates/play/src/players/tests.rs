@@ -1126,3 +1126,40 @@ fn the_row_names_your_device_while_it_is_just_you() {
     join(&mut m, &mut t, pad(1), &c);
     assert_eq!(m.summary(&c), Summary { value: "2 players".into(), short: "2 players".into() });
 }
+
+/// A controller that comes is told of once a run, never one there from the
+/// start or one that is a player's.
+#[test]
+fn a_new_controller_is_news_once_and_never_a_players() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1)]), of(Cabinet::Gun, 2), Clock::new());
+    m.settle_arrivals();
+    let news = |m: &mut Players<u32>| m.arrivals().into_iter().map(|d| d.name).collect::<Vec<_>>();
+    assert!(!m.has_arrivals());
+    plug(&mut m, 2, "b", 2);
+    assert_eq!(news(&mut m), ["b"]);
+    m.unplug(2);
+    plug(&mut m, 3, "b", 2);
+    assert!(news(&mut m).is_empty(), "the same one again");
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(3), &c);
+    m.keep(Some(Scope::Every), &c);
+    m.unplug(3);
+    let mut next = Players { seen: Vec::new(), ..Players::default() };
+    next.every = m.every.clone();
+    plug(&mut next, 4, "b", 2);
+    assert!(news(&mut next).is_empty(), "a kept player's just plays");
+}
+
+#[test]
+fn a_game_says_of_a_new_controller_only_what_there_is_to_do() {
+    let (mut m, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), Clock::new());
+    let (one, two) = (of(Cabinet::Driving, 1), of(Cabinet::Gun, 2));
+    assert_eq!(m.arrival_note("Pad", &one), None);
+    assert_eq!(
+        m.arrival_note("Pad", &two).unwrap(),
+        "New controller: Pad. For a second player, pause and choose Players."
+    );
+    join(&mut m, &mut t, pad(1), &two);
+    let set = "New controller: Pad. It is not playing: pause and choose Players.";
+    assert_eq!(m.arrival_note("Pad", &two).unwrap(), set);
+}

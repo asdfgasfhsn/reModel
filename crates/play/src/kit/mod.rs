@@ -60,6 +60,7 @@ mod tests;
 pub mod together;
 
 pub use event::{Event, Input, Press, Value};
+pub use hints::PLAYERS as PLAYERS_OFFER;
 pub use seats::seat_ink;
 pub use spec::{Layout, Over, Screen, Toast};
 pub use state::{Source, HOLD_BACK};
@@ -799,11 +800,13 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     let mut bar = hints::bar(layout, over, about, cx.st.source, waiting);
     // (Before the hint bar, which names what a toast offers.)
     cx.st.toasts.retain(|t| cx.time - t.1 < t.0.life());
-    let undo = cx.st.toasts.iter().any(|t| t.0.button.as_deref() == Some(hints::UNDO));
+    let pressable = |t: &&(Toast, f64)| matches!(t.0.button.as_deref(), Some(hints::UNDO | hints::PLAYERS));
+    let offer = cx.st.toasts.iter().find(pressable).and_then(|t| t.0.button.clone());
     // (The dock's tab line names what View takes back.)
     let dock = matches!(layout, Layout::Dock(_));
-    if undo && !dock && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none() {
-        bar = bar.with_undo(cx.st.source);
+    if let Some(word) = offer.filter(|_| !dock && over.is_none() && waiting == Waiting::No && cx.st.listening.is_none())
+    {
+        bar = bar.with_offer(cx.st.source, &word);
     }
     let row = match focused {
         Focused::Row(r) => Some(r),

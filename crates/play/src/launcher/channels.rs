@@ -172,6 +172,7 @@ impl Launcher {
                     }
                 }
                 Event::Banner => clicks.push(Click::LanJoin),
+                Event::ToastButton => clicks.push(Click::Players),
                 Event::Row(row, col) => clicks.push(Click::TogetherRow((row, col))),
                 Event::Scroll(row, turned) => clicks.push(Click::TogetherScroll(row, turned)),
                 Event::Packed { .. } => {}
@@ -511,12 +512,19 @@ impl Launcher {
             Some((text, _)) => (text, None),
             None => (who, banner),
         };
+        let toast = self.newcomer().cloned();
+        let mut hints = self.hints(view);
+        if toast.is_some() {
+            let cap = crate::kit::hints::undo_cap(self.pad_used);
+            hints.push(Entry { cap, what: crate::kit::PLAYERS_OFFER.into(), spare: false, press: Nav::View });
+        }
         Front {
+            toast,
             logo,
             place,
             who,
             banner,
-            hints: self.hints(view),
+            hints,
             filtered: (shown != of && self.mode == ViewMode::Wall) || noted,
             // (The lobby lies over it: one hint bar, and the panel's.)
             covered: view.menu_open || self.net_page.is_some(),
