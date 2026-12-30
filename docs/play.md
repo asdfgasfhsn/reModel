@@ -2195,10 +2195,10 @@ picture's light stay behind it, and B takes it back where it came from. Beside
 it: the title, board, year, kind and controls, then buttons: **Continue** (only
 when there is a save of the chosen version to go back to; greyed when this
 version cannot load it) and **Play from the start** (just **Play** without it),
-so A after X always starts something; **Players** and **Play together** as
-below (Play together opens a list over the page), and **Game settings**. Under
-them the **Version**, stepped left and right where the title has more than one;
-when you left off, when you last played it and for how long (a line with
+so A after X always starts something; **Play together** as below, and
+**Game settings**. Under them the **Version**, stepped left and right where the
+title has more than one; the **Players** row ("Just you" and the device in
+use, or "2 players"), which opens the Players page ("Players", below); when you left off, when you last played it and for how long (a line with
 nothing behind it is left out); and the cabinet's drawing.
 
 Below is a shelf with four tabs, turned with LB and RB (Q and E):
@@ -2248,13 +2248,12 @@ name is saved as the default name. While it is up, a real keyboard types
 straight into it (Enter is Done, Esc leaves), and the keys take the mouse and
 touch.
 
-Two of the page's buttons are there only for some games:
+**Play together** is there only for some games. For a game with a second
+player's controls on one cabinet (Virtua Fighter 2, Dead or Alive, the
+light-gun games, ...) it opens the Players page. For a title that links (the
+Link play games below) it opens a list:
 
-- **Players** (only for a game with a second player's controls: Virtua Fighter 2,
-  Dead or Alive, the light-gun games, ...): the Players screen for one cabinet,
-  where the controllers take P1 and P2 ("Players", below).
-- **Play together** (only for a title that links, the Link play games below):
-  "On this screen" with 2, 3 or 4 players (each opens the Players screen for that
+- "On this screen" with 2, 3 or 4 players (each opens the Players screen for that
   many machines, whose Start plays), "Over the network" with Host a game
   and Join a game (the network panel's flows, "Network link play"), and the
   player name. Greyed out, "Not for this version", when the chosen version has
@@ -2825,13 +2824,21 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
 - **One controller seen twice** (joins within 50 ms, issue #32) joins one
   player, and they stay one until taken out: take them out and have each press
   again, a moment apart, to separate two people.
-- **A lost controller** leaves its player's controls at rest, with a message
-  saying whose. It comes back by its serial number, or in the same port, or, in
+- **A lost controller.** When a set or kept player's device goes in play, the
+  game pauses under a box saying whose. If it comes back, the box says so and
+  the game stays paused until **Resume**. Another controller takes the place by
+  its joining press (the two shoulder buttons held, Space for the keyboard, a
+  gun's fire button, a wheel's button); **Players** opens the page; **Play on
+  without player N** goes on with the place empty (with nobody left, every
+  device plays). Focus starts on Players, and no press counts for the first
+  second. Under a menu or photo mode the box waits until that is closed. A
+  network game cannot pause, so there it says so and every device plays. There
+  is no box in Just you, or in a scripted or replayed run. A controller comes back by its serial number, or in the same port, or, in
   another port, when it is the only one of its model connected and no other
   lost controller could be it. A spare seen while the player's own was there is
   never taken for being one of its model; otherwise join with one, which fills the lost place first.
-  When a game starts and none of its players' devices are there, or in a one
-  player game whose controller is gone, everything plays.
+  When a game starts and none of its players' devices are there, everything
+  plays, and a notice says so.
 - **One player games.** The same page: nothing needs setting, and setting
   one player keeps the game to one device. The rumble controller is chosen on
   the card and remembered between runs; with players set, player 1's rumbles.
@@ -2857,6 +2864,18 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   joins nobody: open Players from the menu.
 - **Network play**, recordings and scripts: everything is player 1, or what the
   script says, as before.
+
+**Ways in.** The pause panel's **Players** row (second, under Resume; Back
+returns to it with the game still paused), the **Players** row on a game's page,
+**Play together** on a game's page, and the box over a lost controller. On a
+card, **Buttons** (**Wheel and pedals** for a wheel in a driving game) opens
+Controls on that device's tab, and Back returns to the card.
+
+**Notes.** A controller connected while reModel runs, and nobody's, is named
+once: in the launcher with a **Players** button (View on a pad), in a game by a
+corner notice (not in a one player game with just you). A game that starts with
+players set or kept says who plays ("Players: 1 mouse and keyboard, 2
+DualShock 4. Kept for light gun games.").
 
 The **Players screen** has the settings screen's bar ("Players", the game at
 the right), a line saying where things stand, a card per player, the devices

@@ -204,7 +204,8 @@ the devices that are in no card; the foot; the hint bar.
   the device's name and line, with a square that lights while it is pressed
   (an empty seat: what it asks for); its picture at the right where there is
   room; a dim line about it; named lines (`SeatInfo`, "And N more" where they
-  don't all fit); and its rows. One card is large, two stand side by side,
+  don't all fit); and its rows. Three rows are closed up, and in a window too
+  low for them a card with `spare` set leaves out its first. One card is large, two stand side by side,
   three or four two by two with their rows stacked at the right. Below 760
   design points wide they stand in one column.
 - **The strip** (`strip_title`, `strip`): 4, 3 or 2 cards a row by width,
@@ -216,6 +217,11 @@ the devices that are in no card; the foot; the hint bar.
   don't fit, the choice stands over the buttons, and its name over it.
 - A click on the page's ground is `Activate(seats::PAGE)`.
 - `joins` puts Join in the hint bar.
+
+Elsewhere the kit's own parts carry it: a `Row::link` in the pause panel and on
+the game page (`GameView::players`), a `Toast` with a button and a hint for a
+new controller in the launcher, and an `Over::Question` under `Layout::Under`
+for a lost controller (`lost.rs`).
 
 The page is scaled by the window's height, and by its width where that is the
 smaller (720 design points across), so a tall window has one column. Left and
