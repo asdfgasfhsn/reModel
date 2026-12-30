@@ -177,7 +177,8 @@ fn steering(saved: Saved) -> Steering {
         saved,
         calibrated: true,
         position: Some(0.0),
-        axis: None,
+        // (As a wheel that is set up has it: the first, all Windows takes.)
+        axis: Some(Axis { code: 0, min: -1.0, max: 1.0, centre: 0.0, inverted: false }),
         path: Some("/nowhere".into()),
         twins: false,
     }
