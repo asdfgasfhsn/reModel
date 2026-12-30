@@ -231,6 +231,11 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     let scenes = &move || -> Vec<Scene> {
         let covers = crate::launcher::cover_samples().into_iter().chain(crate::launcher::cover_tab_samples()).map(
             |(name, screen, art)| Scene {
+                toasts: if name.ends_with("new-controller") {
+                    vec![super::sample::new_controller()]
+                } else {
+                    Vec::new()
+                },
                 focus: in_use(&screen),
                 name,
                 screen,
@@ -239,7 +244,6 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
                 typing: None,
                 board: None,
                 open: None,
-                toasts: Vec::new(),
                 pad: None,
                 figure: None,
                 front: None,

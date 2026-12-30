@@ -829,7 +829,24 @@ fn launcher() -> Vec<Scene> {
         of("launcher-wall-3", |t| wall(t, 3, 3, 0)),
         of("launcher-wall-1", |t| wall(t, 1, 1, 0)),
         of("launcher-wall-scrolling", |t| wall(t, 400, 400, 0)),
+        of("launcher-players-new-controller", |t| {
+            let mut front = channel(t, true, "Sample Racer", None);
+            front.toast = Some(new_controller());
+            let cap = super::super::hints::undo_cap(true);
+            front.hints.push(FrontHint { cap, what: "Players".into(), spare: false, press: Nav::View });
+            front
+        }),
     ]
+}
+
+/// The note of a controller that has come.
+pub(super) fn new_controller() -> Toast {
+    Toast {
+        id: "new-controller".into(),
+        word: "New controller:".into(),
+        text: "DualSense".into(),
+        button: Some(super::super::hints::PLAYERS.into()),
+    }
 }
 
 fn front(tab: usize, who: String, body: Body) -> Front {
@@ -910,12 +927,35 @@ fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Fro
 
 /// The Players page as the screen itself says it, in each state.
 fn players() -> Vec<Scene> {
-    let scene = |(name, screen): (&str, Screen)| {
+    let seats = |(name, screen): (&str, Screen)| {
         let mut s = scene(name, screen.layout);
         s.screen.over = screen.over;
         s.focus = Some(super::super::seats::go_id());
         s.pad = crate::launcher::players_sample_pad(name);
         s
     };
-    crate::launcher::players_samples().into_iter().map(scene).collect()
+    let mut out: Vec<Scene> = crate::launcher::players_samples().into_iter().map(seats).collect();
+    // The box over a game that has lost a controller, gone and back.
+    for (name, back) in [("players-lost", false), ("players-lost-back", true)] {
+        let now = std::time::Instant::now();
+        let mut lost = crate::lost::LostBox::new(vec![1], vec!["DualShock 4".into()], now);
+        if back {
+            lost.update(Vec::new(), Vec::new(), now);
+        }
+        let screen = lost.screen("L1 and R1");
+        let mut s = scene(name, screen.layout);
+        s.screen.over = screen.over;
+        s.pad = crate::launcher::players_sample_pad("players-ps-");
+        out.push(s);
+    }
+    // The corner notices of a game, as the menu words them.
+    for (name, text) in [
+        ("players-notice-new-controller", "New controller: DualSense. For a second player, pause and choose Players."),
+        ("players-notice-start", "Players: 1 mouse and keyboard, 2 DualShock 4. Kept for light gun games."),
+    ] {
+        let mut s = scene(name, Layout::Under);
+        s.toasts = vec![Toast { id: name.into(), word: String::new(), text: text.into(), button: None }];
+        out.push(s);
+    }
+    out
 }

@@ -1564,7 +1564,13 @@ pub fn samples() -> Vec<super::coverpage::Sample> {
     let mut info = r.l.page_info(&ctx, &mut page, card, version);
     (info.links, info.cabinet) = (true, 2);
     let view = tests::tests_view();
-    let mut state = |name: &str, covers: &std::path::Path, photos: &std::path::Path, choice: Choice, read: bool| {
+    let state = |r: &mut super::tests::Rig,
+                 info: &Info,
+                 name: &str,
+                 covers: &std::path::Path,
+                 photos: &std::path::Path,
+                 choice: Choice,
+                 read: bool| {
         own_cover::set(game, covers, choice).expect("kept");
         let mut shelf = CoverShelf::new(game, covers.to_path_buf(), Some(photos));
         if read {
@@ -1590,19 +1596,39 @@ pub fn samples() -> Vec<super::coverpage::Sample> {
     // (A title over one of them.)
     let titled = Choice { title: true, ..chosen("tall-flyer.png") };
     let mut out = vec![
-        state("cover-tab", &covers, &photos, Choice::default(), true),
-        state("cover-tab-theirs", &covers, &photos, titled, true),
-        state("cover-tab-missing", &covers, &photos, chosen("gone.png"), true),
-        state("cover-tab-reading", &covers, &photos, Choice::default(), false),
+        state(&mut r, &info, "cover-tab", &covers, &photos, Choice::default(), true),
+        state(&mut r, &info, "cover-tab-theirs", &covers, &photos, titled, true),
+        state(&mut r, &info, "cover-tab-missing", &covers, &photos, chosen("gone.png"), true),
+        state(&mut r, &info, "cover-tab-reading", &covers, &photos, Choice::default(), false),
     ];
     std::fs::write(covers.join("torn.png"), b"not a picture").expect("written");
-    out.push(state("cover-tab-broken", &covers, &photos, chosen("torn.png"), true));
+    out.push(state(&mut r, &info, "cover-tab-broken", &covers, &photos, chosen("torn.png"), true));
     let (bare, none) = drawn::folders("tab-bare");
     for dir in [&bare, &none] {
         for f in std::fs::read_dir(dir).expect("made").flatten() {
             std::fs::remove_file(f.path()).expect("removed");
         }
     }
-    out.push(state("cover-tab-bare", &bare, &none, Choice::default(), true));
+    out.push(state(&mut r, &info, "cover-tab-bare", &bare, &none, Choice::default(), true));
+    // The page itself, with who plays under its version.
+    for (name, cabinet, links, value) in [
+        ("players-page-one", 1, false, "Just you, DualShock 4"),
+        ("players-page-two", 2, false, "2 players"),
+        ("players-page-linked", 1, true, "Just you, mouse and keyboard"),
+        ("players-page-new-controller", 2, false, "Just you, Xbox Wireless Controller"),
+    ] {
+        (info.cabinet, info.links, info.link_ok) = (cabinet, links, links);
+        let now = Now {
+            covers: Shelf::default(),
+            place: None,
+            no_preview: None,
+            played: Some(crate::playtime::Record { last: Some(SystemTime::now()), seconds: 22_800.0 }),
+            home: "Games",
+            players: crate::players::Summary { value: value.into(), short: "Just you, controller".into() },
+        };
+        let hero = r.l.channel_data(&ctx, &view);
+        let screen = screen(0, &info, &now, &[], hero, Look { logo: None, poster: None }, None);
+        out.push((name.to_string(), screen, Vec::new()));
+    }
     out
 }
