@@ -575,9 +575,9 @@ fn shortened(pen: &Pen, name: &str, l: super::pen::Look, room: f32) -> String {
 }
 
 /// The rows of a card, the last with no line under it.
-fn card_rows(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, at: impl Fn(usize) -> Rect) {
-    for (i, row) in card.rows.iter().enumerate() {
-        cx.unruled = i + 1 == card.rows.len();
+fn card_rows(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, skip: usize, at: impl Fn(usize) -> Rect) {
+    for (i, row) in card.rows.iter().skip(skip).enumerate() {
+        cx.unruled = i + 1 + skip == card.rows.len();
         rows::row(cx, ui, row, Style::Page, at(i));
     }
     cx.unruled = false;
@@ -594,9 +594,14 @@ fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
     let top = from + 12.0 * s;
     let about_space = if sh.about_h > 0.0 { sh.about_h + 12.0 * s } else { 0.0 };
     // (In a low card the rows close up, on every card alike.)
-    let low = top + sh.words(s) + about_space + (sh.lines as f32 * row_pitch() + INSET) * s > r.bottom();
+    // (Three rows are always closed up: the card is for the device.)
+    let low =
+        sh.lines > 2 || top + sh.words(s) + about_space + (sh.lines as f32 * row_pitch() + INSET) * s > r.bottom();
     let (row_h, pitch) = if low { (SHORT_ROW, pitch_low()) } else { (grid::ROW_H, row_pitch()) };
-    let lines = if card.rows.is_empty() { 0 } else { sh.lines };
+    // (A spare row is left out where the words would lie under the rows.)
+    let cramped = top + sh.words(s) + (sh.lines as f32 * pitch + INSET) * s > r.bottom();
+    let skip = usize::from(card.spare && cramped && card.rows.len() > 1);
+    let lines = if card.rows.is_empty() { 0 } else { sh.lines - usize::from(cramped && sh.lines > 1) };
     let rows_top = r.bottom() - INSET * s - lines as f32 * pitch * s;
     // The picture's height, the same on every card: what the rows and the
     // line under it leave.
@@ -670,7 +675,7 @@ fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
             }
         }
     }
-    card_rows(cx, ui, card, |i| {
+    card_rows(cx, ui, card, skip, |i| {
         let at = pos2(inner.left(), rows_top + i as f32 * pitch * s);
         Rect::from_min_size(at, vec2(inner.width(), row_h * s))
     });
@@ -704,7 +709,10 @@ fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
         }
     }
     let h = SHORT_ROW * s;
-    card_rows(cx, ui, card, |i| {
+    let n = card.rows.len() as f32;
+    let cramped = top + n * (h + grid::SIDE_ROW_GAP * s) > r.bottom() + grid::SIDE_ROW_GAP * s;
+    let skip = usize::from(card.spare && cramped && card.rows.len() > 1);
+    card_rows(cx, ui, card, skip, |i| {
         let at = pos2(r.right() - INSET * s - sh.column, top + i as f32 * (h + grid::SIDE_ROW_GAP * s));
         Rect::from_min_size(at, vec2(sh.column, h))
     });

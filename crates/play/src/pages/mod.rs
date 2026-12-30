@@ -697,6 +697,16 @@ impl Pages {
         found.copied().unwrap_or(&romset::games::DAYTONA)
     }
 
+    /// Settings > Controls is about `kind`.
+    pub fn set_controls_kind(&mut self, kind: romset::Cabinet) {
+        self.kind = Some(kind);
+    }
+
+    /// Controls, on a device's tab.
+    pub fn show_device_tab(&mut self, tab: controls::DeviceTab) {
+        self.controls.show_tab(tab);
+    }
+
     /// The kind Settings > Controls shows.
     pub fn controls_kind(&self) -> romset::Cabinet {
         self.controls_game().cabinet

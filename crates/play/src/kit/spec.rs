@@ -53,6 +53,9 @@ pub struct SeatCard {
     pub info_heading: String,
     pub info: Vec<SeatInfo>,
     pub rows: Vec<Row>,
+    /// The first row is a convenience, left out where the card has no room
+    /// for it.
+    pub spare: bool,
 }
 
 #[derive(Clone, Debug, Default)]

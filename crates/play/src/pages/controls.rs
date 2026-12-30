@@ -168,6 +168,15 @@ pub fn kinds_of(games: &[&'static romset::Game]) -> Vec<&'static romset::Game> {
 pub const NOTICE: &str = "controls-device";
 
 /// The sub-tabs.
+/// The Controls tabs that are a device's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceTab {
+    /// The game's kind's own: wheels, guns, sticks.
+    Devices,
+    Pad,
+    Keys,
+}
+
 const DEVICES: usize = 0;
 const PAD: usize = 1;
 const KEYS: usize = 2;
@@ -435,14 +444,24 @@ impl Controls {
         };
     }
 
-    #[cfg(test)]
-    pub fn open_tab(&mut self, tab: usize) {
-        (self.tab, self.sub, self.choose) = (tab, None, false);
+    /// Show `tab`, whatever the player last used.
+    pub fn show_tab(&mut self, tab: DeviceTab) {
+        let at = match tab {
+            DeviceTab::Devices => DEVICES,
+            DeviceTab::Pad => PAD,
+            DeviceTab::Keys => KEYS,
+        };
+        (self.tab, self.sub, self.choose) = (at, None, false);
     }
 
     #[cfg(test)]
     pub fn open_on(&self) -> usize {
         self.tab
+    }
+
+    #[cfg(test)]
+    pub fn open_tab(&mut self, tab: usize) {
+        (self.tab, self.sub, self.choose) = (tab, None, false);
     }
 
     /// Whether the controller being tried has done nothing for [`TRY_IDLE`]:

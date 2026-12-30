@@ -33,9 +33,13 @@ pub enum Goes {
     Resume,
 }
 
+use crate::pages::controls::DeviceTab;
+
 pub enum Outcome {
     Go(Goes),
     Back,
+    /// A card's Buttons: Controls on that device's tab, and back here.
+    Buttons(DeviceTab),
 }
 
 /// What the page needs from the player each frame.
@@ -347,15 +351,7 @@ impl PlayersScreen {
     fn just_you<I: Copy + PartialEq>(&self, seats: &Players<I>) -> SeatCard {
         let pads = seats.connected();
         let desk = seats.desk_on();
-        let used = seats.last_used().filter(|w| match w {
-            Who::Desk => desk,
-            Who::Pad(id) => pads.iter().any(|d| d.id == *id),
-        });
-        // Before anything is used: the only gamepad, else the mouse and keyboard.
-        let main = used.unwrap_or_else(|| match (pads.len(), pads.first()) {
-            (n, Some(d)) if n == 1 || !desk => Who::Pad(d.id),
-            _ => Who::Desk,
-        });
+        let (used, main) = self.in_charge(seats);
         // (The mouse and keyboard are what this page is worked with before
         // any controller is touched.)
         let pressed = match used {
@@ -381,7 +377,7 @@ impl PlayersScreen {
         }
         let rest = pads.iter().filter(|d| main != Who::Pad(d.id));
         info.extend(rest.map(|d| line(&d.name, "Press a button to take over", Who::Pad(d.id))));
-        let mut rows = Vec::new();
+        let mut rows = vec![self.buttons(0, main, seats)];
         // One player: which controller rumbles, the one in use or one kept to.
         if self.n == 1 && (!pads.is_empty() || seats.rumble_chosen()) {
             let mut choices = vec!["The controller in use"];
@@ -400,6 +396,7 @@ impl PlayersScreen {
         let why = if self.n == 1 { "To keep to one device" } else { "For a second player, or to keep to one device" };
         rows.push(Row::link(SET, "Set who plays", why));
         SeatCard {
+            spare: true,
             player: "Player 1".into(),
             place: "Just you".into(),
             colour: seat_ink(0, SEAT_COLORS[0]),
@@ -435,6 +432,43 @@ impl PlayersScreen {
     }
 
     /// The card of player `i` while setting, or set.
+    /// A card's way to its device's controls.
+    fn buttons<I: Copy + PartialEq>(&self, i: usize, who: Who<I>, seats: &Players<I>) -> Row {
+        let name = match self.device_tab(who, seats) {
+            DeviceTab::Devices if self.game.cabinet == Cabinet::Driving => "Wheel and pedals",
+            _ => "Buttons",
+        };
+        Row::link(&row_id(i, "buttons"), name, "")
+    }
+
+    /// The Controls tab of a device: a gamepad's, the keyboard's, or the one
+    /// for the kind's own devices.
+    fn device_tab<I: Copy + PartialEq>(&self, who: Who<I>, seats: &Players<I>) -> DeviceTab {
+        match who {
+            Who::Desk => DeviceTab::Keys,
+            Who::Pad(id) => match seats.connected().iter().any(|d| d.id == id && d.named) {
+                true => DeviceTab::Devices,
+                false => DeviceTab::Pad,
+            },
+        }
+    }
+
+    /// Just you: the device in charge, and which of them it is.
+    fn in_charge<I: Copy + PartialEq>(&self, seats: &Players<I>) -> (Option<Who<I>>, Who<I>) {
+        let pads = seats.connected();
+        let desk = seats.desk_on();
+        let used = seats.last_used().filter(|w| match w {
+            Who::Desk => desk,
+            Who::Pad(id) => pads.iter().any(|d| d.id == *id),
+        });
+        // Before anything is used: the only gamepad, else the mouse and keyboard.
+        let main = used.unwrap_or_else(|| match (pads.len(), pads.first()) {
+            (n, Some(d)) if n == 1 || !desk => Who::Pad(d.id),
+            _ => Who::Desk,
+        });
+        (used, main)
+    }
+
     fn card<I: Copy + PartialEq>(&self, i: usize, seats: &Players<I>, view: &PlayersView<I>) -> SeatCard {
         let at = &view.ctx;
         let setting = seats.setting();
@@ -486,6 +520,8 @@ impl PlayersScreen {
         }
         let row = |what: &str, name: &str| Row::action(&row_id(i, what), name, "", false);
         if !setting {
+            card.rows.extend(who.map(|who| self.buttons(i, who, seats)));
+            card.spare = !card.rows.is_empty();
             if self.n == 2 {
                 let other = 2 - i;
                 let how = if seats.describe(1 - i, at).is_some() { "Swap with" } else { "Move to" };
@@ -601,6 +637,14 @@ impl PlayersScreen {
                     done = true;
                 }
                 (kit_seats::PAGE, _) => self.desk_joins(presses::CLICK, seats, ctx),
+                (_, Some((i, "buttons"))) => {
+                    let who = match seats.is_set(ctx) {
+                        true => seats.device_of(i, ctx),
+                        false => Some(self.in_charge(seats).1),
+                    };
+                    // (A device that is gone: a gamepad's tab.)
+                    return Some(Outcome::Buttons(who.map_or(DeviceTab::Pad, |w| self.device_tab(w, seats))));
+                }
                 (_, Some((i, "move"))) if self.n == 2 => self.move_to(i, 1 - i, seats, ctx),
                 (_, Some((i, "move"))) => self.moving = Some(i),
                 (_, Some((i, "leave"))) => {
@@ -930,6 +974,29 @@ mod tests {
 
     const P1: Who<u32> = Who::Pad(1);
     const P2: Who<u32> = Who::Pad(2);
+
+    /// Every card with a device has Buttons, first; it asks for that
+    /// device's Controls tab, and a wheel's row says the tab's name.
+    #[test]
+    fn a_cards_buttons_row_asks_for_its_devices_tab() {
+        let mut r = Rig::new("vcop2", 0);
+        r.pad(1, "Pad one");
+        assert!(matches!(r.act("seat0-buttons"), Some(Outcome::Buttons(DeviceTab::Pad))));
+        assert!(r.says("Buttons"));
+        r.act(SET);
+        assert!(!r.says("Buttons"), "not while setting");
+        r.hold(1);
+        r.key(egui::Key::Space);
+        r.press(Nav::Accept);
+        assert!(matches!(r.act("seat0-buttons"), Some(Outcome::Buttons(DeviceTab::Pad))));
+        assert!(matches!(r.act("seat1-buttons"), Some(Outcome::Buttons(DeviceTab::Keys))));
+        let mut r = Rig::new("daytona", 0);
+        let key = PadKey { name: "Sample wheel".into(), uuid: "w".into(), serial: None, place: Some(9) };
+        r.seats.sight(9, key, "Wheel".into(), true);
+        r.settle();
+        assert!(r.says("Wheel and pedals"));
+        assert!(matches!(r.act("seat0-buttons"), Some(Outcome::Buttons(DeviceTab::Devices))));
+    }
 
     #[test]
     fn just_you_sets_who_plays_and_nothing_joins_before_that() {

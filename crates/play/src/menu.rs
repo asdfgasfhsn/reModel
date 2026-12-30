@@ -622,6 +622,17 @@ impl Menu {
         self.pages.open(crate::pages::Section::Controls, self.pad_used);
     }
 
+    /// Controls over the pause panel, to come back to it.
+    pub fn controls_over_pause(&mut self) {
+        self.go_to(Page::Pages);
+        self.pages.open(crate::pages::Section::Controls, self.pad_used);
+    }
+
+    /// The settings screen is up (not the pause panel).
+    pub fn on_settings(&self) -> bool {
+        self.open && self.page == Page::Pages
+    }
+
     /// Where the settings screen opens: on Controls if the player was just
     /// told of a device there.
     fn first_section(&self) -> crate::pages::Section {

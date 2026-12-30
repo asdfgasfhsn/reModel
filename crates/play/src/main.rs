@@ -2526,6 +2526,8 @@ struct Play {
     /// The Players screen, while it is open (over the launcher or the menu), and the
     /// keys it names for the keyboard's line.
     players: Option<launcher::PlayersScreen>,
+    /// That page while its card's Buttons has Controls up.
+    players_held: Option<launcher::PlayersScreen>,
     /// The controls of the Players screen's game, as it was opened with.
     players_bindings: Option<romset::Bindings>,
     /// Real time that emulated frame 0 corresponds to.
@@ -5365,6 +5367,7 @@ impl Play {
         self.claim_pads();
         let playing = !self.launcher.open && !self.menu.open && self.photo.is_none();
         watch::run!(watch::MAIN, "gamepad poll");
+        self.return_from_buttons();
         let seating = self.seating();
         let screen_seating = self.players_seating();
         self.who.tick(now);
@@ -7848,7 +7851,9 @@ impl Play {
             });
             overlay = Some(paint);
             cue = pad_cue.or(key_cue);
-            if let Some(out) = &players_out {
+            if let Some(launcher::PlayersOutcome::Buttons(tab)) = players_out {
+                self.open_buttons(tab);
+            } else if let Some(out) = &players_out {
                 // Back returns to the row that opened the page, the game still
                 // paused; its button goes on to the game.
                 if matches!(out, launcher::PlayersOutcome::Go(launcher::PlayersGoes::Resume)) {
@@ -8448,6 +8453,41 @@ impl Play {
         if let (Some(n), Some(screen)) = (n, &mut self.players) {
             screen.n = n;
         }
+    }
+
+    /// A card's Buttons: the Players page steps aside for Controls on the
+    /// device's tab, and is there again when Controls is left.
+    fn open_buttons(&mut self, tab: pages::controls::DeviceTab) {
+        let Some(screen) = self.players.take() else { return };
+        let game = screen.game;
+        let pad_used = self.launcher.pad_used || self.menu.pad_used;
+        self.players_held = Some(screen);
+        self.who.save();
+        if self.menu.open && !self.launcher.open {
+            self.menu.controls_over_pause();
+        } else {
+            // The game's own where its page led here, else Settings'.
+            let own = self.launcher.page_open() && self.launcher.selected().is_some_and(|g| g.id == game.id);
+            self.set_menu(true);
+            self.menu.pad_used = pad_used;
+            self.menu.system = !own;
+            if !own {
+                self.menu.pages.set_controls_kind(game.cabinet);
+            }
+            self.menu.open_controls();
+        }
+        self.menu.pages.show_device_tab(tab);
+    }
+
+    /// Controls left: the Players page again, with what was changed there.
+    fn return_from_buttons(&mut self) {
+        if self.menu.on_settings() {
+            return;
+        }
+        let Some(screen) = self.players_held.take() else { return };
+        let game = screen.game;
+        self.players_bindings = Some(settings::load_bindings(game, self.joy.profile(game.cabinet)));
+        self.players = Some(screen);
     }
 
     fn show_players(&mut self, game: &'static romset::Game, link: Option<usize>, goes: launcher::PlayersGoes) {
@@ -9176,7 +9216,9 @@ impl Play {
             self.end_walk(out);
         }
         // The Players screen's way out: Start plays the game it was opened for.
-        if let Some(out) = players_out {
+        if let Some(launcher::PlayersOutcome::Buttons(tab)) = players_out {
+            self.open_buttons(tab);
+        } else if let Some(out) = players_out {
             self.players = None;
             if let launcher::PlayersOutcome::Go(goes) = out {
                 match goes {
@@ -9563,9 +9605,16 @@ impl Play {
 
     fn set_menu(&mut self, open: bool) {
         // Closed under the Players page (a pad's Start): the page goes too.
-        if !open && self.menu.open && self.players.take().is_some() {
-            self.who.end_setting();
-            self.who.save();
+        if !open && self.menu.open {
+            if self.players.take().is_some() {
+                self.who.end_setting();
+                self.who.save();
+            }
+            // (Over a game, closing it all from Controls leaves Players too;
+            // over the launcher it is how Controls is left.)
+            if !self.launcher.open {
+                self.players_held = None;
+            }
         }
         if open != self.menu.open {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
@@ -11117,6 +11166,7 @@ impl Play {
             cabinet: cabinet::Cabinet::default(),
             shoulders: Default::default(),
             players: None,
+            players_held: None,
             players_bindings: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),
@@ -12289,6 +12339,51 @@ mod menu_close_tests {
         r.frame(None);
         let game = romset::games::find("vcop2").unwrap();
         assert!(r.play.screen_bindings(game).is_some());
+    }
+
+    /// A card's Buttons opens Controls on that device's tab; leaving them is
+    /// the Players page again, over the launcher or over the pause panel.
+    #[test]
+    fn a_cards_buttons_opens_controls_and_leaving_them_comes_back() {
+        use pages::controls::DeviceTab;
+        for (tab, at) in [(DeviceTab::Devices, 0), (DeviceTab::Pad, 1), (DeviceTab::Keys, 2)] {
+            for over_game in [false, true] {
+                let mut r = Rig::new();
+                r.play.launcher.open = true;
+                if over_game {
+                    r.play.launcher.open = false;
+                    r.play.set_menu(true);
+                    r.frame(None);
+                }
+                r.play.open_players("vcop2", None);
+                r.play.open_buttons(tab);
+                assert!(r.play.players.is_none() && r.play.menu.on_settings());
+                r.frame(None);
+                r.frame(None);
+                assert_eq!(r.play.menu.pages.on_controls_tab(), at, "{over_game}");
+                r.play.return_from_buttons();
+                assert!(r.play.players.is_none(), "still on Controls");
+                r.frame(Some(egui::Key::Escape));
+                r.frame(None);
+                r.play.return_from_buttons();
+                assert!(r.play.players.is_some(), "{tab:?} {over_game}");
+                assert_eq!(r.play.menu.open, over_game, "{tab:?}");
+            }
+        }
+    }
+
+    /// Closing the whole menu from those Controls over a game leaves Players
+    /// too.
+    #[test]
+    fn closing_the_menu_over_a_game_from_buttons_leaves_players() {
+        let mut r = Rig::new();
+        r.play.launcher.open = false;
+        r.play.set_menu(true);
+        r.play.open_players("vcop2", None);
+        r.play.open_buttons(pages::controls::DeviceTab::Pad);
+        r.play.set_menu(false);
+        r.play.return_from_buttons();
+        assert!(r.play.players.is_none() && r.play.players_held.is_none());
     }
 
     /// Closing the menu under the Players page (a pad's Start) takes the page
