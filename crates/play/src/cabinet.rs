@@ -56,6 +56,8 @@ pub struct Frame<'a> {
     pub loose_dirs: &'a mut StickDirs,
     pub loose_steer: &'a mut SteerFilter,
     pub loose_stick: &'a mut StickCursor,
+    /// The crosshair goes where a stick points (`stick_aim = point`).
+    pub point: bool,
     pub tuning: Tuning,
     /// The named devices, which play for player 1 (None: the menu is open).
     pub joy: Option<&'a crate::joy::Joy>,
@@ -159,7 +161,7 @@ impl Cabinet {
                         continue;
                     }
                     let Some((_, b, d)) = source(Some(g)) else { continue };
-                    let mut state = self.sticks[g].update(d, base);
+                    let mut state = self.sticks[g].update(d, base, f.point);
                     state.reload |= held(d, b.reload(g));
                     apply_gun(bus, g, state);
                 }
@@ -175,7 +177,7 @@ impl Cabinet {
                         apply_gun(bus, g, GunState { at: f.mouse.aim, trigger, reload: r || reload });
                     } else if g == 0 && !bus.controls.gun_has_stick(g) {
                         // No mouse: the loose pad's sticks aim, as in a single player's game.
-                        let mut state = f.loose_stick.update(d, base);
+                        let mut state = f.loose_stick.update(d, base, f.point);
                         state.reload |= reload;
                         apply_gun(bus, g, state);
                     }
@@ -208,6 +210,22 @@ mod tests {
         s.leave(1);
         s.leave(0);
         assert!(super::active(&s, 2, &[]), "the keyboard left");
+    }
+
+    /// Two pads of one model (two light guns through one driver) take a seat
+    /// each, and each seat keeps its own pad.
+    #[test]
+    fn two_pads_of_one_model_have_their_own_seats() {
+        let mut s = Seats::<u32>::default();
+        let key = || PadKey { name: "DualSense".into(), uuid: "same".into(), place: None };
+        s.sight(1, key(), String::new());
+        s.sight(2, key(), String::new());
+        // (The keyboard gives up P1.)
+        s.set_keyboard(false);
+        s.join_pad(1, 2);
+        s.join_pad(2, 2);
+        let held = [holder(&s, 0, &[]), holder(&s, 1, &[])];
+        assert!(held == [Some(Who::Pad(1)), Some(Who::Pad(2))] || held == [Some(Who::Pad(2)), Some(Who::Pad(1))]);
     }
 
     /// Pads the game's bindings name hold no seat in it, and have theirs again in the next.

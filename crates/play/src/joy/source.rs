@@ -243,6 +243,10 @@ pub trait PadLib {
     fn what(&self, id: Self::Id, ev: &Self::Event) -> What;
     /// The event past the filters a pad's go through; None: dropped.
     fn filter(&mut self, ev: Self::Event) -> Option<Self::Event>;
+    /// Whether the event is a stick's axis moving.
+    fn is_stick(_ev: &Self::Event) -> bool {
+        false
+    }
     /// Take the event into the library's own state of the device.
     fn update(&mut self, ev: &Self::Event);
 }
@@ -269,6 +273,10 @@ impl PadLib for Gilrs {
         let ev = Some(ev).filter_ev(&axis_dpad_to_button, self);
         ev.filter_ev(&Jitter::new(), self).filter_ev(&deadzone, self).filter(|e| !e.is_dropped())
     }
+    fn is_stick(ev: &gilrs::Event) -> bool {
+        use Axis::*;
+        matches!(ev.event, EventType::AxisChanged(LeftStickX | LeftStickY | RightStickX | RightStickY, ..))
+    }
     fn update(&mut self, ev: &gilrs::Event) {
         Gilrs::update(self, ev);
     }
@@ -276,10 +284,13 @@ impl PadLib for Gilrs {
 
 /// The next event, and whether its device is a named one; what it says of
 /// the raw elements goes to `raw`. `named` tells the devices that are not
-/// pads: theirs come unfiltered.
+/// pads: theirs come unfiltered. So do a pad's sticks with `raw_sticks`:
+/// they point a gun, and gilrs' dead zone (10% where the system names none)
+/// would leave a hole in the middle of the screen.
 pub fn pump<L: PadLib>(
     lib: &mut L,
     named: impl Fn(&L, L::Id) -> bool,
+    raw_sticks: bool,
     raw: &mut Vec<SrcEvent>,
 ) -> Option<(L::Event, bool)> {
     loop {
@@ -292,7 +303,8 @@ pub fn pump<L: PadLib>(
             What::Other => {}
         }
         let named = named(lib, id);
-        if let Some(ev) = if named { Some(ev) } else { lib.filter(ev) } {
+        let plain = named || raw_sticks && L::is_stick(&ev);
+        if let Some(ev) = if plain { Some(ev) } else { lib.filter(ev) } {
             lib.update(&ev);
             return Some((ev, named));
         }
@@ -552,8 +564,22 @@ mod tests {
         fn filter(&mut self, ev: (usize, f32)) -> Option<(usize, f32)> {
             (ev.1.abs() >= 0.1).then_some((ev.0, ev.1 * 0.5))
         }
+        fn is_stick(ev: &(usize, f32)) -> bool {
+            ev.1 < 0.0
+        }
         fn update(&mut self, ev: &(usize, f32)) {
             self.state.push(*ev);
+        }
+    }
+
+    /// Sticks that point a gun come as they are, and only then.
+    #[test]
+    fn pointing_sticks_are_not_filtered() {
+        for (raw_sticks, want) in [(false, vec![(0, 0.4)]), (true, vec![(0, -0.05), (0, 0.4)])] {
+            let mut lib = Lib { queue: [(0, -0.05), (0, 0.8)].into(), ..Lib::default() };
+            let got = std::iter::from_fn(|| pump(&mut lib, |_, _| false, raw_sticks, &mut Vec::new()));
+            assert_eq!(got.map(|e| e.0).collect::<Vec<_>>(), want);
+            assert_eq!(lib.state, want);
         }
     }
 
@@ -561,7 +587,7 @@ mod tests {
     fn only_pads_are_filtered_and_every_raw_value_is_kept() {
         let mut lib = Lib { queue: [(0, 0.05), (1, 0.05), (0, 0.8), (1, 0.8)].into(), ..Lib::default() };
         let mut raw = Vec::new();
-        let got: Vec<_> = std::iter::from_fn(|| pump(&mut lib, |_, id| id == 1, &mut raw)).collect();
+        let got: Vec<_> = std::iter::from_fn(|| pump(&mut lib, |_, id| id == 1, false, &mut raw)).collect();
         assert_eq!(got, [((1, 0.05), true), ((0, 0.4), false), ((1, 0.8), true)]);
         assert_eq!(lib.state, [(1, 0.05), (0, 0.4), (1, 0.8)], "the library's state holds what was let through");
         let values: Vec<_> =
@@ -651,7 +677,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             a.extend(std::iter::from_fn(|| theirs.next_event()).map(|e| e.event));
-            b.extend(std::iter::from_fn(|| pump(&mut ours, |_, _| false, &mut Vec::new())).map(|e| e.0.event));
+            b.extend(std::iter::from_fn(|| pump(&mut ours, |_, _| false, false, &mut Vec::new())).map(|e| e.0.event));
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(a.len() > 200, "only {} events: was a pad moved?", a.len());

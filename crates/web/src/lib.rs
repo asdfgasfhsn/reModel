@@ -311,7 +311,7 @@ impl App {
             if let Some(player) =
                 (0..bus.controls.guns.len()).find(|&p| self.guns[p].is_none() && !bus.controls.gun_has_stick(p))
             {
-                let mut g = self.stick.update(&devices, b);
+                let mut g = self.stick.update(&devices, b, false);
                 g.reload |= key_reload(player);
                 model2::input::apply_gun(bus, player, g);
                 self.stick_player = Some(player);

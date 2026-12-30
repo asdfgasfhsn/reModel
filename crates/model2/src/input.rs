@@ -471,17 +471,23 @@ use romset::bindings::{Bindings, Input, Slot};
 /// `romset::bindings`).
 pub use romset::bindings::{PAD_GUN_FIRE as PAD_GUN_TRIGGER, PAD_GUN_RELOAD};
 
-/// A gun aimed with a gamepad: a cursor the sticks move, for players
-/// without a mouse or touch screen (or for player 2 beside a mouse).
+/// A gun aimed with a gamepad, for players without a mouse or touch screen
+/// (or for player 2 beside a mouse): a cursor the sticks move, or with
+/// `point` where one stick points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StickCursor {
     /// Where it aims, as view fractions.
     pub at: (f32, f32),
+    /// Pointing: the right stick aims, else the left.
+    right: bool,
+    /// Pointing: where each stick (left, right) was when it last moved
+    /// clearly.
+    was: [(f32, f32); 2],
 }
 
 impl Default for StickCursor {
     fn default() -> Self {
-        StickCursor { at: (0.5, 0.5) }
+        StickCursor { at: (0.5, 0.5), right: false, was: [(0.0, 0.0); 2] }
     }
 }
 
@@ -490,9 +496,24 @@ impl StickCursor {
     /// second for the whole screen).
     const SPEED: f32 = 1.0 / 50.0;
 
-    /// Move by one frame of the pad's sticks and read its fire and reload
-    /// buttons (`b`'s).
-    pub fn update(&mut self, p: &dyn PlayerInput, b: &Bindings) -> GunState {
+    /// Pointing: how far a stick goes from where it was to count as moved
+    /// clearly. Far more than an idle stick's noise or drift.
+    const MOVED: f32 = 0.25;
+
+    /// Read one frame of the pad's sticks and its fire and reload buttons
+    /// (`b`'s). `point`: the crosshair goes where the stick points
+    /// ([`Self::point`]), rather than being moved by it.
+    pub fn update(&mut self, p: &dyn PlayerInput, b: &Bindings, point: bool) -> GunState {
+        if point {
+            self.point(p);
+        } else {
+            self.push(p);
+        }
+        GunState { at: Some(self.at), trigger: held(p, b.pad_fire()), reload: held(p, b.pad_reload()) }
+    }
+
+    /// Move the cursor by the sticks' deflection.
+    fn push(&mut self, p: &dyn PlayerInput) {
         use romset::PadAxis::*;
         let pick = |a: f32, b: f32| if a.abs() > b.abs() { a } else { b };
         let dx = pick(p.pad_axis(RightStickX), p.pad_axis(LeftStickX));
@@ -500,8 +521,45 @@ impl StickCursor {
         // Same speed in screen distance both ways (the view is 4:3).
         self.at.0 = (self.at.0 + dx * Self::SPEED).clamp(0.0, 0.999);
         self.at.1 = (self.at.1 + dy * Self::SPEED * 4.0 / 3.0).clamp(0.0, 0.999);
-        GunState { at: Some(self.at), trigger: held(p, b.pad_fire()), reload: held(p, b.pad_reload()) }
     }
+
+    /// Put the cursor where one stick is: its travel each way is the whole
+    /// picture, each axis on its own, the stick as it reads
+    /// ([`PlayerInput::raw_axis`]: no dead zone, curve or smoothing). The
+    /// left stick, then whichever was last moved clearly. With no pad it
+    /// stays.
+    fn point(&mut self, p: &dyn PlayerInput) {
+        use romset::PadAxis::*;
+        if !p.has_pad() {
+            return;
+        }
+        let now =
+            [(p.raw_axis(LeftStickX), p.raw_axis(LeftStickY)), (p.raw_axis(RightStickX), p.raw_axis(RightStickY))];
+        let mut moved = [false; 2];
+        for ((now, was), moved) in now.iter().zip(&mut self.was).zip(&mut moved) {
+            if (now.0 - was.0).hypot(now.1 - was.1) > Self::MOVED {
+                (*was, *moved) = (*now, true);
+            }
+        }
+        // (Both at once: the one that was aiming stays.)
+        if moved[usize::from(!self.right)] && !moved[usize::from(self.right)] {
+            self.right = !self.right;
+        }
+        let (x, y) = now[usize::from(self.right)];
+        let windows = cfg!(windows);
+        self.at = (travel(x, windows), travel(y, windows));
+    }
+}
+
+/// How far across the picture (0 to 1) a pointing stick reading `v` is:
+/// an 8-bit stick's 0, 128 and 255 are one edge, the middle and the other,
+/// with no dead band. gilrs reads those as -127/128, 1/128 and 1, and on
+/// Windows as about -1, 1/255 and 1, so each half is scaled by itself. (A
+/// finer stick's own middle is then a few thousandths off.)
+fn travel(v: f32, windows: bool) -> f32 {
+    let (low, mid) = if windows { (1.0 / 32768.0 - 1.0, 129.0 / 32768.0) } else { (1.0 / 128.0 - 1.0, 1.0 / 128.0) };
+    let at = if v < mid { 0.5 * (v - low) / (mid - low) } else { 0.5 + 0.5 * (v - mid) / (1.0 - mid) };
+    at.clamp(0.0, 1.0)
 }
 
 /// Where a player's devices stand, for [`apply_player`]. Keys are
@@ -512,6 +570,15 @@ pub trait PlayerInput {
     fn pad_button(&self, b: romset::PadButton) -> bool;
     /// Deflection of an axis: -1 to 1 for sticks, 0 to 1 for triggers.
     fn pad_axis(&self, a: romset::PadAxis) -> f32;
+    /// [`Self::pad_axis`] as the pad sends it, past none of the player's
+    /// tuning: a stick that points a gun ([`StickCursor`]).
+    fn raw_axis(&self, a: romset::PadAxis) -> f32 {
+        self.pad_axis(a)
+    }
+    /// Whether there is a pad to read at all.
+    fn has_pad(&self) -> bool {
+        true
+    }
     /// [`Self::pad_axis`] for an axis that drives an analog input, which
     /// says whether it `steering` (`AnalogInput::steering`) so the player's
     /// tuning of steering can differ from that of other sticks.
@@ -1057,6 +1124,151 @@ mod tests {
 
     fn fake(keys: &[&'static str], pad: &[romset::PadButton], axis: (romset::PadAxis, f32)) -> Fake {
         Fake { keys: keys.to_vec(), pad: pad.to_vec(), axis }
+    }
+
+    /// A pad's two sticks as sent, past a tuning with a dead zone of half
+    /// the travel.
+    struct Sticks {
+        left: (f32, f32),
+        right: (f32, f32),
+        pad: bool,
+    }
+
+    impl PlayerInput for Sticks {
+        fn key(&self, _: &str) -> bool {
+            false
+        }
+        fn pad_button(&self, _: romset::PadButton) -> bool {
+            false
+        }
+        fn pad_axis(&self, a: romset::PadAxis) -> f32 {
+            let v = self.raw_axis(a);
+            if v.abs() > 0.5 {
+                v
+            } else {
+                0.0
+            }
+        }
+        fn raw_axis(&self, a: romset::PadAxis) -> f32 {
+            use romset::PadAxis::*;
+            match a {
+                LeftStickX => self.left.0,
+                LeftStickY => self.left.1,
+                RightStickX => self.right.0,
+                RightStickY => self.right.1,
+                _ => 0.0,
+            }
+        }
+        fn has_pad(&self) -> bool {
+            self.pad
+        }
+    }
+
+    fn sticks(left: (f32, f32), right: (f32, f32)) -> Sticks {
+        Sticks { left, right, pad: true }
+    }
+
+    /// Where it aims, to a hundredth.
+    fn aim(cursor: &mut StickCursor, p: &Sticks) -> (f32, f32) {
+        let b = Bindings::defaults(&romset::games::BEL.controls);
+        let at = cursor.update(p, &b, true).at.unwrap();
+        hundredths(at)
+    }
+
+    fn hundredths(at: (f32, f32)) -> (f32, f32) {
+        ((at.0 * 100.0).round() / 100.0, (at.1 * 100.0).round() / 100.0)
+    }
+
+    /// What gilrs makes of an 8-bit stick's byte, on Windows and elsewhere
+    /// (up and down come out the same way round after its flip and ours).
+    fn byte(b: u8, windows: bool) -> f32 {
+        if windows {
+            (f32::from(b) * 257.0 + 1.0) / 32768.0 - 1.0
+        } else {
+            (f32::from(b) + 1.0) / 128.0 - 1.0
+        }
+    }
+
+    /// Every value of an 8-bit stick: 0, 128 and 255 are the edges and the
+    /// middle, each step moves on by about as much as any other.
+    #[test]
+    fn every_step_of_an_8_bit_stick_moves_the_crosshair() {
+        for windows in [false, true] {
+            let at: Vec<f32> = (0..=255).map(|b| travel(byte(b, windows), windows)).collect();
+            assert_eq!((at[0], at[128], at[255]), (0.0, 0.5, 1.0), "windows {windows}");
+            for (b, pair) in at.windows(2).enumerate() {
+                let step = pair[1] - pair[0];
+                assert!((0.0038..0.0040).contains(&step), "windows {windows}, {b}: {step}");
+            }
+        }
+    }
+
+    /// Pointing: the crosshair is where the stick is, to every edge and
+    /// corner, each axis on its own, with no dead zone.
+    #[test]
+    fn a_pointing_stick_is_the_crosshair() {
+        let mut c = StickCursor::default();
+        let v = |b| byte(b, cfg!(windows));
+        let mut at = |x, y| aim(&mut c, &sticks((v(x), v(y)), (v(128), v(128))));
+        for (x, y, want) in [
+            (128, 128, (0.5, 0.5)),
+            (0, 0, (0.0, 0.0)),
+            (255, 0, (1.0, 0.0)),
+            (0, 255, (0.0, 1.0)),
+            (255, 255, (1.0, 1.0)),
+            (0, 128, (0.0, 0.5)),
+            (128, 255, (0.5, 1.0)),
+        ] {
+            assert_eq!(at(x, y), want, "{x} {y}");
+        }
+    }
+
+    /// One stick aims as a whole: the left, then whichever was last moved
+    /// clearly. No pad, no movement.
+    #[test]
+    fn the_pointing_stick_is_the_last_one_moved() {
+        let mut c = StickCursor::default();
+        // Noise on the right stick takes nothing over, not even while the left
+        // one rests in the middle.
+        assert_eq!(aim(&mut c, &sticks((0.0, 0.0), (0.2, -0.1))), (0.5, 0.5));
+        assert_eq!(aim(&mut c, &sticks((0.5, 0.0), (-0.1, 0.1))), (0.75, 0.5));
+        // The right one, moved clearly: both its axes.
+        assert_eq!(aim(&mut c, &sticks((0.5, 0.0), (-0.5, 0.0))), (0.25, 0.5));
+        // The left one's noise does not take it back.
+        assert_eq!(aim(&mut c, &sticks((0.52, 0.02), (-0.5, 0.0))), (0.25, 0.5));
+        assert_eq!(aim(&mut c, &sticks((0.5, -0.5), (-0.5, 0.0))), (0.75, 0.25));
+        // Both at once: the one aiming stays.
+        assert_eq!(aim(&mut c, &sticks((-0.5, -0.5), (0.5, 0.5))), (0.25, 0.25));
+        let gone = Sticks { left: (0.0, 0.0), right: (0.0, 0.0), pad: false };
+        assert_eq!(aim(&mut c, &gone), (0.25, 0.25));
+    }
+
+    /// Two players' guns each go where their own pad points, past the
+    /// tuning's dead zone; not pointing, the sticks move them as before.
+    #[test]
+    fn two_players_point_their_own_guns() {
+        let mut bus = crate::bus::tests::bus("bel");
+        let b = Bindings::defaults(bus.controls);
+        let mut cursors = [StickCursor::default(); 2];
+        let pads = [sticks((-1.0, -1.0), (0.0, 0.0)), sticks((0.2, 0.0), (0.0, 0.0))];
+        let guns = bus.controls.guns;
+        let mut want = bus.analog;
+        for ((g, p), at) in (0..2).zip(&pads).zip([(0.0, 0.0), (0.6, 0.5)]) {
+            let state = cursors[g].update(p, &b, true);
+            let aimed = state.at.unwrap();
+            assert_eq!(hundredths(aimed), at);
+            apply_gun(&mut bus, g, state);
+            let romset::GunSource::Analog { x, y } = guns[g].source else { panic!() };
+            let (rx, ry) = guns[g].raw(aimed.0, aimed.1);
+            (want[x as usize], want[y as usize]) = (rx.min(255) as u8, ry.min(255) as u8);
+        }
+        assert_eq!(bus.analog, want);
+        // The default: 0.2 is in the dead zone, and a full stick moves a
+        // fiftieth of the width a frame and stays there.
+        let mut moved = StickCursor::default();
+        assert_eq!(moved.update(&pads[1], &b, false).at, Some((0.5, 0.5)));
+        assert_eq!(moved.update(&sticks((1.0, 0.0), (0.0, 0.0)), &b, false).at, Some((0.52, 0.5)));
+        assert_eq!(moved.update(&pads[1], &b, false).at, Some((0.52, 0.5)));
     }
 
     #[test]

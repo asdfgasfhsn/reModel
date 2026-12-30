@@ -2824,7 +2824,8 @@ seat.
   player's controls ignores the seats.
 - **Light guns.** The mouse aims the keyboard's seat's gun, and a pad aims its
   own seat's gun with its sticks (a crosshair per seat), fires with its fire
-  button (the right trigger or A) and reloads with the left trigger or B.
+  button (the right trigger or A) and reloads with the left trigger or B. A
+  stick can instead point the gun ("Aiming a gun with a stick", below).
 - **Play together** on one screen: seat N plays machine N (P1 top left, ...);
   seats past the count are not played, and a seat nobody holds has neutral
   controls, its machine staying on the grid. `--link-keyboard off` keeps the
@@ -4040,7 +4041,8 @@ moving the pointer off the picture and clicking does the same). With a
 wide window (16:9 and up) the extra area at the sides counts as off the
 screen. A gamepad's sticks move a crosshair drawn over the game: it's player
 2's gun once the mouse has moved over the window, else player 1's. With seats taken on the
-Players screen ("Players", above), each pad aims the gun of its own seat instead.
+Players screen ("Players", above), each pad aims the gun of its own seat instead. A light
+gun that shows up as a gamepad can point instead ("Aiming a gun with a stick", above).
 
 | Control | Keys | Mouse | Gamepad |
 |---|---|---|---|
@@ -4681,12 +4683,34 @@ game has a use for it (B comes back):
   in** and **Return**. What the chosen feel fixes is grey and says so ("Set by
   Smooth").
 - **Triggers and sticks**: dead zone, sensitivity and curve for the triggers
-  (gas, brake), and the same for sticks that aim or fly.
+  (gas, brake), and the same for sticks that aim or fly. In the light-gun
+  games it has **Stick aim** as well (below).
 - **Rumble**: on or off, **Strength**, and **Test** with a pad connected
   ("Rumble", above). On macOS the page only says there is no rumble there.
 
 The first two have live meters: what the pad sends, and what the game gets
 of it. A wheel's own tuning is on the first tab ([below](#wheels)).
+
+**Aiming a gun with a stick.** For a light gun (or a Wii Remote through a
+driver) that shows up as a gamepad and reports where it points as a stick.
+**Controls**, **Pad**, **Triggers and sticks**, **Stick aim** (`stick_aim`):
+
+- **Moves crosshair** (`move`, the default): pushing a stick moves the
+  crosshair, and it stays where you leave it.
+- **Points** (`point`): the crosshair is where the stick is. Full left, right,
+  up or down is that edge of the game's 4:3 picture and the middle is the
+  middle, each way on its own, so the corners are reached. There is no dead
+  zone, curve or smoothing (the Stick rows are grey, and the controller
+  library's own dead zone is off too).
+
+Pointing reads one stick: the left one, until the other is moved clearly (a
+quarter of its travel), so an idle stick's noise changes nothing. A stick at
+an edge is aim at the edge of the picture, not off the screen: reload is its
+button. With two guns, give each a seat on the Players screen
+("[Players](#players)"); without seats all pads play player 1 together. The
+Esc menu still follows the left stick, so a gun held well off the middle
+scrolls it. `rchase2`, whose gun is itself a stick, has no such row, and the
+browser build only moves the crosshair.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and
@@ -4711,7 +4735,7 @@ per-game keys, as the picture's settings are, but is set for every game of
 the same kind (Settings > Controls > Pad, **Steering feel** and **Triggers and
 sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
-`pedal_curve`; a settings file without the `steer_` keys gets the steering
+`pedal_curve` (and `stick_aim`, above); a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
 still, and a game that points its wheels at the wheel's position every frame
 (`daytona`) turns that into car twitch. The Steering feel page's row

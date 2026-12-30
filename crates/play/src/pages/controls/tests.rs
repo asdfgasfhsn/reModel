@@ -472,6 +472,28 @@ fn a_device_with_buttons_only_is_set_row_by_row() {
     page(&mut d);
 }
 
+/// "Stick aim" is offered where a stick moves a crosshair, and there alone;
+/// pointing, the sticks' tuning does nothing.
+#[test]
+fn stick_aim_is_for_guns_a_stick_aims() {
+    let rows = |id: &str| {
+        let mut d = Desk::new(id);
+        d.act(Event::SubTab(PAD));
+        d.act(Event::Activate("response".into()));
+        let all = page(&mut d).groups.into_iter().flat_map(|g| g.entries);
+        (all.filter_map(|e| if let Entry::Row(r) = e { Some(r.id) } else { None }).collect::<Vec<_>>(), d)
+    };
+    for id in ["bel", "gunblade", "hotd", "vcop", "vcop2"] {
+        assert!(rows(id).0.contains(&"stick_aim".to_string()), "{id}");
+    }
+    assert!(!rows("rchase2").0.contains(&"stick_aim".to_string()));
+    let (_, mut d) = rows("hotd");
+    let keep = vec![Outcome::Keep(vec!["stick_aim"])];
+    assert_eq!(d.act(Event::Set("stick_aim".into(), Value::Index(1))), keep);
+    assert!(d.settings.stick_point);
+    assert!(find(&mut d, "stick_dead").unavailable.is_some());
+}
+
 #[test]
 fn tuning_rows_set_their_settings() {
     let mut d = Desk::new("daytona");
@@ -636,6 +658,7 @@ fn lending_the_tuning_lends_all_of_it() {
         ("stick_dead", "8"),
         ("stick_sens", "110"),
         ("stick_curve", "quick"),
+        ("stick_aim", "point"),
         ("force_feedback", "rumble"),
         ("ff_gain", "40"),
     ];

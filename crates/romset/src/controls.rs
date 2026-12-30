@@ -741,6 +741,12 @@ impl Controls {
         self.analogs.iter().any(|a| a.channel == x || a.channel == y)
     }
 
+    /// Whether a gamepad's sticks aim a crosshair: some gun is not itself a
+    /// stick ([`Self::gun_has_stick`]).
+    pub fn stick_aims_gun(&self) -> bool {
+        (0..self.guns.len()).any(|p| !self.gun_has_stick(p))
+    }
+
     /// The gun called `name`, with its player index (0 for the first).
     pub fn gun(&self, name: &str) -> Option<(usize, &Gun)> {
         self.guns.iter().enumerate().find(|(_, g)| g.name == name)
@@ -1009,6 +1015,8 @@ mod tests {
         assert!(RCHASE2.controls.gun_has_stick(0) && RCHASE2.controls.gun_has_stick(1));
         assert!(!BEL.controls.gun_has_stick(0));
         assert!(!TOPSKATR.controls.gun_has_stick(0));
+        assert!(BEL.controls.stick_aims_gun());
+        assert!(!RCHASE2.controls.stick_aims_gun() && !TOPSKATR.controls.stick_aims_gun());
     }
 
     /// Daytona's wheel: the game reads nothing within 5 of 0x80, so the

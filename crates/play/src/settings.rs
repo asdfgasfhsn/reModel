@@ -416,6 +416,9 @@ pub struct GameSettings {
     pub tuning: Tuning,
     /// A wheel's tuning (`wheel_dead`, `wheel_curve`, `steer_lock`).
     pub wheel: crate::joy::WheelTuning,
+    /// `stick_aim = point`: a gamepad's stick points a light gun's
+    /// crosshair (it is where the stick is); `move`: the stick moves it.
+    pub stick_point: bool,
     /// `gear_lever = gate`: a real H gate, in neutral when no gear is held
     /// (`latch`: a gear pressed stays in).
     pub gear_gate: bool,
@@ -476,6 +479,7 @@ impl Default for GameSettings {
             net_delay: 0,
             tuning: Tuning::default(),
             wheel: Default::default(),
+            stick_point: false,
             gear_gate: false,
             force_feedback: Default::default(),
             ff_gain: None,
@@ -484,7 +488,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 75] = [
+pub const KEYS: [&str; 76] = [
     "preset",
     "wide",
     "bezel",
@@ -558,6 +562,7 @@ pub const KEYS: [&str; 75] = [
     "wheel_curve",
     "steer_lock",
     "gear_lever",
+    "stick_aim",
     "force_feedback",
     "ff_gain",
 ];
@@ -661,6 +666,7 @@ impl GameSettings {
             "steer_lock" => self.wheel.lock.to_string(),
             "gear_lever" => if self.gear_gate { "gate" } else { "latch" }.to_string(),
             "steer_back" => self.tuning.back.to_string(),
+            "stick_aim" => if self.stick_point { "point" } else { "move" }.to_string(),
             "force_feedback" => self.force_feedback.name().to_string(),
             "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
             _ => filter_control(key).map_or_else(String::new, |(f, n)| tuning_get(&self.shader_tuning[f], n)),
@@ -815,6 +821,13 @@ impl GameSettings {
                 }
                 "gate" => {
                     self.gear_gate = true;
+                    true
+                }
+                _ => false,
+            },
+            "stick_aim" => match v {
+                "move" | "point" => {
+                    self.stick_point = v == "point";
                     true
                 }
                 _ => false,
@@ -2779,6 +2792,23 @@ mod tests {
         assert!(!s.defaults.contains_key("steer_feel"));
         assert_eq!(s.resolve("daytona").0.tuning.feel, Feel::Arcade);
         assert_eq!(s.resolve("srallyc").0.tuning.feel, Feel::Smooth);
+    }
+
+    /// A stick moves a gun's crosshair unless a file says it points; kept
+    /// per game or for all.
+    #[test]
+    fn stick_aim_is_off_until_set_and_is_kept() {
+        let mut s = Settings::parse("stick_aim = silly\n");
+        let v = s.resolve("hotd").0;
+        assert_eq!((v.stick_point, v.get("stick_aim").as_str()), (false, "move"));
+        let mut v = v;
+        assert!(v.set("stick_aim", "point") && v.stick_point && v.get("stick_aim") == "point");
+        assert!(!v.set("stick_aim", "both") && v.stick_point);
+        let _ = s.apply_edit("hotd", &v, false);
+        assert_eq!(s.games["hotd"].get("stick_aim").map(String::as_str), Some("point"));
+        assert!(s.resolve("hotd").0.stick_point && !s.resolve("vcop").0.stick_point);
+        let read = with_game(Settings::parse(""), "vcop", &[("stick_aim", "point")]).resolve("vcop").0;
+        assert!(read.stick_point);
     }
 
     #[test]

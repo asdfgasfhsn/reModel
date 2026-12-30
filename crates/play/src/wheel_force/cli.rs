@@ -141,7 +141,8 @@ impl Real {
     fn pump(&mut self) {
         let (joy, mut raw) = (&mut self.joy, Vec::new());
         loop {
-            let next = crate::joy::source::pump(&mut self.gilrs, |g, id| joy.names(id, &g.gamepad(id)), &mut raw);
+            let next =
+                crate::joy::source::pump(&mut self.gilrs, |g, id| joy.names(id, &g.gamepad(id)), false, &mut raw);
             raw.drain(..).for_each(|e| joy.event(e, Instant::now()));
             if next.is_none() {
                 break;

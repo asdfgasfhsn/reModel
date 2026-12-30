@@ -403,6 +403,14 @@ impl model2::input::PlayerInput for Devices<'_> {
         self.axis(a, steering)
     }
 
+    fn raw_axis(&self, a: PadAxis) -> f32 {
+        self.pad.as_ref().map_or(0.0, |p| raw_axis(p, a))
+    }
+
+    fn has_pad(&self) -> bool {
+        self.pad.is_some()
+    }
+
     fn skip_game_dead(&self, a: PadAxis) -> bool {
         self.pad.is_some() && is_stick(a) && self.tuning.shaping().skip
     }

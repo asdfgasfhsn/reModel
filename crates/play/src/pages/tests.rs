@@ -225,6 +225,7 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("wheel_curve", "Controls' pages"),
     ("steer_lock", "Controls' pages"),
     ("gear_lever", "Controls' pages"),
+    ("stick_aim", "Controls' pages"),
     ("stick_dead", "Controls' pages"),
     ("stick_sens", "Controls' pages"),
     ("stick_curve", "Controls' pages"),

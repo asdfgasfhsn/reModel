@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- **Stick aim** (Controls, Pad, Triggers and sticks): for a light gun that shows up as a gamepad, a stick can point the crosshair where it is, instead of moving it. Off by default.
+
 ## 0.30.1 (2026-12-30): bezels on taller screens
 
 - In windows taller than 16:9, such as a MacBook's, bezels now stand on the bottom edge with the glow above them, and the reModel and driving cabinets are drawn bigger there.

@@ -12,11 +12,11 @@ use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use romset::controls::RoleKind as K;
 use romset::scopes::Scope;
-use romset::{PadAxis, PadButton as P};
+use romset::{Cabinet, PadAxis, PadButton as P};
 use std::time::Instant;
 
 /// Every setting on the page.
-pub const KEYS: [&str; 19] = [
+pub const KEYS: [&str; 20] = [
     "steer_lock",
     "wheel_dead",
     "wheel_curve",
@@ -34,6 +34,7 @@ pub const KEYS: [&str; 19] = [
     "stick_dead",
     "stick_sens",
     "stick_curve",
+    "stick_aim",
     "force_feedback",
     "ff_gain",
 ];
@@ -41,6 +42,7 @@ pub const KEYS: [&str; 19] = [
 /// Give `to` all of `from`'s [`KEYS`].
 pub fn lend(from: &GameSettings, to: &mut GameSettings) {
     (to.wheel, to.gear_gate, to.tuning) = (from.wheel, from.gear_gate, from.tuning);
+    to.stick_point = from.stick_point;
     (to.force_feedback, to.ff_gain) = (from.force_feedback, from.ff_gain);
 }
 
@@ -119,6 +121,7 @@ fn text(id: &str, value: &Value) -> Option<String> {
         ("steer_feel", Value::Index(i)) => Feel::ALL.get(*i).map(|f| f.name().into()),
         ("steer_smooth", Value::Index(i)) => Smoothing::ALL.get(*i).map(|s| s.name().into()),
         ("gear_lever", Value::Index(i)) => name(&["latch", "gate"], *i),
+        ("stick_aim", Value::Index(i)) => name(&["move", "point"], *i),
         ("force_feedback", Value::Index(i)) => name(&[ff::Mode::Off.name(), ff::Mode::Rumble.name()], *i),
         ("ff_gain", Value::Number(n)) if *n < 1.0 => Some("auto".into()),
         (id, Value::Index(i)) if id.ends_with("_curve") => Curve::ALL.get(*i).map(|c| c.name().into()),
@@ -134,6 +137,15 @@ fn shaped(v: &View) -> (bool, bool) {
     let triggers = axes().any(|a| matches!(a.0, PadAxis::LeftTrigger | PadAxis::RightTrigger));
     // (A gun is aimed with one.)
     (triggers, !c.guns.is_empty() || axes().any(|a| is_stick(a.0) && !a.1))
+}
+
+/// Whether the page is for guns a stick aims a crosshair at: the game's, or
+/// with no game the gun games' (their stand-in may be `rchase2`).
+fn stick_gun(v: &View) -> bool {
+    match v.game {
+        Some(_) => v.b.controls().stick_aims_gun(),
+        None => v.b.kind() == Some(Cabinet::Gun),
+    }
 }
 
 /// The Rumble page's Status row: what it reads, and why or where to.
@@ -219,8 +231,11 @@ impl Controls {
         let rows = [
             Row::link("steering", "Steering feel", t.feel.label())
                 .help("How a stick steers: as it is, or like a wheel that has to be turned."),
-            Row::link("response", "Triggers and sticks", "")
-                .help("Dead zones, sensitivity and curves of the triggers, and of sticks that aim or fly."),
+            Row::link("response", "Triggers and sticks", "").help(if stick_gun(v) {
+                "How a stick aims a gun, and the dead zones, sensitivity and curves of sticks and triggers."
+            } else {
+                "Dead zones, sensitivity and curves of the triggers, and of sticks that aim or fly."
+            }),
             Row::link("rumble", "Rumble", rumble).help("The game's force feedback, felt in the pad."),
         ];
         // (Rumble where it can't work too: its page says why.)
@@ -322,8 +337,21 @@ impl Controls {
                     p.groups.push(group("Triggers", response("pedal", "Trigger", t.pedal, help)));
                 }
                 let help = "Nothing is read inside it. Past it the reading rises smoothly.";
+                let gun = stick_gun(v);
+                if gun {
+                    let choices = ["Moves crosshair", "Points"];
+                    let row = Row::switch("stick_aim", "Stick aim", choices, s.stick_point as usize).help(
+                        "Moves crosshair: push the stick to move it, and it stays put. Points: it is where the stick \
+                         is, for a light gun that shows up as a gamepad. No dead zone or curve.",
+                    );
+                    p.groups.push(group("Light gun", vec![row]));
+                }
                 if sticks {
-                    p.groups.push(group("Sticks that aim", response("stick", "Stick", t.stick, help)));
+                    let mut rows = response("stick", "Stick", t.stick, help);
+                    if gun && s.stick_point {
+                        rows = rows.into_iter().map(|r| r.unavailable("The stick points")).collect();
+                    }
+                    p.groups.push(group("Sticks that aim", rows));
                 }
                 self.try_pad(v, p);
                 p.meters = self.pad_meters(v, Some(false));

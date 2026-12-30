@@ -5333,6 +5333,10 @@ impl Play {
         };
         watch::run!(watch::MAIN, "gamepad poll");
         self.ff_housekeeping();
+        // Sticks that point a gun are read past gilrs' own filters.
+        let pointing = self.values.stick_point
+            && !self.launcher.open
+            && self.session.as_ref().is_some_and(|s| s.game.controls.stick_aims_gun());
         if let Some(g) = &mut self.gilrs {
             // The controller check lists every connected device, with its elements' state.
             inputcheck::with(|l| {
@@ -5346,7 +5350,7 @@ impl Play {
             }
             let mut raw = Vec::new();
             loop {
-                let next = joy::source::pump(g, |g, id| self.joy.names(id, &g.gamepad(id)), &mut raw);
+                let next = joy::source::pump(g, |g, id| self.joy.names(id, &g.gamepad(id)), pointing, &mut raw);
                 // A wheel being set up keeps the launcher awake, as a pad's presses do.
                 if !raw.is_empty() && self.menu.on_pages() {
                     self.last_input = now;
@@ -6098,6 +6102,7 @@ impl Play {
                 loose_dirs: &mut self.stick_dirs,
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,
+                point: self.values.stick_point,
                 tuning: self.values.tuning.with_feel_bypassed(self.steer_ab),
                 joy,
                 wheel,
@@ -6161,7 +6166,7 @@ impl Play {
                 if !bus.controls.guns.is_empty() {
                     use model2::input::{apply_gun, held, GunState};
                     let (reload0, reload1) = (held(&devices, b.reload(0)), held(&devices, b.reload(1)));
-                    let mut stick = self.stick.update(&devices, b);
+                    let mut stick = self.stick.update(&devices, b, self.values.stick_point);
                     // A game whose gun is also a stick (`rchase2`) is aimed by the pad's sticks
                     // and keys directly; only the mouse comes through here.
                     let by_stick = bus.controls.gun_has_stick(0);
