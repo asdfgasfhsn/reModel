@@ -600,7 +600,7 @@ impl Bind {
         Listening { prompt: prompt.into(), ends_with, hold_back: self.class != ClassSel::Keyboard }
     }
 
-    fn show(&self, listen: Option<&Listen>, kind: Option<Cabinet>) -> Row {
+    fn show(&self, listen: Option<&Listen>, kind: Option<Cabinet>, pointing: bool) -> Row {
         let listening = listen.filter(|l| l.row.id == self.id).map(|l| self.listening(l, kind));
         let input = if self.cell.tokens.is_empty() {
             if self.class == ClassSel::Named && self.cell.from != Source::Manifest { "No device" } else { "Not set" }
@@ -625,6 +625,9 @@ impl Bind {
             ClassSel::Keyboard => "Choose it, then press the key that should do this.",
         };
         row.help = help.into();
+        if pointing && self.class == ClassSel::Pad {
+            row.help.push_str(" The left stick can't be bound while it points a gun.");
+        }
         let place = match self.target().map(|t| t.scope) {
             Some(Scope::Kind) => format!("Set here, it is for all {}.", games(kind)),
             _ => "Only for this game.".into(),
@@ -707,9 +710,10 @@ impl Controls {
     /// The binding rows of a class, in groups the kit's limits allow.
     pub(super) fn bind_groups(&self, class: ClassSel, v: &View) -> Vec<Group> {
         let listen = self.listen.as_ref().filter(|_| self.ask.is_none());
+        let pointing = v.running && v.settings.stick_point && super::tune::stick_gun(v);
         let mut groups: Vec<(String, Vec<Entry>)> = Vec::new();
         for r in rows(v, class) {
-            let row = Entry::Row(r.show(listen, v.b.kind()));
+            let row = Entry::Row(r.show(listen, v.b.kind(), pointing));
             match groups.iter_mut().find(|g| g.0 == r.group) {
                 Some(g) => g.1.push(row),
                 None => groups.push((r.group.clone(), vec![row])),

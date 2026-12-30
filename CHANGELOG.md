@@ -16,7 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - **Stick aim** (Controls, Pad, Triggers and sticks): for a light gun that shows up as a gamepad, a stick can point the crosshair where it is, instead of moving it. Off by default. While it points, that stick moves no menu.
-- Two seated light guns each get their own numbered crosshair.
+- With two pads seated on the Players screen, Virtua Cop, Virtua Cop 2 and The House of the Dead now draw a crosshair for each seated gun, numbered 1 and 2, whatever the settings. Behind Enemy Lines and Gunblade NY draw their own, and get none for a seated gun.
 - **Gun border** (a light-gun game's settings, Picture and sound): a white border round the picture with black outside it, for camera light guns such as a Sinden, with its width and brightness. Off by default.
 
 ## 0.30.1 (2026-12-30): bezels on taller screens

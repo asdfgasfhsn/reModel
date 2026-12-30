@@ -152,6 +152,11 @@ impl Cabinet {
         aim_guns(&mut self.sticks, bus, base, &held, &all_of, f.loose_stick, pointer);
     }
 
+    /// Pointing, whether seat `seat`'s gun is aimed with the right stick.
+    pub fn points_right(&self, seat: usize) -> bool {
+        self.sticks.get(seat).is_some_and(StickCursor::points_right)
+    }
+
     /// Where the sticks aim the guns, for their crosshairs, each with its
     /// player (0 for the first): the seated pads' guns, and player 1's when
     /// the loose pad (`loose`, its cursor) aims it.

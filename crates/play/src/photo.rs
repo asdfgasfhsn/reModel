@@ -1475,7 +1475,7 @@ impl crate::Play {
         let now = Instant::now();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         // A stick that points a gun does not fly the camera.
-        let gun = self.pointing_guns() > 0;
+        let [left, right] = camera_sticks(self.pointing_right());
         let Some(m) = &mut self.photo else { return };
         let dt = (now - m.last_update).as_secs_f32().min(0.1);
         m.last_update = now;
@@ -1506,12 +1506,14 @@ impl crate::Play {
                 }
             };
             let button = |b: gilrs::Button| p.button_data(b).map_or(0.0, |d| d.value());
-            if !gun {
+            if left {
                 mv[0] += axis(gilrs::Axis::LeftStickX);
                 mv[2] += axis(gilrs::Axis::LeftStickY);
             }
-            look[0] += axis(gilrs::Axis::RightStickX);
-            look[1] -= axis(gilrs::Axis::RightStickY);
+            if right {
+                look[0] += axis(gilrs::Axis::RightStickX);
+                look[1] -= axis(gilrs::Axis::RightStickY);
+            }
             // LB and RB switch the dock's tabs: the stick clicks roll.
             roll += p.is_pressed(gilrs::Button::RightThumb) as i32 as f32
                 - p.is_pressed(gilrs::Button::LeftThumb) as i32 as f32;
@@ -1762,9 +1764,22 @@ impl crate::Play {
     }
 }
 
+/// Which of the pad's sticks, left and right, fly the camera: all but the
+/// one that points a gun (`gun`: whether that is the right one).
+fn camera_sticks(gun: Option<bool>) -> [bool; 2] {
+    [gun != Some(false), gun != Some(true)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stick_that_points_a_gun_does_not_fly_the_camera() {
+        assert_eq!(camera_sticks(None), [true, true]);
+        assert_eq!(camera_sticks(Some(false)), [false, true]);
+        assert_eq!(camera_sticks(Some(true)), [true, false]);
+    }
 
     #[test]
     fn a_photo_the_gpu_cannot_read_back_is_refused_with_a_reason() {

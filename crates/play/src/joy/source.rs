@@ -249,6 +249,24 @@ pub trait PadLib {
     }
     /// Take the event into the library's own state of the device.
     fn update(&mut self, ev: &Self::Event);
+    /// The sticks as the library's state has them, an event an axis.
+    fn sticks(&self) -> Vec<Self::Event> {
+        Vec::new()
+    }
+    /// The event that centres `ev`'s axis, if its value is inside the dead zone.
+    fn rest(&mut self, _ev: Self::Event) -> Option<Self::Event> {
+        None
+    }
+}
+
+/// Centre the sticks that rest inside their dead zone: read unfiltered while
+/// they pointed a gun, a resting stick's drift would stay until it next moved.
+pub fn rest_sticks<L: PadLib>(lib: &mut L) {
+    for ev in lib.sticks() {
+        if let Some(ev) = lib.rest(ev) {
+            lib.update(&ev);
+        }
+    }
 }
 
 impl PadLib for Gilrs {
@@ -279,6 +297,22 @@ impl PadLib for Gilrs {
     }
     fn update(&mut self, ev: &gilrs::Event) {
         Gilrs::update(self, ev);
+    }
+    fn sticks(&self) -> Vec<gilrs::Event> {
+        use Axis::*;
+        let mut out = Vec::new();
+        for (id, pad) in self.gamepads() {
+            for axis in [LeftStickX, LeftStickY, RightStickX, RightStickY] {
+                if let Some(code) = pad.axis_code(axis).filter(|_| pad.value(axis) != 0.0) {
+                    out.push(gilrs::Event::new(id, EventType::AxisChanged(axis, pad.value(axis), code)));
+                }
+            }
+        }
+        out
+    }
+    fn rest(&mut self, ev: gilrs::Event) -> Option<gilrs::Event> {
+        let out = Some(ev).filter_ev(&deadzone, self);
+        out.filter(|e| matches!(e.event, EventType::AxisChanged(_, v, _) if v == 0.0))
     }
 }
 
@@ -570,6 +604,21 @@ mod tests {
         fn update(&mut self, ev: &(usize, f32)) {
             self.state.push(*ev);
         }
+        fn sticks(&self) -> Vec<(usize, f32)> {
+            self.queue.iter().copied().collect()
+        }
+        fn rest(&mut self, ev: (usize, f32)) -> Option<(usize, f32)> {
+            (ev.1.abs() < 0.1).then_some((ev.0, 0.0))
+        }
+    }
+
+    /// Pointing over, a stick at rest reads as centred again and one pushed
+    /// is left as it is.
+    #[test]
+    fn resting_sticks_are_centred_after_pointing() {
+        let mut lib = Lib { queue: [(0, 0.04), (0, 0.6)].into(), ..Lib::default() };
+        rest_sticks(&mut lib);
+        assert_eq!(lib.state, [(0, 0.0)]);
     }
 
     /// Sticks that point a gun come as they are, and only then.

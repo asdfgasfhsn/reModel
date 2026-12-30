@@ -2128,10 +2128,27 @@ fn live_picture(
     size: Option<[u32; 2]>,
     view: &model2::video::View,
     origin: (u32, u32),
+    around: Option<gunborder::Border>,
 ) -> Option<pages::Live> {
     let format = g.config.format;
     let core = g.drawer.core();
-    live_slot(&mut g.live, core.renderer.device(), &mut core.egui, format, size, view, origin)
+    let live = live_slot(&mut g.live, core.renderer.device(), &mut core.egui, format, size, view, origin)?;
+    let (uv, aspect) = live_part(size?, view, origin, around);
+    Some(pages::Live { uv, aspect, ..live })
+}
+
+/// The part of a `size` texture the settings' preview shows, and its width
+/// over its height: the picture, with the gun border round it when it has one.
+fn live_part(
+    size: [u32; 2],
+    view: &model2::video::View,
+    origin: (u32, u32),
+    around: Option<gunborder::Border>,
+) -> (egui::Rect, f32) {
+    let picture = [origin.0, origin.1, view.width as u32, view.height as u32];
+    let [x, y, w, h] = around.map_or(picture, |b| b.outer()).map(|v| v as f32);
+    let (sw, sh) = (size[0] as f32, size[1] as f32);
+    (egui::Rect::from_min_size(egui::pos2(x / sw, y / sh), egui::vec2(w / sw, h / sh)), w / h)
 }
 
 /// [`live_picture`]'s texture, kept in `slot`.
@@ -2165,14 +2182,8 @@ fn live_slot(
         let id = egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
         *slot = Some(PreviewTarget { texture, view: tv, id, size });
     }
-    let (w, h) = (size[0] as f32, size[1] as f32);
-    let at = egui::pos2(origin.0 as f32 / w, origin.1 as f32 / h);
-    let part = egui::vec2(view.width as f32 / w, view.height as f32 / h);
-    Some(pages::Live {
-        texture: slot.as_ref()?.id,
-        uv: egui::Rect::from_min_size(at, part),
-        aspect: view.width as f32 / view.height as f32,
-    })
+    let (uv, aspect) = live_part(size, view, origin, None);
+    Some(pages::Live { texture: slot.as_ref()?.id, uv, aspect })
 }
 
 /// The launcher's preview: the game drawn into a texture egui shows.
@@ -4040,7 +4051,7 @@ impl Play {
         let Some(id) = shown.filter(|_| self.menu.pages.wants_picture()) else {
             if let Some(g) = self.gpu.as_mut().filter(|g| g.live.is_some()) {
                 let (view, origin) = (g.view, g.origin);
-                live_picture(g, None, &view, origin);
+                live_picture(g, None, &view, origin, None);
             }
             self.menu.pages.live = None;
             return;
@@ -4054,7 +4065,7 @@ impl Play {
             false => (size, self.fit(size[0], size[1])),
         };
         let g = self.gpu.as_mut().unwrap();
-        self.menu.pages.live = live_picture(g, Some(size), &view, origin);
+        self.menu.pages.live = live_picture(g, Some(size), &view, origin, None);
         // (Now and then without a change: a texture pack loads meanwhile.)
         let running = self.session.as_ref().is_some_and(|s| s.runs_beside(self.preview.from));
         let same = self.preview.sampled.as_ref().is_some_and(|(at, v)| *at == size && *v == self.values);
@@ -4601,7 +4612,8 @@ impl Play {
             let close = self.menu.pages.closeup();
             let (lsize, lview, lorigin) = if close { (CLOSEUP, close_view, (0, 0)) } else { ([w, h], view, origin) };
             let size = self.menu.pages.wants_picture().then_some(lsize);
-            self.menu.pages.live = live_picture(g, size, &lview, lorigin);
+            let around = border.filter(|_| !close);
+            self.menu.pages.live = live_picture(g, size, &lview, lorigin, around);
             let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
             let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
@@ -4706,6 +4718,9 @@ impl Play {
                 let core = g.drawer.core();
                 let (device, queue) = (core.renderer.device(), core.renderer.queue());
                 gunborder::Fill::draw(&mut core.border_fill, (device, queue), &target, format, (w, h), border);
+                if let Some(t) = live.as_ref().filter(|_| !close) {
+                    gunborder::Fill::draw(&mut core.border_fill, (device, queue), t, format, (w, h), border);
+                }
             }
             if let Some(sj) = &sjob {
                 let core = g.drawer.core();
@@ -5367,8 +5382,13 @@ impl Play {
         if pointing && !self.pointing {
             self.pad_nav.release_stick();
         }
+        let unpointed = self.pointing && !pointing;
         self.pointing = pointing;
         if let Some(g) = &mut self.gilrs {
+            // What was read past the dead zone while pointing is put behind it.
+            if unpointed {
+                joy::source::rest_sticks(g);
+            }
             // The controller check lists every connected device, with its elements' state.
             inputcheck::with(|l| {
                 if l.on {
@@ -6229,6 +6249,19 @@ impl Play {
     fn pointing_guns(&self) -> usize {
         let game = self.session.as_ref().filter(|_| self.values.stick_point && !self.launcher.open).map(|s| s.game);
         game.filter(|g| g.controls.stick_aims_gun()).map_or(0, |g| g.controls.guns.len())
+    }
+
+    /// While guns are pointed: whether the pad in use points with its right
+    /// stick.
+    fn pointing_right(&self) -> Option<bool> {
+        let guns = self.pointing_guns();
+        let s = self.session.as_ref().filter(|_| guns > 0)?;
+        let seated = seated_players(s, &self.seats, self.hub.claimed()) >= 2;
+        let seat = self.pad.filter(|_| seated).and_then(|id| self.seats.seat_of(seats::Who::Pad(id)));
+        Some(match seat {
+            Some(seat) if seat < guns => self.cabinet.points_right(seat),
+            _ => self.stick.points_right(),
+        })
     }
 
     /// What the pad reads now, for the Controls page.
@@ -7539,6 +7572,8 @@ impl Play {
         let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshairs = if self.menu.visible() { Vec::new() } else { self.stick_crosshairs() };
+        // With the gun border on, they stay inside the picture.
+        let bordered = self.gun_border().is_some();
         if self.refresh_frame() {
             self.refit();
         }
@@ -7835,11 +7870,17 @@ impl Play {
             let close = menu.pages.closeup();
             let (lsize, lview, lorigin) = if close { (CLOSEUP, close_view, (0, 0)) } else { (size, gview, gorigin) };
             live_at = Some((lview, lorigin, close));
-            menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(lsize), &lview, lorigin);
+            // (The close-up is pixels of the picture alone.)
+            let around = border.filter(|_| !close);
+            menu.pages.live = live_picture(g, menu.pages.wants_picture().then_some(lsize), &lview, lorigin, around);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
+                let inside = bordered.then(|| {
+                    let at = egui::pos2(gorigin.0 as f32, gorigin.1 as f32) / scale;
+                    egui::Rect::from_min_size(at, egui::vec2(gview.width as f32, gview.height as f32) / scale)
+                });
                 for &((x, y), player) in &crosshairs {
-                    draw_crosshair(ctx, egui::pos2(x / scale, y / scale), player);
+                    draw_crosshair(ctx, egui::pos2(x / scale, y / scale), player, inside);
                 }
                 if let Some((cells, views, empty, seats, title)) = &link_ui {
                     link_labels(ctx, scale, cells, views, *empty, seats, title);
@@ -7923,7 +7964,7 @@ impl Play {
         let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
         if !self.menu.on_pages() && g.live.is_some() {
             let (view, origin) = (g.view, g.origin);
-            live_picture(g, None, &view, origin);
+            live_picture(g, None, &view, origin, None);
         }
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
@@ -9967,8 +10008,13 @@ fn link_labels(
 }
 
 /// With two guns, `player`'s number (0 for the first) stands beside it.
-fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2, player: Option<usize>) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crosshair")));
+/// Nothing is painted outside `inside` (the picture, with a gun border round
+/// it), and the number keeps within it.
+fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2, player: Option<usize>, inside: Option<egui::Rect>) {
+    let mut painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("crosshair")));
+    if let Some(inside) = inside {
+        painter.set_clip_rect(inside);
+    }
     for (w, c) in [(4.0, egui::Color32::BLACK), (2.0, egui::Color32::WHITE)] {
         let stroke = egui::Stroke::new(w, c);
         painter.circle_stroke(at, 10.0, stroke);
@@ -9978,12 +10024,28 @@ fn draw_crosshair(ctx: &egui::Context, at: egui::Pos2, player: Option<usize>) {
         }
     }
     let Some(player) = player else { return };
-    let (at, text) = (at + egui::vec2(14.0, 14.0), (player + 1).to_string());
+    let (at, text) = (number_at(at, inside), (player + 1).to_string());
     let font = egui::FontId::proportional(18.0);
     for d in [egui::vec2(-1.5, 0.0), egui::vec2(1.5, 0.0), egui::vec2(0.0, -1.5), egui::vec2(0.0, 1.5)] {
         painter.text(at + d, egui::Align2::CENTER_CENTER, &text, font.clone(), egui::Color32::BLACK);
     }
     painter.text(at, egui::Align2::CENTER_CENTER, text, font, egui::Color32::WHITE);
+}
+
+/// Where a crosshair's player number stands: below and right of it, or on the
+/// other side of an edge of `inside` it would cross.
+fn number_at(at: egui::Pos2, inside: Option<egui::Rect>) -> egui::Pos2 {
+    // (How far the outlined digit reaches from its middle.)
+    let (half, mut off) = (egui::vec2(7.0, 12.0), egui::vec2(14.0, 14.0));
+    if let Some(r) = inside {
+        if at.x + off.x + half.x > r.right() {
+            off.x = -off.x;
+        }
+        if at.y + off.y + half.y > r.bottom() {
+            off.y = -off.y;
+        }
+    }
+    at + off
 }
 
 /// Draw egui over `target` (`size` pixels, at `ppp` pixels per point, else
@@ -11532,6 +11594,47 @@ fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
     }
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(romset::kept::Kept::BackupRam.file()), now)
+}
+
+#[cfg(test)]
+mod gun_border_overlay_tests {
+    use super::{draw_crosshair, live_part, number_at};
+
+    /// With the border on, a crosshair at any edge paints nothing outside the
+    /// picture and its number stays inside.
+    #[test]
+    fn a_crosshair_at_the_edge_stays_in_the_picture() {
+        let picture = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(750.0, 550.0));
+        let corners =
+            [picture.left_top(), picture.right_top(), picture.left_bottom(), picture.right_bottom(), picture.center()];
+        for at in corners {
+            let number = number_at(at, Some(picture));
+            let digit = egui::Rect::from_center_size(number, egui::vec2(14.0, 24.0));
+            assert!(picture.intersects(digit), "{at:?}");
+            if at.x == picture.right() || at.y == picture.bottom() {
+                assert!(number.x < picture.right() && number.y < picture.bottom(), "{at:?}: {number:?}");
+            }
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(Default::default(), |ui| draw_crosshair(ui.ctx(), at, Some(1), Some(picture)));
+            out.textures_delta.clear();
+            assert!(!out.shapes.is_empty());
+            assert!(out.shapes.iter().all(|s| picture.contains_rect(s.clip_rect)), "{at:?}");
+        }
+        assert_eq!(number_at(picture.right_bottom(), None), picture.right_bottom() + egui::vec2(14.0, 14.0));
+    }
+
+    /// The settings' preview shows the border round the picture.
+    #[test]
+    fn the_preview_takes_in_the_border() {
+        let view = model2::video::View::new(960, 4.0 / 3.0, model2::video::Hud::Edges);
+        let origin = (320, 60);
+        let border = crate::gunborder::Border::around(origin, (1280, 960), 1080, 2, 100);
+        let (bare, _) = live_part([1920, 1080], &view, origin, None);
+        let (with, aspect) = live_part([1920, 1080], &view, origin, Some(border));
+        assert!(with.contains_rect(bare) && with != bare);
+        assert_eq!(border.outer(), [298, 38, 1324, 1004]);
+        assert!((aspect - 1324.0 / 1004.0).abs() < 1e-4);
+    }
 }
 
 #[cfg(test)]

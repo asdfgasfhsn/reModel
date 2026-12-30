@@ -494,6 +494,23 @@ fn stick_aim_is_for_guns_a_stick_aims() {
     assert!(find(&mut d, "stick_dead").unavailable.is_some());
 }
 
+/// Pointing a running gun game, the pad's rows say the left stick can't be
+/// bound.
+#[test]
+fn a_pointing_stick_says_why_it_cannot_be_bound() {
+    let says = |id: &str, running: bool, point: bool| {
+        let mut d = Desk::new(id);
+        d.running = running;
+        d.settings.stick_point = point;
+        d.act(Event::SubTab(PAD));
+        let rows = page(&mut d).groups.into_iter().flat_map(|g| g.entries);
+        rows.filter_map(|e| if let Entry::Row(r) = e { Some(r.help) } else { None })
+            .any(|h| h.ends_with("can't be bound while it points a gun."))
+    };
+    assert!(says("hotd", true, true));
+    assert!(!says("hotd", false, true) && !says("hotd", true, false) && !says("daytona", true, true));
+}
+
 #[test]
 fn tuning_rows_set_their_settings() {
     let mut d = Desk::new("daytona");

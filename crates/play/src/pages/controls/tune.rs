@@ -141,7 +141,7 @@ fn shaped(v: &View) -> (bool, bool) {
 
 /// Whether the page is for guns a stick aims a crosshair at: the game's, or
 /// with no game the gun games' (their stand-in may be `rchase2`).
-fn stick_gun(v: &View) -> bool {
+pub(super) fn stick_gun(v: &View) -> bool {
     match v.game {
         Some(_) => v.b.controls().stick_aims_gun(),
         None => v.b.kind() == Some(Cabinet::Gun),
@@ -341,8 +341,9 @@ impl Controls {
                 if gun {
                     let choices = ["Moves crosshair", "Points"];
                     let row = Row::switch("stick_aim", "Stick aim", choices, s.stick_point as usize).help(
-                        "Moves crosshair: push the stick to move it, and it stays put. Points: it is where the stick \
-                         is, for a light gun that shows up as a gamepad. No dead zone or curve.",
+                        "Moves crosshair: push the stick to move it, and it stays where you leave it. Points: the \
+                         crosshair goes where the stick points, for a light gun that shows up as a gamepad. No dead \
+                         zone or curve.",
                     );
                     p.groups.push(group("Light gun", vec![row]));
                 }

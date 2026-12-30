@@ -4728,9 +4728,16 @@ Pointing reads one stick: the left one, until the other is moved clearly (a
 quarter of its travel), so an idle stick's noise changes nothing. A stick at
 an edge is aim at the edge of the picture, not off the screen: reload is its
 button. With two guns, give each a seat on the Players screen
-("[Players](#players)"); without seats all pads play player 1 together. While
-a game's guns are pointed, that left stick moves no menu and flies no photo
-camera: use the D-pad. (The launcher, with no game running, still follows it.)
+("[Players](#players)"); without seats all pads play player 1 together. Two
+identical pads unplugged and plugged back in the other order can swap players
+where the system does not say which port each is in: on the Players screen,
+press **Move to the right side** on one, which swaps them.
+
+While a game's guns are pointed, the left stick moves no menu (use the D-pad)
+and can't be bound on the Controls pages, as a gun would bind itself; to bind
+it, set Stick aim back to Moves crosshair first. The stick that is aiming
+flies no photo camera. (The launcher, with no game running, still follows the
+left stick.)
 
 A crosshair is drawn where a pad's stick aims a gun. With two guns in seats
 each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw

@@ -681,6 +681,12 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
         let size = (job.config.width, job.config.height);
         let fill = &mut core.border_fill;
         crate::gunborder::Fill::draw(fill, (device, queue), &target, job.config.format, size, border);
+        // The settings' preview shows it too, where it shows the picture as
+        // the window does (not its close-up).
+        let live = job.game.as_ref().and_then(|g| g.live.as_ref());
+        if let Some(l) = live.filter(|l| l.origin == job.origin && l.view.width == job.view.width) {
+            crate::gunborder::Fill::draw(fill, (device, queue), &l.texture, job.config.format, size, border);
+        }
     }
     // (With the picture drawn for the settings screen's preview alone, the
     // surround has none to read: it keeps its last light for the way back.)

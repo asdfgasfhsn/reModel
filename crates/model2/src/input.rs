@@ -512,6 +512,11 @@ impl StickCursor {
         GunState { at: Some(self.at), trigger: held(p, b.pad_fire()), reload: held(p, b.pad_reload()) }
     }
 
+    /// Pointing, whether the right stick is the one that aims.
+    pub fn points_right(&self) -> bool {
+        self.right
+    }
+
     /// Move the cursor by the sticks' deflection.
     fn push(&mut self, p: &dyn PlayerInput) {
         use romset::PadAxis::*;
@@ -1233,7 +1238,9 @@ mod tests {
         assert_eq!(aim(&mut c, &sticks((0.0, 0.0), (0.2, -0.1))), (0.5, 0.5));
         assert_eq!(aim(&mut c, &sticks((0.5, 0.0), (-0.1, 0.1))), (0.75, 0.5));
         // The right one, moved clearly: both its axes.
+        assert!(!c.points_right());
         assert_eq!(aim(&mut c, &sticks((0.5, 0.0), (-0.5, 0.0))), (0.25, 0.5));
+        assert!(c.points_right());
         // The left one's noise does not take it back.
         assert_eq!(aim(&mut c, &sticks((0.52, 0.02), (-0.5, 0.0))), (0.25, 0.5));
         assert_eq!(aim(&mut c, &sticks((0.5, -0.5), (-0.5, 0.0))), (0.75, 0.25));

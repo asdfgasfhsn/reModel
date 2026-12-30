@@ -67,6 +67,12 @@ impl Border {
             level: ((u32::from(light.min(100)) * 255 + 50) / 100) as u8,
         }
     }
+
+    /// The border's outside: x, y, width and height.
+    pub fn outer(&self) -> [u32; 4] {
+        let [top, bottom, ..] = self.strips;
+        [top[0], top[1], top[2], bottom[1] + bottom[3] - top[1]]
+    }
 }
 
 /// Fills the strips: a pipeline that writes the blend constant.
