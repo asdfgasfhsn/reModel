@@ -123,6 +123,8 @@ struct Cx<'a> {
     inert: bool,
     /// Under the launcher's Marquee header: a page has no heading of its own.
     under_header: bool,
+    /// The row being drawn is its group's last: no line under it.
+    unruled: bool,
     /// A game's sheet is up: its colour, for the focus and the marks.
     accent: Option<egui::Color32>,
 }
@@ -382,6 +384,15 @@ impl Kit {
     #[cfg(test)]
     pub fn drawn(&self, part: &str) -> Option<(Rect, bool)> {
         self.log.texts.iter().find(|t| t.text.contains(part)).map(|t| (t.ink, t.elided))
+    }
+
+    /// The texts from elsewhere that lie over the row `id`.
+    #[cfg(test)]
+    pub fn over_row(&self, id: &str) -> Vec<String> {
+        let Some(row) = self.row_rect(id) else { return Vec::new() };
+        let theirs = |t: &&log::Text| !row.expand(1.0).contains_rect(t.within);
+        let over = |t: &&log::Text| t.ink.shrink(0.5).intersect(row.shrink(1.0)).is_positive();
+        self.log.texts.iter().filter(theirs).filter(over).map(|t| t.text.clone()).collect()
     }
 
     /// The texts the last frame cut short: names, values, reasons, help and
@@ -684,6 +695,7 @@ impl Kit {
             inert: false,
             accent: None,
             under_header,
+            unruled: false,
         };
         let over = shown.as_deref();
         presses(&mut cx, ctx, layout, over, input, fresh);

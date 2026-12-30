@@ -208,7 +208,8 @@ the devices that are in no card; the foot; the hint bar.
   three or four two by two with their rows stacked at the right. Below 760
   design points wide they stand in one column.
 - **The strip** (`strip_title`, `strip`): 4, 3 or 2 cards a row by width,
-  further rows where the cards above don't need the height, else "And N more".
+  further rows where the cards above don't need the height, else "And N more";
+  in a window too low for the cards, one row of names alone.
 - **The foot**: the button (`Button(0)`, `seats::GO`), a second one
   (`Button(1)`, `seats::SECOND`) and at the left either a line (`status`) or a
   choice (`keep`, a stepper drawn with its choices side by side). Where they

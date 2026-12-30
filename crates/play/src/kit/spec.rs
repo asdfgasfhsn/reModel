@@ -59,6 +59,8 @@ pub struct SeatCard {
 pub struct SeatDevice {
     pub name: String,
     pub detail: String,
+    /// It is not connected: the detail says so, with the warning mark.
+    pub gone: bool,
     /// It is being pressed, and the words for that and for not ("": none).
     pub lit: bool,
     pub pressed: (String, String),

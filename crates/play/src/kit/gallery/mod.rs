@@ -35,6 +35,8 @@ pub struct Scene {
     pub toasts: Vec<Toast>,
     /// The on-screen keyboard, up.
     pub board: Option<super::keyboard::Board>,
+    /// Drawn with this pad's caps (None: whatever is in use).
+    pub pad: Option<crate::controls::PadStyle>,
     /// The page's device figure.
     pub figure: Option<crate::figure::Figure>,
     /// A view of the launcher, made with the sample picture, in place of
@@ -87,7 +89,11 @@ pub fn frame(
     i: usize,
     under: impl Fn(&mut egui::Ui),
 ) -> egui::FullOutput {
-    ctx.run_ui(input(size, i), |ui| {
+    let before = crate::controls::pad_in_use();
+    if let Some(style) = scene.pad {
+        crate::controls::set_pad_in_use(style);
+    }
+    let out = ctx.run_ui(input(size, i), |ui| {
         // What a scene holds that the kit would forget on a new screen.
         if i == 1 {
             let now = ui.input(|i| i.time);
@@ -110,5 +116,9 @@ pub fn frame(
         } else {
             kit.show(ui.ctx(), &scene.screen, &Default::default());
         }
-    })
+    });
+    if scene.pad.is_some() {
+        crate::controls::set_pad_in_use(before);
+    }
+    out
 }

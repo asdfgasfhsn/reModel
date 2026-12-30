@@ -45,6 +45,8 @@ pub(crate) use covers::shrink;
 #[cfg(test)]
 pub use gamepage::samples as cover_tab_samples;
 #[cfg(test)]
+pub use players::sample_pad as players_sample_pad;
+#[cfg(test)]
 pub use players::samples as players_samples;
 pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
 

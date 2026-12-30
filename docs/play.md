@@ -2871,10 +2871,10 @@ that are in none, and one press starts. It has three states:
   **Done** keeps what is in (nobody: just you). Back with nobody in goes back
   to how it was.
 - **Set**: each card has **Swap with** or **Move to** the other player (with
-  three or four, **Move…**, a list of the places) and **Take out**; the first
-  also **Back to just you**. **Keep this setup** is Not kept, this kind of
-  game, or every game; **Set again** starts over; **Play** (**Start, N
-  players** for Play together, **Done** from the pause menu) starts.
+  three or four, **Move…**, a list of the places) and **Take out**. **Keep
+  this setup** is Not kept, this kind of game, or every game; **Set again**
+  starts over (then **Done** with nobody in is just you); **Play** (**Start,
+  N players** for Play together, **Done** from the pause menu) starts.
 
 Devices in no card are listed below ("Not in yet", "Not playing": they work
 the menus, not the game). Where a player's device is not connected the page

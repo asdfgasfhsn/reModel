@@ -177,6 +177,7 @@ impl Kit {
             inert: false,
             accent: None,
             under_header: false,
+            unruled: false,
         };
         // A layer egui has not seen is only measured on its first frame, and
         // shows nothing: the pages' is made ready here, under the front.

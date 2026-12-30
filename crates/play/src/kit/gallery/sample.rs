@@ -22,6 +22,7 @@ fn scene(name: &str, layout: Layout) -> Scene {
         board: None,
         open: None,
         toasts: Vec::new(),
+        pad: None,
         figure: None,
         front: None,
         art: Vec::new(),
@@ -912,6 +913,7 @@ fn players() -> Vec<Scene> {
         let mut s = scene(name, screen.layout);
         s.screen.over = screen.over;
         s.focus = Some(super::super::seats::go_id());
+        s.pad = crate::launcher::players_sample_pad(name);
         s
     };
     crate::launcher::players_samples().into_iter().map(scene).collect()

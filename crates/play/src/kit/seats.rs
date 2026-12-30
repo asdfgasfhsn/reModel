@@ -7,7 +7,7 @@
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Page, SeatCard, SeatPicture, SeatsPage};
+use super::spec::{Page, SeatCard, SeatDevice, SeatPicture, SeatsPage};
 use super::{bar, hints, page, parts, rows, steps, Cx};
 use crate::look::{pal, printed};
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui};
@@ -67,6 +67,13 @@ const DEVICE_H: f32 = 63.0;
 const STRIP_OVER: f32 = 44.0;
 /// The most lines a device's name takes there.
 const NAME_LINES: usize = 3;
+/// One where the window is too low: the name alone.
+const BRIEF_H: f32 = 36.0;
+
+/// The same where the rows close up.
+fn pitch_low() -> f32 {
+    SHORT_ROW + grid::SIDE_ROW_GAP
+}
 
 /// The height of a tall card's row and the gap after it.
 fn row_pitch() -> f32 {
@@ -188,18 +195,28 @@ fn cards(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, body: Rect, full: Rect) {
     let per = strip_per_row(full.width() / s);
     let rows_n = n.div_ceil(columns);
     let gaps = (rows_n - 1) as f32 * GAP_DOWN * s;
-    // The rows of every card on the same lines.
-    let lines = v.seats.iter().map(|c| c.rows.len()).max().unwrap_or(0);
+    let sh = shared(cx, ui, &v.seats, width, short);
     let (least, most) = match n {
         1 => ONE_H,
         2 => TWO_H,
         _ => FOUR_H,
     };
-    let need =
-        if short { least * s } else { v.seats.iter().map(|c| tall_need(c, lines) * s).fold(least * s, f32::max) };
-    let want = need.min(if short { need.max(most * s) } else { most * s });
-    // The strip takes a second row and more where the cards don't need it.
+    let one = n == 1;
+    let held = v.seats.iter().map(|c| need(cx, ui, c, &sh, short, one)).fold(0.0, f32::max);
+    let want = held.max(least * s).min(most * s);
+    // The strip takes a second row and more where the cards don't need it;
+    // in a window too low for the cards, its cards are names on a line.
     let mut strip_rows = 1;
+    let mut brief = false;
+    // The least the cards can be: their words over rows closed up.
+    let least_held = v
+        .seats
+        .iter()
+        .map(|c| match &c.device {
+            Some(_) if !short => (HEAD + 12.0 + INSET) * s + sh.words(s) + sh.lines as f32 * pitch_low() * s,
+            _ => 0.0,
+        })
+        .fold(0.0, f32::max);
     let strip_h = if v.strip.is_empty() {
         0.0
     } else {
@@ -207,11 +224,18 @@ fn cards(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, body: Rect, full: Rect) {
         let spare = body.height() - rows_n as f32 * want - gaps - STRIP_OVER * s - 8.0 * s;
         let fit = ((spare + 12.0 * s) / (one + 12.0 * s)).floor().max(1.0) as usize;
         strip_rows = fit.min(v.strip.len().div_ceil(per));
-        STRIP_OVER * s + strip_rows as f32 * (one + 12.0 * s) - 4.0 * s
+        brief = (body.height() - STRIP_OVER * s - one - 8.0 * s - gaps) / (rows_n as f32) < least_held;
+        if brief {
+            strip_rows = 1;
+            (STRIP_OVER + BRIEF_H + 8.0) * s
+        } else {
+            STRIP_OVER * s + strip_rows as f32 * (one + 12.0 * s) - 4.0 * s
+        }
     };
     let h = want.min((body.height() - strip_h - gaps) / rows_n as f32);
     let block = rows_n as f32 * h + gaps + strip_h;
-    let top = body.top() + ((body.height() - block) / 2.0).max(0.0);
+    // (Under the line, whatever is spare left below.)
+    let top = body.top();
     let left = if columns == 1 { body.center().x - width / 2.0 } else { from };
     for (i, card) in v.seats.iter().enumerate() {
         let at = pos2(left + (i % columns) as f32 * (width + GAP * s), top + (i / columns) as f32 * (h + GAP_DOWN * s));
@@ -219,13 +243,13 @@ fn cards(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, body: Rect, full: Rect) {
         // (The one card of a one-player game is no seat among several.)
         let number = (n > 1).then_some(i + 1);
         if short {
-            wide(cx, ui, card, number, r);
+            wide(cx, ui, card, number, r, &sh);
         } else {
-            tall(cx, ui, card, number, r, lines, n == 1);
+            tall(cx, ui, card, number, r, &sh, one);
         }
     }
     if !v.strip.is_empty() {
-        strip(cx, ui, v, (from, to), top + block - strip_h, (per, strip_rows));
+        strip(cx, ui, v, (from, to), top + block - strip_h, (per, strip_rows, brief));
     }
 }
 
@@ -246,7 +270,7 @@ fn strip_cards(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, width: f32, per: usize) 
     let pen = Pen::new(ui, s, cx.log);
     let lines = |name: &str| {
         let job = pen.job(name, look(17.0, Face::Semi, pal().text));
-        pen.wrapped(job, w - 2.0 * grid::NAME_PAD * s, NAME_LINES).rows.len()
+        pen.wrapped(job, w - (PAD + grid::NAME_PAD) * s, NAME_LINES).rows.len()
     };
     let most = v.strip.iter().map(|d| lines(&d.0)).max().unwrap_or(1);
     let h = (DEVICE_H + 22.0 * (most.max(1) - 1) as f32) * s;
@@ -254,9 +278,17 @@ fn strip_cards(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, width: f32, per: usize) 
 }
 
 /// The devices in no card: a heading, and rows of cards.
-fn strip(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, (from, to): (f32, f32), top: f32, (per, rows): (usize, usize)) {
+fn strip(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    v: &SeatsPage,
+    (from, to): (f32, f32),
+    top: f32,
+    (per, rows, brief): (usize, usize, bool),
+) {
     let s = cx.s;
-    let (w, h, _) = strip_cards(cx, ui, v, to - from, per);
+    let (w, tall, _) = strip_cards(cx, ui, v, to - from, per);
+    let h = if brief { BRIEF_H * s } else { tall };
     // More than the rows hold: the last card says how many more.
     let more = if v.strip.len() > per * rows { v.strip.len() - (per * rows - 1) } else { 0 };
     let mut pen = Pen::new(ui, s, cx.log);
@@ -272,14 +304,22 @@ fn strip(cx: &mut Cx, ui: &mut Ui, v: &SeatsPage, (from, to): (f32, f32), top: f
             pos2(from + (i % per) as f32 * (w + 12.0 * s), top + STRIP_OVER * s + (i / per) as f32 * (h + 12.0 * s));
         let r = Rect::from_min_size(at, vec2(w, h));
         pen.outline(r, grid::RADIUS, 1.0, pen::line());
-        let x = r.left() + grid::NAME_PAD * s;
-        let room = w - 2.0 * grid::NAME_PAD * s;
+        let x = r.left() + PAD * s;
+        let room = w - (PAD + grid::NAME_PAD) * s;
         let job = pen.job(name, look(17.0, Face::Semi, pal().text));
+        if brief {
+            let l = look(17.0, Face::Semi, pal().text);
+            let name = shortened(&pen, name, l, room);
+            let base = pen.centre_baseline(r.center().y, 17.0);
+            pen.text(&name, l, At::Left, x, base, None, Role::Name, r);
+            continue;
+        }
         let g = pen.wrapped(job, room, NAME_LINES);
         let y = if state.is_empty() { r.center().y - g.size().y / 2.0 } else { r.top() + 10.0 * s };
+        let under = y + g.size().y + 19.0 * s;
         pen.put(g, pos2(x, y), Role::Name, 17.0, r);
         let l = look(grid::TEXT, Face::Regular, pal().text_dim);
-        pen.text(state, l, At::Left, x, r.bottom() - 14.0 * s, Some(room), Role::Other, r);
+        pen.text(state, l, At::Left, x, under, Some(room), Role::Other, r);
     }
 }
 
@@ -323,7 +363,7 @@ fn lamp(pen: &mut Pen, x: f32, baseline: f32, lit: bool) -> f32 {
 }
 
 /// A device's picture, fitted into `area`; nothing where a look has none.
-fn picture(cx: &mut Cx, ui: &mut Ui, what: SeatPicture, area: Rect) {
+fn picture(cx: &mut Cx, ui: &mut Ui, what: SeatPicture, area: Rect, dim: bool) {
     let key = (what, printed());
     let ctx = ui.ctx().clone();
     let found = cx.st.seat_art.iter().find(|a| a.0 == key).map(|a| a.1.clone());
@@ -333,7 +373,8 @@ fn picture(cx: &mut Cx, ui: &mut Ui, what: SeatPicture, area: Rect) {
         loaded
     });
     if let Some(t) = texture {
-        ui.painter().image(t.id(), what.fit(area), what.uv(), Color32::WHITE);
+        let tint = if dim { Color32::WHITE.gamma_multiply(0.35) } else { Color32::WHITE };
+        ui.painter().image(t.id(), what.fit(area), what.uv(), tint);
     }
 }
 
@@ -347,20 +388,131 @@ fn picture_box(w: f32, one: bool) -> (f32, f32) {
     }
 }
 
-/// What a tall card holds, design points high.
-fn tall_need(card: &SeatCard, lines: usize) -> f32 {
-    let about = if card.about.is_empty() { 0.0 } else { 30.0 };
-    let heading = if card.info_heading.is_empty() { 8.0 } else { INFO_HEAD_H };
-    let info = if card.info.is_empty() { 0.0 } else { heading + card.info.len() as f32 * INFO_H };
-    HEAD + 130.0 + about + info + lines as f32 * row_pitch() + INSET
+/// What the cards of a page share, so that all are laid out alike whatever
+/// their names' lengths. Screen points.
+#[derive(Clone, Copy)]
+struct Shared {
+    /// The devices' names: their size, and the height of the longest.
+    size: f32,
+    name_h: f32,
+    detail_h: f32,
+    /// The words' width, and the picture's box beside them (0: none).
+    room: f32,
+    picture: (f32, f32),
+    /// The line about the game, and the rows: how many, and their column
+    /// (cards of three or four).
+    about_h: f32,
+    lines: usize,
+    column: f32,
 }
 
-/// `text` from `top` in `room`, in the largest of `sizes` that holds it on one
-/// line, else the smallest on more. Returns its bottom.
-fn title(pen: &mut Pen, text: &str, sizes: &[f32], (x, top, room): (f32, f32, f32), within: Rect) -> f32 {
+impl Shared {
+    /// The name, the detail and the lamp, one under another.
+    fn words(&self, s: f32) -> f32 {
+        self.name_h + self.detail_h + 33.0 * s
+    }
+}
+
+/// How high `text` stands in `room`.
+fn height_of(pen: &Pen, text: &str, size: f32, room: f32, rows: usize) -> f32 {
+    let face = if size > grid::TEXT { Face::Semi } else { Face::Regular };
+    let job = pen.job(text, look(size, face, pal().text));
+    pen.wrapped(job, room, rows).size().y
+}
+
+/// The largest of `sizes` that holds `text` on one line, else the smallest.
+fn size_for(pen: &Pen, text: &str, sizes: &[f32], room: f32) -> f32 {
     let fits = |z: &f32| pen.width(text, look(*z, Face::Semi, pal().text)) <= room;
-    let size = sizes.iter().copied().find(|z| fits(z)).unwrap_or(sizes[sizes.len() - 1]);
-    let job = pen.job(text, look(size, Face::Semi, pal().text));
+    sizes.iter().copied().find(|z| fits(z)).unwrap_or(sizes[sizes.len() - 1])
+}
+
+fn sizes_of(one: bool) -> &'static [f32] {
+    if one {
+        &[40.0, 32.0, 24.0, 20.0]
+    } else {
+        &[28.0, 24.0, 20.0, 17.0]
+    }
+}
+
+/// What the cards, `width` wide each, share; `short`: cards of three or four.
+fn shared(cx: &mut Cx, ui: &mut Ui, cards: &[SeatCard], width: f32, short: bool) -> Shared {
+    let s = cx.s;
+    let pen = Pen::new(ui, s, cx.log);
+    let lines = cards.iter().map(|c| c.rows.len()).max().unwrap_or(0);
+    let widest = cards
+        .iter()
+        .flat_map(|c| &c.rows)
+        .fold(0.0f32, |w, row| w.max(pen.width(&row.name, look(grid::TEXT, Face::Semi, pal().text))));
+    let column = if short && lines > 0 { (widest + 2.0 * grid::NAME_PAD * s).max(150.0 * s) } else { 0.0 };
+    let names: Vec<&str> = cards.iter().filter_map(|c| c.device.as_ref()).map(|d| d.name.as_str()).collect();
+    let pictures = cards.iter().any(|c| c.picture.is_some_and(|p| !p.missing()));
+    let (mut picture, sizes): ((f32, f32), &[f32]) = if short {
+        ((104.0 * s, 74.0 * s), &[24.0, 19.0])
+    } else {
+        let (w, h) = picture_box(width / s, cards.len() == 1);
+        ((w * s, h * s), sizes_of(cards.len() == 1))
+    };
+    if !pictures {
+        picture = (0.0, 0.0);
+    }
+    let room_with = |picture: f32| {
+        let beside = if picture > 0.0 { picture + if short { 14.0 } else { 12.0 } * s } else { 0.0 };
+        let taken = if short { (PAD + INSET + 4.0) * s + column } else { 2.0 * PAD * s };
+        width - taken - beside
+    };
+    // (A short card too narrow for both, a name past three lines beside the
+    // picture, gives the words the picture's room.)
+    let crowded = |n: &&str| pen.width(n, look(19.0, Face::Semi, pal().text)) > 2.6 * room_with(picture.0);
+    if short && (width / s < 540.0 || names.iter().any(crowded)) {
+        picture = (0.0, 0.0);
+    }
+    let room = room_with(picture.0);
+    let size = names.iter().map(|n| size_for(&pen, n, sizes, room)).fold(sizes[0], f32::min);
+    let name_h = names.iter().map(|n| height_of(&pen, n, size, room, NAME_LINES)).fold(0.0, f32::max);
+    let detail = |c: &SeatCard| {
+        let d = c.device.as_ref().filter(|d| !d.detail.is_empty())?;
+        Some(height_of(&pen, &d.detail, grid::TEXT, room, 2))
+    };
+    let detail_h = cards.iter().filter_map(detail).fold(0.0, f32::max);
+    let full = width - 2.0 * PAD * s;
+    let about_h = cards
+        .iter()
+        .filter(|c| c.device.is_some() && !c.about.is_empty())
+        .map(|c| height_of(&pen, &c.about, grid::TEXT, full, 2))
+        .fold(0.0, f32::max);
+    Shared { size, name_h, detail_h, room, picture, about_h, lines, column }
+}
+
+/// What a card holds, screen points high.
+fn need(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, sh: &Shared, short: bool, one: bool) -> f32 {
+    let s = cx.s;
+    let pen = Pen::new(ui, s, cx.log);
+    let ask = |size: f32| {
+        height_of(&pen, &card.ask.0, size, sh.room, 2)
+            + height_of(&pen, if short { &card.ask.1 } else { &card.about }, grid::TEXT, sh.room, 3)
+            + 4.0 * s
+    };
+    if short {
+        let words = if card.device.is_some() { sh.words(s) } else { ask(24.0) };
+        let n = card.rows.len() as f32;
+        let rows = n * (SHORT_ROW + grid::SIDE_ROW_GAP) * s;
+        return (HEAD_SHORT + 8.0 + 8.0) * s + words.max(rows).max(sh.picture.1);
+    }
+    let heading = if card.info_heading.is_empty() { 0.0 } else { INFO_HEAD_H };
+    let info = if card.info.is_empty() { 0.0 } else { (12.0 + heading + card.info.len() as f32 * INFO_H) * s };
+    let rows = if card.rows.is_empty() { 0.0 } else { sh.lines as f32 * row_pitch() * s };
+    let body = if card.device.is_some() {
+        let about = if sh.about_h > 0.0 { sh.about_h + 12.0 * s } else { 0.0 };
+        sh.words(s).max(sh.picture.1.min(130.0 * s)) + about
+    } else {
+        ask(sizes_of(one)[0])
+    };
+    (HEAD + 12.0 + INSET + 8.0) * s + body + info + rows
+}
+
+/// `text` from `top` in `room` at `size`. Returns its bottom.
+fn title(pen: &mut Pen, text: &str, size: f32, ink: Color32, (x, top, room): (f32, f32, f32), within: Rect) -> f32 {
+    let job = pen.job(text, look(size, Face::Semi, ink));
     let g = pen.wrapped(job, room, NAME_LINES);
     let bottom = top + g.size().y;
     pen.put(g, pos2(x, top), Role::Value, size, within);
@@ -373,93 +525,119 @@ fn words(pen: &mut Pen, text: &str, ink: Color32, (x, top, room): (f32, f32, f32
         return top;
     }
     let job = pen.job(text, look(grid::TEXT, Face::Regular, ink));
-    let g = pen.wrapped(job, room, 2);
+    let g = pen.wrapped(job, room, 3);
     let bottom = top + g.size().y;
     pen.put(g, pos2(x, top), Role::Help, grid::TEXT, within);
     bottom
 }
 
-/// Whether it is being pressed, in words with its lamp. Returns the bottom.
-fn pressed(pen: &mut Pen, card: &SeatCard, (x, top, room): (f32, f32, f32), within: Rect) -> f32 {
-    let Some(d) = card.device.as_ref().filter(|d| !d.pressed.0.is_empty()) else { return top };
+/// Whether it is being pressed, in words with its lamp.
+fn pressed(pen: &mut Pen, card: &SeatCard, (x, top, room): (f32, f32, f32), within: Rect) {
+    let Some(d) = card.device.as_ref().filter(|d| !d.pressed.0.is_empty()) else { return };
     let base = top + pen.px(19.0);
     let after = lamp(pen, x, base, d.lit) + pen.px(8.0);
     let (text, ink) = if d.lit { (&d.pressed.0, pal().text) } else { (&d.pressed.1, pal().text_dim) };
     let l = look(grid::TEXT, Face::Regular, ink);
     pen.text(text, l, At::Left, after, base, Some(x + room - after), Role::Other, within);
-    base + pen.px(6.0)
 }
 
-/// The device's name, its line and its lamp; or what an empty seat asks.
-fn device(pen: &mut Pen, card: &SeatCard, sizes: &[f32], (x, top, room): (f32, f32, f32), within: Rect) -> f32 {
-    let name = card.device.as_ref().map_or(card.ask.0.as_str(), |d| d.name.as_str());
-    let y = title(pen, name, sizes, (x, top, room), within) + pen.px(4.0);
-    if let Some(d) = &card.device {
-        let y = words(pen, &d.detail, pal().text_2, (x, y, room), within) + pen.px(4.0);
-        return pressed(pen, card, (x, y, room), within);
+/// The device's name, its line and its lamp from `top`, on the page's shared
+/// lines; a device that has gone has the warning mark for a lamp.
+fn device(pen: &mut Pen, d: &SeatDevice, card: &SeatCard, sh: &Shared, (x, top): (f32, f32), within: Rect) {
+    let ink = if d.gone { pal().text_dim } else { pal().text };
+    title(pen, &d.name, sh.size, ink, (x, top, sh.room), within);
+    let y = top + sh.name_h + pen.px(4.0);
+    if d.gone {
+        let mid = y + pen.px(11.0);
+        let after = x + pen.attention(x, mid, 0, within) + pen.px(10.0);
+        let base = mid + pen.px(grid::BASELINE);
+        let l = look(grid::TEXT, Face::Regular, pal().text);
+        pen.text(&d.detail, l, At::Left, after, base, Some(x + sh.room - after), Role::Other, within);
+        return;
     }
-    y
+    words(pen, &d.detail, pal().text_2, (x, y, sh.room), within);
+    pressed(pen, card, (x, y + sh.detail_h + pen.px(4.0), sh.room), within);
 }
 
-/// How high [`device`] draws, about.
-fn device_height(pen: &Pen, card: &SeatCard, sizes: &[f32], room: f32) -> f32 {
-    let name = card.device.as_ref().map_or(card.ask.0.as_str(), |d| d.name.as_str());
-    let fits = |z: &f32| pen.width(name, look(*z, Face::Semi, pal().text)) <= room;
-    let size = sizes.iter().copied().find(|z| fits(z)).unwrap_or(sizes[sizes.len() - 1]);
-    let job = pen.job(name, look(size, Face::Semi, pal().text));
-    let title = pen.wrapped(job, room, NAME_LINES).size().y;
-    title + pen.px(if card.device.is_some() { 60.0 } else { 4.0 })
+/// `name` cut with an ellipsis to fit `room`, keeping the number that tells
+/// two of one model apart.
+fn shortened(pen: &Pen, name: &str, l: super::pen::Look, room: f32) -> String {
+    if pen.width(name, l) <= room {
+        return name.to_string();
+    }
+    let number = name.rfind(" (").filter(|_| name.ends_with(')'));
+    let (head, tail) = name.split_at(number.unwrap_or(name.len()));
+    let mut head = head.to_string();
+    while !head.is_empty() && pen.width(&format!("{head}\u{2026}{tail}"), l) > room {
+        head.pop();
+    }
+    format!("{}\u{2026}{tail}", head.trim_end())
+}
+
+/// The rows of a card, the last with no line under it.
+fn card_rows(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, at: impl Fn(usize) -> Rect) {
+    for (i, row) in card.rows.iter().enumerate() {
+        cx.unruled = i + 1 == card.rows.len();
+        rows::row(cx, ui, row, Style::Page, at(i));
+    }
+    cx.unruled = false;
 }
 
 /// A card of one or two: the device and its picture, a line about this game,
 /// lines about other devices, and the rows at the foot.
-fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, lines: usize, one: bool) {
+fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, sh: &Shared, one: bool) {
     let s = cx.s;
     header(cx, ui, card, number, r, HEAD);
     let x = r.left() + PAD * s;
     let room = r.width() - 2.0 * PAD * s;
-    // (A card with no rows keeps no room for another's.)
-    let lines = if card.rows.is_empty() { 0 } else { lines };
-    let about = if card.about.is_empty() { 0.0 } else { 30.0 * s };
-    let sizes: &[f32] = if one { &[40.0, 32.0, 24.0, 20.0] } else { &[28.0, 24.0, 20.0, 17.0] };
     let from = r.top() + HEAD * s;
-    // The picture at the right, where there is room for both.
-    let (pw, ph) = picture_box(r.width() / s, one);
-    let beside = card.picture.filter(|p| pw > 0.0 && !p.missing());
-    let words_room = if beside.is_some() { room - (pw + 12.0) * s } else { room };
-    let block = device_height(&Pen::new(ui, s, cx.log), card, sizes, words_room);
-    // (In a low card the rows close up.)
-    let low = from + 6.0 * s + block + about + (lines as f32 * row_pitch() + INSET) * s > r.bottom();
-    let (row_h, pitch) = if low { (SHORT_ROW, SHORT_ROW + grid::SIDE_ROW_GAP) } else { (grid::ROW_H, row_pitch()) };
+    let top = from + 12.0 * s;
+    let about_space = if sh.about_h > 0.0 { sh.about_h + 12.0 * s } else { 0.0 };
+    // (In a low card the rows close up, on every card alike.)
+    let low = top + sh.words(s) + about_space + (sh.lines as f32 * row_pitch() + INSET) * s > r.bottom();
+    let (row_h, pitch) = if low { (SHORT_ROW, pitch_low()) } else { (grid::ROW_H, row_pitch()) };
+    let lines = if card.rows.is_empty() { 0 } else { sh.lines };
     let rows_top = r.bottom() - INSET * s - lines as f32 * pitch * s;
-    // The other devices' lines: as many as there is room for, the last of
-    // them saying what is left out.
-    let heading = if card.info_heading.is_empty() { 8.0 } else { INFO_HEAD_H } * s;
-    let dev_least = if card.device.is_some() { 108.0 } else { 70.0 } * s;
-    let left_for = rows_top - (r.top() + HEAD * s + dev_least + about) - heading;
-    let fit = (left_for / (INFO_H * s)).floor().max(0.0) as usize;
+    // The picture's height, the same on every card: what the rows and the
+    // line under it leave.
+    let tallest = r.bottom() - INSET * s - sh.lines as f32 * pitch * s - about_space - top - 4.0 * s;
+    let (pw, ph) = (sh.picture.0, sh.picture.1.min(tallest));
+    let heading = if card.info_heading.is_empty() { 0.0 } else { INFO_HEAD_H } * s;
+    // The lines about other devices, and where they begin.
+    let (info_top, bottom) = match &card.device {
+        Some(d) => {
+            if let Some(p) = card.picture.filter(|p| pw > 0.0 && !p.missing()) {
+                let area = Rect::from_min_size(pos2(x + room - pw, top), vec2(pw, ph));
+                picture(cx, ui, p, area, d.gone);
+            }
+            let mut pen = Pen::new(ui, s, cx.log);
+            device(&mut pen, d, card, sh, (x, top), r);
+            let mut bottom = top + sh.words(s);
+            if !card.about.is_empty() {
+                let y = top + sh.words(s).max(ph) + 12.0 * s;
+                if y + sh.about_h <= rows_top + 2.0 * s {
+                    bottom = words(&mut pen, &card.about, pal().text_dim, (x, y, room), r);
+                }
+            }
+            (None, bottom)
+        }
+        None => {
+            let mut pen = Pen::new(ui, s, cx.log);
+            let size = sizes_of(one)[0];
+            let y = title(&mut pen, &card.ask.0, size, pal().text, (x, top, room), r) + 4.0 * s;
+            let bottom = words(&mut pen, &card.about, pal().text_dim, (x, y, room), r);
+            (Some(bottom + 12.0 * s), bottom)
+        }
+    };
+    // As many as there is room for, the last of them saying what is left out.
+    let least = info_top.unwrap_or(bottom + 8.0 * s);
+    let fit = ((rows_top - least - heading) / (INFO_H * s)).floor().max(0.0) as usize;
     let shown = if card.info.len() > fit { fit.saturating_sub(1) } else { card.info.len() };
     let listed = shown + usize::from(shown < card.info.len() && fit > 0);
-    let info_h = if listed == 0 { 0.0 } else { heading + listed as f32 * INFO_H * s };
-    let info_top = rows_top - info_h;
-    let free = info_top - about - from;
-    if let Some(p) = beside {
-        let size = vec2(pw * s, (ph * s).min(free - 12.0 * s));
-        let area = Rect::from_min_size(pos2(x + room - size.x, from + (free - size.y) / 2.0), size);
-        picture(cx, ui, p, area);
-    }
-    let mut pen = Pen::new(ui, s, cx.log);
-    // (An empty seat's ask stands under the header.)
-    let top = from + if card.device.is_some() { ((free - block) / 2.0).max(6.0 * s) } else { 12.0 * s };
-    let bottom = device(&mut pen, card, sizes, (x, top, words_room), r);
-    if card.device.is_none() {
-        let y = top + (sizes[0] + 16.0) * s;
-        words(&mut pen, &card.about, pal().text_dim, (x, y, room), r);
-    } else {
-        let y = (info_top - about + 2.0 * s).max(bottom);
-        words(&mut pen, &card.about, pal().text_dim, (x, y, room), r);
-    }
+    // (A filled card's stand on its rows; an empty one's follow its words.)
+    let info_top = info_top.unwrap_or(rows_top - heading - listed as f32 * INFO_H * s);
     let inner = r.shrink(INSET * s);
+    let mut pen = Pen::new(ui, s, cx.log);
     if listed > 0 {
         if !card.info_heading.is_empty() {
             let title = &card.info_heading;
@@ -474,105 +652,60 @@ fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
             if i > 0 {
                 pen.hline(inner.x_range(), y);
             }
-            let l = look(grid::TEXT, Face::Semi, pal().text);
+            let name_look = look(grid::TEXT, Face::Semi, pal().text);
             if i == shown {
                 let more = format!("And {} more", card.info.len() - shown);
-                pen.text(&more, l, At::Left, x, base, Some(room), Role::Name, r);
+                pen.text(&more, name_look, At::Left, x, base, Some(room), Role::Name, r);
                 continue;
             }
             let line = &card.info[i];
-            let end = pen.text(&line.name, l, At::Left, x, base, Some(room), Role::Name, r).1;
             let l = look(grid::TEXT, Face::Regular, pal().text_dim);
-            let room = x + room - end - 40.0 * s;
-            // (Left out rather than cut where the name takes the line.)
+            // The value is kept whole; a long name gives way to it.
             let w = pen.width(&line.value, l);
-            let start = if w <= room {
-                pen.text(&line.value, l, At::Right, r.right() - PAD * s, base, None, Role::Value, r).0
-            } else {
-                r.right() - PAD * s
-            };
+            let name = shortened(&pen, &line.name, name_look, room - w - 40.0 * s);
+            pen.text(&name, name_look, At::Left, x, base, None, Role::Name, r);
+            let start = pen.text(&line.value, l, At::Right, r.right() - PAD * s, base, None, Role::Value, r).0;
             if let Some(lit) = line.lit {
                 lamp(&mut pen, start - 20.0 * s, base, lit);
             }
         }
     }
-    for (i, row) in card.rows.iter().enumerate() {
+    card_rows(cx, ui, card, |i| {
         let at = pos2(inner.left(), rows_top + i as f32 * pitch * s);
-        rows::row(cx, ui, row, Style::Page, Rect::from_min_size(at, vec2(inner.width(), row_h * s)));
-    }
-}
-
-/// How a card of three or four is laid out at a width.
-struct Wide {
-    /// The picture has room beside the words.
-    pictured: bool,
-    /// The rows' column and the words', screen points wide.
-    column: f32,
-    room: f32,
-    /// The words' height.
-    words: f32,
-}
-
-fn wide_of(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, width: f32) -> Wide {
-    let s = cx.s;
-    let pen = Pen::new(ui, s, cx.log);
-    let widest =
-        card.rows.iter().fold(0.0f32, |w, row| w.max(pen.width(&row.name, look(grid::TEXT, Face::Semi, pal().text))));
-    let column = if card.rows.is_empty() { 0.0 } else { (widest + 2.0 * grid::NAME_PAD * s).max(150.0 * s) };
-    let name = card.device.as_ref().map_or(card.ask.0.as_str(), |d| d.name.as_str());
-    let tall_of = |text: &str, size: f32, room: f32, rows: usize| {
-        let job = pen.job(text, look(size, Face::Semi, pal().text));
-        pen.wrapped(job, room, rows).size().y
-    };
-    let room_with = |pictured: bool| width - (PAD + INSET + 4.0) * s - column - if pictured { 118.0 * s } else { 0.0 };
-    // A name too long for two lines beside the picture has its room.
-    let pictured = card.picture.is_some_and(|p| !p.missing())
-        && width / s >= 540.0
-        && pen.width(name, look(19.0, Face::Semi, pal().text)) <= 1.8 * room_with(true);
-    let room = room_with(pictured);
-    let size = if pen.width(name, look(24.0, Face::Semi, pal().text)) <= room { 24.0 } else { 19.0 };
-    let under_name = match &card.device {
-        Some(d) => tall_of(&d.detail, grid::TEXT, room, 2) + 29.0 * s,
-        None => tall_of(&card.ask.1, grid::TEXT, room, 2) + 2.0 * s,
-    };
-    Wide { pictured, column, room, words: tall_of(name, size, room, NAME_LINES) + under_name }
+        Rect::from_min_size(at, vec2(inner.width(), row_h * s))
+    });
 }
 
 /// A card of three or four: the picture at the left where it fits, the words,
 /// and the rows stacked at the right.
-fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect) {
+fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rect, sh: &Shared) {
     let s = cx.s;
     header(cx, ui, card, number, r, HEAD_SHORT);
-    let mut x = r.left() + PAD * s;
-    let under = r.top() + HEAD_SHORT * s;
-    let Wide { pictured, column, room, words: block } = wide_of(cx, ui, card, r.width());
-    if let Some(p) = card.picture.filter(|_| pictured) {
-        let area = Rect::from_min_size(pos2(x, under + (r.bottom() - under - 74.0 * s) / 2.0), vec2(104.0, 74.0) * s);
-        picture(cx, ui, p, area);
-        x = area.right() + 14.0 * s;
-    }
-    let rows_left = r.right() - INSET * s - column;
-    let name = card.device.as_ref().map_or(card.ask.0.as_str(), |d| d.name.as_str());
-    let height = r.bottom() - under;
-    {
-        let mut pen = Pen::new(ui, s, cx.log);
-        let top = under + ((height - block) / 2.0).max(4.0 * s);
-        let y = title(&mut pen, name, &[24.0, 19.0], (x, top, room), r) + 2.0 * s;
-        match &card.device {
-            Some(d) => {
-                let y = words(&mut pen, &d.detail, pal().text_2, (x, y, room), r) + 2.0 * s;
-                pressed(&mut pen, card, (x, y, room), r);
+    let x = r.left() + PAD * s;
+    let top = r.top() + (HEAD_SHORT + 8.0) * s;
+    match &card.device {
+        Some(d) => {
+            let mut left = x;
+            let (pw, ph) = sh.picture;
+            if pw > 0.0 {
+                if let Some(p) = card.picture.filter(|p| !p.missing()) {
+                    picture(cx, ui, p, Rect::from_min_size(pos2(x, top), vec2(pw, ph)), d.gone);
+                }
+                left += pw + 14.0 * s;
             }
-            None => {
-                words(&mut pen, &card.ask.1, pal().text_dim, (x, y, room), r);
-            }
+            let mut pen = Pen::new(ui, s, cx.log);
+            device(&mut pen, d, card, sh, (left, top), r);
+        }
+        None => {
+            let mut pen = Pen::new(ui, s, cx.log);
+            let room = r.width() - (PAD + INSET) * s;
+            let y = title(&mut pen, &card.ask.0, 24.0, pal().text, (x, top, room), r) + 4.0 * s;
+            words(&mut pen, &card.ask.1, pal().text_dim, (x, y, room), r);
         }
     }
-    let n = card.rows.len() as f32;
     let h = SHORT_ROW * s;
-    let top = under + (height - n * h - (n - 1.0).max(0.0) * grid::SIDE_ROW_GAP * s) / 2.0;
-    for (i, row) in card.rows.iter().enumerate() {
-        let at = pos2(rows_left, top + i as f32 * (h + grid::SIDE_ROW_GAP * s));
-        rows::row(cx, ui, row, Style::Page, Rect::from_min_size(at, vec2(column, h)));
-    }
+    card_rows(cx, ui, card, |i| {
+        let at = pos2(r.right() - INSET * s - sh.column, top + i as f32 * (h + grid::SIDE_ROW_GAP * s));
+        Rect::from_min_size(at, vec2(sh.column, h))
+    });
 }
