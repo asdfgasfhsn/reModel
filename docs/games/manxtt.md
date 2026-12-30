@@ -104,13 +104,39 @@ lap.
   program has no sample table of their form (a search for theirs finds
   none), so the order is *unconfirmed*. Each chip's data runs to within
   110 KB of its end.
-- *Unconfirmed:* the deluxe set's extra chips. `epr-18742.7` (128 KB)
-  reads as a byte-swapped 68000 program (reset PC `0x300`) and
-  `mpr-18743.32` (2 MB) as data; neither is in the twin set and nothing
-  in a run reads them. Presumably a second sound board of the deluxe
-  cabinet (as the original Model 2's sound board has its program at
-  `.7` and samples at `.32`); not modelled. The main sound board's MIDI
-  out (MOBUF) is never written.
+- **The deluxe cabinet has a second sound board** (revision D only; the
+  twin set has neither chip). `epr-18742.7` is a 68000 program for the
+  original Model 2's sound board (two MultiPCMs and an FM chip on a UART,
+  [`model2.md`](../hw/model2.md) §5) and `mpr-18743.32` its samples, on
+  the first MultiPCM. It runs as `sound::PcmBoard` beside the SCSP board,
+  fed the same bytes, and is part of the sound state (saved, and a state
+  from before it loads with the board at power-on).
+  - *Confirmed (from the game's code):* the i960 has one serial output,
+    a ring at `0x5BB670` sent to the UART at `0x1C80000`; the main sound
+    board never writes its own MIDI out.
+  - *Confirmed (by running the programs on a race's bytes):* the second
+    board's notes all come from `ae 11 nn` and `ad 77 nn`. The main
+    board's output is the same to the sample whatever `nn` those carry,
+    so they are for another listener: these two boards split the line.
+  - *Unconfirmed:* how a cabinet is wired (no board to look at), the
+    board's level against the main one (summed at unity,
+    `model2::audio::SECOND_BOARD_DB`) and where its speaker is.
+  - *Confirmed (by running it):* what it plays. **The rider's exhaust
+    note:** `ad 77 nn` follows the rev counter (`nn` `09`-`75`) through
+    eight pairs of looped samples (`47`-`54` with `62`-`69`); it revs on
+    the transmission select, under "EXHAUST NOTES", and through the race.
+    **Wall contact:** `ae 11 08`, `14` and `15`, sent every few frames
+    from the frame the bike touches a wall (samples `25`, `36`), and
+    `ae 11 09` (`26`).
+  - *Seen, purpose not identified:* `ae 11 11` (sample `33`) as the race
+    starts and during wall contact; `ae 11 0c` and `0d` (`28`, `29`) in
+    attract and the screens before a race.
+  - In a `sound-render` of a race the board's program makes one word read
+    at `0xFA0000` (PC `0x1CC8`), where the model has nothing; the command
+    behind it was not traced.
+  - The twin's program sends the same `ae 11` and `ad 77`, and its sound
+    program ignores them too. *Unconfirmed:* whether a twin cabinet has
+    such a board that its dump does not carry; reModel gives it none.
 
 ## Wide views: the HUD
 

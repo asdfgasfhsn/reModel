@@ -16,6 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - Virtua Cop and Daytona USA play all their music. A second sound program chip in both games was not being read, so stage 2 of Virtua Cop had no sound at all (issue #60), and in Daytona USA the Expert course had no race or finish music and no course had its name entry music.
+- Manx TT Superbike (deluxe cabinet) now has its second sound board: your bike's exhaust note, rising and falling with the rev counter, and the sounds of hitting and scraping the walls were missing. Saved states from before load as before.
 
 ## 0.30.1 (2026-12-30): bezels on taller screens
 

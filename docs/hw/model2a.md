@@ -34,7 +34,9 @@ ports at `0x800000` (eye mode, pointers `0x801008` / `0x802008` /
 it). The 2A's sound board (68000 + SCSP) boots from `epr-17890.30` with the
 sample ROMs `mpr-17886.36/.37` on the 2B/2C sound model unchanged, and
 plays in attract (*confirmed*: sound link bytes at frames 79, 925 on, and a
-mix with a peak of about 2,500).
+mix with a peak of about 2,500). A cabinet can carry a second sound board
+besides: the deluxe `manxtt` has one of the original Model 2's design on
+the same serial line (`docs/games/manxtt.md`).
 
 The 2A geometrizer takes no uploaded program: nothing but the TGP's is
 written to the upload ports (*confirmed*), so it is fixed-function

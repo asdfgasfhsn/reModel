@@ -22,6 +22,13 @@ pub const RATE: u32 = 44_100;
 /// the native build. Unconfirmed against a cabinet: a listening choice.
 pub const DEFAULT_MIX: (f32, f32) = (8.0, -8.0);
 
+/// The level of a cabinet's second sound board (the deluxe `manxtt`'s)
+/// against its main sound board, in dB. **Unknown**: nothing in the ROMs
+/// gives the two amplifiers' levels or says where the speakers are, so
+/// they are summed at unity until the owner chooses by ear or a cabinet
+/// is measured. It follows the sound board's gain ([`Live::set_mix`]).
+pub const SECOND_BOARD_DB: f32 = 0.0;
+
 /// A board the sound link feeds: the sound board (the SCSP one on Model
 /// 2A/2B/2C, or the original Model 2's, MultiPCMs and an OPN2) or a music
 /// board (the DSB2, 68000, `topskatr`; the DSB1, Z80, `stcc`). Each takes
@@ -66,14 +73,24 @@ board!(
 pub struct Live {
     sound: Option<Box<dyn Board>>,
     music: Option<Box<dyn Board>>,
+    second: Option<Second>,
     /// Output samples produced so far (per channel).
     samples: u64,
     a: Vec<i16>,
     b: Vec<i16>,
+    c: Vec<i16>,
     /// Linear gains for the sound board and the music board.
     gains: (f32, f32),
     /// The game's level (`Game::volume_db`), added to both.
     volume_db: f32,
+}
+
+/// A second sound board (of the original Model 2's design) on the same
+/// sound link as the first.
+struct Second {
+    board: sound::PcmBoard,
+    /// Its saved state at power-on, for a save that holds none.
+    power_on: Vec<u8>,
 }
 
 fn gain(db: f32) -> f32 {
@@ -82,7 +99,8 @@ fn gain(db: f32) -> f32 {
 
 impl Live {
     /// The boards `roms` has: none, the sound board, or the sound board and
-    /// a music board (DSB2 or DSB1).
+    /// a music board (DSB2 or DSB1) or a second sound board (the deluxe
+    /// `manxtt`, docs/games/manxtt.md).
     pub fn new(roms: &RomSet) -> Self {
         // The original Model 2's sound board is another design: a 68000
         // with MultiPCM and FM chips (docs/hw/model2.md §5).
@@ -107,9 +125,15 @@ impl Live {
         } else {
             None
         };
+        let second = roms.second_sound_board().map(|(prog, samples)| {
+            // Its one sample chip is on the first MultiPCM.
+            let board = sound::PcmBoard::new(prog, samples, Vec::new());
+            let power_on = state::to_bytes(&board);
+            Second { board, power_on }
+        });
         let volume_db = roms.game.volume_db;
         let gains = (gain(DEFAULT_MIX.0 + volume_db), gain(DEFAULT_MIX.1 + volume_db));
-        Live { sound, music, samples: 0, a: Vec::new(), b: Vec::new(), gains, volume_db }
+        Live { sound, music, second, samples: 0, a: Vec::new(), b: Vec::new(), c: Vec::new(), gains, volume_db }
     }
 
     /// Set the mix: sound board and music board gains in dB (the game's
@@ -123,6 +147,12 @@ impl Live {
         if let Some(m) = &mut self.music {
             m.set_soundtrack(st);
         }
+    }
+
+    /// Notes the second sound board has started since power-on (`None`:
+    /// the cabinet has no second board).
+    pub fn second_key_ons(&self) -> Option<u64> {
+        self.second.as_ref().map(|s| s.board.bus.pcm.iter().map(|c| c.stats.key_ons).sum())
     }
 
     /// Output samples rendered so far (at [`RATE`]), since boot.
@@ -152,6 +182,9 @@ impl Live {
                 if let Some(m) = &mut self.music {
                     m.midi_in(byte);
                 }
+                if let Some(s) = &mut self.second {
+                    s.board.midi_in(byte);
+                }
             }
         }
         self.render_to(until, out);
@@ -174,13 +207,16 @@ impl Live {
             Some(m) => m.run(n, &mut self.b),
             None => self.b.resize(n * 2, 0),
         }
+        self.c.clear();
+        match &mut self.second {
+            Some(s) => s.board.run(n, &mut self.c),
+            None => self.c.resize(n * 2, 0),
+        }
         let (ga, gb) = self.gains;
-        out.extend(
-            self.a
-                .iter()
-                .zip(&self.b)
-                .map(|(&x, &y)| (x as f32 * ga + y as f32 * gb).round().clamp(-32768.0, 32767.0) as i16),
-        );
+        let gc = ga * gain(SECOND_BOARD_DB);
+        out.extend(self.a.iter().zip(&self.b).zip(&self.c).map(|((&x, &y), &z)| {
+            (x as f32 * ga + y as f32 * gb + z as f32 * gc).round().clamp(-32768.0, 32767.0) as i16
+        }));
     }
 }
 
@@ -286,6 +322,11 @@ impl state::State for Live {
         if let Some(m) = &self.music {
             m.save(w);
         }
+        // Last, and only when there is one, so that every other cabinet's
+        // state is as it was.
+        if let Some(s) = &self.second {
+            s.board.save(w);
+        }
     }
     fn load(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
         self.samples.load(r)?;
@@ -302,6 +343,14 @@ impl state::State for Live {
             (Some(m), true) => m.load(r)?,
             (None, false) => {}
             _ => return Err(mismatch()),
+        }
+        if let Some(s) = &mut self.second {
+            // A state from before the board was emulated ends here.
+            if r.done() {
+                state::State::load(&mut s.board, &mut state::Reader::new(&s.power_on))?;
+            } else {
+                s.board.load(r)?;
+            }
         }
         Ok(())
     }
