@@ -227,6 +227,8 @@ struct Target<'a, 'p> {
     system: bool,
     /// The settings screen on Controls, from the panel's Help.
     controls: bool,
+    /// Ask "Quit reModel?", over the panel.
+    quit: bool,
 }
 
 impl Target<'_, '_> {
@@ -793,8 +795,9 @@ impl Pages {
         self.quitting = true;
     }
 
+    /// It asks that over the launcher (over the panel, the game's menu is up).
     pub fn quitting(&self) -> bool {
-        self.quitting
+        self.quitting && self.panel.is_none()
     }
 
     /// The launcher's header stands over the page: see
@@ -1153,7 +1156,7 @@ impl Pages {
             }
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
-        if self.quitting {
+        if self.quitting() {
             return (Screen { layout: Layout::Under, over: Some(esc::quit_list()) }, out.wired);
         }
         if let Some(panel) = self.panel {
@@ -1163,7 +1166,8 @@ impl Pages {
             let keys = self.kit.source() == Source::Keys;
             let facts = esc::Facts { waiting: self.waiting, pictures, stopped, wheel, keys };
             let side = esc::build(&cx, panel, &facts, &mut out);
-            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            let slot = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            let over = if self.quitting { Some(esc::quit_list()) } else { slot };
             return (Screen { layout: Layout::Side(side), over }, out.wired);
         }
         match self.section {
@@ -1490,10 +1494,13 @@ impl Pages {
             // The question has all there is to do while it is up.
             if self.quitting {
                 match event {
-                    // Its first item is Quit; Stay, B and Esc close it.
+                    // Its first item is Quit; Stay, B and Esc close it, back to
+                    // the launcher or the panel.
                     Event::Choose(0) => actions.push(Action::Quit),
                     Event::Choose(_) | Event::Close | Event::Back => {
-                        leave = Some(Leave::Back);
+                        if self.panel.is_none() {
+                            leave = Some(Leave::Back);
+                        }
                     }
                     _ => continue,
                 }
@@ -1716,6 +1723,7 @@ impl Pages {
             settings: false,
             system: false,
             controls: false,
+            quit: false,
         };
         let mut changed = false;
         // What the dock changes, for View.
@@ -1905,6 +1913,7 @@ impl Pages {
             self.back_on = Some((Panel::Help, esc::CONTROLS));
             leave = Some(Leave::Controls);
         }
+        self.quitting |= target.quit;
         self.asking |= target.ask_factory;
         if let Some((id, n)) = target.cab {
             // Asked once, where there is something to lose: a game in

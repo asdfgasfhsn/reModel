@@ -20,6 +20,7 @@ The changes since rc3.
 **In a game**
 
 - **Help is in the Esc menu**, between Settings and Back to games. It has Report a problem, Controls (this game's, for when you don't know the keys) and the version. Report a problem is still under Settings, System too.
+- **Quit is the last row of the Esc menu.** It asks first, then closes reModel and keeps your place. Before, a game started from a shortcut could only be left through the launcher.
 - **Factory settings says that your place and play time are erased**, with the records and settings. It named only the last two.
 
 **Release files**

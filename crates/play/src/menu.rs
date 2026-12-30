@@ -1,7 +1,7 @@
 //! The in-game menu (Esc) and short notices, drawn with egui over the game.
 //!
 //! The pause menu is a short list: Resume, Save / Load, Picture, Display, Controls,
-//! Sound and speed, Photo mode, Back to games, Quit. Save / Load is
+//! Sound and speed, Photo mode, Help, Back to games, Quit. Save / Load is
 //! a small screen of its own (the slots). The picture has two pages of their
 //! own (`picture`): a list of styles (Arcade original, Sharp, Smooth modern,
 //! Comic, Custom) applied live to the paused game, with a before/after
@@ -1150,8 +1150,19 @@ mod tests {
     #[test]
     fn every_esc_entry_by_pad_keys_and_mouse() {
         use crate::pages::Panel;
-        let rows =
-            ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "help", "games"];
+        let rows = [
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "sfx_db",
+            "settings",
+            "remodel-settings",
+            "help",
+            "games",
+            "quit",
+        ];
         let mut r = Rig::with_cheats("topskatr");
         r.run(&[&[]]);
         assert_eq!(r.on(), "resume", "the menu opens on Resume");
@@ -1726,15 +1737,50 @@ mod tests {
         assert_eq!(r.names(), ["games"]);
     }
 
-    /// Leaving reModel from a game is Back to games, the last row, and then
-    /// the launcher's own question: the panel has no Quit.
+    /// Leaving reModel from a game: Quit, the panel's last row, asks over the
+    /// panel, in a network game too. Stay, B and Esc go back to the row.
     #[test]
-    fn back_to_games_is_the_panels_last_row() {
-        let mut r = Rig::new("topskatr");
-        r.run(&[&[], &[Nav::Up], &[]]);
-        assert_eq!(r.on(), "games");
-        r.run(&[&[Nav::Accept], &[]]);
-        assert_eq!(r.names(), ["games"]);
+    fn quit_is_the_panels_last_row_and_asks() {
+        for running in [false, true] {
+            let mut r = Rig::new("vf2");
+            r.running = running;
+            r.run(&[&[], &[Nav::Up], &[]]);
+            assert_eq!(r.on(), "quit");
+            let ask = |r: &mut Rig, how: usize| {
+                match how {
+                    0 => r.take("quit"),
+                    1 => r.go("quit").key(egui::Key::Enter),
+                    _ => r.click_row("quit"),
+                };
+                r.run(&[&[], &[]]);
+                assert!(r.shows("Quit reModel?") && r.shows("Stay") && r.shows("Resume"), "{:?}", r.texts);
+                assert!(!r.menu.quitting(), "it is the game's menu, not the launcher's question");
+                assert!(r.actions.is_empty(), "{:?}", r.names());
+            };
+            for how in 0..3 {
+                ask(&mut r, how);
+                match how {
+                    0 => r.run(&[&[Nav::Back], &[], &[]]),
+                    1 => r.key(egui::Key::Escape),
+                    // (Focus starts on Stay.)
+                    _ => r.run(&[&[Nav::Accept], &[], &[]]),
+                };
+                r.run(&[&[]]);
+                assert!(!r.shows("Quit reModel?") && r.actions.is_empty(), "{how}: {:?}", r.names());
+                assert_eq!((r.menu.page, r.on()), (Page::Pause, "quit"), "{how}");
+            }
+            // Closed with the question up, the menu opens without it.
+            ask(&mut r, 0);
+            r.menu.open = false;
+            r.run(&[&[], &[]]);
+            r.menu.open = true;
+            r.run(&[&[], &[]]);
+            assert!(!r.shows("Quit reModel?"), "{:?}", r.texts);
+            assert_eq!(r.on(), "resume");
+            ask(&mut r, 0);
+            r.run(&[&[Nav::Up], &[Nav::Accept], &[]]);
+            assert_eq!(r.names(), ["quit"]);
+        }
     }
 
     /// B on the launcher's first page: the question alone, over it.
@@ -1795,14 +1841,25 @@ mod tests {
         let mut r = Rig::with_cheats("topskatr");
         r.size = egui::vec2(1280.0, 720.0);
         r.run(&[&[], &[]]);
-        let ids =
-            ["resume", "qsave", "qload", "slots", "photo", "sfx_db", "settings", "remodel-settings", "help", "games"];
+        let ids = [
+            "resume",
+            "qsave",
+            "qload",
+            "slots",
+            "photo",
+            "sfx_db",
+            "settings",
+            "remodel-settings",
+            "help",
+            "games",
+            "quit",
+        ];
         for id in ids {
             let rect = r.menu.pages.row_rect(id).expect("drawn");
             assert!(rect.bottom() < 720.0 - 48.0 - 16.0, "{id}: {rect:?}");
         }
         // The other ways in are gone from it.
-        for gone in ["Operator menu", "Controls", "Tune the picture", "Reset game", "Report a problem", "Quit"] {
+        for gone in ["Operator menu", "Controls", "Tune the picture", "Reset game", "Report a problem"] {
             assert!(!r.shows(gone), "{gone}");
         }
         r.menu.open = false;

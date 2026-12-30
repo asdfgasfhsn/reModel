@@ -378,7 +378,12 @@ fn esc() -> Layout {
                 Row::new("volume", "Volume", Control::Slider(volume)),
                 Row::link("settings", "Game settings", ""),
             ]),
-            entries(vec![Row::link("system", "Settings", ""), act("games", "Back to games", "")]),
+            entries(vec![
+                Row::link("system", "Settings", ""),
+                Row::link("help", "Help", ""),
+                act("games", "Back to games", ""),
+                act("quit", "Quit", ""),
+            ]),
         ],
     )
 }

@@ -16,11 +16,13 @@ pub(crate) const PHOTO: &str = "photo";
 /// The row to Help, and Help's row to the game's Controls.
 pub(super) const HELP: &str = "help";
 pub(super) const CONTROLS: &str = "help-controls";
+/// The panel's last row, which asks "Quit reModel?".
+pub(super) const QUIT: &str = "quit";
 /// The row to Settings.
 pub(super) const SYSTEM: &str = "remodel-settings";
 
-/// "Quit reModel?", over the launcher. Focus starts on Stay, so B twice never
-/// quits.
+/// "Quit reModel?", over the launcher or the panel. Focus starts on Stay, so B
+/// twice never quits.
 pub(super) fn quit_list() -> Over {
     let items = vec![ListItem::choice("Quit", "", false), ListItem::choice("Stay", "", false)];
     let list = List { title: "Quit reModel?".into(), items, start: Some(1), ..List::default() };
@@ -185,7 +187,13 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     });
     let games = act(out, Row::action("games", "Back to games", "", false), || Action::Games);
     let help = to(out, Row::link(HELP, "Help", ""), Panel::Help);
-    vec![top, middle, vec![Entry::Row(settings), help, games]]
+    out.wired.push(Wired {
+        id: QUIT.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.quit |= matches!(did, Did::Activate)),
+    });
+    let quit = Entry::Row(Row::action(QUIT, "Quit", "", false));
+    vec![top, middle, vec![Entry::Row(settings), help, games, quit]]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {

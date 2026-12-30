@@ -311,9 +311,9 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). To quit, choose **Back to games** (the Esc menu's last row), then
-B and **Quit**, or let Steam's Exit game or a front end stop it: either way its
-records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
+`vf2`, ...). To quit, choose **Quit** (the Esc menu's last row), or let
+Steam's Exit game or a front end stop it: either way its records and settings
+are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
 ### Everything in one folder (portable)
@@ -4117,7 +4117,7 @@ The rows, in three blocks:
   the first time, Game settings starts on **Picture and sound**, whose first
   row is **Tune the picture**.
 - **Settings** (for every game; marked while a device waits to be set up),
-  **Help** and **Back to games**.
+  **Help**, **Back to games** and **Quit**.
 
 Under Game settings, **Cabinet** has the **Test menu**, **Factory settings**
 and, last, **Start the game over** (press it twice: the game starts again from
@@ -4125,7 +4125,8 @@ power-on, keeping its records, settings and save slots; not in a network
 game). **Cheats** is a chapter of Game settings too (for a game whose poke
 table has cheats; not in a network or link game), and so is **Players** (a game
 with more than one seat, not a network game). **Report a problem** is under
-Help on the panel and under Settings, System. To quit reModel, go **Back to games** and press B.
+Help on the panel and under Settings, System. **Quit** asks first, then closes
+reModel, keeping your place as Back to games does.
 
 The rows name their keys while the keyboard was last used, and **Quick load**
 is greyed ("None yet") with nothing quick saved.
@@ -4478,9 +4479,9 @@ the game has a use for it:
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
-- **Quitting from a game**: **Back to games** (the menu's last row) leaves the
-  game, keeping the EEPROM, a resume state, recordings and settings; B there
-  asks **Quit reModel?**.
+- **Quit** (the menu's last row): asks **Quit reModel?**, starting on
+  **Stay**, then closes reModel, keeping the EEPROM, a resume state (Continue,
+  in the launcher), recordings and settings. In the launcher, B asks the same.
 
 ### Choosing the ROM folder
 

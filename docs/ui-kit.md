@@ -313,10 +313,10 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 ## The Esc panel
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
-Save slots; Photo mode, Volume, Game settings; Settings, Back to games: nine
-rows (ten with a wheel's force), 4 apart so the focus ring stays off their
-text. Save slots is a page of the same panel. A side panel may hold up to 13
-rows.
+Save slots; Photo mode, Volume, Game settings; Settings, Help, Back to games,
+Quit: eleven rows (twelve with a wheel's force), 4 apart so the focus ring
+stays off their text. Save slots and Help are pages of the same panel. Quit
+asks over it. A side panel may hold up to 13 rows.
 
 - Volume is the settings' own row, borrowed, so it changes the same way in
   both places.

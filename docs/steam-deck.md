@@ -56,8 +56,8 @@ every game.
 |---|---|
 | Play | the Deck's sticks, d-pad and buttons, as a gamepad |
 | Open the menu (pauses) | Start and Select pressed together, or held together for half a second. The Steam button belongs to Steam, so the Guide button doesn't reach reModel |
-| Quit back to Steam | **Back to games** in that menu, then B and **Quit**; or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
-| Go to the launcher | **Back to games**, the menu's last row |
+| Quit back to Steam | **Quit**, that menu's last row; or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
+| Go to the launcher | **Back to games**, in the same menu |
 | Remap | the menu's **Controls** page, per game |
 | Photo mode | hold **View** (the Deck's Select) and press **Y** |
 | Quick save, quick load | hold **View** and press **R1** (save) or **L1** (load) |
