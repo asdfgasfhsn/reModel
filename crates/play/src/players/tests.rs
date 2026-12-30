@@ -156,7 +156,7 @@ fn case_a_wheel_brings_its_pedals() {
     assert_eq!(m.pads(), 1, "a wheel is no gamepad");
     assert_eq!(join(&mut m, &mut t, pad(2), &c), Some(0), "pressed on the pedals");
     assert_eq!(who(&m, &c, &[pad(1), pad(2), pad(3), pad(9)]), [Some(0), Some(0), Some(0), None]);
-    assert_eq!(m.describe(0, &c).unwrap().0, "pedals + 2 more");
+    assert_eq!(m.describe(0, &c).unwrap(), ("pedals".into(), "With wheel and shifter".into()));
     // Each is needed, and is waited for.
     m.unplug(2);
     assert_eq!((m.missing(&c), m.describe(0, &c).unwrap()), (vec![0], ("pedals".into(), "Not connected".into())));
@@ -776,7 +776,7 @@ fn a_change_of_class_is_noticed() {
 
 mod on_the_screen {
     use super::*;
-    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::launcher::{PlayersGoes, PlayersScreen};
     use crate::players::wiring::{on_screen, screen_tick, PadEv};
     use gilrs::Button;
 
@@ -791,6 +791,7 @@ mod on_the_screen {
     fn only_the_joining_gestures_join() {
         let (mut s, mut sh, c) = (screen(2), Shoulders::default(), of(Cabinet::StickAndButtons, 2));
         let mut m = with(&[(1, "a", 1), (2, "b", 2), (3, "wheel", 3)]);
+        m.start_setting();
         let t = Instant::now();
         for b in [Button::East, Button::South, Button::North, Button::Start, Button::DPadUp] {
             assert_eq!(
@@ -805,14 +806,14 @@ mod on_the_screen {
         }
         assert!(screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD / 2).is_empty());
         let done = screen_tick(&mut s, &mut sh, &mut m, &c, t + SHOULDERS_HOLD);
-        assert_eq!(done, [(1, PlayersPressed::Player(0))]);
+        assert_eq!(done, [(1, 0)]);
         let trigger = PadEv::Down(Button::RightTrigger2);
         let second = on_screen(&mut s, &mut sh, &mut m, 2, trigger, false, Some(true), &c, t + Duration::from_secs(1));
-        assert_eq!(second, (true, Some(PlayersPressed::Player(1))));
+        assert_eq!(second, (true, Some(1)));
         m.take_out(1, &c);
         let wheel = PadEv::Down(Button::East);
         let third = on_screen(&mut s, &mut sh, &mut m, 3, wheel, true, None, &c, t + Duration::from_secs(2));
-        assert_eq!(third, (true, Some(PlayersPressed::Player(1))));
+        assert_eq!(third, (true, Some(1)));
     }
 }
 
@@ -820,7 +821,7 @@ mod on_the_screen {
 /// wiring (`wiring`), the screen's `pad_press` and `tick`.
 mod as_the_player_does_it {
     use super::*;
-    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::launcher::{PlayersGoes, PlayersScreen};
     use crate::players::wiring::{on_screen, screen_tick, seen, PadEv};
     use gilrs::Button;
 
@@ -837,7 +838,9 @@ mod as_the_player_does_it {
         fn new() -> Room {
             let game = romset::games::find("vf2").unwrap();
             let s = PlayersScreen::new(game, 2, false, PlayersGoes::Done, true);
-            Room { m: Players::default(), s, sh: Shoulders::default(), t: Instant::now() }
+            let mut m = Players::default();
+            m.start_setting();
+            Room { m, s, sh: Shoulders::default(), t: Instant::now() }
         }
 
         fn say(&mut self, id: u32, ev: PadEv, c: &Ctx<u32>, at: Instant) -> Vec<usize> {
@@ -852,7 +855,7 @@ mod as_the_player_does_it {
         }
 
         /// A button with the Players screen open.
-        fn press_on_screen(&mut self, id: u32, b: Button, at: Instant) -> Option<PlayersPressed> {
+        fn press_on_screen(&mut self, id: u32, b: Button, at: Instant) -> Option<usize> {
             let c = ctx(2);
             self.say(id, PadEv::Down(b), &c, at);
             on_screen(&mut self.s, &mut self.sh, &mut self.m, id, PadEv::Down(b), false, None, &c, at).1
@@ -863,7 +866,7 @@ mod as_the_player_does_it {
             screen_tick(&mut self.s, &mut self.sh, &mut self.m, &ctx(2), at);
         }
 
-        fn join(&mut self, id: u32, at: Instant) -> Option<PlayersPressed> {
+        fn join(&mut self, id: u32, at: Instant) -> Option<usize> {
             self.s.pad_press(id, presses::SHOULDERS, &mut self.m, &ctx(2), at)
         }
 
@@ -906,6 +909,7 @@ mod as_the_player_does_it {
         let mut c = ctx(2);
         c.kind = Cabinet::Gun;
         let mut m = with(&[(1, "gun", 1)]);
+        m.start_setting();
         let (down, up) = (PadEv::Down(Button::Start), PadEv::Up(Button::Start));
         // Let go too soon: nothing.
         assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t), (true, None));
@@ -914,12 +918,13 @@ mod as_the_player_does_it {
         // Held.
         on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t + 500 * MS);
         let joined = screen_tick(&mut s, &mut sh, &mut m, &c, t + 800 * MS);
-        assert_eq!(joined, [(1, PlayersPressed::Player(0))]);
+        assert_eq!(joined, [(1, 0)]);
         // In, its Start is the screen's.
         on_screen(&mut s, &mut sh, &mut m, 1, up, false, None, &c, t + 900 * MS);
         assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t + 1000 * MS), (false, None));
         // Not a gun game: Start is never a way in.
         let mut m = with(&[(1, "a", 1)]);
+        m.start_setting();
         c.kind = Cabinet::Driving;
         assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t), (false, None));
     }
@@ -1007,7 +1012,7 @@ mod as_the_player_does_it {
         r.say(10, PadEv::Gone, &c, t);
         r.m.begin_game(&c);
         r.plug(1, &c);
-        assert_eq!(r.join(1, t + 2000 * MS), Some(PlayersPressed::Player(0)));
+        assert_eq!(r.join(1, t + 2000 * MS), Some(0));
         assert!(r.m.describe(0, &c).is_some());
     }
 
@@ -1037,18 +1042,19 @@ mod as_the_player_does_it {
 /// A gun joins by the button that fires it, and by no other.
 #[test]
 fn r8_a_gun_joins_by_its_fire_button() {
-    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::launcher::{PlayersGoes, PlayersScreen};
     use crate::players::wiring::{on_screen, PadEv};
     use gilrs::Button;
     let game = romset::games::find("vcop2").unwrap();
     let mut s = PlayersScreen::new(game, 2, false, PlayersGoes::Done, true);
     let (mut sh, c, t) = (Shoulders::default(), ctx(2), Instant::now());
     let mut m = with(&[(1, "gun", 1)]);
+    m.start_setting();
     let ev = PadEv::Down(Button::South);
     // Another of its buttons; then the one that fires.
     assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, ev, true, Some(false), &c, t), (false, None));
     let fired = on_screen(&mut s, &mut sh, &mut m, 1, ev, false, Some(true), &c, t);
-    assert_eq!(fired, (true, Some(PlayersPressed::Player(0))));
+    assert_eq!(fired, (true, Some(0)));
 }
 
 #[test]
@@ -1074,18 +1080,21 @@ fn r8_a_gun_is_a_device_bound_to_a_trigger() {
 /// (`save` and `load` are these over the data folder).
 #[test]
 fn what_the_screen_chose_is_saved_and_read() {
-    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::launcher::{PlayersGoes, PlayersScreen};
     let game = romset::games::find("daytona").unwrap();
     let mut s = PlayersScreen::new(game, 1, false, PlayersGoes::Done, true);
     let mut m = with(&[(1, "a", 1)]);
-    let chosen = s.pad_press(1, presses::SHOULDERS, &mut m, &ctx(1), Instant::now());
-    assert_eq!(chosen, Some(PlayersPressed::Rumbles));
+    m.start_setting();
+    let c = of(Cabinet::Driving, 1);
+    assert_eq!(s.pad_press(1, presses::SHOULDERS, &mut m, &c, Instant::now()), Some(0));
+    m.end_setting();
+    m.keep(Some(Scope::Kind), &c);
     let dir = std::env::temp_dir().join(format!("remodel-players-saved-{}", std::process::id()));
     let path = dir.join("players.txt");
     m.save_to(&path);
     let mut next = Players::<u32>::load_from(&path);
     plug(&mut next, 7, "a", 1);
-    assert_eq!(next.rumble_pad(), Some(7));
+    assert_eq!(next.seat(pad(7), &c), Some(0));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

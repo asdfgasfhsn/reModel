@@ -264,20 +264,37 @@ fn over(cx: &mut Cx, ui: &mut Ui, steps: &Steps, behind: &Behind, hint: hints::B
     }
 }
 
-/// A row's choices side by side in one box, the chosen one filled.
-fn choice(cx: &mut Cx, ui: &mut Ui, row: &Row, at: egui::Pos2) {
-    let s = cx.s;
-    let (names, on): (&[String], usize) = match &row.control {
+/// The names a choice offers, and the chosen one.
+fn sides_of(row: &Row) -> (&[String], usize) {
+    match &row.control {
         Control::Switch { names, at } => (names, *at),
         Control::Stepper { choices, at } => (choices, *at),
-        _ => return,
-    };
+        _ => (&[], 0),
+    }
+}
+
+/// How wide one side of the choice is.
+fn side_width(cx: &mut Cx, ui: &mut Ui, row: &Row) -> f32 {
+    let pen = Pen::new(ui, cx.s, cx.log);
+    let l = look(grid::TEXT, Face::Semi, pal().text);
+    let widest = sides_of(row).0.iter().fold(0.0f32, |w, n| w.max(pen.width(n, l)));
+    (widest + 32.0 * cx.s).max(SIDE_LEAST * cx.s)
+}
+
+/// How wide the whole choice is.
+pub(super) fn choice_width(cx: &mut Cx, ui: &mut Ui, row: &Row) -> f32 {
+    side_width(cx, ui, row) * sides_of(row).0.len() as f32 + 4.0 * cx.s
+}
+
+/// A row's choices side by side in one box, the chosen one filled.
+pub(super) fn choice(cx: &mut Cx, ui: &mut Ui, row: &Row, at: egui::Pos2) {
+    let s = cx.s;
+    let (names, on) = sides_of(row);
+    if names.is_empty() {
+        return;
+    }
     let l = |c| look(grid::TEXT, Face::Semi, c);
-    let widest = {
-        let pen = Pen::new(ui, s, cx.log);
-        names.iter().fold(0.0f32, |w, n| w.max(pen.width(n, l(pal().text))))
-    };
-    let side = (widest + 32.0 * s).max(SIDE_LEAST * s);
+    let side = side_width(cx, ui, row);
     let whole = Rect::from_min_size(at, vec2(side * names.len() as f32 + 4.0 * s, CHOICE_H * s));
     let resp = ui.interact(whole, rows::row_id(&row.id, false), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, true, false) } else { Hit::default() };

@@ -2,7 +2,7 @@
 //! loop hands each event here, so what it does is tested without a device.
 
 use super::{presses, Ctx, PadKey, Players, Shoulders, Who};
-use crate::launcher::{PlayersPressed, PlayersScreen};
+use crate::launcher::PlayersScreen;
 use gilrs::Button;
 use romset::bindings::joy::{Element, JoyToken};
 use romset::bindings::{Bindings, Slot};
@@ -106,7 +106,7 @@ pub fn on_screen<I: Copy + PartialEq>(
     gun: Option<bool>,
     ctx: &Ctx<I>,
     now: Instant,
-) -> (bool, Option<PlayersPressed>) {
+) -> (bool, Option<usize>) {
     let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
     match ev {
         // A gun joins by the button that fires it.
@@ -124,7 +124,7 @@ pub fn on_screen<I: Copy + PartialEq>(
         }
         // A gun read as a pad may have no two shoulders, and fire by an axis:
         // in a gun game Start held joins too. In, its Start is the screen's.
-        PadEv::Down(Button::Start) if !named && ctx.kind == Cabinet::Gun && who.plays_set(id, ctx).is_none() => {
+        PadEv::Down(Button::Start) if !named && ctx.kind == Cabinet::Gun && who.seat(Who::Pad(id), ctx).is_none() => {
             shoulders.start(id, true, now);
             (true, None)
         }
@@ -153,7 +153,7 @@ pub fn screen_tick<I: Copy + PartialEq>(
     who: &mut Players<I>,
     ctx: &Ctx<I>,
     now: Instant,
-) -> Vec<(I, PlayersPressed)> {
+) -> Vec<(I, usize)> {
     let due = shoulders.due(now).into_iter();
     due.filter_map(|(id, at, press)| screen.pad_press(id, press, who, ctx, at).map(|done| (id, done))).collect()
 }

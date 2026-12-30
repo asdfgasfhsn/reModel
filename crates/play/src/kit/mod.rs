@@ -191,7 +191,7 @@ fn rows_of(layout: &Layout) -> Vec<&Row> {
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
         Layout::Dock(d) => d.cells.iter().collect(),
-        Layout::Seats(p) => p.seats.iter().flat_map(|s| &s.rows).collect(),
+        Layout::Seats(p) => p.seats.iter().flat_map(|s| &s.rows).chain(&p.keep).collect(),
         Layout::Steps(s) => s
             .columns
             .iter()
@@ -226,6 +226,9 @@ fn target_id(layout: &Layout, target: &str) -> Option<Id> {
     }
     if matches!(layout, Layout::Seats(_)) && target == seats::GO {
         return Some(seats::go_id());
+    }
+    if matches!(layout, Layout::Seats(_)) && target == seats::SECOND {
+        return Some(seats::second_id());
     }
     if rows_of(layout).iter().any(|r| r.id == target) {
         return Some(rows::row_id(target, false));
@@ -271,6 +274,9 @@ fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
     if let Layout::Seats(p) = layout {
         if on == seats::go_id() {
             return Focused::Button(&p.button);
+        }
+        if let Some(second) = p.second.as_ref().filter(|_| on == seats::second_id()) {
+            return Focused::Button(second);
         }
     }
     if let Layout::Steps(s) = layout {
@@ -561,7 +567,11 @@ impl Kit {
     /// Draw `screen` over the whole window and say what the player did.
     pub fn show(&mut self, ctx: &Context, screen: &Screen, input: &Input) -> Frame {
         let mut full = ctx.content_rect();
-        let s = theme::scale(ctx);
+        let mut s = theme::scale(ctx);
+        // (A tall window's Players page is laid out by its width.)
+        if matches!(screen.layout, Layout::Seats(_)) {
+            s = s.min(full.width() / seats::LEAST_W);
+        }
         // Under the header a settings page starts below it, and slides in
         // from the side it stands on.
         let under_header = self.below_header.is_some() && matches!(screen.layout, Layout::Page(_));
@@ -1082,39 +1092,74 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
 }
 
-/// A move from a row of a seat's card: left and right go to the card beside
-/// it, up and down through its rows, then to the card above or below, and
-/// past the last to the button. (The cards' rows need not stand on one line,
-/// so where they are drawn does not say.) False: not that; the focus's own.
+/// A move on the Players page: between a card's rows left and right go to the
+/// card beside it, up and down through its rows and to the card above or
+/// below; past the last are the foot's buttons and its choice, which stands
+/// left of them. False: not that; the focus's own.
 fn seats_press(cx: &mut Cx, layout: &Layout, p: Press) -> bool {
     let Layout::Seats(page) = layout else { return false };
     let Some(on) = cx.st.focus.focused() else { return false };
-    let at = page
-        .seats
-        .iter()
-        .enumerate()
-        .find_map(|(i, seat)| seat.rows.iter().position(|r| rows::row_id(&r.id, false) == on).map(|k| (i, k)));
-    let Some((i, k)) = at else { return false };
     let n = page.seats.len();
-    let columns = if n > 2 { 2 } else { n };
-    let row = |seat: usize, k: usize| page.seats.get(seat)?.rows.get(k.min(page.seats[seat].rows.len().max(1) - 1));
-    let rows = page.seats[i].rows.len();
-    let to = match p {
-        Press::Left if i % columns > 0 => row(i - 1, k),
-        Press::Right if i % columns + 1 < columns => row(i + 1, k),
-        Press::Left | Press::Right => None,
-        Press::Up if k > 0 => row(i, k - 1),
-        Press::Up if i >= columns => row(i - columns, usize::MAX),
-        Press::Down if k + 1 < rows => row(i, k + 1),
-        Press::Down if i + columns < n => row(i + columns, 0),
-        Press::Up | Press::Down => {
-            cx.st.focus.focus_to(seats::go_id());
-            return true;
-        }
-        _ => return false,
+    let columns = cx.st.seat_places.columns.max(1);
+    let row = |seat: usize, k: usize| {
+        let rows = &page.seats.get(seat)?.rows;
+        rows.get(k.min(rows.len().saturating_sub(1)))
     };
-    if let Some(r) = to {
-        cx.st.focus.focus_to(rows::row_id(&r.id, false));
+    let keep = page.keep.as_ref().map(|r| rows::row_id(&r.id, false));
+    let second = page.second.as_ref().map(|_| seats::second_id());
+    // Up from the foot: the last row of the lowest card that has one.
+    let lowest = || (0..n).rev().find_map(|i| row(i, usize::MAX));
+    let to = if on == seats::go_id() {
+        match p {
+            Press::Left => second.or(keep),
+            Press::Up => lowest().map(|r| rows::row_id(&r.id, false)),
+            Press::Right | Press::Down => None,
+            _ => return false,
+        }
+    } else if Some(on) == second {
+        match p {
+            Press::Left => keep,
+            Press::Right => Some(seats::go_id()),
+            Press::Up => lowest().map(|r| rows::row_id(&r.id, false)),
+            Press::Down => None,
+            _ => return false,
+        }
+    } else if Some(on) == keep {
+        // (Left and right are the choice's own.)
+        match p {
+            Press::Up => lowest().map(|r| rows::row_id(&r.id, false)),
+            Press::Down => Some(seats::go_id()),
+            _ => return false,
+        }
+    } else {
+        let at = page
+            .seats
+            .iter()
+            .enumerate()
+            .find_map(|(i, seat)| seat.rows.iter().position(|r| rows::row_id(&r.id, false) == on).map(|k| (i, k)));
+        let Some((i, k)) = at else { return false };
+        let id = |r: Option<&Row>| r.map(|r| rows::row_id(&r.id, false));
+        let rows_here = page.seats[i].rows.len();
+        // (The next card up or down that has a row.)
+        let above = || (0..i).rev().filter(|j| j % columns == i % columns).find_map(|j| row(j, usize::MAX));
+        let below = || (i + 1..n).filter(|j| j % columns == i % columns).find_map(|j| row(j, 0));
+        match p {
+            // (A stepper's left and right are its own.)
+            Press::Left | Press::Right if matches!(page.seats[i].rows[k].control, Control::Stepper { .. }) => {
+                return false
+            }
+            Press::Left if i % columns > 0 => id(row(i - 1, k)),
+            Press::Right if i % columns + 1 < columns => id(row(i + 1, k)),
+            Press::Left | Press::Right => None,
+            Press::Up if k > 0 => id(row(i, k - 1)),
+            Press::Up => id(above()),
+            Press::Down if k + 1 < rows_here => id(row(i, k + 1)),
+            Press::Down => id(below()).or(Some(seats::go_id())),
+            _ => return false,
+        }
+    };
+    if let Some(to) = to {
+        cx.st.focus.focus_to(to);
     }
     true
 }

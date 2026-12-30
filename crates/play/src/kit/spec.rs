@@ -18,21 +18,40 @@ pub struct SeatsPage {
     pub lead: String,
     /// In the order of their places: left to right, then down.
     pub seats: Vec<SeatCard>,
+    /// The devices in no card (a name, its state), under `strip_title`.
+    pub strip_title: String,
+    pub strip: Vec<(String, String)>,
+    /// The foot's line, where there is no `keep`.
     pub status: String,
-    /// The button at the status line's end ([`Event::Button`] 0).
+    /// The foot's choice: a row with a Switch or a Stepper, its name first
+    /// ([`Event::Set`](super::Event::Set)).
+    pub keep: Option<Row>,
+    /// A second button, left of the first ([`Event::Button`] 1).
+    pub second: Option<String>,
+    /// The button at the foot's end ([`Event::Button`] 0).
     pub button: String,
+    /// The hint bar names the press that joins.
+    pub joins: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct SeatCard {
-    /// "Left side", "Bottom left".
-    pub place: String,
+    /// "Player 1", and "Left side", "Bottom left".
     pub player: String,
+    pub place: String,
     pub colour: egui::Color32,
     /// What holds the seat.
     pub device: Option<SeatDevice>,
-    /// What an empty seat says: two lines.
+    /// What an empty seat says: two lines (the second in a card of three or
+    /// four; a taller one has `about` and `info`).
     pub ask: (String, String),
+    /// The device's picture.
+    pub picture: Option<SeatPicture>,
+    /// A dim line about this game (or, of an empty seat, about the press).
+    pub about: String,
+    /// Lines about devices or ways to join, under `info_heading` if any.
+    pub info_heading: String,
+    pub info: Vec<SeatInfo>,
     pub rows: Vec<Row>,
 }
 
@@ -40,9 +59,25 @@ pub struct SeatCard {
 pub struct SeatDevice {
     pub name: String,
     pub detail: String,
-    /// It is being pressed, and the words for that and for not.
+    /// It is being pressed, and the words for that and for not ("": none).
     pub lit: bool,
     pub pressed: (String, String),
+}
+
+/// A line of a seat's card, with a lamp if it is a device that can be used.
+#[derive(Clone, Debug, Default)]
+pub struct SeatInfo {
+    pub name: String,
+    pub value: String,
+    pub lit: Option<bool>,
+}
+
+/// Which picture a seat's card shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SeatPicture {
+    Art(crate::figure::Art),
+    /// The mouse and keyboard.
+    Desk,
 }
 
 /// A button of the game's page.

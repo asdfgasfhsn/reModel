@@ -176,6 +176,18 @@ struct Live<I> {
     named: bool,
 }
 
+/// A controller that is here, as a page lists it.
+#[derive(Clone, Debug)]
+pub struct Device<I> {
+    pub id: I,
+    /// Its name, numbered if another has it too.
+    pub name: String,
+    pub model: String,
+    pub uuid: String,
+    pub detail: String,
+    pub named: bool,
+}
+
 /// What a question is asked about: the game, as it is being played.
 #[derive(Clone, Copy, Debug)]
 pub struct Ctx<'a, I> {
@@ -194,8 +206,6 @@ pub struct Ctx<'a, I> {
     pub applies: bool,
 }
 
-// (For the Players page: stage 1 keeps what it will call.)
-#[cfg_attr(not(test), allow(dead_code))]
 /// Where a setup is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -212,6 +222,8 @@ pub struct Players<I> {
     every: Option<Lineup<I>>,
     /// The game started without its one player's device: everything plays.
     anyone: bool,
+    /// While who plays is being set: what was set before, to go back to.
+    setting: Option<Option<Lineup<I>>>,
     /// The mouse and keyboard are kept out (`--link-keyboard off`).
     desk_off: bool,
     /// Devices by when they were last used on purpose, the latest last.
@@ -240,6 +252,7 @@ impl<I> Default for Players<I> {
             kinds: Vec::new(),
             every: None,
             anyone: false,
+            setting: None,
             desk_off: false,
             recent: Vec::new(),
             used: Vec::new(),
@@ -571,9 +584,40 @@ impl<I: Copy + PartialEq> Players<I> {
         self.source(ctx)?.iter().position(|p| p.as_ref().is_some_and(|p| p.has(who)))
     }
 
-    /// The player controller `id` is set as here, if it is set at all.
-    pub fn plays_set(&self, id: I, ctx: &Ctx<I>) -> Option<usize> {
-        self.set_lineup(ctx).and_then(|_| self.plays(Who::Pad(id), ctx))
+    /// The player `who` is set as here, if players are set at all.
+    pub fn seat(&self, who: Who<I>, ctx: &Ctx<I>) -> Option<usize> {
+        self.set_lineup(ctx).and_then(|_| self.plays(who, ctx))
+    }
+
+    // The Players page's two steps: setting, and back.
+
+    /// Empty the players and wait for presses. Again, from the start.
+    pub fn start_setting(&mut self) {
+        if self.setting.is_none() {
+            self.setting = Some(self.session.clone());
+        }
+        self.start_again();
+    }
+
+    pub fn setting(&self) -> bool {
+        self.setting.is_some()
+    }
+
+    /// Done setting: what is in stays (nobody: just you).
+    pub fn end_setting(&mut self) {
+        self.setting = None;
+    }
+
+    /// Backed out: with nobody in yet, as it was before. True if so.
+    pub fn cancel_setting(&mut self) -> bool {
+        let nobody = self.session.as_ref().is_some_and(|l| !anyone_in(l));
+        match self.setting.take() {
+            Some(before) if nobody => {
+                self.session = before;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// `who` asked to play (both shoulders, Space, a click, a trigger, a wheel
@@ -698,8 +742,6 @@ impl<I: Copy + PartialEq> Players<I> {
         true
     }
 
-    // (For the Players page: stage 1 keeps what it will call.)
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Nobody is in: joins begin with player 1, and left so, it is just you.
     pub fn start_again(&mut self) {
         self.session = Some(none());
@@ -709,8 +751,6 @@ impl<I: Copy + PartialEq> Players<I> {
 
     // Kept.
 
-    // (For the Players page: stage 1 keeps what it will call.)
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Where the setup in use here is kept, if it is a kept one.
     pub fn kept_as(&self, ctx: &Ctx<I>) -> Option<Scope> {
         if self.session.is_some() || self.lineup(ctx).is_none() {
@@ -719,8 +759,6 @@ impl<I: Copy + PartialEq> Players<I> {
         Some(if self.kinds.iter().any(|k| k.0 == ctx.kind) { Scope::Kind } else { Scope::Every })
     }
 
-    // (For the Players page: stage 1 keeps what it will call.)
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Keep the players as they are here, for this kind of game or for every
     /// one; None: not kept (they stay until reModel closes, and what was kept
     /// for this game is dropped).
@@ -751,6 +789,52 @@ impl<I: Copy + PartialEq> Players<I> {
         self.dirty = true;
     }
 
+    // What the page lists.
+
+    /// Something is kept that applies to this game.
+    pub fn has_kept(&self, ctx: &Ctx<I>) -> bool {
+        self.every.is_some() || self.kinds.iter().any(|k| k.0 == ctx.kind)
+    }
+
+    /// A game started now would find none of its players whole, and so every
+    /// device would play ([`Players::begin_game`]).
+    pub fn would_fall_back(&self, ctx: &Ctx<I>) -> bool {
+        let n = ctx.players.min(MAX);
+        self.set_lineup(ctx).is_some_and(|l| !l[..n].iter().flatten().any(Player::whole))
+    }
+
+    /// The device last used on purpose.
+    pub fn last_used(&self) -> Option<Who<I>> {
+        self.recent.last().copied()
+    }
+
+    /// Whether `who` was used lately.
+    pub fn used_lately(&self, who: Who<I>) -> bool {
+        self.used.iter().any(|u| u.0 == who && u.1.elapsed() < LAMP)
+    }
+
+    /// The controllers that are here, in the order they came.
+    pub fn connected(&self) -> Vec<Device<I>> {
+        let device = |l: &Live<I>| Device {
+            id: l.id,
+            name: self.name_of(l),
+            model: l.key.name.clone(),
+            uuid: l.key.uuid.clone(),
+            detail: l.detail.clone(),
+            named: l.named,
+        };
+        self.live.iter().map(device).collect()
+    }
+
+    /// Its name; two of one name are "(1)" and "(2)".
+    fn name_of(&self, of: &Live<I>) -> String {
+        let same: Vec<I> = self.live.iter().filter(|l| l.key.name == of.key.name).map(|l| l.id).collect();
+        match same.iter().position(|&id| id == of.id) {
+            Some(i) if same.len() > 1 => format!("{} ({})", of.key.name, i + 1),
+            _ => of.key.name.clone(),
+        }
+    }
+
     // Lost and returned.
 
     /// The players of this game who have lost a device.
@@ -778,31 +862,44 @@ impl<I: Copy + PartialEq> Players<I> {
         Some(name)
     }
 
-    /// The name and a line of detail of player `p`'s devices.
+    /// The name and a line of detail of player `p`'s devices: the one that has
+    /// gone if one has, else the first, with what came with it.
     pub fn describe(&self, p: usize, ctx: &Ctx<I>) -> Option<(String, String)> {
         let player = self.lineup(ctx)?.get(p)?.as_ref()?;
         let gone = player.parts.iter().find(|part| !part.iter().any(Alt::here));
         let part = gone.or_else(|| player.parts.first())?;
         let alt = part.iter().find(|a| a.here()).or_else(|| part.first())?;
-        let (mut name, mut detail) = match &alt.ident {
-            Ident::Desk => ("Keyboard".to_string(), String::new()),
+        let name_of = |a: &Alt<I>| match &a.ident {
+            Ident::Desk => "Mouse and keyboard".to_string(),
             Ident::Pad(key) => {
-                let here = self.live.iter().find(|l| Some(l.id) == alt.id);
-                (key.name.clone(), here.map_or("Not connected".to_string(), |l| l.detail.clone()))
+                let here = self.live.iter().find(|l| Some(l.id) == a.id);
+                here.map_or_else(|| key.name.clone(), |l| self.name_of(l))
             }
         };
-        if gone.is_none() && player.parts.len() > 1 {
-            name = format!("{name} + {} more", player.parts.len() - 1);
-        }
-        if alt.ident == Ident::Desk {
-            detail.clear();
-        }
-        Some((name, detail))
+        let detail = match &alt.ident {
+            Ident::Desk => "One player has both".to_string(),
+            Ident::Pad(_) => {
+                let here = self.live.iter().find(|l| Some(l.id) == alt.id);
+                here.map_or("Not connected".to_string(), |l| l.detail.clone())
+            }
+        };
+        let with: Vec<String> = if gone.is_none() {
+            player.parts.iter().skip(1).filter_map(|part| part.first()).map(name_of).collect()
+        } else {
+            Vec::new()
+        };
+        let detail = if with.is_empty() { detail } else { format!("With {}", with.join(" and ")) };
+        Some((name_of(alt), detail))
     }
 
-    /// Whether player `p` is the mouse and keyboard's.
-    pub fn is_desk(&self, p: usize, ctx: &Ctx<I>) -> bool {
-        self.lineup(ctx).is_some() && self.plays(Who::Desk, ctx) == Some(p)
+    /// The controller of player `p`'s that is here, for its picture.
+    pub fn device_of(&self, p: usize, ctx: &Ctx<I>) -> Option<Who<I>> {
+        let player = self.lineup(ctx)?.get(p)?.as_ref()?;
+        let alt = player.parts.first()?.iter().find(|a| a.here()).or_else(|| player.parts.first()?.first())?;
+        match &alt.ident {
+            Ident::Desk => Some(Who::Desk),
+            Ident::Pad(_) => alt.id.map(Who::Pad),
+        }
     }
 
     /// Let the mouse and keyboard play, or not (`--link-keyboard off`). Not
@@ -860,17 +957,6 @@ impl<I: Copy + PartialEq> Players<I> {
             Some(Who::Pad(id)) => Some(id),
             _ => self.pads_of(0, ctx).first().copied(),
         }
-    }
-
-    /// The name and detail of the chosen controller, if it is connected.
-    pub fn describe_rumble(&self) -> Option<(String, String)> {
-        let id = self.rumble_pad()?;
-        self.live.iter().find(|l| l.id == id).map(|l| (l.key.name.clone(), l.detail.clone()))
-    }
-
-    pub fn rumble_lit(&self) -> bool {
-        let id = self.rumble_pad();
-        self.used.iter().any(|u| id.map(Who::Pad) == Some(u.0) && u.1.elapsed() < LAMP)
     }
 
     // The file.
@@ -974,8 +1060,6 @@ pub mod presses {
     pub const SHOULDERS: u32 = 1;
     pub const SPACE: u32 = 2;
     pub const START: u32 = 4;
-    // (For the Players page: stage 1 keeps what it will call.)
-    #[cfg_attr(not(test), allow(dead_code))]
     pub const CLICK: u32 = 3;
     /// Any one button (a wheel's, a gun's trigger): this plus its number.
     pub const BUTTON: u32 = 16;

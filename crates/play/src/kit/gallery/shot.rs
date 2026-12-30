@@ -252,7 +252,19 @@ fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     // A thread a size: the tests' build of this code is not optimised.
     let gpu = &gpu;
     std::thread::scope(|threads| {
-        let sizes: Vec<_> = SIZES.map(|size| threads.spawn(move || one_size(gpu, scenes, dir, size))).into();
+        // (KIT_SIZES=900x1600,1280x960 draws at those instead.)
+        let asked: Vec<(u32, u32)> = std::env::var("KIT_SIZES")
+            .ok()
+            .map(|v| {
+                v.split(',')
+                    .filter_map(|s| s.split_once('x'))
+                    .filter_map(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .collect()
+            })
+            .filter(|v: &Vec<_>| !v.is_empty())
+            .unwrap_or_else(|| SIZES.to_vec());
+        let sizes: Vec<_> =
+            asked.into_iter().map(|size| threads.spawn(move || one_size(gpu, scenes, dir, size))).collect();
         sizes.into_iter().try_fold(0, |n, t| Ok(n + t.join().map_err(|_| "a size failed to draw".to_string())??))
     })
 }

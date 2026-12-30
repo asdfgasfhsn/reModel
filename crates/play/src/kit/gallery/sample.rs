@@ -906,26 +906,13 @@ fn channel(picture: TextureId, art: bool, title: &str, busy: Option<f32>) -> Fro
     front(0, "3 of 96".into(), Body::Channel(Box::new(channel)))
 }
 
-/// The Players page as the screen itself says it, one to four seats, and the
-/// question a move asks.
+/// The Players page as the screen itself says it, in each state.
 fn players() -> Vec<Scene> {
-    let one = Some(("8BitDo Ultimate 2C", "Wireless · 80%"));
-    let two = Some(("Xbox Wireless Controller", "Wired"));
-    let keys = Some(("Keyboard", ""));
-    let scene = |name: &str, n: usize, held: &[Option<(&str, &str)>], moving: Option<usize>| {
-        let screen = crate::launcher::players_sample(n, held, moving);
+    let scene = |(name, screen): (&str, Screen)| {
         let mut s = scene(name, screen.layout);
         s.screen.over = screen.over;
         s.focus = Some(super::super::seats::go_id());
         s
     };
-    vec![
-        scene("players-1", 1, &[one], None),
-        scene("players-1-empty", 1, &[keys], None),
-        scene("players-2", 2, &[one, keys], None),
-        scene("players-2-waiting", 2, &[keys, None], None),
-        scene("players-3", 3, &[one, two, keys], None),
-        scene("players-4", 4, &[one, two, keys, None], None),
-        scene("players-move", 3, &[one, two, None], Some(0)),
-    ]
+    crate::launcher::players_samples().into_iter().map(scene).collect()
 }

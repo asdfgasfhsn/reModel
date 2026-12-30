@@ -53,6 +53,10 @@ pub struct State {
     pub figure: Option<super::DrawFigure>,
     /// The art of [`super::Kit::pad_drawing`].
     pub pad_art: Option<((crate::figure::Art, bool), egui::TextureHandle)>,
+    /// The Players page's pictures, by picture and whether printed.
+    pub seat_art: Vec<((super::spec::SeatPicture, bool), Option<egui::TextureHandle>)>,
+    /// How its cards stood when last drawn.
+    pub seat_places: super::seats::Places,
     pub focus: Focus,
     /// The overlay's own focus, so the page keeps its place beneath.
     pub over: Focus,

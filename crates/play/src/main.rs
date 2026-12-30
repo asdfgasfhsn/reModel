@@ -2526,7 +2526,6 @@ struct Play {
     /// The Players screen, while it is open (over the launcher or the menu), and the
     /// keys it names for the keyboard's line.
     players: Option<launcher::PlayersScreen>,
-    players_keys: String,
     /// The controls of the Players screen's game, as it was opened with.
     players_bindings: Option<romset::Bindings>,
     /// Real time that emulated frame 0 corresponds to.
@@ -5447,7 +5446,7 @@ impl Play {
                             at,
                         );
                         if let Some(done) = done {
-                            say_joined(screen, g.gamepad(ev.id).name(), done);
+                            say_joined(g.gamepad(ev.id).name(), done);
                         }
                         if all {
                             continue;
@@ -5528,7 +5527,7 @@ impl Play {
                 let done = players::wiring::screen_tick(screen, &mut self.shoulders, &mut self.who, &ctx, now);
                 for (id, done) in done {
                     let name = self.gilrs.as_ref().map_or_else(String::new, |g| g.gamepad(id).name().to_string());
-                    say_joined(screen, &name, done);
+                    say_joined(&name, done);
                 }
             }
             None => self.shoulders.clear(),
@@ -7756,7 +7755,7 @@ impl Play {
             look::set_scene(scene);
             let (menu, joy, splash) = (&mut self.menu, &mut self.joy, &mut self.splash);
             let stacked = link::stacked((g.config.width, g.config.height), self.values.link_layout);
-            let (players, held, keys_text) = (&mut self.players, &mut self.who, self.players_keys.as_str());
+            let (players, held, theirs) = (&mut self.players, &mut self.who, self.players_bindings.as_ref());
             let mut players_out = None;
             let mut values = system_values.clone().unwrap_or_else(|| self.values.clone());
             if system_mode {
@@ -7814,7 +7813,7 @@ impl Play {
                         ctx,
                         &navs,
                         held,
-                        &launcher::PlayersView { keys: keys_text, stacked, ctx: screen_seating.ctx() },
+                        &launcher::PlayersView { bindings: theirs, stacked, ctx: screen_seating.ctx() },
                     );
                     Vec::new()
                 } else {
@@ -8443,8 +8442,8 @@ impl Play {
             Some(s) if s.game.id == game.id => s.bindings.clone(),
             _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
         };
-        self.players_keys = cabinet::keys_summary(&bindings);
         self.players_bindings = Some(bindings);
+        self.who.end_setting();
         let pad_used = self.launcher.pad_used || self.menu.pad_used;
         self.players = Some(launcher::PlayersScreen::new(game, n, link.is_some(), goes, pad_used));
     }
@@ -8954,7 +8953,7 @@ impl Play {
         let start = &mut self.start;
         let joy = &mut self.joy;
         let stacked = link::stacked((size[0], size[1]), self.values.link_layout);
-        let (players, held, keys_text) = (&mut self.players, &mut self.who, self.players_keys.as_str());
+        let (players, held, theirs) = (&mut self.players, &mut self.who, self.players_bindings.as_ref());
         let mut players_out = None;
         let bindings = &mut self.launcher_bindings;
         let animating = launcher.animating() || running || progress.is_some() || self.preview.window.moving();
@@ -8988,7 +8987,7 @@ impl Play {
                     ctx,
                     &navs,
                     held,
-                    &launcher::PlayersView { keys: keys_text, stacked, ctx: screen_seating.ctx() },
+                    &launcher::PlayersView { bindings: theirs, stacked, ctx: screen_seating.ctx() },
                 );
                 Vec::new()
             } else {
@@ -9793,17 +9792,8 @@ fn known_players(gil: Option<&Gilrs>, joy: &joy::Joy) -> players::Players<gilrs:
 }
 
 /// Say on the Players screen (and in the log) what a controller's press did.
-fn say_joined(screen: &mut launcher::PlayersScreen, name: &str, done: launcher::PlayersPressed) {
-    match done {
-        launcher::PlayersPressed::Rumbles => {
-            println!("players       {name} rumbles in one-player games");
-            screen.note(format!("{name} gets the rumble"));
-        }
-        launcher::PlayersPressed::Player(p) => {
-            println!("players       {name} is player {}", p + 1);
-            screen.note(format!("{name} is player {}", p + 1));
-        }
-    }
+fn say_joined(name: &str, player: usize) {
+    println!("players       {name} is player {}", player + 1);
 }
 
 /// Where a pad event comes from: the player's own (scripted `--nav`), or a pad.
@@ -11101,7 +11091,6 @@ impl Play {
             cabinet: cabinet::Cabinet::default(),
             shoulders: Default::default(),
             players: None,
-            players_keys: String::new(),
             players_bindings: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),

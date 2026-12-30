@@ -123,7 +123,12 @@ pub fn load(art: Art) -> Option<egui::ColorImage> {
     if crate::look::printed() {
         return crate::art::decode(art.printed_bytes());
     }
-    let img = crate::art::decode(art.bytes())?;
+    black_to_clear(art.bytes())
+}
+
+/// A picture drawn on pure black, with the black see-through.
+fn black_to_clear(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let img = crate::art::decode(bytes)?;
     let pixels = img
         .pixels
         .iter()
@@ -133,6 +138,47 @@ pub fn load(art: Art) -> Option<egui::ColorImage> {
         })
         .collect();
     Some(egui::ColorImage { size: img.size, source_size: img.source_size, pixels })
+}
+
+/// The mouse and keyboard, for the Players page: a picture with no parts to
+/// point at. A printed look has none yet.
+pub const DESK: &[u8] = include_bytes!("../assets/controls/art-K.webp");
+/// Its part worth showing, as [`Art::crop`].
+pub const DESK_CROP: [f32; 4] = [0.05, 0.27, 0.95, 0.73];
+
+impl crate::kit::spec::SeatPicture {
+    /// The look has no picture of this.
+    pub fn missing(self) -> bool {
+        self == Self::Desk && crate::look::printed()
+    }
+
+    pub fn load(self) -> Option<egui::ColorImage> {
+        match self {
+            Self::Art(a) => load(a),
+            Self::Desk => (!self.missing()).then(|| black_to_clear(DESK)).flatten(),
+        }
+    }
+
+    /// The cropped part's texture coordinates.
+    pub fn uv(self) -> Rect {
+        let c = match self {
+            Self::Art(a) => a.crop(),
+            Self::Desk => DESK_CROP,
+        };
+        Rect::from_min_max(pos2(c[0], c[1]), pos2(c[2], c[3]))
+    }
+
+    /// The picture, fitted and centred in `area`.
+    pub fn fit(self, area: Rect) -> Rect {
+        let uv = self.uv();
+        let a = uv.width() * 1536.0 / (uv.height() * 1024.0);
+        let (w, h) = if area.width() / area.height() > a {
+            (area.height() * a, area.height())
+        } else {
+            (area.width(), area.width() / a)
+        };
+        Rect::from_center_size(area.center(), vec2(w, h))
+    }
 }
 
 /// A part of a wheel and pedals.

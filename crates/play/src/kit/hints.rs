@@ -113,16 +113,19 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         return out;
     }
     if let (Layout::Seats(v), None) = (layout, over) {
-        let what = match focused {
-            Focused::Button(label) => label,
-            _ => "Choose",
-        };
-        h.push(one(Press::Accept, what, Rank::Normal));
-        // (The shoulders move the chosen seat's player; of two they swap them.)
-        if v.seats.len() > 1 && v.seats.iter().any(|s| s.device.is_some()) {
-            let caps = if pad { ["LB", "RB"] } else { ["Q", "E"] };
-            let what = if v.seats.len() == 2 { "Swap sides" } else { "Move player" };
-            h.push(hint(caps.map(Cap::Key).to_vec(), what, None, Rank::Normal));
+        if v.joins {
+            let caps = if pad { vec![Cap::Key("LB"), Cap::Key("RB")] } else { vec![Cap::Key("Space")] };
+            h.push(hint(caps, "Join", None, Rank::Normal));
+        }
+        match focused {
+            Focused::Button(label) => h.push(one(Press::Accept, label, Rank::Normal)),
+            Focused::Row(Row { control: Control::Stepper { .. }, .. }) => {
+                h.push(hint(vec![Cap::Arrows], "Change", Some(Press::Right), Rank::Normal));
+            }
+            _ => h.push(one(Press::Accept, "Choose", Rank::Normal)),
+        }
+        if v.seats.iter().any(|s| !s.rows.is_empty()) {
+            h.push(hint(vec![Cap::UpDown], "Row", Some(Press::Down), Rank::Normal));
         }
         h.push(back("Back"));
         return out;

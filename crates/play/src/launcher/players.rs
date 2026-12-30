@@ -1,23 +1,26 @@
-//! The Players screen (docs/play.md, "Players"): who plays. A card for each
-//! player, where its picture or its side of the cabinet is, with its device (a
-//! lamp lights while that is used) and rows to move it, take it out or give
-//! the place to the keyboard; under them a line that says how many are in and
-//! the button that starts the game. A press on a controller joins (the player
-//! does that: [`PlayersScreen::pad_press`]); Space or J gives the keyboard a
-//! place. Q and E move the selected player one place over, X (Delete) takes
-//! them out.
+//! The Players page (docs/play.md, "Players"): who plays. Just you (one card
+//! with every device behind it), setting (press in the order you play), and
+//! the players set or kept (a card each, with what to swap, take out and
+//! keep). A press on a controller joins (the player does that:
+//! [`PlayersScreen::pad_press`]); Space or a click gives the mouse and
+//! keyboard a place.
 //!
-//! The screen is opened for the launcher's game page (a cabinet of two
-//! players, or Play together on one screen), from the game's settings over a
-//! running game and from the pause menu. Who plays is `players::Players`',
-//! which the screen only asks and tells; opening it moves nobody. It is drawn
-//! by the kit (`kit::seats`).
+//! The page is opened for the launcher's game page (a cabinet of two players,
+//! or Play together on one screen), from the game's settings over a running
+//! game and from the pause menu. Who plays is `players::Players`', which the
+//! page only asks and tells; opening it moves nobody. It is drawn by the kit
+//! (`kit::seats`).
 
 use super::*;
-use crate::kit::spec::{Layout, List, ListItem, Over, Row, Screen, SeatCard, SeatDevice, SeatsPage};
-use crate::kit::{seat_ink, Event, Input, Kit, Source};
-use crate::players::{self, presses, Ctx, Players, Who};
-use std::time::Duration;
+use crate::controls::{self, pad_style, PadStyle};
+use crate::figure::Art;
+use crate::kit::spec::{
+    Layout, List, ListItem, Over, Row, Screen, SeatCard, SeatDevice, SeatInfo, SeatPicture, SeatsPage,
+};
+use crate::kit::{seat_ink, seats as kit_seats, Event, Input, Kit, Source, Value};
+use crate::players::{self, presses, Ctx, Players, Scope, Who};
+use romset::bindings::Input as Bound;
+use romset::{Bindings, Cabinet, PadButton};
 
 /// What Start does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,18 +38,49 @@ pub enum Outcome {
     Back,
 }
 
-/// What the screen needs from the player each frame.
+/// What the page needs from the player each frame.
 pub struct PlayersView<'a, I> {
     /// The game, as `players::Players` is asked about it.
     pub ctx: Ctx<'a, I>,
-    /// The keyboard's keys in a few words ("Arrows, X V Z").
-    pub keys: &'a str,
+    /// The game's controls, for what a device does in it.
+    pub bindings: Option<&'a Bindings>,
     /// Two linked pictures stand one above the other.
     pub stacked: bool,
 }
 
 /// The seat colours: P1 cyan, P2 red, P3 yellow, P4 green.
 pub const SEAT_COLORS: [Color32; players::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
+
+/// The page's rows and choices, by id.
+const SET: &str = "set";
+const RUMBLE: &str = "rumble";
+const KEEP: &str = "keep";
+
+/// The kinds of cabinet, as a setup kept for one is called.
+fn kind_name(kind: Cabinet) -> &'static str {
+    match kind {
+        Cabinet::Driving => "Driving games",
+        Cabinet::Handlebar => "Handlebar games",
+        Cabinet::RideOn => "Ride-on games",
+        Cabinet::Gun => "Light gun games",
+        Cabinet::TwinStick => "Twin stick games",
+        Cabinet::StickAndButtons => "Arcade stick games",
+        Cabinet::FlightStick => "Flight games",
+        Cabinet::Special => "Other games",
+    }
+}
+
+/// A number of players or machines, as a sentence starts with it.
+fn count(n: usize) -> &'static str {
+    ["No", "One", "Two", "Three", "Four"][n.min(4)]
+}
+
+/// The pad style of a gamepad from its name and the vendor in its SDL UUID
+/// (the third two bytes, low byte first).
+fn style_of(name: &str, uuid: &str) -> PadStyle {
+    let vendor = uuid.get(8..12).and_then(|h| u16::from_str_radix(h, 16).ok()).map(u16::swap_bytes);
+    pad_style(name, vendor)
+}
 
 pub struct PlayersScreen {
     pub game: &'static romset::Game,
@@ -56,47 +90,8 @@ pub struct PlayersScreen {
     /// Machines (link play) rather than the sides of one cabinet.
     pub link: bool,
     pub goes: Goes,
-    /// The seat the shortcuts act on: the one whose rows had the focus last.
-    sel: usize,
-    /// The focus is on the start button, on no seat's row.
-    on_go: bool,
     /// The seat whose new place is being asked.
     moving: Option<usize>,
-    /// A line at the foot (who joined) and when it goes.
-    note: Option<(String, Instant)>,
-}
-
-/// What a pad's press did on the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pressed {
-    /// It is the controller that rumbles now.
-    Rumbles,
-    /// It plays as this player now.
-    Player(usize),
-}
-
-/// The one box of a one-player game: all it chooses is which controller
-/// rumbles (the chosen one; with none, or with it unplugged, the one in use).
-fn rumble_card<I: Copy + PartialEq>(seats: &Players<I>) -> SeatCard {
-    let device = seats.describe_rumble().map(|(name, detail)| SeatDevice {
-        name,
-        detail,
-        lit: seats.rumble_lit(),
-        pressed: ("This one is being pressed".into(), "Hold both shoulders on another to move the rumble".into()),
-    });
-    let rows = if seats.rumble_chosen() {
-        vec![Row::action(&row_id(0, "follow"), "Follow the controller in use", "", false)]
-    } else {
-        Vec::new()
-    };
-    SeatCard {
-        place: "Rumble".into(),
-        player: String::new(),
-        colour: seat_ink(0, SEAT_COLORS[0]),
-        device,
-        ask: ("The controller in use".into(), "Hold both shoulder buttons on one to keep the rumble there.".into()),
-        rows,
-    }
 }
 
 /// A row of seat `i`'s card.
@@ -110,34 +105,26 @@ fn row_of_seat(id: &str) -> Option<(usize, &str)> {
     Some((seat.parse().ok()?, what))
 }
 
+/// Where the page stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    JustYou,
+    Setting,
+    Set,
+}
+
 impl PlayersScreen {
     pub fn new(game: &'static romset::Game, n: usize, link: bool, goes: Goes, pad_used: bool) -> PlayersScreen {
         let mut kit = Kit::on_top();
         kit.set_source(if pad_used { Source::Pad } else { Source::Keys });
         // One press starts.
-        kit.focus(crate::kit::seats::GO);
-        PlayersScreen {
-            game,
-            kit,
-            n: n.clamp(1, players::MAX),
-            link,
-            goes,
-            sel: 0,
-            on_go: true,
-            moving: None,
-            note: None,
-        }
+        kit.focus(kit_seats::GO);
+        PlayersScreen { game, kit, n: n.clamp(1, players::MAX), link, goes, moving: None }
     }
 
-    /// Say something at the foot for a moment.
-    pub fn note(&mut self, text: impl Into<String>) {
-        self.note = Some((text.into(), Instant::now()));
-    }
-
-    /// A button press (`press`: which) on controller `id` while the screen is
-    /// up. With one player it chooses the controller that rumbles, and nobody's
-    /// place changes; else it joins. Some: the press did that (and is no move
-    /// on the screen), with what to say.
+    /// A press to join (`press`: which) on controller `id` while the page is
+    /// up. Just you takes none: there is nobody to join. Some: the player it
+    /// is now, and the press was no move on the page.
     pub fn pad_press<I: Copy + PartialEq>(
         &mut self,
         id: I,
@@ -145,16 +132,23 @@ impl PlayersScreen {
         seats: &mut Players<I>,
         ctx: &Ctx<I>,
         now: Instant,
-    ) -> Option<Pressed> {
-        let done = if self.n == 1 {
-            seats.choose_rumble(id).then_some(Pressed::Rumbles)
-        } else {
-            seats.join(Who::Pad(id), press, ctx, now).map(Pressed::Player)
-        };
+    ) -> Option<usize> {
+        if !seats.setting() && !seats.is_set(ctx) {
+            return None;
+        }
+        let done = seats.join(Who::Pad(id), press, ctx, now);
         if done.is_some() {
             seats.press(Who::Pad(id), now);
         }
         done
+    }
+
+    fn state<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> State {
+        match () {
+            _ if seats.setting() => State::Setting,
+            _ if seats.is_set(ctx) => State::Set,
+            _ => State::JustYou,
+        }
     }
 
     /// What the machines are called: cars in a racing game.
@@ -169,7 +163,7 @@ impl PlayersScreen {
     /// Where seat `i` plays: the side of the cabinet, or where its machine's picture is.
     fn place(&self, i: usize, stacked: bool) -> &'static str {
         match (self.link, self.n, i) {
-            (_, 1, _) => "Rumble",
+            (_, 1, _) => "",
             (false, _, 0) => "Left side",
             (false, ..) => "Right side",
             (true, 2, 0) if stacked => "Top",
@@ -183,46 +177,86 @@ impl PlayersScreen {
         }
     }
 
-    fn lead(&self) -> String {
-        let n = ["No", "One", "Two", "Three", "Four"][self.n];
-        match (self.link, self.n) {
-            (false, 1) => "One player. Choose which controller rumbles.".to_string(),
-            (false, _) => format!("One cabinet, {} players.", n.to_lowercase()),
-            (true, _) => format!("{n} {}s on this screen. Each player has their own.", self.noun()),
+    /// The players that are in.
+    fn taken<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> Vec<usize> {
+        (0..self.n).filter(|&p| seats.describe(p, ctx).is_some()).collect()
+    }
+
+    /// The mouse and keyboard may still take a place.
+    fn desk_waits<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> bool {
+        self.state(seats, ctx) != State::JustYou && seats.desk_on() && seats.seat(Who::Desk, ctx).is_none()
+    }
+
+    fn lead<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> String {
+        match self.state(seats, ctx) {
+            State::Setting => "Press in the order you want to play.".into(),
+            State::JustYou => {
+                let devices = if seats.desk_on() { "Every device" } else { "Every controller" };
+                let first = format!("Just you. {devices} here plays as player 1");
+                match () {
+                    _ if seats.has_kept(ctx) => format!("{first}. The kept setup is not in use just now."),
+                    _ if self.link => format!("{first}; the other {}s have nobody at them.", self.noun()),
+                    _ => format!("{first}, and the one you touched last is in charge."),
+                }
+            }
+            State::Set => {
+                let who = if self.link {
+                    format!("{} {}s on this screen", count(self.n), self.noun())
+                } else {
+                    let k = self.taken(seats, ctx).len();
+                    format!("{} player{}", count(k), if k == 1 { "" } else { "s" })
+                };
+                let kept = match seats.kept_as(ctx) {
+                    Some(Scope::Kind) => format!("kept for {}", kind_name(ctx.kind).to_lowercase()),
+                    Some(Scope::Every) => "kept for every game".into(),
+                    None => "until reModel closes".into(),
+                };
+                let missing = seats.missing(ctx);
+                let then = match missing.first() {
+                    _ if seats.would_fall_back(ctx) => {
+                        return format!(
+                            "{who}, {kept}. None of their devices is connected, so a game started now has \
+                             every device as player 1."
+                        )
+                    }
+                    Some(p) => format!("Player {}'s device is not connected.", p + 1),
+                    None => "Nothing else can take over the game.".into(),
+                };
+                format!("{who}, {kept}. {then}")
+            }
         }
     }
 
-    /// The player the mouse and keyboard are, if they are set.
-    fn keyboard_at<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> Option<usize> {
-        (0..self.n).find(|&p| seats.is_desk(p, ctx))
-    }
-
-    fn taken<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> usize {
-        (0..self.n).filter(|&p| seats.describe(p, ctx).is_some()).count()
-    }
-
-    /// The foot's line for who is in, and the button's label.
-    fn status<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> (String, String) {
+    /// The foot's line (none where the choice to keep stands there).
+    fn status<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> String {
         let (n, taken) = (self.n, self.taken(seats, ctx));
-        let line = if n == 1 {
-            "Every controller and the keyboard still play.".to_string()
-        } else if taken >= n {
-            "Everyone is in.".to_string()
-        } else if taken == 0 {
-            "Nobody is set: the keyboard and every controller play player 1.".to_string()
-        } else if self.link {
-            format!("{taken} of {n} seats taken. An empty seat's {} stays on the grid.", self.noun())
-        } else {
-            let empty = if seats.describe(0, ctx).is_none() { "left" } else { "right" };
-            format!("{taken} of {n} seats taken. Nobody plays the {empty} side.")
-        };
-        let label = match &self.goes {
-            Goes::Play(_) => "Play".to_string(),
-            Goes::Link(..) if taken == 0 => "Start".to_string(),
-            Goes::Link(..) => format!("Start, {taken} player{}", if taken == 1 { "" } else { "s" }),
-            Goes::Done => "Done".to_string(),
-        };
-        (line, label)
+        match self.state(seats, ctx) {
+            State::JustYou if n > 1 => "Nothing needs setting. Set who plays when someone joins you.".into(),
+            State::JustYou => "Nothing needs setting.".into(),
+            State::Set => String::new(),
+            State::Setting => match taken.len() {
+                0 => "Nobody in yet. Done now is just you.".into(),
+                k if k == n => "Everyone is in.".into(),
+                1 => format!("1 of {n} in. Done now leaves player {} playing alone.", taken[0] + 1),
+                k if self.link => format!("{k} of {n} in. An empty seat's {} stays on the grid.", self.noun()),
+                k => format!("{k} of {n} in."),
+            },
+        }
+    }
+
+    /// The foot's button: what starts, or ends setting.
+    fn button<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> String {
+        let state = self.state(seats, ctx);
+        match &self.goes {
+            _ if state == State::Setting => "Done".into(),
+            Goes::Play(_) => "Play".into(),
+            Goes::Link(..) if state == State::JustYou => "Start".into(),
+            Goes::Link(..) => match self.taken(seats, ctx).len() {
+                1 => "Start, 1 player".into(),
+                k => format!("Start, {k} players"),
+            },
+            Goes::Done => "Done".into(),
+        }
     }
 
     /// The places seat `from` can move to.
@@ -230,68 +264,280 @@ impl PlayersScreen {
         (0..self.n).filter(|&i| i != from).collect()
     }
 
-    fn card<I: Copy + PartialEq>(&self, i: usize, seats: &Players<I>, view: &PlayersView<I>) -> SeatCard {
-        if self.n == 1 {
-            return rumble_card(seats);
-        }
-        let held = seats.describe(i, &view.ctx);
-        let keys = seats.is_desk(i, &view.ctx);
-        let device = held.clone().map(|(name, detail)| SeatDevice {
-            name,
-            detail: if keys { view.keys.to_string() } else { detail },
-            lit: seats.lit(i, &view.ctx),
-            pressed: if self.n > 2 {
-                ("Being pressed".into(), "Press to find it".into())
-            } else {
-                ("This one is being pressed".into(), "Press a button to find it".into())
-            },
-        });
-        let ask = if self.game.cabinet == romset::Cabinet::Gun && self.n <= 2 {
-            ("Pull the trigger".to_string(), "Or hold Start, or both shoulders, or press Space.".to_string())
-        } else if self.n > 2 {
-            ("Hold both".to_string(), "shoulder buttons".to_string())
+    /// The picture of a gamepad or named device that is `model`.
+    fn art(&self, model: &str, uuid: &str, named: bool) -> Option<SeatPicture> {
+        let art = if named {
+            match self.game.cabinet {
+                Cabinet::Gun => Art::Gun,
+                Cabinet::Driving | Cabinet::Handlebar => Art::Wheel,
+                Cabinet::TwinStick => Art::Twin,
+                Cabinet::StickAndButtons => Art::Arcade,
+                Cabinet::RideOn | Cabinet::FlightStick | Cabinet::Special => return None,
+            }
         } else {
-            ("Hold both shoulder buttons".to_string(), "on a controller, or press Space.".to_string())
+            Art::pad(style_of(model, uuid))
         };
-        let row = |what: &str, name: &str| Row::action(&row_id(i, what), name, "", false);
-        let mut rows = Vec::new();
-        if held.is_some() {
-            let to = match self.n {
-                2 => {
-                    let place = self.place(1 - i, view.stacked);
-                    let at = if self.link { "" } else { "the " };
-                    format!("Move to {at}{}", place.to_lowercase())
+        Some(SeatPicture::Art(art))
+    }
+
+    /// What a device does in this game, in a line.
+    fn about<I: Copy + PartialEq>(&self, who: Who<I>, seats: &Players<I>, bindings: Option<&Bindings>) -> String {
+        let Some(b) = bindings else { return String::new() };
+        let c = b.controls();
+        let of = |name: &str| c.buttons.iter().position(|x| x.name == name).map_or(&[][..], |i| b.button(i));
+        let gun = !c.guns.is_empty();
+        match who {
+            Who::Desk => {
+                let key = |name| of(name).iter().find(|i| matches!(i, Bound::Key(_))).map(Bound::text);
+                let play = if gun { "Mouse aims and fires".to_string() } else { crate::cabinet::keys_summary(b) };
+                let start = key("start").map(|k| format!("{k} starts"));
+                let coin = key("coin1").map(|k| format!("{k} adds a coin"));
+                let system: Vec<String> = start.into_iter().chain(coin).collect();
+                [play, system.join(", ")].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("; ") + "."
+            }
+            Who::Pad(id) => {
+                let Some(d) = seats.connected().into_iter().find(|d| d.id == id && !d.named) else {
+                    return String::new();
+                };
+                let style = style_of(&d.model, &d.uuid);
+                let pad = |inputs: &[Bound]| {
+                    inputs.iter().find_map(|i| match i {
+                        Bound::Pad(p) => Some(style.name(*p)),
+                        _ => None,
+                    })
+                };
+                let mut says = Vec::new();
+                if gun {
+                    says.push("A stick aims".to_string());
+                    says.extend(pad(b.pad_fire()).map(|p| format!("{p} fires")));
                 }
-                _ => "Move…".to_string(),
-            };
-            rows.push(row("move", &to));
-            rows.push(row("leave", "Leave this seat"));
-        } else if seats.desk_on() {
-            rows.push(row("keys", "Use the keyboard here"));
-        }
-        SeatCard {
-            place: self.place(i, view.stacked).to_string(),
-            player: format!("Player {}", i + 1),
-            colour: seat_ink(i, SEAT_COLORS[i]),
-            device,
-            ask,
-            rows,
+                says.extend(pad(of("start")).map(|p| format!("{p} starts")));
+                if !gun {
+                    says.extend(pad(of("coin1")).map(|p| format!("{p} adds a coin")));
+                }
+                if says.is_empty() {
+                    String::new()
+                } else {
+                    says.join(", ") + "."
+                }
+            }
         }
     }
 
+    /// The one card of just you: the device in charge, and behind it the rest.
+    fn just_you<I: Copy + PartialEq>(&self, seats: &Players<I>) -> SeatCard {
+        let pads = seats.connected();
+        let desk = seats.desk_on();
+        let used = seats.last_used().filter(|w| match w {
+            Who::Desk => desk,
+            Who::Pad(id) => pads.iter().any(|d| d.id == *id),
+        });
+        // Before anything is used: the only gamepad, else the mouse and keyboard.
+        let main = used.unwrap_or_else(|| match (pads.len(), pads.first()) {
+            (n, Some(d)) if n == 1 || !desk => Who::Pad(d.id),
+            _ => Who::Desk,
+        });
+        let pressed = match used {
+            Some(_) => ("In charge: you touched it last".into(), String::new()),
+            None => (String::new(), String::new()),
+        };
+        let of = |id: I| pads.iter().find(|d| d.id == id);
+        let (name, detail, picture) = match main {
+            Who::Desk => ("Mouse and keyboard".to_string(), String::new(), Some(SeatPicture::Desk)),
+            Who::Pad(id) => of(id).map_or_else(Default::default, |d| {
+                (d.name.clone(), d.detail.clone(), self.art(&d.model, &d.uuid, d.named))
+            }),
+        };
+        let line = |name: &str, value: &str, who: Who<I>| SeatInfo {
+            name: name.into(),
+            value: value.into(),
+            lit: Some(seats.used_lately(who)),
+        };
+        let mut info = Vec::new();
+        if desk && main != Who::Desk {
+            info.push(line("Mouse", "Move it to take over", Who::Desk));
+            info.push(line("Keyboard", "Press a key to take over", Who::Desk));
+        }
+        let rest = pads.iter().filter(|d| main != Who::Pad(d.id));
+        info.extend(rest.map(|d| line(&d.name, "Press a button to take over", Who::Pad(d.id))));
+        let mut rows = Vec::new();
+        // One player: which controller rumbles, the one in use or one kept to.
+        if self.n == 1 && (!pads.is_empty() || seats.rumble_chosen()) {
+            let mut choices = vec!["The controller in use"];
+            choices.extend(pads.iter().map(|d| d.name.as_str()));
+            let chosen = seats.rumble_pad().and_then(|id| pads.iter().position(|d| d.id == id));
+            let at = match chosen {
+                Some(i) => i + 1,
+                None if seats.rumble_chosen() => {
+                    choices.push("One that is not connected");
+                    choices.len() - 1
+                }
+                None => 0,
+            };
+            rows.push(Row::stepper(RUMBLE, "Rumble", &choices, at));
+        }
+        let why = if self.n == 1 { "To keep to one device" } else { "For a second player, or to keep to one device" };
+        rows.push(Row::link(SET, "Set who plays", why));
+        SeatCard {
+            player: "Player 1".into(),
+            place: "Just you".into(),
+            colour: seat_ink(0, SEAT_COLORS[0]),
+            device: Some(SeatDevice { name, detail, lit: true, pressed }),
+            picture,
+            info_heading: if info.is_empty() { String::new() } else { "Also player 1".into() },
+            info,
+            rows,
+            ..SeatCard::default()
+        }
+    }
+
+    /// How each kind of device joins, for an empty seat.
+    fn ways<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> (Vec<SeatInfo>, String) {
+        let pad = controls::pad_in_use();
+        let shoulders =
+            format!("Hold {} and {}", pad.name(PadButton::LeftShoulder), pad.name(PadButton::RightShoulder));
+        let line = |name: &str, value: &str| SeatInfo { name: name.into(), value: value.into(), lit: None };
+        let mut ways = vec![line("Controller", &format!("{shoulders} together"))];
+        let mut short = vec![shoulders];
+        if self.desk_waits(seats, ctx) {
+            ways.push(line("Keyboard", "Press Space"));
+            ways.push(line("Mouse", "Click"));
+            short.push("press Space".into());
+            short.push("or click".into());
+        }
+        match self.game.cabinet {
+            Cabinet::Gun => ways.push(line("Light gun", "Pull the trigger, or hold Start")),
+            Cabinet::Driving | Cabinet::Handlebar => ways.push(line("Wheel", "A button or paddle on it")),
+            _ => {}
+        }
+        (ways, short.join(", ") + ".")
+    }
+
+    /// The card of player `i` while setting, or set.
+    fn card<I: Copy + PartialEq>(&self, i: usize, seats: &Players<I>, view: &PlayersView<I>) -> SeatCard {
+        let at = &view.ctx;
+        let setting = seats.setting();
+        let mut card = SeatCard {
+            player: format!("Player {}", i + 1),
+            place: self.place(i, view.stacked).to_string(),
+            colour: seat_ink(i, SEAT_COLORS[i]),
+            ..SeatCard::default()
+        };
+        let Some((name, detail)) = seats.describe(i, at) else {
+            let (info, short) = self.ways(seats, at);
+            card.ask = ("Press to join".into(), short);
+            card.about = "The press only joins: it does nothing else.".into();
+            card.info = info;
+            return card;
+        };
+        let who = seats.device_of(i, at);
+        let desk = who == Some(Who::Desk);
+        card.picture = match who {
+            Some(Who::Desk) => Some(SeatPicture::Desk),
+            Some(Who::Pad(id)) => {
+                seats.connected().iter().find(|d| d.id == id).and_then(|d| self.art(&d.model, &d.uuid, d.named))
+            }
+            // (Gone: by the name it was known by.)
+            None => self.art(&name, "", false),
+        };
+        let words = match (desk, self.n > 2) {
+            (true, false) => ("This one is being used", "Move or press to find it"),
+            (false, false) => ("This one is being pressed", "Press a button to find it"),
+            (true, true) => ("Being used", "Press to find it"),
+            (false, true) => ("Being pressed", "Press to find it"),
+        };
+        let pressed = (words.0.to_string(), words.1.to_string());
+        card.device = Some(SeatDevice { name, detail, lit: seats.lit(i, at), pressed });
+        if let Some(who) = who {
+            card.about = self.about(who, seats, view.bindings);
+        }
+        let row = |what: &str, name: &str| Row::action(&row_id(i, what), name, "", false);
+        if !setting {
+            if self.n == 2 {
+                let other = 2 - i;
+                let how = if seats.describe(1 - i, at).is_some() { "Swap with" } else { "Move to" };
+                card.rows.push(row("move", &format!("{how} player {other}")));
+            } else if self.n > 2 {
+                card.rows.push(row("move", "Move\u{2026}"));
+            }
+        }
+        card.rows.push(row("leave", "Take out"));
+        // (The way back to just you stands on the first player's card.)
+        if !setting && self.taken(seats, at).first() == Some(&i) {
+            card.rows.push(row("alone", "Back to just you"));
+        }
+        card
+    }
+
+    /// The devices that are in no card, and what they do meanwhile.
+    fn strip<I: Copy + PartialEq>(&self, seats: &Players<I>, ctx: &Ctx<I>) -> (String, Vec<(String, String)>) {
+        let setting = seats.setting();
+        let mut out = Vec::new();
+        let idle = |plays: &str| format!("{plays} the menus, not the game");
+        if seats.desk_on() && seats.seat(Who::Desk, ctx).is_none() {
+            let state = if setting { "One player has both".into() } else { idle("Work") };
+            out.push(("Mouse and keyboard".to_string(), state));
+        }
+        for d in seats.connected() {
+            if seats.seat(Who::Pad(d.id), ctx).is_none() {
+                out.push((d.name, if setting { d.detail } else { idle("Works") }));
+            }
+        }
+        // (With nobody in, everything would read as player 1: all are listed.)
+        if setting && !seats.is_set(ctx) {
+            out.clear();
+            if seats.desk_on() {
+                out.push(("Mouse and keyboard".into(), "One player has both".into()));
+            }
+            out.extend(seats.connected().into_iter().map(|d| (d.name, d.detail)));
+        }
+        let title = if setting { "Not in yet" } else { "Not playing" };
+        (title.into(), out)
+    }
+
     fn screen<I: Copy + PartialEq>(&self, seats: &Players<I>, view: &PlayersView<I>) -> Screen {
-        let (status, button) = self.status(seats, &view.ctx);
-        let status = self.note.as_ref().map_or(status, |n| n.0.clone());
+        let at = &view.ctx;
+        let state = self.state(seats, at);
+        let cards = match state {
+            State::JustYou => vec![self.just_you(seats)],
+            _ => (0..self.n).map(|i| self.card(i, seats, view)).collect(),
+        };
+        let (strip_title, strip) = match state {
+            State::JustYou => Default::default(),
+            _ => self.strip(seats, at),
+        };
+        let keep = (state == State::Set).then(|| {
+            let kinds = kind_name(at.kind);
+            let on = match seats.kept_as(at) {
+                None => 0,
+                Some(Scope::Kind) => 1,
+                Some(Scope::Every) => 2,
+            };
+            Row::stepper(KEEP, "Keep this setup", &["Not kept", kinds, "Every game"], on)
+        });
+        let second = match state {
+            State::JustYou => None,
+            State::Setting => Some("Start again".to_string()),
+            State::Set => Some("Set again".to_string()),
+        };
         let page = SeatsPage {
             who: self.game.title.to_string(),
-            lead: self.lead(),
-            seats: (0..self.n).map(|i| self.card(i, seats, view)).collect(),
-            status,
-            button,
+            lead: self.lead(seats, at),
+            joins: state == State::Setting,
+            seats: cards,
+            strip_title,
+            strip,
+            status: self.status(seats, at),
+            keep,
+            second,
+            button: self.button(seats, at),
         };
         let over = self.moving.map(|from| {
             let items = self.others(from).into_iter().map(|i| {
-                let there = seats.describe(i, &view.ctx).map_or("empty".to_string(), |d| format!("swap with {}", d.0));
+                let there = match seats.describe(i, at) {
+                    Some(_) => format!("swap with player {}", i + 1),
+                    None => "empty".to_string(),
+                };
                 ListItem::choice(self.place(i, view.stacked), &there, false)
             });
             Over::List(List { title: "Move to".into(), items: items.collect(), ..List::default() })
@@ -301,55 +547,54 @@ impl PlayersScreen {
 
     fn move_to<I: Copy + PartialEq>(&mut self, from: usize, to: usize, seats: &mut Players<I>, ctx: &Ctx<I>) {
         if seats.describe(from, ctx).is_some() && seats.swap(from, to, ctx) {
-            let name = seats.describe(to, ctx).map_or(String::new(), |d| d.0);
-            self.sel = to;
-            // (On the start button it stays there: A still starts.)
-            if !self.on_go {
-                self.kit.focus(&row_id(to, "move"));
-            }
-            self.note(format!("{name} is now player {}", to + 1));
+            self.kit.focus(&row_id(to, "move"));
         }
     }
 
-    /// One player: the rumble follows whichever controller is in use again.
-    fn follow<I: Copy + PartialEq>(&mut self, seats: &mut Players<I>) {
-        if seats.rumble_chosen() {
-            seats.clear_rumble();
-            self.kit.focus(crate::kit::seats::GO);
-        }
-    }
-
-    fn leave<I: Copy + PartialEq>(&mut self, i: usize, seats: &mut Players<I>, ctx: &Ctx<I>) {
-        if self.n == 1 {
-            return self.follow(seats);
-        }
-        if let Some((name, _)) = seats.describe(i, ctx) {
-            seats.take_out(i, ctx);
-            self.sel = i;
-            self.kit.focus(&row_id(i, "keys"));
-            self.note(format!("{name} left player {}'s seat", i + 1));
-        }
-    }
-
-    /// Give place `i` to the keyboard, from wherever it is.
-    fn keyboard_to<I: Copy + PartialEq>(&mut self, i: usize, seats: &mut Players<I>, ctx: &Ctx<I>) {
-        let at = self.keyboard_at(seats, ctx).or_else(|| seats.join(Who::Desk, presses::SPACE, ctx, Instant::now()));
-        if at.is_some_and(|at| at == i || seats.swap(at, i, ctx)) {
-            self.sel = i;
-            self.kit.focus(&row_id(i, "leave"));
-            self.note(format!("Keyboard is player {}", i + 1));
+    /// Space or a click: the mouse and keyboard take a place.
+    fn desk_joins<I: Copy + PartialEq>(&mut self, press: u32, seats: &mut Players<I>, ctx: &Ctx<I>) {
+        if self.desk_waits(seats, ctx) && seats.join(Who::Desk, press, ctx, Instant::now()).is_some() {
+            self.kit.focus(kit_seats::GO);
         }
     }
 
     fn apply<I: Copy + PartialEq>(&mut self, event: Event, seats: &mut Players<I>, ctx: &Ctx<I>) -> Option<Outcome> {
+        // What leaves the focus without its row hands it to the button.
+        let mut done = false;
         match event {
-            Event::Activate(id) => match row_of_seat(&id) {
-                Some((i, "move")) if self.n == 2 => self.move_to(i, 1 - i, seats, ctx),
-                Some((i, "move")) => self.moving = Some(i),
-                Some((i, "leave")) => self.leave(i, seats, ctx),
-                Some((i, "keys")) => self.keyboard_to(i, seats, ctx),
-                Some((_, "follow")) => self.follow(seats),
+            Event::Activate(id) => match (id.as_str(), row_of_seat(&id)) {
+                (SET, _) => {
+                    seats.start_setting();
+                    done = true;
+                }
+                (kit_seats::PAGE, _) => self.desk_joins(presses::CLICK, seats, ctx),
+                (_, Some((i, "move"))) if self.n == 2 => self.move_to(i, 1 - i, seats, ctx),
+                (_, Some((i, "move"))) => self.moving = Some(i),
+                (_, Some((i, "leave"))) => {
+                    seats.take_out(i, ctx);
+                    done = true;
+                }
+                (_, Some((_, "alone"))) => {
+                    seats.start_again();
+                    done = true;
+                }
                 _ => {}
+            },
+            Event::Set(id, Value::Index(k)) if id == KEEP => {
+                let to = match k {
+                    0 => None,
+                    1 => Some(Scope::Kind),
+                    _ => Some(Scope::Every),
+                };
+                seats.keep(to, ctx);
+            }
+            Event::Set(id, Value::Index(k)) if id == RUMBLE => match k.checked_sub(1) {
+                None => seats.clear_rumble(),
+                Some(k) => {
+                    if let Some(d) = seats.connected().get(k) {
+                        seats.choose_rumble(d.id);
+                    }
+                }
             },
             Event::Choose(k) => {
                 if let Some(from) = self.moving.take() {
@@ -359,16 +604,34 @@ impl PlayersScreen {
                 }
             }
             Event::Close => self.moving = None,
+            Event::Button(1) => {
+                // Start again, or Set again: the same.
+                seats.start_setting();
+                done = true;
+            }
+            Event::Button(_) if seats.setting() => {
+                seats.end_setting();
+                done = true;
+            }
             Event::Button(_) => return Some(Outcome::Go(self.goes.clone())),
-            Event::Back => return Some(Outcome::Back),
+            Event::Back => {
+                if seats.cancel_setting() {
+                    done = true;
+                } else {
+                    return Some(Outcome::Back);
+                }
+            }
             _ => {}
+        }
+        if done {
+            self.kit.focus(kit_seats::GO);
         }
         None
     }
 
-    /// Draw the screen over everything and act on the input: `navs` are the pad's, the
-    /// keyboard's are read from `ctx`, and taken: what is under the screen gets none.
-    /// The outcome, once it has one.
+    /// Draw the page over everything and act on the input: `navs` are the pad's,
+    /// the keyboard's are read from `ctx`, and taken: what is under the page
+    /// gets none. The outcome, once it has one.
     pub fn ui<I: Copy + PartialEq>(
         &mut self,
         ctx: &egui::Context,
@@ -377,54 +640,21 @@ impl PlayersScreen {
         view: &PlayersView<I>,
     ) -> Option<Outcome> {
         let at = &view.ctx;
-        // The shortcuts: not while a place is being asked.
-        let none = egui::Modifiers::NONE;
-        let (q, e, delete, join) = ctx.input_mut(|i| {
-            (
-                i.consume_key(none, egui::Key::Q),
-                i.consume_key(none, egui::Key::E),
-                i.consume_key(none, egui::Key::Delete),
-                i.consume_key(none, egui::Key::J),
-            )
-        });
-        // Space joins too, while the keyboard has no place; after that it
-        // presses what is focused.
-        let unseated = self.n > 1 && self.keyboard_at(seats, at).is_none();
-        let space = unseated && ctx.input_mut(|i| i.consume_key(none, egui::Key::Space));
-        let join = join || space;
+        // Space joins while the mouse and keyboard have no place; after that
+        // it presses what is focused.
+        let space = self.moving.is_none()
+            && self.desk_waits(seats, at)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space));
         // The lamps: a keyboard key lights the keyboard's.
         let typed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
-        if typed || q || e || delete || join {
+        if typed || space {
             seats.press(Who::Desk, Instant::now());
         }
-        if self.moving.is_none() {
-            let step = |d: isize| navs.contains(if d < 0 { &Nav::PrevGroup } else { &Nav::NextGroup });
-            for d in [-1isize, 1] {
-                if step(d) || (d < 0 && q) || (d > 0 && e) {
-                    // Of two seats either button swaps them, whichever is chosen.
-                    if self.n == 2 {
-                        let from = if seats.describe(self.sel, at).is_some() { self.sel } else { 1 - self.sel };
-                        self.move_to(from, 1 - from, seats, at);
-                    } else if let Some(to) = self.sel.checked_add_signed(d) {
-                        self.move_to(self.sel, to, seats, at);
-                    }
-                }
-            }
-            if delete || navs.contains(&Nav::Saves) {
-                self.leave(self.sel, seats, at);
-            }
-            if join && self.n > 1 && self.keyboard_at(seats, at).is_none() {
-                let free = |i: &usize| seats.describe(*i, at).is_none();
-                if let Some(to) = Some(self.sel).filter(free).or_else(|| (0..self.n).find(free)) {
-                    self.keyboard_to(to, seats, at);
-                }
-            }
-        }
-        if self.note.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_millis(3500)) {
-            self.note = None;
+        if space {
+            self.desk_joins(presses::SPACE, seats, at);
         }
         let screen = self.screen(seats, view);
-        // (Y is Continue elsewhere: it does nothing here.)
+        // (The shoulders join, and X and Y are other pages': none moves here.)
         let taken = [Nav::PrevGroup, Nav::NextGroup, Nav::Saves, Nav::Continue];
         let pad: Vec<(Nav, bool)> = navs.iter().filter(|n| !taken.contains(n)).map(|&n| (n, false)).collect();
         if pad.is_empty() && navs.iter().any(|n| taken.contains(n)) {
@@ -432,18 +662,12 @@ impl PlayersScreen {
         }
         let events = self.kit.show(ctx, &screen, &Input { pad: &pad, ..Input::default() }).events;
         ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. })));
-        let row = self.kit.focused_row(&screen).and_then(row_of_seat).map(|r| r.0);
-        self.on_go = row.is_none();
-        self.sel = row.unwrap_or(self.sel);
-        let lit = if self.n == 1 { seats.rumble_lit() } else { (0..self.n).any(|i| seats.lit(i, at)) };
-        if lit {
+        if (0..self.n).any(|i| seats.lit(i, at)) || seats.last_used().is_some_and(|w| seats.used_lately(w)) {
             ctx.request_repaint_after(players::LAMP);
-        }
-        if self.note.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(500));
         }
         for event in events {
             if let Some(out) = self.apply(event, seats, at) {
+                seats.end_setting();
                 return Some(out);
             }
         }
@@ -451,76 +675,94 @@ impl PlayersScreen {
     }
 }
 
-/// What the tests ask about a screen of `n` players of `game`.
+/// The page for the gallery, as it says it itself, in each of its states:
+/// made-up devices, long names, and two of one model.
 #[cfg(test)]
-fn ctx_of(game: &romset::Game, n: usize) -> Ctx<'static, u32> {
-    Ctx { kind: game.cabinet, players: n, rigs: &[], claimed: &[], applies: true }
-}
-
-/// Connect controller `id` to `seats`.
-#[cfg(test)]
-fn plug(seats: &mut Players<u32>, id: u32, name: &str, detail: &str) {
-    let key = players::PadKey { name: name.to_string(), uuid: format!("u{id}"), serial: None, place: None };
-    seats.sight(id, key, detail.to_string(), false);
-}
-
-/// The screen for the gallery, as it says it itself: `n` places holding
-/// `holders` (None: empty; "Keyboard": the keyboard), made-up controllers.
-#[cfg(test)]
-pub fn sample(n: usize, holders: &[Option<(&str, &str)>], moving: Option<usize>) -> Screen {
-    let link = n > 2;
-    let game = romset::games::find(if link { "daytona" } else { "vf2" }).unwrap();
-    let goes = match (n, link) {
-        (1, _) => Goes::Done,
-        (_, true) => Goes::Link(game.id.into(), n),
-        _ => Goes::Play(game.id.into()),
-    };
-    let mut s = PlayersScreen::new(game, n, link, goes, true);
-    s.moving = moving;
-    let mut seats = Players::<u32>::default();
-    let ctx = ctx_of(game, n);
-    // (Each joins the lowest free place, then moves to its own.)
-    for (i, holder) in holders.iter().enumerate().rev() {
-        let who = match holder {
-            Some(("Keyboard", _)) => Who::Desk,
-            Some((name, detail)) => {
-                plug(&mut seats, i as u32, name, detail);
-                if n == 1 {
-                    seats.choose_rumble(i as u32);
-                    seats.press(Who::Pad(i as u32), Instant::now());
-                    continue;
-                }
-                Who::Pad(i as u32)
-            }
-            None => continue,
+pub fn samples() -> Vec<(&'static str, Screen)> {
+    use crate::players::PadKey;
+    const LONG: &str = "8BitDo Ultimate 2C Wireless Controller for Windows and Android";
+    const XBOX: &str = "Xbox Wireless Controller";
+    const DS: &str = "DualShock 4";
+    let pads: [(&str, &str, &str, bool); 5] = [
+        (DS, "030000004c050000cc09000000000000", "Wireless · 62%", false),
+        (XBOX, "030000005e040000130b000000000000", "Wired", false),
+        (XBOX, "030000005e040000130b000000000000", "Wireless · 80%", false),
+        (LONG, "03000000c82d00000a31000000000000", "Wireless · charged", false),
+        ("Sample wheel", "03000000999900000100000000000000", "Gamepad", true),
+    ];
+    // (The name, the game, machines linked (0: one cabinet), and what is done:
+    // "s" start setting, a digit that pad joins, "k" the mouse and keyboard,
+    // "d" done, "K" keep for the kind, "u" unplug pad 0, "m" ask where to move.)
+    let states: [(&str, &str, usize, &str); 16] = [
+        ("players-1-just-you", "daytona", 0, ""),
+        ("players-1-setting", "daytona", 0, "s"),
+        ("players-1-set", "daytona", 0, "s4dK"),
+        ("players-2-just-you", "vcop2", 0, ""),
+        ("players-2-just-you-long", "vcop2", 0, "3"),
+        ("players-2-setting", "vcop2", 0, "s"),
+        ("players-2-setting-one", "vcop2", 0, "s3"),
+        ("players-2-setting-full", "vf2", 0, "s12"),
+        ("players-2-kept", "vcop2", 0, "sk0dK"),
+        ("players-2-set-twins", "vf2", 0, "s12d"),
+        ("players-2-set-one", "vcop2", 0, "s3d"),
+        ("players-2-set-gone", "vf2", 0, "s01du"),
+        ("players-3-set", "daytona", 3, "s031d"),
+        ("players-4-setting", "daytona", 4, "s30"),
+        ("players-4-set", "daytona", 4, "s4312dK"),
+        ("players-move", "daytona", 4, "s4312dm"),
+    ];
+    let build = |(name, game, machines, does): (&'static str, &str, usize, &str)| {
+        let game = romset::games::find(game).unwrap();
+        let n = if machines > 0 { machines } else { crate::cabinet::cabinet_players(&game.controls) };
+        let goes = match machines {
+            0 => Goes::Play(game.id.into()),
+            m => Goes::Link(game.id.into(), m),
         };
-        let at = seats.join(who, presses::SPACE, &ctx, Instant::now()).unwrap_or(0);
-        seats.swap(at, i, &ctx);
-    }
-    if holders.first().is_some_and(Option::is_some) && n > 1 {
-        seats.press(Who::Pad(0), Instant::now());
-    }
-    let mut screen = s.screen(&seats, &PlayersView { ctx, keys: "Arrows, X V Z", stacked: false });
-    if let Layout::Seats(page) = &mut screen.layout {
-        page.who = "Sample Racer".into();
-    }
-    screen
+        let mut s = PlayersScreen::new(game, n, machines > 0, goes, true);
+        let ctx = Ctx { kind: game.cabinet, players: n, rigs: &[], claimed: &[], applies: true };
+        let mut seats = Players::<u32>::default();
+        for (id, (model, uuid, detail, named)) in pads.iter().enumerate() {
+            // (The wheel only where a game is driven.)
+            if !*named || game.cabinet == Cabinet::Driving {
+                let key = PadKey { name: model.to_string(), uuid: uuid.to_string(), serial: None, place: None };
+                seats.sight(id as u32, key, detail.to_string(), *named);
+            }
+        }
+        for (step, what) in does.chars().enumerate() {
+            let now = Instant::now() + std::time::Duration::from_secs(step as u64);
+            match what {
+                's' => seats.start_setting(),
+                'k' => {
+                    seats.join(Who::Desk, presses::SPACE, &ctx, now);
+                }
+                'd' => seats.end_setting(),
+                'K' => seats.keep(Some(Scope::Kind), &ctx),
+                'u' => seats.unplug(0),
+                'm' => s.moving = Some(0),
+                digit => {
+                    let id = digit.to_digit(10).unwrap();
+                    if seats.setting() {
+                        seats.join(Who::Pad(id), presses::SHOULDERS, &ctx, now);
+                    }
+                    seats.press(Who::Pad(id), now);
+                }
+            }
+        }
+        let bindings = Bindings::defaults(&game.controls);
+        let view = PlayersView { ctx, bindings: Some(&bindings), stacked: false };
+        (name, s.screen(&seats, &view))
+    };
+    states.into_iter().map(build).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players::PadKey;
+    use std::time::Duration;
 
-    fn screen(game: &str, n: usize, link: bool) -> PlayersScreen {
-        let g = romset::games::find(game).unwrap();
-        let goes = if link { Goes::Link(game.into(), n) } else { Goes::Play(game.into()) };
-        PlayersScreen::new(g, n, link, goes, true)
-    }
-
-    fn view(s: &PlayersScreen) -> PlayersView<'static, u32> {
-        PlayersView { ctx: ctx_of(s.game, s.n), keys: "Arrows, X V Z", stacked: false }
-    }
-
+    /// The page as the player runs it: egui frames, pad presses, the
+    /// keyboard and the pointer.
     struct Rig {
         s: PlayersScreen,
         seats: Players<u32>,
@@ -528,19 +770,31 @@ mod tests {
         size: egui::Vec2,
         frames: u32,
         now: Instant,
+        bindings: Bindings,
     }
 
     impl Rig {
-        fn new(s: PlayersScreen) -> Rig {
-            Rig::at(s, vec2(1280.0, 720.0))
+        fn new(game: &str, machines: usize) -> Rig {
+            Rig::at(game, machines, vec2(1280.0, 720.0))
         }
 
-        fn at(s: PlayersScreen, size: egui::Vec2) -> Rig {
+        fn at(game: &str, machines: usize, size: egui::Vec2) -> Rig {
+            let game = romset::games::find(game).unwrap();
+            let n = if machines > 0 { machines } else { crate::cabinet::cabinet_players(&game.controls) };
+            let goes = match machines {
+                0 => Goes::Play(game.id.into()),
+                m => Goes::Link(game.id.into(), m),
+            };
+            let s = PlayersScreen::new(game, n, machines > 0, goes, true);
             let ctx = crate::kit::gallery::context(size);
-            let mut r = Rig { s, seats: Players::default(), ctx, size, frames: 0, now: Instant::now() };
-            r.frame(&[], Vec::new());
-            r.frame(&[], Vec::new());
+            let bindings = Bindings::defaults(&game.controls);
+            let mut r = Rig { s, seats: Players::default(), ctx, size, frames: 0, now: Instant::now(), bindings };
+            r.settle();
             r
+        }
+
+        fn game(&self) -> Ctx<'static, u32> {
+            Ctx { kind: self.s.game.cabinet, players: self.s.n, rigs: &[], claimed: &[], applies: true }
         }
 
         fn frame(&mut self, navs: &[Nav], events: Vec<egui::Event>) -> Option<Outcome> {
@@ -551,20 +805,20 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = None;
-            let mut left = 0;
-            let view = view(&self.s);
+            let game = self.game();
+            let view = PlayersView { ctx: game, bindings: Some(&self.bindings), stacked: false };
             let (s, seats) = (&mut self.s, &mut self.seats);
-            let mut full = self.ctx.run_ui(input, |ui| {
-                out = s.ui(ui.ctx(), navs, seats, &view);
-                left = ui.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::Key { .. })).count());
-            });
-            assert_eq!(left, 0, "no key reaches what is under the screen");
+            let mut out = None;
+            let mut full = self.ctx.run_ui(input, |ui| out = s.ui(ui.ctx(), navs, seats, &view));
             full.textures_delta.clear();
             out
         }
 
-        /// One pad press, then a frame for what it changed.
+        fn settle(&mut self) {
+            self.frame(&[], Vec::new());
+            self.frame(&[], Vec::new());
+        }
+
         fn press(&mut self, nav: Nav) -> Option<Outcome> {
             let out = self.frame(&[nav], Vec::new());
             out.or_else(|| self.frame(&[], Vec::new()))
@@ -582,331 +836,295 @@ mod tests {
             out.or_else(|| self.frame(&[], Vec::new()))
         }
 
-        /// The focused row's id; "" on the button.
-        fn on(&self) -> String {
-            let screen = self.s.screen(&self.seats, &view(&self.s));
-            self.s.kit.focused_row(&screen).unwrap_or_default().to_string()
+        fn click(&mut self, pos: Pos2) {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            self.frame(&[], vec![egui::Event::PointerMoved(pos), button(true)]);
+            self.frame(&[], vec![button(false)]);
+            self.settle();
+        }
+
+        /// A on the row or button `id`.
+        fn act(&mut self, id: &str) -> Option<Outcome> {
+            self.s.kit.focus(id);
+            self.settle();
+            self.press(Nav::Accept)
         }
 
         fn pad(&mut self, id: u32, name: &str) {
-            plug(&mut self.seats, id, name, "Wired");
+            let key = PadKey { name: name.into(), uuid: name.into(), serial: None, place: None };
+            self.seats.sight(id, key, "Wired".into(), false);
+            self.settle();
         }
 
-        /// Controller `id` presses a button on the screen.
-        fn pad_press(&mut self, id: u32) -> Option<Pressed> {
+        /// Controller `id` holds both shoulders.
+        fn hold(&mut self, id: u32) -> Option<usize> {
             self.now += Duration::from_secs(1);
-            let ctx = ctx_of(self.s.game, self.s.n);
-            self.s.pad_press(id, presses::BUTTON, &mut self.seats, &ctx, self.now)
+            let game = self.game();
+            let done = self.s.pad_press(id, presses::SHOULDERS, &mut self.seats, &game, self.now);
+            self.settle();
+            done
         }
 
-        /// A pad connects and joins, and the screen shows it.
-        fn join(&mut self, id: u32) {
-            self.pad(id, "Pad");
-            self.pad_press(id);
-            self.frame(&[], Vec::new());
+        /// The player each of these devices is set as.
+        fn seated(&self, who: &[Who<u32>]) -> Vec<Option<usize>> {
+            who.iter().map(|&w| self.seats.seat(w, &self.game())).collect()
         }
 
-        /// The keyboard and a pad are in, nothing on the screen touched.
-        fn both(&mut self) {
-            let ctx = ctx_of(self.s.game, self.s.n);
-            self.seats.join(Who::Desk, presses::SPACE, &ctx, self.now);
-            self.join(1);
+        fn state(&self) -> State {
+            self.s.state(&self.seats, &self.game())
         }
 
-        /// Who is in each place.
-        fn held(&self) -> Vec<Option<Who<u32>>> {
-            let ctx = ctx_of(self.s.game, self.s.n);
-            let at = |p| {
-                let pads = [1, 2, 3, 4].map(Who::Pad);
-                let set = self.seats.describe(p, &ctx).is_some();
-                [Who::Desk].into_iter().chain(pads).find(|&w| set && self.seats.plays(w, &ctx) == Some(p))
-            };
-            (0..self.s.n).map(at).collect()
-        }
-
-        fn taken(&self) -> usize {
-            self.held().into_iter().flatten().count()
+        fn says(&self, part: &str) -> bool {
+            self.s.kit.painted_part(part)
         }
     }
 
-    const KB: Option<Who<u32>> = Some(Who::Desk);
-    const PAD: Option<Who<u32>> = Some(Who::Pad(1));
-
-    /// The lead, the foot and the button for `n` places of which `held` are
-    /// taken by pads.
-    fn says(game: &str, n: usize, held: &[usize]) -> (String, String, String) {
-        let link = n > 2;
-        let s = screen(game, n, link);
-        let ctx = ctx_of(s.game, n);
-        let mut seats = Players::<u32>::default();
-        for (k, &i) in held.iter().enumerate().rev() {
-            plug(&mut seats, k as u32, "Pad", "Wired");
-            let at = seats.join(Who::Pad(k as u32), presses::BUTTON + k as u32, &ctx, Instant::now()).unwrap();
-            seats.swap(at, i, &ctx);
-        }
-        let (status, button) = s.status(&seats, &ctx);
-        (s.lead(), status, button)
-    }
+    const P1: Who<u32> = Who::Pad(1);
+    const P2: Who<u32> = Who::Pad(2);
 
     #[test]
-    fn every_count_and_state_has_its_own_true_line() {
-        let line = |held: &[usize]| says("vf2", 2, held).1;
-        assert_eq!(says("vf2", 2, &[]).0, "One cabinet, two players.");
-        assert_eq!(line(&[0, 1]), "Everyone is in.");
-        assert_eq!(line(&[0]), "1 of 2 seats taken. Nobody plays the right side.");
-        assert_eq!(line(&[1]), "1 of 2 seats taken. Nobody plays the left side.");
-        assert_eq!(line(&[]), "Nobody is set: the keyboard and every controller play player 1.");
-        assert_eq!(says("vf2", 2, &[0]).2, "Play");
-        for (n, cars) in [(3, "Three"), (4, "Four")] {
-            let all: Vec<usize> = (0..n).collect();
-            for taken in 0..=n {
-                let (lead, status, button) = says("daytona", n, &all[..taken]);
-                assert_eq!(lead, format!("{cars} cars on this screen. Each player has their own."));
-                let want = if taken == n {
-                    "Everyone is in.".to_string()
-                } else if taken == 0 {
-                    "Nobody is set: the keyboard and every controller play player 1.".to_string()
-                } else {
-                    format!("{taken} of {n} seats taken. An empty seat's car stays on the grid.")
-                };
-                assert_eq!(status, want);
-                let label = match taken {
-                    0 => "Start".to_string(),
-                    1 => "Start, 1 player".to_string(),
-                    t => format!("Start, {t} players"),
-                };
-                assert_eq!(button, label);
-            }
-        }
-        let (lead, status, _) = says("daytona", 1, &[0]);
-        assert_eq!(lead, "One player. Choose which controller rumbles.");
-        assert_eq!(status, "Every controller and the keyboard still play.");
-    }
-
-    #[test]
-    fn places_name_the_sides_or_the_pictures() {
-        let vf = screen("vf2", 2, false);
-        assert_eq!((vf.place(0, false), vf.place(1, false)), ("Left side", "Right side"));
-        let dt = screen("daytona", 4, true);
-        let places: Vec<&str> = (0..4).map(|i| dt.place(i, false)).collect();
-        assert_eq!(places, ["Top left", "Top right", "Bottom left", "Bottom right"]);
-        let two = screen("daytona", 2, true);
-        assert_eq!((two.place(1, false), two.place(1, true)), ("Right", "Bottom"));
-    }
-
-    #[test]
-    fn one_press_starts_and_back_goes_back() {
-        for (game, n, link) in [("vf2", 2, false), ("daytona", 4, true), ("daytona", 1, false)] {
-            let mut r = Rig::new(screen(game, n, link));
-            assert!(matches!(r.press(Nav::Accept), Some(Outcome::Go(_))), "{game} {n}");
-            assert!(matches!(r.press(Nav::Back), Some(Outcome::Back)));
-            assert!(matches!(r.key(egui::Key::Enter), Some(Outcome::Go(_))));
-            assert!(matches!(r.key(egui::Key::Escape), Some(Outcome::Back)));
-        }
-    }
-
-    #[test]
-    fn the_rows_move_leave_and_take_with_the_keyboard() {
-        let mut r = Rig::new(screen("vf2", 2, false));
-        r.both();
-        assert_eq!(r.held(), [KB, PAD]);
-        assert_eq!(r.on(), "");
-        // Up from the button to the nearer card, left and right between them.
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat1-leave");
-        r.press(Nav::Left);
-        assert_eq!(r.on(), "seat0-leave");
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat0-move");
-        r.press(Nav::Accept);
-        assert_eq!(r.held(), [PAD, KB]);
-        assert_eq!(r.on(), "seat1-move", "the focus follows the player");
-        r.press(Nav::Down);
-        r.press(Nav::Accept);
-        assert_eq!(r.held(), [PAD, None]);
-        assert_eq!(r.on(), "seat1-keys");
-        r.press(Nav::Accept);
-        assert_eq!(r.held(), [PAD, KB]);
-        r.press(Nav::Down);
-        assert_eq!(r.on(), "", "past the last row is the button");
-    }
-
-    #[test]
-    fn four_seats_are_walked_and_a_move_asks_where() {
-        let mut r = Rig::new(screen("daytona", 4, true));
-        r.both();
-        assert_eq!(r.held(), [KB, PAD, None, None]);
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat3-keys");
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat1-leave");
-        r.press(Nav::Up);
-        r.press(Nav::Left);
-        assert_eq!(r.on(), "seat0-move");
-        r.press(Nav::Accept);
-        assert_eq!(r.s.moving, Some(0));
-        // Back closes the question and nothing else.
-        assert!(r.press(Nav::Back).is_none());
-        assert_eq!((r.s.moving, r.held()), (None, vec![KB, PAD, None, None]));
-        r.press(Nav::Accept);
-        // Top right, bottom left, bottom right.
-        r.press(Nav::Down);
-        r.press(Nav::Accept);
-        assert_eq!(r.held(), [None, PAD, KB, None]);
-        assert_eq!(r.on(), "seat2-move");
-        r.press(Nav::Down);
-        r.press(Nav::Down);
-        assert_eq!(r.on(), "");
-    }
-
-    #[test]
-    fn three_seats_leave_the_fourth_place_empty() {
-        let mut r = Rig::new(screen("daytona", 3, true));
-        assert!(!r.s.kit.painted("Bottom right") && r.s.kit.painted("Bottom left"));
-        let at = |r: &Rig, t: &str| r.s.kit.text_at(t).unwrap();
-        assert!(at(&r, "Bottom left").top() > at(&r, "Top left").top());
-        assert!((at(&r, "Bottom left").left() - at(&r, "Top left").left()).abs() <= 2.0);
-        // Nothing to the right of the third card.
-        r.press(Nav::Up);
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat0-keys");
-    }
-
-    /// Q and E move the selected player, X (Delete) takes them out;
-    /// the keyboard comes back with J.
-    #[test]
-    fn the_old_shortcuts_still_work() {
-        let mut r = Rig::new(screen("vf2", 2, false));
-        r.both();
-        r.press(Nav::NextGroup);
-        assert_eq!(r.held(), [PAD, KB]);
-        // (Of two seats either button swaps them.)
-        r.press(Nav::NextGroup);
-        assert_eq!(r.held(), [KB, PAD]);
-        r.key(egui::Key::Q);
-        assert_eq!(r.held(), [PAD, KB]);
-        r.key(egui::Key::Q);
-        assert_eq!(r.held(), [KB, PAD]);
-        // (Y is Continue elsewhere: it takes no seat away.)
-        r.press(Nav::Continue);
-        assert_eq!(r.taken(), 2);
-        r.press(Nav::Saves);
-        assert_eq!(r.held(), [None, PAD]);
-        // From the empty side too: the one player there is moves.
-        r.press(Nav::NextGroup);
-        assert_eq!(r.held(), [PAD, None]);
-        r.press(Nav::PrevGroup);
-        assert_eq!(r.held(), [None, PAD]);
-        r.press(Nav::Right);
-        r.key(egui::Key::Delete);
-        assert_eq!(r.taken(), 0);
-        r.key(egui::Key::J);
-        assert_eq!(r.taken(), 1);
-    }
-
-    /// A swap from the start button leaves the focus there.
-    #[test]
-    fn a_swap_does_not_take_the_start_away() {
-        let mut r = Rig::new(screen("vf2", 2, false));
-        r.both();
-        r.press(Nav::NextGroup);
-        assert_eq!(r.held(), [PAD, KB]);
-        assert!(matches!(r.key(egui::Key::Enter), Some(Outcome::Go(_))), "one press starts it still");
-    }
-
-    /// Opening the screen, looking and leaving moves nobody.
-    #[test]
-    fn opening_the_screen_moves_no_player() {
-        let mut r = Rig::new(screen("vf2", 2, false));
-        r.pad(1, "Pad");
-        let before = r.seats.to_text();
-        r.press(Nav::Up);
-        r.press(Nav::Down);
+    fn just_you_sets_who_plays_and_nothing_joins_before_that() {
+        let mut r = Rig::new("vcop2", 0);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        assert!(r.says("Just you") && r.says("ALSO PLAYER 1"));
+        assert_eq!(r.hold(1), None, "nobody to join yet");
+        assert!(r.state() == State::JustYou);
+        // One press plays; Back goes back.
+        assert!(matches!(r.press(Nav::Accept), Some(Outcome::Go(Goes::Play(_)))));
         assert!(matches!(r.press(Nav::Back), Some(Outcome::Back)));
-        let ctx = ctx_of(r.s.game, 2);
-        assert!(!r.seats.is_set(&ctx) && r.seats.to_text() == before);
+        assert!(r.act(SET).is_none());
+        assert!(r.state() == State::Setting && r.says("Press in the order"));
+        assert_eq!(r.hold(2), Some(0));
+        assert_eq!(r.hold(1), Some(1));
+        assert_eq!(r.seated(&[P1, P2]), [Some(1), Some(0)]);
+        assert!(r.says("Everyone is in."));
     }
 
-    /// The rumble's choice in a one-player game gives nobody a player: the
-    /// next gun game has everything as player 1, now and after a restart.
     #[test]
-    fn choosing_the_rumble_leaves_the_players_of_a_gun_game_alone() {
-        let mut r = Rig::new(screen("daytona", 1, false));
-        r.pad(1, "Pad");
-        assert_eq!(r.pad_press(1), Some(Pressed::Rumbles));
-        let gun = romset::games::find("vcop2").unwrap();
-        let ctx = ctx_of(gun, crate::cabinet::cabinet_players(&gun.controls));
-        assert_eq!(ctx.players, 2);
-        let mut next = Players::<u32>::from_text(&r.seats.to_text());
-        plug(&mut next, 1, "Pad", "Wired");
-        for seats in [&r.seats, &next] {
-            assert!(!seats.is_set(&ctx));
-            assert_eq!((seats.plays(Who::Desk, &ctx), seats.plays(Who::Pad(1), &ctx)), (Some(0), Some(0)));
-        }
+    fn done_shows_the_set_players_and_keep_keeps_them() {
+        let mut r = Rig::new("vcop2", 0);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        r.act(SET);
+        r.hold(1);
+        assert!(r.says("1 of 2 in. Done now leaves player 1 playing alone."));
+        assert!(r.press(Nav::Accept).is_none(), "Done ends setting and stays");
+        assert!(r.state() == State::Set && r.says("Nothing else can take over") && r.says("until reModel closes"));
+        assert!(r.says("Works the menus, not the game"), "the other pad");
+        assert!(!r.says("Every device"));
+        let game = r.game();
+        r.s.kit.focus(KEEP);
+        r.settle();
+        r.press(Nav::Right);
+        assert_eq!(r.seats.kept_as(&game), Some(Scope::Kind));
+        assert!(r.says("kept for light gun games"));
+        r.press(Nav::Right);
+        assert_eq!(r.seats.kept_as(&game), Some(Scope::Every));
+        r.press(Nav::Left);
+        r.press(Nav::Left);
+        assert_eq!(r.seats.kept_as(&game), None);
+        assert_eq!(r.seated(&[P1]), [Some(0)], "not kept, still set");
+        // From the choice, down is the button, which now plays.
+        r.press(Nav::Down);
+        assert!(matches!(r.press(Nav::Accept), Some(Outcome::Go(_))));
     }
 
-    /// With one player the box is the rumble's: a press on a pad takes it,
-    /// and its one row hands it back to whichever is in use.
     #[test]
-    fn one_seat_chooses_the_rumble_and_nothing_else() {
-        let mut r = Rig::new(screen("daytona", 1, false));
-        r.pad(1, "Pad");
-        r.frame(&[], Vec::new());
-        assert!(r.s.kit.painted("The controller in use") && !r.s.kit.painted("Leave this seat"));
-        assert!(!r.s.kit.painted("Use the keyboard here"));
-        // The shortcuts have nothing to do here.
-        r.press(Nav::Saves);
-        r.key(egui::Key::J);
-        assert_eq!(r.taken(), 0);
-        assert_eq!(r.pad_press(1), Some(Pressed::Rumbles));
-        assert_eq!(r.pad_press(1), None, "the chosen one's press moves on the screen");
-        assert_eq!(r.taken(), 0, "nobody is set");
-        r.frame(&[], Vec::new());
-        assert!(r.s.kit.painted("Pad") && r.s.kit.painted("Rumble"));
-        r.press(Nav::Up);
-        assert_eq!(r.on(), "seat0-follow");
+    fn swap_move_take_out_and_the_ways_back_to_just_you() {
+        let mut r = Rig::new("vcop2", 0);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        r.act(SET);
+        r.hold(1);
+        r.hold(2);
         r.press(Nav::Accept);
-        assert!(!r.seats.rumble_chosen(), "follows the one in use");
-        // Chosen and then unplugged: the row still lets it go.
-        r.pad_press(1);
-        r.seats.unplug(1);
-        r.frame(&[], Vec::new());
-        assert!(r.s.kit.painted("The controller in use") && r.s.kit.painted("Follow the controller in use"));
+        r.act("seat0-move");
+        assert_eq!(r.seated(&[P1, P2]), [Some(1), Some(0)]);
+        r.act("seat0-leave");
+        assert_eq!(r.seated(&[P1, P2]), [Some(1), None]);
+        r.act("seat1-move");
+        assert_eq!(r.seated(&[P1, P2]), [Some(0), None], "moved to the free place");
+        // A free place still takes a press.
+        assert_eq!(r.hold(2), Some(1));
+        r.act("seat0-alone");
+        assert!(r.state() == State::JustYou && r.says("Every device here plays"));
+        // Taking the last player out is just you too.
+        r.act(SET);
+        r.hold(1);
+        r.press(Nav::Accept);
+        r.act("seat0-leave");
+        assert!(r.state() == State::JustYou);
     }
 
     #[test]
-    fn it_holds_at_every_size() {
-        let sizes = crate::kit::gallery::SIZES.iter().copied().chain([(854, 480)]);
-        for (w, h) in sizes {
-            for (game, n, link) in [("vf2", 1, false), ("vf2", 2, false), ("daytona", 3, true), ("daytona", 4, true)] {
-                for pads in [0, n] {
-                    let size = vec2(w as f32, h as f32);
-                    let mut r = Rig::at(screen(game, n, link), size);
-                    for id in 0..pads as u32 {
-                        r.pad(id + 1, "Xbox Wireless Controller");
-                        r.pad_press(id + 1);
-                    }
-                    r.frame(&[], Vec::new());
-                    r.frame(&[], Vec::new());
-                    let what = format!("{w}x{h} {n} seats, {pads} pads");
-                    assert_eq!(r.s.kit.cut_short(), Vec::<String>::new(), "{what}");
-                    let all = Rect::from_min_size(Pos2::ZERO, size);
-                    let Layout::Seats(page) = r.s.screen(&r.seats, &view(&r.s)).layout else { unreachable!() };
-                    let rows: Vec<Rect> =
-                        page.seats.iter().flat_map(|c| &c.rows).map(|row| r.s.kit.row_rect(&row.id).unwrap()).collect();
-                    for (i, a) in rows.iter().enumerate() {
-                        assert!(all.contains_rect(*a), "{what}: {a:?}");
-                        assert!(rows[..i].iter().all(|b| !a.shrink(1.0).intersects(*b)), "{what}: rows overlap");
-                    }
-                }
+    fn four_move_by_asking_where() {
+        let mut r = Rig::new("daytona", 4);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        r.act(SET);
+        r.hold(1);
+        r.hold(2);
+        r.press(Nav::Accept);
+        assert!(r.says("Four cars on this screen"));
+        r.act("seat0-move");
+        assert_eq!(r.s.moving, Some(0));
+        assert!(r.press(Nav::Back).is_none());
+        assert_eq!(r.s.moving, None);
+        r.act("seat0-move");
+        r.press(Nav::Down);
+        r.press(Nav::Accept);
+        assert_eq!(r.seated(&[P1, P2]), [Some(2), Some(1)]);
+    }
+
+    #[test]
+    fn start_again_and_set_again_empty_the_places() {
+        let mut r = Rig::new("vf2", 0);
+        r.pad(1, "Pad one");
+        r.act(SET);
+        r.hold(1);
+        r.act(crate::kit::seats::SECOND);
+        assert!(r.state() == State::Setting && r.says("Nobody in yet"));
+        r.hold(1);
+        r.act(crate::kit::seats::GO);
+        r.act(crate::kit::seats::SECOND);
+        assert!(r.state() == State::Setting && r.says("Nobody in yet"));
+        r.act(crate::kit::seats::GO);
+        assert!(r.state() == State::JustYou, "Done with nobody in");
+    }
+
+    #[test]
+    fn backing_out_with_nobody_in_changes_nothing() {
+        let mut r = Rig::new("vf2", 0);
+        r.pad(1, "Pad one");
+        r.act(SET);
+        r.hold(1);
+        r.press(Nav::Accept);
+        r.s.kit.focus(KEEP);
+        r.settle();
+        r.press(Nav::Right);
+        let before = r.seats.to_text();
+        r.act(crate::kit::seats::SECOND);
+        assert!(r.press(Nav::Back).is_none(), "out of setting, not of the page");
+        assert!(r.state() == State::Set && r.seats.to_text() == before);
+        assert_eq!(r.seats.kept_as(&r.game()), Some(Scope::Kind));
+        // With somebody in, Back leaves and they stay.
+        r.act(crate::kit::seats::SECOND);
+        r.hold(1);
+        assert!(matches!(r.press(Nav::Back), Some(Outcome::Back)));
+        assert!(!r.seats.setting());
+        assert_eq!(r.seated(&[P1]), [Some(0)]);
+    }
+
+    #[test]
+    fn space_and_a_click_give_the_mouse_and_keyboard_a_place() {
+        for click in [false, true] {
+            let mut r = Rig::new("vcop2", 0);
+            r.act(SET);
+            if click {
+                // Beside the cards.
+                r.click(egui::pos2(8.0, 400.0));
+            } else {
+                r.key(egui::Key::Space);
             }
+            assert_eq!(r.seated(&[Who::Desk]), [Some(0)], "click: {click}");
+            r.key(egui::Key::Escape);
         }
+        // Just you: neither joins anybody.
+        let mut r = Rig::new("vcop2", 0);
+        r.click(egui::pos2(8.0, 400.0));
+        assert!(r.state() == State::JustYou);
+    }
+
+    #[test]
+    fn a_one_player_game_keeps_the_rumble_where_it_is_told() {
+        let mut r = Rig::new("daytona", 0);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        r.s.kit.focus(RUMBLE);
+        r.settle();
+        r.press(Nav::Right);
+        r.press(Nav::Right);
+        assert_eq!(r.seats.rumble_pad(), Some(2));
+        assert!(r.state() == State::JustYou, "nobody is set by it");
+        r.press(Nav::Left);
+        r.press(Nav::Left);
+        assert!(!r.seats.rumble_chosen());
+    }
+
+    #[test]
+    fn a_missing_device_is_said_and_nothing_false_is_claimed() {
+        let mut r = Rig::new("vf2", 0);
+        r.pad(1, "Pad one");
+        r.pad(2, "Pad two");
+        r.act(SET);
+        r.hold(1);
+        r.hold(2);
+        r.press(Nav::Accept);
+        r.seats.unplug(2);
+        r.settle();
+        assert!(r.says("Player 2's device is not connected.") && !r.says("Nothing else can take over"));
+        r.seats.unplug(1);
+        r.settle();
+        assert!(r.says("None of their devices is connected") && !r.says("Nothing else can take over"));
+        // A kept setup put aside is not forgotten, and says so.
+        let mut r = Rig::new("vf2", 0);
+        r.pad(1, "Pad one");
+        r.act(SET);
+        r.hold(1);
+        r.press(Nav::Accept);
+        r.s.kit.focus(KEEP);
+        r.settle();
+        r.press(Nav::Right);
+        r.act("seat0-alone");
+        assert!(r.says("The kept setup is not in use just now."));
     }
 
     #[test]
     fn a_gun_games_waiting_card_says_how_a_gun_joins() {
-        let s = screen("vcop2", 2, false);
-        let card = s.card(0, &Players::<u32>::default(), &view(&s));
-        assert!(format!("{} {}", card.ask.0, card.ask.1).contains("hold Start"), "{:?}", card.ask);
+        let mut r = Rig::new("vcop2", 0);
+        r.act(SET);
+        assert!(r.says("hold Start"));
+    }
+
+    /// Every state at every shape: nothing cut, every row in the window and
+    /// clear of the others, the foot clear of the cards.
+    #[test]
+    fn it_holds_at_every_size() {
+        let sizes = [(1024, 768), (1280, 720), (1280, 960), (1920, 1080), (3440, 1440), (900, 1600), (854, 480)];
+        for (w, h) in sizes {
+            for (name, screen) in samples() {
+                let size = vec2(w as f32, h as f32);
+                let ctx = crate::kit::gallery::context(size);
+                let mut kit = Kit::on_top();
+                for t in 1..4 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        time: Some(f64::from(t) * 0.1),
+                        ..Default::default()
+                    };
+                    let mut full = ctx.run_ui(input, |ui| {
+                        kit.show(ui.ctx(), &screen, &Input::default());
+                    });
+                    full.textures_delta.clear();
+                }
+                let what = format!("{name} at {w}x{h}");
+                assert_eq!(kit.cut_short(), Vec::<String>::new(), "{what}");
+                let all = Rect::from_min_size(Pos2::ZERO, size);
+                let Layout::Seats(page) = &screen.layout else { unreachable!() };
+                let ids = page.seats.iter().flat_map(|c| &c.rows).chain(&page.keep).map(|r| r.id.as_str());
+                let rows: Vec<(&str, Rect)> = ids.filter_map(|id| kit.row_rect(id).map(|r| (id, r))).collect();
+                for (i, (id, a)) in rows.iter().enumerate() {
+                    assert!(all.contains_rect(*a), "{what}: {id} {a:?}");
+                    let over = rows[..i].iter().find(|b| a.shrink(1.0).intersects(b.1));
+                    assert!(over.is_none(), "{what}: {id} over {:?}", over.map(|b| b.0));
+                }
+            }
+        }
     }
 }
