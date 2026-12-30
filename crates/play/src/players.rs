@@ -222,9 +222,6 @@ pub struct Players<I> {
     pushed: Vec<(I, u32, Instant, bool)>,
     /// The mouse's travel: from where and when, and when it last moved.
     travel: Option<((f64, f64), Instant, Instant)>,
-    /// Presses by one of two controllers taken for one, still waiting for the
-    /// other's ([`DOUBLED`]).
-    lone: Vec<(I, Instant)>,
     /// The last press to join: by whom, what, when, and whether it put its
     /// controller in.
     last_join: Option<(I, u32, Instant, bool)>,
@@ -248,7 +245,6 @@ impl<I> Default for Players<I> {
             used: Vec::new(),
             pushed: Vec::new(),
             travel: None,
-            lone: Vec::new(),
             last_join: None,
             rumble: None,
             rumble_id: None,
@@ -319,7 +315,6 @@ impl<I: Copy + PartialEq> Players<I> {
         self.recent.retain(|w| *w != Who::Pad(id));
         self.pushed.retain(|p| p.0 != id);
         self.used.retain(|u| u.0 != Who::Pad(id));
-        self.lone.retain(|l| l.0 != id);
         for a in self.alts() {
             if a.id == Some(id) {
                 a.id = None;
@@ -505,65 +500,6 @@ impl<I: Copy + PartialEq> Players<I> {
         }
     }
 
-    // Two controllers taken for one. Only the Players screen parts them
-    // ([`wiring`]): never play.
-
-    /// With the screen open, controller `id` pressed a button at `at`. If it is
-    /// one of two taken for one, the other has [`DOUBLED`] to say the same.
-    pub fn heard(&mut self, id: I, at: Instant) {
-        let twins = self.twins(id);
-        if twins.is_empty() {
-            return;
-        }
-        let apart = |t: Instant| at.saturating_duration_since(t).max(t.saturating_duration_since(at));
-        match self.lone.iter().position(|l| twins.contains(&l.0) && apart(l.1) <= DOUBLED) {
-            Some(i) => {
-                self.lone.remove(i);
-            }
-            None => self.lone.push((id, at)),
-        }
-    }
-
-    /// Every press up to `now` has been heard: part those that pressed alone.
-    pub fn part(&mut self, ctx: &Ctx<I>, now: Instant) {
-        let alone = |l: &(I, Instant)| now.saturating_duration_since(l.1) > DOUBLED;
-        let parted: Vec<I> = self.lone.iter().filter(|l| alone(l)).map(|l| l.0).collect();
-        self.lone.retain(|l| !alone(l));
-        parted.into_iter().for_each(|id| self.split(id, ctx));
-    }
-
-    /// The screen has closed: what was not parted stays one.
-    pub fn forget_lone(&mut self) {
-        self.lone.clear();
-    }
-
-    /// The controllers taken to be the same one as `id`.
-    fn twins(&mut self, id: I) -> Vec<I> {
-        let part = |part: &&mut Vec<Alt<I>>| part.iter().any(|a| a.id == Some(id));
-        let parts = self.lineups().flat_map(|l| l.iter_mut().flatten()).flat_map(|p| p.parts.iter_mut());
-        parts.filter(part).flat_map(|p| p.iter().filter_map(|a| a.id)).filter(|&o| o != id).collect()
-    }
-
-    /// `lone` pressed by itself: it and what it was taken for are two. It stays
-    /// where it is; the other is the next player, if there is room.
-    fn split(&mut self, lone: I, ctx: &Ctx<I>) {
-        let holds = |part: &Vec<Alt<I>>| part.len() > 1 && part.iter().any(|a| a.id == Some(lone));
-        if !self.source(ctx).is_some_and(|l| l.iter().flatten().any(|p| p.parts.iter().any(holds))) {
-            return;
-        }
-        let lineup = self.edit(ctx);
-        let parts = lineup.iter_mut().flatten().flat_map(|p| &mut p.parts);
-        let mut others = Vec::new();
-        for part in parts.filter(|p| holds(p)) {
-            let (stays, goes): (Vec<_>, Vec<_>) = part.drain(..).partition(|a| a.id == Some(lone));
-            *part = stays;
-            others.extend(goes);
-        }
-        if let Some(free) = (0..ctx.players.min(MAX)).find(|&p| lineup[p].is_none()) {
-            lineup[free] = Some(Player { parts: others.into_iter().map(|a| vec![a]).collect() });
-        }
-    }
-
     /// A stick or trigger moved. It counts once it has been half way over for
     /// a moment ([`Players::tick`]).
     pub fn axis(&mut self, id: I, axis: u32, value: f32, now: Instant) {
@@ -633,6 +569,11 @@ impl<I: Copy + PartialEq> Players<I> {
 
     fn seat_of(&self, who: Who<I>, ctx: &Ctx<I>) -> Option<usize> {
         self.source(ctx)?.iter().position(|p| p.as_ref().is_some_and(|p| p.has(who)))
+    }
+
+    /// The player controller `id` is set as here, if it is set at all.
+    pub fn plays_set(&self, id: I, ctx: &Ctx<I>) -> Option<usize> {
+        self.set_lineup(ctx).and_then(|_| self.plays(Who::Pad(id), ctx))
     }
 
     /// `who` asked to play (both shoulders, Space, a click, a trigger, a wheel
@@ -1032,6 +973,7 @@ impl<I: Copy + PartialEq> Players<I> {
 pub mod presses {
     pub const SHOULDERS: u32 = 1;
     pub const SPACE: u32 = 2;
+    pub const START: u32 = 4;
     // (For the Players page: stage 1 keeps what it will call.)
     #[cfg_attr(not(test), allow(dead_code))]
     pub const CLICK: u32 = 3;
@@ -1039,11 +981,19 @@ pub mod presses {
     pub const BUTTON: u32 = 16;
 }
 
-/// Watches gamepads for both shoulder buttons held together.
+/// Watches gamepads for the gestures that are held to join: both shoulder
+/// buttons together, or (a gun) Start.
 pub struct Shoulders<I> {
-    /// A pad's buttons held (left, right), since when both, and whether that
-    /// has been told.
-    held: Vec<(I, [bool; 2], Option<Instant>, bool)>,
+    held: Vec<(I, Held)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Held {
+    shoulders: [bool; 2],
+    start: bool,
+    /// Since when a gesture has been held, and whether that has been told.
+    since: Option<Instant>,
+    told: bool,
 }
 
 impl<I> Default for Shoulders<I> {
@@ -1064,30 +1014,40 @@ impl<I: Copy + PartialEq> Shoulders<I> {
 
     /// A shoulder button (`right`: which) of pad `id` went down or up.
     pub fn button(&mut self, id: I, right: bool, down: bool, now: Instant) {
+        self.set(id, now, |h| h.shoulders[usize::from(right)] = down);
+    }
+
+    /// A gun's Start went down or up.
+    pub fn start(&mut self, id: I, down: bool, now: Instant) {
+        self.set(id, now, |h| h.start = down);
+    }
+
+    fn set(&mut self, id: I, now: Instant, change: impl FnOnce(&mut Held)) {
         let i = match self.held.iter().position(|h| h.0 == id) {
             Some(i) => i,
             None => {
-                self.held.push((id, [false; 2], None, false));
+                self.held.push((id, Held::default()));
                 self.held.len() - 1
             }
         };
-        let h = &mut self.held[i];
-        h.1[usize::from(right)] = down;
-        if h.1 == [true; 2] {
-            h.2.get_or_insert(now);
+        let h = &mut self.held[i].1;
+        change(h);
+        if h.start || h.shoulders == [true; 2] {
+            h.since.get_or_insert(now);
         } else {
-            (h.2, h.3) = (None, false);
+            (h.since, h.told) = (None, false);
         }
     }
 
-    /// The pads that have now held both long enough, each told once, with when
-    /// that was.
-    pub fn due(&mut self, now: Instant) -> Vec<(I, Instant)> {
+    /// The pads that have now held a gesture long enough, each told once, with
+    /// when that was and which press it is ([`presses`]).
+    pub fn due(&mut self, now: Instant) -> Vec<(I, Instant, u32)> {
         let mut due = Vec::new();
-        for h in &mut self.held {
-            if let Some(at) = h.2.map(|t| t + SHOULDERS_HOLD).filter(|&at| !h.3 && now >= at) {
-                h.3 = true;
-                due.push((h.0, at));
+        for (id, h) in &mut self.held {
+            if let Some(at) = h.since.map(|t| t + SHOULDERS_HOLD).filter(|&at| !h.told && now >= at) {
+                h.told = true;
+                let press = if h.shoulders == [true; 2] { presses::SHOULDERS } else { presses::START };
+                due.push((*id, at, press));
             }
         }
         due.sort_by_key(|d| d.1);

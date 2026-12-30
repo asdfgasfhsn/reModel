@@ -2812,7 +2812,7 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   only where a named device or key is bound to player 2's controls.
 - **Players set.** On the Players screen, **both shoulder buttons** held
   together, a light gun's fire button (a gun is a device the game's controls
-  name for a trigger), a wheel's button, or **Space** (or **J**, or **Use the
+  name for a trigger), in a gun game **Start** held (for a gun read as a pad), a wheel's button, or **Space** (or **J**, or **Use the
   keyboard here**) for the keyboard takes the lowest free place: two on one
   cabinet, four in split screen. Every other button works the screen. The mouse
   and keyboard are one player's; a wheel brings the pedals and shifter bound
@@ -2823,9 +2823,8 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   again. A game with fewer players looks only at its own places: with none of
   them taken it is Just you.
 - **One controller seen twice** (joins within 50 ms, issue #32) joins one
-  player. With the Players screen open, the first time one of the two presses
-  alone they are two: it stays where it is, and the other takes the next free
-  place. Play never parts them.
+  player, and they stay one until taken out: take them out and have each press
+  again, a moment apart, to separate two people.
 - **A lost controller** leaves its player's controls at rest, with a message
   saying whose. It comes back by its serial number, or in the same port, or, in
   another port, when it is the only one of its model connected and no other

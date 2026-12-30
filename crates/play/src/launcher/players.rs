@@ -246,7 +246,9 @@ impl PlayersScreen {
                 ("This one is being pressed".into(), "Press a button to find it".into())
             },
         });
-        let ask = if self.n > 2 {
+        let ask = if self.game.cabinet == romset::Cabinet::Gun && self.n <= 2 {
+            ("Pull the trigger".to_string(), "Or hold Start, or both shoulders, or press Space.".to_string())
+        } else if self.n > 2 {
             ("Hold both".to_string(), "shoulder buttons".to_string())
         } else {
             ("Hold both shoulder buttons".to_string(), "on a controller, or press Space.".to_string())
@@ -899,5 +901,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_gun_games_waiting_card_says_how_a_gun_joins() {
+        let s = screen("vcop2", 2, false);
+        let card = s.card(0, &Players::<u32>::default(), &view(&s));
+        assert!(format!("{} {}", card.ask.0, card.ask.1).contains("hold Start"), "{:?}", card.ask);
     }
 }

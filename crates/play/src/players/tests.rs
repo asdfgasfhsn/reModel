@@ -409,7 +409,7 @@ fn both_shoulders_held_together_is_told_once() {
     assert!(s.due(t + SHOULDERS_HOLD).is_empty(), "one is not both");
     s.button(1, true, true, t);
     assert!(s.due(t + SHOULDERS_HOLD / 2).is_empty(), "not held long enough");
-    assert_eq!(s.due(t + SHOULDERS_HOLD), [(1, t + SHOULDERS_HOLD)]);
+    assert_eq!(s.due(t + SHOULDERS_HOLD), [(1, t + SHOULDERS_HOLD, presses::SHOULDERS)]);
     assert!(s.due(t + SHOULDERS_HOLD * 3).is_empty(), "once");
     s.button(1, true, false, t);
     s.button(1, true, true, t);
@@ -765,27 +765,6 @@ fn the_file_is_written_whole() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// Two pressing within a moment are taken for one controller until, on the
-/// Players screen, one of them presses alone.
-#[test]
-fn two_that_joined_as_one_part_at_the_first_lone_press() {
-    let c = ctx(2);
-    let mut m = with(&[(1, "a", 1), (2, "b", 2)]);
-    let t = Instant::now();
-    m.join(pad(1), presses::SHOULDERS, &c, t);
-    m.join(pad(2), presses::SHOULDERS, &c, t + DOUBLED / 2);
-    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
-    // Echoes: still one.
-    let later = t + Duration::from_secs(1);
-    m.heard(1, later);
-    m.heard(2, later + DOUBLED / 3);
-    m.part(&c, later + DOUBLED * 4);
-    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2]);
-    m.heard(1, later + DOUBLED * 10);
-    m.part(&c, later + DOUBLED * 20);
-    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
-}
-
 #[test]
 fn a_change_of_class_is_noticed() {
     let mut m = with(&[(1, "a", 1)]);
@@ -810,7 +789,7 @@ mod on_the_screen {
     /// together, a gun's fire button and a wheel's button join.
     #[test]
     fn only_the_joining_gestures_join() {
-        let (mut s, mut sh, c) = (screen(2), Shoulders::default(), ctx(2));
+        let (mut s, mut sh, c) = (screen(2), Shoulders::default(), of(Cabinet::StickAndButtons, 2));
         let mut m = with(&[(1, "a", 1), (2, "b", 2), (3, "wheel", 3)]);
         let t = Instant::now();
         for b in [Button::East, Button::South, Button::North, Button::Start, Button::DPadUp] {
@@ -904,45 +883,45 @@ mod as_the_player_does_it {
         }
     }
 
+    /// Pads that joined on one press are one player until taken out: nothing
+    /// pressed afterwards parts them, and taking them out does.
     #[test]
-    fn r1_the_join_does_not_split_the_pair() {
-        let mut r = Room::new();
-        let t = r.doubled();
-        r.frame(t + 100 * MS);
-        r.m.tick(t + 100 * MS);
-        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
-    }
-
-    #[test]
-    fn r1_play_never_splits_a_pair() {
-        let mut r = Room::new();
-        let t = r.doubled() + 1000 * MS;
-        r.say(2, PadEv::Down(Button::South), &ctx(2), t);
-        r.m.tick(t + 500 * MS);
-        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
-    }
-
-    /// The echo is read a frame late, after a stall: it is still an echo.
-    #[test]
-    fn r1_a_stall_splits_nothing() {
+    fn two_that_joined_as_one_stay_one_until_taken_out() {
         let mut r = Room::new();
         let t = r.doubled() + 1000 * MS;
         r.press_on_screen(1, Button::South, t);
-        r.m.tick(t + 500 * MS);
-        r.press_on_screen(2, Button::South, t + 3 * MS);
-        r.frame(t + 500 * MS);
+        r.frame(t + 100 * MS);
         assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
+        r.m.take_out(0, &ctx(2));
+        r.join(1, t + 200 * MS);
+        r.join(2, t + 1000 * MS);
+        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(1)]);
     }
 
-    /// The one that pressed alone goes on being heard where it was.
     #[test]
-    fn r1_the_one_that_pressed_keeps_its_place() {
-        let mut r = Room::new();
-        let t = r.doubled() + 1000 * MS;
-        r.press_on_screen(2, Button::South, t);
-        r.frame(t + 100 * MS);
-        r.m.tick(t + 100 * MS);
-        assert_eq!(r.who(&ctx(2), &[2, 1]), [Some(0), Some(1)]);
+    fn a_gun_also_joins_by_holding_start() {
+        let game = romset::games::find("vcop2").unwrap();
+        let mut s = PlayersScreen::new(game, 2, false, PlayersGoes::Done, true);
+        let (mut sh, t) = (Shoulders::default(), Instant::now());
+        let mut c = ctx(2);
+        c.kind = Cabinet::Gun;
+        let mut m = with(&[(1, "gun", 1)]);
+        let (down, up) = (PadEv::Down(Button::Start), PadEv::Up(Button::Start));
+        // Let go too soon: nothing.
+        assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t), (true, None));
+        on_screen(&mut s, &mut sh, &mut m, 1, up, false, None, &c, t + 100 * MS);
+        assert!(screen_tick(&mut s, &mut sh, &mut m, &c, t + 400 * MS).is_empty());
+        // Held.
+        on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t + 500 * MS);
+        let joined = screen_tick(&mut s, &mut sh, &mut m, &c, t + 800 * MS);
+        assert_eq!(joined, [(1, PlayersPressed::Player(0))]);
+        // In, its Start is the screen's.
+        on_screen(&mut s, &mut sh, &mut m, 1, up, false, None, &c, t + 900 * MS);
+        assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t + 1000 * MS), (false, None));
+        // Not a gun game: Start is never a way in.
+        let mut m = with(&[(1, "a", 1)]);
+        c.kind = Cabinet::Driving;
+        assert_eq!(on_screen(&mut s, &mut sh, &mut m, 1, down, false, None, &c, t), (false, None));
     }
 
     /// An unplugged player's pad never takes a lost place over by a
@@ -985,18 +964,6 @@ mod as_the_player_does_it {
         r.say(1, PadEv::Gone, &c, t);
         seen(&mut r.m, 2, PadEv::Here, false, with(20, 9), &c, t);
         assert_eq!(r.who(&c, &[2]), [None]);
-    }
-
-    /// The launcher ticks the model as a one-player game while the screen
-    /// shows two players.
-    #[test]
-    fn r7_the_second_of_a_split_pair_is_not_dropped() {
-        let mut r = Room::new();
-        let t = r.doubled() + 1000 * MS;
-        r.press_on_screen(1, Button::South, t);
-        r.m.tick(t + 100 * MS);
-        r.frame(t + 100 * MS);
-        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(1)]);
     }
 
     /// Player 1's pad goes in a one-player game, and comes back.

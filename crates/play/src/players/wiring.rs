@@ -6,7 +6,7 @@ use crate::launcher::{PlayersPressed, PlayersScreen};
 use gilrs::Button;
 use romset::bindings::joy::{Element, JoyToken};
 use romset::bindings::{Bindings, Slot};
-use romset::PadButton;
+use romset::{Cabinet, PadButton};
 use std::time::Instant;
 
 /// One thing a controller said.
@@ -93,8 +93,8 @@ pub fn gun_fire(
 /// With the Players screen open, what `ev` of controller `id` does to who
 /// plays. True: that was all it did (the screen is not worked by it). A
 /// gun's fire button (`gun`: [`gun_fire`]), or a wheel's any button, joins at
-/// once; the two shoulder buttons only held together ([`screen_tick`]); every
-/// other button works the screen.
+/// once; the two shoulder buttons only held together, or in a gun game Start
+/// held ([`screen_tick`]); every other button works the screen.
 #[allow(clippy::too_many_arguments)]
 pub fn on_screen<I: Copy + PartialEq>(
     screen: &mut PlayersScreen,
@@ -108,10 +108,6 @@ pub fn on_screen<I: Copy + PartialEq>(
     now: Instant,
 ) -> (bool, Option<PlayersPressed>) {
     let shoulder = |b| matches!(b, Button::LeftTrigger | Button::RightTrigger);
-    // (Before it joins: the press that joins is nobody's lone one.)
-    if matches!(ev, PadEv::Down(b) if b != Button::Mode) {
-        who.heard(id, now);
-    }
     match ev {
         // A gun joins by the button that fires it.
         PadEv::Down(b) if gun == Some(true) => {
@@ -124,6 +120,16 @@ pub fn on_screen<I: Copy + PartialEq>(
         }
         PadEv::Up(b) if !named && shoulder(b) => {
             shoulders.button(id, b == Button::RightTrigger, false, now);
+            (false, None)
+        }
+        // A gun read as a pad may have no two shoulders, and fire by an axis:
+        // in a gun game Start held joins too. In, its Start is the screen's.
+        PadEv::Down(Button::Start) if !named && ctx.kind == Cabinet::Gun && who.plays_set(id, ctx).is_none() => {
+            shoulders.start(id, true, now);
+            (true, None)
+        }
+        PadEv::Up(Button::Start) if !named => {
+            shoulders.start(id, false, now);
             (false, None)
         }
         // A wheel joins by any of its buttons.
@@ -140,8 +146,7 @@ pub fn on_screen<I: Copy + PartialEq>(
 }
 
 /// The controllers that have now held both shoulder buttons long enough, and
-/// what that did; then, every press having been heard, two that are not one
-/// after all are parted. `ctx`: the screen's.
+/// what that did (a gun's Start held counts as both). `ctx`: the screen's.
 pub fn screen_tick<I: Copy + PartialEq>(
     screen: &mut PlayersScreen,
     shoulders: &mut Shoulders<I>,
@@ -150,9 +155,5 @@ pub fn screen_tick<I: Copy + PartialEq>(
     now: Instant,
 ) -> Vec<(I, PlayersPressed)> {
     let due = shoulders.due(now).into_iter();
-    let joined = due
-        .filter_map(|(id, at)| screen.pad_press(id, presses::SHOULDERS, who, ctx, at).map(|done| (id, done)))
-        .collect();
-    who.part(ctx, now);
-    joined
+    due.filter_map(|(id, at, press)| screen.pad_press(id, press, who, ctx, at).map(|done| (id, done))).collect()
 }

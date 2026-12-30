@@ -2527,6 +2527,8 @@ struct Play {
     /// keys it names for the keyboard's line.
     players: Option<launcher::PlayersScreen>,
     players_keys: String,
+    /// The controls of the Players screen's game, as it was opened with.
+    players_bindings: Option<romset::Bindings>,
     /// Real time that emulated frame 0 corresponds to.
     epoch: Instant,
     /// Smooth motion: when the newest game frame was first drawn.
@@ -5424,8 +5426,9 @@ impl Play {
                     if let Some(screen) = &mut self.players {
                         let ctx = screen_seating.ctx();
                         // Whether it is set up as this gun game's gun.
+                        // (Not `screen_bindings`: the screen is borrowed.)
                         let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == screen.game.id);
-                        let bindings = running.map(|s| &s.bindings).or(self.launcher_bindings.as_ref());
+                        let bindings = running.map(|s| &s.bindings).or(self.players_bindings.as_ref());
                         let gun = bindings.filter(|_| ctx.kind == romset::Cabinet::Gun).and_then(|b| {
                             let gilrs::EventType::ButtonPressed(button, _) = ev.event else { return None };
                             let mine =
@@ -5528,10 +5531,7 @@ impl Play {
                     say_joined(screen, &name, done);
                 }
             }
-            None => {
-                self.shoulders.clear();
-                self.who.forget_lone();
-            }
+            None => self.shoulders.clear(),
         }
         let secs = (now - self.started).as_secs_f64();
         if let Some(r) = &mut self.joy_replay {
@@ -6043,8 +6043,14 @@ impl Play {
     fn seating_for(&self, game: &'static romset::Game, machines: Option<usize>) -> Seating {
         let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == game.id);
         let machines = machines.or_else(|| running?.link.as_ref().map(|l| l.n()));
-        let bindings = running.map(|s| &s.bindings).or(self.launcher_bindings.as_ref());
+        let bindings = self.screen_bindings(game);
         Seating::new(game, machines, bindings, self.gilrs.as_ref(), &self.joy, self.hub.claimed())
+    }
+
+    /// The controls of `game` that the Players screen goes by.
+    fn screen_bindings(&self, game: &'static romset::Game) -> Option<&romset::Bindings> {
+        let running = self.session.as_ref().filter(|s| !s.preview && s.game.id == game.id);
+        running.map(|s| &s.bindings).or(self.players_bindings.as_ref())
     }
 
     /// The Players screen's (the running game's when it is closed: nothing
@@ -8438,6 +8444,7 @@ impl Play {
             _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
         };
         self.players_keys = cabinet::keys_summary(&bindings);
+        self.players_bindings = Some(bindings);
         let pad_used = self.launcher.pad_used || self.menu.pad_used;
         self.players = Some(launcher::PlayersScreen::new(game, n, link.is_some(), goes, pad_used));
     }
@@ -11095,6 +11102,7 @@ impl Play {
             shoulders: Default::default(),
             players: None,
             players_keys: String::new(),
+            players_bindings: None,
             epoch: Instant::now(),
             smooth_at: Instant::now(),
             game_fade: None,
@@ -12255,6 +12263,17 @@ mod menu_close_tests {
         r.frame(Some(egui::Key::Enter));
         r.frame(None);
         assert!(!r.play.joy.busy());
+    }
+
+    /// The Players screen opened from the launcher has its game's controls,
+    /// though no settings page is open.
+    #[test]
+    fn the_players_screen_keeps_its_games_controls() {
+        let mut r = Rig::new();
+        r.play.open_players("vcop2", None);
+        r.frame(None);
+        let game = romset::games::find("vcop2").unwrap();
+        assert!(r.play.screen_bindings(game).is_some());
     }
 
     /// Devices that wait are said once, together, and not over a game being
