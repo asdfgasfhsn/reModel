@@ -445,7 +445,7 @@ fn shared(cx: &mut Cx, ui: &mut Ui, cards: &[SeatCard], width: f32, short: bool)
         .fold(0.0f32, |w, row| w.max(pen.width(&row.name, look(grid::TEXT, Face::Semi, pal().text))));
     let column = if short && lines > 0 { (widest + 2.0 * grid::NAME_PAD * s).max(150.0 * s) } else { 0.0 };
     let names: Vec<&str> = cards.iter().filter_map(|c| c.device.as_ref()).map(|d| d.name.as_str()).collect();
-    let pictures = cards.iter().any(|c| c.picture.is_some_and(|p| !p.missing()));
+    let pictures = cards.iter().any(|c| c.picture.is_some());
     let (mut picture, sizes): ((f32, f32), &[f32]) = if short {
         ((104.0 * s, 74.0 * s), &[24.0, 19.0])
     } else {
@@ -606,7 +606,7 @@ fn tall(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
     // The lines about other devices, and where they begin.
     let (info_top, bottom) = match &card.device {
         Some(d) => {
-            if let Some(p) = card.picture.filter(|p| pw > 0.0 && !p.missing()) {
+            if let Some(p) = card.picture.filter(|_| pw > 0.0) {
                 let area = Rect::from_min_size(pos2(x + room - pw, top), vec2(pw, ph));
                 picture(cx, ui, p, area, d.gone);
             }
@@ -688,7 +688,7 @@ fn wide(cx: &mut Cx, ui: &mut Ui, card: &SeatCard, number: Option<usize>, r: Rec
             let mut left = x;
             let (pw, ph) = sh.picture;
             if pw > 0.0 {
-                if let Some(p) = card.picture.filter(|p| !p.missing()) {
+                if let Some(p) = card.picture {
                     picture(cx, ui, p, Rect::from_min_size(pos2(x, top), vec2(pw, ph)), d.gone);
                 }
                 left += pw + 14.0 * s;

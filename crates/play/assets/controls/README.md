@@ -16,8 +16,7 @@ modelled on any real product.
   twin-stick games.
 - `art-S.webp`: an arcade stick with eight buttons and two menu buttons, for
   games played on a stick and buttons.
-- `art-K.webp`: a keyboard and a mouse, the Players page's picture for them
-  (the usual look only; there is no Three inks one yet).
+- `art-K.webp`: a keyboard and a mouse, the Players page's picture for them.
 
 **Provenance.** Made with Codex CLI image generation (`codex exec`,
 1536x1024 landscape, 2026-11-16; `art-T` and `art-S` 2026-12-23), then
@@ -61,15 +60,15 @@ the picture. To see the measurements over the art:
 
 ## Three inks (`three-inks/`)
 
-The six controller objects as printed illustrations, for the Three inks look: cream
-paper, navy ink line, halftone and hatching, red only on the gun's stripe and
-the wheel's hub. Made the
-same day as each other with `codex exec` image generation, 1536x1024 on a real
+The six controller objects and the keyboard with its mouse as printed
+illustrations, for the Three inks look: cream paper, navy ink line, halftone
+and hatching, red only on the gun's stripe and the wheel's hub. Made the same
+day as each other with `codex exec` image generation, 1536x1024 on a real
 transparent background, then resized to 1024 wide WebP (quality 80, alpha
-quality 80). The player takes their transparency as it is (not brightness),
-so the navy lines stay solid.
+quality 80). The player takes their transparency as it is (not brightness), so
+the navy lines stay solid.
 
-The six were then brought to one set by script, moving no part: the outline
+The six controller pictures were then brought to one set by script, moving no part: the outline
 drawn again 9 px wide in navy (at 1536x1024) from a smoothed silhouette, every
 tone mapped between the navy (`#101a3a`) and the look's cream (`#eadfc2`), the
 red trim two of them had along the edge made navy, the gun's specks removed,
@@ -80,7 +79,7 @@ Each keeps the canvas, outline and part places of the picture above it, so
 `FIGURE_OUT=DIR cargo test -p remodel-play parts_over_the_art -- --ignored`
 (the `-ink` files).
 
-Each was given two images with `-i`: the picture above (as PNG, at
+Each of the six was given two images with `-i`: the picture above (as PNG, at
 1536x1024) and a Three inks poster
 (`assets/looks/three-inks/posters/daytona.webp`), for the printing technique
 only. The prompt, followed by the object's line:
@@ -103,3 +102,9 @@ Generic design: absolutely no text, letters, numbers, symbols, icons, logos or b
 
 Each line ended "Save it as NAME.png in the current directory. Reply with the
 file path only."
+
+`art-K` was made on 2026-12-31 the same way, from the `art-K` above and the
+same poster, by the same prompt, with the object's line "The object is a
+computer keyboard and a computer mouse side by side; every key stays plain and
+blank." Every tone was then mapped between the navy and the cream by script;
+the outline was not redrawn.

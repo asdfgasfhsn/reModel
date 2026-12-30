@@ -141,21 +141,19 @@ fn black_to_clear(bytes: &[u8]) -> Option<egui::ColorImage> {
 }
 
 /// The mouse and keyboard, for the Players page: a picture with no parts to
-/// point at. A printed look has none yet.
+/// point at.
 pub const DESK: &[u8] = include_bytes!("../assets/controls/art-K.webp");
+/// The same for a printed look.
+pub const DESK_PRINTED: &[u8] = include_bytes!("../assets/controls/three-inks/art-K.webp");
 /// Its part worth showing, as [`Art::crop`].
 pub const DESK_CROP: [f32; 4] = [0.05, 0.27, 0.95, 0.73];
 
 impl crate::kit::spec::SeatPicture {
-    /// The look has no picture of this.
-    pub fn missing(self) -> bool {
-        self == Self::Desk && crate::look::printed()
-    }
-
     pub fn load(self) -> Option<egui::ColorImage> {
         match self {
             Self::Art(a) => load(a),
-            Self::Desk => (!self.missing()).then(|| black_to_clear(DESK)).flatten(),
+            Self::Desk if crate::look::printed() => crate::art::decode(DESK_PRINTED),
+            Self::Desk => black_to_clear(DESK),
         }
     }
 
@@ -850,6 +848,14 @@ mod tests {
         }
         let total: usize = Art::ALL.iter().map(|a| a.printed_bytes().len()).sum();
         assert!(total < 1_000_000, "{total} bytes");
+    }
+
+    #[test]
+    fn a_printed_look_has_its_own_mouse_and_keyboard() {
+        let img = crate::art::decode(DESK_PRINTED).expect("the picture");
+        assert_eq!(img.size, [1024, 683]);
+        assert_eq!(img.pixels[0].a(), 0, "the corner is clear");
+        assert!(DESK_PRINTED.len() < 100_000, "{} bytes", DESK_PRINTED.len());
     }
 
     #[test]

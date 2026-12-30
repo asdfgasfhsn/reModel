@@ -2881,8 +2881,7 @@ the menus, not the game). Where a player's device is not connected the page
 says so. The cards are P1 cyan, P2 red, P3 yellow and P4 green, two side by
 side, three or four two by two where their pictures are. A device's picture
 goes by its kind; a controller bound by name is drawn as the game's (gun,
-wheel, twin sticks, arcade stick). The Three inks look has no picture for the
-mouse and keyboard yet.
+wheel, twin sticks, arcade stick).
 
 It is opened from the game page (**Players** for a cabinet; each count under
 **Play together**) and over a running game (Game settings > Players). Opening
