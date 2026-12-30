@@ -225,7 +225,9 @@ on the CPU or waited for, and a resized window, a new picture shape and `--shot`
   3840x2160 for 4K. Art smaller than the window is scaled up (soft); art
   larger is averaged down. Past 4096 a side it is scaled down on loading
   anyway, and a bigger frame takes longer to load.
-- A frame fits the window as a whole, centred. The opening may sit anywhere
+- A frame fits the window as a whole: centred in a window 16:9 or wider, and
+  standing on the bottom edge of a taller one ("Windows taller than 16:9",
+  below). The opening may sit anywhere
   in it: a deck under the picture and thin borders above are fine. When
   picture has the window's shape (within 4%) the art is drawn as made, and the
   picture is the largest of its shape that fits the opening.
@@ -268,6 +270,7 @@ plain name beside the frame, no folders.
 | `light_mask` | a file beside the frame | an image the shape of the art whose brightness says how much of the screen's light each part takes ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | read and checked, but not applied: it held parts of a border at their size in the retired Stretch frame. A span is finite, from 0 up, with X1 above X0 |
 | `extend` | `top`, `bottom` or `Y0-Y1`, then `X0-X1` spans (commas or spaces between), then optionally `tile` | plain spans of a border (art pixels across, inside the window's columns) that supply the extra width when Follow picture widens the window; `top` is the rows above the window, `bottom` those below, `Y0-Y1` a band of its own rows (it takes those rows out of `top` or `bottom`). Without `tile` each span is folded (drawn forwards, back over itself, forwards, so the joins are mirrored); with it each span is one whole period, repeated whole. May repeat; 16 spans a band. See "Picture shapes" |
+| `trim` | a number, `220` | the art pixels (as decoded) each side may lose in a window taller than 16:9, so the frame is scaled up into more of its height ("Windows taller than 16:9"). It never cuts into the window |
 | `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
 | `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can widen to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror] [seamless]` | a side panel picture for `wide = wings`; may repeat |
@@ -321,8 +324,8 @@ period fewer and gives the folds the difference, and failing that the window is 
 pixel narrower than asked. `remodel bezel check` warns of any run of widths more than
 two art pixels long that the frame cannot reach. A lamp or image box wholly in a rigid piece moves with it at its size; one that
 holds whole spans grows by what they add. The scale fits the art's height to the window
-unless the widened frame is wider than the window, then its width (bars above and
-below). Screen shape 4:3 keeps the window as made; 16:9 widens it to 16:9; Fill the screen solves the
+unless the widened frame is wider than the window, then its width (a bar above and
+below at 16:9 or wider, all of it above in a taller window). Screen shape 4:3 keeps the window as made; 16:9 widens it to 16:9; Fill the screen solves the
 shape at which the widened frame exactly fills the window
 (`(W * art_h / H - art_w + window_w) / window_h`, held to 4:3 to 32:9: about 2.18:1 on
 3440x1440). A band takes at most 3 times its fold spans' width beyond its whole
@@ -332,12 +335,33 @@ frame. A frame with no `extend` line, or none for the rows above or below the wi
 drawn as As made. `remodel bezel check` errors on a span outside the window's columns,
 overlapping spans, a lamp or image box with an edge inside a span (or crossing rows whose
 spans move it differently). A per-shape art file (`variant =`) is not read yet.
-**As made** draws the art at its own shape, scaled to fit the window and
-centred, and holds the picture to the art window's shape; Side fill takes what is
+**As made** draws the art at its own shape, scaled to fit the window (centred, or
+on the bottom edge of a window taller than 16:9), and holds the picture to the art window's shape; Side fill takes what is
 left at the sides (or above and below), with the wing and marquee rules below,
 and nothing is stretched;
 **Plain frame** draws a generated frame in the art's colour, not the art;
 **No frame when wide** draws none.
+
+### Windows taller than 16:9
+
+A window narrower in shape than 16:9 (a 16:10 or 3:2 laptop, a 4:3 monitor, a
+portrait screen) has height to spare. There every frame, built-in or your own, **stands on the
+window's bottom edge**, and all of the spare height is above it, where the Edge glow and speed
+lines are drawn if the frame asks for them (else the dark backdrop). The plain generated frame
+stands there too. Lamps, images, the light mask, the picture and with it the light guns' and
+mouse's aim move with the frame; the area above it is off the screen. A window of 16:9 or wider
+is laid out centred.
+
+A sidecar's **`trim = N`** lets a frame be bigger there: up to N art pixels may run off the
+window at each side. The frame is scaled up towards the window's height until it fills it or
+the trim is used up, and then stands on the bottom edge. `remodel` has `trim = 220` and
+`kind-driving` `trim = 230`, so both fill 16:10 and 3:2 windows with no gap. A trim never cuts
+into the picture's window, and `remodel bezel check` errors on one that reaches it and on a
+lamp or image box inside it. A frame with a trim usually leaves no room at its sides, so it has
+no wings there.
+
+A frame with see-through rows under its art stands on those rows, so it seems to float: draw
+the art to the image's bottom edge.
 
 *Screen shape 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
 centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
@@ -387,7 +411,8 @@ the end of this section), which beats the sidecar:
   streaks-only frame with Edge glow Auto keeps the dark backdrop. A side narrower than the
   picture shows its inner part. With
   `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
-  frame, centred, and the frame is laid out below it.
+  frame, centred, and the frame is laid out below it. The sign is at the window's top, or in a
+  window taller than 16:9 directly on the frame.
 
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is

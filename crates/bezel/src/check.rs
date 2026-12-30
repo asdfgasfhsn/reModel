@@ -263,6 +263,7 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
     }
     if let Some(a) = &art_loaded {
         extend_report(&mut r, a, &sidecar, k);
+        trim_report(&mut r, a, &sidecar, k);
     }
     if sidecar.wide.is_some() || sidecar.wings.iter().any(|w| w.is_some()) || sidecar.marquee.is_some() {
         extras(&mut r, path, &sidecar);
@@ -343,6 +344,33 @@ fn extend_report(r: &mut Report, art: &frame::Art, sidecar: &Sidecar, k: f32) {
         let (ww, wh) = (art.win.x1 - art.win.x0, (art.win.y1 - art.win.y0).max(1.0));
         let e = crate::follow::max_extension(art, 32.0 / 9.0 * wh - ww);
         r.info(format!("extend: the window widens to {:.2}:1 at most (the window is {:.2}:1)", (ww + e) / wh, ww / wh));
+    }
+}
+
+/// The `trim` line: it must stop short of the picture's window, and no lamp or image on the
+/// art may be in what it cuts off. `k` is the art's scale, as for `extend_report`.
+fn trim_report(r: &mut Report, art: &frame::Art, sidecar: &Sidecar, k: f32) {
+    let Some(trim) = sidecar.trim.filter(|t| *t > 0.0) else {
+        return;
+    };
+    r.info(format!("trim: up to {trim} art pixels a side, in windows taller than 16:9"));
+    // (In the pixels the sidecar is written in.)
+    let width = art.size[0] as f32 / k;
+    let left = art.win.x0 / k;
+    let right = width - art.win.x1 / k;
+    if trim >= left.min(right) {
+        r.error(format!(
+            "trim: {trim} reaches the picture's window (the borders are {:.0} art pixels on the left and {:.0} on the right)",
+            left, right
+        ));
+    }
+    let spec = &sidecar.spec;
+    let lamps = spec.lamps.iter().filter(|l| l.wing.is_none()).map(|l| ("lamp", &l.name, l.rect));
+    let images = spec.images.iter().filter(|i| i.wing.is_none()).map(|i| ("image", &i.name, i.rect));
+    for (what, name, [x, _, w, _]) in lamps.chain(images) {
+        if x < trim || x + w > width - trim {
+            r.error(format!("{what} {name}: inside the {trim} art pixels a side that `trim` may cut off"));
+        }
     }
 }
 
@@ -799,6 +827,30 @@ mod tests {
 
     /// The new bind words are read, shown in the report, and checked against the game's table
     /// (an event the game lacks is a skipped bind).
+    #[test]
+    fn a_trim_stops_short_of_the_window_and_of_every_lamp_and_image() {
+        let d = dir("trim");
+        let p = put(&d, "daytona.png", &frame_png(400, 300, [60, 30, 280, 240]));
+        put(
+            &d,
+            "daytona.txt",
+            b"trim = 40\nlamp = a 40,260,20,20 #fff\nlamp = b 340,260,20,20 #fff\nbind = a lamp.view1\n",
+        );
+        let r = check(&p, None);
+        assert!(r.mentions("trim: up to 40 art pixels a side"));
+        assert!(!r.mentions("`trim` may cut off") && !r.mentions("reaches the picture"), "{}", r.render());
+        put(&d, "daytona.txt", b"trim = 41\nlamp = a 40,260,20,20 #fff\nlamp = b 340,260,20,20 #fff\n");
+        let r = check(&p, None);
+        assert!(r.mentions("lamp a: inside the 41") && r.mentions("lamp b: inside the 41"), "{}", r.render());
+        assert!(r.errors() >= 2);
+        put(&d, "daytona.txt", b"trim = 60\n");
+        let r = check(&p, None);
+        assert!(r.mentions("trim: 60 reaches the picture's window"), "{}", r.render());
+        assert_eq!(r.errors(), 1);
+        put(&d, "daytona.txt", b"trim = -4\n");
+        assert!(check(&p, None).mentions("trim: cannot read"));
+    }
+
     #[test]
     fn attack_release_sub_pulse_lists_and_events_are_reported_and_checked() {
         let d = dir("mods");

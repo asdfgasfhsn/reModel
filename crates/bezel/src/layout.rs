@@ -79,7 +79,7 @@ pub fn marquee_top(
     }
     let ar = m[0] as f32 / m[1] as f32;
     let top = (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor();
-    // (The frame is centred: what is free is above and below it.)
+    // (What is free is above the frame in a tall window, else above and below it.)
     let filled = fills || l.fr[0] < w as f32 * WING_ROOM;
     if filled && h as f32 - l.fr[3] < top {
         return 0.0;
@@ -233,23 +233,58 @@ pub fn contain(a: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
     [x0 + (w - pw) / 2.0, y0 + (h - ph) / 2.0, pw, ph]
 }
 
+/// Whether a `w` x `h` window is taller than 16:9. There a frame stands on the window's bottom
+/// edge, with all the spare height above it, and may lose its `trim` off each side to use more of
+/// that height (docs/bezels-reference.md, "Windows taller than 16:9"). At 16:9 and wider a frame
+/// is centred.
+pub fn is_tall(w: f32, h: f32) -> bool {
+    w * 9.0 < h * 16.0
+}
+
+/// Where a frame of height `fh` starts in a box of height `h`.
+fn frame_y(h: f32, fh: f32, tall: bool) -> f32 {
+    if tall {
+        h - fh
+    } else {
+        (h - fh) / 2.0
+    }
+}
+
+/// The scale of an art `aw` x `ah` (widened, when it follows the picture) in a `w` x `h` box:
+/// all of it shows, but for up to `trim` art pixels a side in a tall window.
+fn frame_scale(w: f32, h: f32, aw: f32, ah: f32, trim: f32, tall: bool) -> f32 {
+    let trim = if tall { trim } else { 0.0 };
+    (w / (aw - 2.0 * trim).max(1.0)).min(h / ah)
+}
+
 /// The layout for `fit` and a picture of aspect `pa`.
 pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
+    layout_in(art, fit, w, h, pa, is_tall(w, h))
+}
+
+/// `layout` in a `w` x `h` box of a window that is `tall` or not (the box under a marquee
+/// is not the window's shape).
+fn layout_in(art: &Art, fit: Fit, w: f32, h: f32, pa: f32, tall: bool) -> Layout {
     let flat = [0.0, 0.0, 1.0, 1.0];
     if fit == Fit::Procedural {
         let m = (h * 0.055).max(8.0);
-        let pic = contain(pa, m, m, w - m, h - m);
-        let fr = [pic[0] - m, pic[1] - m, pic[2] + 2.0 * m, pic[3] + 2.0 * m];
+        let mut pic = contain(pa, m, m, w - m, h - m);
+        let mut fr = [pic[0] - m, pic[1] - m, pic[2] + 2.0 * m, pic[3] + 2.0 * m];
+        if tall {
+            let down = h - (fr[1] + fr[3]);
+            pic[1] += down;
+            fr[1] += down;
+        }
         return Layout { pic, fr, x: [0.0; 4], y: [0.0; 4], u: flat, v: flat, rad: h * 0.016, follow: Vec::new() };
     }
     let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
     let f = art.win;
     if fit == Fit::Follow {
-        if let Some(l) = follow_layout(art, w, h, pa) {
+        if let Some(l) = follow_layout(art, w, h, pa, tall) {
             return l;
         }
     }
-    let s0 = (w / aw).min(h / ah);
+    let s0 = frame_scale(w, h, aw, ah, art.trim_room(), tall);
     // The corner stays within half the window's shorter side, so the slices
     // keep their order.
     let fr_r = f.r.min((f.x1 - f.x0).min(f.y1 - f.y0) / 2.0);
@@ -258,7 +293,7 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
     let u = [0.0, (f.x0 + fr_r) / aw, (f.x1 - fr_r) / aw, 1.0];
     let v = [0.0, (f.y0 + fr_r) / ah, (f.y1 - fr_r) / ah, 1.0];
     let (fw, fh) = (aw * s0, ah * s0);
-    let (fx, fy) = ((w - fw) / 2.0, (h - fh) / 2.0);
+    let (fx, fy) = ((w - fw) / 2.0, frame_y(h, fh, tall));
     let fr = [fx, fy, fw, fh];
     let win = [fx + l, fy + t, fx + fw - rt, fy + fh - b];
     let pic = contain(pa, win[0], win[1], win[2], win[3]);
@@ -269,7 +304,7 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
 
 /// Follow picture's layout: the art at one scale, its window widened to shape `pa` by whole
 /// art pixels the spans supply; None when the frame cannot follow (it is then drawn as made).
-fn follow_layout(art: &Art, w: f32, h: f32, pa: f32) -> Option<Layout> {
+fn follow_layout(art: &Art, w: f32, h: f32, pa: f32, tall: bool) -> Option<Layout> {
     use crate::follow::{edges, max_extension, rows_for, segments};
     let segs = segments(art)?;
     let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
@@ -277,9 +312,9 @@ fn follow_layout(art: &Art, w: f32, h: f32, pa: f32) -> Option<Layout> {
     let (ww, wh) = (f.x1 - f.x0, (f.y1 - f.y0).max(1.0));
     let e = max_extension(art, (pa * wh - ww).round());
     let pieces = rows_for(art, &segs, e)?;
-    let s = (w / (aw + e)).min(h / ah);
+    let s = frame_scale(w, h, aw + e, ah, art.trim_room(), tall);
     let (fw, fh) = ((aw + e) * s, ah * s);
-    let (fx, fy) = ((w - fw) / 2.0, (h - fh) / 2.0);
+    let (fx, fy) = ((w - fw) / 2.0, frame_y(h, fh, tall));
     let fr = [fx, fy, fw, fh];
     let win = [fx + f.x0 * s, fy + f.y0 * s, fx + (f.x1 + e) * s, fy + f.y1 * s];
     let pic = [win[0], win[1], win[2] - win[0], win[3] - win[1]];
@@ -307,7 +342,7 @@ fn follow_layout(art: &Art, w: f32, h: f32, pa: f32) -> Option<Layout> {
 
 /// `layout` in the window below its top `top` pixels (a marquee's).
 pub fn layout_top(art: &Art, fit: Fit, w: f32, h: f32, pa: f32, top: f32) -> Layout {
-    let mut l = layout(art, fit, w, h - top, pa);
+    let mut l = layout_in(art, fit, w, h - top, pa, is_tall(w, h));
     l.pic[1] += top;
     l.fr[1] += top;
     l.y = l.y.map(|v| v + top);
@@ -458,6 +493,90 @@ mod tests {
 
     fn near(r: [f32; 4], want: [f32; 4], tol: f32) {
         assert!(r.iter().zip(want).all(|(a, b)| (a - b).abs() <= tol), "{r:?} is not within {tol} of {want:?}");
+    }
+
+    /// A 2560x1440 frame with a 4:3 window, as the built-in cabinets are.
+    fn cabinet(trim: f32) -> Art {
+        let size = [2560usize, 1440];
+        let win = Some([588.0, 72.0, 1384.0, 1038.0]);
+        let mut a = from_pixels("t", size, vec![255; size[0] * size[1] * 4], win).unwrap();
+        a.trim = trim;
+        a
+    }
+
+    /// The tall windows: each with the scale of a frame that may lose 230 a side.
+    const TALL: [(f32, f32, f32); 6] = [
+        (1512.0, 982.0, 982.0 / 1440.0),
+        (1728.0, 1117.0, 1117.0 / 1440.0),
+        (1920.0, 1200.0, 1200.0 / 1440.0),
+        (1500.0, 1000.0, 1000.0 / 1440.0),
+        (1280.0, 960.0, 1280.0 / 2100.0),
+        (1000.0, 1400.0, 1000.0 / 2100.0),
+    ];
+
+    #[test]
+    fn a_frame_stands_on_the_bottom_of_a_tall_window() {
+        let a = cabinet(0.0);
+        for (w, h, _) in TALL {
+            assert!(is_tall(w, h), "{w}x{h}");
+            let s = w / 2560.0;
+            let l = layout(&a, Fit::Made, w, h, 4.0 / 3.0);
+            near(l.fr, [0.0, h - 1440.0 * s, w, 1440.0 * s], 0.01);
+            near(l.pic, [588.0 * s, h - (1440.0 - 72.0) * s, 1384.0 * s, 1038.0 * s], 0.01);
+            // A lamp goes with the frame.
+            let p = l.place(a.size, &[[325.0, 337.0, 66.0, 66.0]])[0];
+            near(p, [325.0 * s, l.fr[1] + 337.0 * s, 66.0 * s, 66.0 * s], 0.01);
+        }
+    }
+
+    #[test]
+    fn a_trim_scales_a_frame_up_before_it_stands() {
+        let a = cabinet(230.0);
+        for (w, h, s) in TALL {
+            let l = layout(&a, Fit::Made, w, h, 4.0 / 3.0);
+            let (fw, fh) = (2560.0 * s, 1440.0 * s);
+            near(l.fr, [(w - fw) / 2.0, h - fh, fw, fh], 0.01);
+            near(l.pic, [(w - fw) / 2.0 + 588.0 * s, h - fh + 72.0 * s, 1384.0 * s, 1038.0 * s], 0.01);
+            // No more than the trim is off each side, and the whole picture shows.
+            assert!(-l.fr[0] <= 230.0 * s + 0.01 && l.pic[0] >= 0.0 && l.pic[0] + l.pic[2] <= w, "{w}x{h}: {:?}", l.fr);
+        }
+        // A trim past the window's border stops at it.
+        let l = layout(&cabinet(1000.0), Fit::Made, 1000.0, 1400.0, 4.0 / 3.0);
+        near([l.pic[0], l.pic[2], 0.0, 0.0], [0.0, 1000.0, 0.0, 0.0], 0.01);
+    }
+
+    #[test]
+    fn a_window_of_16_9_or_wider_is_as_it_was() {
+        for (w, h) in [(1920.0f32, 1080.0f32), (3440.0, 1440.0), (5120.0, 1440.0)] {
+            assert!(!is_tall(w, h));
+            let s = (w / 2560.0).min(h / 1440.0);
+            let (fw, fh) = (2560.0 * s, 1440.0 * s);
+            for a in [cabinet(0.0), cabinet(230.0)] {
+                let l = layout(&a, Fit::Made, w, h, 4.0 / 3.0);
+                assert_eq!(l.fr, [(w - fw) / 2.0, (h - fh) / 2.0, fw, fh], "{w}x{h}");
+            }
+        }
+        // A frame wider than the window stays centred there.
+        let size = [2400usize, 1000];
+        let wide =
+            from_pixels("w", size, vec![255; size[0] * size[1] * 4], Some([700.0, 50.0, 1000.0, 750.0])).unwrap();
+        let l = layout(&wide, Fit::Made, 1920.0, 1080.0, 4.0 / 3.0);
+        near(l.fr, [0.0, 140.0, 1920.0, 800.0], 0.01);
+    }
+
+    /// The plain frame stands too, and a marquee's band leaves the frame on the bottom edge.
+    #[test]
+    fn the_plain_frame_and_a_frame_under_a_marquee_stand_too() {
+        let a = cabinet(230.0);
+        for (w, h, _) in TALL {
+            let l = layout(&a, Fit::Procedural, w, h, 16.0 / 9.0);
+            assert!((l.fr[1] + l.fr[3] - h).abs() < 0.01, "{w}x{h}: {:?}", l.fr);
+            assert!((l.pic[1] - l.fr[1] - (h * 0.055).max(8.0)).abs() < 0.01);
+            for fit in [Fit::Made, Fit::Procedural] {
+                let l = layout_top(&a, fit, w, h, 4.0 / 3.0, 100.0);
+                assert!((l.fr[1] + l.fr[3] - h).abs() < 0.01 && l.fr[1] >= 99.99, "{w}x{h} {fit:?}: {:?}", l.fr);
+            }
+        }
     }
 
     #[test]

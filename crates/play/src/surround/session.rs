@@ -190,7 +190,10 @@ impl Surround {
                 // The frame (the art with the picture's width added to its window) against the display.
                 let win = f.art.win;
                 let wh = (win.y1 - win.y0).max(1.0);
-                let total = (f.art.size[0] as f32 + plan.aspect * wh - (win.x1 - win.x0)) / f.art.size[1] as f32;
+                // (A tall window may cut the frame's trim off.)
+                let trim = if ::bezel::layout::is_tall(w as f32, h as f32) { f.art.trim_room() } else { 0.0 };
+                let wide = f.art.size[0] as f32 - 2.0 * trim + plan.aspect * wh - (win.x1 - win.x0);
+                let total = wide / f.art.size[1] as f32;
                 (window < total * 0.99).then_some(ShapeNote::Smaller)
             }
             (Wide::Follow, Fit::Made) if short && !spans => Some(ShapeNote::NoSpans),

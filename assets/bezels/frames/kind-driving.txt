@@ -2,6 +2,8 @@
 # Only the open sky is see-through: the glow and the speed lines run behind it.
 # Drawn on magenta for 0.30.0 (prompt in assets/bezels/README.md).
 window = 588,72,1384,1038
+# In a window taller than 16:9 the ends of the deck may run off the screen, for a bigger picture.
+trim = 230
 lighting = cabinet
 # What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
 light_mask = kind-driving-light.webp

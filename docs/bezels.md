@@ -95,6 +95,11 @@ The keys are in the [sidecar reference](bezels-reference.md#sidecar-reference).
 A frame made for 4:3 also works in a window of another shape: see
 [Picture shapes and ultra-wide displays](bezels-reference.md#picture-shapes-and-ultra-wide-displays).
 
+In a window taller than 16:9 (a 16:10 laptop, say) the frame stands on the
+bottom edge and the spare height is above it. Draw your art to the image's bottom
+edge; a `trim` line lets its sides run off the window so that it is drawn bigger
+there ([Windows taller than 16:9](bezels-reference.md#windows-taller-than-169)).
+
 ## Light it up from the game
 
 The same text file can make the frame react. Streaks that follow Daytona's

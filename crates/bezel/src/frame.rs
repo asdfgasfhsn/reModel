@@ -50,6 +50,15 @@ pub struct Art {
     /// The sidecar's `extend` lines and `extend_max`, in these pixels.
     pub extend: Vec<ExtendLine>,
     pub extend_max: Option<f32>,
+    /// The sidecar's `trim`, in these pixels: what each side may lose in a tall window.
+    pub trim: f32,
+}
+
+impl Art {
+    /// The art pixels each side may lose: `trim`, never past the picture's window.
+    pub fn trim_room(&self) -> f32 {
+        self.trim.min(self.win.x0).min(self.size[0] as f32 - self.win.x1).max(0.0)
+    }
 }
 
 /// The largest see-through rectangle: the bounding box of the biggest
@@ -303,6 +312,7 @@ pub fn load_art_bytes(
         })
         .collect();
     art.extend_max = sidecar.extend_max;
+    art.trim = sidecar.trim.unwrap_or(0.0) * k;
     // The lamps and images are in the art's pixels as decoded, like `window` and `keep`.
     if k != 1.0 {
         let spec = std::sync::Arc::make_mut(&mut sidecar.spec);
@@ -355,7 +365,7 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
         n += 1.0;
     }
     let avg = [0, 1, 2].map(|i| (sum[i] / n.max(1.0)) as f32);
-    Ok(Art { size, rgba, win, avg, extend: Vec::new(), extend_max: None })
+    Ok(Art { size, rgba, win, avg, extend: Vec::new(), extend_max: None, trim: 0.0 })
 }
 
 /// The names a game's frame may have, best first, without extension: the

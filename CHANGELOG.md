@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- In windows taller than 16:9, such as a MacBook's, bezels now stand on the bottom edge with the glow above them, and the reModel and driving cabinets are drawn bigger there.
+- Bezel makers: a new `trim = N` line in a frame's text file lets that many art pixels run off each side in a tall window, and `remodel bezel check` checks it.
+
 ## 0.30.0 (2026-12-30): a new launcher
 
 reModel has a new launcher, with a page for every game and settings you can find your way around. Several games also fill a wide screen better, and there are new and redrawn bezels. These are the changes since 0.26.5.

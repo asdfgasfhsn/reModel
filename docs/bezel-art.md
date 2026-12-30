@@ -273,6 +273,20 @@ lines, so the folds do not show. `extend_max = 21:9` caps the shape. `remodel be
 `remodel bezel check` also warns of widths the spans cannot reach (more than two art pixels
 in a row): usually a tile period longer than the folds can cover.
 
+## Allow for a taller window
+
+In a window taller than 16:9 the frame stands on the bottom edge, with the spare height above
+it, so draw the art to the image's bottom edge. Where the outer ends of the sides are plain
+enough to lose, say how many art pixels each side can spare:
+
+    trim = 220
+
+The player then scales the frame up into the spare height and lets that much run off each side
+([Windows taller than 16:9](bezels-reference.md#windows-taller-than-169)). Stop short of the
+first lamp or image: `remodel bezel check` errors on one inside the trim. Look at the result in
+a 16:10 window (`remodel bezel check FRAME --placement 1512x982` gives the rectangles: a
+negative `frame.x` is what is cut).
+
 ## Check it
 
 ```
@@ -303,6 +317,7 @@ path may be given. `--placement WxH` is a different output, described under
 - **sidecar**: each line the player would log and skip (an unknown key, a bad
   value, an entry over the limits) is an error; an unknown signal in a `bind`
   is an error;
+- **trim**: a lamp or image box inside it, or a trim that reaches the window, is an error;
 - **lighting**, **keep** spans (a span past the image's width is a warning),
   **layers**, the **wing**, **marquee** and **light mask** files (missing, or a
   shape they may not have, is an error);
@@ -359,7 +374,8 @@ a picture shape and is not held to the player's 4:3 to 32:9 range),
 `--wide` the Frame fit row (default `follow`; `stretch` is read as `follow`), `--fill` the Side fill row
 (`bezel_fill`, default `auto`; `glow` is accepted for `spill`).
 
-The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
+The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels. In a window
+taller than 16:9 the frame is on the bottom edge, and with a `trim` its `x` may be negative.
 
 | Key | Meaning |
 |---|---|

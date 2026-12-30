@@ -3,6 +3,8 @@
 # The one Auto takes for a game with no frame of its own or its kind's.
 # Art and prompts: assets/bezels/remodel-summit.md.
 lighting = cabinet
+# In a window taller than 16:9 the grilles' outer ends may run off the screen, for a bigger picture.
+trim = 220
 # What takes the screen's light: black is solid, white glows with its side of the picture (the painted flashes).
 light_mask = remodel-light.webp
 layer = spill rows

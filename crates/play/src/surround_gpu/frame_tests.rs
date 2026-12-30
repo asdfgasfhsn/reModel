@@ -617,7 +617,8 @@ fn a_frame_as_made_in_a_wide_window_is_the_reference_moved_to_the_middle() {
     let Some((device, queue)) = gpu(false) else { return };
     let bytes = std::fs::read(reference_dir().join("made--spill.png")).expect("the reference");
     let want = png::decode(&bytes).expect("a reference PNG").rgba;
-    // The reference is 400x304: the 640x480 art at 5/8, 2 px down.
+    // The reference is 400x304, a window taller than 16:9: the 640x480 art at 5/8, standing on
+    // its bottom edge, 4 px down.
     let (f, plan, size, backdrop) = built(&case("as made, wide", [640, 300]));
     assert_eq!(plan.fit, crate::bezel_frame::Fit::Made);
     let l = f.layout_for_test(plan, size[0], size[1]);
@@ -625,7 +626,7 @@ fn a_frame_as_made_in_a_wide_window_is_the_reference_moved_to_the_middle() {
     let got = render(&device, &queue, &f, plan, size, backdrop).rgba;
     let (mut worst, mut art) = (0, 0);
     for (x, y) in (24..276).flat_map(|y| (24..376).map(move |x| (x, y))) {
-        let (g, r) = (((y * 640 + x + 120) * 4) as usize, (((y + 2) * 400 + x) * 4) as usize);
+        let (g, r) = (((y * 640 + x + 120) * 4) as usize, (((y + 4) * 400 + x) * 4) as usize);
         art += (want[r + 3] == 255) as u32;
         for k in 0..4 {
             worst = worst.max(got[g + k].abs_diff(want[r + k].min(want[r + 3])) as u32);

@@ -188,6 +188,9 @@ pub struct Sidecar {
     /// `extend_max = SHAPE`: the widest picture shape the frame follows (width over height);
     /// None: the fold limit of each band.
     pub extend_max: Option<f32>,
+    /// `trim = N`: the art pixels each side may lose in a window taller than 16:9, so the
+    /// frame can use more of its height (`crate::layout::is_tall`).
+    pub trim: Option<f32>,
     /// `wide = dark|spill|wings`: what fills the space beside a frame
     /// as wide as it goes. None: spill with the surround's Spill or
     /// Both, else dark.
@@ -274,6 +277,9 @@ impl Sidecar {
                     }
                     None => false,
                 },
+                "trim" => {
+                    v.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|n| s.trim = Some(n)).is_some()
+                }
                 "extend_max" => parse_shape(&v).map(|a| s.extend_max = Some(a)).is_some(),
                 // The mirror fill was removed: said, and the default fill used.
                 "wide" if v == "mirror" => {

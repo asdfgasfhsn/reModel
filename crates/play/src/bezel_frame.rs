@@ -868,12 +868,14 @@ impl Frame {
             let at = [44, 48][g.side];
             p[at..at + 4].copy_from_slice(&[g.tex[0], g.tex[1], g.kx, g.inner_left as u8 as f32]);
         }
-        // The marquee above the frame, centred on it.
+        // The marquee above the frame, centred on it: at the window's top, or in a tall
+        // window on the frame, which stands at the bottom.
         let mut marquee = false;
         if let (Fill::Wings, Some(m), true) = (fill, src.marquee.as_ref(), top >= 1.0) {
             let mh = top.round();
             let mw = ((m.size[0] as f32 * mh / m.size[1] as f32).round()).max(1.0);
-            p[60..64].copy_from_slice(&[(l.fr[0] + l.fr[2] / 2.0 - mw / 2.0).round(), 0.0, mw, mh]);
+            let my = if bezel::layout::is_tall(wf, hf) { (l.fr[1].round() - mh).max(0.0) } else { 0.0 };
+            p[60..64].copy_from_slice(&[(l.fr[0] + l.fr[2] / 2.0 - mw / 2.0).round(), my, mw, mh]);
             marquee = true;
         }
         // The frame's feathered edges (with the spill behind, not the backdrop).
@@ -1239,7 +1241,7 @@ mod tests {
     fn art(w: usize, h: usize, win: (usize, usize, usize, usize)) -> Art {
         let px = frame(w, h, win);
         let win = find_window(w, h, &px).unwrap();
-        Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None }
+        Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None, trim: 0.0 }
     }
 
     /// A `window` line cuts the corners square, over art whose opening is round.
@@ -1327,7 +1329,7 @@ mod tests {
         }
         let win = find_window(w, h, &px).unwrap();
         assert!(win.r <= (win.y1 - win.y0) / 2.0, "{win:?}");
-        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None };
+        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3], extend: Vec::new(), extend_max: None, trim: 0.0 };
         for (ww, hh, pa) in [(1920.0, 1080.0, 2.0), (1920.0, 1080.0, 21.0 / 9.0)] {
             let l = layout(&a, Fit::Made, ww, hh, pa);
             assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
@@ -1785,8 +1787,8 @@ mod tests {
         }
     }
 
-    /// As made: the art keeps its own shape at every window shape, centred,
-    /// and the picture is held to the art window's.
+    /// As made: the art keeps its own shape at every window shape, centred (standing on the
+    /// bottom edge in a window taller than 16:9), and the picture is held to the art window's.
     #[test]
     fn as_made_keeps_the_arts_aspect_at_every_window_shape() {
         let f = wide_frame("");
@@ -1799,7 +1801,11 @@ mod tests {
             let l = f.layout(plan, w, h);
             assert!((l.fr[2] / l.fr[3] - art_aspect).abs() < 1e-3, "{w}x{h}: art {:?}", l.fr);
             assert!(((l.fr[0] + l.fr[2] / 2.0) - w as f32 / 2.0).abs() < 1.0, "{w}x{h}: centred");
-            assert!(((l.fr[1] + l.fr[3] / 2.0) - h as f32 / 2.0).abs() < 1.0, "{w}x{h}: centred");
+            if bezel::layout::is_tall(w as f32, h as f32) {
+                assert!((l.fr[1] + l.fr[3] - h as f32).abs() < 1.0, "{w}x{h}: on the bottom edge");
+            } else {
+                assert!(((l.fr[1] + l.fr[3] / 2.0) - h as f32 / 2.0).abs() < 1.0, "{w}x{h}: centred");
+            }
             assert!(l.fr[2] <= w as f32 + 0.5 && l.fr[3] <= h as f32 + 0.5, "{w}x{h}: fits");
         }
     }
@@ -2503,6 +2509,70 @@ mod tests {
                 assert_eq!(built_in_picture(file).unwrap(), on_disk, "{name}: {file}");
             }
             assert_eq!(f.has_wings(), side.wings.iter().any(|w| w.is_some()), "{name}");
+        }
+    }
+
+    /// Every built-in frame, at each Frame fit and Screen shape, in windows taller than 16:9:
+    /// what is drawn stands on the bottom edge, the whole picture is in the window, and no lamp
+    /// is cut off by a side.
+    #[test]
+    fn built_in_frames_stand_on_the_bottom_of_tall_windows() {
+        use bezel::layout::AspectRule;
+        const SIZES: [(u32, u32); 6] =
+            [(1512, 982), (1728, 1117), (1920, 1200), (1500, 1000), (1280, 960), (1000, 1400)];
+        for (name, ..) in FRAMES {
+            let f = load_built_in(name).unwrap();
+            for (w, h) in SIZES {
+                for wide in Wide::ALL {
+                    for shape in [AspectRule::Fit, AspectRule::Four3, AspectRule::Wide169] {
+                        let pa = shape.picture(w as f32 / h as f32, 4.0 / 3.0, 32.0 / 9.0);
+                        let solve = shape == AspectRule::Fit;
+                        let Some(plan) = f.plan_sized(wide, pa, solve, (w, h), Mode::Art, None) else { continue };
+                        let at = format!("{name} {w}x{h} {wide:?} {shape:?}");
+                        let l = f.layout(plan, w, h);
+                        assert!((l.fr[1] + l.fr[3] - h as f32).abs() < 0.01, "{at}: {:?}", l.fr);
+                        let [x, y, pw, ph] = f.picture(plan, w, h);
+                        assert!(x + pw <= w && y + ph <= h, "{at}: {x},{y} {pw}x{ph}");
+                        for (r, lamp) in f.lamp_rects(plan, w, h).into_iter().zip(&f.sidecar.spec.lamps) {
+                            if r != PARKED && lamp.wing.is_none() {
+                                assert!(r[0] >= 0.0 && r[0] + r[2] <= w as f32, "{at}: {} {r:?}", lamp.name);
+                            }
+                        }
+                        assert!(f.draw(plan, w, h, true).is_some(), "{at}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The two frames with a `trim` fill a MacBook's window and a 16:10 one with no gap at all.
+    #[test]
+    fn the_trimmed_frames_fill_a_16_10_window() {
+        for name in ["remodel", "kind-driving"] {
+            let f = load_built_in(name).unwrap();
+            for (w, h) in [(1512u32, 982u32), (1728, 1117), (1920, 1200), (1500, 1000)] {
+                let plan = f.plan_sized(Wide::default(), 4.0 / 3.0, false, (w, h), Mode::Art, None).unwrap();
+                let l = f.layout(plan, w, h);
+                assert!(l.fr[1].abs() < 0.01 && (l.fr[3] - h as f32).abs() < 0.01, "{name} {w}x{h}: {:?}", l.fr);
+                assert!(l.fr[0] < 0.0, "{name} {w}x{h}: the sides run off");
+            }
+        }
+    }
+
+    /// A marquee sits on a frame that stands on the bottom of a tall window, not at the
+    /// window's top; in a 16:9 window it is at the top as before.
+    #[test]
+    fn a_marquee_sits_on_the_frame_in_a_tall_window() {
+        let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
+        for (w, h) in [(1000u32, 1000u32), (1000, 1400), (3840, 1080)] {
+            let plan = f.plan(Wide::AsMade, 32.0 / 9.0, Mode::Both).unwrap();
+            let (l, top) = (f.layout(plan, w, h), f.top(plan, w, h));
+            assert!(top >= 1.0, "{w}x{h}: a held picture keeps its marquee");
+            let d = f.draw(plan, w, h, true).unwrap();
+            let [my, mh] = [d.params[61], d.params[63]];
+            let want = if bezel::layout::is_tall(w as f32, h as f32) { l.fr[1].round() - mh } else { 0.0 };
+            assert_eq!(my, want, "{w}x{h}");
+            assert!(my >= 0.0 && my + mh <= l.fr[1].round().max(mh), "{w}x{h}");
         }
     }
 
