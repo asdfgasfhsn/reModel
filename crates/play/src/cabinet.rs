@@ -12,7 +12,7 @@ use crate::steer::SteerFilter;
 use gilrs::Button;
 use model2::input::{apply_gun, apply_player, held, GunState, PlayerInput, StickCursor};
 use romset::bindings::{Bindings, Slot, Value};
-use romset::{Controls, PadButton, StickDirs};
+use romset::{Controls, PadAxis, PadButton, StickDirs};
 use std::collections::HashSet;
 use std::hash::Hash;
 use winit::keyboard::KeyCode;
@@ -56,7 +56,12 @@ impl<I: Copy + PartialEq> Hold<I> {
     /// The sticks and triggers of `charge`, except the axes an earlier
     /// controller held past the threshold when it lost the charge: those are
     /// its own until it lets go, or `charge` moves the same axis that far.
-    fn blend(&mut self, charge: Option<I>, axes: &dyn Fn(I) -> Option<[f32; 8]>) -> Option<[f32; 8]> {
+    fn blend(
+        &mut self,
+        charge: Option<I>,
+        axes: &dyn Fn(I) -> Option<[f32; 8]>,
+        holds: impl Fn(PadAxis) -> bool,
+    ) -> Option<[f32; 8]> {
         let Some(now) = charge else {
             *self = Hold::default();
             return None;
@@ -64,8 +69,8 @@ impl<I: Copy + PartialEq> Hold<I> {
         let mut out = axes(now)?;
         if let Some(old) = self.from.replace(now).filter(|&o| o != now) {
             if let Some(held) = axes(old) {
-                for (kept, v) in self.kept.iter_mut().zip(held) {
-                    if v.abs() >= players::AXIS {
+                for ((kept, v), a) in self.kept.iter_mut().zip(held).zip(PadAxis::ALL) {
+                    if v.abs() >= players::AXIS && holds(a) {
                         kept.get_or_insert(old);
                     }
                 }
@@ -164,10 +169,15 @@ impl<I: Copy + Eq + Hash + Into<usize>> Cabinet<I> {
             Some(Who::Pad(id)) if !f.in_menu => Some(id),
             _ => None,
         };
-        let axes = self.holds[p].blend(charge, f.axes);
+        let mine = f.players.pads_of(p, &f.ctx);
+        // Only a controller that is here and still this player's holds anything:
+        // one that has gone still reads as it was last.
+        let here = |id| mine.contains(&id).then(|| (f.axes)(id)).flatten();
+        // (And a stick that aims a gun holds nothing: it would fight the aim.)
+        let aims = !base.controls().guns.is_empty();
+        let axes = self.holds[p].blend(charge, &here, |a| !(aims && controls::is_stick(a)));
         let dirs = controls::read_sticks(&mut self.dirs[p], axes.as_ref(), f.tuning);
         let steer = self.steer[p].step(axes.as_ref(), f.tuning);
-        let mine = f.players.pads_of(p, &f.ctx);
         let keys = !f.in_menu && f.players.plays(Who::Desk, &f.ctx) == Some(p);
         // A named device plays for the player it is; with nothing set, for the
         // machine the usual path drives.
@@ -437,7 +447,6 @@ pub(super) mod tests {
     use super::*;
     use crate::players::wiring::{self, PadEv};
     use crate::players::PadKey;
-    use romset::PadAxis;
     use std::time::Instant;
 
     /// Every game with a second player's buttons pairs them one to one, and a pair's
