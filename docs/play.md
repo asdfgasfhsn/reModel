@@ -2812,8 +2812,8 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   only where a named device or key is bound to player 2's controls.
 - **Players set.** On the Players screen, **both shoulder buttons** held
   together, a light gun's fire button (a gun is a device the game's controls
-  name for a trigger), in a gun game **Start** held (for a gun read as a pad), a wheel's button, or **Space** (or **J**, or **Use the
-  keyboard here**) for the keyboard takes the lowest free place: two on one
+  name for a trigger), in a gun game **Start** held (for a gun read as a pad),
+  a wheel's button, or **Space** or a click for the mouse and keyboard takes the lowest free place: two on one
   cabinet, four in split screen. Every other button works the screen. The mouse
   and keyboard are one player's; a wheel brings the pedals and shifter bound
   with it, and twin sticks bound together are one player's. Each player's coin
@@ -2832,13 +2832,13 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   never taken for being one of its model; otherwise join with one, which fills the lost place first.
   When a game starts and none of its players' devices are there, or in a one
   player game whose controller is gone, everything plays.
-- **One player games.** There is nothing to set: the screen chooses only which
-  controller rumbles (held shoulders choose it), remembered between runs. With players set, player 1's
-  controller rumbles.
+- **One player games.** The same page: nothing needs setting, and setting
+  one player keeps the game to one device. The rumble controller is chosen on
+  the card and remembered between runs; with players set, player 1's rumbles.
 - **Kept** (in `players.txt` in the data folder): the same, saved for one kind
   of cabinet or for every game, the narrower winning. A controller is told apart
-  by its name, gilrs' UUID, its serial number where it has one (Linux) and where it is plugged in. The screen does not offer
-  this yet. An earlier version's `seats.txt` is not read.
+  by its name, gilrs' UUID, its serial number where it has one (Linux) and
+  where it is plugged in. An earlier version's `seats.txt` is not read.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
   `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`,
   `pltkids`, `rchase2`, the light-gun games ...): player N drives the game's
@@ -2859,26 +2859,34 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   script says, as before.
 
 The **Players screen** has the settings screen's bar ("Players", the game at
-the right), a line saying what the game has ("One cabinet, two players.") and
-a card per seat: a small square in the seat's colour (P1 cyan, P2 red, P3
-yellow, P4 green), where it plays ("Left side", "Bottom left"), "Player N", and
-the device holding it in large letters: the keyboard (with the game's keys), or
-the pad with its name and how it is connected ("Wired", "Wireless · 80%"), and
-a square that lights while that device is used (press a button to find which
-pad is whose). An empty seat says "Hold both shoulder buttons". Two seats
-stand side by side; three or four two by two, where their pictures are (with
-three, the bottom right is empty). The rows of a card: **Move to the right
-side** (with two) or **Move…** (with three or four: a list of the other places,
-saying who is there), **Leave this seat** (X or Delete; Q E move the player over), and on an empty one **Use the
-keyboard here**. Under the cards a line says who is in ("Everyone is in.", "1
-of 2 seats taken. Nobody plays the right side.", "3 of 4 seats taken. An empty
-seat's car stays on the grid."), and the button starts the game: **Play**, or
-**Start, N players** for Play together (always as many machines as were
-chosen); from the pause menu it is **Done**. The focus starts on the button, so
-one press starts. The hint bar names A (Enter) and B (Esc); Q E, X
-(Delete), Space and J work without being listed. It is opened from the game page
-(**Players** for a cabinet; each count under **Play together**), over a running
-game (Game settings > Players, to swap who is P1 without leaving). Opening it moves nobody.
+the right), a line saying where things stand, a card per player, the devices
+that are in none, and one press starts. It has three states:
+
+- **Just you**: one card, the device in charge (the one you last used) and
+  behind it the rest ("Also player 1"). **Set who plays** starts setting. In a
+  one player game the card also chooses the **Rumble** controller ("The
+  controller in use", or one kept to).
+- **Setting**: a card per seat, filled in the order the joins come. An empty
+  one says how each kind of device joins. **Start again** empties them;
+  **Done** keeps what is in (nobody: just you). Back with nobody in goes back
+  to how it was.
+- **Set**: each card has **Swap with** or **Move to** the other player (with
+  three or four, **Move…**, a list of the places) and **Take out**; the first
+  also **Back to just you**. **Keep this setup** is Not kept, this kind of
+  game, or every game; **Set again** starts over; **Play** (**Start, N
+  players** for Play together, **Done** from the pause menu) starts.
+
+Devices in no card are listed below ("Not in yet", "Not playing": they work
+the menus, not the game). Where a player's device is not connected the page
+says so. The cards are P1 cyan, P2 red, P3 yellow and P4 green, two side by
+side, three or four two by two where their pictures are. A device's picture
+goes by its kind; a controller bound by name is drawn as the game's (gun,
+wheel, twin sticks, arcade stick). The Three inks look has no picture for the
+mouse and keyboard yet.
+
+It is opened from the game page (**Players** for a cabinet; each count under
+**Play together**) and over a running game (Game settings > Players). Opening
+it moves nobody.
 
 *Not checked by hand:* pads of several makes at once (the player rules and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and

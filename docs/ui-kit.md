@@ -24,7 +24,7 @@ but no window and no ROM.
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, no buttons of its own | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 | Start page (`Layout::Start`) | before there are games: the logo, a heading, two or three lines, a few rows or a progress bar | anything once games are there |
-| Players (`Layout::Seats`) | who plays which seat: 1 to 4 cards where the pictures are, a line and one button | anything that is not a seat |
+| Players (`Layout::Seats`) | who plays: 1 to 4 cards where the pictures are, the devices in none, a foot with up to two buttons and a choice | anything that is not a seat |
 
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
@@ -196,18 +196,31 @@ refuses a larger number.
 
 ## The Players page
 
-`Layout::Seats` (`kit/seats.rs`, filled by `launcher/players.rs`) has the
-settings bar, the frame's text edges, a line, the cards, a line and one button
-(`Button(0)`, `Kit::focus(seats::GO)`) over the hint bar, which names A and B
-only. A card has a small square in the seat's colour, its place, the device's
-name (large), a line about it and a square that lights while it is pressed, and
-its rows (`Row::action`, so `Activate`). The cards stand where the players'
-pictures or places are: one centred and large (up to 820 x 470), two side by
-side, three or four two by two with the fourth place of three left empty; in
-the two by two the rows stack at the right with the first on the name's line.
-Left and right go to the card beside, up and down through a card's rows, then
-to the card above or below and on to the button. The caller's overlay (a list)
-asks where to move. A kit drawn over another kit's screen is `Kit::on_top()`.
+`Layout::Seats` (`kit/seats.rs`, filled by `launcher/players.rs`) has, from
+the top: the settings bar; a lead of up to three lines; the cards; a strip of
+the devices that are in no card; the foot; the hint bar.
+
+- **A card**: a small square in the seat's colour, the player and the place;
+  the device's name and line, with a square that lights while it is pressed
+  (an empty seat: what it asks for); its picture at the right where there is
+  room; a dim line about it; named lines (`SeatInfo`, "And N more" where they
+  don't all fit); and its rows. One card is large, two stand side by side,
+  three or four two by two with their rows stacked at the right. Below 760
+  design points wide they stand in one column.
+- **The strip** (`strip_title`, `strip`): 4, 3 or 2 cards a row by width,
+  further rows where the cards above don't need the height, else "And N more".
+- **The foot**: the button (`Button(0)`, `seats::GO`), a second one
+  (`Button(1)`, `seats::SECOND`) and at the left either a line (`status`) or a
+  choice (`keep`, a stepper drawn with its choices side by side). Where they
+  don't fit, the choice stands over the buttons, and its name over it.
+- A click on the page's ground is `Activate(seats::PAGE)`.
+- `joins` puts Join in the hint bar.
+
+The page is scaled by the window's height, and by its width where that is the
+smaller (720 design points across), so a tall window has one column. Left and
+right go to the card beside, up and down through a card's rows, then to the
+card above or below and on to the foot. The caller's overlay (a list) asks
+where to move. A kit drawn over another kit's screen is `Kit::on_top()`.
 
 ## Events
 
