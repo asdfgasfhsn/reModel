@@ -160,6 +160,24 @@ same board.
   MHz), in tune with A440 within about 5 cents; attract plays at a lower
   level than the race (the host sets it). *Unconfirmed:* the clocks, the
   envelope and LFO timings, the board's mix.
+- *Confirmed* (issue #60): `epr-16721.8` is the sound board's second
+  program chip, at 68000 `0x80000` (`docs/hw/model2.md` §5), with the
+  sequences of tunes `09`-`0E`, `10`-`1E`, `20`-`2A` and `2C`-`2F`.
+  Without it those were silent or noise. When the game sends them
+  (`ae 10 nn`; course order Beginner, Expert, Advanced, from i960
+  `0x501A98`):
+  - race music, table `0x28050F0`: `07`, `09`, `04`: **Expert had no
+    music** (seen in a run);
+  - the finish (state 23), table `0x280EEB8`: `06`, `0A`, `03`: Expert's
+    was missing (seen by forcing the state with a poke);
+  - the name entry (state 27), table `0x2810D58`: `0C`, `0D`, `0B`: all
+    three courses' were missing (Expert's seen by forcing the state);
+  - after the initials are typed, table `0x2399E0` picks `16` or, for
+    particular initials, another tune, most of them in the second chip
+    (*read from the code, not seen in a run*).
+  Attract (`08`), course select (`01`) and the game-over tune (`02`) are
+  in the first chip and were always right. *Not run:* a race driven to
+  the finish, and link play.
 - *Inferred (from the game's samples):* **the MultiPCM plays a sample at
   its stored rate at octave 1**, not 0: the model played every sample an
   octave high and twice as fast ("too fast, pitch too high" in play).

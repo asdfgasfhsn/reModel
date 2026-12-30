@@ -119,7 +119,7 @@ this board (not the SRAM, which the game overwrites from it).
 | `mpr-16537.28` (low) / `-16536.29` (high) | the TGP's data ROM from `0x800000` | **`.28` is the low half**, the reverse of `srallyc`'s pair: so paired, it begins with a 4x4 identity matrix of floats (`1.0` = `0x3F800000`) and its tables hold word offsets into itself that the program turns into ROM addresses (§4); the other way round they are halves of floats swapped |
 | `opr-14742a.45` ... `-14747.63` | the TGP's maths tables (as 2A) | shared with every 2A set |
 | `epr-16720.7` | sound 68000 program (§5) | its vectors and code |
-| `epr-16721.8` | sound board, *unknown* (not 68000 code at its start; the sound program never addresses it) | |
+| `epr-16721.8` | the sound board's second program socket: music sequences (§5) | the tune tables point into it |
 | `mpr-16491.32` then `-16492.33` | MultiPCM 1's samples, 4 MB | `.32` starts with the 12-byte header table; its banked samples' loops match `.32`'s second MB and `.33`'s two ([`multipcm.md`](multipcm.md)) |
 | `mpr-16493.4` then `-16494.5` | MultiPCM 2's samples, 4 MB | likewise |
 | `mpr-16310.15`, `-16311.16`, `-16312.14` | ramps, as on 2A: not used | |
@@ -167,7 +167,8 @@ same absolute addresses throughout).
 
 | 68000 address | device | evidence |
 |---|---|---|
-| `000000-01FFFF` | program ROM `epr-16720.7` (16-bit, byte-swapped like the other sound programs) | reset vector: stack `0xF0FFFE`, PC `0x300` |
+| `000000-07FFFF` | first program socket: program ROM `epr-16720.7` (128 KB; 16-bit, byte-swapped like the other sound programs) | reset vector: stack `0xF0FFFE`, PC `0x300` |
+| `080000-0FFFFF` | second program socket: `epr-16721.8` (`vcop`: `epr-17171.8`), byte order as the first; `desert` has none | the tune tables (below) |
 | `C00001` | an input: bit 0 picks one of two velocity curves (`0x5D16`/`0x5D96`) at each note-on (`0x9CA`) | *unknown* source (a jumper?); the model reads `FF` |
 | `C10001` | a latch the program steps through `1, 2, 4 ... 80` on each received byte (`0x7FC`): LEDs | ignored |
 | `C20001`/`C20003` | UART data / control and status, 8251-like: reset with `00 00 00 40`, mode `4E`, command `37` (`0x6AC`) | the level-2 handler reads status (bits 3-5, the error flags, must be 0) then data |
@@ -209,8 +210,26 @@ same absolute addresses throughout).
   `mpr-16494.5`, each as 4 MB, its first MB fixed and the bank register
   choosing the MB seen at `0x100000-0x1FFFFF`. MultiPCM 1 plays the music,
   MultiPCM 2 the effects and voices (a channel's chip is bit 0 of its
-  settings byte, `7(a3)`, e.g. `0x14C8`). `epr-16721.8` is not referenced by the program
-  (*unknown*).
+  settings byte, `7(a3)`, e.g. `0x14C8`).
+- **The second program chip** (*confirmed*, issue #60): music sequences.
+  A command `Ax cc nn` indexes a table of tables with `cc` (`daytona`'s
+  at `0x2BC6`, 35 entries; `vcop`'s at `0x1CC2`, 36; `desert`'s at
+  `0x1D36`, 5) and then a table with `nn`; each entry holds or points at a
+  sequence, which starts with a status byte. With the second chip at
+  `0x80000`, all 434 of `daytona`'s, 528 of `vcop`'s and 401 of
+  `desert`'s do (`crates/model2/tests/pcm_sound.rs`). Reading the first
+  chip there instead, 28 of `daytona`'s and 5 of `vcop`'s do not: those
+  tunes were silent or noise, and one (`vcop`'s stage 2, `ae 1f 0c`) could
+  crash the 68000 and silence the board until a reset. 36 of `daytona`'s
+  entries and 9 of `vcop`'s point into `0x80000-0x9FFFF`, none of
+  `desert`'s past its one chip.
+- **Mirroring within a socket** (*assumed*): a 128 KB chip repeating
+  through its 512 KB. No table entry points past the first 128 KB of
+  either socket, and playing every entry of the three games' tables, each
+  on a freshly booted board (music tunes for 8 s, effects for 0.1 s),
+  made no read there, so nothing the games do tells. The only entries
+  that still lose the CPU that way have no track (`vcop`'s `01/11`-`01/1E`,
+  whose pointer is `FFFFFFFF`; `00/01` in `vcop`, `00/03` in `desert`).
 - **Clocks** (*unconfirmed*): the model runs the 68000 at 10 MHz and the
   FM chip at 8 MHz (timer B's tick 1.152 ms, so the music's tempo: the
   race music's sixteenth notes come out 0.15 s apart, 100 beats a minute);

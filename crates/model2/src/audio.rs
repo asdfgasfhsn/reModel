@@ -86,7 +86,7 @@ impl Live {
     pub fn new(roms: &RomSet) -> Self {
         // The original Model 2's sound board is another design: a 68000
         // with MultiPCM and FM chips (docs/hw/model2.md §5).
-        let prog = roms.region16be(Role::AudioCpu);
+        let prog = roms.sound_program();
         let sound = (!prog.is_empty()).then(|| -> Box<dyn Board> {
             if roms.game.board == romset::Board::Model2 {
                 let (a, b) = (roms.multipcm(Role::MultiPcmA), roms.multipcm(Role::MultiPcmB));

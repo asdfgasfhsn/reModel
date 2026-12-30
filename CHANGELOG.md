@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Virtua Cop and Daytona USA play all their music. A second sound program chip in both games was not being read, so stage 2 of Virtua Cop had no sound at all (issue #60), and in Daytona USA the Expert course had no race or finish music and no course had its name entry music.
+
 ## 0.30.1 (2026-12-30): bezels on taller screens
 
 - In windows taller than 16:9, such as a MacBook's, bezels now stand on the bottom edge with the glow above them, and the reModel and driving cabinets are drawn bigger there.

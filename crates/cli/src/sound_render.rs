@@ -29,7 +29,7 @@ fn frame_to_sample(frame: u64) -> u64 {
 /// Render `tx` through a freshly reset board. `seconds` = total length
 /// (default: until 3 s after the last byte).
 pub fn render(roms: &RomSet, tx: &[(u64, u8)], seconds: Option<f64>, wav: &Path) -> Result<(), String> {
-    let prog = roms.region16be(Role::AudioCpu);
+    let prog = roms.sound_program();
     let samples = roms.region16be(Role::Samples);
     if prog.is_empty() {
         return Err(format!("{}: no sound program in the manifest", roms.game.id));
