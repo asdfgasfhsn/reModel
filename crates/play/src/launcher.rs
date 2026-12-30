@@ -46,7 +46,9 @@ pub(crate) use covers::shrink;
 pub use gamepage::samples as cover_tab_samples;
 #[cfg(test)]
 pub use players::sample as players_sample;
-pub use players::{Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView};
+pub use players::{
+    Goes as PlayersGoes, Outcome as PlayersOutcome, PlayersScreen, PlayersView, Pressed as PlayersPressed,
+};
 
 use crate::library::{self, Continue, Filter, Place, Start, ViewMode};
 use crate::menu;

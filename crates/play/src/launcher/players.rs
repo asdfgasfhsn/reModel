@@ -64,17 +64,25 @@ pub struct PlayersScreen {
     note: Option<(String, Instant)>,
 }
 
-/// The one seat of a one-player game: all it chooses is which controller
-/// rumbles (the one in seat 1; with none there, the one in use).
+/// What a pad's press did on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// It is the controller that rumbles now.
+    Rumbles,
+    /// It took this seat.
+    Seat(usize),
+}
+
+/// The one box of a one-player game: all it chooses is which controller
+/// rumbles (the chosen one; with none, or with it unplugged, the one in use).
 fn rumble_card<I: Copy + PartialEq>(seats: &Seats<I>) -> SeatCard {
-    let pad = matches!(seats.held(0), Some(Who::Pad(_)));
-    let device = seats.describe(0).filter(|_| pad).map(|(name, detail)| SeatDevice {
+    let device = seats.describe_rumble().map(|(name, detail)| SeatDevice {
         name,
         detail,
-        lit: seats.lit(0),
+        lit: seats.rumble_lit(),
         pressed: ("This one is being pressed".into(), "Press another controller to move the rumble".into()),
     });
-    let rows = if pad {
+    let rows = if seats.rumble_chosen() {
         vec![Row::action(&row_id(0, "follow"), "Follow the controller in use", "", false)]
     } else {
         Vec::new()
@@ -122,6 +130,24 @@ impl PlayersScreen {
     /// Say something at the foot for a moment.
     pub fn note(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
+    }
+
+    /// A button press on pad `id` while the screen is up. With one seat it
+    /// chooses the controller that rumbles, and nobody takes a seat; else a
+    /// pad with no seat takes the next free one. Some: the press did that (and
+    /// is no move on the screen), with what to say.
+    pub fn pad_press<I: Copy + PartialEq>(&mut self, id: I, seats: &mut Seats<I>) -> Option<Pressed> {
+        let done = if self.n == 1 {
+            seats.choose_rumble(id).then_some(Pressed::Rumbles)
+        } else if seats.seat_of(Who::Pad(id)).is_none() {
+            seats.join_pad(id, self.n).map(Pressed::Seat)
+        } else {
+            None
+        };
+        if done.is_some() {
+            seats.used(Who::Pad(id));
+        }
+        done
     }
 
     /// What the machines are called: cars in a racing game.
@@ -268,19 +294,10 @@ impl PlayersScreen {
         }
     }
 
-    /// One seat: the rumble follows whichever controller is in use again,
-    /// and the keyboard is back where it started.
+    /// One player: the rumble follows whichever controller is in use again.
     fn follow<I: Copy + PartialEq>(&mut self, seats: &mut Seats<I>) {
-        if matches!(seats.held(0), Some(Who::Pad(_))) {
-            seats.leave(0);
-            match seats.keyboard_seat() {
-                Some(at) => {
-                    seats.move_seat(at, 0, seats::MAX);
-                }
-                None => {
-                    seats.join_keyboard_at(0, 1);
-                }
-            }
+        if seats.rumble_chosen() {
+            seats.clear_rumble();
             self.kit.focus(crate::kit::seats::GO);
         }
     }
@@ -398,7 +415,8 @@ impl PlayersScreen {
         let row = self.kit.focused_row(&screen).and_then(row_of_seat).map(|r| r.0);
         self.on_go = row.is_none();
         self.sel = row.unwrap_or(self.sel);
-        if (0..self.n).any(|i| seats.lit(i)) {
+        let lit = if self.n == 1 { seats.rumble_lit() } else { (0..self.n).any(|i| seats.lit(i)) };
+        if lit {
             ctx.request_repaint_after(seats::LAMP);
         }
         if self.note.is_some() {
@@ -436,6 +454,11 @@ pub fn sample(n: usize, holders: &[Option<(&str, &str)>], moving: Option<usize>)
             Some((name, detail)) => {
                 let key = seats::PadKey { name: name.to_string(), uuid: format!("u{i}"), place: None };
                 seats.sight(i as u32, key, detail.to_string());
+                if n == 1 {
+                    seats.choose_rumble(i as u32);
+                    seats.used(Who::Pad(i as u32));
+                    continue;
+                }
                 seats.join_pad(i as u32, seats::MAX);
                 if let Some(at) = seats.seat_of(Who::Pad(i as u32)) {
                     seats.move_seat(at, i, seats::MAX);
@@ -735,6 +758,25 @@ mod tests {
         assert!(matches!(r.key(egui::Key::Enter), Some(Outcome::Go(_))), "one press starts it still");
     }
 
+    /// The rumble's choice in a one-player game gives nobody a player: the
+    /// next gun game has the keyboard and mouse as player 1, now and after a
+    /// restart.
+    #[test]
+    fn choosing_the_rumble_leaves_the_players_of_a_gun_game_alone() {
+        let mut r = Rig::new(screen("daytona", 1, false));
+        r.pad(1, "Pad");
+        assert_eq!(r.s.pad_press(1, &mut r.seats), Some(Pressed::Rumbles));
+        let gun = romset::games::find("vcop2").unwrap();
+        let players = seats::cabinet_players(&gun.controls);
+        let holders = |s: &Seats<u32>| [0, 1].map(|i| crate::cabinet::holder(s, i, &[]));
+        assert_eq!(players, 2);
+        assert_eq!(holders(&r.seats), [KB, None]);
+        assert!(!crate::cabinet::active(&r.seats, players, &[]));
+        let mut next = Seats::<u32>::from_text(&r.seats.to_text());
+        next.sight(1, seats::PadKey { name: "Pad".into(), uuid: "u1".into(), place: None }, "Wired".into());
+        assert_eq!(holders(&next), [KB, None], "{}", r.seats.to_text());
+    }
+
     /// With one seat the box is the rumble's: a press on a pad takes it,
     /// and its one row hands it back to whichever is in use.
     #[test]
@@ -748,15 +790,21 @@ mod tests {
         r.press(Nav::Saves);
         r.key(egui::Key::J);
         assert_eq!(r.held(), [KB]);
-        assert!(r.seats.take_first(1));
-        assert!(!r.seats.take_first(1));
-        assert_eq!((r.seats.held(0), r.seats.held(1)), (PAD, KB), "the keyboard moved along");
+        assert_eq!(r.s.pad_press(1, &mut r.seats), Some(Pressed::Rumbles));
+        assert_eq!(r.s.pad_press(1, &mut r.seats), None, "the chosen one's press moves on the screen");
+        assert_eq!((r.seats.held(0), r.seats.held(1)), (KB, None), "no seat moves");
         r.frame(&[], Vec::new());
         assert!(r.s.kit.painted("Pad") && r.s.kit.painted("Rumble"));
         r.press(Nav::Up);
         assert_eq!(r.on(), "seat0-follow");
         r.press(Nav::Accept);
+        assert!(!r.seats.rumble_chosen(), "follows the one in use");
         assert_eq!((r.seats.held(0), r.seats.held(1)), (KB, None), "as it was");
+        // Chosen and then unplugged: the row still lets it go.
+        r.s.pad_press(1, &mut r.seats);
+        r.seats.unplug(1);
+        r.frame(&[], Vec::new());
+        assert!(r.s.kit.painted("The controller in use") && r.s.kit.painted("Follow the controller in use"));
     }
 
     #[test]
@@ -770,7 +818,7 @@ mod tests {
                     for id in 0..pads as u32 {
                         r.pad(id + 1, "Xbox Wireless Controller");
                         if n == 1 {
-                            r.seats.take_first(id + 1);
+                            r.seats.choose_rumble(id + 1);
                         } else {
                             r.seats.join_pad(id + 1, n);
                         }

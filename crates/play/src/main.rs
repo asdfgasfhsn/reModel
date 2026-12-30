@@ -5494,26 +5494,23 @@ impl Play {
                 // its first button press (that press is not a move on the screen); the
                 // lamp of a seat lights while its pad is used.
                 if let Some(screen) = &mut self.players {
-                    let seat = self.seats.seat_of(seats::Who::Pad(ev.id));
-                    // (With one seat a press on another pad takes it over.)
-                    let joins = if screen.n == 1 { seat != Some(0) } else { seat.is_none() };
-                    if press && joins {
-                        let joined = if screen.n == 1 {
-                            self.seats.take_first(ev.id).then_some(0)
-                        } else {
-                            self.seats.join_pad(ev.id, screen.n)
-                        };
-                        if let Some(seat) = joined {
-                            self.hub.forget(ev.id);
-                            if self.pad == Some(ev.id) {
-                                self.pad = None;
+                    if let Some(done) = press.then(|| screen.pad_press(ev.id, &mut self.seats)).flatten() {
+                        let name = g.gamepad(ev.id).name().to_string();
+                        match done {
+                            launcher::PlayersPressed::Rumbles => {
+                                println!("seats         {name} rumbles in one-player games");
+                                screen.note(format!("{name} gets the rumble"));
                             }
-                            let name = g.gamepad(ev.id).name().to_string();
-                            println!("seats         {name} took seat P{}", seat + 1);
-                            screen.note(format!("{name} is player {}", seat + 1));
-                            self.seats.used(seats::Who::Pad(ev.id));
-                            continue;
+                            launcher::PlayersPressed::Seat(seat) => {
+                                self.hub.forget(ev.id);
+                                if self.pad == Some(ev.id) {
+                                    self.pad = None;
+                                }
+                                println!("seats         {name} took seat P{}", seat + 1);
+                                screen.note(format!("{name} is player {}", seat + 1));
+                            }
                         }
+                        continue;
                     }
                     if moved {
                         self.seats.used(seats::Who::Pad(ev.id));
@@ -6432,13 +6429,16 @@ impl Play {
         }
     }
 
-    /// The pad that drives the cabinet, and so gets its rumble: seat 1's,
-    /// else the one last used.
+    /// Whether the running game has seats: a cabinet for two, or link play.
+    fn has_seats(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.link.is_some() || seats::cabinet_players(&s.game.controls) > 1)
+    }
+
+    /// The pad that drives the cabinet, and so gets its rumble: seat 1's in a
+    /// game with seats, the chosen one in a one-player game, else the one last
+    /// used.
     fn ff_pad(&self) -> Option<gilrs::GamepadId> {
-        let pad = match self.seats.held(0) {
-            Some(seats::Who::Pad(id)) => Some(id),
-            _ => self.pad.or(self.hub.claimed().first().copied()),
-        };
+        let pad = self.seats.rumble_for(self.has_seats()).or(self.pad).or(self.hub.claimed().first().copied());
         pad.filter(|&id| !self.is_force_wheel(id))
     }
 
@@ -6568,7 +6568,7 @@ impl Play {
             let p = self.gilrs.as_ref()?.connected_gamepad(id)?;
             p.is_ff_supported().then(|| menu::RumblePad {
                 name: p.name().to_string(),
-                player: self.seats.seat_of(seats::Who::Pad(id)).map(|n| n + 1),
+                player: self.seats.seat_of(seats::Who::Pad(id)).filter(|_| self.has_seats()).map(|n| n + 1),
             })
         });
         menu::RumbleView {

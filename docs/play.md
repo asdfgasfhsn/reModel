@@ -2813,14 +2813,17 @@ seat.
   UUID and where it is plugged in, so two of one model each keep their own seat, and a **known pad returns to the seat it had** when it is connected
   again (if that is free). A seat that was left stays free: nothing puts a
   pad or the keyboard back by itself.
-- **One player.** With one seat the screen chooses only which controller
-  rumbles: the one in P1, or, with none there, the one last used. Every pad that
-  holds no seat and the keyboard still play. A press on another pad takes P1
-  (and whoever held it, the keyboard included, takes the next free seat, which
-  a two-player game then sees); **Follow the controller in use** frees P1 and
-  gives it back to the keyboard. It is reached over a paused one-player game
-  with two or more pads connected (Game settings > Players > Rumble
-  controller); starting a one-player game asks nothing.
+- **One player.** There is nothing to seat: the screen chooses only which
+  controller rumbles, and seats are neither read nor changed by it. A press on
+  a pad chooses it; with none chosen, or with the chosen one unplugged, the one
+  last used rumbles. **Follow the controller in use** drops the choice. The
+  choice is its own, remembered in `seats.txt` (`rumble`, `rumbleplace`) by
+  name, UUID and place as seats are: of two of one model, the one where it was,
+  else the other. Every controller and the keyboard still play. A game with
+  seats (a cabinet for two, link play) rumbles the pad in P1, whatever was
+  chosen here. It is reached over a paused one-player game with two or more
+  pads connected (Game settings > Players > Rumble controller); starting a
+  one-player game asks nothing.
 - **Whoever opens it is player 1.** Play together (and Players) from a game's
   page puts the gamepad that chose it in P1, or the keyboard if its keys did and
   it holds one of the seats; whoever was P1 swaps with it, or takes the next free

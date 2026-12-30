@@ -16,6 +16,10 @@
 //! that), with the seat it held, so a known pad returns to its seat
 //! when it is connected again; the memory is kept in `seats.txt` in the
 //! data directory.
+//!
+//! In a one-player game there is nothing to seat: which controller rumbles
+//! is a choice of its own ([`Seats::choose_rumble`]), remembered the same way
+//! and in the same file, and it moves, adds and forgets no seat.
 
 use crate::joy::place::Place;
 use romset::bindings::{Bindings, Slot, Value};
@@ -70,6 +74,12 @@ pub struct Seats<I> {
     /// The keyboard can take seats at all (`--link-keyboard off` for a
     /// session). Not remembered.
     kb_enabled: bool,
+    /// The controller chosen to rumble in one-player games (None: the one in
+    /// use), and the very pad chosen in this run, which tells apart two that
+    /// have one key.
+    rumble: Option<PadKey>,
+    rumble_id: Option<I>,
+    rumble_used: Option<Instant>,
     used: [Option<Instant>; MAX],
     dirty: bool,
 }
@@ -91,6 +101,9 @@ impl<I: Copy + PartialEq> Default for Seats<I> {
             memory: Vec::new(),
             kb_pref: Some(0),
             kb_enabled: true,
+            rumble: None,
+            rumble_id: None,
+            rumble_used: None,
             used: [None; MAX],
             dirty: false,
         }
@@ -182,22 +195,60 @@ impl<I: Copy + PartialEq> Seats<I> {
         Some(at)
     }
 
-    /// `id` takes the first seat from whoever holds it, who takes the next
-    /// free one (a one-player game's choice of controller). False if it has
-    /// it already.
-    pub fn take_first(&mut self, id: I) -> bool {
-        match self.seat_of(Who::Pad(id)) {
-            Some(0) => false,
-            Some(at) => self.move_seat(at, 0, MAX),
-            None => match self.join_pad(id, MAX) {
-                Some(0) => true,
-                Some(at) => self.move_seat(at, 0, MAX),
-                None => {
-                    self.leave(0);
-                    self.join_pad(id, 1).is_some()
-                }
-            },
+    /// Choose `id` as the controller that rumbles in one-player games. No
+    /// seat moves. False if it is the one already, or not known.
+    pub fn choose_rumble(&mut self, id: I) -> bool {
+        if self.rumble_pad() == Some(id) {
+            return false;
         }
+        let Some(l) = self.live.iter().find(|l| l.id == id) else { return false };
+        self.rumble = Some(l.key.clone());
+        self.rumble_id = Some(id);
+        self.dirty = true;
+        true
+    }
+
+    /// Rumble follows the controller in use again.
+    pub fn clear_rumble(&mut self) {
+        self.dirty |= self.rumble.is_some();
+        (self.rumble, self.rumble_id) = (None, None);
+    }
+
+    /// Whether a controller was chosen to rumble, connected or not.
+    pub fn rumble_chosen(&self) -> bool {
+        self.rumble.is_some()
+    }
+
+    /// The chosen controller, if it is connected: the very one chosen, else
+    /// the one where it was, else one of its model.
+    pub fn rumble_pad(&self) -> Option<I> {
+        let key = self.rumble.as_ref()?;
+        let find = |f: &dyn Fn(&Live<I>) -> bool| self.live.iter().find(|l| f(l)).map(|l| l.id);
+        find(&|l| Some(l.id) == self.rumble_id && l.key.like(key))
+            .or_else(|| find(&|l| l.key == *key))
+            .or_else(|| find(&|l| l.key.like(key)))
+    }
+
+    /// The pad that gets a game's rumble, or None for the one in use. With
+    /// seats (`seated`: a cabinet for two, or link play) it is seat 1's; in a
+    /// one-player game the chosen one.
+    pub fn rumble_for(&self, seated: bool) -> Option<I> {
+        match self.held(0) {
+            Some(Who::Pad(id)) if seated => Some(id),
+            _ if seated => None,
+            _ => self.rumble_pad(),
+        }
+    }
+
+    /// The name and detail of the chosen controller, if it is connected.
+    pub fn describe_rumble(&self) -> Option<(String, String)> {
+        let id = self.rumble_pad()?;
+        self.live.iter().find(|l| l.id == id).map(|l| (l.key.name.clone(), l.detail.clone()))
+    }
+
+    /// Whether the chosen controller was used lately.
+    pub fn rumble_lit(&self) -> bool {
+        self.rumble_used.is_some_and(|t| t.elapsed() < LAMP)
     }
 
     /// Whoever chose to play together on `n` seats is player 1. The one who
@@ -348,6 +399,9 @@ impl<I: Copy + PartialEq> Seats<I> {
 
     /// The device in `seat` was used now (its lamp lights).
     pub fn used(&mut self, who: Who<I>) {
+        if matches!(who, Who::Pad(id) if self.rumble_pad() == Some(id)) {
+            self.rumble_used = Some(Instant::now());
+        }
         if let Some(s) = self.seat_of(who) {
             self.used[s] = Some(Instant::now());
         }
@@ -371,8 +425,8 @@ impl<I: Copy + PartialEq> Seats<I> {
         std::mem::take(&mut self.dirty)
     }
 
-    /// As kept in `seats.txt`: the keyboard's seat (or `off`), then a line per remembered
-    /// pad.
+    /// As kept in `seats.txt`: the keyboard's seat (or `off`), a line per remembered
+    /// pad, then the controller chosen to rumble, if one is.
     pub fn to_text(&self) -> String {
         let mut t = format!("keyboard {}\n", self.kb_pref.map_or("off".to_string(), |s| (s + 1).to_string()));
         for (k, s) in &self.memory {
@@ -382,6 +436,12 @@ impl<I: Copy + PartialEq> Seats<I> {
             // (A line of its own: earlier versions pass over it.)
             if let Some(p) = k.place {
                 t += &format!("place {} {p:016x}\n", s + 1);
+            }
+        }
+        if let Some(k) = &self.rumble {
+            t += &format!("rumble {} {}\n", k.uuid, k.name);
+            if let Some(p) = k.place {
+                t += &format!("rumbleplace {p:016x}\n");
             }
         }
         t
@@ -414,6 +474,15 @@ impl<I: Copy + PartialEq> Seats<I> {
                     let Some((s, p)) = at else { continue };
                     if let Some(m) = seats.memory.iter_mut().find(|m| m.1 + 1 == s) {
                         m.0.place = Some(p);
+                    }
+                }
+                Some(("rumble", v)) => {
+                    let Some((uuid, name)) = v.split_once(' ') else { continue };
+                    seats.rumble = Some(PadKey { name: name.trim().to_string(), uuid: uuid.to_string(), place: None });
+                }
+                Some(("rumbleplace", v)) => {
+                    if let Some(k) = &mut seats.rumble {
+                        k.place = Place::from_str_radix(v.trim(), 16).ok();
                     }
                 }
                 _ => {}
@@ -883,6 +952,80 @@ mod tests {
         assert_eq!(punches(&keyboard, 1), (false, true), "the keyboard in P2");
         // A seat past the cabinet's two plays nothing.
         assert_eq!(punches(&pad, 2), (false, false));
+    }
+
+    /// The rumble's choice seats nobody, and is the one used in a one-player
+    /// game only; a game with seats rumbles seat 1's pad.
+    #[test]
+    fn the_rumble_choice_moves_no_seat() {
+        let mut s = model();
+        s.sight(1, pad("a"), String::new());
+        s.sight(2, pad("b"), String::new());
+        s.join_pad(1, 2);
+        s.take_dirty();
+        let seats = [s.held(0), s.held(1)];
+        assert!(s.choose_rumble(2) && !s.choose_rumble(2));
+        assert!(s.take_dirty());
+        assert_eq!([s.held(0), s.held(1)], seats);
+        assert_eq!((s.rumble_for(false), s.rumble_for(true)), (Some(2), None));
+        s.move_seat(1, 0, 2);
+        assert_eq!((s.rumble_for(false), s.rumble_for(true)), (Some(2), Some(1)));
+        s.used(Who::Pad(2));
+        assert!(s.rumble_lit() && !s.lit(0));
+        s.clear_rumble();
+        assert_eq!((s.rumble_for(false), s.rumble_for(true)), (None, Some(1)));
+        assert!(!s.to_text().contains("rumble"));
+        assert!(!s.choose_rumble(9), "not a pad it knows");
+    }
+
+    #[test]
+    fn the_rumble_choice_survives_unplugging_and_a_restart() {
+        let mut s = model();
+        s.sight(1, pad("Xbox Wireless Controller"), String::new());
+        s.choose_rumble(1);
+        s.unplug(1);
+        assert_eq!((s.rumble_pad(), s.rumble_chosen()), (None, true), "the one in use meanwhile");
+        s.sight(2, pad("other"), String::new());
+        assert_eq!(s.rumble_pad(), None);
+        s.sight(3, pad("Xbox Wireless Controller"), String::new());
+        assert_eq!(s.rumble_pad(), Some(3));
+        let text = s.to_text();
+        assert_eq!(text, "keyboard 1\nrumble uuid-Xbox_Wireless_Controller Xbox Wireless Controller\n");
+        let mut next = Seats::<u32>::from_text(&text);
+        assert_eq!((next.rumble_pad(), next.to_text()), (None, text));
+        next.sight(7, pad("Xbox Wireless Controller"), String::new());
+        assert_eq!((next.rumble_pad(), next.held(0), next.held(1)), (Some(7), Some(Who::Keyboard), None));
+    }
+
+    /// Of two of one model: the one chosen, by where it is, after a restart
+    /// too; without places, the one pressed until then.
+    #[test]
+    fn the_rumble_choice_tells_twins_apart() {
+        let at = |p| PadKey { place: Some(p), ..pad("a") };
+        let mut s = model();
+        s.sight(1, at(1), String::new());
+        s.sight(2, at(2), String::new());
+        s.choose_rumble(2);
+        assert_eq!(s.rumble_pad(), Some(2));
+        let text = s.to_text();
+        assert!(text.ends_with("rumble uuid-a a\nrumbleplace 0000000000000002\n"), "{text}");
+        for order in [[1, 2], [2, 1]] {
+            let mut next = Seats::<u32>::from_text(&text);
+            for p in order {
+                next.sight(p as u32 + 10, at(p), String::new());
+            }
+            assert_eq!(next.rumble_pad(), Some(12), "{order:?}");
+        }
+        // Unplugged: the other of its model, and back again.
+        s.unplug(2);
+        assert_eq!(s.rumble_pad(), Some(1));
+        s.sight(3, at(2), String::new());
+        assert_eq!(s.rumble_pad(), Some(3));
+        let mut s = model();
+        s.sight(1, pad("a"), String::new());
+        s.sight(2, pad("a"), String::new());
+        assert!(s.choose_rumble(2));
+        assert_eq!(s.rumble_pad(), Some(2));
     }
 
     /// Two pads of one model are both kept.
