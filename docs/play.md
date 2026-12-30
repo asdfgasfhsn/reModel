@@ -1453,7 +1453,7 @@ needed. When some setting (all games, a game's file, the command line) asks for
 rumble by name at start-up the player's own gilrs is built with it. Otherwise the
 first need (a game that has rumble, or Test rumble) builds a second gilrs
 with force feedback that does nothing but rumble: the player's input, pad ids
-and seats stay on the first, and the rumble pad is found in the second by name
+and players stay on the first, and the rumble pad is found in the second by name
 and UUID. Once built, the second is kept until the player quits: gilrs 0.11 has
 no way to stop its force feedback thread, and dropping the instance leaves the
 thread running, so a rebuild would leak another. When no game wants rumble and
@@ -2629,21 +2629,14 @@ the look setting on, applies to every view. Over a network each host draws
 its own machine with its own settings, so the pack is already each
 player's own there.
 
-**Controls.** Seat N plays machine N ("Players", below): P1 is the keyboard at
-first, and gamepads take the next free seats in the order of their first button
-press (that press is the join, not the game's: the first pad plays P2, and so on
-up to the player count; the Players screen, opened from Play together before the
-start or from the Esc menu's settings, moves, swaps and frees seats). A pad that unplugs
-frees its seat, and the same pad (by name and UUID) takes its seat again when it
-is back. Each pad has its own gate (the Start and
-Select menu chord, buttons held in the menu), the bindings are the game's
+**Controls.** Player N plays machine N ("Players", below): everything is P1
+until players join on the Players screen (opened from Play together before the
+start, or from the Esc menu's settings). Each pad has its own gate (the Start
+and Select menu chord, buttons held in the menu), the bindings are the game's
 (the Controls section edits them for everyone: every machine is "player 1" of
 its own cabinet, so coin, start, pedals and wheel are all per player), and
-the menu follows the pad used last. `--link-keyboard off` keeps the
-keyboard out of the seats for the run (it is not forgotten), so pads take the
-seats from P1 (four pads for four
-players, where P1 would otherwise be the keyboard). A seat nobody holds has
-neutral controls. Scripted runs: `--input` is every player's script unless
+the menu follows the pad used last. `--link-keyboard off` keeps the keyboard
+out for the run. A place nobody holds has neutral controls. Scripted runs: `--input` is every player's script unless
 `--input2`, `--input3` or `--input4` say another for that player.
 
 **Sound.** Each machine's sound board runs on its own thread and its own audio
@@ -2802,70 +2795,60 @@ machines at 120 Hz; the pad's menu in link play beyond the checks above.
 
 ## Players
 
-Who plays which seat, whatever the game: the seats P1 to P4, each held by a
-device (the keyboard, or a gamepad), kept by the player between runs
-(`seats.txt` in the data folder; code in `crates/play/src/seats.rs`, the screen
-in `crates/play/src/launcher/players.rs`, the one-cabinet routing in
-`cabinet.rs`). A seat is only ever held by one device, and a device by one
-seat.
+Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
+(tested without a controller or a window), the screen in
+`crates/play/src/launcher/players.rs`, one cabinet's routing in `cabinet.rs`.
 
-- The keyboard starts in P1. A gamepad is told apart by its name, gilrs'
-  UUID and where it is plugged in, so two of one model each keep their own seat, and a **known pad returns to the seat it had** when it is connected
-  again (if that is free). A seat that was left stays free: nothing puts a
-  pad or the keyboard back by itself.
-- **One player.** There is nothing to seat: the screen chooses only which
-  controller rumbles, and seats are neither read nor changed by it. A press on
-  a pad chooses it; with none chosen, or with the chosen one unplugged, the one
-  last used rumbles. **Follow the controller in use** drops the choice. The
-  choice is its own, remembered in `seats.txt` (`rumble`, `rumbleplace`) by
-  name, UUID and place as seats are: of two of one model, the one where it was,
-  else the other. Every controller and the keyboard still play. A game with
-  seats (a cabinet for two, link play) rumbles the pad in P1, whatever was
-  chosen here. It is reached over a paused one-player game with two or more
-  pads connected (Game settings > Players > Rumble controller); starting a
-  one-player game asks nothing.
-- **Whoever opens it is player 1.** Play together (and Players) from a game's
-  page puts the gamepad that chose it in P1, or the keyboard if its keys did and
-  it holds one of the seats; whoever was P1 swaps with it, or takes the next free
-  seat. Back puts the seats back if nothing else was changed. The mouse, a
-  one-player game and the paused game's Players row move nobody.
-- **Joining.** On the Players screen, and in a link game, the first button press
-  of a pad that holds no seat takes the next free one (the seat it had if it is
-  free); that press is the join, never the game's or the screen's. The
-  keyboard, once it has left, comes back with **J** (to the selected seat if free)
-  or **Use the keyboard here** on an empty seat. **Leaving** (the row, X or
-  Delete) frees the seat and forgets who held it; **moving** swaps the seat's
-  device with another's, or moves it to an empty one (the row; LB RB and Q E go
-  to the neighbouring seat, and with two seats either swaps them). An unplugged pad frees its seat, but it is
-  remembered there.
+- **Just you** (how reModel starts). The mouse, keyboard and every controller
+  play player 1. Buttons from all of them count. Sticks, pedals and aim come
+  from the one last used on purpose: any button, key or click at once; a stick
+  or trigger held past half its travel for a tenth of a second (a worn stick
+  drifts to about a quarter and a knock is shorter); the mouse moved 40 pixels
+  over a tenth of a second or more (a bumped desk is smaller or quicker).
+  Moving the mouse never makes a controller player 2. A second player exists
+  only where a named device or key is bound to player 2's controls.
+- **Players set.** On the Players screen a button press on a controller, or
+  **J** for the keyboard, takes the lowest free place: two on one cabinet, four
+  in split screen. The mouse and keyboard are one player's; a wheel brings the
+  pedals and shifter bound with it, and twin sticks bound together are one
+  player's. Each player's coin and Start are on their own device; Service and
+  Test on the keyboard always work. A device that is nobody's does nothing in
+  the game and still works the menus. It lasts until reModel closes. Taking the
+  last player out is Just you again.
+- **One controller seen twice** (the same button within 50 ms, issue #32)
+  joins one player.
+- **A lost controller** leaves its player's controls at rest, with a message
+  saying whose. It takes its place back when it returns, or another controller
+  takes it from the Players screen. A kept one-player setup whose controller is
+  not connected when a game starts is set aside: the game starts as Just you.
+- **One player games.** There is nothing to set: the screen chooses only which
+  controller rumbles, remembered between runs. With players set, player 1's
+  controller rumbles.
+- **Kept** (in `players.txt` in the data folder): the same, saved for one kind
+  of cabinet or for every game, the narrower winning. A controller is told apart
+  by its name, gilrs' UUID and where it is plugged in. The screen does not offer
+  this yet. An earlier version's `seats.txt` is not read.
 - **One cabinet** (a game with a second player's controls: `vf2`, `doa`,
-  `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`, `pltkids`, `rchase2`,
-  the light-gun games ...): seat N drives the game's player-N controls. The
-  bindings stay the game's, one set (a keyboard layout and a pad layout, as the
-  Controls section shows them, made for player 1): a seat's device reads that
-  layout for its player, so player 2's buttons (named `punch2`, `start2`,
-  `coin2`, `sw1_2` ... in the manifest, `seats::counterpart`) take the keys and
-  pad buttons of player 1's counterparts, and player 1's are let go. A binding
-  the player gave a player-2 button on the Controls section is kept for the seat
-  that plays it. Coin 2 and Start 2 go with the pad's Select and Start in P2
-  like P1's. With the seats as they start (the keyboard in P1, nobody else), the
-  game takes the usual path, unchanged: the keyboard, and the pad last used
-  with it, play P1, and a pad that holds no seat plays P1 too. A game with one
-  player's controls ignores the seats.
-- **Light guns.** The mouse aims the keyboard's seat's gun, and a pad aims its
-  own seat's gun with its sticks (a crosshair per seat), fires with its fire
+  `fvipers`, `vstriker`, `schamp`, `lastbrnx`, `dynabb97`, `zerogun`,
+  `pltkids`, `rchase2`, the light-gun games ...): player N drives the game's
+  player-N controls with the layout made for player 1, so player 2's buttons
+  (`punch2`, `start2`, `coin2` ...) take the keys and pad buttons of player 1's
+  counterparts. A binding given to a player-2 button on the Controls section is
+  kept for player 2.
+- **Light guns.** The mouse aims the keyboard's player's gun, and a pad aims its
+  player's gun with its sticks (a crosshair per player), fires with its fire
   button (the right trigger or A) and reloads with the left trigger or B (no
-  crosshair from the player in the games that draw their own). A
-  stick can instead point the gun ("Aiming a gun with a stick", below).
-- **Play together** on one screen: seat N plays machine N (P1 top left, ...);
-  seats past the count are not played, and a seat nobody holds has neutral
-  controls, its machine staying on the grid. `--link-keyboard off` keeps the
-  keyboard out of the seats for that run without forgetting its seat.
-- **Network play**: each host's seats are its own (a network game is one
-  machine here: the seats are not read, as before).
+  crosshair from the player in the games that draw their own). A stick can
+  instead point the gun ("Aiming a gun with a stick", below).
+- **Play together** on one screen: player N plays machine N (P1 top left, ...);
+  a place nobody holds has neutral controls, its machine staying on the grid.
+  `--link-keyboard off` keeps the keyboard out for that run. A press during play
+  joins nobody: open Players from the menu.
+- **Network play**, recordings and scripts: everything is player 1, or what the
+  script says, as before.
 
 The **Players screen** has the settings screen's bar ("Players", the game at
-the right), a line saying what the seats are ("One cabinet, two players.") and
+the right), a line saying what the game has ("One cabinet, two players.") and
 a card per seat: a small square in the seat's colour (P1 cyan, P2 red, P3
 yellow, P4 green), where it plays ("Left side", "Bottom left"), "Player N", and
 the device holding it in large letters: the keyboard (with the game's keys), or
@@ -2875,7 +2858,7 @@ pad is whose). An empty seat says "Press a button on a controller". Two seats
 stand side by side; three or four two by two, where their pictures are (with
 three, the bottom right is empty). The rows of a card: **Move to the right
 side** (with two) or **Move…** (with three or four: a list of the other places,
-saying who is there), **Leave this seat**, and on an empty one **Use the
+saying who is there), **Leave this seat** (X or Delete; LB RB and Q E move the player over), and on an empty one **Use the
 keyboard here**. Under the cards a line says who is in ("Everyone is in.", "1
 of 2 seats taken. Nobody plays the right side.", "3 of 4 seats taken. An empty
 seat's car stays on the grid."), and the button starts the game: **Play**, or
@@ -2884,9 +2867,9 @@ chosen); from the pause menu it is **Done**. The focus starts on the button, so
 one press starts. The hint bar names A (Enter) and B (Esc); LB RB (Q E), X
 (Delete) and J work without being listed. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**), over a running
-game (Game settings > Players, to swap who is P1 without leaving).
+game (Game settings > Players, to swap who is P1 without leaving). Opening it moves nobody.
 
-*Not checked by hand:* pads of several makes at once (the seat model and the
+*Not checked by hand:* pads of several makes at once (the player rules and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
 unplugs with real pads, and a real window, are not).
 
@@ -3483,9 +3466,8 @@ noisy second device would add jitter to a stick. So when another pad presses a b
 moves a stick or trigger half way, the sticks and pedals pass to it at once: a pedal held
 on the first pad lets go. Any pad's buttons navigate the menu.
 
-Seated pads (the Players screen, link play) keep their own seats as before, and a short
-tap is kept for them too. In a cabinet game with seats (two players on one machine) only
-the pad in use, of the pads without a seat, plays player 1 beside the keyboard. The
+With players set, each player's sticks and pedals are their own device's
+("Players", above), and a short tap is kept for every pad. The
 mouse buttons (a gun's trigger) and the browser's touch controls are read as they are,
 without the short-press latch.
 
@@ -4071,8 +4053,8 @@ the right button reloads (the game reloads when you shoot off the screen;
 moving the pointer off the picture and clicking does the same). With a
 wide window (16:9 and up) the extra area at the sides counts as off the
 screen. A gamepad's sticks move a crosshair drawn over the game: it's player
-2's gun once the mouse has moved over the window, else player 1's. With seats taken on the
-Players screen ("Players", above), each pad aims the gun of its own seat instead. A light
+2's gun once the mouse has moved over the window, else player 1's. With players set on the
+Players screen ("Players", above), each pad aims its own player's gun instead. A light
 gun that shows up as a gamepad can point instead ("Aiming a gun with a stick", above).
 
 | Control | Keys | Mouse | Gamepad |
@@ -4738,8 +4720,8 @@ driver) that shows up as a gamepad and reports where it points as a stick.
 Pointing reads one stick: the left one, until the other is moved clearly (a
 quarter of its travel), so an idle stick's noise changes nothing. A stick at
 an edge is aim at the edge of the picture, not off the screen: reload is its
-button. With two guns, give each a seat on the Players screen
-("[Players](#players)"); without seats all pads play player 1 together. Two
+button. With two guns, join each on the Players screen
+("[Players](#players)"); until then all pads play player 1 together. Two
 identical pads unplugged and plugged back in the other order can swap players
 where the system does not say which port each is in: on the Players screen,
 press **Move to the right side** on one, which swaps them.
@@ -4753,9 +4735,9 @@ left stick.)
 A crosshair is drawn where a pad's stick aims a gun, once that pad is used:
 a stick pushed (with Points, moved), or its fire or reload pressed. It goes
 when the mouse takes the gun, and after a new game, a reset or a loaded state,
-until the pad is used again. With two guns in seats
+until the pad is used again. With two players set
 each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
-their own, so seated guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
+their own, so set players' guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`

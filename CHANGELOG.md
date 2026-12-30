@@ -16,7 +16,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - With a PlayStation controller, button hints now show its own buttons: Cross, Circle, Square and Triangle, L1 R1, L2 R2 and Options. They follow the controller you used last.
-- Choosing which controller rumbles in a one-player game no longer makes it player 1. It used to move the keyboard and mouse to player 2 for every other game, with nothing said. The choice is now remembered on its own, so choose it once again: an earlier choice counts only as a player's seat now. That seat cannot be told from one you set yourself, so it is left as it was. If a two-player or light gun game has your controller as player 1 and you as player 2: on the Players screen, choose the controller's **Leave this seat**, then **Move to the left side** on the keyboard.
+- **Who plays is worked out afresh.** reModel starts as "just you": the mouse, keyboard and every controller play player 1, and the sticks and aim follow whichever you last used. Set players on the Players screen; that lasts until reModel closes. Seats saved by earlier versions (`seats.txt`), and the chosen rumble controller, are not carried over.
+- Nothing moves a controller to another player on its own any more: not moving the mouse, opening Players, choosing which controller rumbles or starting split screen. A button press no longer joins during a split screen game; join on the Players screen.
 
 ## 0.31.0-rc1 (2026-12-30): light guns
 

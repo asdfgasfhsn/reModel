@@ -23,6 +23,9 @@ per-device readers underneath (evdev, IOKit HID).
 
 ## How guns work in the player today [src: this repo]
 
+(Written before `seats.rs` became `players.rs`: the routing described here is the
+older one. See docs/play.md, "Players".)
+
 - Gun games are those whose `controls.guns` is non-empty in
   `crates/romset/src/games/`: `hotd`, `vcop`, `vcop2` (screen guns), `bel` and
   `gunblade` (mounted guns). The other games have `guns: &[]`.
