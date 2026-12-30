@@ -2888,8 +2888,8 @@ that are in none, and one press starts. It has three states:
   controller in use", or one kept to).
 - **Setting**: a card per seat, filled in the order the joins come. An empty
   one says how each kind of device joins. **Start again** empties them;
-  **Done** keeps what is in (nobody: just you). Back with nobody in goes back
-  to how it was.
+  **Done** keeps what is in (nobody: just you). Leaving any other way (Back,
+  closing the menu) puts the setup back as it was.
 - **Set**: each card has **Swap with** or **Move to** the other player (with
   three or four, **Move…**, a list of the places) and **Take out**. **Keep
   this setup** is Not kept, this kind of game, or every game; **Set again**
