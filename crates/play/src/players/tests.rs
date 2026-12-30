@@ -1,0 +1,656 @@
+//! The rules of who plays, without a controller, a window or a file.
+
+use super::*;
+
+const DESK: Who<u32> = Who::Desk;
+
+fn pad(id: u32) -> Who<u32> {
+    Who::Pad(id)
+}
+
+fn key(name: &str, place: u64) -> PadKey {
+    PadKey {
+        name: name.to_string(),
+        uuid: format!("u-{}", name.replace(' ', "_")),
+        place: (place > 0).then_some(place),
+    }
+}
+
+fn ctx(players: usize) -> Ctx<'static, u32> {
+    Ctx { kind: Cabinet::Gun, players, rigs: &[], claimed: &[], applies: true }
+}
+
+fn of(kind: Cabinet, players: usize) -> Ctx<'static, u32> {
+    Ctx { kind, ..ctx(players) }
+}
+
+/// A model with these pads connected: id, model name, place (0: not told).
+fn with(pads: &[(u32, &str, u64)]) -> Players<u32> {
+    let mut m = Players::default();
+    m.sight_all(pads.iter().map(|&(id, n, p)| (id, key(n, p), "Wired".to_string(), false)).collect());
+    m
+}
+
+fn plug(m: &mut Players<u32>, id: u32, name: &str, place: u64) {
+    m.sight(id, key(name, place), "Wired".into(), false);
+}
+
+fn who(m: &Players<u32>, c: &Ctx<u32>, devices: &[Who<u32>]) -> Vec<Option<usize>> {
+    devices.iter().map(|&d| m.plays(d, c)).collect()
+}
+
+struct Clock(Instant);
+
+impl Clock {
+    fn new() -> Clock {
+        Clock(Instant::now())
+    }
+
+    /// A moment later than any before.
+    fn next(&mut self) -> Instant {
+        self.0 += Duration::from_secs(1);
+        self.0
+    }
+}
+
+fn join(m: &mut Players<u32>, t: &mut Clock, w: Who<u32>, c: &Ctx<u32>) -> Option<usize> {
+    m.join(w, presses::SHOULDERS, c, t.next())
+}
+
+#[test]
+fn just_you_is_every_device_as_player_one() {
+    let m = with(&[(1, "a", 1), (2, "b", 2)]);
+    for n in 1..=4 {
+        let c = ctx(n);
+        assert!(!m.is_set(&c));
+        assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [Some(0); 3]);
+        assert_eq!(m.pads_of(0, &c), [1, 2]);
+        assert!(m.pads_of(1, &c).is_empty() && m.missing(&c).is_empty());
+    }
+}
+
+/// NOTES, "One person, two pads": both play, last touched is in charge; to
+/// stop the spare, set who plays and keep.
+#[test]
+fn case_one_person_two_pads() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    assert_eq!(m.in_charge(0, &c), None, "nothing used yet");
+    m.press(pad(1), t.next());
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    m.press(pad(2), t.next());
+    assert_eq!(m.in_charge(0, &c), Some(pad(2)));
+    join(&mut m, &mut t, pad(1), &c);
+    m.keep(Some(Scope::Every), &c);
+    assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [None, Some(0), None]);
+    m.press(pad(2), t.next());
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)), "the spare cannot take over");
+}
+
+/// NOTES, "Mouse plus pad in a gun game, alone": both aim gun 1; the mouse no
+/// longer makes the pad player 2.
+#[test]
+fn case_mouse_and_pad_alone_in_a_gun_game() {
+    let (mut m, c, mut t) = (with(&[(1, "gun", 1)]), ctx(2), Clock::new());
+    let sweep = |m: &mut Players<u32>, t: &mut Clock| {
+        let now = t.next();
+        m.mouse_moved((0.0, 0.0), now);
+        m.mouse_moved((300.0, 10.0), now + MOUSE_HOLD);
+    };
+    m.press(pad(1), t.next());
+    assert_eq!(m.aim(0, &c), Some(pad(1)));
+    sweep(&mut m, &mut t);
+    assert_eq!(m.aim(0, &c), Some(DESK));
+    assert_eq!(who(&m, &c, &[DESK, pad(1)]), [Some(0); 2]);
+    assert_eq!(m.aim(1, &c), None, "nobody aims gun 2");
+    m.press(pad(1), t.next());
+    assert_eq!(m.aim(0, &c), Some(pad(1)), "a trigger takes it back");
+}
+
+/// NOTES, "Mouse and pad, two people": player 1 clicks, player 2 holds both
+/// shoulders.
+#[test]
+fn case_mouse_and_pad_two_people() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1)]), ctx(2), Clock::new());
+    m.start_again();
+    assert_eq!(m.join(DESK, presses::CLICK, &c, t.next()), Some(0));
+    assert_eq!(join(&mut m, &mut t, pad(1), &c), Some(1));
+    assert_eq!(who(&m, &c, &[DESK, pad(1)]), [Some(0), Some(1)]);
+    assert_eq!((m.aim(0, &c), m.aim(1, &c)), (Some(DESK), Some(pad(1))));
+}
+
+/// NOTES, "Two light guns": each pulls its trigger in turn (guns that are
+/// gamepads; two mouse-mode guns are one mouse until #22).
+#[test]
+fn case_two_light_guns() {
+    let (mut m, c, mut t) = (with(&[(1, "gun", 1), (2, "gun", 2)]), ctx(2), Clock::new());
+    m.start_again();
+    assert_eq!(m.join(pad(2), presses::BUTTON, &c, t.next()), Some(0));
+    assert_eq!(m.join(pad(1), presses::BUTTON, &c, t.next()), Some(1));
+    assert_eq!((m.aim(0, &c), m.aim(1, &c)), (Some(pad(2)), Some(pad(1))));
+}
+
+/// NOTES, "Two twins": press order decides, and the lamp says which.
+#[test]
+fn case_two_identical_pads() {
+    for order in [[1, 2], [2, 1]] {
+        let (mut m, c, mut t) = (with(&[(1, "DualSense", 1), (2, "DualSense", 2)]), ctx(2), Clock::new());
+        assert_eq!(join(&mut m, &mut t, pad(order[0]), &c), Some(0));
+        assert_eq!(join(&mut m, &mut t, pad(order[1]), &c), Some(1));
+        m.press(pad(order[1]), Instant::now());
+        assert!(m.lit(1, &c) && !m.lit(0, &c));
+    }
+}
+
+/// NOTES, "Wheel with separate pedals": what was set up together comes in
+/// together.
+#[test]
+fn case_a_wheel_brings_its_pedals() {
+    let mut m = with(&[(9, "pad", 9)]);
+    for (id, name) in [(1, "wheel"), (2, "pedals"), (3, "shifter")] {
+        m.sight(id, key(name, u64::from(id)), "Wired".into(), true);
+    }
+    let rigs = vec![vec![1, 2, 3]];
+    let c = Ctx { rigs: &rigs, ..of(Cabinet::Driving, 1) };
+    let mut t = Clock::new();
+    assert_eq!(m.pads(), 1, "a wheel is no gamepad");
+    assert_eq!(join(&mut m, &mut t, pad(2), &c), Some(0), "pressed on the pedals");
+    assert_eq!(who(&m, &c, &[pad(1), pad(2), pad(3), pad(9)]), [Some(0), Some(0), Some(0), None]);
+    assert_eq!(m.describe(0, &c).unwrap().0, "pedals + 2 more");
+    // Each is needed, and is waited for.
+    m.unplug(2);
+    assert_eq!((m.missing(&c), m.describe(0, &c).unwrap()), (vec![0], ("pedals".into(), "Not connected".into())));
+    plug(&mut m, 4, "pedals", 2);
+    assert!(m.missing(&c).is_empty());
+    // A rig read later (another game's controls) counts too.
+    let mut m = with(&[]);
+    m.sight(1, key("wheel", 1), String::new(), true);
+    m.sight(2, key("pedals", 2), String::new(), true);
+    join(&mut m, &mut t, pad(1), &of(Cabinet::Driving, 1));
+    assert_eq!(m.plays(pad(2), &of(Cabinet::Driving, 1)), None);
+    assert_eq!(m.plays(pad(2), &c), Some(0));
+}
+
+/// Two sticks set up as twin sticks are one player's, and two such pairs are two.
+#[test]
+fn twin_sticks_are_one_players() {
+    let m0 = [(1, "stick", 1), (2, "stick", 2), (3, "pad", 3)];
+    let (mut m, mut t) = (with(&m0), Clock::new());
+    let rigs = vec![vec![1, 2]];
+    let c = Ctx { rigs: &rigs, claimed: &[1, 2], ..of(Cabinet::TwinStick, 2) };
+    assert_eq!(join(&mut m, &mut t, pad(1), &c), Some(0));
+    assert_eq!(join(&mut m, &mut t, pad(2), &c), None, "in already, with the first");
+    assert_eq!(join(&mut m, &mut t, pad(3), &c), Some(1));
+    assert_eq!(who(&m, &c, &[pad(1), pad(2), pad(3)]), [Some(0), Some(0), Some(1)]);
+    assert_eq!(m.in_charge(0, &c), None, "their sticks are read by what names them");
+}
+
+/// NOTES, "Couple, one pad and a keyboard".
+#[test]
+fn case_one_pad_and_a_keyboard() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1)]), ctx(2), Clock::new());
+    m.start_again();
+    assert_eq!(join(&mut m, &mut t, pad(1), &c), Some(0));
+    assert_eq!(m.join(DESK, presses::SPACE, &c, t.next()), Some(1));
+    assert_eq!(m.join(DESK, presses::CLICK, &c, t.next()), None, "mouse and keyboard are one player's");
+    assert_eq!(who(&m, &c, &[pad(1), DESK]), [Some(0), Some(1)]);
+}
+
+/// NOTES, "Set up months ago": kept for light gun games, and only for them.
+#[test]
+fn case_set_up_months_ago() {
+    let (mut m, gun, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &gun);
+    join(&mut m, &mut t, pad(2), &gun);
+    m.keep(Some(Scope::Kind), &gun);
+    assert_eq!(m.kept_as(&gun), Some(Scope::Kind));
+    assert!(m.take_dirty());
+    let mut next = Players::<u32>::from_text(&m.to_text());
+    plug(&mut next, 7, "b", 2);
+    plug(&mut next, 8, "a", 1);
+    assert_eq!(next.begin_game(&gun), None);
+    assert_eq!(next.kept_as(&gun), Some(Scope::Kind));
+    assert_eq!(who(&next, &gun, &[pad(8), pad(7), DESK]), [Some(0), Some(1), None]);
+    assert!(!next.is_set(&of(Cabinet::StickAndButtons, 2)));
+    // "Not kept" is one move away: the run keeps them, the file does not.
+    next.keep(None, &gun);
+    assert!(next.is_set(&gun) && next.to_text().is_empty(), "{}", next.to_text());
+}
+
+#[test]
+fn the_narrower_kept_setup_wins_and_what_is_set_now_wins_over_both() {
+    let (mut m, mut t) = (with(&[(1, "a", 1), (2, "b", 2), (3, "c", 3)]), Clock::new());
+    let (gun, fight) = (ctx(2), of(Cabinet::StickAndButtons, 2));
+    join(&mut m, &mut t, pad(1), &gun);
+    m.keep(Some(Scope::Every), &gun);
+    m.start_again();
+    join(&mut m, &mut t, pad(2), &gun);
+    assert_eq!(m.plays(pad(2), &fight), Some(0), "set in this run: for every game");
+    assert_eq!(m.kept_as(&gun), None);
+    m.keep(Some(Scope::Kind), &gun);
+    assert_eq!((m.plays(pad(2), &gun), m.plays(pad(1), &gun)), (Some(0), None));
+    assert_eq!((m.plays(pad(1), &fight), m.plays(pad(2), &fight)), (Some(0), None));
+    assert_eq!((m.kept_as(&gun), m.kept_as(&fight)), (Some(Scope::Kind), Some(Scope::Every)));
+    // "Every game" chosen over a kind's: the kind's goes, or it would win.
+    m.keep(Some(Scope::Every), &gun);
+    assert_eq!((m.kept_as(&gun), m.plays(pad(2), &fight)), (Some(Scope::Every), Some(0)));
+}
+
+#[test]
+fn saving_and_reading_keeps_every_device() {
+    let mut m = with(&[(1, "Sample wheel", 1), (2, "pedals", 0), (3, "Xbox Wireless Controller", 3)]);
+    let mut t = Clock::new();
+    let rigs = vec![vec![1, 2]];
+    let c = Ctx { rigs: &rigs, ..of(Cabinet::Driving, 4) };
+    join(&mut m, &mut t, pad(1), &c);
+    m.join(DESK, presses::SPACE, &c, t.next());
+    let now = t.next();
+    m.join(pad(3), presses::SHOULDERS, &c, now);
+    // The same controller seen twice.
+    plug(&mut m, 4, "virtual", 0);
+    m.join(pad(4), presses::SHOULDERS, &c, now + Duration::from_millis(5));
+    m.keep(Some(Scope::Kind), &c);
+    m.keep(Some(Scope::Every), &of(Cabinet::StickAndButtons, 2));
+    m.choose_rumble(3);
+    let text = m.to_text();
+    assert_eq!(Players::<u32>::from_text(&text).to_text(), text);
+    assert!(text.contains("3 also pad u-virtual - virtual\n"), "{text}");
+    assert!(text.contains("2 has desk\n"), "{text}");
+    assert_eq!(Players::<u32>::from_text("garbage\n[kind nothing]\n1 has desk\n[every]\n9 has desk\n").to_text(), "");
+}
+
+/// An existing `seats.txt` is not this file: everyone starts at just you.
+#[test]
+fn an_old_seats_file_is_nothing() {
+    let old = "keyboard 2\npad 1 u-a a\nplace 1 0000000000000001\nrumble u-a a\n";
+    let mut m = Players::<u32>::from_text(old);
+    plug(&mut m, 1, "a", 1);
+    assert!(!m.is_set(&ctx(2)));
+}
+
+#[test]
+fn unplugged_devices_are_waited_for_and_return_in_any_order() {
+    let (mut m, mut t) = (with(&[(1, "a", 1), (2, "a", 2), (3, "a", 3)]), Clock::new());
+    let c = ctx(4);
+    for id in 1..=3 {
+        join(&mut m, &mut t, pad(id), &c);
+    }
+    for id in 1..=3 {
+        m.unplug(id);
+    }
+    assert_eq!(m.missing(&c), [0, 1, 2]);
+    for (id, place) in [(13, 3), (11, 1), (12, 2)] {
+        plug(&mut m, id, "a", place);
+    }
+    assert!(m.missing(&c).is_empty());
+    assert_eq!(who(&m, &c, &[pad(11), pad(12), pad(13)]), [Some(0), Some(1), Some(2)]);
+}
+
+/// Another device that presses takes the lost player's place.
+#[test]
+fn a_press_takes_a_lost_players_place_before_a_free_one() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2), (3, "c", 3)]), ctx(4), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.unplug(1);
+    assert_eq!(m.describe(0, &c), Some(("a".into(), "Not connected".into())));
+    assert_eq!(m.plays(pad(3), &c), None, "not by plugging in or pressing a button");
+    m.press(pad(3), t.next());
+    assert_eq!(m.plays(pad(3), &c), None);
+    assert_eq!(join(&mut m, &mut t, pad(3), &c), Some(0));
+    // The old one, back, has no place any more.
+    plug(&mut m, 4, "a", 1);
+    assert_eq!(who(&m, &c, &[pad(3), pad(2), pad(4)]), [Some(0), Some(1), None]);
+}
+
+#[test]
+fn one_player_whose_device_is_absent_starts_as_just_you() {
+    let (mut m, c, mut t) = (with(&[(1, "Sample wheel", 1)]), of(Cabinet::Driving, 1), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    m.keep(Some(Scope::Every), &c);
+    assert_eq!(m.begin_game(&c), None);
+    assert_eq!(m.plays(DESK, &c), None);
+    m.unplug(1);
+    assert_eq!(m.missing(&c), [0], "lost in play: the player is told of");
+    assert_eq!(m.begin_game(&c), Some("Sample wheel".into()));
+    assert!(!m.is_set(&c) && m.plays(DESK, &c) == Some(0));
+    plug(&mut m, 2, "Sample wheel", 1);
+    assert!(!m.is_set(&c), "anything plays this time");
+    assert_eq!(m.begin_game(&c), None);
+    assert_eq!(m.plays(DESK, &c), None, "kept, and back");
+    // Two players are not given up like that.
+    let c = ctx(2);
+    join(&mut m, &mut t, DESK, &c);
+    m.unplug(2);
+    assert_eq!(m.begin_game(&c), None);
+    assert!(m.is_set(&c) && m.missing(&c) == [0]);
+}
+
+#[test]
+fn take_out_swap_and_start_again() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2), (3, "c", 3)]), ctx(4), Clock::new());
+    for id in 1..=3 {
+        join(&mut m, &mut t, pad(id), &c);
+    }
+    m.take_out(1, &c);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2), pad(3)]), [Some(0), None, Some(2)], "the others keep their numbers");
+    assert_eq!(join(&mut m, &mut t, pad(2), &c), Some(1), "the next press fills the gap");
+    assert!(m.swap(0, 2, &c));
+    assert!(m.swap(1, 3, &c), "to a free place");
+    assert!(!m.swap(0, 4, &c) && !m.swap(1, 1, &c));
+    assert_eq!(who(&m, &c, &[pad(1), pad(2), pad(3)]), [Some(2), Some(3), Some(0)]);
+    for p in 0..4 {
+        m.take_out(p, &c);
+    }
+    assert!(!m.is_set(&c), "taking out the last goes back to just you");
+    join(&mut m, &mut t, pad(1), &c);
+    m.start_again();
+    assert!(!m.is_set(&c), "done with nobody in is just you");
+}
+
+/// Two pads on one cabinet's two places and no more; a full set takes nobody.
+#[test]
+fn a_cabinet_takes_two() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2), (3, "c", 3)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    assert_eq!(join(&mut m, &mut t, pad(3), &c), None);
+    assert_eq!(m.plays(pad(3), &c), None);
+    assert_eq!(m.plays(pad(2), &ctx(1)), None, "a game of one player has no player 2");
+}
+
+/// Issue 32: one controller seen twice works in every mode.
+#[test]
+fn a_controller_seen_twice_is_one_player() {
+    let c = ctx(2);
+    let pads = [(1, "real", 1), (2, "virtual", 0)];
+    // Just you: both are player 1.
+    assert_eq!(who(&with(&pads), &c, &[pad(1), pad(2)]), [Some(0); 2]);
+    for order in [[1, 2], [2, 1]] {
+        let (mut m, mut t) = (with(&pads), Clock::new());
+        let now = t.next();
+        assert_eq!(m.join(pad(order[0]), presses::SHOULDERS, &c, now), Some(0));
+        assert_eq!(m.join(pad(order[1]), presses::SHOULDERS, &c, now + Duration::from_millis(8)), Some(0));
+        assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0); 2], "one player, no second");
+        // Either alone is enough.
+        m.unplug(2);
+        assert!(m.missing(&c).is_empty());
+        plug(&mut m, 2, "virtual", 0);
+        m.unplug(1);
+        assert!(m.missing(&c).is_empty());
+    }
+    // Apart in time, or another press: two controllers.
+    for (press, after) in [(presses::SHOULDERS, 200), (presses::BUTTON + 1, 8)] {
+        let (mut m, now) = (with(&pads), Instant::now());
+        m.join(pad(1), presses::SHOULDERS, &c, now);
+        assert_eq!(m.join(pad(2), press, &c, now + Duration::from_millis(after)), Some(1));
+    }
+    // One already in presses first, its other self a moment later.
+    let (mut m, mut t) = (with(&pads), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    let now = t.next();
+    assert_eq!(m.join(pad(1), presses::SHOULDERS, &c, now), None);
+    assert_eq!(m.join(pad(2), presses::SHOULDERS, &c, now + Duration::from_millis(3)), Some(0));
+    // Two players who are both in and press as one stay two.
+    let (mut m, mut t) = (with(&pads), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    let now = t.next();
+    m.join(pad(1), presses::SHOULDERS, &c, now);
+    m.join(pad(2), presses::SHOULDERS, &c, now);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
+}
+
+#[test]
+fn both_shoulders_held_together_is_told_once() {
+    let mut s = Shoulders::<u32>::default();
+    let t = Instant::now();
+    s.button(1, false, true, t);
+    assert!(s.due(t + SHOULDERS_HOLD).is_empty(), "one is not both");
+    s.button(1, true, true, t);
+    assert!(s.due(t + SHOULDERS_HOLD / 2).is_empty(), "not held long enough");
+    assert_eq!(s.due(t + SHOULDERS_HOLD), [1]);
+    assert!(s.due(t + SHOULDERS_HOLD * 3).is_empty(), "once");
+    s.button(1, true, false, t);
+    s.button(1, true, true, t);
+    assert_eq!(s.due(t + SHOULDERS_HOLD), [1]);
+}
+
+// What says a device was used on purpose.
+
+#[test]
+fn a_drifting_stick_or_a_nudged_mouse_takes_nothing_over() {
+    let (mut m, c) = (with(&[(1, "a", 1), (2, "drifts", 2)]), ctx(1));
+    let t = Instant::now();
+    m.press(pad(1), t);
+    // Drift, and a knock over half way that is gone at once.
+    m.axis(2, 0, 0.3, t);
+    m.axis(2, 0, 0.9, t);
+    m.axis(2, 0, 0.1, t + AXIS_HOLD / 2);
+    m.tick(t + AXIS_HOLD * 2);
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    // A bump of the desk: a few pixels, then a jump that is over at once.
+    for (x, at) in [(0.0, 0), (6.0, 40), (12.0, 400), (90.0, 410), (90.0, 420)] {
+        m.mouse_moved((x, 0.0), t + Duration::from_millis(at));
+    }
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    // Slow creep, with rests between, is no travel.
+    for i in 0..20 {
+        m.mouse_moved((f64::from(i) * 9.0, 0.0), t + Duration::from_millis(1000 + u64::from(i as u32) * 300));
+    }
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    // Held over, or moved in earnest, they do.
+    let later = t + Duration::from_secs(20);
+    m.axis(2, 0, -0.8, later);
+    m.tick(later + AXIS_HOLD / 2);
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    m.tick(later + AXIS_HOLD);
+    assert_eq!(m.in_charge(0, &c), Some(pad(2)));
+    // One that stays held does not take it back again from a press.
+    m.press(pad(1), later + AXIS_HOLD);
+    m.tick(later + AXIS_HOLD * 5);
+    assert_eq!(m.in_charge(0, &c), Some(pad(1)));
+    for i in 0..10 {
+        m.mouse_moved((f64::from(i) * 8.0, 0.0), later + Duration::from_millis(1000 + u64::from(i as u32) * 20));
+    }
+    assert_eq!(m.in_charge(0, &c), Some(DESK));
+}
+
+#[test]
+fn a_key_leaves_the_aim_until_the_mouse_is_used() {
+    let (mut m, c, mut t) = (with(&[(1, "gun", 1)]), ctx(2), Clock::new());
+    m.press(pad(1), t.next());
+    m.press(DESK, t.next());
+    assert_eq!((m.in_charge(0, &c), m.aim(0, &c)), (Some(DESK), Some(pad(1))));
+    m.click(t.next());
+    assert_eq!(m.aim(0, &c), Some(DESK));
+}
+
+// Report 4, "role or player changes the user did not ask for".
+
+/// 1: mouse motion moved the pad from gun 1 to gun 2 for the rest of the run.
+#[test]
+fn unasked_1_mouse_motion_moves_no_player() {
+    let (mut m, c, t) = (with(&[(1, "a", 1)]), ctx(2), Instant::now());
+    let before = m.to_text();
+    for i in 0..50 {
+        m.mouse_moved((f64::from(i) * 30.0, 0.0), t + Duration::from_millis(20 * i as u64));
+    }
+    assert_eq!(who(&m, &c, &[DESK, pad(1)]), [Some(0); 2]);
+    assert!(!m.is_set(&c) && m.to_text() == before && !m.take_dirty());
+}
+
+/// 2: choosing the rumble controller made it player 1 and the keyboard player 2.
+#[test]
+fn unasked_2_choosing_rumble_moves_no_player() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    assert!(m.choose_rumble(2));
+    assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [Some(0); 3]);
+    assert_eq!(m.rumble_for(&c, Some(1)), Some(2));
+    // With players set, the rumble is player 1's own, whatever was chosen.
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    assert_eq!(m.rumble_for(&c, Some(2)), Some(1));
+    m.choose_rumble(1);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
+    // A player 1 on the keyboard rumbles nobody else's controller.
+    m.start_again();
+    join(&mut m, &mut t, DESK, &c);
+    join(&mut m, &mut t, pad(1), &c);
+    assert_eq!(m.rumble_for(&c, Some(1)), None);
+}
+
+/// 4: one global memory made a pad player 2 in games nobody chose that for.
+#[test]
+fn unasked_4_no_old_memory_seats_anyone() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1)]), of(Cabinet::Driving, 4), Clock::new());
+    join(&mut m, &mut t, DESK, &c);
+    join(&mut m, &mut t, pad(1), &c);
+    // Not kept: gone when reModel closes.
+    let mut next = Players::<u32>::from_text(&m.to_text());
+    plug(&mut next, 1, "a", 1);
+    assert_eq!(who(&next, &ctx(2), &[DESK, pad(1)]), [Some(0); 2]);
+    // Kept for driving games: nothing to do with a gun game.
+    m.keep(Some(Scope::Kind), &c);
+    let mut next = Players::<u32>::from_text(&m.to_text());
+    plug(&mut next, 1, "a", 1);
+    assert_eq!(who(&next, &ctx(2), &[DESK, pad(1)]), [Some(0); 2]);
+}
+
+/// 5: another pad of the same model took the first one's seat.
+#[test]
+fn unasked_5_another_pad_of_the_model_takes_no_place() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.unplug(1);
+    plug(&mut m, 3, "a", 77);
+    assert_eq!((m.plays(pad(3), &c), m.missing(&c)), (None, vec![0]));
+    // Where the system cannot tell them apart, one of one is taken to be it.
+    let mut m = with(&[(1, "a", 0), (2, "b", 2)]);
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.unplug(1);
+    plug(&mut m, 3, "a", 0);
+    assert_eq!(m.plays(pad(3), &c), Some(0));
+}
+
+/// 6: in split screen, any button on an unseated pad joined it, and it was remembered.
+#[test]
+fn unasked_6_a_button_joins_nobody() {
+    let (mut m, c, t) = (with(&[(1, "a", 1), (2, "b", 2)]), of(Cabinet::Driving, 4), Instant::now());
+    m.join(DESK, presses::SPACE, &c, t);
+    m.press(pad(1), t);
+    m.axis(2, 0, 1.0, t);
+    m.tick(t + AXIS_HOLD);
+    assert_eq!(who(&m, &c, &[DESK, pad(1), pad(2)]), [Some(0), None, None]);
+}
+
+/// 7: whichever pad moved took the sticks and pedals, and a held pedal let go.
+#[test]
+fn unasked_7_a_spare_cannot_take_a_set_players_pedals() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "spare", 2)]), of(Cabinet::Driving, 1), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    m.press(pad(2), t.next());
+    m.axis(2, 0, 1.0, t.next());
+    m.tick(t.next());
+    assert_eq!((m.in_charge(0, &c), m.pads_of(0, &c)), (Some(pad(1)), vec![1]));
+}
+
+/// 8: a replacement pad played as player 1 by itself.
+#[test]
+fn unasked_8_a_replacement_waits_to_be_asked() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.unplug(2);
+    plug(&mut m, 3, "new", 3);
+    m.press(pad(3), t.next());
+    assert_eq!((m.plays(pad(3), &c), m.missing(&c)), (None, vec![1]));
+}
+
+/// 9: naming a pad in the controls took its seat away.
+#[test]
+fn unasked_9_a_pad_the_controls_name_stays_its_players() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    let named = Ctx { claimed: &[2], ..c };
+    assert_eq!(who(&m, &named, &[pad(1), pad(2)]), [Some(0), Some(1)]);
+}
+
+/// 10: a device read as a wheel from now on lost its seat.
+#[test]
+fn unasked_10_a_device_read_another_way_stays_its_players() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.sight(2, key("b", 2), "Wired".into(), true);
+    assert_eq!(who(&m, &c, &[pad(1), pad(2)]), [Some(0), Some(1)]);
+}
+
+/// 11: two of one model with no place to tell them were taken in order, silently.
+#[test]
+fn unasked_11_twins_that_cannot_be_told_apart_are_not_guessed() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 0), (2, "a", 0)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.keep(Some(Scope::Every), &c);
+    let mut next = with(&[]);
+    next = Players { live: std::mem::take(&mut next.live), ..Players::from_text(&m.to_text()) };
+    next.sight_all(vec![(5, key("a", 0), String::new(), false), (6, key("a", 0), String::new(), false)]);
+    assert_eq!(who(&next, &c, &[pad(5), pad(6)]), [None, None]);
+    assert_eq!(next.missing(&c), [0, 1]);
+    // They are asked: each presses.
+    assert_eq!(join(&mut next, &mut t, pad(6), &c), Some(0));
+    assert_eq!(join(&mut next, &mut t, pad(5), &c), Some(1));
+    // One unplugged while the other stays can only be itself.
+    next.unplug(5);
+    plug(&mut next, 7, "a", 0);
+    assert_eq!(next.plays(pad(7), &c), Some(1));
+}
+
+/// 12: moving or clicking the mouse hid another player's crosshair.
+#[test]
+fn unasked_12_the_mouse_leaves_another_players_aim_alone() {
+    let (mut m, c, mut t) = (with(&[(1, "gun", 1), (2, "gun", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    m.click(t.next());
+    assert_eq!((m.aim(0, &c), m.aim(1, &c)), (Some(pad(1)), Some(pad(2))));
+}
+
+#[test]
+fn outside_a_game_of_your_own_nothing_set_applies() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1), (2, "b", 2)]), ctx(2), Clock::new());
+    join(&mut m, &mut t, pad(1), &c);
+    join(&mut m, &mut t, pad(2), &c);
+    let net = Ctx { applies: false, ..c };
+    assert_eq!(who(&m, &net, &[DESK, pad(1), pad(2)]), [Some(0); 3]);
+    assert!(!m.is_set(&net) && m.join(pad(1), 1, &net, t.next()).is_none());
+    assert!(m.is_set(&c), "as they were");
+}
+
+#[test]
+fn the_keyboard_can_be_kept_out() {
+    let (mut m, c, mut t) = (with(&[(1, "a", 1)]), of(Cabinet::Driving, 2), Clock::new());
+    m.set_desk(false);
+    assert_eq!(who(&m, &c, &[DESK, pad(1)]), [None, Some(0)]);
+    assert_eq!(join(&mut m, &mut t, DESK, &c), None);
+    m.set_desk(true);
+    assert_eq!(m.plays(DESK, &c), Some(0));
+}
+
+#[test]
+fn the_rumble_choice_survives_unplugging_and_a_restart() {
+    let mut m = with(&[(1, "a", 1), (2, "a", 2)]);
+    assert!(m.choose_rumble(2) && !m.choose_rumble(2) && !m.choose_rumble(9));
+    for order in [[1, 2], [2, 1]] {
+        let mut next = Players::<u32>::from_text(&m.to_text());
+        order.iter().for_each(|&p| plug(&mut next, p + 10, "a", u64::from(p)));
+        assert_eq!(next.rumble_pad(), Some(12));
+    }
+    m.unplug(2);
+    assert_eq!(m.rumble_pad(), Some(1), "the other of its model meanwhile");
+    m.clear_rumble();
+    assert!(!m.rumble_chosen() && m.to_text().is_empty());
+}

@@ -79,6 +79,8 @@ mod pacing;
 mod pack;
 mod pad;
 mod padhub;
+#[allow(dead_code)] // (Wired in by the next commit.)
+mod players;
 mod pages;
 mod perf;
 mod perfcheck;

@@ -1,0 +1,965 @@
+//! Who plays: the one place that answers "which player does this device
+//! play, in this game, now?" ([`Players::plays`]; docs/play.md, "Players").
+//! One cabinet, split screen, guns, twin sticks and wheels all ask it.
+//!
+//! * **Just you** (nothing set, the default): the mouse, the keyboard and
+//!   every controller are player 1.
+//! * **Players set**: up to two on one cabinet, four in split screen, each with
+//!   their own devices. A device in none of them does nothing in the game.
+//!   It lasts until reModel closes.
+//! * **Kept**: the same, saved in `players.txt` for a cabinet kind or for every
+//!   game; the narrower wins, and what was set in this run wins over both.
+//!
+//! Of the devices of one player, sticks, pedals and aim come from the one
+//! last used on purpose ([`Players::in_charge`]). Nothing moves a device from
+//! one player to another but [`Players::join`], [`Players::take_out`],
+//! [`Players::swap`], [`Players::start_again`] and [`Players::keep`].
+//!
+//! The model is generic over the controller's id (gilrs' `GamepadId` in the
+//! player) and takes the time from its caller, so it tests without a device.
+
+use crate::joy::place::Place;
+use romset::Cabinet;
+use std::time::{Duration, Instant};
+
+/// The most players: the most machines on one screen.
+pub const MAX: usize = 4;
+
+/// How long a player's lamp stays lit after one of their devices was used.
+pub const LAMP: Duration = Duration::from_millis(250);
+
+/// How far a stick or trigger goes to count as used on purpose: half way.
+/// A worn stick drifts to about a quarter.
+pub const AXIS: f32 = 0.5;
+/// And for how long: a knock or a spike is over sooner.
+pub const AXIS_HOLD: Duration = Duration::from_millis(100);
+/// How far the mouse travels, in pixels, to count as used on purpose: more
+/// than a bump of the desk moves it.
+pub const MOUSE_PX: f64 = 40.0;
+/// And for how long it has been moving.
+pub const MOUSE_HOLD: Duration = Duration::from_millis(100);
+/// A mouse still for this long begins its travel anew.
+pub const MOUSE_STILL: Duration = Duration::from_millis(250);
+
+/// How long both shoulder buttons are held together to join.
+pub const SHOULDERS_HOLD: Duration = Duration::from_millis(250);
+/// Two controllers reporting one press this close together are one controller
+/// seen twice (a Steam Input virtual pad beside the real one).
+pub const DOUBLED: Duration = Duration::from_millis(50);
+
+/// A controller as remembered between runs: gilrs' name and UUID, and where
+/// it is plugged in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PadKey {
+    pub name: String,
+    pub uuid: String,
+    pub place: Option<Place>,
+}
+
+impl PadKey {
+    /// A controller of the same model.
+    fn like(&self, o: &PadKey) -> bool {
+        self.name == o.name && self.uuid == o.uuid
+    }
+
+    /// The very same one: same model, in the same place.
+    fn exact(&self, o: &PadKey) -> bool {
+        self.like(o) && self.place.is_some() && self.place == o.place
+    }
+}
+
+/// A device that can be a player's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who<I> {
+    /// The mouse and the keyboard, which are one player's.
+    Desk,
+    /// A gamepad, wheel, stick, pedals: whatever gilrs gives an id.
+    Pad(I),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ident {
+    Desk,
+    Pad(PadKey),
+}
+
+/// One device of a player: what it is, and the one connected now that it is.
+#[derive(Clone, Debug)]
+struct Alt<I> {
+    ident: Ident,
+    id: Option<I>,
+}
+
+impl<I: Copy + PartialEq> Alt<I> {
+    fn here(&self) -> bool {
+        self.ident == Ident::Desk || self.id.is_some()
+    }
+
+    fn is(&self, who: Who<I>) -> bool {
+        match who {
+            Who::Desk => self.ident == Ident::Desk,
+            Who::Pad(id) => self.id == Some(id),
+        }
+    }
+}
+
+/// A player's devices. Each part is needed (a wheel, its pedals); the devices
+/// within one part are the same one seen twice, and any of them will do.
+#[derive(Clone, Debug)]
+struct Player<I> {
+    parts: Vec<Vec<Alt<I>>>,
+}
+
+impl<I: Copy + PartialEq> Player<I> {
+    fn has(&self, who: Who<I>) -> bool {
+        self.parts.iter().flatten().any(|a| a.is(who))
+    }
+
+    fn whole(&self) -> bool {
+        self.parts.iter().all(|p| p.iter().any(Alt::here))
+    }
+}
+
+type Lineup<I> = [Option<Player<I>>; MAX];
+
+fn none<I>() -> Lineup<I> {
+    [None, None, None, None]
+}
+
+fn anyone_in<I>(l: &Lineup<I>) -> bool {
+    l.iter().any(Option::is_some)
+}
+
+/// A controller connected now.
+#[derive(Clone, Debug)]
+struct Live<I> {
+    id: I,
+    key: PadKey,
+    /// "Wired", "Wireless · 80%": a line under the name.
+    detail: String,
+    /// Not a gamepad (a wheel, pedals: `joy`).
+    named: bool,
+}
+
+/// What a question is asked about: the game, as it is being played.
+#[derive(Clone, Copy, Debug)]
+pub struct Ctx<'a, I> {
+    pub kind: Cabinet,
+    /// How many players it takes: a cabinet's one or two, or the machines on
+    /// the screen.
+    pub players: usize,
+    /// Devices that were set up together in this game's controls (a wheel and
+    /// its pedals, two sticks as twin sticks): each list is one player's.
+    pub rigs: &'a [Vec<I>],
+    /// Gamepads the game's controls name (`joy::Joy::claims`): their sticks are
+    /// read by what names them.
+    pub claimed: &'a [I],
+    /// The players set apply here. Not in a network game, a preview or a
+    /// scripted run: there everything is player 1.
+    pub applies: bool,
+}
+
+// (For the Players page: stage 1 keeps what it will call.)
+#[cfg_attr(not(test), allow(dead_code))]
+/// Where a setup is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// The kind of cabinet of the game asked about.
+    Kind,
+    Every,
+}
+
+pub struct Players<I> {
+    live: Vec<Live<I>>,
+    /// What was set in this run (empty: just you, by choice). None: nothing was.
+    session: Option<Lineup<I>>,
+    kinds: Vec<(Cabinet, Lineup<I>)>,
+    every: Option<Lineup<I>>,
+    /// The game started without its one player's device: everything plays.
+    anyone: bool,
+    /// The mouse and keyboard are kept out (`--link-keyboard off`).
+    desk_off: bool,
+    /// Devices by when they were last used on purpose, the latest last.
+    recent: Vec<Who<I>>,
+    used: Vec<(Who<I>, Instant)>,
+    /// Sticks and triggers that are far enough over: which, since when, and
+    /// whether that has counted.
+    pushed: Vec<(I, u32, Instant, bool)>,
+    /// The mouse's travel: from where and when, and when it last moved.
+    travel: Option<((f64, f64), Instant, Instant)>,
+    mouse_meant: bool,
+    /// The last press to join: by whom, what, when, and whether it put its
+    /// controller in.
+    last_join: Option<(I, u32, Instant, bool)>,
+    /// The controller chosen to rumble when nothing is set, and the very one
+    /// chosen in this run.
+    rumble: Option<PadKey>,
+    rumble_id: Option<I>,
+    dirty: bool,
+}
+
+impl<I> Default for Players<I> {
+    fn default() -> Self {
+        Players {
+            live: Vec::new(),
+            session: None,
+            kinds: Vec::new(),
+            every: None,
+            anyone: false,
+            desk_off: false,
+            recent: Vec::new(),
+            used: Vec::new(),
+            pushed: Vec::new(),
+            travel: None,
+            mouse_meant: false,
+            last_join: None,
+            rumble: None,
+            rumble_id: None,
+            dirty: false,
+        }
+    }
+}
+
+impl<I: Copy + PartialEq> Players<I> {
+    // The controllers that are here.
+
+    /// A controller the model has seen: connected, its name and a line of
+    /// detail. One that a player is missing is theirs again.
+    pub fn sight(&mut self, id: I, key: PadKey, detail: String, named: bool) {
+        self.sight_all(vec![(id, key, detail, named)]);
+    }
+
+    /// Several at once (those there at the start): none of them is given a
+    /// place until all are known.
+    pub fn sight_all(&mut self, pads: Vec<(I, PadKey, String, bool)>) {
+        let mut new = false;
+        for (id, key, detail, named) in pads {
+            match self.live.iter_mut().find(|l| l.id == id) {
+                Some(l) => (l.detail, l.named) = (detail, named),
+                None => {
+                    self.live.push(Live { id, key, detail, named });
+                    new = true;
+                }
+            }
+        }
+        if new {
+            self.resolve();
+        }
+    }
+
+    pub fn knows(&self, id: I) -> bool {
+        self.live.iter().any(|l| l.id == id)
+    }
+
+    /// A controller went away. Its player keeps the place for it.
+    pub fn unplug(&mut self, id: I) {
+        self.live.retain(|l| l.id != id);
+        self.recent.retain(|w| *w != Who::Pad(id));
+        self.pushed.retain(|p| p.0 != id);
+        self.used.retain(|u| u.0 != Who::Pad(id));
+        for l in self.lineups() {
+            for a in l.iter_mut().flatten().flat_map(|p| p.parts.iter_mut().flatten()) {
+                if a.id == Some(id) {
+                    a.id = None;
+                }
+            }
+        }
+        // (Another of its model may now be the only one that can be it.)
+        self.resolve();
+    }
+
+    /// How many gamepads are connected.
+    pub fn pads(&self) -> usize {
+        self.live.iter().filter(|l| !l.named).count()
+    }
+
+    fn lineups(&mut self) -> impl Iterator<Item = &mut Lineup<I>> {
+        self.session.iter_mut().chain(self.kinds.iter_mut().map(|k| &mut k.1)).chain(self.every.iter_mut())
+    }
+
+    /// Give the devices that are waited for to the controllers that are here:
+    /// the very one where it was, else one of its model when the place cannot
+    /// be told and there is no doubt which.
+    fn resolve(&mut self) {
+        let live = std::mem::take(&mut self.live);
+        for l in self.lineups() {
+            let mut alts: Vec<&mut Alt<I>> =
+                l.iter_mut().flatten().flat_map(|p| p.parts.iter_mut().flatten()).collect();
+            let mut taken: Vec<I> = alts.iter().filter_map(|a| a.id).collect();
+            for a in &mut alts {
+                let Ident::Pad(key) = &a.ident else { continue };
+                if a.id.is_none() {
+                    if let Some(d) = live.iter().find(|d| !taken.contains(&d.id) && d.key.exact(key)) {
+                        a.id = Some(d.id);
+                        taken.push(d.id);
+                    }
+                }
+            }
+            for i in 0..alts.len() {
+                let Ident::Pad(key) = alts[i].ident.clone() else { continue };
+                let waiting =
+                    alts.iter().filter(|a| a.id.is_none() && matches!(&a.ident, Ident::Pad(k) if k.like(&key)));
+                if alts[i].id.is_some() || waiting.count() != 1 {
+                    continue;
+                }
+                let mut free = live.iter().filter(|d| !taken.contains(&d.id) && d.key.like(&key));
+                let (Some(d), None) = (free.next(), free.next()) else { continue };
+                if key.place.is_none() || d.key.place.is_none() {
+                    alts[i].id = Some(d.id);
+                    taken.push(d.id);
+                }
+            }
+        }
+        self.live = live;
+    }
+
+    // The question.
+
+    fn lineup(&self, ctx: &Ctx<I>) -> Option<&Lineup<I>> {
+        if !ctx.applies || self.anyone {
+            return None;
+        }
+        let kept = || self.kinds.iter().find(|k| k.0 == ctx.kind).map(|k| &k.1).or(self.every.as_ref());
+        self.session.as_ref().or_else(kept).filter(|l| anyone_in(l))
+    }
+
+    /// Whether players are set here; else it is just you.
+    pub fn is_set(&self, ctx: &Ctx<I>) -> bool {
+        self.lineup(ctx).is_some()
+    }
+
+    /// The player (0 for the first) `who` plays in this game now; None: the
+    /// device does nothing in it.
+    pub fn plays(&self, who: Who<I>, ctx: &Ctx<I>) -> Option<usize> {
+        if who == Who::Desk && self.desk_off {
+            return None;
+        }
+        let Some(l) = self.lineup(ctx) else { return Some(0) };
+        let direct = |w: Who<I>| l.iter().position(|p| p.as_ref().is_some_and(|p| p.has(w)));
+        let at = direct(who).or_else(|| {
+            // Set up together with a device that is in.
+            let Who::Pad(id) = who else { return None };
+            ctx.rigs.iter().filter(|r| r.contains(&id)).flatten().find_map(|&m| direct(Who::Pad(m)))
+        });
+        at.filter(|&p| p < ctx.players)
+    }
+
+    /// The connected controllers that play player `p`.
+    pub fn pads_of(&self, p: usize, ctx: &Ctx<I>) -> Vec<I> {
+        let plays = |l: &&Live<I>| self.plays(Who::Pad(l.id), ctx) == Some(p);
+        self.live.iter().filter(plays).map(|l| l.id).collect()
+    }
+
+    /// A gamepad whose sticks are its own: not a wheel, not named by the game.
+    fn ordinary(&self, who: Who<I>, ctx: &Ctx<I>) -> bool {
+        match who {
+            Who::Desk => true,
+            Who::Pad(id) => !ctx.claimed.contains(&id) && self.live.iter().any(|l| l.id == id && !l.named),
+        }
+    }
+
+    fn latest(&self, p: usize, ctx: &Ctx<I>, pads_only: bool) -> Option<Who<I>> {
+        let fits = |w: &&Who<I>| {
+            !(pads_only && **w == Who::Desk) && self.plays(**w, ctx) == Some(p) && self.ordinary(**w, ctx)
+        };
+        self.recent.iter().rev().find(fits).copied()
+    }
+
+    /// The device that player `p`'s sticks and pedals are read from: the one
+    /// used last on purpose. A player who is set and has one gamepad needs no
+    /// use of it first.
+    pub fn in_charge(&self, p: usize, ctx: &Ctx<I>) -> Option<Who<I>> {
+        self.latest(p, ctx, false).or_else(|| {
+            let mut pads = self.pads_of(p, ctx).into_iter().filter(|&id| self.ordinary(Who::Pad(id), ctx));
+            match (self.is_set(ctx), pads.next(), pads.next()) {
+                (true, Some(id), None) => Some(Who::Pad(id)),
+                _ => None,
+            }
+        })
+    }
+
+    /// What aims player `p`'s gun: the mouse, a gamepad's sticks, or nothing
+    /// yet. A key pressed leaves the aim where it was until the mouse has been
+    /// used.
+    pub fn aim(&self, p: usize, ctx: &Ctx<I>) -> Option<Who<I>> {
+        let desk = (self.plays(Who::Desk, ctx) == Some(p)).then_some(Who::Desk);
+        match self.in_charge(p, ctx) {
+            Some(Who::Desk) if !self.mouse_meant => self.latest(p, ctx, true).or(desk),
+            Some(w) => Some(w),
+            None => desk,
+        }
+    }
+
+    // Use.
+
+    fn take_over(&mut self, who: Who<I>, now: Instant) {
+        self.recent.retain(|w| *w != who);
+        self.recent.push(who);
+        self.light(who, now);
+    }
+
+    fn light(&mut self, who: Who<I>, now: Instant) {
+        self.used.retain(|u| u.0 != who);
+        self.used.push((who, now));
+    }
+
+    /// A button or a game's key went down: that is on purpose at once.
+    pub fn press(&mut self, who: Who<I>, now: Instant) {
+        self.take_over(who, now);
+    }
+
+    /// A stick or trigger moved. It counts once it has been half way over for
+    /// a moment ([`Players::tick`]).
+    pub fn axis(&mut self, id: I, axis: u32, value: f32, now: Instant) {
+        let at = self.pushed.iter().position(|p| p.0 == id && p.1 == axis);
+        match (value.abs() >= AXIS, at) {
+            (true, None) => self.pushed.push((id, axis, now, false)),
+            (false, Some(i)) => {
+                self.pushed.remove(i);
+            }
+            _ => {}
+        }
+        if value.abs() >= AXIS {
+            self.light(Who::Pad(id), now);
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        let mut due = Vec::new();
+        for p in &mut self.pushed {
+            if !p.3 && now.saturating_duration_since(p.2) >= AXIS_HOLD {
+                p.3 = true;
+                due.push(p.0);
+            }
+        }
+        due.into_iter().for_each(|id| self.take_over(Who::Pad(id), now));
+    }
+
+    /// The pointer moved, to `at` in pixels. A travel long and far enough
+    /// puts the mouse in charge. It never changes who plays what.
+    pub fn mouse_moved(&mut self, at: (f64, f64), now: Instant) {
+        let still = |t: &((f64, f64), Instant, Instant)| now.saturating_duration_since(t.2) > MOUSE_STILL;
+        let (from, since, _) = *self.travel.as_ref().filter(|t| !still(t)).unwrap_or(&(at, now, now));
+        self.travel = Some((from, since, now));
+        let far = (at.0 - from.0).hypot(at.1 - from.1) >= MOUSE_PX;
+        if far && now.saturating_duration_since(since) >= MOUSE_HOLD {
+            self.mouse_meant = true;
+            self.take_over(Who::Desk, now);
+        }
+    }
+
+    pub fn click(&mut self, now: Instant) {
+        self.mouse_meant = true;
+        self.take_over(Who::Desk, now);
+    }
+
+    /// Whether one of player `p`'s devices was used lately.
+    pub fn lit(&self, p: usize, ctx: &Ctx<I>) -> bool {
+        self.used.iter().any(|u| u.1.elapsed() < LAMP && self.plays(u.0, ctx) == Some(p))
+    }
+
+    // Setting who plays.
+
+    /// The players as they are here, to change: from now on this run's own.
+    fn edit(&mut self, ctx: &Ctx<I>) -> &mut Lineup<I> {
+        let now = self.lineup(ctx).cloned().unwrap_or_else(none);
+        self.anyone = false;
+        self.session.insert(now)
+    }
+
+    fn alt(&self, who: Who<I>) -> Option<Alt<I>> {
+        match who {
+            Who::Desk => Some(Alt { ident: Ident::Desk, id: None }),
+            Who::Pad(id) => {
+                let l = self.live.iter().find(|l| l.id == id)?;
+                Some(Alt { ident: Ident::Pad(l.key.clone()), id: Some(id) })
+            }
+        }
+    }
+
+    fn seat_of(&self, who: Who<I>, ctx: &Ctx<I>) -> Option<usize> {
+        self.lineup(ctx)?.iter().position(|p| p.as_ref().is_some_and(|p| p.has(who)))
+    }
+
+    /// `who` asked to play (both shoulders, Space, a click, a trigger, a wheel
+    /// button: `press` says which, so that one controller seen twice is known).
+    /// A player who has lost a device is given this one instead; else the
+    /// lowest free number. What was set up with it comes along. Returns the
+    /// player it is in as now, None if the press changed nothing.
+    pub fn join(&mut self, who: Who<I>, press: u32, ctx: &Ctx<I>, now: Instant) -> Option<usize> {
+        if !ctx.applies || who == Who::Desk && self.desk_off {
+            return None;
+        }
+        let new = self.alt(who)?;
+        // The same press from another controller a moment ago.
+        let twin = match (who, self.last_join) {
+            (Who::Pad(id), Some((other, p, t, fresh)))
+                if other != id && p == press && now.saturating_duration_since(t) <= DOUBLED =>
+            {
+                Some((other, fresh))
+            }
+            _ => None,
+        };
+        if let Who::Pad(id) = who {
+            self.last_join = Some((id, press, now, false));
+        }
+        let joined = |me: &mut Self| {
+            if let Some(last) = &mut me.last_join {
+                last.3 = true;
+            }
+        };
+        let at = self.seat_of(who, ctx).filter(|&p| p < ctx.players);
+        if let Some((other, fresh)) = twin {
+            let theirs = self.seat_of(Who::Pad(other), ctx);
+            match (at, theirs) {
+                (None, Some(to)) => {
+                    self.edit_remove(who, ctx);
+                    self.beside(Who::Pad(other), new, ctx);
+                    return Some(to);
+                }
+                // The one already in pressed second: the newcomer, which that
+                // same press has just put in, comes to it.
+                (Some(to), from) if fresh && from != Some(to) => {
+                    if let Some(moved) = self.alt(Who::Pad(other)) {
+                        self.edit_remove(Who::Pad(other), ctx);
+                        self.beside(who, moved, ctx);
+                        return Some(to);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if at.is_some() {
+            return None;
+        }
+        // What was set up together with it, and is in nobody's.
+        let mut members = vec![new];
+        if let Who::Pad(id) = who {
+            let mates = ctx.rigs.iter().filter(|r| r.contains(&id)).flatten().filter(|&&m| m != id);
+            members.extend(
+                mates.filter(|&&m| self.seat_of(Who::Pad(m), ctx).is_none()).filter_map(|&m| self.alt(Who::Pad(m))),
+            );
+        }
+        let lost = self.missing(ctx).first().copied();
+        let free = || {
+            let l = self.lineup(ctx);
+            (0..ctx.players.min(MAX)).find(|&p| l.is_none_or(|l| l[p].is_none()))
+        };
+        let to = lost.or_else(free)?;
+        self.edit_remove(who, ctx);
+        let lineup = self.edit(ctx);
+        let player = lineup[to].get_or_insert_with(|| Player { parts: Vec::new() });
+        player.parts.retain(|p| p.iter().any(Alt::here));
+        player.parts.extend(members.into_iter().map(|m| vec![m]));
+        joined(self);
+        Some(to)
+    }
+
+    /// Put `alt` beside `other` in its player's part: the same device twice.
+    fn beside(&mut self, other: Who<I>, alt: Alt<I>, ctx: &Ctx<I>) {
+        let lineup = self.edit(ctx);
+        let part = lineup.iter_mut().flatten().flat_map(|p| &mut p.parts).find(|p| p.iter().any(|a| a.is(other)));
+        if let Some(part) = part {
+            part.push(alt);
+        }
+    }
+
+    /// `who` is in nobody's devices any more.
+    fn edit_remove(&mut self, who: Who<I>, ctx: &Ctx<I>) {
+        if self.seat_of(who, ctx).is_none() {
+            return;
+        }
+        for seat in self.edit(ctx) {
+            if let Some(p) = seat {
+                p.parts.iter_mut().for_each(|part| part.retain(|a| !a.is(who)));
+                p.parts.retain(|part| !part.is_empty());
+                if p.parts.is_empty() {
+                    *seat = None;
+                }
+            }
+        }
+    }
+
+    /// Take player `p` out; the others keep their numbers. With nobody left it
+    /// is just you again.
+    pub fn take_out(&mut self, p: usize, ctx: &Ctx<I>) {
+        if p < MAX && self.lineup(ctx).is_some_and(|l| l[p].is_some()) {
+            self.edit(ctx)[p] = None;
+        }
+    }
+
+    /// Players `a` and `b` change places (or `a` moves to `b`, which is free).
+    /// False if neither is in, or a number is out of this game's.
+    pub fn swap(&mut self, a: usize, b: usize, ctx: &Ctx<I>) -> bool {
+        let n = ctx.players.min(MAX);
+        if a >= n || b >= n || a == b || self.lineup(ctx).is_none_or(|l| l[a].is_none() && l[b].is_none()) {
+            return false;
+        }
+        self.edit(ctx).swap(a, b);
+        true
+    }
+
+    // (For the Players page: stage 1 keeps what it will call.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Nobody is in: joins begin with player 1, and left so, it is just you.
+    pub fn start_again(&mut self) {
+        self.session = Some(none());
+        self.anyone = false;
+        self.last_join = None;
+    }
+
+    // Kept.
+
+    // (For the Players page: stage 1 keeps what it will call.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Where the setup in use here is kept, if it is a kept one.
+    pub fn kept_as(&self, ctx: &Ctx<I>) -> Option<Scope> {
+        if self.session.is_some() || self.lineup(ctx).is_none() {
+            return None;
+        }
+        Some(if self.kinds.iter().any(|k| k.0 == ctx.kind) { Scope::Kind } else { Scope::Every })
+    }
+
+    // (For the Players page: stage 1 keeps what it will call.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// Keep the players as they are here, for this kind of game or for every
+    /// one; None: not kept (they stay until reModel closes, and what was kept
+    /// for this game is dropped).
+    pub fn keep(&mut self, to: Option<Scope>, ctx: &Ctx<I>) {
+        let now = self.lineup(ctx).cloned().unwrap_or_else(none);
+        let has_kind = self.kinds.iter().any(|k| k.0 == ctx.kind);
+        match to {
+            Some(scope) => {
+                // (The narrower would win over what was just kept.)
+                self.kinds.retain(|k| k.0 != ctx.kind);
+                match scope {
+                    Scope::Kind if anyone_in(&now) => self.kinds.push((ctx.kind, now)),
+                    Scope::Kind => {}
+                    Scope::Every => self.every = Some(now).filter(anyone_in),
+                }
+                self.session = None;
+            }
+            None => {
+                if has_kind {
+                    self.kinds.retain(|k| k.0 != ctx.kind);
+                } else {
+                    self.every = None;
+                }
+                self.session = Some(now);
+            }
+        }
+        self.anyone = false;
+        self.dirty = true;
+    }
+
+    // Lost and returned.
+
+    /// The players of this game who have lost a device.
+    pub fn missing(&self, ctx: &Ctx<I>) -> Vec<usize> {
+        let Some(l) = self.lineup(ctx) else { return Vec::new() };
+        let gone = |p: &usize| l[*p].as_ref().is_some_and(|p| !p.whole());
+        (0..ctx.players.min(MAX)).filter(gone).collect()
+    }
+
+    /// A game starts. If one player is set and their device is not here,
+    /// everything plays this time: returns that device's name.
+    pub fn begin_game(&mut self, ctx: &Ctx<I>) -> Option<String> {
+        self.anyone = false;
+        let l = self.lineup(ctx)?;
+        if l.iter().flatten().count() != 1 {
+            return None;
+        }
+        let p = *self.missing(ctx).first()?;
+        let name = self.describe(p, ctx)?.0;
+        self.anyone = true;
+        Some(name)
+    }
+
+    /// The name and a line of detail of player `p`'s devices.
+    pub fn describe(&self, p: usize, ctx: &Ctx<I>) -> Option<(String, String)> {
+        let player = self.lineup(ctx)?.get(p)?.as_ref()?;
+        let gone = player.parts.iter().find(|part| !part.iter().any(Alt::here));
+        let part = gone.or_else(|| player.parts.first())?;
+        let alt = part.iter().find(|a| a.here()).or_else(|| part.first())?;
+        let (mut name, mut detail) = match &alt.ident {
+            Ident::Desk => ("Keyboard".to_string(), String::new()),
+            Ident::Pad(key) => {
+                let here = self.live.iter().find(|l| Some(l.id) == alt.id);
+                (key.name.clone(), here.map_or("Not connected".to_string(), |l| l.detail.clone()))
+            }
+        };
+        if gone.is_none() && player.parts.len() > 1 {
+            name = format!("{name} + {} more", player.parts.len() - 1);
+        }
+        if alt.ident == Ident::Desk {
+            detail.clear();
+        }
+        Some((name, detail))
+    }
+
+    /// Whether player `p` is the mouse and keyboard's.
+    pub fn is_desk(&self, p: usize, ctx: &Ctx<I>) -> bool {
+        self.lineup(ctx).is_some() && self.plays(Who::Desk, ctx) == Some(p)
+    }
+
+    /// Let the mouse and keyboard play, or not (`--link-keyboard off`). Not
+    /// remembered.
+    pub fn set_desk(&mut self, on: bool) {
+        self.desk_off = !on;
+    }
+
+    pub fn desk_on(&self) -> bool {
+        !self.desk_off
+    }
+
+    // Rumble.
+
+    /// Choose `id` as the controller that rumbles when nothing is set. It
+    /// changes nobody's player. False if it is the one already, or not known.
+    pub fn choose_rumble(&mut self, id: I) -> bool {
+        if self.rumble_pad() == Some(id) {
+            return false;
+        }
+        let Some(l) = self.live.iter().find(|l| l.id == id) else { return false };
+        self.rumble = Some(l.key.clone());
+        self.rumble_id = Some(id);
+        self.dirty = true;
+        true
+    }
+
+    /// Rumble follows the controller in use again.
+    pub fn clear_rumble(&mut self) {
+        self.dirty |= self.rumble.is_some();
+        (self.rumble, self.rumble_id) = (None, None);
+    }
+
+    pub fn rumble_chosen(&self) -> bool {
+        self.rumble.is_some()
+    }
+
+    /// The chosen controller, if it is connected: the very one chosen, else
+    /// the one where it was, else one of its model.
+    pub fn rumble_pad(&self) -> Option<I> {
+        let key = self.rumble.as_ref()?;
+        let find = |f: &dyn Fn(&Live<I>) -> bool| self.live.iter().find(|l| f(l)).map(|l| l.id);
+        find(&|l| Some(l.id) == self.rumble_id && l.key.like(key))
+            .or_else(|| find(&|l| l.key == *key))
+            .or_else(|| find(&|l| l.key.like(key)))
+    }
+
+    /// The controller that gets the game's rumble: with players set, player
+    /// 1's own; else the chosen one, else `in_use`.
+    pub fn rumble_for(&self, ctx: &Ctx<I>, in_use: Option<I>) -> Option<I> {
+        if !self.is_set(ctx) {
+            return self.rumble_pad().or(in_use);
+        }
+        match self.in_charge(0, ctx) {
+            Some(Who::Pad(id)) => Some(id),
+            _ => self.pads_of(0, ctx).first().copied(),
+        }
+    }
+
+    /// The name and detail of the chosen controller, if it is connected.
+    pub fn describe_rumble(&self) -> Option<(String, String)> {
+        let id = self.rumble_pad()?;
+        self.live.iter().find(|l| l.id == id).map(|l| (l.key.name.clone(), l.detail.clone()))
+    }
+
+    pub fn rumble_lit(&self) -> bool {
+        let id = self.rumble_pad();
+        self.used.iter().any(|u| id.map(Who::Pad) == Some(u.0) && u.1.elapsed() < LAMP)
+    }
+
+    // The file.
+
+    /// As kept in `players.txt`: a section for each scope, a line a device
+    /// (`also`: the same one seen twice), and the rumble's controller.
+    pub fn to_text(&self) -> String {
+        let place = |p: Option<Place>| p.map_or("-".to_string(), |p| format!("{p:016x}"));
+        let section = |title: String, l: &Lineup<I>| {
+            let mut t = format!("[{title}]\n");
+            for (n, p) in l.iter().enumerate() {
+                for part in p.iter().flat_map(|p| &p.parts) {
+                    for (i, a) in part.iter().enumerate() {
+                        let also = if i > 0 { "also" } else { "has" };
+                        match &a.ident {
+                            Ident::Desk => t += &format!("{} {also} desk\n", n + 1),
+                            Ident::Pad(k) => {
+                                t += &format!("{} {also} pad {} {} {}\n", n + 1, k.uuid, place(k.place), k.name)
+                            }
+                        }
+                    }
+                }
+            }
+            t
+        };
+        let mut t = String::new();
+        if let Some(k) = &self.rumble {
+            t += &format!("rumble {} {} {}\n", k.uuid, place(k.place), k.name);
+        }
+        if let Some(l) = &self.every {
+            t += &section("every".to_string(), l);
+        }
+        for (kind, l) in &self.kinds {
+            t += &section(format!("kind {}", kind.slug()), l);
+        }
+        t
+    }
+
+    /// The kept setups as read (nobody connected yet). Lines that mean nothing
+    /// are passed over.
+    pub fn from_text(text: &str) -> Self {
+        let key = |s: &str| {
+            let mut w = s.splitn(3, ' ');
+            let (uuid, place, name) = (w.next()?, w.next()?, w.next()?);
+            let place = Place::from_str_radix(place, 16).ok();
+            Some(PadKey { name: name.trim().to_string(), uuid: uuid.to_string(), place })
+        };
+        let mut me = Players::default();
+        // The section being read: None: none; Some(None): every game.
+        let mut at: Option<Option<Cabinet>> = None;
+        let mut lineup: Lineup<I> = none();
+        let close = |me: &mut Self, at: Option<Option<Cabinet>>, l: &mut Lineup<I>| {
+            let l = std::mem::replace(l, none());
+            match at {
+                Some(None) if anyone_in(&l) => me.every = Some(l),
+                Some(Some(kind)) if anyone_in(&l) => me.kinds.push((kind, l)),
+                _ => {}
+            }
+        };
+        for line in text.lines() {
+            if let Some(title) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                close(&mut me, at, &mut lineup);
+                at = match title.strip_prefix("kind ") {
+                    Some(k) => Cabinet::ALL.into_iter().find(|c| c.slug() == k).map(Some),
+                    None => (title == "every").then_some(None),
+                };
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("rumble ") {
+                me.rumble = key(rest);
+                continue;
+            }
+            let mut w = line.splitn(3, ' ');
+            let (Some(n), Some(how), Some(what)) = (w.next(), w.next(), w.next()) else { continue };
+            let Some(n) = n.parse::<usize>().ok().filter(|n| (1..=MAX).contains(n)) else { continue };
+            let ident = match what.strip_prefix("pad ") {
+                Some(rest) => key(rest).map(Ident::Pad),
+                None => (what == "desk").then_some(Ident::Desk),
+            };
+            let Some(ident) = ident else { continue };
+            let player = lineup[n - 1].get_or_insert_with(|| Player { parts: Vec::new() });
+            let alt = Alt { ident, id: None };
+            match player.parts.last_mut().filter(|_| how == "also") {
+                Some(part) => part.push(alt),
+                None => player.parts.push(vec![alt]),
+            }
+        }
+        close(&mut me, at, &mut lineup);
+        me
+    }
+
+    /// Changed since last asked (to be saved).
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+}
+
+/// What a press to join was ([`Players::join`]'s `press`).
+pub mod presses {
+    // (For the Players page: stage 1 keeps what it will call.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const SHOULDERS: u32 = 1;
+    pub const SPACE: u32 = 2;
+    // (For the Players page: stage 1 keeps what it will call.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const CLICK: u32 = 3;
+    /// Any one button (a wheel's, a gun's trigger): this plus its number.
+    pub const BUTTON: u32 = 16;
+}
+
+/// Watches gamepads for both shoulder buttons held together.
+#[derive(Default)]
+#[cfg_attr(not(test), allow(dead_code))] // The Players page (stage 2) joins with it.
+pub struct Shoulders<I> {
+    /// A pad's buttons held (left, right), since when both, and whether that
+    /// has been told.
+    held: Vec<(I, [bool; 2], Option<Instant>, bool)>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl<I: Copy + PartialEq> Shoulders<I> {
+    /// A shoulder button (`right`: which) of pad `id` went down or up.
+    pub fn button(&mut self, id: I, right: bool, down: bool, now: Instant) {
+        let i = match self.held.iter().position(|h| h.0 == id) {
+            Some(i) => i,
+            None => {
+                self.held.push((id, [false; 2], None, false));
+                self.held.len() - 1
+            }
+        };
+        let h = &mut self.held[i];
+        h.1[usize::from(right)] = down;
+        if h.1 == [true; 2] {
+            h.2.get_or_insert(now);
+        } else {
+            (h.2, h.3) = (None, false);
+        }
+    }
+
+    /// The pads that have now held both long enough, each told once.
+    pub fn due(&mut self, now: Instant) -> Vec<I> {
+        let mut due = Vec::new();
+        for h in &mut self.held {
+            if !h.3 && h.2.is_some_and(|t| now.saturating_duration_since(t) >= SHOULDERS_HOLD) {
+                h.3 = true;
+                due.push(h.0);
+            }
+        }
+        due
+    }
+}
+
+impl Players<gilrs::GamepadId> {
+    fn file() -> std::path::PathBuf {
+        crate::settings::data_dir().join("players.txt")
+    }
+
+    pub fn load() -> Self {
+        std::fs::read_to_string(Self::file()).map(|t| Self::from_text(&t)).unwrap_or_default()
+    }
+
+    pub fn save(&mut self) {
+        if self.take_dirty() {
+            let path = Self::file();
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, self.to_text());
+        }
+    }
+}
+
+/// A gamepad's UUID as lower-case hex (what saved device keys hold).
+pub fn uuid_hex(p: &gilrs::Gamepad) -> String {
+    p.uuid().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A gamepad's key: gilrs' name and UUID, and where it is.
+pub fn pad_key(p: &gilrs::Gamepad) -> PadKey {
+    PadKey { name: p.name().to_string(), uuid: uuid_hex(p), place: crate::joy::place::of(p) }
+}
+
+/// A line of detail under a gamepad's name: how it is connected, and its charge.
+pub fn pad_detail(p: &gilrs::Gamepad) -> String {
+    use gilrs::PowerInfo;
+    match p.power_info() {
+        PowerInfo::Wired => "Wired".to_string(),
+        PowerInfo::Discharging(pc) | PowerInfo::Charging(pc) => format!("Wireless · {pc}%"),
+        PowerInfo::Charged => "Wireless · charged".to_string(),
+        PowerInfo::Unknown => "Gamepad".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
