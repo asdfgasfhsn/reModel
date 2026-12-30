@@ -17,6 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - **Stick aim** (Controls, Pad, Triggers and sticks): for a light gun that shows up as a gamepad, a stick can point the crosshair where it is, instead of moving it. Off by default. While it points, that stick moves no menu.
 - Two seated light guns each get their own numbered crosshair.
+- **Gun border** (a light-gun game's settings, Picture and sound): a white border round the picture with black outside it, for camera light guns such as a Sinden, with its width and brightness. Off by default.
 
 ## 0.30.1 (2026-12-30): bezels on taller screens
 

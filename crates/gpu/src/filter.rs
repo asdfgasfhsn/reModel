@@ -160,16 +160,22 @@ pub struct ScreenFilter {
     pub curve: u8,
     /// Light spread in the glass, 0 to 100.
     pub glow: u8,
+    /// Flat with square corners, whatever the tube's shape (a light gun's
+    /// border stands against the picture's edge).
+    pub square: bool,
 }
 
 impl ScreenFilter {
     pub const OFF: ScreenFilter =
-        ScreenFilter { filter: Filter::Off, scanlines: 0, mask: Mask::None, curve: 0, glow: 0 };
+        ScreenFilter { filter: Filter::Off, scanlines: 0, mask: Mask::None, curve: 0, glow: 0, square: false };
 
     /// `filter` with its own values.
     pub fn of(filter: Filter) -> ScreenFilter {
         match filter.tube() {
-            Some(t) => ScreenFilter { filter, scanlines: t.scanlines, mask: t.mask, curve: t.curve, glow: t.glow },
+            Some(t) => {
+                let (scanlines, mask, curve, glow) = (t.scanlines, t.mask, t.curve, t.glow);
+                ScreenFilter { filter, scanlines, mask, curve, glow, square: false }
+            }
             None => ScreenFilter { filter, ..ScreenFilter::OFF },
         }
     }
@@ -181,7 +187,7 @@ impl ScreenFilter {
     /// The tube's shape as drawn (`curve.wgsl`): the curve, 0 to 1, and the
     /// corners' radius as a share of the height. (0, 0) without a tube.
     pub fn curve_and_corner(&self) -> (f32, f32) {
-        let Some(t) = self.filter.tube() else { return (0.0, 0.0) };
+        let Some(t) = self.filter.tube().filter(|_| !self.square) else { return (0.0, 0.0) };
         let curve = self.curve.min(100) as f32 / 100.0;
         (curve, t.corner + CORNER_PER_CURVE * curve)
     }

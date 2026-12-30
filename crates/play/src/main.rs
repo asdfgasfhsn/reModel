@@ -50,6 +50,7 @@ mod folders;
 mod glow;
 mod gpustart;
 mod gputime;
+mod gunborder;
 mod gundump;
 mod hints;
 mod horizon;
@@ -4385,6 +4386,7 @@ impl Play {
             || old.edge_glow != new.edge_glow
             || old.lighting != new.lighting
             || old.link_layout != new.link_layout
+            || (old.gun_border, old.gun_border_width) != (new.gun_border, new.gun_border_width)
         {
             self.refit();
         }
@@ -4404,31 +4406,45 @@ impl Play {
     /// top-left corner.
     fn fit(&self, w: u32, h: u32) -> (model2::video::View, (u32, u32)) {
         let aspect = w as f32 / h.max(1) as f32;
+        let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
+        let dressed = |view: model2::video::View| match &self.session {
+            Some(s) => view
+                .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
+                .with_sky(s.machine.sky())
+                .with_panels(panels_for(s.game, &self.values)),
+            None => view,
+        };
+        if let Some(percent) = self.gun_border() {
+            // The picture's shape is the room's, so a wide one fills it.
+            let (rw, rh) = gunborder::room(w, h, percent);
+            let a = self.values.aspect.picture(rw as f32 / rh as f32, ASPECTS.0, ASPECTS.1);
+            return gunborder::fit((w, h), a, percent, |vh| dressed(model2::video::View::new(vh, a, hud)));
+        }
         if let Some((f, plan)) = self.frame_plan(w, h) {
             // The player's frame decides where the picture goes.
             let [px, py, _, ph] = f.picture(plan, w, h);
-            let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
-            let mut view = model2::video::View::new(ph as usize, plan.aspect, hud);
-            if let Some(s) = &self.session {
-                view = view
-                    .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
-                    .with_sky(s.machine.sky())
-                    .with_panels(panels_for(s.game, &self.values));
-            }
-            return (view, (px, py));
+            return (dressed(model2::video::View::new(ph as usize, plan.aspect, hud)), (px, py));
         }
         let a = self.values.aspect.picture(aspect, ASPECTS.0, ASPECTS.1);
         let vh = if a < aspect { h } else { (w as f32 / a) as u32 };
-        let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
-        let mut view = model2::video::View::new(vh.max(1) as usize, a, hud);
-        if let Some(s) = &self.session {
-            view = view
-                .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
-                .with_sky(s.machine.sky())
-                .with_panels(panels_for(s.game, &self.values));
-        }
+        let view = dressed(model2::video::View::new(vh.max(1) as usize, a, hud));
         let origin = ((w - (view.width as u32).min(w)) / 2, (h - (view.height as u32).min(h)) / 2);
         (view, origin)
+    }
+
+    /// The gun border's width while the window shows it: a light-gun game
+    /// being played with it on. Not in the launcher's previews, nor in
+    /// photo mode.
+    fn gun_border(&self) -> Option<u8> {
+        let s = self.session.as_ref().filter(|s| !s.preview && self.photo.is_none())?;
+        (self.values.gun_border && settings::light_guns(s.game)).then_some(self.values.gun_border_width)
+    }
+
+    /// The border round the picture at `origin` in a window `h` high.
+    fn border_round(&self, view: &model2::video::View, origin: (u32, u32), h: u32) -> Option<gunborder::Border> {
+        let percent = self.gun_border()?;
+        let size = (view.width as u32, view.height as u32);
+        Some(gunborder::Border::around(origin, size, h, percent, self.values.gun_border_light))
     }
 
     /// What is drawn round the picture (`surround::session::Surround::mode`).
@@ -4443,14 +4459,15 @@ impl Play {
 
     /// The player's frame and how it is drawn in a `w` x `h` window, when it is.
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
-        self.surround.frame_plan(&scene!(self), w, h)
+        self.surround.frame_plan(&scene!(self), w, h).filter(|_| self.gun_border().is_none())
     }
 
     /// What the surround pass draws for a `w` x `h` window with the picture
     /// at `pic` (None: nothing).
     /// `snap`: a still, which takes the picture at once.
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], snap: bool) -> Option<surround_gpu::Job> {
-        let s = self.session.as_ref().filter(|s| s.draws_surround())?;
+        // (Nothing but black round a gun border.)
+        let s = self.session.as_ref().filter(|s| s.draws_surround() && self.gun_border().is_none())?;
         let quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
         let tube = quality.filter.curve_and_corner();
         let target = surround::session::Target { w, h, pic, snap, tube };
@@ -4542,6 +4559,8 @@ impl Play {
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
             let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
+            let border = self.border_round(&view, origin, h);
+            let bordered = self.gun_border().is_some();
             // `--shot-frames` eases from frame to frame, as a window does.
             let sjob = self
                 .surround_job(w, h, [origin.0, origin.1, view.width as u32, view.height as u32], true)
@@ -4586,6 +4605,7 @@ impl Play {
             let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
             let mut quality = game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game);
+            quality.filter.square |= bordered;
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
                 // Link play: each machine in its own view of one target.
                 quality.temporal = 0;
@@ -4682,6 +4702,11 @@ impl Play {
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
             let operator_bar = self.operator.clone();
+            if let Some(border) = border {
+                let core = g.drawer.core();
+                let (device, queue) = (core.renderer.device(), core.renderer.queue());
+                gunborder::Fill::draw(&mut core.border_fill, (device, queue), &target, format, (w, h), border);
+            }
             if let Some(sj) = &sjob {
                 let core = g.drawer.core();
                 core.surround.draw(core.renderer.device(), core.renderer.queue(), &texture, sj);
@@ -7123,6 +7148,7 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
+        let bordered = self.gun_border().is_some();
         let paused = scene!(self).paused;
         // (Network play runs on the exact clock, like variable refresh.)
         let vrr = self.vrr_active() || self.session.as_ref().is_some_and(|s| s.net.is_some());
@@ -7148,6 +7174,7 @@ impl Play {
         } else {
             game_quality(&self.values, self.temporal_supported, &self.menu.pages, s.game)
         };
+        quality.filter.square |= bordered;
         self.drawn_filter = quality.filter.filter;
         // Linked and network machines draw without temporal anti-aliasing (no
         // motion data: their recording is never on) and smooth motion.
@@ -7527,6 +7554,7 @@ impl Play {
             (g.config.width, g.config.height, [g.origin.0, g.origin.1, g.view.width as u32, g.view.height as u32])
         });
         let surround_job = pic_rect.and_then(|(w, h, pic)| self.surround_job(w, h, pic, false));
+        let border = self.gpu.as_ref().and_then(|g| self.border_round(&g.view, g.origin, g.config.height));
         // A job that reads the picture keeps the surface copyable for a while (about 2 s).
         let wants = pic_rect.zip(surround_job.as_ref()).is_some_and(|((w, h, ..), j)| j.wants_copy([w, h]));
         self.copy_hold = if wants { 120 } else { self.copy_hold.saturating_sub(1) };
@@ -7917,6 +7945,7 @@ impl Play {
             config: g.config.clone(),
             overlay,
             surround: surround_job,
+            border,
             hash: self.frame_log.is_some(),
             time_gpu,
         };
@@ -10700,6 +10729,7 @@ impl ApplicationHandler<Wake> for Play {
             frame: gpu::BoardFrame::default(),
             photo_shots: None,
             photo_drawn: None,
+            border_fill: None,
             log: self.opts.perf_log.then(Default::default),
             gpu_timer,
             recovered: None,

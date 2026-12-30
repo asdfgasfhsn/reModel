@@ -241,6 +241,8 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("steer_back", "Controls' pages"),
     ("force_feedback", "Controls' pages"),
     ("ff_gain", "Controls' pages"),
+    ("gun_border_width", "Picture, while the gun border is on"),
+    ("gun_border_light", "Picture, while the gun border is on"),
 ];
 
 /// Every settings key is on one page (Fine tuning's two comic tabs hold the
@@ -1343,6 +1345,25 @@ fn the_side_panels_row_is_only_for_games_with_panels() {
     };
     assert!(shown("bel", From::Game, true) && shown("bel", From::Game, false));
     assert!(!shown("bel", From::Launcher, true) && !shown("daytona", From::Game, true));
+}
+
+/// The gun border's rows are in the Game settings of the light-gun games
+/// alone, its width and brightness while it is on.
+#[test]
+fn the_gun_border_rows_are_only_for_light_gun_games() {
+    let shown = |id: &str, from: From, on: bool| {
+        let game = romset::games::playable(id).unwrap();
+        let s = GameSettings { gun_border: on, ..GameSettings::default() };
+        let scene = Scene { from, game, s, own: [false; KEYS.len()], inherit: None };
+        let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
+        ["gun_border", "gun_border_width", "gun_border_light"].map(|id| wired.iter().any(|w| w.id == id))
+    };
+    for id in ["vcop", "vcop2", "hotd", "bel", "gunblade"] {
+        assert_eq!(shown(id, From::Game, false), [true, false, false], "{id}");
+        assert_eq!(shown(id, From::Game, true), [true; 3], "{id}");
+    }
+    assert_eq!(shown("daytona", From::Game, true), [false; 3]);
+    assert_eq!(shown("hotd", From::Launcher, true), [false; 3]);
 }
 
 /// The trigger flash's row is in the Game settings of the games that have a

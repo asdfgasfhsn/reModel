@@ -301,6 +301,9 @@ fn top(cx: &Cx, out: &mut Out) {
                     scene instead: aiming and reloading are the same.";
         rows.push(out.switch(cx, id, &["trigger_flash"], s.trigger_flash, help, |t, v| t.s.trigger_flash = v));
     }
+    if cx.game() && gun(game) {
+        border(cx, out, &mut rows);
+    }
     out.group("Light", rows);
     super::screen::main(cx, out);
     if cx.game() {
@@ -309,6 +312,42 @@ fn top(cx: &Cx, out: &mut Out) {
         let fine = fine_link(cx, out);
         out.group("", vec![fine]);
     }
+}
+
+/// The rows of the border a camera light gun finds the screen by.
+fn border(cx: &Cx, out: &mut Out, rows: &mut Vec<Entry>) {
+    let help = "A white border round the picture with black outside it, for a camera light gun such as a \
+                Sinden. The picture is made smaller to fit, without its bezel.";
+    rows.push(
+        out.switch(cx, ("gun_border", "Gun border"), &["gun_border"], cx.s.gun_border, help, |t, v| t.s.gun_border = v),
+    );
+    if !cx.s.gun_border {
+        return;
+    }
+    let percent = |value: u8, range: std::ops::RangeInclusive<u8>, step: f32| Slider {
+        min: f32::from(*range.start()),
+        max: f32::from(*range.end()),
+        step,
+        value: f32::from(value),
+        unit: "%".into(),
+        ..Slider::default()
+    };
+    rows.push(out.slider(
+        cx,
+        ("gun_border_width", "Border width"),
+        &["gun_border_width"],
+        percent(cx.s.gun_border_width, crate::gunborder::WIDTHS, 1.0),
+        "How wide the white is, as a share of the screen's height.",
+        |t, v| t.s.gun_border_width = v.round() as u8,
+    ));
+    rows.push(out.slider(
+        cx,
+        ("gun_border_light", "Border brightness"),
+        &["gun_border_light"],
+        percent(cx.s.gun_border_light, crate::gunborder::LIGHTS, 5.0),
+        "100% is full white. Lower it if the gun's camera sees glare.",
+        |t, v| t.s.gun_border_light = v.round() as u8,
+    ));
 }
 
 /// A game's light: what it is, and the way to set it on the picture.

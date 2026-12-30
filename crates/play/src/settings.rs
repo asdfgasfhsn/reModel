@@ -265,6 +265,11 @@ fn tuning_set(t: &mut FilterTuning, n: usize, v: &str) -> bool {
     ok
 }
 
+/// A whole number within `range`.
+fn percent_in(v: &str, range: std::ops::RangeInclusive<u8>) -> Option<u8> {
+    v.trim().parse().ok().filter(|n| range.contains(n))
+}
+
 /// A game aimed at the screen with a light gun.
 pub fn light_guns(game: &romset::Game) -> bool {
     !game.controls.guns.is_empty()
@@ -378,6 +383,12 @@ pub struct GameSettings {
     /// (`romset::games::trigger_flash`; `Model2Bus::hide_trigger_flash`). Not
     /// part of a style.
     pub trigger_flash: bool,
+    /// A white border round a light-gun game's picture with black outside it,
+    /// for camera guns (`gunborder`); its width in percent of the window's
+    /// height and its brightness in percent of white. Not part of a style.
+    pub gun_border: bool,
+    pub gun_border_width: u8,
+    pub gun_border_light: u8,
     /// Panels beside a game's own border in a wide picture, for the games
     /// that have them (`model2::panels`). Off, such a game is 4:3 unless its
     /// own settings say otherwise. Not part of a style.
@@ -467,6 +478,9 @@ impl Default for GameSettings {
             black_level: 0,
             table_black: true,
             trigger_flash: true,
+            gun_border: false,
+            gun_border_width: 2,
+            gun_border_light: 100,
             side_panels: true,
             look: false,
             look_tuning: Default::default(),
@@ -488,7 +502,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 76] = [
+pub const KEYS: [&str; 79] = [
     "preset",
     "wide",
     "bezel",
@@ -533,6 +547,9 @@ pub const KEYS: [&str; 76] = [
     "black_level",
     "table_black",
     "trigger_flash",
+    "gun_border",
+    "gun_border_width",
+    "gun_border_light",
     "side_panels",
     "look",
     "look_tuning",
@@ -636,6 +653,9 @@ impl GameSettings {
             "black_level" => self.black_level.to_string(),
             "table_black" => self.table_black.to_string(),
             "trigger_flash" => self.trigger_flash.to_string(),
+            "gun_border" => self.gun_border.to_string(),
+            "gun_border_width" => self.gun_border_width.to_string(),
+            "gun_border_light" => self.gun_border_light.to_string(),
             "side_panels" => self.side_panels.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
@@ -768,6 +788,9 @@ impl GameSettings {
                 .is_some(),
             "table_black" => flag(v).map(|x| self.table_black = x).is_some(),
             "trigger_flash" => flag(v).map(|x| self.trigger_flash = x).is_some(),
+            "gun_border" => flag(v).map(|x| self.gun_border = x).is_some(),
+            "gun_border_width" => percent_in(v, crate::gunborder::WIDTHS).map(|n| self.gun_border_width = n).is_some(),
+            "gun_border_light" => percent_in(v, crate::gunborder::LIGHTS).map(|n| self.gun_border_light = n).is_some(),
             "side_panels" => flag(v).map(|x| self.side_panels = x).is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
@@ -2796,6 +2819,22 @@ mod tests {
 
     /// A stick moves a gun's crosshair unless a file says it points; kept
     /// per game or for all.
+    #[test]
+    fn the_gun_border_is_off_until_set_and_is_kept() {
+        let mut s = Settings::parse("gun_border_width = 40\ngun_border_light = 5\n");
+        let mut v = s.resolve("vcop").0;
+        assert_eq!((v.gun_border, v.gun_border_width, v.gun_border_light), (false, 2, 100));
+        assert!(v.set("gun_border", "true") && v.set("gun_border_width", "4") && v.set("gun_border_light", "60"));
+        assert!(!v.set("gun_border_width", "0") && !v.set("gun_border_width", "6"));
+        assert!(!v.set("gun_border_light", "19") && !v.set("gun_border_light", "101"));
+        assert_eq!((v.gun_border, v.gun_border_width, v.gun_border_light), (true, 4, 60));
+        s = with_game(s, "vcop", &[("gun_border", "true"), ("gun_border_width", "4"), ("gun_border_light", "60")]);
+        let kept = s.resolve("vcop").0;
+        assert_eq!((kept.gun_border, kept.get("gun_border_width")), (true, "4".to_string()));
+        assert_eq!(kept.gun_border_light, 60);
+        assert!(!s.resolve("hotd").0.gun_border);
+    }
+
     #[test]
     fn stick_aim_is_off_until_set_and_is_kept() {
         let mut s = Settings::parse("stick_aim = silly\n");

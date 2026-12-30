@@ -1097,6 +1097,7 @@ impl crate::Play {
             config: g.config.clone(),
             overlay: Some(paint),
             surround: None,
+            border: None,
             hash: self.frame_log.is_some(),
             time_gpu,
         };

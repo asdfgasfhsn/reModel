@@ -33,6 +33,8 @@ pub struct Core {
     /// What the photo last drawn was drawn from (`photo::draw` draws it
     /// again rather than anew while it is the same).
     pub photo_drawn: Option<crate::photo::DrawKey>,
+    /// The gun border's pipeline, made when first drawn.
+    pub border_fill: Option<crate::gunborder::Fill>,
     /// `--perf-log`: report where draws spend their host time and what
     /// the renderer holds on the GPU ([`Core::log_perf`]).
     pub log: Option<PerfLog>,
@@ -589,6 +591,8 @@ pub struct Job {
     pub overlay: Option<OverlayPaint>,
     /// What is drawn round the picture, after it and before the overlay.
     pub surround: Option<crate::surround_gpu::Job>,
+    /// The light gun border, drawn over the black round the picture.
+    pub border: Option<crate::gunborder::Border>,
     /// `--frame-log`: hash the picture presented (read back; slow).
     pub hash: bool,
     /// Take the GPU's time for this frame (`--perf-log`, or the performance
@@ -671,6 +675,12 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     });
     if let Some(p) = &job.photo {
         crate::photo::draw(core, p, &target, &job.view, job.origin, job.config.format);
+    }
+    if let Some(border) = job.border {
+        let (device, queue) = (core.renderer.device(), core.renderer.queue());
+        let size = (job.config.width, job.config.height);
+        let fill = &mut core.border_fill;
+        crate::gunborder::Fill::draw(fill, (device, queue), &target, job.config.format, size, border);
     }
     // (With the picture drawn for the settings screen's preview alone, the
     // surround has none to read: it keeps its last light for the way back.)

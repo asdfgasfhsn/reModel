@@ -419,8 +419,18 @@ impl Out {
 }
 
 /// The settings Settings has no row for: a game's alone.
-const GAME_ONLY: [&str; 7] =
-    ["pack", "trigger_flash", "side_panels", "link_layout", "link_audio", "link_pack", "net_delay"];
+const GAME_ONLY: [&str; 10] = [
+    "pack",
+    "trigger_flash",
+    "gun_border",
+    "gun_border_width",
+    "gun_border_light",
+    "side_panels",
+    "link_layout",
+    "link_audio",
+    "link_pack",
+    "net_delay",
+];
 
 /// How the mark names a kind's or a board's scope.
 fn place_name(scope: Scope) -> String {

@@ -484,6 +484,25 @@ it differently. Other white frames (explosions, fades, cards) and red hit
 tints stay. Leave it On for a light gun that reads the screen's light. The
 browser build has no such setting and always shows the flash.
 
+**Gun border** (setting `gun_border`; off by default) is for a light gun that
+finds the screen with a camera looking for a white rectangle with black
+outside it, such as a Sinden. It is in the Game settings of the light-gun
+games, in the Light group of Picture and sound, and is set per game. On, the
+picture is made smaller and stands, with square corners, inside an unbroken
+white border. Outside the border is black: at least 3% of the window's height
+on every side. There is no bezel, glow, lamps or art while it is on, and a
+tube filter draws the picture flat with square corners. **Border width**
+(`gun_border_width`, 1 to 5% of the window's height, 2 by default) and
+**Border brightness** (`gun_border_light`, 20 to 100%, 100 by default) appear
+under it. The mouse, and a gun that shows up as one, aims by the smaller
+picture: its corners are the screen's corners, and the border and all outside
+it are off the screen. A gun program that takes the border for the edge of the
+screen may need calibrating in the game. The Esc menu and notices may cover
+the border while they show. `--shot` pictures the window, border included;
+photo mode, its photos and the save slots' thumbnails show the picture
+without it, and so do the launcher's previews. The browser build has no
+border. **Nobody has tried this with a Sinden yet.**
+
 **Render resolution** (setting `render`, below; `--render
 screen|75|67|50|board1|board2|...` for one run; `screen` by default).
 How many pixels the 3D layer is drawn with before it is scaled up to the
@@ -4270,7 +4289,8 @@ the game has a use for it:
   the last two need the game running, and say so from its page).
 - **Picture and sound**: over a game, **Tune the picture**; the picture
   style, screen filter and texture pack; brightness, gamma and black level;
-  the trigger flash (three light-gun games); screen shape and bezel; the
+  the trigger flash (three light-gun games) and the gun border (light-gun
+  games); screen shape and bezel; the
   sound levels.
 - **Controls**: the pages above, for this game, on a sheet as wide as
   Settings' page, for its device picture and meters.
