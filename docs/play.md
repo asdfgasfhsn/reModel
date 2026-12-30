@@ -2811,7 +2811,8 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   Moving the mouse never makes a controller player 2. A second player exists
   only where a named device or key is bound to player 2's controls.
 - **Players set.** On the Players screen, **both shoulder buttons** held
-  together, a trigger, a wheel's button, or **Space** (or **J**, or **Use the
+  together, a light gun's fire button (a gun is a device the game's controls
+  name for a trigger), a wheel's button, or **Space** (or **J**, or **Use the
   keyboard here**) for the keyboard takes the lowest free place: two on one
   cabinet, four in split screen. Every other button works the screen. The mouse
   and keyboard are one player's; a wheel brings the pedals and shifter bound
@@ -2822,17 +2823,18 @@ Who plays, whatever the game. The rules are in `crates/play/src/players.rs`
   again. A game with fewer players looks only at its own places: with none of
   them taken it is Just you.
 - **One controller seen twice** (joins within 50 ms, issue #32) joins one
-  player. The first time one of the two presses alone, they are two, and the
-  second to join takes the next place.
+  player. With the Players screen open, the first time one of the two presses
+  alone they are two: it stays where it is, and the other takes the next free
+  place. Play never parts them.
 - **A lost controller** leaves its player's controls at rest, with a message
   saying whose. It comes back by its serial number, or in the same port, or, in
   another port, when it is the only one of its model connected and no other
-  lost controller could be it. A spare that was already connected never takes
-  over by itself; otherwise join with one, which fills the lost place first.
+  lost controller could be it. A spare seen while the player's own was there is
+  never taken for being one of its model; otherwise join with one, which fills the lost place first.
   When a game starts and none of its players' devices are there, or in a one
   player game whose controller is gone, everything plays.
 - **One player games.** There is nothing to set: the screen chooses only which
-  controller rumbles (held shoulders or a trigger choose it), remembered between runs. With players set, player 1's
+  controller rumbles (held shoulders choose it), remembered between runs. With players set, player 1's
   controller rumbles.
 - **Kept** (in `players.txt` in the data folder): the same, saved for one kind
   of cabinet or for every game, the narrower winning. A controller is told apart
