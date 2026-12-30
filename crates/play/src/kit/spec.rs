@@ -151,8 +151,6 @@ pub enum BackTo {
     Back,
     /// Back to the game.
     Resume,
-    /// Back to the games.
-    Games,
 }
 
 /// A tab's label, with the count of things waiting for the player.
@@ -279,7 +277,7 @@ pub enum Scope {
     EveryGame,
 }
 
-/// One row, or (with [`Control::Presets`]) a set of preset cards.
+/// One row.
 #[derive(Clone, Debug, Default)]
 pub struct Row {
     pub id: String,
@@ -345,12 +343,10 @@ pub enum Control {
     /// No value (a row not filled in yet).
     #[default]
     Nothing,
-    /// One of 2 to 6 named starting points.
-    Presets { cards: Vec<Card>, at: usize },
     /// The dock's time strip: the frame shown (`at`, 0 to 1 along what is
-    /// kept, `oldest` to live), over `span` cells' width. Down and up are
+    /// kept, `oldest` to live), over the cells' width. Down and up are
     /// a step (`Index` 0 back, 2 on); the mouse sets `Number`.
-    Strip { oldest: String, at: f32, value: String, span: usize },
+    Strip { oldest: String, at: f32, value: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -399,18 +395,6 @@ impl Ends {
             Ends::AnyKey => "Any key",
             Ends::Never => "",
         }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Card {
-    pub title: String,
-    pub note: String,
-}
-
-impl Card {
-    pub fn new(title: &str, note: &str) -> Card {
-        Card { title: title.into(), note: note.into() }
     }
 }
 
@@ -483,10 +467,7 @@ impl Row {
 
     /// Whether left and right change it.
     pub(super) fn steps(&self) -> bool {
-        matches!(
-            self.control,
-            Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) | Control::Presets { .. }
-        )
+        matches!(self.control, Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_))
     }
 }
 
@@ -571,10 +552,16 @@ pub struct Slot {
 }
 
 /// The detail panel's picture of the game.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Preview {
     pub picture: Option<u64>,
+    /// Said under it (nothing in a close-up of two halves).
     pub caption: String,
+    /// Only the middle of it, large, and what its left and right halves are:
+    /// the same picture drawn two ways, a line between them.
+    pub close: Option<[String; 2]>,
+    /// At 4:3, where there is no panel, it stands beside the help.
+    pub foot: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -656,6 +643,9 @@ pub struct Steps {
     /// What else answers the step, for the hint bar ("Any wheel button", "Go
     /// on").
     pub also: Vec<(&'static str, &'static str)>,
+    /// What a button of its own does here, said in the hint bar, as
+    /// [`Page::actions`]: [`Event::PageAction`](super::Event::PageAction).
+    pub actions: Vec<(super::Press, String)>,
     /// What left and right do where they are not "Button".
     pub arrows: Option<&'static str>,
     /// Said at the hint bar's right.
@@ -663,6 +653,23 @@ pub struct Steps {
     /// The buttons are the pointer's alone and none takes focus: the keys
     /// and pad buttons are being counted by the caller.
     pub pointer_only: bool,
+    /// The steps are judged on what is behind them: no ground, header or
+    /// columns, but a panel along the foot with the step names, the prompt,
+    /// the lead, its [`StepBlock::Choice`] and the buttons at the right
+    /// (the first furthest right). LB, RB and a click on a name go to that
+    /// step ([`Event::Section`](super::Event::Section)). With no prompt there
+    /// is no panel, only the picture (under a welcome).
+    pub behind: Option<Behind>,
+}
+
+/// What stands behind a step's panel.
+#[derive(Clone, Debug, Default)]
+pub struct Behind {
+    /// Drawn over the whole window ([`Kit::set_picture`](super::Kit::set_picture));
+    /// None: whatever the caller has drawn shows.
+    pub picture: Option<u64>,
+    /// In the middle above the panel while the picture is on its way.
+    pub busy: Option<String>,
 }
 
 /// What Back does on a step.
@@ -673,6 +680,9 @@ pub enum StepBack {
     /// Out of the steps: [`Event::Back`](super::Event::Back).
     #[default]
     Leave,
+    /// Out of steps nobody has to take: [`Event::Back`](super::Event::Back),
+    /// said as "Skip".
+    Skip,
 }
 
 #[derive(Clone, Debug)]
@@ -680,6 +690,10 @@ pub enum StepBlock {
     Meters(Meters),
     /// Info rows, or rows that take focus.
     Rows(Group),
+    /// A Switch or a Stepper with its choices side by side: left and right
+    /// (or a click) change it, A follows it ([`Event::Activate`](super::Event::Activate)),
+    /// as [`Row::accept_hint`] says.
+    Choice(Box<Row>),
     Text(TextBlock),
     Busy(String),
 }
@@ -768,20 +782,15 @@ impl OverRow {
     pub fn switch(id: &str, name: &str, names: [&str; 2], at: usize) -> OverRow {
         OverRow(Row::switch(id, name, names, at))
     }
-
-    pub fn stepper(id: &str, name: &str, choices: &[&str], at: usize) -> OverRow {
-        OverRow(Row::stepper(id, name, choices, at))
-    }
-
-    pub fn slider(id: &str, name: &str, slider: Slider) -> OverRow {
-        OverRow(Row::new(id, name, Control::Slider(slider)))
-    }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Question {
     pub title: String,
     pub sentence: String,
+    /// A second paragraph: this is a welcome, not a question. The box is
+    /// wider, and Back says what the other button does.
+    pub close: String,
     pub buttons: [String; 2],
     /// The one focus starts on.
     pub safe: usize,

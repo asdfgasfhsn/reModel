@@ -169,6 +169,23 @@ and 328 to 383) are tiles and go on to the wide edges. The emerald and character
 pictures of the story are pages drawn in the HUD's tiles; their sides are black.
 (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+## Wide views: the wipe before NEXT MATCH
+
+Two panels, black at the left and white at the right, close over the scene in
+about 16 frames, 8 pixels a frame each. The game writes them a column of
+cells at a time into both planes' maps, over the text there (`STAGE 1 CLEAR`,
+the times), so no scroll or window moves. Closed, they are the ground of the
+NEXT MATCH card, with a black line 4 pixels wide at the right and along the
+top and bottom.
+
+In a wide view the panels are placed by themselves
+(`crates/model2/src/video/wipe.rs`): they come in at the wide picture's
+sides, reach the game's own place within 80 pixels, and go on to the sides.
+The text keeps the place it had before the wipe. The card's plain edges go on
+to the sides as `topskatr`'s pages do (`HUD_FLAT_SIDES`), without the line at
+the right. The line along the bottom shows a step at the 4:3 picture's right
+edge on the card: the game draws white over it in the middle only.
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900: the Green Hill and the Pyramid rings):* **no tile-map sky.** The sky, scenery and ring are 3D; the tile maps hold the round and HUD cards and some leftover art, not a backdrop (plane B's scroll registers are 0 or the line-scroll flag in fights). No seam or repeat in the top half. A survey only; not investigated further.

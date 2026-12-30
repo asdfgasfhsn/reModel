@@ -19,7 +19,7 @@ ART = os.environ.get("BEZEL_ART_DIR") or os.path.join(ROOT, "out", "bezel-art")
 REPEATED = {"key", "flood", "below", "lamp", "bind", "layer", "keep", "wing", "extend"}
 CUT_KEYS = {"source", "window", "squeeze", "radius", "t0", "t1", "floor", "ct", "close", "key", "flood", "below"}
 # Sidecar lines written as they are (values are checked by `remodel bezel check`).
-PASS_KEYS = {"stretch", "lighting", "wide", "wing", "marquee", "gloss", "keep", "layer", "bind", "extend", "extend_max"}
+PASS_KEYS = {"stretch", "lighting", "wide", "wing", "marquee", "light_mask", "gloss", "keep", "layer", "bind", "extend", "extend_max"}
 OTHER_KEYS = {"game", "name", "note", "streaks", "spill", "lamp", "frames", "idle_frames", "window_in_sidecar"}
 KEYS = CUT_KEYS | PASS_KEYS | OTHER_KEYS
 

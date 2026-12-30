@@ -198,12 +198,10 @@ replaced (before):
 | opaque frame, subtle | 0.244 | 0.130 | 0.790 | 0.377 |
 | opaque frame, cabinet | 0.305 | 0.192 | 0.993 | 0.569 |
 | opaque frame, showroom | 0.277 | 0.164 | 0.993 | 0.569 |
-| strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
-| strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
 The frame's art is drawn on the GPU too (`surround_frame.wgsl`). The player
-uploads the art, the gloss mask, the wings and the marquee once, as loaded
-(premultiplied, no mips; the gloss as two 8-bit channels). For each window size
+uploads the art, the light mask, the wings and the marquee once, as loaded
+(premultiplied, no mips; the mask as two 8-bit channels). For each window size
 and layout (the slice edges, the picture, the fills, the wing and marquee
 rectangles: 220 floats from `Frame::draw`) the pass first **bakes** the frame:
 one pass over the window (`fs_bake`) finds each pixel's slice (the keep spans
@@ -211,19 +209,19 @@ split the top and bottom bands), maps it to the source art and filters it
 exactly (linear going up, the area average of the pixel's box going down, kept
 inside its slice so nothing bleeds in), with the backdrop, the wings and their
 fade, the marquee, the "Plain frame" and the feather, into a
-window-sized `Rgba8Unorm` texture (and the gloss into an `R8Unorm` one). A
+window-sized `Rgba8Unorm` texture (and the mask into an `R8Unorm` one). A
 frame then reads that texture once a pixel, so the sampling quality of a
 scaled frame costs nothing per frame. The bake runs again only when the size
 or the layout changes, on the GPU and with no CPU work, so a resize is right
 on the next frame and `--shot` at any size draws the same way. It costs the
 window's size in video memory (4 bytes a pixel, 33 MB at 4K; 1 more with a
-gloss mask), the CPU image's size, but on the GPU and made without waiting.
+light mask), the CPU image's size, but on the GPU and made without waiting.
 
 The bake is held to the CPU composition it replaced by a test, and since then
 to stored small reference renders
 (`crates/play/src/surround_gpu/frame_refs/`), on synthetic art: no pixel of
 the 23 cases differs by more than 1 of 255 (slice seams included; 2 allowed),
-the gloss mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
+the light mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
 3840 x 1080 and 3840 x 2160 `--shot` against the CPU composition's differs by
 1 at most, except one frame with a soft alpha edge at its opening: a one-pixel
 line along the picture's bottom and right edge differs by 10 at most, because
@@ -256,9 +254,7 @@ at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
 frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead
 of 0.02 and 0.07 with it Off; Off costs what it did. The art-only row has a
 see-through image (nothing written); an opaque frame adds the write of the
-window. Frame Off with Edge glow Off, or no frame and no lit strips (Lighting Off
-leaves the strips to egui), runs no pass at all; with lit strips the pass
-runs and draws them (one filtered read each pixel beside the picture).
+window. Frame Off with Edge glow Off, or no frame, runs no pass at all.
 On a slow GPU, set Edge glow Off and Lighting Off (or Frame Off): Lighting Off
 alone saves only about 10 to 15%, because the frame's own spill and streak
 layers keep drawing.

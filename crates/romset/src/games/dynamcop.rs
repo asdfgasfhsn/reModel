@@ -26,7 +26,8 @@ pub static DYNAMCOP: Game = Game {
     kind: crate::Kind::Fighting,
     cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2A,
-    attract_frame: 3600,
+    // The attract demo: the hero squaring up in the cabin fight.
+    attract_frame: 3370,
     scenes: &[],
     input_lag: 0,
     run_ahead_max: 1,

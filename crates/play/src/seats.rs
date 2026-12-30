@@ -11,11 +11,13 @@
 //! * Linked split screen: seat N plays machine N.
 //!
 //! The model is generic over the gamepad's id (gilrs' `GamepadId` in the
-//! player) so it tests without a pad. A pad is remembered by its name and
-//! gilrs' UUID, with the seat it held, so a known pad returns to its seat
+//! player) so it tests without a pad. A pad is remembered by its name,
+//! gilrs' UUID and where it is plugged in (two of one model differ only in
+//! that), with the seat it held, so a known pad returns to its seat
 //! when it is connected again; the memory is kept in `seats.txt` in the
 //! data directory.
 
+use crate::joy::place::Place;
 use romset::bindings::{Bindings, Slot, Value};
 use romset::Controls;
 use std::time::{Duration, Instant};
@@ -26,11 +28,19 @@ pub const MAX: usize = 4;
 /// How long a seat's lamp stays lit after its device was used.
 pub const LAMP: Duration = Duration::from_millis(250);
 
-/// A gamepad as remembered between runs: gilrs' name and UUID.
+/// A gamepad as remembered between runs: gilrs' name and UUID, and its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PadKey {
     pub name: String,
     pub uuid: String,
+    pub place: Option<Place>,
+}
+
+impl PadKey {
+    /// A pad of the same model.
+    fn like(&self, o: &PadKey) -> bool {
+        self.name == o.name && self.uuid == o.uuid
+    }
 }
 
 /// A device that can hold a seat.
@@ -95,12 +105,12 @@ impl<I: Copy + PartialEq> Seats<I> {
             l.detail = detail;
             return None;
         }
-        let at = self
-            .memory
-            .iter()
-            .filter(|(k, _)| *k == key)
-            .map(|&(_, s)| s)
-            .find(|&s| self.held[s].is_none() && !self.kb_holds(s));
+        let at = self.seat_for(&key, MAX);
+        // (Kept by a version that did not say where it was.)
+        if let Some(m) = self.memory.iter_mut().find(|m| Some(m.1) == at && m.0.place.is_none()) {
+            self.dirty |= key.place.is_some();
+            m.0.place = key.place;
+        }
         self.live.push(Live { id, key, detail });
         if let Some(s) = at {
             self.held[s] = Some(Who::Pad(id));
@@ -108,8 +118,16 @@ impl<I: Copy + PartialEq> Seats<I> {
         at
     }
 
-    fn kb_holds(&self, s: usize) -> bool {
-        self.held[s] == Some(Who::Keyboard)
+    /// Whether this very pad, where it is now, is remembered.
+    pub fn remembers(&self, key: &PadKey) -> bool {
+        self.memory.iter().any(|(k, _)| k == key)
+    }
+
+    /// The free seat of the first `n` that a pad had: this one, or else one of its model.
+    fn seat_for(&self, key: &PadKey, n: usize) -> Option<usize> {
+        let free = || self.memory.iter().filter(|(_, s)| *s < n && self.held[*s].is_none());
+        let same = free().find(|(k, _)| k == key).or_else(|| free().find(|(k, _)| k.like(key)));
+        same.map(|&(_, s)| s)
     }
 
     /// Whether the model has seen `id`.
@@ -157,9 +175,7 @@ impl<I: Copy + PartialEq> Seats<I> {
             return None;
         }
         let key = self.live.iter().find(|l| l.id == id).map(|l| l.key.clone());
-        let pref = key.as_ref().and_then(|k| {
-            self.memory.iter().filter(|(m, _)| m == k).map(|&(_, s)| s).find(|&s| s < n && self.held[s].is_none())
-        });
+        let pref = key.as_ref().and_then(|k| self.seat_for(k, n));
         let at = self.free_seat(n, pref)?;
         self.held[at] = Some(Who::Pad(id));
         self.remember(Who::Pad(id), at);
@@ -293,7 +309,11 @@ impl<I: Copy + PartialEq> Seats<I> {
             Who::Pad(id) => {
                 let Some(key) = self.live.iter().find(|l| l.id == id).map(|l| l.key.clone()) else { return };
                 // The seat's old claimant goes, and this pad's old seat.
-                let old = self.memory.iter().position(|(k, s)| *k == key && self.held[*s] != Some(Who::Pad(id)));
+                // (Not one that another of its model holds.)
+                let theirs = |s: usize| matches!(self.held[s], Some(Who::Pad(o)) if o == id || self.live.iter().any(|l| l.id == o && l.key.like(&key)));
+                let old = self.memory.iter().position(|(k, s)| {
+                    k.like(&key) && (k.place == key.place || k.place.is_none() || key.place.is_none()) && !theirs(*s)
+                });
                 if let Some(i) = old {
                     self.memory.remove(i);
                 }
@@ -358,6 +378,12 @@ impl<I: Copy + PartialEq> Seats<I> {
         for (k, s) in &self.memory {
             t += &format!("pad {} {} {}\n", s + 1, k.uuid, k.name);
         }
+        for (k, s) in &self.memory {
+            // (A line of its own: earlier versions pass over it.)
+            if let Some(p) = k.place {
+                t += &format!("place {} {p:016x}\n", s + 1);
+            }
+        }
         t
     }
 
@@ -375,7 +401,19 @@ impl<I: Copy + PartialEq> Seats<I> {
                     let mut p = v.splitn(3, ' ');
                     let (Some(s), Some(uuid), Some(name)) = (p.next(), p.next(), p.next()) else { continue };
                     if let Some(s) = s.parse::<usize>().ok().filter(|s| (1..=MAX).contains(s)) {
-                        seats.memory.push((PadKey { name: name.trim().to_string(), uuid: uuid.to_string() }, s - 1));
+                        seats.memory.push((
+                            PadKey { name: name.trim().to_string(), uuid: uuid.to_string(), place: None },
+                            s - 1,
+                        ));
+                    }
+                }
+                Some(("place", v)) => {
+                    let at = v
+                        .split_once(' ')
+                        .and_then(|(s, p)| Some((s.parse::<usize>().ok()?, Place::from_str_radix(p.trim(), 16).ok()?)));
+                    let Some((s, p)) = at else { continue };
+                    if let Some(m) = seats.memory.iter_mut().find(|m| m.1 + 1 == s) {
+                        m.0.place = Some(p);
                     }
                 }
                 _ => {}
@@ -414,9 +452,9 @@ pub fn uuid_hex(p: &gilrs::Gamepad) -> String {
     p.uuid().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A gamepad's key: gilrs' name and UUID.
+/// A gamepad's key: gilrs' name and UUID, and where it is.
 pub fn pad_key(p: &gilrs::Gamepad) -> PadKey {
-    PadKey { name: p.name().to_string(), uuid: uuid_hex(p) }
+    PadKey { name: p.name().to_string(), uuid: uuid_hex(p), place: crate::joy::place::of(p) }
 }
 
 /// A line of detail under a gamepad's name: how it is connected, and its charge.
@@ -538,7 +576,7 @@ mod tests {
     use super::*;
 
     fn pad(name: &str) -> PadKey {
-        PadKey { name: name.to_string(), uuid: format!("uuid-{}", name.replace(' ', "_")) }
+        PadKey { name: name.to_string(), uuid: format!("uuid-{}", name.replace(' ', "_")), place: None }
     }
 
     fn model() -> Seats<u32> {
@@ -845,5 +883,52 @@ mod tests {
         assert_eq!(punches(&keyboard, 1), (false, true), "the keyboard in P2");
         // A seat past the cabinet's two plays nothing.
         assert_eq!(punches(&pad, 2), (false, false));
+    }
+
+    /// Two pads of one model are both kept.
+    #[test]
+    fn twins_each_keep_their_seat() {
+        let mut s = model();
+        s.leave(0);
+        s.sight(7, pad("a"), String::new());
+        s.sight(8, pad("a"), String::new());
+        assert_eq!((s.join_pad(7, 2), s.join_pad(8, 2)), (Some(0), Some(1)));
+        let mut next = Seats::<u32>::from_text(&s.to_text());
+        assert_eq!(next.sight(1, pad("a"), String::new()), Some(0));
+        assert_eq!(next.sight(2, pad("a"), String::new()), Some(1));
+    }
+
+    #[test]
+    fn a_seat_kept_without_a_place_learns_it() {
+        let mut s = Seats::<u32>::from_text("keyboard off\npad 1 uuid-a a\npad 2 uuid-a a\n");
+        for p in [1, 2] {
+            assert_eq!(s.sight(p, PadKey { place: Some(p.into()), ..pad("a") }, String::new()), Some(p as usize - 1));
+        }
+        assert!(s.take_dirty() && s.to_text().ends_with("place 1 0000000000000001\nplace 2 0000000000000002\n"));
+    }
+
+    /// By where they are, in any order; one that was moved takes what is left.
+    #[test]
+    fn twins_return_to_their_own_seats() {
+        let at = |p| PadKey { place: Some(p), ..pad("a") };
+        let mut s = model();
+        s.leave(0);
+        s.sight(7, at(1), String::new());
+        s.sight(8, at(2), String::new());
+        s.join_pad(7, 2);
+        s.join_pad(8, 2);
+        let text = s.to_text();
+        assert!(text.ends_with("place 1 0000000000000001\nplace 2 0000000000000002\n"), "{text}");
+        let start = |keys: [PadKey; 2]| {
+            let mut next = Seats::<u32>::from_text(&text);
+            keys.map(|k| next.sight(k.place.unwrap() as u32, k, String::new()))
+        };
+        assert_eq!(start([at(1), at(2)]), [Some(0), Some(1)]);
+        assert_eq!(start([at(2), at(1)]), [Some(1), Some(0)]);
+        assert_eq!(start([at(2), at(3)]), [Some(1), Some(0)]);
+        // Swapped, and kept so.
+        assert!(s.move_seat(0, 1, 2));
+        let mut next = Seats::<u32>::from_text(&s.to_text());
+        assert_eq!((next.sight(1, at(1), String::new()), next.sight(2, at(2), String::new())), (Some(1), Some(0)));
     }
 }

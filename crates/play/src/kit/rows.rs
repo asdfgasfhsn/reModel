@@ -371,15 +371,17 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                 } else {
                     let l = look(grid::TEXT, Face::Semi, pal().text);
                     let room = slots.value_right - at.free_left - pen.px(20.0);
-                    let shown = tail(&pen, value, l, room);
-                    chip(&mut pen, &at, &shown, pal().text, pen::white(72), 32.0)
+                    let empty = value.is_empty();
+                    let shown = if empty { "Type here".to_string() } else { tail(&pen, value, l, room) };
+                    let ink = if empty { pal().text_dim } else { pal().text };
+                    chip(&mut pen, &at, &shown, ink, pen::white(72), 32.0)
                 };
                 (d, "text")
             }
             Control::Info { value } => {
                 (plain(&mut pen, &at, value, pal().text_2, slots.value_right, Role::Value), "info")
             }
-            Control::Nothing | Control::Presets { .. } | Control::Strip { .. } => {
+            Control::Nothing | Control::Strip { .. } => {
                 (Drawn { start: slots.value_right, end: slots.value_right, baseline: None }, "empty")
             }
         }

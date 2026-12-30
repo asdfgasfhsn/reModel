@@ -2,7 +2,6 @@
 # The black corners are see-through: the glow shows there. Lamps are lit while that player is in; the lens flashes on the trigger.
 # Showcase frame 0.22.0 (art: gun-booth2, prompt in assets/bezels/README.md).
 # Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
-window = 400,61,872,654
 lighting = cabinet
 layer = spill rows
 keep = bottom 80-320, 340-710, 750-920, 960-1330, 1360-1595

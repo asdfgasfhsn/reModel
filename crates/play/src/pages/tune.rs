@@ -130,10 +130,6 @@ fn smoothing(cx: &Cx, out: &mut Out) -> Row {
 /// A row as a cell: a value that names what Auto came to says so in the help
 /// instead, where there is room.
 fn cell(mut row: Row) -> Row {
-    if let Control::Presets { cards, at } = &row.control {
-        let choices = cards.iter().map(|c| c.title.clone()).collect();
-        row.control = Control::Stepper { choices, at: *at };
-    }
     let whose = match row.id.as_str() {
         "frame" => "this game",
         "lighting" => "this bezel",

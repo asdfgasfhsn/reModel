@@ -267,11 +267,11 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
     if sidecar.wide.is_some() || sidecar.wings.iter().any(|w| w.is_some()) || sidecar.marquee.is_some() {
         extras(&mut r, path, &sidecar);
     }
-    if let Some(g) = &sidecar.gloss {
+    if let Some(g) = &sidecar.light_mask {
         if !crate::sidecar::plain_name(g) || !path.with_file_name(g).is_file() {
-            r.error(format!("gloss: {g} is not a file beside the frame"));
+            r.error(format!("light_mask: {g} is not a file beside the frame"));
         } else {
-            r.info(format!("gloss: {g}"));
+            r.info(format!("light_mask: {g}"));
         }
     }
 
@@ -621,6 +621,12 @@ fn spec_report(
         }
         if b.pulse_hz > 0.0 {
             line.push_str(&format!(" pulse {}", b.pulse_hz));
+        }
+        if let Some(f) = b.flicker {
+            line.push_str(&format!(" flicker {}", f.name()));
+        }
+        if b.after_ms > 0.0 {
+            line.push_str(&format!(" after {}", b.after_ms));
         }
         if b.add {
             line.push_str(" add");

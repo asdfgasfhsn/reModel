@@ -74,8 +74,95 @@ pub enum Slot {
     Image(usize),
 }
 
+/// The uneven lights of an old cabinet (`flicker KIND`). Each is a fixed
+/// pattern of the seconds its signal has been up, so the same run gives the
+/// same flicker, and none swings more than three times in any second
+/// (docs/bezels-reference.md, "Flash limits").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flicker {
+    /// A fluorescent tube starting: it catches, drops out, catches and stays.
+    Tube,
+    /// The same, slower and with one more try.
+    OldTube,
+    /// Dark but for a short stutter every 20 to 60 seconds: a loose lamp, with `sub`.
+    Fault,
+    /// Dark but for a soft double swell every 10 to 30 seconds: far lightning.
+    Storm,
+}
+
+impl Flicker {
+    pub const ALL: [Flicker; 4] = [Flicker::Tube, Flicker::OldTube, Flicker::Fault, Flicker::Storm];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Flicker::Tube => "tube",
+            Flicker::OldTube => "old-tube",
+            Flicker::Fault => "fault",
+            Flicker::Storm => "storm",
+        }
+    }
+
+    /// It plays once as the signal comes up, and then holds at 1.
+    pub fn starts(self) -> bool {
+        matches!(self, Flicker::Tube | Flicker::OldTube)
+    }
+
+    /// How much of the value shows, 0 to 1, `t` seconds after the signal came up.
+    pub fn at(self, t: f64) -> f32 {
+        const TUBE: &[(f64, f32)] =
+            &[(0.0, 0.0), (0.2, 0.5), (0.4, 0.05), (0.8, 0.05), (1.1, 0.75), (1.3, 0.3), (1.55, 0.3), (1.9, 1.0)];
+        const OLD_TUBE: &[(f64, f32)] = &[
+            (0.0, 0.0),
+            (0.25, 0.4),
+            (0.45, 0.0),
+            (1.2, 0.0),
+            (1.45, 0.55),
+            (1.7, 0.05),
+            (2.2, 0.05),
+            (2.55, 0.8),
+            (2.8, 0.35),
+            (3.1, 0.35),
+            (3.7, 1.0),
+        ];
+        const FAULT: &[(f64, f32)] = &[(0.0, 0.0), (0.25, 0.6), (0.4, 0.25), (0.7, 1.0), (0.85, 1.0), (1.3, 0.0)];
+        const STORM: &[(f64, f32)] = &[(0.0, 0.0), (0.4, 1.0), (0.65, 0.45), (0.95, 0.8), (2.0, 0.0)];
+        if t < 0.0 {
+            return 0.0;
+        }
+        match self {
+            Flicker::Tube => along(TUBE, t),
+            Flicker::OldTube => along(OLD_TUBE, t),
+            Flicker::Fault => along(FAULT, since(t, 40.0)),
+            Flicker::Storm => along(STORM, since(t, 20.0)),
+        }
+    }
+}
+
+/// Seconds since this slot's moment (negative before it). Time is cut into
+/// slots of `slot` seconds with one moment in each, somewhere in its second
+/// and third quarters, so two moments are half a slot to a slot and a half apart.
+fn since(t: f64, slot: f64) -> f64 {
+    let k = (t / slot).floor();
+    let mut h = (k as u64).wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 31;
+    let place = (h % 1000) as f64 / 1000.0;
+    t - k * slot - slot * (0.25 + 0.5 * place)
+}
+
+/// The straight-line curve through `pts` at `t`, held at its ends.
+fn along(pts: &[(f64, f32)], t: f64) -> f32 {
+    let i = pts.partition_point(|p| p.0 <= t);
+    if i == 0 {
+        return pts[0].1;
+    }
+    let Some(b) = pts.get(i) else { return pts[i - 1].1 };
+    let a = pts[i - 1];
+    a.1 + (b.1 - a.1) * ((t - a.0) / (b.0 - a.0)) as f32
+}
+
 /// A binding (`bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS]
-/// [decay MS] [pulse HZ] [add|sub]`; a list of targets is one bind each).
+/// [decay MS] [pulse HZ | flicker KIND] [after MS] [add|sub]`; a list of targets is one bind each).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
     /// `streaks` (its rate), `spill` (its brightness), a lamp's or an image's name.
@@ -97,6 +184,12 @@ pub struct Bind {
     /// `pulse HZ`: the value is multiplied by a wave of this rate, 0 (none)
     /// to `MAX_PULSE_HZ`, so it oscillates while the value is above 0.
     pub pulse_hz: f32,
+    /// `flicker KIND`: the value follows an uneven pattern while its signal is
+    /// up. Not together with a pulse.
+    pub flicker: Option<Flicker>,
+    /// `after MS`: the pulse or the flicker runs this much later, so lights
+    /// can answer each other, or run along a row.
+    pub after_ms: f32,
     /// How long the bound value takes to fall from its peak back to rest,
     /// milliseconds: it follows the signal upwards at once and falls no
     /// faster than that. A `lamp.*` signal's bind has `LAMP_DECAY_MS` unless
@@ -134,7 +227,7 @@ pub struct Spec {
 pub const BASE_INPUTS: usize = 6;
 
 /// The tier 0 signals, from the player's controls (docs/bezels-reference.md).
-pub const INPUTS: [&str; 17] = [
+pub const INPUTS: [&str; 18] = [
     "input.start",
     "input.view1",
     "input.view2",
@@ -152,6 +245,7 @@ pub const INPUTS: [&str; 17] = [
     "input.p2.btn3",
     "input.sel1",
     "input.sel2",
+    "input.coin",
 ];
 
 /// Every signal a bind may name, in the order `Signals` holds them: the
@@ -364,7 +458,7 @@ pub fn parse_color(s: &str) -> Option<[f32; 3]> {
 }
 
 const BIND_USAGE: &str =
-    "TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]";
+    "TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ | flicker KIND] [after MS] [add|sub]";
 
 fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
     let bad = |why: &str| format!("bind: {why} in '{v}' ({BIND_USAGE})");
@@ -383,6 +477,7 @@ fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
     let mut remap = [0.0, 1.0, 0.0, 1.0];
     let (mut smooth_ms, mut attack_ms, mut release_ms, mut decay_ms) = (None, None, None, None);
     let (mut pulse_hz, mut add, mut sub) = (None, false, false);
+    let (mut flicker, mut after_ms) = (None, None);
     let rest: Vec<&str> = p.collect();
     let mut i = 0;
     let num = |s: &str| s.parse::<f32>().ok().filter(|x| x.is_finite());
@@ -420,6 +515,15 @@ fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
                 pulse_hz = Some(hz.ok_or_else(|| bad(&format!("pulse wants hertz above 0, at most {MAX_PULSE_HZ}")))?);
                 i += 2;
             }
+            "flicker" if flicker.is_none() => {
+                let kind = rest.get(i + 1).and_then(|s| Flicker::ALL.into_iter().find(|k| k.name() == *s));
+                flicker = Some(kind.ok_or_else(|| bad("flicker wants tube, old-tube, fault or storm"))?);
+                i += 2;
+            }
+            "after" if after_ms.is_none() => {
+                after_ms = Some(ms("after")?);
+                i += 2;
+            }
             "decay" if decay_ms.is_none() => {
                 decay_ms = Some(ms("decay")?);
                 i += 2;
@@ -434,6 +538,12 @@ fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
             }
             _ => return Err(bad("something left over")),
         }
+    }
+    if flicker.is_some() && pulse_hz.is_some() {
+        return Err(bad("pulse or flicker, not both"));
+    }
+    if after_ms.is_some() && flicker.is_none() && pulse_hz.is_none() {
+        return Err(bad("after goes with pulse or flicker"));
     }
     let decay_ms = decay_ms.unwrap_or(if signal.starts_with("lamp.") {
         LAMP_DECAY_MS
@@ -454,9 +564,64 @@ fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
             attack_ms,
             release_ms,
             pulse_hz: pulse_hz.unwrap_or(0.0),
+            flicker,
+            after_ms: after_ms.unwrap_or(0.0),
             decay_ms,
             add,
             sub,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bind(line: &str) -> Result<Bind, String> {
+        parse_bind(line).map(|mut b| b.remove(0))
+    }
+
+    #[test]
+    fn flicker_and_after_are_read_and_mistakes_are_said() {
+        let b = bind("a game.playing 1 0 0 0.5 flicker storm after 1300 add").unwrap();
+        assert_eq!((b.flicker, b.after_ms, b.add), (Some(Flicker::Storm), 1300.0, true));
+        let b = bind("a game.playing 1 0 0 0.9 pulse 0.6 after 208 add").unwrap();
+        assert_eq!((b.pulse_hz, b.after_ms), (0.6, 208.0));
+        for k in Flicker::ALL {
+            assert_eq!(bind(&format!("a input.coin flicker {}", k.name())).unwrap().flicker, Some(k));
+        }
+        for bad in [
+            "a game.playing flicker",
+            "a game.playing flicker neon",
+            "a game.playing flicker tube flicker tube",
+            "a game.playing flicker tube pulse 1",
+            "a game.playing after 100",
+            "a game.playing flicker tube after 9000",
+        ] {
+            assert!(bind(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// No pattern leaves 0 to 1, moves faster than the swing limit (2.5 a second), or swings up
+    /// more than three times in a second; the moments keep their distance.
+    #[test]
+    fn the_flickers_keep_the_flash_limit() {
+        const DT: f64 = 0.01;
+        for k in Flicker::ALL {
+            let v: Vec<f32> = (0..200_000).map(|i| k.at(i as f64 * DT)).collect();
+            assert!(v.iter().all(|x| (0.0..=1.0).contains(x)), "{k:?}");
+            let step = v.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            assert!(step <= 2.51 * DT as f32, "{k:?}: {step}");
+            let rises: Vec<usize> = (1..v.len() - 1).filter(|&i| v[i] <= v[i - 1] && v[i + 1] > v[i]).collect();
+            assert!(rises.windows(4).all(|w| w[3] - w[0] >= 100), "{k:?}");
+            if k.starts() {
+                assert!(v[500..].iter().all(|x| *x == 1.0), "{k:?}");
+                continue;
+            }
+            let (near, far) = if k == Flicker::Fault { (20.0, 60.0) } else { (10.0, 30.0) };
+            let starts: Vec<f64> = rises.iter().filter(|&&i| v[i] == 0.0).map(|&i| i as f64 * DT).collect();
+            assert!(starts.len() > 40, "{k:?}: {}", starts.len());
+            assert!(starts.windows(2).all(|w| (near - 0.1..=far + 0.1).contains(&(w[1] - w[0]))), "{k:?}");
+        }
+    }
 }

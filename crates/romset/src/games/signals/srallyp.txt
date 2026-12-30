@@ -1,0 +1,8 @@
+# Pro Drivin' (the Sega Rally prototype): Sega Rally's lines whose addresses hold the same values here, read on
+# coin-start with the gas held (2026-12-28): the clock falls 25 in 25 frames from 3600 and is raised at checkpoints, the
+# speed runs 0 to 1.16. The place is left out: it does not read as Sega Rally's there (8, then 2 and 1).
+game.speed|0x20B0B4:l:float|1.05|Metres a frame, as in srallyc.txt; up to 1.16 here, clamped at the parent's MAX
+game.time_left|0x20B0B0:l|0 3600|The clock in frames, as in srallyc.txt
+game.time_low|0x20B0B0:l|le 300|The same clock at 300 frames or less, as in srallyc.txt
+gate|0x20B0B0:l|gt 0|The clock running, as in srallyc.txt
+event.checkpoint|derived|-|The clock above rising, as in srallyc.txt

@@ -476,6 +476,7 @@ impl Controls {
             sentence: text.into(),
             buttons: ["Pick another".into(), "Use it anyway".into()],
             safe: 0,
+            ..Question::default()
         }
     }
 

@@ -117,6 +117,8 @@ pub struct Facts {
     pub pads: Vec<String>,
     /// The player was started with `--game`, and the launcher has been shown.
     pub cli_game: bool,
+    /// Which versions made and last wrote the settings file, as read.
+    pub settings_made: String,
     pub launcher_seen: bool,
     /// The set last started and what its ROMs were ([`romset::RomSet::sources_text`]).
     pub roms: Option<(String, String)>,
@@ -157,6 +159,7 @@ static FACTS: Mutex<Facts> = Mutex::new(Facts {
     audio: String::new(),
     pads: Vec::new(),
     cli_game: false,
+    settings_made: String::new(),
     launcher_seen: false,
     roms: None,
     played: None,
@@ -356,6 +359,9 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
     line("Game", game.map_or("none (the launcher)".to_string(), |(id, title)| format!("{id} ({title})")));
     if !settings.is_empty() {
         line("Settings", settings.to_string());
+    }
+    if !f.settings_made.is_empty() {
+        line("File", f.settings_made.clone());
     }
     if let Some((id, _)) = game {
         match f.roms.as_ref().filter(|(set, _)| set == id) {

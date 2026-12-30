@@ -19,10 +19,13 @@ pub fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
 /// Smooth modern turns on is the game's: `GameSettings::apply_preset`).
 pub fn style_line(p: Preset, game: Option<&romset::Game>) -> String {
     match p {
-        Preset::Original => "The picture as the arcade board draws it: nothing added.".into(),
-        Preset::Sharp => "Clean edges and crisp textures. The same picture, crisper.".into(),
-        Preset::Comic => "Ink outlines, flat bands of light and halftone dots: the game as a comic.".into(),
-        Preset::Custom => "Your own mix of the advanced settings.".into(),
+        Preset::Original => "The picture as the arcade board draws it, with nothing added.".into(),
+        Preset::Sharp => "The arcade picture with smoother edges and cleaner textures.".into(),
+        Preset::Comic => "Ink outlines, flat bands of light and printed dots in the shadows.".into(),
+        Preset::Custom => "Your own mix, made in Fine tuning.".into(),
+        Preset::Enhanced if game.is_none() => {
+            "Rounder shading, clean edges and smoother movement, set up for each game.".into()
+        }
         Preset::Enhanced => {
             let mut d = GameSettings::default();
             d.apply_preset(Preset::Enhanced, game);

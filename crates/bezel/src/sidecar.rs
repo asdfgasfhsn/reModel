@@ -196,9 +196,10 @@ pub struct Sidecar {
     pub wings: [Option<WingSpec>; 2],
     /// `marquee = FILE`: a picture above the frame, with wings.
     pub marquee: Option<String>,
-    /// `gloss = NAME`: an image beside the frame, as large as the art, whose
-    /// brightness says how glossy each part is (the reflection's mask).
-    pub gloss: Option<String>,
+    /// `light_mask = NAME` (`gloss` before 0.30): an image beside the frame, as
+    /// large as the art, whose brightness says how much of the screen's light
+    /// each part takes.
+    pub light_mask: Option<String>,
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `image`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::spec::Spec>,
@@ -288,11 +289,11 @@ impl Sidecar {
                     })
                     .is_some(),
                 "marquee" => plain_name(raw).then(|| s.marquee = Some(raw.to_string())).is_some(),
-                "gloss" => {
+                "light_mask" | "gloss" => {
                     // (A file name keeps its case.)
                     let ok = plain_name(raw);
                     if ok {
-                        s.gloss = Some(raw.to_string());
+                        s.light_mask = Some(raw.to_string());
                     }
                     ok
                 }

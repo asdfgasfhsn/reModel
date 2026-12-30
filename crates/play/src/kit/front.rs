@@ -16,7 +16,7 @@ use super::spec::Tab;
 use super::{Cx, Kit, Press, Source};
 use crate::launcher::Nav;
 use crate::look::{pal, variants};
-use egui::{pos2, vec2, Color32, Context, Id, Mesh, Rect, Sense, Shape, TextureId, Ui};
+use egui::{pos2, vec2, Color32, Context, Id, Rect, Sense, Shape, TextureId, Ui};
 
 /// The filters' band and the Wall's name line, design points, the Wall's
 /// from the top of its place.
@@ -171,7 +171,6 @@ impl Kit {
             time,
             covered: false,
             foot: full.bottom() - grid::HINT_H * s,
-            figure: None,
             typed: None,
             dock: None,
             foot_rect: None,
@@ -341,25 +340,6 @@ fn foot(cx: &mut Cx, ui: &mut Ui, front: &Front, full: Rect) {
         .collect();
     let r = Rect::from_min_max(pos2(full.left(), full.bottom() - grid::HINT_H * s), full.max);
     bar::hint_bar(cx, ui, r, (left, right), hints, "");
-}
-
-/// A vertical shade from `top` to `bottom`.
-fn shade(p: &egui::Painter, r: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(r.left_top(), top);
-    mesh.colored_vertex(r.right_top(), top);
-    mesh.colored_vertex(r.left_bottom(), bottom);
-    mesh.colored_vertex(r.right_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    p.add(Shape::mesh(mesh));
-}
-
-/// A solid triangle: `dir` points it (a unit step), `size` its half width.
-fn triangle(p: &egui::Painter, at: egui::Pos2, dir: egui::Vec2, size: f32, colour: Color32) {
-    let side = vec2(dir.y, dir.x) * size;
-    let points = vec![at + dir * size, at - dir * size * 0.5 + side, at - dir * size * 0.5 - side];
-    p.add(Shape::convex_polygon(points, colour, egui::Stroke::NONE));
 }
 
 /// Behind the Wall's name line.

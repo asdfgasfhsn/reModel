@@ -1,0 +1,5 @@
+# Sega Touring Car Championship, the two other versions (stcca, stccb): the clock is the parent's, the speed at another
+# address, the same in both. Read on coin-start with the gas held (2026-12-28); they run about 15 to 25 frames ahead.
+game.speed|0x2045C4:w|280|The one word in work RAM that follows the parent's speed at 12 frames of the race; correlation 0.97 over the run, 271 on the straight (263 there) and 339 at the top (338)
+game.time_low|0x2022EC:w|le 320|The clock at 320 frames or less, as in stcc.txt
+gate|0x2022EC:w|gt 0|The clock running, as in stcc.txt

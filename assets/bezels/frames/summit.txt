@@ -1,0 +1,40 @@
+# Summit: a charcoal steel upright with printed mountains, amber lamps under the speakers and a coin slot either side.
+# Fits any game: never taken by itself, only picked in the Bezel row (built-in: summit).
+# Art and prompts: assets/bezels/remodel-summit.md.
+lighting = cabinet
+# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
+light_mask = summit-light.webp
+layer = spill rows
+extend = top 700-1860
+extend = bottom 720-1840
+wing = both grille-wing.webp
+wide = wings
+# The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.
+image = lamp1 summit-lamp1.webp 107,373,314,235
+image = lamp2 summit-lamp2.webp 2160,373,315,235
+image = coin1 summit-coin1.webp 453,1291,166,138
+image = coin2 summit-coin2.webp 2037,1291,166,138
+image = peak1 summit-peak1.webp 32,592,437,629
+image = peak2 summit-peak2.webp 2107,592,432,629
+# The lamps are on in play and flare on a hit, a fall, a place won or a round won.
+bind = lamp1,lamp2 game.playing 0 1 0.2 0.7 attack 900 release 850
+bind = lamp1,lamp2 input.start 0 1 0.2 0.7
+bind = lamp1,lamp2 event.hit.p1 0 0.5 0 0.5 decay 900 add
+bind = lamp1,lamp2 event.hit.p2 0 0.5 0 0.5 decay 900 add
+bind = lamp1,lamp2 event.wipeout 0 1 0 0.5 decay 1200 add
+bind = lamp1,lamp2 event.overtake 0 1 0 0.5 decay 1200 add
+# The mountains' edges: faint in play, lit by a round won, breathing while the game waits.
+bind = peak1,peak2 game.playing 0 1 0.15 0.4 smooth 900
+bind = peak1,peak2 input.start 0 1 0.15 0.4
+bind = peak1,peak2 event.round_win.p1 0 1 0 0.6 decay 2500 add
+bind = peak1,peak2 event.round_win.p2 0 1 0 0.6 decay 2500 add
+bind = peak1 game.playing 1 0 0 0.45 pulse 0.2 add
+bind = peak2 game.playing 1 0 0 0.45 pulse 0.17 add
+# The coin lamps breathe while the game waits, and one winks as a coin drops.
+bind = coin1,coin2 game.playing 1 0 0.3 0.5 smooth 400
+bind = coin1,coin2 input.start 0 1 0.5 0.5
+bind = coin1,coin2 game.playing 1 0 0 0.3 pulse 0.25 add
+bind = coin1 input.coin 0 1 0 0.8 decay 500 sub
+bind = coin2 input.coin 0 1 0 0.5 decay 700 add
+bind = spill game.playing 0 1 0.16 0.38 smooth 400
+bind = spill input.start 0 1 0.18 0.35

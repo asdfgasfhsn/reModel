@@ -306,6 +306,12 @@ impl Controls {
                 "Two controllers of one model can come up in either order. If each does what the other should, swap them.",
             ));
         }
+        if let Some((_, name)) = v.joy.swappable(v.b).filter(|s| v.joy.several(s.0)) {
+            rows.push(
+                Row::action("which-again", "Which is which", &name, false)
+                    .help("If one does what another should: the game asks again, with a press on each."),
+            );
+        }
         rows.push(Row::link("check", "Controller check", "").help("Every button and axis of a controller, live."));
         let ignored = ignored_cards(v).len();
         if ignored > 0 {

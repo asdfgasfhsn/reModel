@@ -196,7 +196,6 @@ fn value_of(row: &Row) -> String {
             choices.get(*at).cloned().unwrap_or_default()
         }
         (None, Control::Switch { names, at }) => names[(*at).min(1)].clone(),
-        (None, Control::Presets { cards, at }) => cards.get(*at).map_or_else(String::new, |c| c.title.clone()),
         (None, Control::Slider(sl)) => match &sl.named_stop {
             Some(n) if sl.value <= sl.min => n.clone(),
             _ => rows::number(sl.value, sl),
@@ -370,7 +369,6 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     match &row.control {
         Control::Stepper { choices, at } | Control::List { choices, at } => index(*at, choices.len()),
         Control::Switch { at, .. } => index(*at, 2),
-        Control::Presets { cards, at } => index(*at, cards.len()),
         Control::Slider(sl) => {
             let to = rows::quantize(sl.value + if round { 1.0 } else { d as f32 } * sl.step, sl);
             if to != sl.value {

@@ -27,18 +27,7 @@ crates/play/src/launcher.rs	pixels.push(Color32::from_rgb((sum[0] / n) as u8, (s
 crates/play/src/launcher.rs	use egui::{FontFamily, FontId, Pos2};
 crates/play/src/launcher.rs	use egui::{pos2, vec2, Color32, Rect, Vec2};
 crates/play/src/launcher/players.rs	pub const SEAT_COLORS: [Color32; seats::MAX] = [crate::look::DEFAULT.accent, theme::RED, theme::YELLOW, theme::GREEN];
-crates/play/src/menu.rs	FontId::new(13.0 * s, theme::semibold()),
-crates/play/src/menu.rs	FontId::new(22.0 * s, theme::bold()),
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-crates/play/src/menu.rs	let fill = if resp.hovered() { pal().light(36) } else { pal().raised };
-crates/play/src/menu.rs	let p = ui.painter().clone();
-crates/play/src/menu.rs	let rule = Stroke::new(1.0, pal().light(20));
-crates/play/src/menu.rs	p.rect_filled(reg.panel, 0.0, pal().panel);
-crates/play/src/menu.rs	p.vline(reg.panel.left(), reg.panel.y_range(), Stroke::new(1.0, pal().panel_edge));
-crates/play/src/menu.rs	pal().accent_light,
-crates/play/src/menu.rs	pal().text,
-crates/play/src/menu.rs	ui.allocate_rect(reg.panel, Sense::click_and_drag());
-crates/play/src/menu.rs	use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke};
 crates/play/src/menu/picture.rs	let g = p.layout_no_wrap(text, FontId::new(16.0 * s, theme::semibold()), colour);
 crates/play/src/menu/picture.rs	let p = ui.painter();
 crates/play/src/menu/picture.rs	let r = ui.allocate_rect(vis, Sense::click_and_drag());
@@ -51,18 +40,6 @@ crates/play/src/menu/picture.rs	pal().accent_at(46),
 crates/play/src/menu/picture.rs	pal().accent_light,
 crates/play/src/menu/picture.rs	pal().text,
 crates/play/src/menu/picture.rs	use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
-crates/play/src/netpage.rs	.color(crate::look::pal().text),
-crates/play/src/netpage.rs	.font(egui::FontId::new(18.0 * s, egui::FontFamily::Proportional));
-crates/play/src/netpage.rs	.size(15.0 * s)
-crates/play/src/netpage.rs	egui::RichText::new(format!(
-crates/play/src/netpage.rs	let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(crate::look::pal().text_2);
-crates/play/src/netpage.rs	let r = ui.add(edit);
-crates/play/src/netpage.rs	ui.label(
-crates/play/src/netpage.rs	ui.label(dim("The host's address, shown on its screen:".into()));
-crates/play/src/netpage.rs	ui.label(dim(if list.is_empty() {
-crates/play/src/netpage.rs	ui.label(dim(status.clone()));
-crates/play/src/netpage.rs	ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(crate::look::pal().yellow));
-crates/play/src/netpage.rs	ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(crate::look::pal().yellow));
 crates/play/src/photo/dock.rs	let line = Stroke::new(1.0, pal().light(90));
 crates/play/src/photo/dock.rs	let p = ctx.layer_painter(egui::LayerId::new(Order::Background, Id::unique("photo-thirds")));
 crates/play/src/photo/dock.rs	use egui::{vec2, Id, Order, Rect, Stroke};

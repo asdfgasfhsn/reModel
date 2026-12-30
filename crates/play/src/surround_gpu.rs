@@ -14,7 +14,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::bezel_frame::{Draw, Image, Lighting, Tex, TexFormat, FRAME_F32};
+use crate::bezel_frame::{Draw, Lighting, Tex, TexFormat, FRAME_F32};
 use crate::bezel_light;
 use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_IMAGES, MAX_LAMPS};
 
@@ -25,12 +25,11 @@ pub const CELLS: (u32, u32) = (64, 48);
 /// the struct's order. `params_layout_matches_wgsl` checks them against the WGSL source.
 const P_LAMP_RECT: usize = 16;
 const P_LAMP_COL: usize = P_LAMP_RECT + MAX_LAMPS * 4;
-/// Lighting: lit, lit2 (wall strength in `.y`), the strips' rectangle, then strip2 (shift, image count).
+/// Lighting: lit, lit2 (wall strength in `.y`), then the image count.
 const P_LIT: usize = P_LAMP_COL + MAX_LAMPS * 4;
 const P_LIT2: usize = P_LIT + 4;
-const P_STRIP: usize = P_LIT + 8;
-const P_STRIP2: usize = P_LIT + 12;
-const P_IMG_RECT: usize = P_STRIP2 + 4;
+const P_IMAGES: usize = P_LIT + 8;
+const P_IMG_RECT: usize = P_IMAGES + 4;
 const P_IMG_SRC: usize = P_IMG_RECT + MAX_IMAGES * 4;
 /// One float per image, packed four to a vec4.
 const P_IMG_VAL: usize = P_IMG_SRC + MAX_IMAGES * 4;
@@ -75,10 +74,6 @@ pub struct Job {
     pub signals: Signals,
     /// How the frame is lit by the picture (`bezel_light`); Off draws none.
     pub light: Lighting,
-    /// The built-in strips' art and where it goes (x, y, width, height in
-    /// pixels): drawn by the pass, in place of egui, so the strips are lit
-    /// too. Never with `frame`.
-    pub strip: Option<(Image, [f32; 4])>,
     /// Take the picture at once rather than easing: a still (`--shot`).
     pub snap: bool,
     /// The time since the last draw, when it is the game's and not the
@@ -174,8 +169,6 @@ pub struct Surround {
     small_views: [wgpu::TextureView; 2],
     /// The picture's copy, its size and format, its view.
     copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat, wgpu::TextureView)>,
-    /// The built-in strips' art: its image id, texture and view.
-    art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
     /// The player's frame's sources, uploaded once (by `Sources::id`).
     frame_tex: Option<FrameTex>,
     /// The frame's layout for this window (`FrameP`).
@@ -188,7 +181,7 @@ pub struct Surround {
     /// Bind groups kept while what they bind is: the small copy's by `cur`
     /// (until the picture copy is remade), the pass's by `cur` and art id.
     down_binds: [Option<wgpu::BindGroup>; 2],
-    main_binds: [Option<((u64, u64), wgpu::BindGroup)>; 2],
+    main_binds: [Option<(u64, wgpu::BindGroup)>; 2],
     /// What the state below was made for.
     seen: Option<(&'static str, Arc<Spec>)>,
     binder: Binder,
@@ -528,7 +521,6 @@ impl Surround {
             small_views,
             cur: 0,
             copy: None,
-            art: None,
             frame_tex: None,
             frame_buf,
             baked: None,
@@ -551,7 +543,6 @@ impl Surround {
     /// been drawn for a while); the next draw makes what it needs again and
     /// takes the picture at once.
     pub fn release(&mut self) {
-        self.art = None;
         self.frame_tex = None;
         self.baked = None;
         self.copy = None;
@@ -565,7 +556,7 @@ impl Surround {
     /// Nothing is drawn this redraw: frees what is held once that has been
     /// so for [`IDLE_RELEASE`].
     pub fn idle(&mut self) {
-        let held = self.art.is_some() || self.frame_tex.is_some() || self.baked.is_some() || self.copy.is_some();
+        let held = self.frame_tex.is_some() || self.baked.is_some() || self.copy.is_some();
         if held && self.last_used.elapsed() > IDLE_RELEASE {
             self.release();
         }
@@ -603,8 +594,6 @@ impl Surround {
         }
         if frame.is_some() {
             flags |= 8;
-        } else if job.strip.is_some() {
-            flags |= 16;
         }
         if light != Lighting::Off {
             flags |= 32;
@@ -615,11 +604,6 @@ impl Surround {
             p[P_LIT..P_LIT + 4].copy_from_slice(&lit);
             p[P_LIT2..P_LIT2 + 4].copy_from_slice(&lit2);
             p[P_LIT2 + 1] = job.wall;
-        }
-        if let Some((_, r)) = &job.strip {
-            p[P_STRIP..P_STRIP + 4].copy_from_slice(r);
-            // How far each panel of the art moves out (Aspect 16:9; bezel::shift).
-            p[P_STRIP2] = crate::bezel::shift(job.pic[2] as f32, job.pic[3] as f32);
         }
         p[8] = self.clock;
         p[9] = out.rate;
@@ -657,7 +641,7 @@ impl Surround {
             if let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) {
                 let n = d.images.len().min(MAX_IMAGES);
                 let bake = &images.lay;
-                p[P_STRIP2 + 1] = n as f32;
+                p[P_IMAGES] = n as f32;
                 for (i, pl) in d.images[..n].iter().enumerate() {
                     let (s, f) = (atlas.rects[i], pl.full);
                     // Window pixel -> atlas texel: the picture scaled to the whole box (flipped
@@ -739,32 +723,8 @@ impl Surround {
             o.copy_from_slice(&f.to_le_bytes());
         }
         queue.write_buffer(&self.uniforms, 0, &bytes);
-        // The strips' art, uploaded when new; the frame's sources, once.
-        let strip_img = job.strip.as_ref().filter(|_| frame.is_none()).map(|s| &s.0);
+        // The frame's sources, uploaded once.
         let mut changed = false;
-        match strip_img {
-            None => changed |= self.art.take().is_some(),
-            Some(img) if self.art.as_ref().is_some_and(|(id, _, _)| *id == img.id) => {}
-            Some(img) => {
-                let [w, h] = img.pixels.size;
-                let t = texture(
-                    device,
-                    "surround art",
-                    [w as u32, h as u32],
-                    wgpu::TextureFormat::Rgba8Unorm,
-                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                );
-                queue.write_texture(
-                    t.as_image_copy(),
-                    img.pixels.as_raw(),
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 4), rows_per_image: None },
-                    t.size(),
-                );
-                let v = view(&t);
-                self.art = Some((img.id, t, v));
-                changed = true;
-            }
-        }
         match frame {
             None => changed |= self.frame_tex.take().is_some(),
             Some(d) if self.frame_tex.as_ref().is_some_and(|f| f.id == d.sources.id) => {}
@@ -795,17 +755,13 @@ impl Surround {
         } else {
             self.skipped += 1;
         }
-        let ids = (
-            self.art.as_ref().map_or(0, |a| a.0),
-            self.frame_tex.as_ref().map_or(0, |f| f.id) ^ (self.baked.as_ref().map_or(0, |b| b.id) << 40),
-        );
+        let ids = self.frame_tex.as_ref().map_or(0, |f| f.id) ^ (self.baked.as_ref().map_or(0, |b| b.id) << 40);
         if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != ids) {
-            let art_view = self.art.as_ref().map_or(&self.none_view, |a| &a.2);
             let bind = self.bind_group(
                 device,
                 "surround",
                 &self.small_views[self.cur],
-                art_view,
+                &self.none_view,
                 self.frame_tex.as_ref(),
                 self.baked.as_ref(),
             );
@@ -952,7 +908,7 @@ impl Surround {
 
     /// The pass's bindings: `a` and `b` are the textures of bindings 2 and 3
     /// (the copy and the small copy for the downsample; the small copy and
-    /// the strips' art for the border pass), `frame` the player's frame and
+    /// nothing for the border pass), `frame` the player's frame and
     /// `cache` what is baked from it for the window's size.
     fn bind_group(
         &self,

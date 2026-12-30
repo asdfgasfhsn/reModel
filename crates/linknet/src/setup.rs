@@ -215,6 +215,15 @@ impl Host {
         &self.cfg.name
     }
 
+    /// Rename this host while its lobby is open: the joiners, the advert and
+    /// the broadcast answer follow. Once it is starting the names are agreed.
+    pub fn set_name(&mut self, name: &str) {
+        if matches!(self.phase, HostPhase::Lobby) {
+            self.cfg.name = crate::names::name_or_default(name);
+            self.update_advert();
+        }
+    }
+
     /// The players now: this host and the joiners.
     pub fn players(&self) -> usize {
         1 + self.joiners.len()

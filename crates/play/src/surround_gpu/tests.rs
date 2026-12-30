@@ -118,7 +118,6 @@ pub(super) fn job(mode: Mode) -> Job {
         lamps: Vec::new(),
         signals: Signals::default(),
         light: Lighting::Off,
-        strip: None,
         snap: true,
         dt: None,
         paused: false,
@@ -139,6 +138,11 @@ fn a_streaks_only_job_draws_no_spill() {
     assert_eq!(j.spill_style(), Some(crate::surround::SpillStyle::Rows));
     let off = job(Mode::Art);
     assert!(off.spill_style().is_none() && !off.streaks());
+}
+
+/// A picture made here: premultiplied RGBA.
+pub(super) struct Image {
+    pub pixels: Arc<egui::ColorImage>,
 }
 
 /// A frame (`Draw`) that puts `img` (the window's size, premultiplied) on the
@@ -197,11 +201,11 @@ fn frame_round_img(w: usize, h: usize, pic: [u32; 4]) -> Image {
             img.pixels[y * w + x] = egui::Color32::TRANSPARENT;
         }
     }
-    Image { id: 3, pixels: Arc::new(img) }
+    Image { pixels: Arc::new(img) }
 }
 
 fn transparent(w: usize, h: usize) -> Draw {
-    draw_of(&Image { id: 1, pixels: Arc::new(egui::ColorImage::filled([w, h], egui::Color32::TRANSPARENT)) }, None)
+    draw_of(&Image { pixels: Arc::new(egui::ColorImage::filled([w, h], egui::Color32::TRANSPARENT)) }, None)
 }
 
 /// Spill carries the picture's own rows outwards: sky stays sky, road stays
@@ -254,7 +258,7 @@ fn the_frame_is_drawn_over_the_picture_and_the_spill() {
             img.pixels[y * 320 + x] = egui::Color32::from_rgb(200, 0, 0);
         }
     }
-    let frame = draw_of(&Image { id: 2, pixels: Arc::new(img) }, None);
+    let frame = draw_of(&Image { pixels: Arc::new(img) }, None);
     let t = scene(&device, &queue);
     let mut j = job(Mode::Art);
     j.frame = Some(frame.clone());
@@ -572,8 +576,6 @@ fn surround_pass_cost() {
             ("drawn frame, subtle", Mode::Art, true, false, Lighting::Subtle),
             ("drawn frame, showroom", Mode::Art, true, false, Lighting::Showroom),
             ("drawn wings 32:9, subtle", Mode::Art, true, false, Lighting::Subtle),
-            ("strips, subtle", Mode::Art, false, false, Lighting::Subtle),
-            ("strips, showroom", Mode::Art, false, false, Lighting::Showroom),
         ] {
             let opaque = name.starts_with("opaque");
             let drawn = name.starts_with("drawn");
@@ -589,10 +591,6 @@ fn surround_pass_cost() {
             j.light = light;
             if streaks {
                 Arc::make_mut(&mut j.spec).layers.push(Layer::Streaks);
-            }
-            if name.starts_with("strips") {
-                let img = Image::fresh(Arc::new(egui::ColorImage::filled([160, 120], egui::Color32::from_gray(100))));
-                j.strip = Some((img, [0.0, 0.0, w as f32, h as f32]));
             }
             if drawn {
                 // The real thing: the layout of a frame the shader draws from its art.
@@ -656,8 +654,8 @@ fn surround_pass_cost() {
 
 /// The lighting (docs/bezels-reference.md, "Bezel lighting"): Off draws nothing more; the
 /// frame takes the picture's edge colour and brightness; the glass is shaded
-/// at its edge and, from Cabinet, has a glare; the gloss mask decides where
-/// the reflection shows; the strips the pass draws are lit too.
+/// at its edge and, from Cabinet, has a glare; the light mask decides which
+/// parts take the light.
 #[test]
 fn the_frame_is_lit_by_the_picture() {
     let Some((device, queue)) = gpu(false) else { return };
@@ -717,9 +715,12 @@ fn the_frame_is_lit_by_the_picture() {
         s.draw(&device, &queue, &t, &j);
         read(&device, &queue, &t)
     };
-    assert!(at(&bright, 320, 10, 100)[0] > at(&dark, 320, 10, 100)[0] + 20, "room light");
-    assert!(at(&dark, 320, 10, 100)[0] < 110, "a dark room dims the frame");
-    // Gloss: a mask of black takes the reflection away, white gives it the lot.
+    // The lip follows it, the shell away from it hardly does: it is a solid thing in a lit room.
+    assert!(at(&bright, 320, 76, 100)[0] > at(&dark, 320, 76, 100)[0] + 20, "room light on the lip");
+    let shell = (at(&bright, 320, 10, 100)[0], at(&dark, 320, 10, 100)[0]);
+    assert!(shell.0 > shell.1 && shell.0 - shell.1 < 25, "the shell stays about as it is: {shell:?}");
+    assert!((95..=110).contains(&shell.1), "{shell:?}");
+    // The light mask: black stays as it is, white takes the lot.
     let mask = |v: u8| {
         let mut img = egui::ColorImage::filled([320, 240], egui::Color32::from_gray(v));
         for y in 0..240 {
@@ -727,15 +728,19 @@ fn the_frame_is_lit_by_the_picture() {
                 img.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
             }
         }
-        Image { id: 10 + v as u64, pixels: Arc::new(img) }
+        Image { pixels: Arc::new(img) }
     };
     let masked = |v: u8| draw_of(&frame_round_img(320, 240, pic), Some(&mask(v)));
     let none = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(0)));
     let all = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(255)));
-    let default_band = run(&mut s, Lighting::Cabinet, &|_| {});
-    // Far from the window (x = 8) a mask of white reflects where the default band does not reach.
-    assert!(at(&all, 320, 8, 40)[2] > at(&default_band, 320, 8, 40)[2], "the mask decides");
-    assert!(at(&none, 320, 76, 200)[0] < at(&default_band, 320, 76, 200)[0], "a black mask: no reflection");
+    let no_mask = run(&mut s, Lighting::Cabinet, &|_| {});
+    // Far from the window (x = 8) white glows with its side of the picture, blue by the sky.
+    let (own, plain) = (at(&all, 320, 8, 40), at(&no_mask, 320, 8, 40));
+    assert!(own[2] > plain[2] + 20 && own[2] > own[0] + 40, "white glows with the sky: {own:?} {plain:?}");
+    // Black by the same sky takes no colour, even at the lip.
+    let solid = at(&none, 320, 76, 40);
+    assert!(solid[2].abs_diff(solid[0]) <= 1, "black stays solid: {solid:?}");
+    assert!(at(&none, 320, 76, 200)[0] < at(&no_mask, 320, 76, 200)[0], "and has no reflection");
 }
 
 /// The CRT filters' curved corners are black outside: the light is taken from
@@ -778,28 +783,6 @@ fn curved_corners_do_not_darken_the_frames_light() {
     }
 }
 
-/// The strips the pass draws (the built-in art, in place of egui) are lit like a frame.
-#[test]
-fn the_strips_are_drawn_and_lit_by_the_pass() {
-    let Some((device, queue)) = gpu(false) else { return };
-    let mut s = Surround::new(&device, FORMAT);
-    let strip = Image { id: 77, pixels: Arc::new(egui::ColorImage::filled([160, 120], egui::Color32::from_gray(100))) };
-    let mut run = |light| {
-        let t = scene(&device, &queue);
-        let mut j = job(Mode::Art);
-        j.strip = Some((strip.clone(), [0.0, 0.0, 320.0, 240.0]));
-        j.light = light;
-        s.draw(&device, &queue, &t, &j);
-        read(&device, &queue, &t)
-    };
-    let off = run(Lighting::Off);
-    assert_eq!(at(&off, 320, 20, 100)[..3], [100, 100, 100], "drawn at their rectangle, outside the picture");
-    assert_eq!(at(&off, 320, 160, 200), [128, 128, 128, 255], "the picture is not covered");
-    let cab = run(Lighting::Cabinet);
-    let near = at(&cab, 320, 76, 40);
-    assert!(near[2] > near[0] + 15, "lit by the sky beside them: {near:?}");
-}
-
 /// The flash limit (docs/bezels-reference.md, "Bezel lighting") holds on the lit frame: a
 /// picture flashing white and black every frame moves a mid-grey frame's pixel
 /// by at most `MAX_SWING * dt` of a range, at the strongest level (the glow's
@@ -807,8 +790,8 @@ fn the_strips_are_drawn_and_lit_by_the_pass() {
 /// scaling them down). The small copy is made every second draw and eases over
 /// the time of both, so the pixel is compared two draws apart. `wall`: the
 /// pixel is on a dark fill's wall glow (the left 40 px) rather than on the
-/// frame.
-fn flash_limit(wall: bool) {
+/// frame. `masked`: on a part of the frame its light mask has white, away from the window.
+fn flash_limit(wall: bool, masked: bool) {
     let Some((device, queue)) = gpu(false) else { return };
     let mut s = Surround::new(&device, FORMAT);
     let pic = [80u32, 0, 160, 240];
@@ -818,8 +801,15 @@ fn flash_limit(wall: bool) {
             frame.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
         }
     }
-    let frame = draw_of(&Image { id: 5, pixels: Arc::new(frame) }, None);
-    let spot = if wall { (30, 100) } else { (60, 100) };
+    let mask = Image { pixels: Arc::new(egui::ColorImage::filled([320, 240], egui::Color32::WHITE)) };
+    let frame = draw_of(&Image { pixels: Arc::new(frame) }, masked.then_some(&mask));
+    let spot = if wall {
+        (30, 100)
+    } else if masked {
+        (20, 100)
+    } else {
+        (70, 100)
+    };
     let mut seen: Vec<(Instant, f32)> = Vec::new();
     let mut moved = 0.0f32;
     for i in 0..14 {
@@ -862,12 +852,17 @@ fn flash_limit(wall: bool) {
 
 #[test]
 fn the_lit_frame_follows_the_flash_limit() {
-    flash_limit(false);
+    flash_limit(false, false);
+}
+
+#[test]
+fn a_part_that_glows_with_the_picture_follows_the_flash_limit() {
+    flash_limit(false, true);
 }
 
 #[test]
 fn the_wall_glow_follows_the_flash_limit() {
-    flash_limit(true);
+    flash_limit(true, false);
 }
 
 /// With the game's own time (`--shot-frames`) the small copy is made every
@@ -937,7 +932,7 @@ fn the_picture_middle_is_untouched() {
             img.pixels[y * 320 + x] = egui::Color32::from_rgb(0, 200, 0);
         }
     }
-    let out = run_art(Lighting::Off, Some(draw_of(&Image { id: 44, pixels: Arc::new(img) }, None)), true);
+    let out = run_art(Lighting::Off, Some(draw_of(&Image { pixels: Arc::new(img) }, None)), true);
     assert_eq!(at(&out, 320, 160, 110)[..3], [0, 200, 0]);
 }
 
@@ -977,7 +972,7 @@ fn the_dark_fill_glows_near_the_frame() {
             dark.pixels[y * 640 + x] = egui::Color32::TRANSPARENT;
         }
     }
-    let dark = draw_of(&Image { id: 8, pixels: Arc::new(dark) }, None);
+    let dark = draw_of(&Image { pixels: Arc::new(dark) }, None);
     let mut run = |light, wall: f32, bright: bool| {
         let t = target(&device, &queue, 640, 240, |x, y| {
             if (240..400).contains(&x) {
@@ -1115,7 +1110,7 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
                         art.pixels[(y * tw + x) as usize] = egui::Color32::from_rgba_premultiplied(9, 9, 10, 0);
                     }
                 }
-                j.frame = Some(draw_of(&Image { id: 77, pixels: Arc::new(art) }, None));
+                j.frame = Some(draw_of(&Image { pixels: Arc::new(art) }, None));
                 if lamp_near {
                     // A lit lamp on the frame just outside the picture's left edge, level with its middle.
                     j.lamps = vec![[96.0, 220.0, 20.0, 20.0]];
@@ -1218,7 +1213,7 @@ fn a_frame_over_the_device_limit_is_not_drawn() {
     let Some((device, queue)) = gpu(false) else { return };
     let mut s = Surround::new(&device, FORMAT);
     s.max_dim = 2048; // a device whose textures are 2048 a side
-    let big = Image { id: 5, pixels: Arc::new(egui::ColorImage::filled([4096, 8], egui::Color32::from_gray(200))) };
+    let big = Image { pixels: Arc::new(egui::ColorImage::filled([4096, 8], egui::Color32::from_gray(200))) };
     let mut with = job(Mode::Art);
     with.frame = Some(draw_of(&big, None));
     let t = scene(&device, &queue);
@@ -1291,7 +1286,7 @@ fn params_layout_matches_wgsl() {
     // `pic` follows `size` at 4 (a vec4f aligns to 16 bytes); misc and ease are written by index.
     assert_eq!((at["pic"], at["misc"], at["ease"], at["lamp_rect"]), (4, 8, 12, P_LAMP_RECT));
     assert_eq!(at["lamp_col"], P_LAMP_COL);
-    assert_eq!((at["lit"], at["lit2"], at["strip"], at["strip2"]), (P_LIT, P_LIT2, P_STRIP, P_STRIP2));
+    assert_eq!((at["lit"], at["lit2"], at["images"]), (P_LIT, P_LIT2, P_IMAGES));
     assert_eq!((at["img_rect"], at["img_src"], at["img_val"]), (P_IMG_RECT, P_IMG_SRC, P_IMG_VAL));
     assert_eq!(
         (at["img_map"], at["img_side"], at["lamp_clip"], at["img_bake"]),

@@ -119,13 +119,12 @@ pub const STEP_TITLE_BASE: f32 = 28.0;
 
 /// The side panel's width.
 pub const SIDE_W: f32 = 340.0;
-/// The dock.
-pub const DOCK_W: f32 = 1180.0;
 pub const CELL_H: f32 = 58.0;
-pub const DOCK_BUTTON_H: f32 = 40.0;
 /// Overlay list and Question widths.
 pub const LIST_OVER_W: f32 = 520.0;
 pub const QUESTION_W: f32 = 460.0;
+/// A Question's with a second paragraph: a welcome.
+pub const WELCOME_W: f32 = 560.0;
 
 /// The start page: its column, the logo's height and middle, and the
 /// heading's baseline, design points from the top.
@@ -135,8 +134,6 @@ pub const LOGO_MIDDLE: f32 = 122.0;
 pub const START_HEADING_BASE: f32 = 253.0;
 
 pub const BUTTON_H: f32 = 44.0;
-pub const PRESET_H: f32 = 62.0;
-pub const PRESET_COLUMNS: usize = 3;
 
 /// Which grid a row is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -426,8 +426,8 @@ impl romset::signal_port::SignalPort for Model2Bus {
         Some(&bytes[o..o + len])
     }
 
-    fn signal_outputs(&self) -> &[u8] {
-        self.output_regs()
+    fn signal_output(&self, reg: usize) -> Option<u8> {
+        self.output_regs().get(reg).copied()
     }
 
     fn signal_controls(&self) -> romset::signal_port::ControlSignals {
@@ -446,6 +446,7 @@ impl romset::signal_port::SignalPort for Model2Bus {
             fire: ex.fire.map(by_name),
             btn: ex.btn.map(|row| row.map(by_name)),
             sel: ex.sel.map(by_name),
+            coin: ex.coin.into_iter().filter_map(by_name).reduce(f32::max),
             // (Sega Rally and others have one `view` button: it is View 1.)
             view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
             gas,
@@ -2838,7 +2839,13 @@ pub(crate) mod tests {
         assert_eq!(b.peek(OUTPUT_WINDOW + last - 2, 4), None);
         assert_eq!(b.peek(OUTPUT_WINDOW + M2_IO_REGS as u32, 1), None);
         assert_eq!(b.peek(OUTPUT_WINDOW + 0x1000, 1), None);
-        assert_eq!(b.signal_outputs()[5], 0x20);
+        assert_eq!(b.signal_output(5), Some(0x20));
+        // The signal port answers each register as the register file holds it, and None past it.
+        for (i, r) in b.output_regs().iter().enumerate() {
+            assert_eq!(b.signal_output(i), Some(*r), "register {i}");
+        }
+        assert_eq!(b.signal_output(M2_IO_REGS), None);
+        assert!(!b.big_endian(), "Model 2's words are little-endian");
 
         // The later boards have the 315-5649's 16 ports.
         let mut h = bus("hotd");

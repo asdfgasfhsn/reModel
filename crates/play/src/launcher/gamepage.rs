@@ -491,11 +491,17 @@ impl Launcher {
             }
             self.backing.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
             self.backing.show(ctx, &screen, &Input { deaf: true, ..Input::default() });
+            // (The lobby or the join page is a panel in the same place.)
+            if self.net_page.is_some() {
+                self.page = Some(page);
+                return;
+            }
             screen = together(&info, &self.player_name);
         }
         let typing = ctx.egui_wants_keyboard_input();
         let mut pad = Vec::new();
-        let cont = view.cont.is_some_and(|c| c.game.id == game.id && c.from != Start::New);
+        // (As the page's own Continue: this version's place, whatever was played last.)
+        let cont = self.places.get(game.id).is_some_and(|p| p.why_not.is_none());
         let on_screen = self.panel.keyboard_up(ctx);
         for nav in navs.into_iter().filter(|_| !blocked) {
             match nav {
@@ -505,7 +511,7 @@ impl Launcher {
                 // Y on the Cover tab is its "more".
                 Nav::Continue if page.tab == COVER => pad.push((Nav::Continue, false)),
                 // Y on a game's page continues that game, never another.
-                Nav::Continue if cont => clicks.push(Click::Continue),
+                Nav::Continue if cont => clicks.push(Click::Resume),
                 Nav::Start | Nav::Settings | Nav::Continue => {}
                 other => pad.push((other, false)),
             }
@@ -626,7 +632,8 @@ fn activated(id: &str) -> Option<Click> {
         "play" => Click::Play,
         "players" => Click::Players,
         "together" => Click::Enter(Level::Together),
-        "settings" | "controls" => Click::GameSettings,
+        "settings" => Click::GameSettings,
+        "controls" => Click::GameControls,
         "join hosted" => Click::NetJoinHosted,
         "host" => Click::NetHost,
         "join" => Click::NetJoin,
@@ -702,6 +709,22 @@ mod tests {
         r.press(1, Nav::Back);
         assert!(r.l.page.is_none() && !r.l.wants_preview());
         assert_eq!((r.l.mode, r.selected()), (ViewMode::Wall, "stcc"));
+    }
+
+    #[test]
+    fn y_continues_the_page_s_game_though_another_was_played_last() {
+        let mut r = rig("stcc");
+        r.l.places.insert("stcc", saved_place(Start::Resume, None));
+        r.l.open_page(Level::Main);
+        r.frame(&[], Vec::new());
+        r.press(1, Nav::Continue);
+        assert!(r.actions.iter().any(|a| matches!(a, Action::Play { set, from: Start::Resume } if set == "stcc")));
+    }
+
+    #[test]
+    fn change_controls_opens_controls() {
+        assert!(matches!(activated("controls"), Some(Click::GameControls)));
+        assert!(matches!(activated("settings"), Some(Click::GameSettings)));
     }
 
     /// Playing together, the pad on "Your name", `name` there.

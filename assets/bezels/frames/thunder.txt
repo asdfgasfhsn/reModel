@@ -1,0 +1,44 @@
+# Thunder: a black American-style upright, with lightning side art, a lit sunset panel under the screen and a coin
+# slot either side of it.
+# Fits any game: never taken by itself, only picked in the Bezel row (built-in: thunder).
+# Art and prompts: assets/bezels/README.md, "Candy and Thunder".
+window = 600,87,1360,1020
+lighting = cabinet
+# What takes the screen's light: black is solid, grey catches it, white glows with its side of the picture.
+light_mask = thunder-light.webp
+layer = spill rows
+extend = top 640-1920
+extend = bottom 680-870 1690-1880
+wing = both grille-wing.webp
+wide = wings
+# The same picture lit, faded in over the unlit art: x,y,w,h in the art's pixels.
+image = left thunder-left.webp 77,274,437,821
+image = right thunder-right.webp 2046,274,437,821
+image = marquee thunder-marquee.webp 889,1147,782,278
+image = coin1 thunder-coin1.webp 350,1170,312,240
+image = coin2 thunder-coin2.webp 1902,1170,312,240
+# The bolts: a low glow in play, so they do not distract,
+bind = left,right game.playing 0 1 0.08 0.3 attack 900 release 850
+bind = left,right input.start 0 1 0.08 0.3
+bind = left,right input.start 0 1 0 0.4 decay 900 add
+# a flare on a hit, a fall, a place won or a round won,
+bind = left,right event.hit.p1 0 0.5 0 0.6 decay 900 add
+bind = left,right event.hit.p2 0 0.5 0 0.6 decay 900 add
+bind = left,right event.wipeout 0 1 0 0.6 decay 1200 add
+bind = left,right event.overtake 0 1 0 0.6 decay 1200 add
+bind = left,right event.round_win.p1 0 1 0 0.7 decay 2500 add
+bind = left,right event.round_win.p2 0 1 0 0.7 decay 2500 add
+# and a storm a long way off while the game waits: one side, then the other.
+bind = left game.playing 1 0 0 0.5 flicker storm add
+bind = right game.playing 1 0 0 0.4 flicker storm after 1300 add
+# The sunset is on an old tube, slow to catch as a game starts.
+bind = marquee game.playing 0 1 0.12 0.85 flicker old-tube
+bind = marquee input.start 0 1 0.12 0.85
+# The coin buttons breathe while the game waits, and one winks as a coin drops.
+bind = coin1,coin2 game.playing 1 0 0.3 0.5 smooth 400
+bind = coin1,coin2 input.start 0 1 0.5 0.5
+bind = coin1,coin2 game.playing 1 0 0 0.3 pulse 0.25 add
+bind = coin1 input.coin 0 1 0 0.8 decay 500 sub
+bind = coin2 input.coin 0 1 0 0.5 decay 700 add
+bind = spill game.playing 0 1 0.16 0.38 smooth 400
+bind = spill input.start 0 1 0.18 0.35

@@ -5,13 +5,9 @@
 //! from the launcher's draw; when the session is agreed the page hands it
 //! over as `Action::PlayNet`.
 
-use crate::focus::Focus;
 use crate::kit::spec::{Entry, Row, SidePanel};
-use crate::kit::{Event, Input, Kit, Layout, Screen, Source};
+use crate::kit::{Event, Input, Kit, Layout, Screen, Source, Value};
 use crate::launcher::{Action, Nav};
-use crate::menu;
-use crate::theme::{self, Chip};
-use egui::vec2;
 use linknet::{Browser, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::Duration;
@@ -41,7 +37,6 @@ pub enum NetState {
 
 pub struct NetPage {
     pub game: &'static romset::Game,
-    pub focus: Focus,
     pub cfg: Config,
     pub state: NetState,
     /// Hosts: start by itself when this many have joined (`--net-players`; 0: Start does).
@@ -53,7 +48,7 @@ pub struct NetPage {
     pub free_play: bool,
     /// The host's input delay D (`net_delay` setting): 0 Automatic (follows the network), else fixed.
     pub net_delay: u8,
-    /// Draws the lobby, on the kit's side panel.
+    /// Draws every state, on the kit's side panel.
     pub kit: Kit,
     /// The pad was used last: its buttons are the ones named.
     pub pad_used: bool,
@@ -61,14 +56,98 @@ pub struct NetPage {
     pub from_keys: bool,
 }
 
-/// The kit for the lobby, on Start: the rows over it only say things.
-fn lobby_kit() -> Kit {
+/// The most characters an address holds: an IPv6 one with its port, or a host's name.
+const ADDRESS: usize = 64;
+
+/// The panel's kit, on the row `on`.
+fn kit_on(on: &str) -> Kit {
     let mut kit = Kit::default();
-    kit.focus("start");
+    kit.focus(on);
     kit
 }
 
-/// The lobby: how to get in, who is in, Start.
+/// The player's own name, typed here or with the on-screen keyboard.
+fn your_name(name: &str) -> Entry {
+    Entry::Row(Row::text("name", "Your name", name).keyboard(linknet::MAX_NAME))
+}
+
+/// A side panel of this page.
+fn side(game: &str, heading: &str, lead: String, blocks: Vec<Vec<Entry>>) -> Screen {
+    let blocks = blocks.into_iter().filter(|b| !b.is_empty()).collect();
+    let panel = SidePanel { game: game.into(), heading: heading.into(), lead, blocks, ..SidePanel::default() };
+    Screen { layout: Layout::Side(panel), over: None }
+}
+
+/// The row of the host at `addr`.
+fn host_row(addr: SocketAddr) -> String {
+    format!("host {addr}")
+}
+
+/// Choosing a host: those found (of any game), an address to type, your name.
+fn choosing(
+    game: &romset::Game,
+    list: &[(Found, Option<String>)],
+    addr: &str,
+    name: &str,
+    note: Option<&str>,
+) -> Screen {
+    let hosts = list.iter().take(MOST_LISTED).map(|(f, why)| {
+        // (One of this game says who is in; another, which game it is.)
+        let value = if f.game == game.id { format!("{} of {}", f.players, f.max) } else { game_title(&f.game) };
+        let row = Row::link(&host_row(f.addr), &format!("{}'s game", f.name), &value);
+        Entry::Row(match why {
+            Some(why) => row.unavailable(why),
+            None => row,
+        })
+    });
+    let mut lead = match list.len() {
+        0 => {
+            "Looking for games on this network... You can also type the address shown on the host's screen.".to_string()
+        }
+        n if n > MOST_LISTED => {
+            format!("Found on this network, {MOST_LISTED} of {n}. Any other is joined by its address.")
+        }
+        _ => "Found on this network. You can also type the address shown on the host's screen.".to_string(),
+    };
+    if let Some(note) = note {
+        lead = format!("{note}\n\n{lead}");
+    }
+    let address = Row::text("address", "Address", addr).keyboard(ADDRESS);
+    side(game.title, JOIN, lead, vec![hosts.collect(), vec![Entry::Row(address)], vec![your_name(name)]])
+}
+
+/// Joining: how it stands, and who is in.
+fn joining(game: &str, status: &str, names: &[String]) -> Screen {
+    let rows = names.iter().enumerate();
+    let rows = rows.map(|(i, n)| Entry::Row(Row::info(&format!("player{i}"), n, if i == 0 { "host" } else { "" })));
+    side(game, JOIN, status.to_string(), vec![rows.collect()])
+}
+
+/// It could not be done; only Back is left.
+fn failed(game: &str, why: &str) -> Screen {
+    side(game, JOIN, why.to_string(), vec![vec![Entry::Row(Row::action("back", "Back", "", false))]])
+}
+
+const JOIN: &str = "Join a network game";
+
+/// Why `f` cannot be joined, if it cannot, in a row's few words. A host of
+/// another game of the player's can be: it is joined as that game.
+fn why_not(f: &Found, mine: &linknet::Mine, have: &dyn Fn(&str) -> bool) -> Option<String> {
+    let own = f.game == mine.game;
+    if !own && !have(&f.game) {
+        return Some(format!("You don't have {}", game_title(&f.game)));
+    }
+    if f.version != mine.version {
+        return Some(format!("Has reModel {}", f.version));
+    }
+    // (Another game's ROMs are compared once it is joined.)
+    let rom_hash = if own { mine.rom_hash } else { f.rom_hash.unwrap_or(mine.rom_hash) };
+    let why = linknet::blocker(f, &linknet::Mine { game: &f.game, version: mine.version, rom_hash }, have)?;
+    let mut letters = why.chars();
+    Some(letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect()))
+}
+
+/// The lobby: how to get in, who is in (the host's own name is changed here), Start.
 fn lobby(
     game: &str,
     names: &[String],
@@ -86,28 +165,23 @@ fn lobby(
     if let Some(note) = note {
         lead = format!("{note}\n\n{lead}");
     }
-    let mut how = vec![Entry::Row(Row::info("address", "Address", address))];
-    let players = names.iter().enumerate().map(|(i, name)| {
-        let value = match i.checked_sub(1) {
-            None => "you".to_string(),
-            Some(j) => trips.get(j).copied().flatten().map_or(String::new(), |r| format!("{r:.0} ms")),
-        };
-        Entry::Row(Row::info(&format!("player{i}"), name, &value))
-    });
-    how.extend(players);
+    let how = vec![Entry::Row(Row::info("address", "Address", address))];
+    // (The names are agreed once it starts.)
+    let you = match starting {
+        true => Entry::Row(Row::info("name", "Your name", own)),
+        false => your_name(own),
+    };
+    let mut players = vec![you];
+    players.extend(names.iter().enumerate().skip(1).map(|(i, name)| {
+        let trip = trips.get(i - 1).copied().flatten().map_or(String::new(), |r| format!("{r:.0} ms"));
+        Entry::Row(Row::info(&format!("player{i}"), name, &trip))
+    }));
     let count = format!("{} of {max}", names.len());
     let start = match starting {
         true => Row::info("starting", "Starting...", ""),
         false => Row::action("start", "Start the game", &count, false),
     };
-    let panel = SidePanel {
-        game: game.to_string(),
-        heading: "Host a network game".into(),
-        lead,
-        blocks: vec![how, vec![Entry::Row(start)]],
-        ..SidePanel::default()
-    };
-    Screen { layout: Layout::Side(panel), over: None }
+    side(game, "Host a network game", lead, vec![how, players, vec![Entry::Row(start)]])
 }
 
 fn play_of(game: &romset::Game) -> &'static romset::LinkPlay {
@@ -170,14 +244,13 @@ impl NetPage {
         let lan = linknet::lan_address().map_or_else(|| "this machine's address".to_string(), |i| i.to_string());
         NetPage {
             game,
-            focus: Focus::default(),
             cfg,
             state: NetState::Host { host: Box::new(host), lan, starting: false },
             auto,
             note: None,
             free_play: false,
             net_delay: 0,
-            kit: lobby_kit(),
+            kit: kit_on("start"),
             pad_used: false,
             from_keys: false,
         }
@@ -194,14 +267,13 @@ impl NetPage {
         };
         NetPage {
             game,
-            focus: Focus::default(),
             cfg,
             state: NetState::Pick { discovery, browser, addr, list: Vec::new(), have },
             auto: 0,
             note: None,
             free_play: false,
             net_delay: 0,
-            kit: lobby_kit(),
+            kit: kit_on("address"),
             pad_used: false,
             from_keys: false,
         }
@@ -223,6 +295,7 @@ impl NetPage {
             Ok(join) => {
                 self.note = None;
                 self.state = NetState::Join { join: Box::new(join), status: "Connecting".into(), names: Vec::new() };
+                self.kit = Kit::default();
             }
             Err(e) => self.note = Some(e),
         }
@@ -236,6 +309,11 @@ impl NetPage {
         }
     }
 
+    /// The on-screen keyboard is up: the keys are its own.
+    pub fn keyboard_up(&self, ctx: &egui::Context) -> bool {
+        self.kit.keyboard_up(ctx)
+    }
+
     /// Leave the page: tell the others.
     pub fn close(&mut self) {
         match &mut self.state {
@@ -246,14 +324,10 @@ impl NetPage {
     }
 
     /// Draw the panel and carry the session on. True when the page should go.
-    pub fn paint(&mut self, ctx: &egui::Context, navs: &[Nav], show_focus: bool, actions: &mut Vec<Action>) -> bool {
+    pub fn paint(&mut self, ctx: &egui::Context, navs: &[Nav], actions: &mut Vec<Action>) -> bool {
         ctx.request_repaint_after(Duration::from_millis(40));
-        self.focus.show = show_focus;
-        let rest = self.focus.begin(navs);
-        let mut back = rest.iter().any(|n| matches!(n, Nav::Back));
         let play = play_of(self.game);
         let mut do_start = false;
-        let mut do_connect: Option<String> = None;
         let mut ready = None;
         let mut fail = None;
         match &mut self.state {
@@ -282,7 +356,7 @@ impl NetPage {
                 *list = linknet::merge(&[&md, &bc])
                     .into_iter()
                     .map(|f| {
-                        let why = linknet::blocker(&f, &mine, &have);
+                        let why = why_not(&f, &mine, &have);
                         (f, why)
                     })
                     .collect();
@@ -314,136 +388,78 @@ impl NetPage {
         if let Some(e) = fail {
             println!("net link play: could not join: {e}");
             self.state = NetState::Failed(e);
+            self.kit = kit_on("back");
         }
         if let Some((session, params)) = ready {
             actions.push(Action::PlayNet { set: self.game.id.to_string(), session, params: Box::new(params) });
-            self.focus.end();
             return true;
         }
 
-        let hints = [(Chip::A, "Choose"), (Chip::B, "Back"), (Chip::Key("Esc"), "Close")];
-        let heading = match &self.state {
-            NetState::Host { .. } => "",
-            NetState::Pick { .. } | NetState::Join { .. } | NetState::Failed(_) => "Join a network game",
-        };
-        let spec = menu::PanelSpec { game: self.game.title, heading, back: true, extra_h: 0.0 };
-        if let NetState::Host { host, lan, starting } = &self.state {
-            let names = host.names();
-            let trips: Vec<Option<f32>> = host.joiners().iter().map(|j| j.1).collect();
-            let port = host.local_addr().port();
-            let screen = lobby(
-                self.game.title,
-                &names,
-                &trips,
-                (&format!("{lan}:{port}"), port),
-                self.cfg.max_hosts,
-                *starting,
-                self.note.as_deref(),
-            );
-            self.kit.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
-            let pad: Vec<(Nav, bool)> = navs.iter().map(|&n| (n, false)).collect();
-            let input = Input { pad: &pad, from_keys: self.from_keys, ..Input::default() };
-            back = false;
-            for event in self.kit.show(ctx, &screen, &input).events {
-                match event {
-                    Event::Back | Event::Close => back = true,
-                    Event::Activate(id) if id == "start" => {
-                        if names.len() < 2 {
-                            self.note = Some("Wait for another player to join first.".into());
-                        } else {
-                            do_start = true;
-                        }
-                    }
-                    _ => {}
-                }
+        let screen = match &self.state {
+            NetState::Host { host, lan, starting } => {
+                let trips: Vec<Option<f32>> = host.joiners().iter().map(|j| j.1).collect();
+                let port = host.local_addr().port();
+                lobby(
+                    self.game.title,
+                    &host.names(),
+                    &trips,
+                    (&format!("{lan}:{port}"), port),
+                    self.cfg.max_hosts,
+                    *starting,
+                    self.note.as_deref(),
+                )
             }
-        }
-        let NetPage { focus, state, note, .. } = self;
-        let hosting = matches!(state, NetState::Host { .. });
-        let mut found_pick: Option<String> = None;
-        let mut state_back = false;
-        back |= !hosting
-            && menu::side_panel(ctx, &spec, &hints, |ui, reg| {
-                let s = theme::scale(ui.ctx());
-                ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(24.0 * s, 0.0))), |ui| {
-                    ui.add_space(12.0 * s);
-                    let dim = |t: String| egui::RichText::new(t).size(15.0 * s).color(crate::look::pal().text_2);
-                    match state {
-                        // (Drawn by the kit, above.)
-                        NetState::Host { .. } => {}
-                        NetState::Pick { addr, list, .. } => {
-                            ui.label(dim("The host's address, shown on its screen:".into()));
-                            ui.add_space(6.0 * s);
-                            let edit = egui::TextEdit::singleline(addr)
-                                .hint_text("192.168.1.20:47890")
-                                .desired_width(f32::INFINITY)
-                                .font(egui::FontId::new(18.0 * s, egui::FontFamily::Proportional));
-                            let r = ui.add(edit);
-                            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                            ui.add_space(8.0 * s);
-                            if focus.menu_row(ui, "Connect", "") || enter {
-                                do_connect = Some(addr.clone());
-                            }
-                            ui.add_space(14.0 * s);
-                            ui.label(dim(if list.is_empty() {
-                                "Looking for hosts on this network...".to_string()
-                            } else if list.len() > MOST_LISTED {
-                                // (Any other is joined by its address, above.)
-                                format!("Found on this network, {MOST_LISTED} of {}:", list.len())
-                            } else {
-                                "Found on this network:".to_string()
-                            }));
-                            for (f, why) in list.iter().take(MOST_LISTED) {
-                                let title = format!("{} · {}", f.name, game_title(&f.game));
-                                let sub = match why {
-                                    Some(w) => format!("Can't join: {w}"),
-                                    None => format!("{} of {} players · {}", f.players, f.max, f.addr),
-                                };
-                                ui.add_enabled_ui(why.is_none(), |ui| {
-                                    if focus.menu_row2(ui, f.addr, &title, &sub) {
-                                        found_pick = Some(f.addr.to_string());
-                                    }
-                                });
-                            }
-                        }
-                        NetState::Join { status, names, .. } => {
-                            ui.label(dim(status.clone()));
-                            if !names.is_empty() {
-                                ui.add_space(8.0 * s);
-                                for (i, n) in names.iter().enumerate() {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{}. {n}{}",
-                                            i + 1,
-                                            if i == 0 { "  (host)" } else { "" }
-                                        ))
-                                        .size(15.0 * s)
-                                        .color(crate::look::pal().text),
-                                    );
-                                }
-                            }
-                        }
-                        NetState::Failed(e) => {
-                            ui.label(egui::RichText::new(e.clone()).size(16.0 * s).color(crate::look::pal().yellow));
-                            ui.add_space(12.0 * s);
-                            if focus.menu_row(ui, "Back", "") {
-                                state_back = true;
-                            }
-                        }
+            NetState::Pick { addr, list, .. } => choosing(self.game, list, addr, &self.cfg.name, self.note.as_deref()),
+            NetState::Join { status, names, .. } => joining(self.game.title, status, names),
+            NetState::Failed(why) => failed(self.game.title, why),
+        };
+        self.kit.set_source(if self.pad_used { Source::Pad } else { Source::Keys });
+        let pad: Vec<(Nav, bool)> = navs.iter().map(|&n| (n, false)).collect();
+        let input = Input { pad: &pad, from_keys: self.from_keys, ..Input::default() };
+        let mut back = false;
+        for event in self.kit.show(ctx, &screen, &input).events {
+            match event {
+                Event::Back | Event::Close => back = true,
+                Event::Activate(id) if id == "back" => back = true,
+                Event::Set(id, Value::Text(name)) if id == "name" => {
+                    self.cfg.name = linknet::name_or_default(&name);
+                    if let NetState::Host { host, .. } = &mut self.state {
+                        host.set_name(&self.cfg.name);
                     }
-                    if let Some(n) = note.as_ref() {
-                        ui.add_space(8.0 * s);
-                        ui.label(egui::RichText::new(n.clone()).size(14.0 * s).color(crate::look::pal().yellow));
+                    actions.push(Action::SetPlayerName(self.cfg.name.clone()));
+                }
+                // Typed, it is joined.
+                Event::Set(id, Value::Text(text)) if id == "address" => {
+                    if let NetState::Pick { addr, .. } = &mut self.state {
+                        addr.clone_from(&text);
                     }
-                });
-                false
-            });
-        self.focus.end();
-        if let Some(a) = found_pick {
-            do_connect = Some(a);
-        }
-        if let Some(t) = do_connect {
-            self.connect(&t);
+                    self.note = None;
+                    if !text.trim().is_empty() {
+                        self.connect(&text);
+                    }
+                }
+                Event::Activate(id) if id == "start" => match &self.state {
+                    NetState::Host { host, .. } if host.players() < 2 => {
+                        self.note = Some("Wait for another player to join first.".into());
+                    }
+                    _ => do_start = true,
+                },
+                Event::Activate(id) => {
+                    let NetState::Pick { list, .. } = &self.state else { continue };
+                    let Some((f, _)) = list.iter().find(|(f, why)| why.is_none() && host_row(f.addr) == id) else {
+                        continue;
+                    };
+                    let (set, addr) = (f.game.clone(), f.addr.to_string());
+                    if set == self.game.id {
+                        self.connect(&addr);
+                    } else {
+                        // Another game or version: this page goes, for one of that game.
+                        actions.push(Action::NetJoinAt { set, addr });
+                        return true;
+                    }
+                }
+                _ => {}
+            }
         }
         if do_start {
             if let NetState::Host { host, starting, .. } = &mut self.state {
@@ -460,10 +476,10 @@ impl NetPage {
                 }
             }
         }
-        if (back || state_back) && !matches!(self.state, NetState::Failed(_)) {
+        if back && !matches!(self.state, NetState::Failed(_)) {
             self.close();
         }
-        back || state_back
+        back
     }
 }
 
@@ -480,5 +496,67 @@ mod tests {
         assert!(panel.lead.contains("UDP port 47890"));
         let said = format!("{panel:?}");
         assert!(!said.contains("master") && !said.contains("delay") && said.contains("23 ms"), "{said}");
+    }
+
+    fn found(game: &str, n: u8) -> Found {
+        Found {
+            addr: SocketAddr::from(([192, 168, 1, n], 47890)),
+            game: game.into(),
+            name: "W".repeat(linknet::MAX_NAME),
+            players: 1,
+            max: 8,
+            version: "1".into(),
+            rom_hash: Some(7),
+            delay: 2,
+            lobby: linknet::Lobby::Open,
+            addrs: Vec::new(),
+            mdns: true,
+            broadcast: false,
+        }
+    }
+
+    #[test]
+    fn a_host_of_another_game_of_mine_can_be_joined_and_the_rest_say_why_not() {
+        let mine = linknet::Mine { game: "daytona", version: "1", rom_hash: 7 };
+        let have = |g: &str| ["daytona", "daytonase"].contains(&g);
+        assert_eq!(why_not(&found("daytona", 1), &mine, &have), None);
+        assert_eq!(why_not(&Found { rom_hash: Some(9), ..found("daytonase", 1) }, &mine, &have), None);
+        let why = |f: Found| why_not(&f, &mine, &have).unwrap();
+        assert_eq!(why(found("overrev", 1)), "You don't have Over Rev");
+        assert_eq!(why(Found { rom_hash: Some(9), ..found("daytona", 1) }), "Different ROMs");
+        assert_eq!(why(Found { version: "0.9".into(), ..found("daytona", 1) }), "Has reModel 0.9");
+        assert_eq!(why(Found { players: 8, ..found("daytonase", 1) }), "Full");
+    }
+
+    #[test]
+    fn the_join_panels_keep_the_kit_s_limits_and_take_a_pad_s_typing() {
+        let game = romset::games::find("daytona").unwrap();
+        let list: Vec<_> = (1..12).map(|n| (found("daytona", n), (n == 2).then(|| "Full".to_string()))).collect();
+        let screens = [
+            choosing(game, &list, "", "Sam", Some("No such address: x")),
+            choosing(game, &[], "", "Sam", None),
+            joining(game.title, "Connecting", &["Sam".into(), "Kim".into()]),
+            failed(game.title, "The host refused."),
+        ];
+        assert_eq!(crate::kit::limits::problems(&screens, &["name", "address"]), Vec::<String>::new());
+        let Layout::Side(panel) = &screens[0].layout else { panic!() };
+        let rows: Vec<&Row> =
+            panel.blocks.iter().flatten().filter_map(|e| if let Entry::Row(r) = e { Some(r) } else { None }).collect();
+        assert_eq!(rows.iter().filter(|r| r.id.starts_with("host ")).count(), MOST_LISTED);
+        for id in ["address", "name"] {
+            assert!(rows.iter().any(|r| r.id == id && r.keyboard > 0), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_host_s_name_can_be_changed_until_it_starts() {
+        let names = vec!["Sam".to_string()];
+        let editable = |starting| {
+            let screen = lobby("Daytona USA", &names, &[], ("10.0.0.2:47890", 47890), 2, starting, None);
+            let Layout::Side(panel) = screen.layout else { panic!() };
+            let rows = panel.blocks.into_iter().flatten();
+            rows.filter(|e| matches!(e, Entry::Row(r) if r.id == "name" && r.keyboard == linknet::MAX_NAME)).count()
+        };
+        assert_eq!((editable(false), editable(true)), (1, 0));
     }
 }

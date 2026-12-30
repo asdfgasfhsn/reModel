@@ -29,6 +29,17 @@ but no window and no ROM.
 `Layout::Under` is no page: the caller draws what is there and the kit lays
 only its overlay and hint bar over it (the launcher's "Quit reModel?").
 
+Steps judged on what is behind them (the first look) set `Steps::behind`: no
+ground, header or columns, but a panel along the foot with the step names, the
+prompt, the lead (two lines at 4:3), a `StepBlock::Choice` and pointer-only
+buttons at the right, over a picture that fills the window
+(`Behind::picture`, or whatever the caller drew) with `Behind::busy` said in
+the middle while there is none. `StepBlock::Choice` is a Switch or Stepper row
+drawn with its two or three choices side by side: left and right or a click
+change it, A follows it (`Activate`), and `Row::accept_hint` names that in the
+hint bar. `StepBack::Skip` is for steps nobody has to take.
+LB, RB and a click on a step's name go to it (`Section`), stopping at the ends.
+
 A step that a press on any gamepad answers sets `Steps::answers`: no pad moves
 the page (the caller takes their presses), B held is Back, and the hint bar
 says so. `Steps::warn` puts the attention mark before the lead.
@@ -52,7 +63,7 @@ that can never apply to the game; show one that could as unavailable.
 
 ## Parts
 
-Section tabs, sub-tabs, group heading, preset cards, detail panel, live
+Section tabs, sub-tabs, group heading, detail panel, live
 meter, device card, hint bar, key cap, button, attention mark, toast, overlay
 list, question, slot card, text block, busy, step header, dock cell, dock bar,
 dock chip, progress bar (`Progress`, on the start page: for work whose end is
@@ -88,7 +99,7 @@ keys of its own then.
 
 - A group holds 1 to 6 rows; a page or sub-tab at most 12 rows in 4 groups.
   A tab of game inputs is the exception: one row per input.
-- Preset cards come first; the rows they set go one level down.
+- A row that sets others (Picture style) comes first; the rows it sets go one level down.
 - A sub-page only past 12 rows, or for tuning most players never open. One
   level only.
 - A Page with no sections is a chooser: the heading stays at 4:3. The folder
@@ -205,7 +216,7 @@ next `Screen` says so.
 
 | Event | When |
 |---|---|
-| `Set(id, value)` | a row or preset set changed: `Index` of its choice, `Number`, or `Text` |
+| `Set(id, value)` | a row changed: `Index` of its choice, `Number`, or `Text` |
 | `Activate(id)` | a Link followed, or an action confirmed |
 | `Listen(id)`, `CancelListen(id)` | a Binding wants an input; the wait was cancelled or ran out |
 | `Option(id, i)` | a Binding's option |
@@ -225,7 +236,9 @@ next `Screen` says so.
 
 - A List and a Binding open their own overlay. For search, set
   `Screen::over` to `Over::List`, or `Over::Question` for a destructive
-  action, until you get `Close` or act on a choice. A row inside a list can
+  action, until you get `Close` or act on a choice. A `Question` with
+  `close`, a second paragraph, is a welcome instead (the first look's): a
+  wider box, and Back says what its other button does. A row inside a list can
   only be a Switch, a Stepper or a Slider (`OverRow`). A list starts on its
   ticked choice, else its first; `List::start` names another (the safe one of
   a question). Search keeps its words
@@ -300,10 +313,10 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 ## The Esc panel
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
-Save slots; Photo mode, Volume, Game settings; Settings, Back to games: nine
-rows (ten with a wheel's force), 4 apart so the focus ring stays off their
-text. Save slots is a page of the same panel. A side panel may hold up to 13
-rows.
+Save slots; Photo mode, Volume, Game settings; Settings, Help, Back to games,
+Quit: eleven rows (twelve with a wheel's force), 4 apart so the focus ring
+stays off their text. Save slots and Help are pages of the same panel. Quit
+asks over it. A side panel may hold up to 13 rows.
 
 - Volume is the settings' own row, borrowed, so it changes the same way in
   both places.

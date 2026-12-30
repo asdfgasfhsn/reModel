@@ -1,10 +1,10 @@
-//! The Esc menu on the kit's side panel, and its short page, Save slots
-//! (and the rows of Game settings' Cheats chapter).
+//! The Esc menu on the kit's side panel, and its short pages, Save slots and
+//! Help (and the rows of Game settings' Cheats chapter).
 
 use super::{sound, Cx, Did, Keys, Out, Target, Wired};
 use crate::kit::spec::{BackTo, Control, Entry, List, ListItem, Over, Row, Scope, SidePanel, Slot};
 use crate::kit::Value;
-use crate::menu::{Action, SLOTS};
+use crate::menu::{self, Action, SLOTS};
 use crate::saves::{self, SlotInfo};
 
 /// The kit's picture handles for the slots' thumbnails start here.
@@ -13,11 +13,16 @@ pub(super) const SLOT_PICTURE: u64 = 10;
 pub(super) const RESUME: &str = "resume";
 /// The row to photo mode.
 pub(crate) const PHOTO: &str = "photo";
+/// The row to Help, and Help's row to the game's Controls.
+pub(super) const HELP: &str = "help";
+pub(super) const CONTROLS: &str = "help-controls";
+/// The panel's last row, which asks "Quit reModel?".
+pub(super) const QUIT: &str = "quit";
 /// The row to Settings.
 pub(super) const SYSTEM: &str = "remodel-settings";
 
-/// "Quit reModel?", over the launcher. Focus starts on Stay, so B twice never
-/// quits.
+/// "Quit reModel?", over the launcher or the panel. Focus starts on Stay, so B
+/// twice never quits.
 pub(super) fn quit_list() -> Over {
     let items = vec![ListItem::choice("Quit", "", false), ListItem::choice("Stay", "", false)];
     let list = List { title: "Quit reModel?".into(), items, start: Some(1), ..List::default() };
@@ -30,6 +35,7 @@ pub enum Panel {
     #[default]
     Esc,
     Slots,
+    Help,
 }
 
 /// What the panel says besides what the view does.
@@ -125,9 +131,6 @@ fn borrowed(cx: &Cx, out: &mut Out, build: fn(&Cx, &mut Out), ids: &[&str]) -> V
         _ => None,
     });
     let Some(mut row) = found else { return Vec::new() };
-    if let Control::Presets { cards, at } = &row.control {
-        row.control = Control::Stepper { choices: cards.iter().map(|c| c.title.clone()).collect(), at: *at };
-    }
     (row.scope, row.changed) = (Scope::None, None);
     let id = row.id.clone();
     if let Some(w) = from.wired.into_iter().find(|w| w.id == id) {
@@ -140,15 +143,18 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
     let view = cx.view;
     let used = view.saves.iter().flatten().count();
     let key = |name: &'static str| if facts.keys { name } else { "" };
-    let top = vec![
-        act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume),
-        act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)),
-        match view.saves.first().is_some_and(Option::is_some) {
+    let mut top = vec![act(out, Row::action(RESUME, "Resume", key("Esc"), false), || Action::Resume)];
+    if view.running {
+        // (A network game keeps none.)
+        top.push(Entry::Row(Row::action("qsave", "Save states", "", false).unavailable("Not in a network game")));
+    } else {
+        top.push(act(out, Row::action("qsave", "Quick save", key("F5"), false), || Action::Save(0)));
+        top.push(match view.saves.first().is_some_and(Option::is_some) {
             true => act(out, Row::action("qload", "Quick load", key("F9"), false), || Action::Load(0)),
             false => Entry::Row(Row::action("qload", "Quick load", key("F9"), false).unavailable("None yet")),
-        },
-        to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots),
-    ];
+        });
+        top.push(to(out, Row::link("slots", "Save slots", &format!("{used} used")), Panel::Slots));
+    }
     let mut middle = Vec::new();
     // Not in link play (one machine's picture) or a network game (the others
     // would wait).
@@ -180,7 +186,14 @@ fn main_blocks(cx: &Cx, facts: &Facts, out: &mut Out) -> Vec<Vec<Entry>> {
         act: Box::new(|t: &mut Target, did: &Did| t.system |= matches!(did, Did::Activate)),
     });
     let games = act(out, Row::action("games", "Back to games", "", false), || Action::Games);
-    vec![top, middle, vec![Entry::Row(settings), games]]
+    let help = to(out, Row::link(HELP, "Help", ""), Panel::Help);
+    out.wired.push(Wired {
+        id: QUIT.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.quit |= matches!(did, Did::Activate)),
+    });
+    let quit = Entry::Row(Row::action(QUIT, "Quit", "", false));
+    vec![top, middle, vec![Entry::Row(settings), help, games, quit]]
 }
 
 fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
@@ -195,6 +208,22 @@ fn slots(cx: &Cx, facts: &Facts) -> Vec<Vec<Entry>> {
         })
     });
     vec![cards.collect()]
+}
+
+/// What a player who is stuck is after: the report, the keys, and the version
+/// to name. (Settings, System has the same for the launcher.)
+fn help(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
+    let report = out.goto(cx, Row::link("report", "Report a problem", ""), menu::Page::Report);
+    let controls = Row::link(CONTROLS, "Controls", "");
+    out.wired.push(Wired {
+        id: CONTROLS.into(),
+        keys: &[],
+        act: Box::new(|t: &mut Target, did: &Did| t.controls |= matches!(did, Did::Activate)),
+    });
+    // (The release, as at the panel's foot: a build's whole string is too long
+    // for the row, and the report has it.)
+    let version = Entry::Row(Row::info("version", "Version", release(remodel_version::VERSION)));
+    vec![vec![report, Entry::Row(controls)], vec![version]]
 }
 
 fn cheats(cx: &Cx, out: &mut Out) -> Vec<Vec<Entry>> {
@@ -234,6 +263,7 @@ pub(super) fn build(cx: &Cx, panel: Panel, facts: &Facts, out: &mut Out) -> Side
         // (A network game runs on underneath.)
         Panel::Esc => (if view.running { "Menu" } else { "Paused" }, main_blocks(cx, facts, out), ""),
         Panel::Slots => ("Save slots", slots(cx, facts), ""),
+        Panel::Help => ("Help", help(cx, out), ""),
     };
     SidePanel {
         game: super::title(view).unwrap_or("reModel").into(),

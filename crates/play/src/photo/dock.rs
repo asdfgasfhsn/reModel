@@ -191,7 +191,6 @@ impl Mode {
                 oldest: format!("−{:.1} s", self.live.saturating_sub(a) as f64 / model2::pacing::FPS),
                 at: (at.saturating_sub(a) as f32 / span).clamp(0.0, 1.0),
                 value: self.text(Row::Frame).1,
-                span: 5,
             };
             // The strip, and the button that saves the moment shown.
             let mut time = spec::Row::info(FRAME, "Time", "").help("The moment photographed.");

@@ -525,6 +525,13 @@ lag to hide). The FINISH sign flickers under temporal as the game draws it
 frames, or of the one that shows it):* the select screen's timer goes with the message
 box beside it. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (by running it, 21:9, `--hud edges`, every 5 frames of an attract run of 6,200
+frames and a coin-start run of 2,900):* the SEGA and title cards, "Board footcontroller",
+the course select, the caution and "How to make a trick" are white pages, and their sides
+are filled from their edges (`HUD_FLAT_SIDES`). The skater select was white to the sides
+already. The sliding text is on plane A and the pages' pictures on plane B, both
+high-priority, so a line moved off its place shows plane B there.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9 with
@@ -550,6 +557,8 @@ unchecked). No `SkySpec` needed.
 ## Wide views: lines of text with the HUD at the edges
 
 - *Confirmed (by running it, 16:9, `--hud edges`):* the attract text the game slides across the screen (`CREDIT      0`, `INSERT        COIN(S)`) has its words in different thirds at times, and each third's edge rule pulled them apart (frames 1500, 2700, 3240 and 4440 of an attract run; a coin-start run at 11880). Joining the cells of a text row (at most three blank cells between words, pieces at most three rows tall) moves a line as one piece by its centre; docs/play.md, "HUD at the edges". At frame 2520 the game draws `CREDIT 0` tight under `INSERT COIN(S)` (4:3 shows it so); the two lines are one piece four cell rows tall, which did not join the `0` beside it and left it alone in the right third. A tall piece now takes a word beside it across at most two blank cells, the word going by the tall piece's third, and `CREDIT 0` stays together (2026-12-12).
+- *Confirmed (by running it from the Novice tour's saved states, frames 12300 and 12600, 21:9, `--hud edges`):* on the Result screen `Total Score` went to the left edge, away from its number: four blank cells and another colour part them. It lies inside the panel of the rows above and has their colours, so it goes with the panel now (2026-12-29).
+- *Confirmed (same tour, frame 14400, 16:9 at 1080 lines):* the staff roll's black panel stopped a fraction of a pixel short of the right edge, and a line of the scene showed beside it. What goes to the right edge now covers the last column at every shape (2026-12-29).
 
 
 ## Surround signals

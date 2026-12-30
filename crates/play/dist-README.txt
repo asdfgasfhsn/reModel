@@ -61,8 +61,8 @@ the ROM folder, if it isn't the one above or the one chosen last.
     macOS             open -a reModel --args --game daytona
 
 A shortcut, menu entry or front-end entry for one game is that command.
-To leave, choose Quit reModel, the last row of the Esc menu (Start and
-Select together on a pad). For a Steam Deck, a Steam entry per game:
+To leave, open the menu (Esc, or Start and Select together on a pad)
+and choose its last row. For a Steam Deck, a Steam entry per game:
 https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
 Picture too bright or too dark
@@ -78,13 +78,13 @@ to every game; from a game's menu, to that game. For one run:
 Operator (test) menu
 --------------------
 The cabinet's test menu: coins, difficulty, free play, records. Choose
-Operator menu in Settings > Game, or press Select + X twice on a pad, or
+Test menu on the Cabinet page of Game settings, or press Select + X twice on a pad, or
 press F2 (the cabinet's Test switch) in the attract screens. A bar along
 the bottom says how to move in it: on a pad d-pad down is Next, A is
 Choose, B is Done; on the keyboard F1 (Service), F2 (Test), Esc. What is
 changed there is kept between sessions. Leave the gun calibration, link
 and cabinet settings alone: a changed link setting can stop a game
-starting on its own. Factory settings (Settings > Game; it asks
+starting on its own. Factory settings (on the same page; it asks
 first) puts a game's settings and records back to how it left the
 factory and restarts it; save slots and controls are kept.
 More: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#operator-test-menu
@@ -133,7 +133,7 @@ Over Rev:
                  wheel on the gear select screen)
     V            view (chase, cockpit, bumper)
 
-Super GT 24h (Model 2B: below full speed in races without recompiled code):
+Super GT 24h:
     C, Enter     coin, start
     arrows       Left/Right steer, Up gas (it also confirms on the
                  menus), Down brake
@@ -154,13 +154,12 @@ Behind Enemy Lines (mounted guns):
     Enter, 2     start player 1, player 2
     Space, X     fire, missile
 
-Dead or Alive (Model 2B: below full speed on this build):
+Dead or Alive:
     C, Enter     coin, start (2 starts player 2)
     arrows       stick (picks the character)
     Z, X, V      hold, punch (it also confirms), kick
 
-Indianapolis 500 (Model 2B: below full speed on this build; two coins
-a credit):
+Indianapolis 500 (two coins a credit):
     C, Enter     coin, start
     arrows       Left/Right steer, Up gas (it also confirms on the
                  menus), Down brake
@@ -215,18 +214,19 @@ Windows (or data beside the player in portable mode):
 
     play-settings.txt           settings, as key = value lines
     <set>/eeprom.bin            the game's EEPROM (settings, records)
-    <set>/io-settings.bin       operator-menu settings for daytona, vcop
-                                and desert (kept on the I/O board)
+    <set>/io-settings.bin       operator-menu settings for daytona and
+                                desert (kept on the I/O board)
     <set>/sram.bin              backup RAM: operator-menu settings for
-                                vcop2, vf2, fvipers, schamp, sfight,
+                                vcop, vcop2, vf2, fvipers, schamp, sfight,
                                 vstriker, von and sgt24h
     <set>/saves/*.save          save states (quick, slot1 ... slot4)
     play.log                    what the last session printed (play.prev.log
                                 the one before): send it with a bug report
 
-If something hangs or crashes, attach play.log and play.prev.log (where
-they are: docs/play.md, "Reporting a problem") to a report at
-https://github.com/asdfgasfhsn/reModel/issues.
+If something hangs or crashes, choose Help, Report a problem in the Esc menu
+(from the launcher: Settings, System, Report a problem). It saves one zip to
+attach to a report at https://github.com/asdfgasfhsn/reModel/issues.
+If the player can't get that far, attach play.log and play.prev.log.
 
 Needs a GPU with Vulkan, Metal (macOS) or Direct3D 12 (Windows) drivers
 and a sound device.
@@ -246,5 +246,5 @@ On Windows, SmartScreen may ask: More info, then Run anyway.
 Licence
 -------
 reModel is MIT licensed (LICENSE). THIRD-PARTY-NOTICES.txt lists the
-crates built into remodel-play and their licences. Game software and data
+crates and fonts built into remodel-play and their licences. Game software and data
 remain the property of their respective owners.

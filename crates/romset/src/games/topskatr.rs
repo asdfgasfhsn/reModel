@@ -13,7 +13,8 @@ pub static TOPSKATR: Game = Game {
     kind: crate::Kind::Sports,
     cabinet: crate::Cabinet::RideOn,
     board: Board::Model2C,
-    attract_frame: 1650,
+    // The attract demo: a skater up close, just before the skating.
+    attract_frame: 1600,
     // Named moments of a coin-start run (frame numbers are the machine's own; `remodel scene verify` checks them).
     scenes: &[
         Scene { name: "coin-up", title: "Credit in, press start", input: "coin-start", frame: 1200, tags: &["menu"] },
@@ -45,7 +46,8 @@ pub static TOPSKATR: Game = Game {
     // Window 4 holds the speed gauge and the time-limit ring (confirmed with
     // REMODEL_PROBE); the course is window 2 and the sky window 0.
     hud_windows: &[4],
-    hud_element_windows: &[],
+    // Its titles and select screens are white pages.
+    hud_element_windows: &[crate::HUD_FLAT_SIDES],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

@@ -21,7 +21,7 @@ another one is added in the code, as below.
 | Part shapes | `crates/play/src/kit/` |
 | Ground | `crates/play/src/backdrop.wgsl`, `backdrop.rs` |
 | Motion | `kit/motion.rs`, and where each movement is drawn |
-| Bezels | `crates/play/src/ink_bezel.rs` |
+| Bezels | `stand_in` in `crates/play/src/bezel_frame.rs`, art in `assets/bezels/frames/` |
 
 To add one: a `look.txt` and its posters, a variant in `look::Look`, and then
 only as many of the other parts as differ. A look with other inks and nothing
@@ -150,11 +150,10 @@ the lit floor does.
 
 ## 8. Bezels
 
-Three inks draws its frames in code (`ink_bezel.rs`): side art in the look's
-inks for each kind of game, mirrored and anchored to the picture's edge, with
-no live lighting. The art is 16:10 round a 4:3 window, and a side panel carries
-it past 21:9. A player's own pick or file still wins; a look without frames
-keeps the default ones. The frame format is in `docs/bezels-reference.md`.
+A look has one frame, for the games with none of their own or their kind's:
+`remodel` in the usual look, `sunburst` in Three inks. Games with a frame keep it
+in every look, and a player's pick or file wins. The frame format is in
+`docs/bezels-reference.md`.
 
 ## 9. Posters and titles
 

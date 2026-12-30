@@ -308,14 +308,20 @@ impl Word {
     /// Its value now, None if outside the game's memory or not a number.
     pub fn read(&self, port: &dyn SignalPort) -> Option<f64> {
         let b = port.signal_ram(self.addr, self.width)?;
+        // The word's bytes least significant first, whichever way the board keeps them.
+        let mut le = [0u8; 4];
+        le[..self.width].copy_from_slice(b.get(..self.width)?);
+        if port.big_endian() {
+            le[..self.width].reverse();
+        }
         let v = match (self.width, self.kind) {
-            (4, Kind::Float) => f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
-            (1, Kind::Signed) => b[0] as i8 as f64,
-            (2, Kind::Signed) => i16::from_le_bytes([b[0], b[1]]) as f64,
-            (4, Kind::Signed) => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
-            (1, _) => b[0] as f64,
-            (2, _) => u16::from_le_bytes([b[0], b[1]]) as f64,
-            _ => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
+            (4, Kind::Float) => f32::from_le_bytes(le) as f64,
+            (1, Kind::Signed) => le[0] as i8 as f64,
+            (2, Kind::Signed) => i16::from_le_bytes([le[0], le[1]]) as f64,
+            (4, Kind::Signed) => i32::from_le_bytes(le) as f64,
+            (1, _) => le[0] as f64,
+            (2, _) => u16::from_le_bytes([le[0], le[1]]) as f64,
+            _ => u32::from_le_bytes(le) as f64,
         };
         v.is_finite().then_some(v)
     }
@@ -739,9 +745,8 @@ impl Table {
             }
         }
         out.events = self.events.iter().fold(0, |m, i| m | 1 << i);
-        let regs = port.signal_outputs();
         for d in &self.lamps {
-            out.outputs[d.which] = regs.get(d.reg).map(|r| (r & d.mask != 0) as u8 as f32);
+            out.outputs[d.which] = port.signal_output(d.reg).map(|r| (r & d.mask != 0) as u8 as f32);
         }
         out
     }
@@ -762,8 +767,8 @@ mod tests {
             let o = addr.checked_sub(0x500000)? as usize;
             self.ram.get(o..o + len)
         }
-        fn signal_outputs(&self) -> &[u8] {
-            &self.regs
+        fn signal_output(&self, reg: usize) -> Option<u8> {
+            self.regs.get(reg).copied()
         }
         fn signal_controls(&self) -> crate::signal_port::ControlSignals {
             Default::default()
@@ -772,6 +777,56 @@ mod tests {
 
     fn fake() -> Fake {
         Fake { ram: vec![0; 64], regs: vec![0; 16] }
+    }
+
+    /// The same machine on a board whose memory is big-endian.
+    struct BigEndian(Fake);
+
+    impl SignalPort for BigEndian {
+        fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]> {
+            self.0.signal_ram(addr, len)
+        }
+        fn signal_output(&self, reg: usize) -> Option<u8> {
+            self.0.signal_output(reg)
+        }
+        fn signal_controls(&self) -> crate::signal_port::ControlSignals {
+            Default::default()
+        }
+        fn big_endian(&self) -> bool {
+            true
+        }
+    }
+
+    /// A port says little-endian unless it says otherwise; a big-endian
+    /// port's words read most significant byte first, at every width and kind.
+    #[test]
+    fn a_big_endian_port_reads_its_words_most_significant_byte_first() {
+        let mut f = fake();
+        f.ram[0..2].copy_from_slice(&0x0109u16.to_be_bytes());
+        f.ram[4..8].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+        f.ram[8..12].copy_from_slice(&25.5f32.to_be_bytes());
+        f.ram[12..14].copy_from_slice(&(-2i16).to_be_bytes());
+        f.ram[16] = 0xfe;
+        let w = |addr: u32, width, kind| Word { addr: 0x500000 + addr, width, kind };
+        assert!(!f.big_endian());
+        // Little-endian, as the fake is: the bytes the other way round.
+        assert_eq!(w(0, 2, Kind::Unsigned).read(&f), Some(0x0901 as f64));
+        assert_eq!(w(4, 4, Kind::Unsigned).read(&f), Some(0x7856_3412u32 as f64));
+        let b = BigEndian(f);
+        assert_eq!(w(0, 2, Kind::Unsigned).read(&b), Some(0x0109 as f64));
+        assert_eq!(w(4, 4, Kind::Unsigned).read(&b), Some(0x1234_5678u32 as f64));
+        assert_eq!(w(4, 4, Kind::Signed).read(&b), Some(0x1234_5678 as f64));
+        assert_eq!(w(8, 4, Kind::Float).read(&b), Some(25.5));
+        assert_eq!(w(12, 2, Kind::Signed).read(&b), Some(-2.0));
+        // A byte reads the same either way.
+        assert_eq!(w(16, 1, Kind::Unsigned).read(&b), Some(254.0));
+        assert_eq!(w(16, 1, Kind::Signed).read(&b), Some(-2.0));
+        // A table reads through the port: 265 km/h on the big-endian board,
+        // 0x0901 (past the top, clamped) when the same bytes read little-endian.
+        let t = parse("game.speed|0x500000:w|330|km/h\n").unwrap();
+        let speed = t.read(&b).levels[LEVELS.iter().position(|l| *l == "game.speed").unwrap()];
+        assert_eq!(speed, Some(265.0 / 330.0));
+        assert_eq!(level(&t, &b.0, "game.speed"), Some(1.0));
     }
 
     fn set16(f: &mut Fake, at: usize, v: u16) {
@@ -824,6 +879,22 @@ mod tests {
         }
     }
 
+    /// The versions whose own addresses are still to be found: their bezels
+    /// follow the controls (docs/bezels-reference.md, "Versions of a game").
+    const NO_TABLE: [&str; 5] = ["daytonagtx", "daytonam", "dyndek2b", "dynmcopb", "dynmcopc"];
+
+    /// A version either has a table or is known to lack one, so that a bezel
+    /// never stops reacting to the game unnoticed.
+    #[test]
+    fn every_version_has_a_table_or_is_listed_without_one() {
+        for v in crate::variants::all() {
+            let g = crate::games::find(v.id).unwrap();
+            let text = crate::games::signals_text(&crate::scopes::GameKey::of(g));
+            assert_eq!(text.is_empty(), NO_TABLE.contains(&v.id), "{}", v.id);
+            assert_eq!(parse(text).unwrap().provided().is_empty(), text.is_empty(), "{}", v.id);
+        }
+    }
+
     /// Every game's shipped table parses and says where it was found.
     #[test]
     fn shipped_tables_parse() {
@@ -832,7 +903,8 @@ mod tests {
             (0x20_0000..=0x24_0000).contains(&(w.addr as usize)) && end <= 0x24_0000
                 || (0x50_0000..=0x60_0000).contains(&(w.addr as usize)) && end <= 0x60_0000
         };
-        for g in crate::games::ALL {
+        let versions = crate::variants::all().iter().map(|v| crate::games::find(v.id).unwrap());
+        for g in crate::games::ALL.iter().copied().chain(versions) {
             let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g)))
                 .unwrap_or_else(|e| panic!("{}: {e}", g.id));
             // Every word a table reads (a level's, its `over` maximum or `field` word, a gate's) is in the two work RAMs a game keeps its variables in.
@@ -1357,8 +1429,8 @@ mod tests {
                 let o = addr.checked_sub(0x500000)? as usize;
                 self.0.get(o..o + len)
             }
-            fn signal_outputs(&self) -> &[u8] {
-                &[]
+            fn signal_output(&self, _reg: usize) -> Option<u8> {
+                None
             }
             fn signal_controls(&self) -> crate::signal_port::ControlSignals {
                 Default::default()
