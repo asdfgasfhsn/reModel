@@ -433,7 +433,7 @@ pub fn player_bindings(base: &Bindings, player: usize) -> Bindings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::players::wiring::{self, PadEv};
     use crate::players::PadKey;
@@ -714,13 +714,13 @@ mod tests {
     }
 
     /// What the game reads: its digital ports and its analog channels.
-    type Read = (Vec<u8>, Vec<u8>);
+    pub(super) type Read = (Vec<u8>, Vec<u8>);
 
     fn read(bus: &model2::bus::Model2Bus) -> Read {
         (bus.inputs.to_vec(), bus.analog.to_vec())
     }
 
-    struct Table {
+    pub(super) struct Table {
         cab: Cabinet<usize>,
         who: Players<usize>,
         hub: PadHub<usize>,
@@ -736,7 +736,7 @@ mod tests {
     }
 
     impl Table {
-        fn new(id: &str) -> Table {
+        pub(super) fn new(id: &str) -> Table {
             let game = romset::games::find(id).unwrap();
             let bus = bus_of(game);
             let base = Bindings::defaults(bus.controls);
@@ -769,7 +769,7 @@ mod tests {
             }
         }
 
-        fn say(&mut self, pad: usize, ev: PadEv) {
+        pub(super) fn say(&mut self, pad: usize, ev: PadEv) {
             let key = || {
                 let name = format!("pad{pad}");
                 (PadKey { name, uuid: "u".into(), serial: None, place: None }, String::new())
@@ -778,7 +778,7 @@ mod tests {
             wiring::seen(&mut self.who, pad, ev, false, key, &ctx, self.now);
         }
 
-        fn button(&mut self, pad: usize, b: Button, down: bool) {
+        pub(super) fn button(&mut self, pad: usize, b: Button, down: bool) {
             let (ev, said) = match down {
                 true => (crate::pad::Event::Pressed(b), PadEv::Down(b)),
                 false => (crate::pad::Event::Released(b), PadEv::Up(b)),
@@ -787,7 +787,7 @@ mod tests {
             self.say(pad, said);
         }
 
-        fn stick(&mut self, pad: usize, a: PadAxis, v: f32) {
+        pub(super) fn stick(&mut self, pad: usize, a: PadAxis, v: f32) {
             self.pads[pad][at(a)] = v;
             self.say(pad, PadEv::Axis(at(a) as u32, v));
         }
@@ -811,7 +811,7 @@ mod tests {
         }
 
         /// A game frame, time enough having passed for a push to count.
-        fn frame(&mut self) -> Read {
+        pub(super) fn frame(&mut self) -> Read {
             self.now += players::AXIS_HOLD * 2;
             let ctx = self.ctx();
             self.who.tick(&ctx, self.now);
@@ -1044,5 +1044,36 @@ mod tests {
         assert_eq!(t.bus.inputs.to_vec(), inputs);
         let romset::GunSource::Analog { x, y } = t.bus.controls.guns[0].source else { panic!("an analog gun") };
         assert_eq!([x, y].map(|c| t.bus.analog[c as usize]), [x, y].map(|c| analog[c as usize]));
+    }
+}
+#[cfg(test)]
+mod after_review {
+    use super::tests::Table;
+    use crate::players::wiring::PadEv;
+    use romset::PadAxis;
+
+    /// gilrs keeps the last state of a pad that has gone.
+    #[test]
+    fn r2_an_unplugged_pads_gas_does_not_stick() {
+        let mut t = Table::new("daytona");
+        let rest = t.frame();
+        t.stick(0, PadAxis::RightTrigger, 1.0);
+        t.frame();
+        assert_ne!(t.frame().1, rest.1);
+        t.say(0, PadEv::Gone);
+        t.button(1, gilrs::Button::C, true);
+        assert_eq!(t.frame().1, rest.1);
+    }
+
+    #[test]
+    fn r2_a_stick_that_aims_a_gun_never_holds() {
+        let mut t = Table::new("bel");
+        t.button(0, gilrs::Button::C, true);
+        t.stick(0, PadAxis::LeftStickX, 0.9);
+        t.frame();
+        t.button(1, gilrs::Button::C, true);
+        t.frame();
+        let at = t.frame();
+        assert_eq!(t.frame(), at, "the first pad's stick aims no more");
     }
 }

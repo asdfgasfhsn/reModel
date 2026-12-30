@@ -832,3 +832,233 @@ mod on_the_screen {
         assert_eq!(third, (true, Some(PlayersPressed::Player(1))));
     }
 }
+
+/// The second review's points, driven as the player drives them: the event
+/// wiring (`wiring`), the screen's `pad_press` and `tick`.
+mod as_the_player_does_it {
+    use super::*;
+    use crate::launcher::{PlayersGoes, PlayersPressed, PlayersScreen};
+    use crate::players::wiring::{on_screen, screen_tick, seen, PadEv};
+    use gilrs::Button;
+
+    struct Room {
+        m: Players<u32>,
+        s: PlayersScreen,
+        sh: Shoulders<u32>,
+        t: Instant,
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    impl Room {
+        fn new() -> Room {
+            let game = romset::games::find("vf2").unwrap();
+            let s = PlayersScreen::new(game, 2, false, PlayersGoes::Done, true);
+            Room { m: Players::default(), s, sh: Shoulders::default(), t: Instant::now() }
+        }
+
+        fn say(&mut self, id: u32, ev: PadEv, c: &Ctx<u32>, at: Instant) -> Vec<usize> {
+            let name = if id >= 10 { "b" } else { "a" };
+            let describe = || (key(name, u64::from(id)), String::new());
+            seen(&mut self.m, id, ev, false, describe, c, at)
+        }
+
+        fn plug(&mut self, id: u32, c: &Ctx<u32>) {
+            let t = self.t;
+            self.say(id, PadEv::Here, c, t);
+        }
+
+        /// A button with the Players screen open.
+        fn press_on_screen(&mut self, id: u32, b: Button, at: Instant) -> Option<PlayersPressed> {
+            let c = ctx(2);
+            self.say(id, PadEv::Down(b), &c, at);
+            on_screen(&mut self.s, &mut self.sh, &mut self.m, id, PadEv::Down(b), false, &c, at).1
+        }
+
+        /// What the screen's frame does at `at`.
+        fn frame(&mut self, at: Instant) {
+            screen_tick(&mut self.s, &mut self.sh, &mut self.m, &ctx(2), at);
+        }
+
+        fn join(&mut self, id: u32, at: Instant) -> Option<PlayersPressed> {
+            self.s.pad_press(id, presses::SHOULDERS, &mut self.m, &ctx(2), at)
+        }
+
+        /// Pads 1 and 2 are one controller seen twice, both player 1.
+        fn doubled(&mut self) -> Instant {
+            let c = ctx(2);
+            self.plug(1, &c);
+            self.plug(2, &c);
+            let t = self.t;
+            self.join(1, t);
+            self.join(2, t + 5 * MS);
+            t + 5 * MS
+        }
+
+        fn who(&self, c: &Ctx<u32>, ids: &[u32]) -> Vec<Option<usize>> {
+            ids.iter().map(|&i| self.m.plays(pad(i), c)).collect()
+        }
+    }
+
+    #[test]
+    fn r1_the_join_does_not_split_the_pair() {
+        let mut r = Room::new();
+        let t = r.doubled();
+        r.frame(t + 100 * MS);
+        r.m.tick(&ctx(2), t + 100 * MS);
+        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
+    }
+
+    #[test]
+    fn r1_play_never_splits_a_pair() {
+        let mut r = Room::new();
+        let t = r.doubled() + 1000 * MS;
+        r.say(2, PadEv::Down(Button::South), &ctx(2), t);
+        r.m.tick(&ctx(2), t + 500 * MS);
+        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
+    }
+
+    /// The echo is read a frame late, after a stall: it is still an echo.
+    #[test]
+    fn r1_a_stall_splits_nothing() {
+        let mut r = Room::new();
+        let t = r.doubled() + 1000 * MS;
+        r.press_on_screen(1, Button::South, t);
+        r.m.tick(&ctx(2), t + 500 * MS);
+        r.press_on_screen(2, Button::South, t + 3 * MS);
+        r.frame(t + 500 * MS);
+        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(0)]);
+    }
+
+    /// The one that pressed alone goes on being heard where it was.
+    #[test]
+    fn r1_the_one_that_pressed_keeps_its_place() {
+        let mut r = Room::new();
+        let t = r.doubled() + 1000 * MS;
+        r.press_on_screen(2, Button::South, t);
+        r.frame(t + 100 * MS);
+        r.m.tick(&ctx(2), t + 100 * MS);
+        assert_eq!(r.who(&ctx(2), &[2, 1]), [Some(0), Some(1)]);
+    }
+
+    /// An unplugged player's pad never takes a lost place over by a
+    /// reconnecting spare.
+    #[test]
+    fn r5_a_spare_that_comes_and_goes_takes_nothing() {
+        let (mut r, c) = (Room::new(), ctx(2));
+        r.plug(1, &c);
+        r.plug(2, &c);
+        let t = r.t;
+        r.join(1, t);
+        r.say(1, PadEv::Gone, &c, t);
+        r.say(2, PadEv::Gone, &c, t);
+        r.plug(2, &c);
+        assert_eq!(r.who(&c, &[2]), [None]);
+        assert_eq!(r.m.begin_game(&c), Some("a".to_string()));
+    }
+
+    /// Also one that left before the player's own did.
+    #[test]
+    fn r5_a_spare_gone_before_the_player_is_still_a_spare() {
+        let (mut r, c) = (Room::new(), ctx(2));
+        r.plug(1, &c);
+        r.plug(2, &c);
+        let t = r.t;
+        r.join(1, t);
+        r.say(2, PadEv::Gone, &c, t);
+        r.say(1, PadEv::Gone, &c, t);
+        r.plug(2, &c);
+        assert_eq!(r.who(&c, &[2]), [None]);
+    }
+
+    #[test]
+    fn r6_another_serial_number_is_another_controller() {
+        let (mut r, c) = (Room::new(), ctx(2));
+        let with = |serial, place| move || (PadKey { serial: Some(serial), ..key("a", place) }, String::new());
+        let t = r.t;
+        seen(&mut r.m, 1, PadEv::Here, false, with(10, 1), &c, t);
+        r.join(1, t);
+        r.say(1, PadEv::Gone, &c, t);
+        seen(&mut r.m, 2, PadEv::Here, false, with(20, 9), &c, t);
+        assert_eq!(r.who(&c, &[2]), [None]);
+    }
+
+    /// The launcher ticks the model as a one-player game while the screen
+    /// shows two players.
+    #[test]
+    fn r7_the_second_of_a_split_pair_is_not_dropped() {
+        let mut r = Room::new();
+        let t = r.doubled() + 1000 * MS;
+        r.press_on_screen(1, Button::South, t);
+        r.m.tick(&ctx(1), t + 100 * MS);
+        r.frame(t + 100 * MS);
+        assert_eq!(r.who(&ctx(2), &[1, 2]), [Some(0), Some(1)]);
+    }
+
+    /// Player 1's pad goes in a one-player game, and comes back.
+    #[test]
+    fn r3_a_game_that_fell_back_stays_just_you() {
+        let (mut r, two, one) = (Room::new(), ctx(2), ctx(1));
+        r.plug(1, &two);
+        r.plug(10, &two);
+        let t = r.t;
+        r.join(1, t);
+        r.say(1, PadEv::Gone, &one, t);
+        assert_eq!(r.who(&one, &[10]), [Some(0)]);
+        r.plug(1, &one);
+        assert_eq!(r.who(&one, &[10, 1]), [Some(0), Some(0)]);
+    }
+
+    #[test]
+    fn r3_pedals_without_their_wheel_are_not_enough() {
+        let (mut r, one) = (Room::new(), ctx(1));
+        r.plug(1, &one);
+        r.plug(2, &one);
+        r.plug(10, &one);
+        let rigs = vec![vec![1, 2]];
+        let together = Ctx { rigs: &rigs, ..ctx(2) };
+        let t = r.t;
+        r.m.join(pad(1), presses::SPACE, &together, t);
+        r.say(1, PadEv::Gone, &one, t);
+        assert_eq!(r.who(&one, &[10]), [Some(0)]);
+    }
+
+    /// Both players' pads were away at the start; one is back and joins.
+    #[test]
+    fn r4_a_returned_pad_can_join_after_the_fallback() {
+        let (mut r, c) = (Room::new(), ctx(2));
+        r.plug(1, &c);
+        r.plug(10, &c);
+        let t = r.t;
+        r.join(1, t);
+        r.join(10, t + 1000 * MS);
+        r.say(1, PadEv::Gone, &c, t);
+        r.say(10, PadEv::Gone, &c, t);
+        r.m.begin_game(&c);
+        r.plug(1, &c);
+        assert_eq!(r.join(1, t + 2000 * MS), Some(PlayersPressed::Player(0)));
+        assert!(r.m.describe(0, &c).is_some());
+    }
+
+    #[test]
+    fn r4_every_device_plays_a_one_player_game_that_fell_back() {
+        let (mut r, two, one) = (Room::new(), ctx(2), ctx(1));
+        r.plug(1, &two);
+        r.plug(10, &two);
+        let t = r.t;
+        r.join(1, t);
+        r.join(10, t + 1000 * MS);
+        r.say(1, PadEv::Gone, &two, t);
+        r.m.begin_game(&one);
+        assert_eq!(r.who(&one, &[10]), [Some(0)]);
+    }
+
+    /// The trigger of an ordinary pad is not a gun's.
+    #[test]
+    fn r8_an_ordinary_pads_trigger_joins_nobody() {
+        let mut r = Room::new();
+        r.plug(1, &ctx(2));
+        let t = r.t;
+        assert_eq!(r.press_on_screen(1, Button::RightTrigger2, t), None);
+    }
+}
