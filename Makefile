@@ -503,7 +503,7 @@ link-listen: ## A listening sample for the network sound trim: two Daytona playe
 
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
-wheel-test: ## Steering wheel push test, in the terminal (experimental, Linux): the wheel that steers indy500 moves by itself, small pushes each way, and is asked about; needed once before --wheel-force gives any force (docs/play.md, "Wheel force")
+wheel-test: ## Steering wheel push test, in the terminal (experimental, Linux): the wheel that steers indy500 moves by itself, small pushes each way, and is asked about; needed once before --wheel-force gives any force (docs/wheel-force.md)
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --wheel-force-test
 
@@ -514,6 +514,10 @@ virtual-wheel-test: ## Wheel force's device tests on a virtual wheel made throug
 wheel-rom-test: ## Wheel force against indy500 itself: silent in attract and the test menu, a race's forces, the same state hashes with it on (needs the ROM; a few minutes)
 	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play
 	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test -p remodel-play wheel_force::tests::t1 -- --ignored --nocapture
+
+wheel-sim: ## Wheel force on made-up wheels let go, held, reversed and driven: how often it misses its limits (docs/force-feedback.md, 9.4; SET=last the held-back set, not to be tuned to)
+	$(LOCK_TEST) $(CARGO) test --release --no-run -p remodel-play
+	$(LOCK_TEST) env MEMCAP=4G $(CAP) timeout 900 $(CARGO) test --release -p remodel-play wheel_force::ride_tests::$(or $(SET),long)_sweeps -- --ignored --nocapture
 
 wheel-replay: ## Play an --ff-log of indy500 (LOG=FILE) through wheel force's mapping and a made-up wheel: the most force and how far it turned
 	$(LOCK_TEST) $(CARGO) test --no-run -p remodel-play

@@ -25,6 +25,7 @@ mod sticks;
 #[cfg(test)]
 mod tests;
 mod tune;
+mod wheel_setup;
 pub use force::paused as force_paused;
 #[cfg(test)]
 pub use force::ROW as FORCE_ROW;
@@ -33,6 +34,7 @@ pub use tune::{lend, KEYS as TUNED};
 use crate::controls::PadLive;
 use crate::figure::Figure;
 use crate::joy::source::Id;
+use crate::joy::wheels::Kind as Wheels;
 use crate::joy::which::WhoAsk;
 use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Target, Token};
 use crate::kit::spec::*;
@@ -189,6 +191,10 @@ enum Sub {
     Ignored,
     /// What a device is ([`Controls::asked`]).
     What,
+    /// The same of a wheel we know: play now, or set it up fully.
+    Found,
+    /// Every device, to set up as a wheel or pedals.
+    Every,
     Wheel,
     Steering,
     Response,
@@ -351,6 +357,11 @@ impl Controls {
         let mut out = self.leave_setup(v);
         self.close(v.joy);
         (self.tab, self.sub, self.choose) = (DEVICES, None, false);
+        if self.wheel_elsewhere(v) {
+            // (Still noticed: it goes on from there once that page is up.)
+            out.push(Outcome::Kind(Cabinet::Driving));
+            return out;
+        }
         self.noticed = false;
         let key = self.named.take().or_else(|| devices::first_waiting(v));
         if let Some(id) = key.and_then(|k| self.show_card(k, v)) {
@@ -359,12 +370,28 @@ impl Controls {
         out
     }
 
+    /// A wheel or pedals we know wait (those named, if one device was), and the
+    /// page is about a kind that has no use for them, as after a gun game.
+    fn wheel_elsewhere(&self, v: &View) -> bool {
+        if v.game.is_some() || setup::steers(v.b.kind()) || !self.kinds.contains(&Cabinet::Driving) {
+            return false;
+        }
+        let b = stand_in_for(v.joy, &romset::games::DAYTONA);
+        let cards = devices::cards(v.joy, &b);
+        let waits = |k: DeviceKey| cards.iter().any(|c| c.key == k && c.info.state.waits());
+        let known =
+            |d: &crate::joy::DeviceInfo| d.listed.is_some_and(|k| matches!(k.kind, Wheels::Wheel | Wheels::Pedals));
+        let told = |d: &crate::joy::DeviceInfo| self.named.is_none_or(|n| n == d.key);
+        v.joy.devices(None).iter().any(|d| told(d) && known(d) && waits(d.key))
+    }
+
     /// The page is put away: nothing listens or measures any more.
     pub fn close(&mut self, joy: &mut Joy) {
         self.quiet(joy);
         if self.setup.take().is_some() {
             joy.calibrate_cancel();
         }
+        joy.end_setup();
         self.sticks = None;
         (self.stop_listen, self.stop_step) = (false, false);
         self.filter.reset();
@@ -504,7 +531,7 @@ impl Controls {
         let gone = match self.sub {
             Some(Sub::Waiting) => devices::first_waiting(v).is_none(),
             Some(Sub::Ignored) => !devices::any_ignored(v),
-            Some(Sub::What) => !self.asked.is_some_and(|k| devices::connected(v, k)),
+            Some(Sub::What | Sub::Found) => !self.asked.is_some_and(|k| devices::connected(v, k)),
             _ => false,
         };
         if gone {
@@ -800,6 +827,7 @@ impl Controls {
             }
             Event::Button(i) if self.setup.is_some() => return self.setup_button(i, v),
             Event::Back if self.setup.is_some() => return self.leave_setup(v),
+            Event::PreviousStep if self.setup.is_some() => return self.setup_back(v),
             Event::Button(i) if self.sticks.is_some() => return self.stick_button(i, v),
             Event::Back if self.sticks.is_some() => return self.leave_sticks(v),
             Event::Back => {
@@ -807,7 +835,8 @@ impl Controls {
                 let from = match self.sub.take() {
                     Some(Sub::Waiting) => "more-devices",
                     Some(Sub::Ignored) => "ignored-devices",
-                    Some(Sub::What) => {
+                    Some(Sub::Every) => devices::EVERY,
+                    Some(Sub::What | Sub::Found) => {
                         let id = self.asked.take().and_then(|k| self.show_card(k, v));
                         return id.map(Outcome::Focus).into_iter().collect();
                     }
@@ -893,7 +922,13 @@ impl Controls {
         self.quiet(v.joy);
         match id {
             "more-devices" => self.sub = Some(Sub::Waiting),
+            devices::EVERY | devices::THIS => self.sub = Some(Sub::Every),
             "ignored-devices" => self.sub = Some(Sub::Ignored),
+            wheel_setup::RANGE_ROW => {
+                let forced = self.sub == Some(Sub::Force);
+                let key = v.force.here().filter(|_| forced).map(|h| h.key);
+                return self.measure_range(key, v);
+            }
             "tuning" => self.sub = Some(Sub::Wheel),
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
@@ -925,6 +960,9 @@ impl Controls {
             }
             _ => {
                 if let Some(out) = self.force_activate(id, v) {
+                    return out;
+                }
+                if let Some(out) = self.set_up_any(id, v) {
                     return out;
                 }
                 if let Some(out) = self.it_is(id, v).or_else(|| self.reset(id, v)) {

@@ -93,6 +93,7 @@ impl Driver {
 }
 
 const LOGITECH: u16 = 0x046d;
+const THRUSTMASTER: u16 = 0x044f;
 const MOZA: u16 = 0x346e;
 
 /// Why a wheel model gets no force.
@@ -103,6 +104,9 @@ pub enum Refusal {
     /// A G29 with its switch at PS4.
     Switch,
     DirectDrive,
+    /// An id wheels have only until their driver wakes them: it may be any
+    /// model.
+    StartingUp,
     Unknown,
 }
 
@@ -112,6 +116,7 @@ impl std::fmt::Display for Refusal {
             Refusal::Queued => "the G920 and G923 get no force yet: rumble commands might run beside the force",
             Refusal::Switch => "set the switch behind the lights to PS3 and plug the wheel in again",
             Refusal::DirectDrive => "direct drive wheels get no force yet",
+            Refusal::StartingUp => "the wheel is not woken by its driver yet, so its model is not known",
             Refusal::Unknown => "reModel does not know this wheel; it may be direct drive, which gets no force yet",
         })
     }
@@ -129,13 +134,16 @@ pub fn classify(usb: Option<(u16, u16)>) -> Result<Driver, Refusal> {
 pub fn classify_on(usb: Option<(u16, u16)>, windows: bool) -> Result<Driver, Refusal> {
     match usb {
         Some((LOGITECH, 0xc260)) if windows => Ok(Driver::Logitech),
-        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298 | 0xc294)) => Ok(Driver::Logitech),
+        Some((LOGITECH, 0xc24f | 0xc29b | 0xc299 | 0xc29a | 0xc298)) => Ok(Driver::Logitech),
         // (G920 and G923: they queue commands, and it is not proven that
         // the rumble thread stays out of the way. And before they are ever
         // allowed: renewals restart the 17 ms gap on that path, so one step
         // can reach 0.32 of full. Fix that first.)
         Some((LOGITECH, 0xc262 | 0xc266 | 0xc267 | 0xc26e)) => Err(Refusal::Queued),
         Some((LOGITECH, 0xc260)) => Err(Refusal::Switch),
+        Some((LOGITECH, 0xc294 | 0xc261 | 0xc26d) | (THRUSTMASTER, 0xb65d | 0xb664 | 0xb691)) => {
+            Err(Refusal::StartingUp)
+        }
         Some((MOZA, _)) => Err(Refusal::DirectDrive),
         _ => Err(Refusal::Unknown),
     }
@@ -147,12 +155,15 @@ pub struct Saved {
     pub on: bool,
     /// The push test passed.
     pub tested: bool,
+    /// The steering was reversed in reModel when it did: passed for that way
+    /// round only. (None: a pass from before this was kept.)
+    pub reversed: Option<bool>,
     pub invert: bool,
     pub strength: Option<u8>,
-    /// reModel put `strength` there, not the player: a new test sets it anew.
-    pub strength_auto: bool,
+    /// Whether reModel put `strength` there and not the player: a new test sets
+    /// it anew. (None: not said, by a release that did not know.)
+    pub strength_auto: Option<bool>,
     pub min: u8,
-    pub centring: Option<u8>,
     pub stop: Stop,
 }
 
@@ -163,11 +174,14 @@ impl Saved {
         match key {
             "wheel_force" => self.on = v == "on",
             "wheel_tested" => self.tested = v == "yes",
+            "wheel_tested_reversed" => self.reversed = Some(v == "yes"),
             "wheel_invert" => self.invert = v == "yes",
             "wheel_strength" => self.strength = percent(STRENGTH_MAX),
-            "wheel_strength_auto" => self.strength_auto = v == "yes",
-            "wheel_min" => self.min = percent(MIN_MAX).unwrap_or(0),
-            "wheel_centring" => self.centring = percent(100),
+            "wheel_strength_auto" => self.strength_auto = Some(v == "yes"),
+            // (Releases up to 0.26 went to 20.)
+            "wheel_min" => self.min = percent(20).unwrap_or(0).min(MIN_MAX),
+            // (Releases up to 0.26 had a setting for the pull to the middle.)
+            "wheel_centring" => {}
             "wheel_stop" => self.stop = Stop::parse(v).unwrap_or_default(),
             _ => return false,
         }
@@ -182,20 +196,20 @@ impl Saved {
         if self.tested {
             s += "wheel_tested = yes\n";
         }
+        if let Some(v) = self.reversed.filter(|_| self.tested) {
+            s += &format!("wheel_tested_reversed = {}\n", if v { "yes" } else { "no" });
+        }
         if self.invert {
             s += "wheel_invert = yes\n";
         }
         if let Some(n) = self.strength {
             s += &format!("wheel_strength = {n}\n");
         }
-        if self.strength_auto {
-            s += "wheel_strength_auto = yes\n";
+        if let Some(v) = self.strength_auto {
+            s += &format!("wheel_strength_auto = {}\n", if v { "yes" } else { "no" });
         }
         if self.min > 0 {
             s += &format!("wheel_min = {}\n", self.min);
-        }
-        if let Some(n) = self.centring {
-            s += &format!("wheel_centring = {n}\n");
         }
         if let Some(v) = self.stop.text() {
             s += &format!("wheel_stop = {v}\n");
@@ -203,10 +217,21 @@ impl Saved {
         s
     }
 
+    /// As it counts with the steering this way round: a pass is for the way it
+    /// was tested. (One that does not say is of before reModel could reverse
+    /// the steering.)
+    pub fn turned(self, reversed: Option<bool>) -> Saved {
+        let same = reversed.is_none_or(|is| self.reversed.unwrap_or(false) == is);
+        Saved { tested: self.tested && same, ..self }
+    }
+
     /// The strength the player chose, if they did. (On Windows releases
     /// before 0.26.3 wrote their own defaults, 5 and 30, unmarked.)
     pub fn chosen_strength(&self, windows: bool) -> Option<u8> {
-        self.strength.filter(|n| !self.strength_auto && !(windows && [5, 30].contains(n)))
+        self.strength.filter(|n| match self.strength_auto {
+            Some(auto) => !auto,
+            None => !(windows && [5, 30].contains(n)),
+        })
     }
 
     pub fn tune(&self) -> Tune {
@@ -215,11 +240,6 @@ impl Saved {
 
     /// [`Saved::tune`] with a system's defaults.
     pub fn tune_for(&self, limits: Limits) -> Tune {
-        Tune {
-            strength: self.strength.unwrap_or(limits.default),
-            min: self.min,
-            centring: self.centring.unwrap_or(limits.centring),
-            invert: self.invert,
-        }
+        Tune { strength: self.strength.unwrap_or(limits.default), min: self.min, invert: self.invert }
     }
 }

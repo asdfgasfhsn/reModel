@@ -131,9 +131,10 @@ make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Sele
 make play GAME=srallyc PLAYERS=2   # link play: 2 to 4 linked machines of the game on one split screen, one controller each (keyboard P1, gamepads join with a button press; --players N, the launcher's Link play button; docs/play.md, "Link play")
 make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-start --input3 coin-start"   # a scripted run of the link-play seats: --input is every seat's script unless --input2, --input3 or --input4 give that seat its own (docs/play.md, "Link play")
 make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself; --net-delay sharp|smooth, how the Automatic delay follows the network: sharp, the default, recovers in seconds and stays at 5 or under, smooth covers more and comes down after 30 s); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
-make wheel-test            # steering wheel push test (experimental, Linux only): the wheel moves by itself; needed before --wheel-force (docs/play.md, "Wheel force")
+make wheel-test            # steering wheel push test (experimental, Linux only): the wheel moves by itself; needed before --wheel-force (docs/wheel-force.md)
 make virtual-wheel-test    # wheel force's device tests on a virtual wheel made through uinput (never a real one)
 make wheel-rom-test        # wheel force against indy500 itself (needs the ROM)
+make wheel-sim             # wheel force on made-up wheels let go, held, reversed and driven, against its limits (docs/force-feedback.md, 9.4)
 make wheel-replay LOG=FILE # an --ff-log of indy500 through the mapping and a made-up wheel
 make joy-dump              # print every raw event of the connected controllers (wheels and pedals included) with native code and value for JOY_SECS= seconds (default 20), no game and no window (docs/play.md, "Controller check")
 make joy-replay DUMP=FILE GAME=daytona  # play with a joy-dump's controllers as if they were connected (docs/play.md, "Wheels, pedals and other devices")
@@ -538,7 +539,9 @@ of the game: it is for Top Skater (Japan), this is Top Skater (USA)"). A file wi
 ("this save state was made by reModel X with format N; this build reads
 format M"), not loaded. The machine state is format 3 on Model 2A, whose
 timing changed (docs/hw/i960-timing-design.md), and 2 on the other boards: an
-older Model 2A save is refused, and has no converter. States only load into the same program ROMs (and the same variant). A state carries everything the
+older Model 2A save is refused, and has no converter. In `stcc` and `indy500` it is
+format 4, which adds what their steering board was last told (docs/force-feedback.md,
+section 9); their format 2 states are still read. States only load into the same program ROMs (and the same variant). A state carries everything the
 machine holds that later behaviour depends on, including the native
 geometrizer's halt (a command it loops on for ever) when it is in one;
 that is a trailing record, present only then, so a state without one reads

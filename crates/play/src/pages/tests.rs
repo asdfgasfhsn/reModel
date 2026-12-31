@@ -876,7 +876,11 @@ fn the_first_run_by_keyboard() {
     s.key(Key::Enter);
     let saved = s.saved();
     assert!(s.pages.wheel.run().is_none() && saved.on && saved.tested, "{saved:?}");
-    assert_eq!(saved.strength, Some(35), "the slider works in a step's block");
+    assert_eq!(
+        saved.strength,
+        Some(crate::wheel_force::Limits::default().default + 5),
+        "the slider works in a step's block"
+    );
     assert_eq!(saved.stop, crate::wheel_force::Stop::Key(winit::keyboard::KeyCode::KeyK));
 }
 
@@ -912,10 +916,10 @@ fn the_first_run_by_mouse_with_the_wheels_button_to_stop() {
     }
     s.pointer(from + egui::vec2(200.0, 0.0), false);
     s.frames(2);
-    assert_eq!(s.pages.wheel.run().unwrap().saved.strength, Some(60));
+    assert_eq!(s.pages.wheel.run().unwrap().saved.strength, Some(100));
     s.button(1);
     let saved = s.saved();
-    assert!(saved.on && saved.tested && saved.strength == Some(60), "{saved:?}");
+    assert!(saved.on && saved.tested && saved.strength == Some(100), "{saved:?}");
 }
 
 #[test]
@@ -1063,7 +1067,7 @@ impl Player {
     fn play(&mut self) {
         let wheel = self.pages.wheel.here().unwrap().wheel.clone().unwrap();
         self.pages.wheel.start();
-        self.pages.wheel.frame(1, &[], true, Some(&wheel));
+        self.pages.wheel.frame(1, Default::default(), (true, true), Some(&wheel));
         assert!(self.pages.wheel.live());
     }
 

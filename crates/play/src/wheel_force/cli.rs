@@ -1,7 +1,7 @@
 //! `remodel-play --wheel-force-test`: the push test from a terminal, until
 //! there is a screen for it. It opens no game and no window.
 
-use super::device::classify;
+use super::device::{classify, Driver};
 use super::output::{Failed, Output};
 use super::push_test::{PushTest, Side, Step};
 use super::{open, Saved, Steering, GAME};
@@ -109,7 +109,7 @@ pub(super) fn ask(
     };
     (saved.tested, saved.invert, saved.min) = (true, invert, test.floor());
     if saved.chosen_strength(false).is_none() {
-        (saved.strength, saved.strength_auto) = (Some(test.start_strength()), true);
+        (saved.strength, saved.strength_auto) = (Some(super::engine::STRENGTH_DEFAULT), Some(true));
     }
     w(to, if invert { "Passed: this wheel's forces are reversed." } else { "Passed." })?;
     w(to, "Turn wheel force on for this wheel in Indianapolis 500? y/N")?;
@@ -172,6 +172,21 @@ impl Seat for Real {
     }
 }
 
+/// Whether this wheel may be pushed at all, and how it is driven.
+pub(super) fn ready(wheel: &Steering) -> Result<Driver, String> {
+    let driver = classify(wheel.usb).map_err(|e| e.to_string())?;
+    if wheel.twins {
+        return Err(super::TWINS.into());
+    }
+    if !wheel.calibrated {
+        return Err("set its steering up first (Settings > Controls, Set up)".into());
+    }
+    if super::range_unknown(wheel) {
+        return Err(super::RANGE_TEXT.into());
+    }
+    Ok(driver)
+}
+
 fn run(input: &mut impl BufRead, to: &mut impl Write) -> Result<(), String> {
     // (Windows takes the wheel for a window, which a terminal's test has not.)
     if cfg!(windows) {
@@ -181,6 +196,7 @@ fn run(input: &mut impl BufRead, to: &mut impl Write) -> Result<(), String> {
         return Err("wheel force is not supported on this system yet".into());
     }
     let mut joy = Joy::load(crate::settings::data_dir());
+    joy.ranges.root = crate::joy::range::system();
     let gilrs = crate::joy::source::builder().with_force_feedback(false).build().map_err(|e| e.to_string())?;
     // (Devices there already send no event of their own.)
     for (id, p) in gilrs.gamepads() {
@@ -193,18 +209,13 @@ fn run(input: &mut impl BufRead, to: &mut impl Write) -> Result<(), String> {
         "no wheel steers Indianapolis 500: set it up first (Settings > Controls), with the game's steering on it",
     )?;
     seat.key = Some(key);
-    let driver = classify(wheel.usb).map_err(|e| format!("{}: {e}", wheel.name))?;
-    if wheel.twins {
-        return Err(format!("{}: {}", wheel.name, super::TWINS));
-    }
-    if !wheel.calibrated {
-        return Err(format!("{}: set its steering up first (Settings > Controls, Set up)", wheel.name));
-    }
+    let driver = ready(&wheel).map_err(|why| format!("{}: {why}", wheel.name))?;
     let path = wheel.path.clone().ok_or("the wheel has no event device")?;
     writeln!(to, "Wheel: {} ({})", wheel.name, path.display()).map_err(|e| e.to_string())?;
     let usb = wheel.usb.unwrap_or_default();
     let out = Output::start(move || open(&path, usb), driver, wheel.saved.tune(), None);
-    let saved = ask(&out, wheel.saved, &mut seat, input, to)?;
+    let saved = Saved { reversed: wheel.axis.map(|a| a.inverted), ..wheel.saved };
+    let saved = ask(&out, saved, &mut seat, input, to)?;
     drop(out);
     seat.keep(saved)
 }

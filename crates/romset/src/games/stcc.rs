@@ -33,7 +33,7 @@ pub static STCC: Game = Game {
     hud_element_windows: &[],
     sky: None,
     controls: CONTROLS,
-    drive_board: Some(DriveBoard::Wheel),
+    drive_board: Some(DriveBoard::Wheel { old_offset: 1 }),
     force_feedback: Some(crate::FfProtocol::Stcc),
     link_board: None,
     parent: None,

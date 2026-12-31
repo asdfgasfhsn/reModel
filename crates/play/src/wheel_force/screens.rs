@@ -33,6 +33,10 @@ pub enum Why {
     Model(Refusal),
     Twins,
     Uncalibrated,
+    /// Its turning range was neither measured nor read.
+    Range,
+    /// Windows: the steering is not on the axis that is read for it.
+    NotX,
     /// Its driver offers no constant force.
     NoForce,
     /// The system would not open it.
@@ -54,6 +58,8 @@ pub enum Ended {
     Broken,
     Unplugged,
     Twins,
+    /// Its turning range is no longer known.
+    Range,
     /// The stop input, or F10.
     Stopped,
 }
@@ -114,7 +120,7 @@ impl Force {
             }
             None => b.controls().analogs.iter().position(|a| a.steering).and_then(|i| {
                 let t = b.joy_for(romset::bindings::Slot::Axis(i)).iter().find(|t| !t.element.is_pad())?;
-                Some(Here { key: t.device, saved: joy.wheel_saved(t.device), wheel: None })
+                Some(Here { key: t.device, saved: joy.wheel_pass(t), wheel: None })
             }),
         };
     }
@@ -158,6 +164,12 @@ impl Force {
         }
         if !s.calibrated {
             return Offer::Not(Why::Uncalibrated);
+        }
+        if s.not_x(self.screens.os == "windows") {
+            return Offer::Not(Why::NotX);
+        }
+        if super::range_unknown(&s) {
+            return Offer::Not(Why::Range);
         }
         let Some(path) = s.path.clone() else { return Offer::NotConnected };
         if self.screens.probe.as_ref().is_none_or(|p| p.0 != path) {
@@ -223,7 +235,7 @@ impl Force {
 
     /// The most sent on this system.
     pub fn limits(&self) -> Limits {
-        Limits::of(self.screens.os == "windows")
+        Limits::default()
     }
 
     /// The gallery and the tests show the other systems.
@@ -255,23 +267,15 @@ impl Force {
         let (driver, path, usb) = (classify(s.usb).ok()?, s.path.clone()?, s.usb?);
         let mut saved = s.saved;
         (saved.on, saved.tested) = (false, false);
+        saved.reversed = s.axis.map(|a| a.inverted);
         // (A game under the menu gives the wheel up.)
         if let Some(p) = &mut self.playing {
             (p.out, p.on) = (None, None);
         }
-        let limits = self.limits();
         // (A new test: an older release's settings must not stay, but a
         // strength the player chose does.)
-        saved.strength = saved.chosen_strength(limits != Limits::of(false));
-        (saved.strength_auto, saved.centring) = (false, None);
-        // (Where the defaults are lower they are written down, so that the
-        // screens and the engine agree whatever read the file.)
-        if limits != Limits::of(false) {
-            if saved.strength.is_none() {
-                (saved.strength, saved.strength_auto) = (Some(limits.default), true);
-            }
-            saved.centring.get_or_insert(limits.centring);
-        }
+        saved.strength = saved.chosen_strength(self.screens.os == "windows");
+        saved.strength_auto = saved.strength.map(|_| false);
         // (Killed during the test, autocentre is put back at the next start;
         // a restore still going is let finish first.)
         let marker = self.marker(usb);
@@ -342,16 +346,16 @@ impl Force {
         Some(saved)
     }
 
-    /// The last frame's state as a swing or an error would leave it.
+    /// The last frame's state as a stop or an error would leave it.
     #[cfg(test)]
     pub fn set_stopped(&mut self, held: Option<Cause>, state: super::State) {
         (self.held, self.status.held, self.status.state) = (held, held, state);
     }
 
-    /// The last frame's state with a wheel that would not open, or halved.
+    /// The last frame's state with a wheel that would not open, or cut.
     #[cfg(test)]
-    pub fn set_reported(&mut self, failed: Option<String>, halved: bool) {
-        (self.status.failed, self.status.halved) = (failed, halved);
+    pub fn set_reported(&mut self, failed: Option<String>, cut: Option<super::Cut>) {
+        (self.status.failed, self.status.cut) = (failed, cut);
     }
 
     /// Once a frame while the screens are up, after [`Force::look`].
@@ -364,10 +368,13 @@ impl Force {
         if s.twins {
             return self.ended(Ended::Twins);
         }
+        if super::range_unknown(s) {
+            return self.ended(Ended::Range);
+        }
         if matches!(run.stage, Stage::Failed(_)) {
             return;
         }
-        let at = At { degrees: s.degrees(), wide: s.swing_degrees(), position: s.position };
+        let at = At { degrees: s.degrees(), wide: s.wide_degrees(), position: s.position };
         match run.poll(now, at, self.focused) {
             Ok(()) => {}
             Err(Failed::Gone) => self.ended(Ended::Unplugged),
@@ -420,9 +427,10 @@ impl Force {
         code == super::STOP_KEY || self.stop_input() == Stop::Key(code)
     }
 
-    /// The stop key or button stopped the force in this game.
+    /// The force is stopped until the player turns it on again: by the stop key
+    /// or button, or as the wheel ran away.
     pub fn stopped(&self) -> bool {
-        self.held == Some(Cause::Key) && !self.broken()
+        matches!(self.held, Some(Cause::Key | Cause::Runaway)) && !self.broken()
     }
 
     /// The direction step waits to be told which way the wheel went.

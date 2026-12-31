@@ -33,9 +33,21 @@ impl Desk {
         let mut values = vec![(A(0), 0.0), (A(1), -1.0), (A(2), 1.0)];
         values.extend((0..12).map(|n| (B(n), 0.0)));
         let key = self.rig.plug_usb(WHEEL, usb, name, &values);
+        values.into_iter().for_each(|(e, v)| self.rig.set(WHEEL, e, v));
+        if self.rig.j.devices(None)[0].waking {
+            self.run(5_100);
+            self.rig.j.tick(self.rig.now);
+        }
         self.measure(key);
         self.run(20);
         key
+    }
+
+    /// As a wheel set up before the range was asked for.
+    pub fn forget_range(&mut self) {
+        let key = self.rig.j.devices(None)[0].key;
+        self.rig.j.set_rotation(key, None).unwrap();
+        self.run(20);
     }
 
     /// Time passing with the wheel force thread running: on return it has
@@ -184,12 +196,12 @@ fn notices() -> (String, String) {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
-    d.force.frame(1, &[], true, Some(&wheel));
+    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
     std::thread::sleep(Duration::from_millis(60));
-    d.force.frame(2, &[], true, Some(&wheel));
+    d.force.frame(2, Default::default(), (true, true), Some(&wheel));
     d.force.stop_key();
     let stopped = d.force.take_notice().unwrap_or_default();
-    d.force.frame(3, &[], true, None);
+    d.force.frame(3, Default::default(), (true, true), None);
     (stopped, d.force.take_notice().unwrap_or_default())
 }
 
@@ -248,6 +260,15 @@ pub fn scenes() -> Vec<PageScene> {
     d.bind_steering(key);
     d.open_force();
     out.push(d.shot("06e-not-measured", row(force)));
+    // Passed before the range was asked for.
+    let mut d = desk();
+    d.forget_range();
+    d.open_force();
+    out.push(d.shot("06f-no-range", row(super::wheel_setup::RANGE_ROW)));
+    let mut d = Desk::new("indy500");
+    d.force_wheel((0x046d, 0xc294), "Driving Force");
+    d.open_force();
+    out.push(d.shot("06g-unnamed-logitech", row(force)));
 
     let mut d = desk();
     d.start_test();
@@ -306,26 +327,6 @@ pub fn scenes() -> Vec<PageScene> {
     d.force_run(31_000);
     out.push(d.shot("10c-run-3-push-ended", On::Button(0)));
 
-    // A wheel still at 15% that moves at 25: the last step says why it starts
-    // at 40.
-    let mut d = desk();
-    d.start_test();
-    d.act(Event::Button(0));
-    d.after_push();
-    d.act(Event::Button(2));
-    for (way, answer) in [(-1.0, 0), (1.0, 1)] {
-        d.force_run(3100);
-        d.rig.set(WHEEL, A(0), way * 80.0 / 450.0);
-        d.force_run(1300);
-        d.rig.set(WHEEL, A(0), 0.0);
-        d.run(20);
-        d.act(Event::Button(answer));
-    }
-    d.force_run(20);
-    d.act(Event::Button(0));
-    d.force_run(50);
-    out.push(d.shot("11c-run-4-strength-stiff", On::Button(0)));
-
     let mut d = desk();
     d.reach_strength_step();
     out.push(d.shot("11-run-4-strength", On::Button(0)));
@@ -343,22 +344,24 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(s);
     d.force.stop_key();
     out.push(d.shot("12b-force-stopped-by-key", row("wheel-status")));
-    d.force.set_stopped(None, State::Stopped(Cause::Swing));
-    out.push(d.shot("12c-force-stopped-swinging", row("wheel-status")));
+    d.force.set_stopped(Some(Cause::Runaway), State::Stopped(Cause::Runaway));
+    out.push(d.shot("12c-force-stopped-runaway", row("wheel-status")));
     d.force.set_stopped(Some(Cause::Error), State::Off);
     out.push(d.shot("12d-force-off-error", row("wheel-status")));
     d.force.set_stopped(None, State::Off);
-    d.force.set_reported(Some(NOT_ALLOWED.into()), false);
+    d.force.set_reported(Some(NOT_ALLOWED.into()), None);
     out.push(d.shot("12e-force-not-opened", row("wheel-status")));
-    d.force.set_reported(None, true);
+    d.force.set_reported(None, Some(crate::wheel_force::Cut::Runs));
     out.push(d.shot("12f-force-reduced", row("wheel-status")));
-    d.force.set_reported(None, false);
+    d.force.set_reported(None, None);
     d.rig.unplug(WHEEL);
     d.run(40);
     out.push(d.shot("16-force-unplugged", row("wheel-status")));
 
     let (stopped, unplugged) = notices();
     out.push(over_game("13-game-stopped", stopped));
+    out.push(over_game("13b-game-faded-out", crate::wheel_force::cut_notice(crate::wheel_force::Cut::Runs)));
+    out.push(over_game("13c-game-stopped-runaway", crate::wheel_force::RAN_OUT.into()));
     out.push(PageScene {
         name: "controls-force-14-pause-resume-force".into(),
         screen: crate::pages::stopped_panel(),

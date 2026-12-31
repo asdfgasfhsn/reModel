@@ -1,36 +1,27 @@
 //! The limits, and what may be sent at a moment: arming, ramp-in, slew, the
-//! silence watchdog and the stops ([`super::swing`] is the swing guard). Pure: time is passed
-//! in. Numbers are our own, to be tuned (docs/force-feedback.md, section 8).
+//! silence watchdog and the stops, and the guard that cuts the force
+//! ([`super::guard`]). The force itself is [`super::feel`]'s. Pure: time is
+//! passed in. Numbers are our own, to be tuned (docs/force-feedback.md,
+//! sections 8 and 9).
 
-use super::swing::{Guard, Level, Ours};
+use super::feel::{floor, slew, Feel, Way, DAMPING};
+use super::guard::{Guard, Tick};
+use model2::wheel_board::{Commands, MIDDLE};
 use std::time::{Duration, Instant};
 
-/// How much may be sent, by system. Windows has half: its path has not met a
-/// wheel.
+/// How much may be sent, by system (the same on both at present).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
-    /// Every force together at most, of full: the push and the centring.
+    /// Every force together at most, of full.
     pub total: f32,
     /// The strength setting, percent of the wheel's full force: the most and
     /// the default.
     pub strength: u8,
     pub default: u8,
-    /// The centring setting's default, percent of the most.
-    pub centring: u8,
 }
 
-impl Limits {
-    /// The one place the cap is set.
-    pub const fn of(windows: bool) -> Limits {
-        if windows {
-            // (The most the game can ask is then 15% of the wheel's full
-            // strength: the test does not try the centring.)
-            Limits { total: 0.60, strength: 60, default: 30, centring: 60 }
-        } else {
-            Limits { total: 0.60, strength: 60, default: 30, centring: 100 }
-        }
-    }
-}
+/// The one place the cap is set, for every system.
+const HERE: Limits = Limits { total: 1.0, strength: 100, default: 50 };
 
 impl Default for Limits {
     fn default() -> Self {
@@ -38,26 +29,22 @@ impl Default for Limits {
     }
 }
 
-/// This build's. (The shared tests use Linux's numbers on every system, and
-/// ask for Windows' where they mean them.)
-const HERE: Limits = Limits::of(cfg!(all(windows, not(test))));
 pub const STRENGTH_DEFAULT: u8 = HERE.default;
 pub const STRENGTH_MAX: u8 = HERE.strength;
 
 /// The "smallest force" setting at most, percent: where the push test can put
 /// a wheel's friction ([`super::push_test::PushTest::floor`]).
-pub const MIN_MAX: u8 = 20;
-/// A game's push under this part of its most fades from nothing up to the
-/// smallest force.
-const FLOOR_FROM: f32 = 0.05;
-/// Spring or autocentre at most, of full.
-pub const CENTRING_MAX: f32 = 0.25;
-/// [`Limits::total`] of this build.
-pub const TOTAL_MAX: f32 = HERE.total;
+pub const MIN_MAX: u8 = 15;
 /// How fast a force may rise, in full forces a second.
 pub const SLEW: f32 = 8.0;
-/// The longest step one tick's slew counts for.
-const SLEW_STEP: Duration = Duration::from_millis(10);
+/// The longest one tick counts for. Ticks that are further apart than this for
+/// about a second give no force: every time here and in the guard would be
+/// wrong.
+/// (A write of 16 ms and the wait after it are well under it.)
+const TICK_MOST: Duration = Duration::from_millis(30);
+/// How much of a tick counts for how far apart they are of late: one stall
+/// says little of that.
+const STALL: Duration = Duration::from_millis(40);
 pub const RAMP_IN: Duration = Duration::from_secs(1);
 /// No game frame for this long: stop.
 pub const SILENCE: Duration = Duration::from_millis(150);
@@ -76,13 +63,12 @@ pub const HOLD_LEASE: Duration = Duration::from_millis(300);
 pub struct Tune {
     pub strength: u8,
     pub min: u8,
-    pub centring: u8,
     pub invert: bool,
 }
 
 impl Default for Tune {
     fn default() -> Self {
-        Tune { strength: STRENGTH_DEFAULT, min: 0, centring: HERE.centring, invert: false }
+        Tune { strength: STRENGTH_DEFAULT, min: 0, invert: false }
     }
 }
 
@@ -90,18 +76,15 @@ impl Default for Tune {
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub at: Instant,
-    /// -1 (left) to 1 (right), before the strength setting.
-    pub push: f32,
-    /// 0 to 1 of the most centring allowed.
-    pub centring: f32,
+    /// What the game has told its steering board.
+    pub board: Commands,
     /// The wheel from its centre, degrees, right positive; None: not read yet.
     pub wheel: Option<f32>,
-    /// The same for the swing detector, which takes a wheel of unknown
-    /// rotation to turn further.
-    pub swing: Option<f32>,
-    /// Where the axis ends, as `swing` counts.
-    pub end: f32,
+    /// The game's steps from the centre to the axis' end.
+    pub steps: f32,
     pub driven: bool,
+    /// Someone is at the pedals or buttons ([`super::Presence`]).
+    pub present: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,14 +92,17 @@ pub enum Cause {
     Paused,
     Focus,
     Silence,
+    /// The ticks come too slowly to watch the wheel by.
+    Slow,
     /// The stop key: held until restart.
     Key,
     /// An upload failed: held until restart.
     Error,
-    /// The wheel was swinging: until a hand is on it.
-    Swing,
-    /// The spring drove the wheel to one side: held until the game is left.
-    Drift,
+    /// Nobody at the pedals or buttons for a minute: until someone is.
+    Away,
+    /// The wheel ran out to one side twice: held until it is turned on again,
+    /// or the next game.
+    Runaway,
 }
 
 impl Cause {
@@ -125,10 +111,11 @@ impl Cause {
             Cause::Paused => "paused",
             Cause::Focus => "window not focused",
             Cause::Silence => "no game frames",
+            Cause::Slow => "the computer is too slow to watch the wheel",
             Cause::Key => "stop key",
             Cause::Error => "the wheel refused a command",
-            Cause::Swing => "the wheel was swinging",
-            Cause::Drift => "the centring drove the wheel to one side",
+            Cause::Away => "nobody is driving",
+            Cause::Runaway => "the wheel ran out to one side twice",
         }
     }
 }
@@ -165,16 +152,6 @@ pub struct Command {
     /// The constant force, -1 to 1 of full, right positive, inverted if the
     /// wheel is.
     pub push: f32,
-    /// Spring or autocentre, 0 to [`CENTRING_MAX`].
-    pub centring: f32,
-}
-
-/// A game's push (-1 to 1) as a force of full: from just above nothing it
-/// starts at `floor`, what the wheel's friction lets be felt, and rises to
-/// `strength` at the game's most. No step at zero.
-fn floored(push: f32, floor: f32, strength: f32) -> f32 {
-    let size = push.abs();
-    (floor * (size / FLOOR_FROM).min(1.0) + (strength - floor) * size).copysign(push)
 }
 
 #[derive(Default)]
@@ -191,13 +168,19 @@ pub struct Engine {
     since: Option<Instant>,
     out: f32,
     ticked: Option<Instant>,
+    /// How far apart the ticks are of late, seconds.
+    apart: f32,
+    /// Too far: no force until a pause. (The writes may be what takes the time:
+    /// without them it would be quick again, and the force come and go.)
+    slow: bool,
+    /// How far the force has faded as nobody is there, 0 to 1.
+    away: f32,
+    feel: Feel,
     pub guard: Guard,
     pulse: Option<(Instant, f32)>,
     /// A steady push: when the screen last asked for it, and how much.
     pub hold: Option<(Instant, f32)>,
     holding: Option<Instant>,
-    /// Inputs that were not numbers, for the log.
-    pub bad: u32,
 }
 
 impl Engine {
@@ -230,9 +213,11 @@ impl Engine {
     }
 
     /// The game jumped (a state loaded, a reset) or the output stalled: ramp
-    /// in again.
+    /// in again, the board's movement from its start.
     pub fn restart(&mut self) {
         (self.since, self.out) = (None, 0.0);
+        self.feel = Feel::default();
+        self.guard.forget();
     }
 
     /// The push test's pulse: `push` signed, of full. It plays while the game
@@ -243,18 +228,25 @@ impl Engine {
         self.out = 0.0;
     }
 
-    pub fn tick(&mut self, now: Instant) -> Command {
+    /// `rim`: where the wheel is now, -1 to 1 of its turn.
+    pub fn tick(&mut self, now: Instant, rim: Option<f32>) -> Command {
         let dt = match self.ticked.replace(now) {
             Some(t) => {
                 let gap = now.saturating_duration_since(t);
                 if gap > SILENCE {
                     self.restart();
                 }
-                gap.min(SLEW_STEP)
+                let gone = gap.min(STALL).as_secs_f32();
+                self.apart += (gone - self.apart) * gone;
+                gap.min(TICK_MOST)
             }
-            None => SLEW_STEP,
+            None => TICK_MOST,
         };
-        let stop = self.held.or(self.unfocused.then_some(Cause::Focus));
+        if self.paused {
+            (self.slow, self.apart) = (false, 0.0);
+        }
+        self.slow |= self.apart > TICK_MOST.as_secs_f32();
+        let stop = self.held.or(self.unfocused.then_some(Cause::Focus)).or(self.slow.then_some(Cause::Slow));
         if let Some(c) = stop {
             (self.pulse, self.hold, self.holding) = (None, None, None);
             return self.stop(State::Stopped(c));
@@ -266,8 +258,8 @@ impl Engine {
             self.pulse = None;
             let since = *self.holding.get_or_insert(now);
             let up = (now.saturating_duration_since(since).as_secs_f32() / PULSE_RAMP.as_secs_f32()).min(1.0);
-            self.out = self.slew(push.clamp(-PULSE_MAX, PULSE_MAX) * up, dt);
-            return Command { state: State::On, on: true, push: self.out, centring: 0.0 };
+            self.out = slew(self.out, push.clamp(-PULSE_MAX, PULSE_MAX) * up, SLEW * dt.as_secs_f32());
+            return Command { state: State::On, on: true, push: self.out };
         }
         if self.holding.take().is_some() {
             return self.stop(State::Off);
@@ -277,8 +269,8 @@ impl Engine {
             if t < PULSE_RAMP * 2 + PULSE_HOLD {
                 let up = t.as_secs_f32() / PULSE_RAMP.as_secs_f32();
                 let down = (PULSE_RAMP * 2 + PULSE_HOLD - t).as_secs_f32() / PULSE_RAMP.as_secs_f32();
-                self.out = self.slew(push * up.min(down).min(1.0), dt);
-                return Command { state: State::On, on: true, push: self.out, centring: 0.0 };
+                self.out = slew(self.out, push * up.min(down).min(1.0), SLEW * dt.as_secs_f32());
+                return Command { state: State::On, on: true, push: self.out };
             }
             self.pulse = None;
             return self.stop(State::Off);
@@ -293,70 +285,60 @@ impl Engine {
         if !f.driven || !self.armed {
             return self.stop(State::Waiting);
         }
-        let since = *self.since.get_or_insert(now);
-        let ramp = (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0);
-
-        if let Some(at) = f.swing.filter(|w| w.is_finite()) {
-            // (The push as the wheel turns under it, not as it is written.)
-            let ours = Ours {
-                kick: if self.tune.invert { -self.out } else { self.out },
-                centring: f.centring > 0.0 && self.tune.centring > 0 && self.tune.strength > 0,
-            };
-            self.guard.step(at, f.end, ours, now, dt);
+        // (Out over as long as it comes in. All the way out it comes back as
+        // after any stop.)
+        let faded = dt.as_secs_f32() / RAMP_IN.as_secs_f32();
+        if !f.present {
+            self.away = (self.away + faded).min(1.0);
+            if self.away == 1.0 {
+                return self.stop(State::Stopped(Cause::Away));
+            }
+        } else {
+            self.away = if self.away == 1.0 { 0.0 } else { (self.away - faded).max(0.0) };
         }
-        let share = match self.guard.level() {
-            Level::Free => 1.0,
-            Level::Halved => 0.5,
-            // (What the guard saw is kept: it is still watching.)
-            Level::Stopped => {
-                (self.since, self.out) = (None, 0.0);
-                return Command { state: State::Stopped(Cause::Swing), ..Command::default() };
+        let since = *self.since.get_or_insert(now);
+        let ramp =
+            (now.saturating_duration_since(since).as_secs_f32() / RAMP_IN.as_secs_f32()).min(1.0) * (1.0 - self.away);
+
+        // (A force that follows the rim needs to know where it is.)
+        let Some(at) = rim.map(|r| r * f.steps).filter(|at| at.is_finite()) else { return self.stop(State::Waiting) };
+        let dt = dt.as_secs_f32();
+        self.feel.follow(at, dt);
+        let speed = self.feel.speed();
+        let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
+        let middle = f32::from(f.board.centre()) - f32::from(MIDDLE);
+        let part = self.guard.step(Tick {
+            dt,
+            at: at - middle,
+            middle,
+            speed,
+            end: f.steps,
+            // (As the wheel turns under it, not as it is written.)
+            sent: if self.tune.invert { -self.out } else { self.out },
+            centres: f.board.only_centres(),
+        });
+        let part = match part {
+            Ok(part) => part,
+            Err(_) => {
+                self.held = Some(Cause::Runaway);
+                return self.stop(State::Stopped(Cause::Runaway));
             }
         };
-
-        let strength = f32::from(self.tune.strength.min(self.limits.strength)) / 100.0;
-        let min = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
-        let mut push = floored(self.number(f.push).clamp(-1.0, 1.0), min.min(strength), strength);
-        push *= ramp * share;
+        let measured = f32::from(self.tune.min.min(MIN_MAX)) / 100.0;
+        let way = Way { strength, floor: floor(measured, strength), damping: DAMPING };
+        let push = self.feel.force(&f.board, dt, way) * part;
         // (The cap, after every sum and curve.)
-        let push = push.clamp(-strength, strength);
+        let most = strength.min(self.limits.total);
+        let push = push.clamp(-most, most) * ramp;
         // (Reversed before the rise limit: turned over under force, it drops
         // to nothing and rises again.)
-        self.out = self.slew(if self.tune.invert { -push } else { push }, dt);
-        let mut centring = self.number(f.centring).clamp(0.0, 1.0) * CENTRING_MAX;
-        centring *= f32::from(self.tune.centring.min(100)) / 100.0 * ramp * share * self.guard.centring();
-        if strength == 0.0 {
-            centring = 0.0;
-        }
-        let centring = centring.clamp(0.0, CENTRING_MAX).min((self.limits.total - self.out.abs()).max(0.0));
+        self.out = slew(self.out, if self.tune.invert { -push } else { push }, SLEW * dt);
         let state = if ramp < 1.0 { State::Ramping } else { State::On };
-        Command { state, on: true, push: self.out, centring }
-    }
-
-    fn number(&mut self, v: f32) -> f32 {
-        if v.is_finite() {
-            v
-        } else {
-            self.bad += 1;
-            0.0
-        }
-    }
-
-    /// Down at once, up no faster than [`SLEW`]; a change of side drops to
-    /// nothing first.
-    fn slew(&self, to: f32, dt: Duration) -> f32 {
-        let from = if self.out * to < 0.0 { 0.0 } else { self.out.abs() };
-        let v = to.abs().min(from + SLEW * dt.as_secs_f32());
-        if v == 0.0 {
-            0.0
-        } else {
-            v.copysign(to)
-        }
+        Command { state, on: true, push: self.out }
     }
 
     fn stop(&mut self, state: State) -> Command {
         self.restart();
-        self.guard.forget();
         Command { state, ..Command::default() }
     }
 }

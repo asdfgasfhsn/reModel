@@ -158,7 +158,10 @@ impl Desk {
     pub fn wheel(&mut self) -> DeviceKey {
         let mut values = vec![(A(0), 0.0), (A(1), -1.0), (A(2), 1.0)];
         values.extend((0..12).map(|n| (B(n), 0.0)));
-        self.rig.plug(WHEEL, 1, "Sample wheel", Class::Named, &values)
+        let key = self.rig.plug(WHEEL, 1, "Sample wheel", Class::Named, &values);
+        // (Its first report: before it an axis' value is only the system's word.)
+        values.into_iter().for_each(|(e, v)| self.rig.set(WHEEL, e, v));
+        key
     }
 
     /// Select Set up, and say it is a wheel (or a stick) if asked.
@@ -166,6 +169,8 @@ impl Desk {
         self.card(key, 0);
         if self.page.sub == Some(super::Sub::What) {
             self.act(Event::Activate("is-wheel".into()));
+        } else if self.page.sub == Some(super::Sub::Found) {
+            self.act(Event::Activate("set-up-fully".into()));
         }
     }
 
@@ -184,32 +189,70 @@ impl Desk {
     }
 
     pub fn card(&mut self, key: DeviceKey, button: usize) {
-        self.act(Event::Device(super::devices::id(key), button));
+        self.card_out(key, button);
     }
 
-    /// Answer the steps up to (not with) the pedals.
-    pub fn turn(&mut self) {
-        self.run(1100);
+    pub fn card_out(&mut self, key: DeviceKey, button: usize) -> Vec<Outcome> {
+        self.act(Event::Device(super::devices::id(key), button))
+    }
+
+    /// The step's button of this name; false: it has none.
+    pub fn choose(&mut self, name: &str) -> bool {
+        let Layout::Steps(s) = self.screen().layout else { return false };
+        let Some(i) = s.buttons.iter().position(|b| b == name) else { return false };
+        self.act(Event::Button(i));
+        self.run(20);
+        true
+    }
+
+    /// Straight, both ends and back to the middle.
+    pub fn ends(&mut self) {
+        self.run(20);
+        self.choose("Next");
         self.go(WHEEL, 0, 0.0, -1.0);
         self.run(800);
         self.go(WHEEL, 0, -1.0, 1.0);
         self.run(800);
         self.go(WHEEL, 0, 1.0, 0.0);
+        self.choose("Next");
+    }
+
+    /// The quarter turn of a wheel of 900 degrees, and the middle 270.
+    pub fn quarter(&mut self) {
+        self.go(WHEEL, 0, 0.0, -0.2);
+        self.run(400);
+        self.choose("Next");
+        self.go(WHEEL, 0, -0.2, 0.0);
+        self.choose("Use the middle 270");
+    }
+
+    /// Answer the steps up to (not with) the pedals, the range left out.
+    pub fn turn(&mut self) {
+        self.ends();
+        self.choose("Skip this");
     }
 
     pub fn gas(&mut self) {
         self.go(WHEEL, 1, -1.0, 1.0);
         self.go(WHEEL, 1, 1.0, -1.0);
         self.run(20);
+        self.choose("Next");
     }
 
     pub fn brake(&mut self) {
         self.go(WHEEL, 2, 1.0, -1.0);
         self.go(WHEEL, 2, -1.0, 1.0);
         self.run(20);
+        self.choose("Next");
     }
 
+    /// The lever's gears; the buttons asked for before them are passed over.
     pub fn gears(&mut self) {
+        let asks =
+            |d: &mut Desk| matches!(d.screen().layout, Layout::Steps(s) if s.prompt.starts_with("Press the button"));
+        while asks(self) {
+            self.choose("Skip this");
+        }
         for n in 1..=4 {
             self.rig.set(WHEEL, B(n), 1.0);
             self.run(20);
@@ -227,13 +270,23 @@ impl Desk {
     /// Set up the wheel just plugged in, step by step.
     pub fn measure(&mut self, key: DeviceKey) -> DeviceKey {
         self.begin_set_up(key);
-        self.turn();
+        self.ends();
+        self.quarter();
         self.gas();
         self.brake();
         self.gears();
         self.run(1200);
         self.act(Event::Button(0));
         key
+    }
+
+    /// A row made from the page's own view.
+    pub fn row_of(
+        &mut self,
+        make: impl Fn(&super::View) -> Option<crate::kit::spec::Row>,
+    ) -> Option<crate::kit::spec::Row> {
+        let v = view!(self);
+        make(&v)
     }
 
     pub fn scene(&mut self, name: &str, on: On) -> PageScene {
@@ -268,9 +321,8 @@ pub fn scenes() -> Vec<PageScene> {
     let key = d.wheel();
     out.push(d.scene("new", card(key, 0)));
     d.begin_set_up(key);
-    d.run(300);
-    out.push(d.scene("setup-1-off", On::Button(0)));
-    d.run(900);
+    out.push(d.scene("setup-1-straight", On::Button(0)));
+    d.choose("Next");
     d.go(WHEEL, 0, 0.0, -0.8);
     out.push(d.scene("setup-2-wheel", On::Button(0)));
     d.go(WHEEL, 0, -0.8, -1.0);
@@ -278,16 +330,28 @@ pub fn scenes() -> Vec<PageScene> {
     d.go(WHEEL, 0, -1.0, 1.0);
     d.run(800);
     d.go(WHEEL, 0, 1.0, 0.0);
+    d.choose("Next");
+    d.go(WHEEL, 0, 0.0, -0.2);
+    out.push(d.scene("setup-3-range", On::Button(0)));
+    d.run(400);
+    d.choose("Next");
+    out.push(d.scene("setup-3-turns", On::Button(0)));
+    d.choose("Set to 270, measure again");
+    out.push(d.scene("setup-3-set-it", On::Button(0)));
+    d.choose("Next");
+    d.choose("Use the middle 270");
     d.gas();
     d.go(WHEEL, 2, 1.0, -0.4);
-    out.push(d.scene("setup-3-pedals", On::Button(0)));
+    out.push(d.scene("setup-4-pedals", On::Button(0)));
     d.go(WHEEL, 2, -0.4, 1.0);
-    d.run(6000);
-    out.push(d.scene("setup-4-gears", On::Button(0)));
+    d.go(WHEEL, 2, 1.0, -1.0);
+    d.go(WHEEL, 2, -1.0, 1.0);
+    d.choose("Next");
+    out.push(d.scene("setup-5-buttons", On::Button(0)));
     d.gears();
-    out.push(d.scene("setup-5-off", On::Button(0)));
-    d.run(1200);
-    out.push(d.scene("setup-6-done", On::Button(0)));
+    d.rig.set(WHEEL, A(0), -0.1);
+    d.run(20);
+    out.push(d.scene("setup-6-try", On::Button(0)));
     d.act(Event::Button(0));
     d.rig.set(WHEEL, A(0), 0.3);
     d.rig.set(WHEEL, A(1), 0.4);
@@ -332,6 +396,15 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(d.scene("many", card(many[0], 0)));
     d.card(many[0], 0);
     out.push(d.scene("what", row("is-handbrake")));
+
+    // Any device can be said to be a wheel; one we know has less to ask.
+    d.act(Event::Back);
+    d.act(Event::Activate("every-device".into()));
+    out.push(d.scene("every-device", row("not-listed")));
+    let mut d = Desk::new("daytona");
+    let known = d.rig.plug_usb(WHEEL, (0x046d, 0xc24f), "G29", &[(A(0), 0.0), (A(1), 1.0)]);
+    d.card(known, 0);
+    out.push(d.scene("found", row("play-now")));
 
     // Unplugged in the middle.
     let mut d = Desk::new("daytona");
@@ -391,6 +464,9 @@ pub fn scenes() -> Vec<PageScene> {
     d.pad.style = crate::controls::PadStyle::SideBySide;
     out.push(d.scene("pad-sony", row("pad.shiftup")));
     out.push(d.scene("pad-axis", row("pad.gas.axis")));
+    // A wheel that shows up as one: at the foot.
+    d.pad.connected = true;
+    out.push(d.scene("pad-is-a-wheel", row(super::devices::THIS)));
     d.act(Event::Listen("pad.shiftup".into()));
     d.pad.held = 1 << romset::PadButton::ALL.iter().position(|b| *b == romset::PadButton::LeftStick).unwrap();
     out.push(d.scene("pad-listening", row("pad.shiftup")));

@@ -175,6 +175,24 @@ fn rumble_status(r: &Rumble, on: bool) -> (String, String) {
     (format!("{name} ({who})"), format!("{sends}Rumble goes to {name} ({who})."))
 }
 
+fn steerers(v: &View) -> Vec<romset::bindings::joy::JoyToken> {
+    let rows = v.joy.bindings(v.b);
+    let steer = rows.iter().find(|r| r.role == crate::joy::RoleRef::Role(K::Steer));
+    let tokens = steer.iter().flat_map(|s| &s.named.tokens);
+    tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).collect()
+}
+
+/// What steers: of several wheels the first connected one, as for force.
+pub(super) fn steering(v: &View) -> Option<romset::bindings::joy::JoyToken> {
+    let all = steerers(v);
+    all.iter().find(|t| v.joy.wheel_of(t).is_some()).or(all.first()).copied()
+}
+
+/// What steers on this device.
+pub(super) fn steering_on(v: &View, key: romset::bindings::joy::DeviceKey) -> Option<romset::bindings::joy::JoyToken> {
+    steerers(v).into_iter().find(|t| t.device == key)
+}
+
 impl Controls {
     /// Say nothing of a setting any more where it is set.
     pub(super) fn unset(&mut self, id: &str) -> Vec<Outcome> {
@@ -240,7 +258,15 @@ impl Controls {
         ];
         // (Rumble where it can't work too: its page says why.)
         let use_of = [steered, triggers || sticks, true];
-        rows.into_iter().zip(use_of).filter(|r| r.1).map(|r| Entry::Row(r.0)).collect()
+        let mut out: Vec<Entry> = rows.into_iter().zip(use_of).filter(|r| r.1).map(|r| Entry::Row(r.0)).collect();
+        // (Some wheels pose as gamepads.)
+        if v.b.kind() == Some(romset::Cabinet::Driving) && v.pad.connected {
+            out.push(Entry::Row(
+                Row::link(super::devices::THIS, "This is a wheel", "")
+                    .help("A wheel or pedals that show up as a gamepad: set them up as what they are."),
+            ));
+        }
+        out
     }
 
     /// The page under a link.
@@ -262,23 +288,35 @@ impl Controls {
                 self.what_page(v, p);
                 "What is it?"
             }
+            Sub::Found => {
+                self.found_page(v, p);
+                "Set up"
+            }
+            Sub::Every => {
+                self.every_page(v, p);
+                "Wheel or pedals"
+            }
             Sub::Wheel => {
                 let (from, to) = (*WheelTuning::LOCK.start() as f32, *WheelTuning::LOCK.end() as f32);
                 p.groups.push(group(
                     "Steering",
                     vec![
                         Row::new("steer_lock", "Full lock at", slider(from, to, 10.0, s.wheel.lock as f32, "°", None))
-                            .help("How far you turn the wheel, from one side to the other, for the car's full lock. The arcade wheels turn about 270°. It needs the wheel's own turn, below."),
+                            .help("How far you turn the wheel, from one side to the other, for the car's full lock. The arcade wheels turned about 270°, we think. It needs the wheel's own turn, below."),
                         dead("wheel_dead", "Wheel dead zone", s.wheel.dead, "How far the wheel turns before the car does. Leave it at 0 unless the car pulls to one side."),
                         curve("wheel_curve", "Wheel curve", s.wheel.curve),
                     ],
                 ));
-                if let Some(turn) = self.wheel(v) {
-                    let turn = turn.1.map_or(NO_TURN, f32::from);
+                if let Some((key, turn)) = self.wheel(v) {
+                    let turn = turn.map_or(NO_TURN, f32::from);
                     let row = Row::new("rotation", "Your wheel turns", slider(NO_TURN, 2520.0, 30.0, turn, "°", Some("Not set")))
                         .every_game()
-                        .help("From one side to the other, as set in the wheel's own software. Without it the wheel's whole turn is the car's.");
-                    p.groups.push(Group::new("The wheel itself", vec![Entry::Row(row)]));
+                        .help("From one side to the other, as set in the wheel's own software. Without it the wheel's whole turn is the car's. A number set here steers, but wheel force needs it measured.");
+                    // (What the driver says goes before what is typed.)
+                    let read = matches!(v.joy.range_of(key), Some((_, crate::joy::range::From::Driver)));
+                    let row = if read { row.unavailable("Read from its driver") } else { row };
+                    let range = super::wheel_setup::range_link(v, key);
+                    p.groups.push(Group::new("The wheel itself", vec![Entry::Row(range), Entry::Row(row)]));
                 }
                 p.groups.push(group(
                     "Gear lever",
@@ -461,9 +499,7 @@ impl Controls {
 
     /// The connected wheel the game steers with, and its own turn.
     fn wheel(&self, v: &View) -> Option<(romset::bindings::joy::DeviceKey, Option<u16>)> {
-        let rows = v.joy.bindings(v.b);
-        let steer = rows.iter().find(|r| r.role == crate::joy::RoleRef::Role(K::Steer))?;
-        let token = steer.named.tokens.iter().find_map(|t| romset::bindings::joy::JoyToken::parse(t))?;
+        let token = steering(v)?;
         let known = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == token.device && d.class == Class::Named)?;
         setup::steers(v.b.kind()).then_some((known.key, known.rotation))
     }

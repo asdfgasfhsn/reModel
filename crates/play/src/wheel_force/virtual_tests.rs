@@ -4,9 +4,10 @@
 //! on that node only; only axis events are ever sent from it.
 
 use super::cli::Seat;
-use super::engine::{Frame, Tune};
+use super::engine::{Frame, Tune, STRENGTH_DEFAULT};
 use super::evdev::Evdev;
 use super::output::{Failed, Output};
+use super::tests::told;
 use super::*;
 use ::evdev::uinput::VirtualDevice;
 use ::evdev::{
@@ -255,11 +256,21 @@ fn wait(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
-/// Full strength's kick, both ways armed: the frames of a driven game.
+/// What [`frame`]'s push settles at, as a level (a push right is negative): the
+/// board's power for `67` with the offset 2 of its power-up, 2 * (2 * 7 + 2) of
+/// the motor's 63, of the usual Strength. (No smallest force is set, so the
+/// curve is a straight line, and a push is not damped.)
+fn settled() -> i16 {
+    let power = 32.0 / model2::wheel_board::FULL;
+    -(power * f32::from(STRENGTH_DEFAULT) / 100.0 * 32767.0).round() as i16
+}
+
+/// The board's strongest push right, the wheel at `turned` degrees: the frames
+/// of a driven game.
 fn frame(out: &Output, turned: f32) {
     let wheel = Some(turned);
-    let f = Frame { at: Instant::now(), push: 1.0, centring: 5.0 / 7.0, wheel, swing: wheel, end: 450.0, driven: true };
-    out.tell(|i| (i.frame, i.paused) = (Some(f), false));
+    let f = Frame { at: Instant::now(), board: told(&[0x67]), wheel, steps: 373.0, driven: true, present: true };
+    out.tell(|i| (i.frame, i.steer, i.paused) = (Some(f), wheel.map(|w| w / 450.0), false));
 }
 
 /// Frames until `done`, turning the wheel after the first.
@@ -297,32 +308,25 @@ fn v00_opened_close_on_exec() {
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v12_profiles_and_their_fallbacks() {
-    for (name, ff, spring, auto) in
-        [("G29", G29, false, true), ("G920", G920, true, true), ("constant only", CONSTANT_ONLY, false, false)]
-    {
+    for (name, ff, auto) in [("G29", G29, true), ("G920", G920, true), ("constant only", CONSTANT_ONLY, false)] {
         let Some(w) = Wheel::new(ff) else { return };
         let marker = scratch("v12").join(MARKER);
         let out = output(&w.node, Driver::Logitech, Some((marker.clone(), "046d:c24f".into())));
-        assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == -9830)), "{name}");
-        // Settle past the ramp, then stop.
+        let full = settled();
+        assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == full)), "{name}");
+        // On past the ramp: it stays there. Then stop.
         drive(&out, Duration::from_millis(300), || false);
+        assert_eq!(w.levels().iter().map(|l| l.1).min(), Some(full), "{name}: no further");
+        assert_eq!(w.levels().last().map(|l| l.1), Some(full), "{name}");
         let got = w.got();
-        let springs: Vec<_> = got
-            .iter()
-            .filter_map(|g| match g.1 {
-                Got::Upload { kind: FFEffectKind::Spring { condition }, .. } => Some(condition),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(!springs.is_empty(), spring, "{name}");
-        for c in springs.iter().flatten() {
-            assert!(c.right_coefficient >= 0 && c.left_coefficient == c.right_coefficient, "{c:?}");
-            assert!(c.right_saturation <= 16384 && c.deadband == 0 && c.center == 0, "{c:?}");
-        }
-        let centred = got.iter().any(|g| matches!(g.1, Got::Auto(v) if v > 0));
-        assert_eq!(centred, auto && !spring, "{name}: autocentre stands in only without a spring");
-        assert!(got.iter().all(|g| !matches!(g.1, Got::Auto(v) if v > 16384) && !matches!(g.1, Got::Gain(_))));
-        assert_eq!(marker.exists(), auto && !spring, "{name}");
+        // Constant force is all it is ever sent, its own centring only off.
+        assert!(got.iter().all(|g| match g.1 {
+            Got::Upload { kind, .. } => matches!(kind, FFEffectKind::Constant { .. }),
+            Got::Auto(v) => v == 0,
+            Got::Gain(_) => false,
+            _ => true,
+        }));
+        assert_eq!(marker.exists(), auto, "{name}");
         // The kick's effect as the device sees it: direction fixed, 300 ms.
         assert!(got.iter().all(|g| !matches!(g.1, Got::Upload { kind: FFEffectKind::Constant { .. }, direction, length, .. } if direction != 0x4000 || length != 300)));
         drop(out);
@@ -363,7 +367,7 @@ fn v13_a_strong_autocentre_is_off_while_playing_and_comes_back() {
             })
             .collect()
     };
-    assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == -9830)));
+    assert!(drive(&out, Duration::from_secs(4), || w.levels().iter().any(|l| l.1 == settled())));
     assert_eq!(autos(), [0]);
     let started = Instant::now();
     drop(out);
@@ -383,9 +387,11 @@ fn v10_unplugged_and_plugged_in_again() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: ready,
         calibrated: true,
         position: Some(at),
+        axis: None,
         path: Some(node.to_path_buf()),
         twins: false,
     };
@@ -397,7 +403,7 @@ fn v10_unplugged_and_plugged_in_again() {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             n += 1;
-            f.frame(n, &[0x57], true, s);
+            f.frame(n, told(&[0x57]), (true, true), s);
             std::thread::sleep(Duration::from_millis(17));
         }
     };
@@ -428,9 +434,11 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: ready,
         calibrated: true,
         position: Some(0.0),
+        axis: None,
         path: Some(w.node.clone()),
         twins: false,
     };
@@ -445,7 +453,7 @@ fn v11_a_device_that_stops_answering_holds_up_nothing() {
             w.shared.mute.store(true, Ordering::SeqCst);
         }
         let t = Instant::now();
-        force.frame(n, &[0x57], true, Some(&s));
+        force.frame(n, told(&[0x57]), (true, true), Some(&s));
         worst = worst.max(t.elapsed());
         std::thread::sleep(Duration::from_millis(17));
     }
@@ -569,30 +577,38 @@ fn v09_a_killed_player_leaves_no_force() {
 }
 
 /// Autocentre outlives a killed process; the marker it leaves has the next
-/// start put it back.
+/// start put it back to the driver's default, off for every wheel allowed yet.
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
 fn v09_autocentre_is_restored_at_the_next_start() {
     let Some(w) = Wheel::g29(G29) else { return };
     let dir = scratch("v09a");
     let child = Child::start(&w, "run", &dir.join(MARKER));
-    let autos = || {
+    let marker = dir.join(MARKER);
+    let autos = || -> Vec<i32> {
         w.got()
             .iter()
             .filter_map(|g| match g.1 {
                 Got::Auto(v) => Some(v),
                 _ => None,
             })
-            .next_back()
+            .collect()
     };
-    assert!(w.pushing() && wait(Duration::from_secs(3), || autos().is_some_and(|v| v > 0)));
+    assert!(w.pushing());
+    assert_eq!((autos(), marker.exists()), (vec![0], true), "marked, and off while it plays");
     drop(child);
-    assert!(autos().is_some_and(|v| v > 0), "left on by the kill, as expected");
+    assert_eq!((autos(), marker.exists()), (vec![0], true), "a killed player puts nothing back");
+    // (On again, as a release that centred with it would have left it: a wheel
+    // that is off already would not show that it is written.)
+    Evdev::open(&w.node).unwrap().autocentre(0x4000).unwrap();
+    assert!(wait(Duration::from_secs(1), || autos() == [0, 0x4000]), "{:?}", autos());
     let mut next = Force::default();
     next.keep_in(dir.clone());
     let node = w.node.clone();
-    next.restore(|_| Some(node));
-    assert!(wait(Duration::from_secs(2), || autos() == Some(0) && !dir.join(MARKER).exists()));
+    next.restore(|usb| (usb == (0x046d, 0xc24f)).then_some(node));
+    let default = i32::from(Driver::Logitech.autocentre_default());
+    let back = wait(Duration::from_secs(2), || autos() == [0, 0x4000, default] && !marker.exists());
+    assert!(back, "{:?}, marker there: {}", autos(), marker.exists());
 }
 
 #[test]
@@ -714,8 +730,10 @@ fn v21_the_push_test_from_a_terminal() {
     assert!(ask("no\n").is_err() && ask("").is_err());
     assert!(w.got().is_empty(), "nothing moves unasked: {:?}", w.got());
     let saved = ask("yes\nl\nr\ny\n").unwrap();
-    // (Still the whole time, never stepped up: the usual Strength.)
-    let passed = Saved { on: true, tested: true, strength: Some(30), strength_auto: true, ..Saved::default() };
+    // (Never stepped up: no smallest force. The player chose no Strength: the
+    // usual one.)
+    let strength = Some(STRENGTH_DEFAULT);
+    let passed = Saved { on: true, tested: true, strength, strength_auto: Some(true), ..Saved::default() };
     assert_eq!(saved, passed);
     let levels = w.levels();
     // 15% each way, left first (a positive level), and nothing left on.
@@ -724,6 +742,21 @@ fn v21_the_push_test_from_a_terminal() {
     assert!(levels.iter().position(|l| l.1 > 0) < levels.iter().position(|l| l.1 < 0));
     assert!(wait(Duration::from_secs(1), || w.playing(Instant::now(), true).is_empty()));
     assert!(ask("yes\nl\nl\n").is_err(), "both ways the same");
+}
+
+/// The thread's own reading of the axis: to a count, and an axis it has not.
+#[test]
+#[ignore = "makes a virtual input device: make virtual-wheel-test"]
+fn v24_the_axis_is_read_to_a_count() {
+    use super::backend::{of_range, Backend};
+    let Some(w) = Wheel::g29(G29) else { return };
+    let mut e = Evdev::open(&w.node).unwrap();
+    for v in [0, 1, -1, 12345, -32768, 32767] {
+        w.shared.steer.lock().unwrap().push(v);
+        let want = of_range(v, -32768, 32767);
+        assert!(wait(Duration::from_secs(1), || e.position(Some(0)).unwrap().unwrap() == want), "{v}");
+    }
+    assert!(e.position(Some(5)).is_none() && e.position(None).is_none());
 }
 
 #[test]
@@ -739,15 +772,17 @@ fn v23_another_device_at_the_path_is_refused() {
         name: "test".into(),
         usb: Some((0x046d, 0xc24f)),
         rotation: Some(900),
+        lock: 270,
         saved: Saved { on: true, tested: true, ..Saved::default() },
         calibrated: true,
         position: Some(0.0),
+        axis: None,
         path: Some(w.node.clone()),
         twins: false,
     };
     for n in 0..60u64 {
         s.position = Some(if n < 3 { 0.0 } else { 0.1 });
-        force.frame(n, &[0x57], true, Some(&s));
+        force.frame(n, told(&[0x57]), (true, true), Some(&s));
         std::thread::sleep(Duration::from_millis(17));
     }
     assert!(!force.live() && w.got().is_empty(), "{:?}", w.got());
@@ -763,7 +798,8 @@ fn push_test_child() {
 }
 
 /// `--wheel-force-test` whole, with `gilrs` seeing only the test device: a
-/// wheel set up for driving games, there before the command starts.
+/// wheel set up for driving games, there before the command starts. With its
+/// turning range only typed in, not measured, it is refused and not pushed.
 /// `REMODEL_WHEEL_MAKE=1` runs `make wheel-test` instead of the test binary.
 #[test]
 #[ignore = "makes a virtual input device: make virtual-wheel-test"]
@@ -773,37 +809,55 @@ fn v22_the_command_finds_a_wheel_already_there_and_tests_it() {
     let data = scratch("v22");
     std::fs::create_dir_all(data.join("controls")).unwrap();
     let name = name_of(&w.node).trim().to_string();
-    let devices = format!(
-        "os = linux\n\n[046d:c24f]\nname = {name}\nclass = named\nrotation = 900\na0 = steer min=-1 max=1 centre=0\n"
-    );
-    std::fs::write(data.join("devices.txt"), devices).unwrap();
     let kind = "os = linux\nsteer.axis = joy:046d:c24f/a0\n";
     std::fs::write(data.join("controls/kind-driving.txt"), kind).unwrap();
     let node = w.node.to_string_lossy().into_owned();
-    let mut command = Command::new("bwrap");
-    command
-        .args(["--bind", "/", "/", "--dev", "/dev", "--dev-bind", &node, &node, "--die-with-parent", "--"])
-        .env("RECOMPLAUNCHER_DATA", &data)
-        .env("REMODEL_TEST_DATA", &data)
-        .env("REMODEL_WHEEL_CLI", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if std::env::var_os("REMODEL_WHEEL_MAKE").is_some() {
-        command.args(["make", "-C", concat!(env!("CARGO_MANIFEST_DIR"), "/../.."), "wheel-test"]);
-    } else {
-        command.arg(std::env::current_exe().unwrap());
-        command.args(["--exact", "wheel_force::virtual_tests::push_test_child", "--ignored", "--nocapture"]);
+    // The command with `range` as what is known of the wheel's turn; None: no
+    // bwrap here.
+    let run = |range: &str| {
+        let devices = format!(
+            "os = linux\n\n[046d:c24f]\nname = {name}\nclass = named\n{range}a0 = steer min=-1 max=1 centre=0\n"
+        );
+        std::fs::write(data.join("devices.txt"), devices).unwrap();
+        let mut command = Command::new("bwrap");
+        command
+            .args(["--bind", "/", "/", "--dev", "/dev", "--dev-bind", &node, &node, "--die-with-parent", "--"])
+            .env("RECOMPLAUNCHER_DATA", &data)
+            .env("REMODEL_TEST_DATA", &data)
+            .env("REMODEL_WHEEL_CLI", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if std::env::var_os("REMODEL_WHEEL_MAKE").is_some() {
+            command.args(["make", "-C", concat!(env!("CARGO_MANIFEST_DIR"), "/../.."), "wheel-test"]);
+        } else {
+            command.arg(std::env::current_exe().unwrap());
+            command.args(["--exact", "wheel_force::virtual_tests::push_test_child", "--ignored", "--nocapture"]);
+        }
+        let mut child = command.spawn().ok()?;
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"yes\nl\nr\ny\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        println!("{said}");
+        let kept = std::fs::read_to_string(data.join("devices.txt")).unwrap();
+        Some((out.status.success(), said, kept))
+    };
+    // (A real wheel's driver, of the same ids, would say the range itself.)
+    let mut inputs = std::fs::read_dir("/sys/class/input").unwrap().flatten();
+    if inputs.any(|e| e.path().join("device/device/range").exists()) {
+        println!("SKIPPED in part: a real wheel is connected, so the refusal of a typed range is not tried");
+    } else if let Some((passed, said, kept)) = run("rotation = 900\n") {
+        assert!(!passed && said.contains(RANGE_TEXT), "a range that was only typed in");
+        assert!(!kept.contains("wheel_tested") && w.levels().is_empty(), "{kept}");
     }
-    let Ok(mut child) = command.spawn() else {
+    let Some((passed, said, kept)) = run("rotation = 900\nrotation_measured = yes\n") else {
         println!("SKIPPED: no bwrap to hide the machine's real devices from gilrs");
         return;
     };
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"yes\nl\nr\ny\n").unwrap();
-    let out = child.wait_with_output().unwrap();
-    let said = String::from_utf8_lossy(&out.stdout);
-    println!("{said}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && said.contains("Passed."));
-    let kept = std::fs::read_to_string(data.join("devices.txt")).unwrap();
+    assert!(passed && said.contains("Passed."));
+    // (15% each way: more was not needed, as the wheel followed.)
+    let levels = w.levels();
+    assert_eq!(levels.iter().map(|l| l.1).max(), Some(4915));
+    assert_eq!(levels.iter().map(|l| l.1).min(), Some(-4915));
     assert!(kept.contains("wheel_tested = yes") && kept.contains("wheel_force = on"), "{kept}");
 }

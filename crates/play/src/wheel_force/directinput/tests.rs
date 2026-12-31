@@ -6,7 +6,9 @@ use crate::wheel_force::engine::{Command, Engine, Frame, Limits, State, Tune};
 use crate::wheel_force::output::{Failed, Output, Watch, SILENT, UNREAD};
 use crate::wheel_force::run::Stage;
 use crate::wheel_force::sender::Sender;
+use crate::wheel_force::tests::told;
 use crate::wheel_force::{Cause, Driver, Saved};
+use model2::wheel_board::Commands;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -28,7 +30,6 @@ enum Call {
 #[derive(Default)]
 struct World {
     calls: Vec<Call>,
-    spring: bool,
     /// None: no such property.
     autocentre: Option<bool>,
     acquired: bool,
@@ -52,8 +53,8 @@ struct World {
 struct Fake(Arc<Mutex<World>>);
 
 impl Fake {
-    fn new(spring: bool, autocentre: Option<bool>) -> Fake {
-        Fake(Arc::new(Mutex::new(World { spring, autocentre, ..World::default() })))
+    fn new(autocentre: Option<bool>) -> Fake {
+        Fake(Arc::new(Mutex::new(World { autocentre, ..World::default() })))
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -82,7 +83,7 @@ impl Fake {
 
 impl Di for Fake {
     fn offers(&mut self, e: Effect) -> bool {
-        e == Effect::Constant || self.world().spring
+        e == Effect::Constant
     }
     fn autocentre(&mut self) -> Result<bool, Hr> {
         self.world().autocentre.ok_or(Hr(0x8000_4001))
@@ -153,8 +154,8 @@ impl Di for Fake {
     }
 }
 
-fn command(push: f32, centring: f32) -> Command {
-    Command { state: State::On, on: true, push, centring }
+fn command(push: f32) -> Command {
+    Command { state: State::On, on: true, push }
 }
 
 fn sender(fake: &Fake) -> Sender<DiWheel<Fake>> {
@@ -163,57 +164,54 @@ fn sender(fake: &Fake) -> Sender<DiWheel<Fake>> {
 
 #[test]
 fn every_effect_ends_by_itself_and_is_made_once_then_changed() {
-    let fake = Fake::new(false, Some(true));
+    let fake = Fake::new(Some(true));
     let mut s = sender(&fake);
     let now = Instant::now();
     s.backend.acquire().unwrap();
     assert_eq!(fake.take(), [Call::Autocentre(false), Call::Acquire], "autocentre off first");
     // (Right: magnitude negative, the force coming from the right.)
-    s.apply(&command(0.2, 0.0), now).unwrap();
+    s.apply(&command(0.2), now).unwrap();
     assert_eq!(
         fake.take(),
         [Call::Create(Effect::Constant, Shape::Constant(-1999), LEASE_US), Call::Start(Effect::Constant)]
     );
     assert_eq!(LEASE_US, 300_000);
     // A change is a change of parameters; a renewal starts it again.
-    s.apply(&command(-0.1, 0.0), now + 8 * MS).unwrap();
+    s.apply(&command(-0.1), now + 8 * MS).unwrap();
     assert_eq!(fake.take(), [Call::Set(Effect::Constant, Shape::Constant(1000))]);
-    s.apply(&command(-0.1, 0.0), now + 100 * MS).unwrap();
+    s.apply(&command(-0.1), now + 100 * MS).unwrap();
     assert_eq!(fake.take(), [Call::Set(Effect::Constant, Shape::Constant(1000)), Call::Start(Effect::Constant)]);
     assert!(!fake.world().wrong);
 }
 
 #[test]
-fn centring_is_the_spring_or_nothing() {
-    for spring in [true, false] {
-        let fake = Fake::new(spring, Some(true));
-        let mut s = sender(&fake);
-        assert!(!s.centres_by_autocentre() && s.changes_autocentre());
-        s.backend.acquire().unwrap();
-        fake.take();
-        s.apply(&command(0.0, 0.2), Instant::now()).unwrap();
-        let calls = fake.take();
-        let made = calls.iter().find_map(|c| match c {
-            Call::Create(Effect::Spring, shape, LEASE_US) => Some(*shape),
-            _ => None,
-        });
-        if spring {
-            let Some(Shape::Spring { coefficient, saturation }) = made else { panic!("{calls:?}") };
-            // (Steep, up to the centring asked and no further.)
-            assert!(coefficient == 10_000 && (saturation as i32 - 2000).abs() <= 1, "{coefficient} {saturation}");
-        } else {
-            assert_eq!(made, None);
-        }
-        assert!(!calls.iter().any(|c| matches!(c, Call::Autocentre(_))), "never autocentre: {calls:?}");
+fn a_constant_force_is_all_that_is_ever_made() {
+    let fake = Fake::new(Some(true));
+    let mut s = sender(&fake);
+    assert!(s.changes_autocentre());
+    s.backend.acquire().unwrap();
+    fake.take();
+    for i in 0..50i16 {
+        s.apply(&command(f32::from(i % 7 - 3) / 10.0), Instant::now()).unwrap();
     }
+    let calls = fake.take();
+    assert!(
+        calls.iter().all(|c| matches!(
+            c,
+            Call::Create(Effect::Constant, Shape::Constant(_), LEASE_US)
+                | Call::Set(Effect::Constant, Shape::Constant(_))
+                | Call::Start(Effect::Constant)
+        )),
+        "{calls:?}"
+    );
 }
 
 #[test]
 fn release_stops_unloads_and_gives_back_in_that_order() {
-    let fake = Fake::new(true, Some(true));
+    let fake = Fake::new(Some(true));
     let mut s = sender(&fake);
     s.backend.acquire().unwrap();
-    s.apply(&command(0.2, 0.2), Instant::now()).unwrap();
+    s.apply(&command(0.2), Instant::now()).unwrap();
     fake.take();
     s.close().unwrap();
     assert_eq!(
@@ -221,11 +219,8 @@ fn release_stops_unloads_and_gives_back_in_that_order() {
         [
             Call::Set(Effect::Constant, Shape::Constant(0)),
             Call::Stop(Effect::Constant),
-            Call::Stop(Effect::Spring),
             Call::Stop(Effect::Constant),
             Call::Unload(Effect::Constant),
-            Call::Stop(Effect::Spring),
-            Call::Unload(Effect::Spring),
             Call::StopAll,
             Call::Unacquire,
             Call::Autocentre(true),
@@ -240,7 +235,7 @@ fn release_stops_unloads_and_gives_back_in_that_order() {
 #[test]
 fn autocentre_that_was_off_or_is_not_there_is_left_alone() {
     for was in [Some(false), None] {
-        let fake = Fake::new(true, was);
+        let fake = Fake::new(was);
         let mut s = sender(&fake);
         assert!(!s.changes_autocentre());
         s.backend.acquire().unwrap();
@@ -248,7 +243,7 @@ fn autocentre_that_was_off_or_is_not_there_is_left_alone() {
         assert!(!fake.take().iter().any(|c| matches!(c, Call::Autocentre(_))));
     }
     // A killed run's is put back without taking the wheel.
-    let fake = Fake::new(true, Some(false));
+    let fake = Fake::new(Some(false));
     let mut wheel = DiWheel::new(fake.clone());
     wheel.restore(0).unwrap();
     assert_eq!(fake.take(), [Call::Autocentre(true)]);
@@ -257,7 +252,7 @@ fn autocentre_that_was_off_or_is_not_there_is_left_alone() {
 #[test]
 fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
     use crate::wheel_force::backend::{is_lost, is_unplugged};
-    let fake = Fake::new(false, Some(true));
+    let fake = Fake::new(Some(true));
     let mut wheel = DiWheel::new(fake.clone());
     fake.world().refuse = Some(Hr::OTHER_APP);
     let e = wheel.acquire().unwrap_err();
@@ -278,41 +273,33 @@ fn a_taken_wheel_is_an_error_of_its_own_and_unplugging_another() {
 }
 
 #[test]
-fn windows_sends_60_percent_at_most_in_all() {
-    let limits = Limits::of(true);
-    assert_eq!((limits.total, limits.strength), (0.60, 60));
-    assert_eq!(Limits::of(false).total, 0.60);
-    let fake = Fake::new(true, Some(true));
+fn windows_sends_no_more_than_all_of_it() {
+    let limits = Limits::default();
+    assert_eq!((limits.total, limits.strength), (1.0, 100));
+    let fake = Fake::new(Some(true));
     let mut s = sender(&fake);
-    s.total = limits.total;
     s.backend.acquire().unwrap();
-    // (A strength from a Linux devices.txt: held to the cap.)
-    let mut engine = Engine::new(Tune { strength: 60, min: 0, centring: 100, invert: false });
-    engine.limits = limits;
+    // (A strength no menu sets: held to the most.)
+    let mut engine = Engine::new(Tune { strength: 200, min: 20, invert: false });
     let mut now = Instant::now();
-    let (mut most, mut all) = (0, 0);
-    for i in 0..300 {
-        let wheel = Some(if i == 0 { 0.0 } else { 20.0 });
-        let push = if i < 200 { 1.0 } else { 0.0 };
-        engine.frame(Frame { at: now, push, centring: 1.0, wheel, swing: None, end: 450.0, driven: true });
-        let c = engine.tick(now);
-        assert!(c.push.abs() + c.centring <= 0.60001, "{c:?}");
+    let mut most = 0;
+    for i in 0..600 {
+        // (A hit, then the strongest spring, far off its middle.)
+        let (byte, wheel) = if i < 400 { (0x67, 20.0) } else { (0x37, 110.0) };
+        let (board, wheel) = (told(&[0x73, byte]), if i == 0 { 0.0 } else { wheel });
+        engine.frame(Frame { at: now, board, wheel: Some(wheel), steps: 373.0, driven: true, present: true });
+        let c = engine.tick(now, Some(wheel / 450.0));
+        assert!(c.push.abs() <= 1.0, "{c:?}");
         s.apply(&c, now).unwrap();
-        now += 8 * MS;
+        now += 4 * MS;
     }
-    let (mut push, mut spring) = (0, 0);
     for c in fake.take() {
-        match c {
-            Call::Create(_, shape, _) | Call::Set(_, shape) => match shape {
-                Shape::Constant(m) => push = m.abs(),
-                Shape::Spring { saturation, .. } => spring = saturation as i32,
-            },
-            _ => continue,
+        if let Call::Create(_, Shape::Constant(m), _) | Call::Set(_, Shape::Constant(m)) = c {
+            most = most.max(m.abs());
         }
-        (most, all) = (most.max(push), all.max(push + spring));
     }
-    assert!((5990..=6000).contains(&most), "{most}");
-    assert!(all <= 6000, "{all}");
+    // (The board's strongest spring is not all of its motor.)
+    assert!((5500..=8500).contains(&most), "{most}");
 }
 
 #[test]
@@ -361,25 +348,24 @@ struct Game {
     out: Output,
     turned: f32,
     steer: f32,
-    push: f32,
-    centring: f32,
+    board: Commands,
     driven: bool,
 }
 
 impl Game {
-    fn new(spring: bool) -> Game {
-        let fake = Fake::new(spring, Some(true));
+    fn new() -> Game {
+        let fake = Fake::new(Some(true));
         let f = fake.clone();
         let out = Output::start(move || Ok(DiWheel::new(f)), Driver::Logitech, Tune::default(), None);
-        Game { fake, out, turned: 0.0, steer: 0.0, push: 1.0, centring: 0.0, driven: true }
+        Game { fake, out, turned: 0.0, steer: 0.0, board: told(&[0x67]), driven: true }
     }
 
     fn play(&mut self, ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             let (turned, steer) = (self.turned, self.steer);
-            let (push, centring, driven) = (self.push, self.centring, self.driven);
-            let f = Frame { at: Instant::now(), push, centring, wheel: Some(turned), swing: None, end: 450.0, driven };
+            let (board, driven) = (self.board, self.driven);
+            let f = Frame { at: Instant::now(), board, wheel: Some(turned), steps: 373.0, driven, present: true };
             self.out.tell(|i| (i.frame, i.steer) = (Some(f), Some(steer)));
             std::thread::sleep(15 * MS);
         }
@@ -403,7 +389,7 @@ impl Game {
 
 #[test]
 fn a_lost_wheel_is_stopped_then_armed_and_faded_in_again() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.turned = 0.0;
     g.play(100);
     assert!(g.fake.take().is_empty(), "not taken before there is force to play");
@@ -427,7 +413,7 @@ fn a_lost_wheel_is_stopped_then_armed_and_faded_in_again() {
 
 #[test]
 fn a_panic_releases_and_puts_autocentre_back() {
-    let mut g = Game::new(true);
+    let mut g = Game::new();
     g.drive();
     g.fake.take();
     g.fake.world().panic = true;
@@ -439,7 +425,7 @@ fn a_panic_releases_and_puts_autocentre_back() {
 
 #[test]
 fn a_silent_steering_stops_the_force() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.drive();
     g.fake.world().position = 0.5;
     g.play(900);
@@ -451,7 +437,7 @@ fn a_silent_steering_stops_the_force() {
 
 #[test]
 fn a_wheel_the_system_keeps_refusing_is_given_up_on() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.fake.world().refuse = Some(Hr::OTHER_APP);
     g.drive();
     assert_eq!(g.out.report().failed, None, "tried again for a while");
@@ -463,7 +449,7 @@ fn a_wheel_the_system_keeps_refusing_is_given_up_on() {
 
 #[test]
 fn f1_in_a_game_a_short_silence_or_a_wait_keeps_the_wheel_and_a_pause_gives_it_back() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.drive();
     g.fake.take();
     // No frames: a hitch.
@@ -496,7 +482,7 @@ fn f1_in_a_game_a_short_silence_or_a_wait_keeps_the_wheel_and_a_pause_gives_it_b
 
 #[test]
 fn f1_the_test_s_screens_keep_the_wheel_between_pushes() {
-    let g = Game::new(false);
+    let g = Game::new();
     g.out.tell(|i| i.keep = true);
     assert!(wait_for(|| g.fake.world().acquired), "before any push");
     g.out.tell(|i| i.pulse = (1, 0.1));
@@ -510,7 +496,7 @@ fn f1_the_test_s_screens_keep_the_wheel_between_pushes() {
 
 #[test]
 fn f3_autocentre_is_said_to_be_asked_for_not_done() {
-    let fake = Fake::new(true, Some(true));
+    let fake = Fake::new(Some(true));
     LOGGED.with_borrow_mut(Vec::clear);
     let mut wheel = DiWheel::new(fake);
     wheel.acquire().unwrap();
@@ -521,11 +507,11 @@ fn f3_autocentre_is_said_to_be_asked_for_not_done() {
 
 #[test]
 fn f5_an_autocentre_that_cannot_be_read_or_turned_off_is_told_of() {
-    let mut unread = DiWheel::new(Fake::new(true, None));
+    let mut unread = DiWheel::new(Fake::new(None));
     assert!(unread.caps().own_pull);
     unread.acquire().unwrap();
-    assert!(!DiWheel::new(Fake::new(true, Some(false))).caps().own_pull);
-    let fake = Fake::new(true, Some(true));
+    assert!(!DiWheel::new(Fake::new(Some(false))).caps().own_pull);
+    let fake = Fake::new(Some(true));
     fake.world().stuck = true;
     let mut wheel = DiWheel::new(fake);
     assert!(!wheel.caps().own_pull, "not known before it is tried");
@@ -535,7 +521,7 @@ fn f5_an_autocentre_that_cannot_be_read_or_turned_off_is_told_of() {
 
 #[test]
 fn f6_a_position_that_cannot_be_read_for_a_second_stops_the_force() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.drive();
     g.fake.world().blind = true;
     g.play(600);
@@ -546,56 +532,9 @@ fn f6_a_position_that_cannot_be_read_for_a_second_stops_the_force() {
     assert!(!g.fake.world().acquired);
 }
 
-/// The wheel goes to `to` (-1 to 1) in small steps, then stays for `then` ms.
-fn goes(g: &mut Game, to: f32, then: u64) {
-    let from = g.steer;
-    for i in 1..=8 {
-        g.steer = from + (to - from) * i as f32 / 8.0;
-        g.fake.world().position = g.steer;
-        g.play(40);
-    }
-    g.play(then);
-}
-
-#[test]
-fn n3_the_spring_alone_driving_the_wheel_out_stops_it_for_this_game() {
-    let stopped = State::Stopped(Cause::Drift);
-    // With a push playing too, it is the player's business.
-    let mut g = Game::new(true);
-    (g.push, g.centring) = (0.5, 1.0);
-    g.drive();
-    goes(&mut g, 0.8, 1800);
-    assert_ne!(g.out.report().state, stopped);
-    // Far out and staying there, or coming back in: a player's hands.
-    g.push = 0.0;
-    g.play(1800);
-    assert_ne!(g.out.report().state, stopped, "not moving outward");
-    goes(&mut g, 0.1, 1800);
-    assert_ne!(g.out.report().state, stopped);
-    // Going outward and on to the end.
-    goes(&mut g, -0.9, 500);
-    assert_ne!(g.out.report().state, stopped, "not at once");
-    g.play(1200);
-    g.play_until(|g| g.out.report().state == State::Stopped(Cause::Drift) && !g.fake.world().acquired);
-    let r = g.out.report();
-    assert_eq!((r.state, r.failed), (stopped, None), "for this game, the output stays");
-    assert!(!g.fake.world().acquired);
-}
-
-#[test]
-fn p1_a_wheel_held_and_then_turned_far_and_back_is_the_player_s() {
-    let mut g = Game::new(true);
-    g.centring = 1.0;
-    g.drive();
-    goes(&mut g, 0.3, 2000);
-    goes(&mut g, 0.8, 300);
-    goes(&mut g, 0.0, 1800);
-    assert_ne!(g.out.report().state, State::Stopped(Cause::Drift));
-}
-
 #[test]
 fn n2_a_stall_s_stale_steering_is_not_a_silent_one() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.drive();
     // No frames for a while: the wheel is turned, the player's reading is old.
     std::thread::sleep(Duration::from_millis(250));
@@ -610,7 +549,7 @@ fn n2_a_stall_s_stale_steering_is_not_a_silent_one() {
 
 #[test]
 fn n7_a_read_that_says_unplugged_is_an_unplug() {
-    let mut g = Game::new(false);
+    let mut g = Game::new();
     g.drive();
     g.fake.world().pulled = true;
     g.play(200);
@@ -618,18 +557,9 @@ fn n7_a_read_that_says_unplugged_is_an_unplug() {
 }
 
 #[test]
-fn f4_windows_starts_at_30_percent_and_15_percent_centring_at_most() {
-    let windows = Limits::of(true);
-    assert_eq!((windows.default, windows.centring), (30, 60));
-    assert_eq!((Limits::of(false).default, Limits::of(false).centring), (30, 100));
-    let t = crate::wheel_force::Saved::default().tune_for(windows);
-    assert_eq!((t.strength, t.centring), (30, 60));
-}
-
-#[test]
 fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
     for failing in [None, Some(Hr::NOT_EXCLUSIVE)] {
-        let fake = Fake::new(false, Some(true));
+        let fake = Fake::new(Some(true));
         fake.world().mute_queries = failing;
         LOGGED.with_borrow_mut(Vec::clear);
         let mut wheel = DiWheel::new(fake);
@@ -644,14 +574,14 @@ fn state_gain_and_status_are_logged_and_a_failed_query_stops_nothing() {
         };
         assert!(wanted.iter().all(|w| log.contains(w)), "{log}");
         assert_eq!(log.matches("\nconstant force:").count(), 1, "said once: {log}");
-        assert!(wheel.position().is_some_and(|p| p.is_ok()), "still ours");
+        assert!(wheel.position(None).is_some_and(|p| p.is_ok()), "still ours");
     }
 }
 
 #[test]
 fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
     use crate::wheel_force::run::{At, FirstRun, Push, LOGGED};
-    let fake = Fake::new(false, Some(true));
+    let fake = Fake::new(Some(true));
     let inside = fake.clone();
     let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
     let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
@@ -687,7 +617,7 @@ fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
 #[test]
 fn a_wheel_never_read_is_not_said_to_have_stood_still() {
     use crate::wheel_force::run::{At, FirstRun, Push, Seen};
-    let fake = Fake::new(false, Some(true));
+    let fake = Fake::new(Some(true));
     let inside = fake.clone();
     let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
     let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());

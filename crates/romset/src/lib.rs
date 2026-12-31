@@ -63,10 +63,15 @@ pub enum DriveBoard {
     /// on I/O `0x1C00008`, one reply byte on `0x1C00006`; boots with a
     /// `0x00` -> `0xCE` handshake (docs/games/skisuprg.md).
     SkiPlatform,
-    /// Sega Touring Car Championship's force feedback wheel: one command
-    /// byte a frame on `0x1C00008`; the game stores the reply from
-    /// `0x1C00006` but never checks it (docs/games/stcc.md).
-    Wheel,
+    /// The steering board EPR-18261 (Sega Touring Car Championship,
+    /// Indianapolis 500): one command byte a frame on `0x1C00008`; the game
+    /// stores the reply from `0x1C00006` but never checks it
+    /// (docs/games/stcc.md; the model is `model2::wheel_board`).
+    Wheel {
+        /// The offset this game leaves the board at in a race, for a save
+        /// state from before the board's commands were kept.
+        old_offset: u8,
+    },
     /// Manx TT Superbike's deluxe "Active Motion Slider" (the bike's
     /// platform): one command byte a frame on `0x1C00008`, one reply on
     /// `0x1C00006`; boots with a `0xCE` then `0xCD` handshake

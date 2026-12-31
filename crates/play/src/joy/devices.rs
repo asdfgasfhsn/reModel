@@ -49,6 +49,8 @@ pub struct Known {
     pub class: Option<Class>,
     /// Degrees from lock to lock, as set in the wheel's own software.
     pub rotation: Option<u16>,
+    /// `rotation` was measured, not typed in.
+    pub measured: bool,
     /// The player wants nothing of it: no notice, no use.
     pub ignored: bool,
     /// The player has been told of it.
@@ -126,9 +128,11 @@ impl DeviceFile {
                 continue;
             }
             let t = out.models.entry(*m).or_default();
+            let mut turn = (t.rotation, t.measured);
             pick(&a.name, &b.name, &mut t.name);
             pick(&a.class, &b.class, &mut t.class);
-            pick(&a.rotation, &b.rotation, &mut t.rotation);
+            pick(&(a.rotation, a.measured), &(b.rotation, b.measured), &mut turn);
+            (t.rotation, t.measured) = turn;
             pick(&a.ignored, &b.ignored, &mut t.ignored);
             pick(&a.told, &b.told, &mut t.told);
             pick(&a.wheel, &b.wheel, &mut t.wheel);
@@ -157,6 +161,7 @@ impl DeviceFile {
                 "name" => known.name = v.to_string(),
                 "class" => known.class = Class::parse(v),
                 "rotation" => known.rotation = v.parse().ok().filter(|r| ROTATION.contains(r)),
+                "rotation_measured" => known.measured = v == "yes",
                 "units" => known.units = units(v),
                 "ignored" => known.ignored = v == "yes",
                 "seen" => known.told = [Told::Early, Told::Yes].into_iter().find(|t| t.name() == v).unwrap_or_default(),
@@ -186,6 +191,9 @@ impl DeviceFile {
             }
             if let Some(r) = k.rotation {
                 s += &format!("rotation = {r}\n");
+                if k.measured {
+                    s += "rotation_measured = yes\n";
+                }
             }
             if k.ignored {
                 s += "ignored = yes\n";

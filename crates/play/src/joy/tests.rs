@@ -518,9 +518,8 @@ fn a_run_that_keeps_nothing_writes_nothing() {
     for no_write in [true, false] {
         let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
         r.j.no_write = no_write;
-        let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
-        r.set(0, A(0), 0.3);
-        assert!(r.j.notice(None).is_some(), "an eighth of its range is a use");
+        let key = r.plug_usb(0, (0x046d, 0xc24f), "Wheel", &[(A(0), 0.0)]);
+        assert!(r.j.notice(None).is_some());
         r.j.set_rotation(key, Some(900)).unwrap();
         r.j.save().unwrap();
         assert_eq!(d.join("devices.txt").exists(), !no_write);
@@ -588,34 +587,36 @@ fn a_capture_nobody_polls_ends() {
 }
 
 #[test]
-fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
+fn a_listed_device_waiting_to_be_set_up_is_said_once() {
     let d = folder("notice");
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
     let plug = |r: &mut Rig| {
-        r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
-        r.plug(1, 1, "Wheel", Class::Named, &[]);
         r.plug(2, 2, "Pad", Class::Pad, &[]);
         r.plug(3, 3, "Nothing on it", Class::Named, &[]);
         r.set(2, B(0x121), 1.0);
-        r.set(0, A(1), -0.9);
+        r.set(3, B(0x121), 1.0);
+    };
+    let wheels = |r: &mut Rig| {
+        for id in 0..2 {
+            r.plug_usb(id, (0x046d, 0xc24f), "Wheel", &[(A(1), -1.0)]);
+        }
     };
     plug(&mut r);
+    assert_eq!(r.j.notice(None), None, "used, but on no list");
+    wheels(&mut r);
     let list = r.j.devices(None);
     assert_eq!(list.len(), 4, "one with nothing on it is listed too");
     assert!(list.iter().all(|d| d.new));
     let of = |r: &Rig, i: usize| r.j.devices(None)[i].setup.clone();
-    assert_eq!((of(&r, 0), of(&r, 2)), (Setup::NotSetUp, Setup::Ready));
-    assert_eq!(r.j.notice(None), None, "there, but not used");
-    r.set(1, B(0x121), 1.0);
+    assert_eq!((of(&r, 2), of(&r, 0)), (Setup::NotSetUp, Setup::Ready));
     let n = r.j.notice(None).unwrap();
-    assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Wheel"));
-    assert!(n.text(1).contains("Wheel is not set up yet"));
+    assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Logitech G29"));
+    assert!(n.text(1).contains("Logitech G29 is not set up yet"));
     assert_eq!(r.j.notice(None), None);
-    assert!(r.j.devices(None)[0].new, "new for all of this run");
+    assert!(r.j.devices(None)[2].new, "new for all of this run");
     // At the next start it is not new, and not said again.
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-    plug(&mut r);
-    r.set(1, B(0x121), 1.0);
+    wheels(&mut r);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
     // One said by a version with no page to set it up on is said once more.
@@ -625,8 +626,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     std::fs::write(&file, text.replace("seen = yes\n", "seen = early\n")).unwrap();
     for said in [true, false] {
         let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-        plug(&mut r);
-        r.set(1, B(0x121), 1.0);
+        wheels(&mut r);
         assert_eq!(r.j.notice(None).is_some(), said);
     }
     std::fs::remove_dir_all(d).unwrap();

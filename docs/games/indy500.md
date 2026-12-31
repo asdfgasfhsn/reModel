@@ -37,10 +37,12 @@ before `vstriker`.
   values). The gas pedal confirms on the course and
   transmission screens.
 - *Confirmed (from the code, then by running it):* the game writes a
-  drive board command to I/O register 4 every frame (`0x01` at rest,
-  `0x5x` in a race; what they mean: docs/force-feedback.md, section 7.3), and stores what it reads from registers 3 and 4
+  drive board command to I/O register 4 every frame (`0x01` in attract mode, `0x03` in the
+  selection; in a race `0xB0`, `0xA0`, `0x35`, `0x35` over and over, `0xB7`, `0xA3`, `0x40`, `0x40` on
+  grass, and `0x5n` or `0x6n` at walls and cars; docs/force-feedback.md, sections 7.3 and 9), and stores what it reads from registers 3 and 4
   without ever using it; the manifest gives it the wheel drive board
-  model, which takes the commands. The link board registers at
+  model, which takes the commands and keeps what they add up to for a player's wheel
+  (docs/wheel-force.md). The link board registers at
   `0x1A14000` are written twice at boot and never read; the test menu's
   NETWORK TYPE defaults to STAND ALONE and the game runs stand-alone.
   Nothing else in its game assignments needs setting (no

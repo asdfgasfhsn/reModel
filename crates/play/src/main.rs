@@ -519,8 +519,8 @@ usage: remodel-play [options] [FILE]
   --wheel-force off|on
                      force feedback to a steering wheel in indy500,
                      over the wheel's own setting (off by default; needs
-                     the push test; experimental, Linux only; F10 stops
-                     it; docs/play.md, \"Wheel force\")
+                     its turning range and the push test; experimental;
+                     F10 stops it; docs/wheel-force.md)
   --wheel-force-test
                      the push test of the wheel that steers indy500, from
                      the terminal (first argument; no game, no window)
@@ -3106,7 +3106,7 @@ impl Play {
     fn tell_devices(&mut self, away: bool) {
         self.offer_kinds();
         (self.menu.waiting, self.launcher.waiting) = (None, None);
-        let named = |d: &joy::DeviceInfo| d.connected && d.likely && d.class == joy::Class::Named;
+        let named = |d: &joy::DeviceInfo| d.connected && d.likely && (d.class == joy::Class::Named || d.poses);
         if !away || !self.joy.devices(None).iter().any(named) {
             return;
         }
@@ -3912,6 +3912,7 @@ impl Play {
                     Err(e) => eprintln!("catalogue: {}: {e}; not observing", st.dir.display()),
                 }
             }
+            self.menu.pages.wheel.next_game();
             self.ff_start(&mut s, &values);
             if self.opts.perf_log || self.rec.is_some() {
                 // The report's header: what the machine and settings are,
@@ -6508,12 +6509,26 @@ impl Play {
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
         let mut wheel_fields = String::new();
         if self.menu.pages.wheel.active() {
-            let steering = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g)).map(|w| w.1);
+            let mut found = self.gilrs.as_ref().and_then(|g| wheel_force::find(&self.joy, &s.bindings, g));
+            if let Some((_, steering)) = &mut found {
+                steering.lock = self.values.wheel.lock;
+            }
             let driven = wheel_force::driven(|at, n| bus.peek(at, n));
-            wheel_fields =
-                self.menu.pages.wheel.frame(s.machine.frames, &cmds, driven, steering.as_ref()).unwrap_or_default();
+            let board = bus.drive.as_ref().and_then(|d| d.wheel()).copied().unwrap_or_default();
+            let pedals = s.game.controls.analogs.iter().filter(|a| !a.steering);
+            let pedals = pedals.map(|a| (bus.analog[a.channel as usize], a.centre));
+            let force = &mut self.menu.pages.wheel;
+            let present = force.presence.frame(pedals, bus.inputs);
+            wheel_fields = force
+                .frame(s.machine.frames, board, (driven, present), found.as_ref().map(|w| &w.1))
+                .unwrap_or_default();
             if let Some(notice) = self.menu.pages.wheel.take_notice() {
                 self.menu.warn(notice);
+            }
+            // (Not where it was turned off for the run, or can't be had.)
+            let asks = wheel_force::supported() && self.menu.pages.wheel.cli != Some(false);
+            if let Some(ask) = found.filter(|_| asks).and_then(|(_, s)| self.joy.ask_range(&s)) {
+                self.menu.warn(ask);
             }
         }
         run.read_ground(|at, n| bus.peek(at, n));
@@ -10891,6 +10906,8 @@ impl ApplicationHandler<Wake> for Play {
             return;
         }
         log::reason("ended by the system");
+        // (Before the picture, which waits for the GPU.)
+        self.ff_stop();
         let picture = self.place_picture();
         self.playtime.stop();
         if let Some(s) = &mut self.session {
@@ -11729,6 +11746,8 @@ fn main() {
     let ff_main = settings.any_rumble() && !ff::silenced();
     let gilrs = joy::source::builder().with_force_feedback(ff_main).build().ok();
     let mut joy = start_joy(settings::data_dir());
+    joy.dropped = joy::dropped::system();
+    joy.ranges.root = joy::range::system();
     if let Some(g) = &gilrs {
         for (id, p) in g.gamepads() {
             joy.event(joy::source::SrcEvent::Connected(joy::source::seen(id, &p)), Instant::now());
@@ -11740,6 +11759,10 @@ fn main() {
     let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
     play.menu.pages.wheel.cli = play.opts.wheel_force;
     play.menu.pages.wheel.keep_in(settings::data_dir());
+    if play.opts.input.is_some() || play.opts.replay.is_some() || play.joy_replay.is_some() || !play.opts.nav.is_empty()
+    {
+        play.menu.pages.wheel.scripted();
+    }
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);
@@ -12343,7 +12366,7 @@ mod menu_close_tests {
         let seen = Seen {
             id: 90,
             name: "Sample wheel".into(),
-            usb: Some((0x1209, 77)),
+            usb: Some((0x0583, 0xb005)),
             place: None,
             auto,
             values,
@@ -12360,6 +12383,193 @@ mod menu_close_tests {
         r.play.menu.open_pages();
         r.frame(None);
         r.frame(None);
+    }
+
+    /// A wheel we know, as it is on a desk with nobody at it: it has said
+    /// where each axis is. `poses`: it shows up as a gamepad.
+    fn plug_known(r: &mut Rig, poses: bool) {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::Element;
+        let (auto, usb, name) = match poses {
+            true => (joy::Class::Pad, (0x046d, 0xc262), "Xbox controller"),
+            false => (joy::Class::Named, (0x046d, 0xc24f), "G29"),
+        };
+        let rest = [(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::axis(2), 1.0)];
+        let values: Vec<_> = rest.into_iter().chain([(Element::button(0x120), 0.0)]).collect();
+        let seen = Seen { id: 90, name: name.into(), usb: Some(usb), place: None, auto, values, has: Vec::new() };
+        r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+        // (Its button is pressed: used, so it is told of.)
+        for v in [1.0, 0.0] {
+            r.play.joy.event(SrcEvent::Value(90, Element::button(0x120), v), Instant::now());
+        }
+        rest.into_iter().for_each(|(e, v)| r.play.joy.event(SrcEvent::Value(90, e, v), Instant::now()));
+    }
+
+    /// A made-up pedal set on its own plug, used.
+    fn plug_pedals(r: &mut Rig) {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::Element;
+        let values = vec![(Element::axis(0), -1.0), (Element::button(0x120), 0.0)];
+        let (name, auto) = ("Sample pedals".into(), joy::Class::Named);
+        let seen = Seen { id: 91, name, usb: Some((0x1209, 7)), place: None, auto, values, has: Vec::new() };
+        r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+        for v in [1.0, 0.0] {
+            r.play.joy.event(SrcEvent::Value(91, Element::button(0x120), v), Instant::now());
+        }
+    }
+
+    /// An axis of it goes from `a` to `b`, by hand.
+    fn turn(r: &mut Rig, axis: u16, a: f32, b: f32) {
+        use joy::source::SrcEvent;
+        for n in 1..=10 {
+            let v = a + (b - a) * n as f32 / 10.0;
+            let e = romset::bindings::joy::Element::axis(axis);
+            r.play.joy.event(SrcEvent::Value(90, e, v), Instant::now());
+        }
+        r.frame(None);
+    }
+
+    /// Nobody moves for so long.
+    fn hold(r: &mut Rig, ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            r.frame(None);
+        }
+    }
+
+    /// The next page is there, and takes a press (a frame is a sixtieth).
+    fn settle(r: &mut Rig) {
+        (0..30).for_each(|_| r.frame(None));
+    }
+
+    /// Both ends and back to the middle, from the step that asks for it
+    /// straight; `next` presses what has the focus.
+    fn both_ends(r: &mut Rig, next: &impl Fn(&mut Rig)) {
+        next(r);
+        turn(r, 0, 0.0, -1.0);
+        hold(r, 800);
+        turn(r, 0, -1.0, 1.0);
+        hold(r, 800);
+        turn(r, 0, 1.0, 0.0);
+        next(r);
+    }
+
+    fn both_pedals(r: &mut Rig, next: &impl Fn(&mut Rig)) {
+        for (axis, rest) in [(1, -1.0), (2, 1.0)] {
+            turn(r, axis, rest, -rest);
+            turn(r, axis, -rest, rest);
+            next(r);
+        }
+    }
+
+    /// What the driving games' steering, gas and brake are set to, and what
+    /// is known of the wheel's turn.
+    fn drives_by(r: &Rig) -> (usize, Option<u16>) {
+        let b = pages::controls::stand_in(&r.play.joy);
+        let axes = 0..b.controls().analogs.len();
+        let all = axes.filter(|i| !b.joy_for(romset::bindings::Slot::Axis(*i)).is_empty());
+        (all.count(), r.play.joy.devices(None).iter().find(|d| d.connected).and_then(|d| d.rotation))
+    }
+
+    /// From a wheel plugged in at the launcher to driving, and to a finished
+    /// set-up: by the keyboard, by a gamepad, and by a wheel that shows up as
+    /// a gamepad for as long as it is one. The wheel itself never presses Next.
+    #[test]
+    fn a_new_player_gets_from_the_launcher_to_a_set_up_wheel() {
+        fn key(r: &mut Rig) {
+            r.frame(Some(egui::Key::Enter));
+            settle(r);
+        }
+        fn pad(r: &mut Rig) {
+            r.pad(Button::South);
+            settle(r);
+        }
+        let start = |poses: bool| {
+            let mut r = Rig::new();
+            r.play.launcher.open = true;
+            plug_known(&mut r, poses);
+            r.play.menu.system = true;
+            r.play.tell_devices(true);
+            assert_eq!(r.play.launcher.waiting, Some(1), "the launcher's bar counts it");
+            let said = r.play.menu.notice_texts().join(" ");
+            assert!(said.contains("Logitech G"), "{said}");
+            assert_eq!(drives_by(&r), (0, None));
+            open_settings(&mut r);
+            r
+        };
+        // Play now, by the keyboard: Set up, Play now, the steps.
+        let mut r = start(false);
+        key(&mut r);
+        key(&mut r);
+        both_ends(&mut r, &key);
+        both_pedals(&mut r, &key);
+        assert_eq!(drives_by(&r), (3, None));
+        key(&mut r);
+        assert!(!r.play.joy.busy() && r.play.menu.on_pages(), "Done leaves the steps");
+        // All of it, by a gamepad: down once to Set up fully.
+        let mut r = start(false);
+        pad(&mut r);
+        r.pad(Button::DPadDown);
+        settle(&mut r);
+        pad(&mut r);
+        both_ends(&mut r, &pad);
+        turn(&mut r, 0, 0.0, -0.2);
+        hold(&mut r, 400);
+        pad(&mut r);
+        turn(&mut r, 0, -0.2, 0.0);
+        // (Use the middle 270.)
+        pad(&mut r);
+        both_pedals(&mut r, &pad);
+        for _ in 0..12 {
+            if !r.play.joy.busy() {
+                break;
+            }
+            // (A button for each thing asked for: skipped.)
+            pad(&mut r);
+        }
+        assert_eq!(drives_by(&r), (3, Some(900)));
+        // A wheel that shows up as a gamepad opens its set-up by itself. From
+        // there on it is a wheel, and the keyboard goes on.
+        let mut r = start(true);
+        pad(&mut r);
+        assert!(!r.play.joy.is_named(90));
+        pad(&mut r);
+        assert!(r.play.joy.is_named(90) && r.play.joy.busy());
+        both_ends(&mut r, &key);
+        both_pedals(&mut r, &key);
+        assert_eq!(drives_by(&r).0, 3);
+    }
+
+    /// After a gun game Settings > Controls is about guns: the notice of a
+    /// wheel leads to the driving games all the same.
+    #[test]
+    fn a_new_wheel_is_shown_where_it_is_of_use() {
+        for alone in [true, false] {
+            let mut r = Rig::new();
+            let of = |k| romset::games::ALL.iter().find(|g| g.cabinet == k).unwrap();
+            let (gun, car) = (of(romset::Cabinet::Gun), of(romset::Cabinet::Driving));
+            r.play.launcher.open = true;
+            plug_known(&mut r, false);
+            if !alone {
+                // (Two at once: neither is named.)
+                plug_pedals(&mut r);
+            }
+            r.play.menu.system = true;
+            r.play.tell_devices(true);
+            r.play.menu.pages.offer_kinds(&[gun, car], Some(gun.cabinet));
+            assert_eq!(r.play.menu.pages.controls_kind(), gun.cabinet);
+            open_settings(&mut r);
+            r.frame(None);
+            assert_eq!(r.play.menu.pages.controls_kind(), car.cabinet);
+            assert!(!r.play.menu.pages.has_noticed());
+            // Its card has the focus: Set up, Play now.
+            for _ in 0..2 {
+                r.frame(Some(egui::Key::Enter));
+                r.frame(None);
+            }
+            assert!(r.play.joy.busy() || !alone);
+        }
     }
 
     #[test]
@@ -12591,9 +12801,9 @@ mod menu_close_tests {
         plug(&mut r);
         let n = r.play.joy.notice(None).expect("used, and nothing is bound to it");
         let said = r.play.menu.pages.notice(&[n], 1, false).unwrap();
-        assert!(said.contains("Sample"), "{said}");
+        assert!(said.contains("Padix wheel"), "{said}");
         open_settings(&mut r);
-        // "Set up", then "Wheel": what its name says.
+        // "Set up", then "Play now": it is a wheel we know.
         let set_up = |r: &mut Rig| {
             for _ in 0..2 {
                 r.frame(Some(egui::Key::Enter));
@@ -12694,7 +12904,8 @@ mod menu_close_tests {
             let auto = joy::Class::Named;
             let values = vec![(Element::axis(0), 0.0), (Element::button(0x120), 0.0)];
             let name = format!("Sample {id}");
-            let seen = Seen { id, name, usb: Some((0x1209, id as u16)), place: None, auto, values, has: Vec::new() };
+            let usb = Some([(0x346e, 2), (0x346e, 4), (0x346e, 5), (0x346e, 6)][id - 81]);
+            let seen = Seen { id, name, usb, place: None, auto, values, has: Vec::new() };
             r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
             r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 1.0), Instant::now());
             r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 0.0), Instant::now());

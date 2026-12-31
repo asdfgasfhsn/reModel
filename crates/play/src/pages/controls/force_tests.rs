@@ -7,7 +7,7 @@ use super::scenes::{Desk, WHEEL};
 use super::*;
 use crate::kit::limits::problems;
 use crate::kit::{Input, Kit, Value};
-use crate::wheel_force::{Cause, Push, Saved, Stage, Stop};
+use crate::wheel_force::{Cause, Cut, Push, Saved, Stage, State, Stop};
 use romset::bindings::joy::Element;
 use romset::bindings::Capture as Pressed;
 use winit::keyboard::KeyCode;
@@ -182,23 +182,62 @@ fn n6_quitting_waits_1_2_seconds_at_most_in_all() {
 }
 
 #[test]
-fn on_windows_the_settings_start_at_30_and_little_centring() {
+fn on_windows_the_settings_start_at_50() {
     let mut d = windows();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
-    d.act(Event::Set("wheel-strength".into(), Value::Number(100.0)));
-    assert_eq!(saved(&d).strength, Some(60), "no more than on Linux");
+    assert_eq!(saved(&d).strength, Some(50));
+    d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
+    assert_eq!(saved(&d).strength, Some(100), "no more than all of it");
+}
+
+/// The first try: strength first, then the test, which keeps it.
+#[test]
+fn a_strength_set_before_the_test_is_kept_when_it_passes() {
+    for (os, old, set) in [
+        ("linux", None, 20),
+        ("windows", None, 20),
+        ("windows", Some(60), 25),
+        ("linux", Some(60), 25),
+        // (What old releases on Windows wrote by themselves.)
+        ("windows", Some(5), 30),
+        ("windows", Some(30), 5),
+    ] {
+        let mut d = if os == "windows" { windows() } else { desk() };
+        d.run(20);
+        let key = d.force.here().expect("a wheel").key;
+        let before = Saved { strength: old, ..d.rig.j.wheel_saved(key) };
+        d.rig.j.set_wheel(key, before).unwrap();
+        d.open_force();
+        let shown = |d: &mut Desk| {
+            let row = rows(d).into_iter().find(|r| r.id == "wheel-strength").expect("the row");
+            assert!(row.unavailable.is_none(), "{:?}", row.unavailable);
+            let Control::Slider(s) = row.control else { panic!() };
+            s.value
+        };
+        let was = old.filter(|n| os == "linux" || *n == 60).unwrap_or(50);
+        assert_eq!(shown(&mut d), f32::from(was), "{os} {old:?}: what the test would leave");
+        d.act(Event::Set("wheel-strength".into(), Value::Number(f32::from(set))));
+        d.force_run(100);
+        assert_eq!(shown(&mut d), f32::from(set));
+        assert!(!saved(&d).on && !saved(&d).tested, "no force from that alone");
+        d.reach_strength_step();
+        let s = saved(&d);
+        assert!(s.on && s.tested);
+        assert_eq!(s.strength, Some(set), "{os} {old:?}");
+        d.act(Event::Button(1));
+        assert_eq!(saved(&d).strength, Some(set), "{os} {old:?}: kept on");
+    }
 }
 
 #[test]
 fn a_wheel_never_passed_does_not_keep_an_older_release_s_low_settings() {
     let mut d = windows();
     let mut old = saved(&d);
-    (old.strength, old.centring) = (Some(5), Some(0));
+    old.strength = Some(5);
     let key = d.force.here().expect("a wheel").key;
     d.rig.j.set_wheel(key, old).unwrap();
     d.reach_strength_step();
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(30), Some(60)));
+    assert_eq!(saved(&d).strength, Some(50));
 }
 
 #[test]
@@ -210,7 +249,7 @@ fn f5_a_centring_that_cannot_be_turned_off_is_on_the_page() {
     rows(&mut d);
     d.force_run(100);
     let help: String = rows(&mut d).iter().map(|r| r.help.clone()).collect();
-    assert!(help.contains("may centre by itself too, past the 60% limit"), "{help}");
+    assert!(help.contains("may centre by itself too, on top of the Strength set"), "{help}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
     assert!(step.contains("May still pull"), "{step}");
@@ -236,7 +275,7 @@ fn windows_says_it_is_untried_and_sends_half() {
     assert!(page.contains("barely tried on real wheels"), "{page}");
     d.start_test();
     let step = format!("{:?}", d.screen().layout);
-    assert!(step.contains("60% of its strength"), "{step}");
+    assert!(step.contains("35% of its strength"), "{step}");
     assert!(step.contains("keep a hand near the plug"), "{step}");
 }
 
@@ -277,7 +316,7 @@ fn the_wheel_alone_answers_every_step_but_the_last_button() {
     d.act(Event::Button(1));
     let s = saved(&d);
     assert!(s.on && s.tested && !s.invert && d.force.run().is_none(), "{s:?}");
-    assert!(words(&d).contains("Wheel force on for Logitech G29, at 40%. Button 8 stops it."), "{}", words(&d));
+    assert!(words(&d).contains("Wheel force on for Logitech G29, at 50%. Button 8 stops it."), "{}", words(&d));
     assert!(d.said.contains(&Outcome::SaveDevices));
 }
 
@@ -452,9 +491,9 @@ fn the_pages_send_no_force_of_their_own() {
     d.act(Event::Set("wheel-force".into(), Value::Index(1)));
     assert!(saved(&d).on && d.force.run().is_none(), "tested: it is just turned on");
     d.act(Event::Set("wheel-strength".into(), Value::Number(60.0)));
+    assert_eq!(saved(&d).strength, Some(60));
     d.act(Event::Set("wheel-strength".into(), Value::Number(200.0)));
-    d.act(Event::Set("wheel-centring".into(), Value::Number(50.0)));
-    assert_eq!((saved(&d).strength, saved(&d).centring), (Some(60), Some(50)));
+    assert_eq!(saved(&d).strength, Some(100));
     d.force_run(5000);
     d.act(Event::Set("wheel-force".into(), Value::Index(0)));
     assert!(!saved(&d).on);
@@ -491,15 +530,19 @@ fn a_stopped_force_says_so_and_a_lost_wheel_keeps_its_settings() {
     assert_eq!(status(&mut d), "On · paused with the game");
     d.force.stop_key();
     assert_eq!(status(&mut d), "Stopped with Button 8");
+    d.force.set_stopped(Some(Cause::Runaway), crate::wheel_force::State::Off);
+    assert_eq!(status(&mut d), "Stopped: it ran out to one side");
+    d.force_run(200);
+    assert!(saved(&d).on && saved(&d).tested, "what it passed stands");
     d.force.set_stopped(Some(Cause::Error), crate::wheel_force::State::Off);
     assert_eq!(status(&mut d), "Off until reModel is restarted");
     d.force.set_stopped(None, crate::wheel_force::State::Off);
-    d.force.set_reported(Some("reModel is not allowed to write to the wheel".into()), false);
+    d.force.set_reported(Some("reModel is not allowed to write to the wheel".into()), None);
     assert_eq!(status(&mut d), "Not opened");
     let why = rows(&mut d).into_iter().find(|r| r.id == "wheel-status").unwrap().help;
     assert!(why.contains("not allowed to write"), "{why}");
-    d.force.set_reported(None, true);
-    assert_eq!(status(&mut d), "Reduced: the wheel was swinging");
+    d.force.set_reported(None, Some(crate::wheel_force::Cut::Runs));
+    assert_eq!(status(&mut d), "Faded out: the wheel ran out to one side");
     d.rig.unplug(WHEEL);
     d.force_run(50);
     assert_eq!(status(&mut d), "Wheel not connected");
@@ -532,7 +575,7 @@ fn waiting_in_a_live_game() -> Desk {
 fn play(d: &mut Desk, frame: u64) {
     let wheel = d.force.here().unwrap().wheel.clone().unwrap();
     d.force.start();
-    d.force.frame(frame, &[], true, Some(&wheel));
+    d.force.frame(frame, Default::default(), (true, true), Some(&wheel));
 }
 
 fn the_stop_button_works(d: &mut Desk, after: &str) {
@@ -681,7 +724,7 @@ fn where_there_is_no_wheel_force_nothing_arms() {
     (wheel.saved.on, wheel.saved.tested) = (true, true);
     d.force.start();
     for n in 1..4 {
-        d.force.frame(n, &[], true, Some(&wheel));
+        d.force.frame(n, Default::default(), (true, true), Some(&wheel));
         d.force_run(50);
     }
     assert!(!d.force.live() && d.force.busy() == 0);
@@ -701,11 +744,14 @@ fn game_settings_point_to_settings_for_the_wheel_s_force() {
 }
 
 /// The sizes the kit is drawn at.
-const SIZES: [(f32, f32); 6] =
+pub const SIZES: [(f32, f32); 6] =
     [(1024.0, 768.0), (1280.0, 720.0), (1280.0, 800.0), (1920.0, 1080.0), (2560.0, 1080.0), (3440.0, 1440.0)];
 
-fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
-    let screen = d.screen();
+fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, size: (f32, f32)) {
+    draw_screen(&d.screen(), ctx, kit, size);
+}
+
+pub fn draw_screen(screen: &Screen, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
     // (Long enough for a scroll to the focus to have run.)
     for n in 0..60 {
         let input = egui::RawInput {
@@ -714,7 +760,7 @@ fn draw(d: &mut Desk, ctx: &egui::Context, kit: &mut Kit, (w, h): (f32, f32)) {
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            kit.show(ui.ctx(), &screen, &Input::default());
+            kit.show(ui.ctx(), screen, &Input::default());
         });
         out.textures_delta.clear();
     }
@@ -762,16 +808,26 @@ fn the_safety_rules_are_all_on_screen_before_the_first_push() {
     }
 }
 
+fn passed(d: &mut Desk) {
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+}
+
 /// Every row of the page, in every state of the wheel, has its help whole.
 #[test]
 fn the_force_page_s_help_is_whole_at_every_size() {
     type Make = fn(&mut Desk);
-    let states: [(&str, Make); 6] = [
+    let states: [(&str, Make); 13] = [
         ("new", |_| {}),
-        ("passed", |d| {
-            d.reach_strength_step();
-            d.act(Event::Button(1));
+        ("range not measured", |d| d.forget_range()),
+        ("passed, range not measured", |d| {
+            passed(d);
+            d.forget_range();
         }),
+        ("a Logitech wheel's general id", |d| {
+            d.force_wheel((0x046d, 0xc294), "Driving Force");
+        }),
+        ("passed", passed),
         ("windows", |d| d.force.on_system("windows")),
         ("off for the run", |d| d.force.cli = Some(false)),
         ("switch at PS4", |d| {
@@ -779,6 +835,22 @@ fn the_force_page_s_help_is_whole_at_every_size() {
         }),
         ("direct drive", |d| {
             d.force_wheel((0x0eb7, 0x0001), "A base");
+        }),
+        ("ran out", |d| {
+            passed(d);
+            d.force.set_stopped(Some(Cause::Runaway), State::Stopped(Cause::Runaway));
+        }),
+        ("runs", |d| {
+            passed(d);
+            d.force.set_reported(None, Some(Cut::Runs));
+        }),
+        ("still", |d| {
+            passed(d);
+            d.force.set_reported(None, Some(Cut::Still));
+        }),
+        ("slow", |d| {
+            passed(d);
+            d.force.set_stopped(None, State::Stopped(Cause::Slow));
         }),
     ];
     let mut cut = std::collections::BTreeSet::new();
@@ -1015,7 +1087,7 @@ fn the_pause_menu_says_what_force_is_doing() {
     let mut wheel = d.force.here().unwrap().wheel.clone().unwrap();
     let play = |d: &mut Desk, wheel: &crate::wheel_force::Steering| {
         d.force.start();
-        d.force.frame(1, &[], true, Some(wheel));
+        d.force.frame(1, Default::default(), (true, true), Some(wheel));
         paused(&d.force)
     };
     // (No wheel force on macOS: the row says so.)
@@ -1031,12 +1103,150 @@ fn the_pause_menu_says_what_force_is_doing() {
     }
 }
 
+/// A wheel that passed its test before the range was asked for: the page and
+/// the pause menu say what it waits for, one step gives the force back, and
+/// there is no new test.
+#[test]
+fn a_tested_wheel_is_asked_for_its_range_and_keeps_its_test() {
+    use super::force::{paused, row};
+    let mut d = desk();
+    d.reach_strength_step();
+    d.act(Event::Button(1));
+    let saved = d.force.here().unwrap().saved;
+    assert!(saved.on && saved.tested);
+    d.forget_range();
+    let value = |d: &mut Desk| format!("{:?}", d.row_of(row));
+    assert!(value(&mut d).contains("Off · measure the range"));
+    if crate::wheel_force::supported() {
+        assert!(!force_in_a_game(&mut d));
+        assert_eq!(paused(&d.force).as_deref(), Some("Off: range not measured"));
+        d.force.leave();
+    }
+    d.open_force();
+    let seen = format!("{:?}", d.screen());
+    assert!(seen.contains("Measure the turning range first") && seen.contains("measure-range"), "{seen}");
+    d.act(Event::Activate("measure-range".into()));
+    d.quarter();
+    d.choose("Done");
+    assert_eq!(d.force.here().unwrap().saved, saved);
+    assert_eq!(force_in_a_game(&mut d), crate::wheel_force::supported());
+}
+
+/// Indy 500 driven for a second and a half, its board pulling to the middle
+/// (0x57), on the wheel as `joy` has it; whether anything was sent.
+fn board_pushes(d: &mut Desk) -> bool {
+    d.force.leave();
+    d.force.start();
+    d.device.forget();
+    let mut board = model2::wheel_board::Commands::default();
+    board.command(0x57);
+    for n in 1..90 {
+        d.rig.set(WHEEL, Element::axis(0), if n < 10 { 0.0 } else { 0.1 });
+        d.run(17);
+        let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
+        d.force.frame(n, board, (true, true), Some(&wheel));
+        std::thread::sleep(std::time::Duration::from_millis(17));
+    }
+    let pushed = d.device.pushed();
+    d.force.leave();
+    pushed
+}
+
+/// The whole way from `devices.txt` to the motor: with a range nobody measured
+/// (none, or a number typed in) neither the game's board nor the test sends
+/// anything; measured, both do.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn neither_the_board_nor_the_test_pushes_before_the_range_is_measured() {
+    for typed in [None, Some(540)] {
+        let mut d = desk();
+        d.reach_strength_step();
+        d.act(Event::Button(1));
+        assert!(saved(&d).on && saved(&d).tested);
+        let key = d.force.here().unwrap().key;
+        d.rig.j.set_rotation(key, typed).unwrap();
+        d.run(20);
+        assert!(!board_pushes(&mut d), "{typed:?}: the board");
+        // The test, by its row and asked for outright.
+        d.rig.j.set_wheel(key, Saved::default()).unwrap();
+        d.rig.set(WHEEL, Element::axis(0), 0.0);
+        d.run(20);
+        d.start_test();
+        d.force.begin();
+        assert!(d.force.run().is_none(), "{typed:?}: no test");
+        d.force_run(8000);
+        assert!(!d.device.pushed(), "{typed:?}: the test");
+        // Measured, by the step the page offers.
+        d.act(Event::Activate("measure-range".into()));
+        d.quarter();
+        d.choose("Done");
+        d.reach_strength_step();
+        assert!(d.device.pushed(), "{typed:?}: the test, measured");
+        d.act(Event::Button(1));
+        assert!(board_pushes(&mut d), "{typed:?}: the board, measured");
+    }
+}
+
+/// Strength can be set before the test, as the guide says to. With the range
+/// not known the page offers only that; whatever is set and turned on, nothing
+/// is pushed, and once it is measured the strength is there still.
+#[test]
+#[cfg_attr(not(force_feedback), ignore = "no wheel force on this system")]
+fn a_strength_set_before_the_test_opens_no_way_round_the_range() {
+    let mut d = desk();
+    d.open_force();
+    d.act(Event::Set("wheel-strength".into(), Value::Number(20.0)));
+    assert_eq!((saved(&d).strength, saved(&d).strength_auto), (Some(20), Some(false)));
+    d.forget_range();
+    d.open_force();
+    let ids: Vec<String> = rows(&mut d).into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, ["wheel-force", "wheel-status", "measure-range"]);
+    // Asked for all the same.
+    d.act(Event::Set("wheel-strength".into(), Value::Number(25.0)));
+    d.act(Event::Set("wheel-force".into(), Value::Index(1)));
+    d.act(Event::Activate("wheel-test".into()));
+    assert!(d.force.run().is_none());
+    d.force_run(8000);
+    assert!(!d.device.pushed() && !saved(&d).tested);
+    assert!(!board_pushes(&mut d));
+    d.act(Event::Activate("measure-range".into()));
+    d.quarter();
+    d.choose("Done");
+    assert_eq!((saved(&d).strength, saved(&d).strength_auto), (Some(25), Some(false)));
+    d.reach_strength_step();
+    assert!(d.device.pushed() && saved(&d).strength == Some(25));
+}
+
+/// The range is lost while the test runs: it ends, and no push comes.
+#[test]
+fn the_test_ends_when_the_range_is_no_longer_known() {
+    let mut d = desk();
+    d.start_test();
+    d.act(Event::Button(0));
+    assert!(d.force.run().is_some());
+    d.forget_range();
+    assert!(d.force.run().is_none() && words(&d).contains("turning range"), "{}", words(&d));
+    left_off(&mut d, "range");
+}
+
+/// The general Logitech id: said in plain words, with what to try.
+#[test]
+fn a_wheel_that_keeps_the_general_logitech_id_is_told_why() {
+    let mut d = Desk::new("indy500");
+    d.force_wheel((0x046d, 0xc294), "Driving Force");
+    d.open_force();
+    let seen = format!("{:?}", d.screen());
+    for part in ["Which Logitech wheel is not known", "Steering and pedals work", "plug it in again"] {
+        assert!(seen.contains(part), "{part}: {seen}");
+    }
+}
+
 /// `indy500` started on `d`'s devices: whether the wheel gets force.
 fn force_in_a_game(d: &mut Desk) -> bool {
     d.force.leave();
     d.force.start();
     let wheel = d.force.here().expect("a wheel").wheel.clone().expect("connected");
-    d.force.frame(1, &[], true, Some(&wheel));
+    d.force.frame(1, Default::default(), (true, true), Some(&wheel));
     d.force.live()
 }
 
@@ -1360,22 +1570,16 @@ fn the_focus_never_rests_on_turn_it_off_by_itself() {
 }
 
 #[test]
-fn the_strength_starts_where_the_wheel_needs_it_unless_the_player_chose() {
-    let why = |d: &mut Desk| format!("{:?}", d.screen().layout).contains("a 15% push was not enough");
-    // It moved at the first push: 30, and nothing to explain.
+fn the_strength_starts_at_50_unless_the_player_chose() {
     let mut d = desk();
     d.reach_strength_step();
-    assert_eq!(saved(&d).strength, Some(30));
-    assert!(!why(&mut d));
-    // Still at 15: 40, and said why.
+    assert_eq!(saved(&d).strength, Some(50));
     let mut d = stiff_passed(Event::Button(2));
-    assert_eq!(saved(&d).strength, Some(40));
+    assert_eq!(saved(&d).strength, Some(50));
     d.act(Event::Button(0));
     d.force_run(50);
-    assert!(why(&mut d));
     // Chosen by the player: kept by the next test.
     d.act(Event::Set("wheel-strength".into(), Value::Number(35.0)));
-    assert!(!why(&mut d));
     d.act(Event::Button(1));
     d.force_run(20);
     d.act(Event::Activate("wheel-test".into()));

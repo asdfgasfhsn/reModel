@@ -147,7 +147,8 @@ pedals and other devices](#wheels)" has how they are bound).
 **`--joy-dump [SECS]`** (`make joy-dump JOY_SECS=N`) is the same without the
 player: it opens no game and no window, lists the devices and prints every
 raw event (time, device, native code, gilrs name, value) for SECS seconds
-(default 20, up to 3600), then the raw table. It takes no other arguments.
+(default 20, up to 3600), then the raw table. (On Linux, not the devices with
+fewer than two axes or no button, which the player itself reads.) It takes no other arguments.
 Small movements are not filtered out, and its `os = ` line says which
 system's numbers these are. `--joy-replay FILE` (`make joy-replay DUMP=FILE
 GAME=ID`) starts the player with the dump's devices as if they were
@@ -1497,117 +1498,17 @@ pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 Experimental: force feedback to a steering wheel, in `indy500` only, on Linux (with the
 Steam Deck) and Windows, not on macOS. **Barely tried on real wheels: one player's G29 on
-Windows, and nobody on Linux.** A powered wheel moves hard enough to hurt: keep
-your thumbs outside the spokes, and keep children and pets away from it.
+Windows, with earlier versions, and nobody on Linux.** A powered wheel moves hard enough to
+hurt: keep your thumbs outside the spokes, and keep children and pets away from it.
 
-1. Set the wheel up (Settings > Controls, **Set up**), with the game's steering on it.
-2. On the same page, open **Wheel force** and turn it on. The first time, a short test
-   runs first. It is passed, and force is on, **as soon as the wheel's two directions are
-   found**: whatever you do after that, only **Turn it off** turns it off. Leaving before
-   then leaves force off. On Linux the wheel alone can answer the test's questions, but it
-   cannot open the page or press the screens' own buttons: for those use a gamepad, the
-   keyboard or the mouse.
-   - **Before you start**: what to check, then **Go on**.
-   - **Direction**: the wheel pushes once each way, three seconds after a warning. Say
-     which way it went: press the left or right arrow or use the on-screen buttons, or (not
-     on Windows) turn the wheel that way and hold it: a turn made after the question, from
-     near the middle. A turn against what the wheel was seen to do pushes again.
-     **A push that hardly moved the wheel (under 5 degrees) is followed by a stronger
-     one** (15, 25, then 35%), whether you press **Push again**, a button on the wheel or
-     **I felt nothing**. A push that moved it is repeated at its own strength. A push that
-     could not be sent is repeated, not asked about. If the wheel never moves, the test
-     ends and says what to check. If it stayed still at one strength and moved at the next,
-     the game's weak kicks start at the still one (15% for 15 and 25, 20% at most), to
-     help them be felt; the game's strongest is still your Strength, and nothing goes over it.
-   - **Stop key**: force is now on, and F10 stops it. The wheel pushes to the left at the
-     strength that moved it, for ten seconds at most: press F10, or a key or wheel button
-     you would rather use. **Next** keeps F10. If the game already uses what you press,
-     you are asked first. Enter, Space, Tab, Esc, Page Up, Page Down and the arrows work
-     the menus and are not taken.
-   - **Strength**: 30% to start if the wheel moved at the first push, 40% if that 15% push
-     was not enough, 50% if it needed 35%; 60% at most. A strength you set yourself is kept
-     when you test again. **Try it** pushes each way at the strength
-     chosen, but never over 35%, the test's strongest push. F10 ends a push here without
-     turning force off. **Keep it on** closes the test.
-3. Play. The pause menu and the Wheel force page say whether force is on, and if not, why.
+It is off until you turn it on, and there is none
+until two things are done: how far your wheel turns has been measured or read from its
+driver ([wheels.md](wheels.md#turning-range)), and the wheel has passed a short push test.
 
-| Press | What it does |
-|---|---|
-| F10, or your stop key or button | stops the force at once, in the test and in a game |
-| Pause, then **Wheel force** | turns a stopped force on again |
-| Esc, the menu, photo mode, another window | stops it until you are back, then it fades in |
-
-Only Logitech's G29, G27, G25, DFGT, DFP and older wheels get any force. The G920 and
-G923 get none yet (their commands queue, and it is not proven that rumble would stay out
-of the way), and neither do direct drive wheels or wheels reModel does not know (all
-other makes, for now). Two connected wheels of the same model get none: unplug one.
-
-**A G29's switch** (behind its lights): **PS3 on Linux and the Steam Deck, PS4 on
-Windows**. Set it before plugging the wheel in. (With the switch at PS4 one Windows PC
-shows the wheel as 046d:c24f, not c260: both are accepted there.)
-
-The wheel stays free until you have turned it by a few degrees and a race is running:
-nothing happens in the attract mode or the menus. In `indy500` you feel the walls (a kick
-away from them) and the centring. There is no cornering force in this game, so outside a
-contact the wheel only centres. A wheel without a spring effect (a G29 on the stock
-kernel driver) centres with its own autocentre; if reModel is killed outright it stays
-on, at a quarter at most, until reModel next starts or the wheel is plugged in again.
-
-**Before you try it on Windows** (hardly anyone has):
-
-- Keep a hand near the wheel's power plug or switch.
-- The test pushes at 15 to 35% of the wheel's strength, whatever strength is set. A wheel
-  may not move at 15%: **Push again** or **I felt nothing** gets a stronger one.
-- A wheel may need more than 20% of its strength to move at all (one G29 did). The game's
-  centring may then not be felt. After the test its weaker kicks start where your wheel
-  moved; for harder ones raise **Strength** a little at a time.
-- The wheel's own centring may pull, before, during or after.
-- A G29's switch must be at PS4 before you plug it in.
-- Try F10 first, then your stop button.
-- If reModel crashes or is ended while the wheel is pushing, the push should end within
-  about a third of a second: each force is started for 300 ms only, and Microsoft documents
-  that such a force stops when its time is up. **This has not been tried on a real wheel**,
-  so keep a hand near the plug.
-- Send a report afterwards (Settings > System > Report a problem), whether it worked or
-  not. The test is in `play.log` even with force left off: what each push sent, how far
-  the wheel was seen to move and what you answered.
-
-**On Windows** reModel takes the wheel for itself (DirectInput, exclusive) once a force is
-to play and its window is in front, and gives it back when you pause, stop, leave or
-switch away. It sends at most 60% of the wheel's strength, force and centring together,
-and starts at **Strength 30% (40 or 50 where the test found the wheel stiff) and Centring
-60%** (of a quarter of the wheel's strength, so 15% of full at most): raise them in small
-steps. Centring is a force the test does not try: hands on the wheel in your first race. It needs a spring effect from the
-driver; without one there is none. reModel asks the wheel's own autocentre off while it
-has it and asks for it back when you leave the game or the test. That is only asking: the
-wheel may need plugging in again, or its centring slider moved in G HUB. If reModel is
-killed it may stay off until reModel next starts. Force stops until reModel is restarted,
-and says why, if the steering stops arriving once the wheel is taken or if its position
-cannot be read; if the centring drives it out to one side, force stops until you leave the
-game. There is no terminal test on Windows: use the page.
-
-Logitech's own software (G HUB or Logitech Gaming Software) may be running. Logitech says
-a G29 on a PC is meant to be used at PS4 with it. We do not know whether force works
-without it, whether it holds the wheel so that reModel cannot take it, or whether its own
-settings (strength, centring spring) add to or override what reModel sends. If force does
-not work, try with it closed and then open, and send the report: `play.log` has lines
-starting `wheel force` with the wheel's ids, what it offers, and each error's code. In a
-game, lines starting `wheel force   game:` say whether force is on, what it waits for,
-and when the first force was sent.
-
-A wheel that starts swinging by itself has its force halved, then stopped; both are said on
-screen. A halved force comes back by itself once that ends; a stopped one when you turn the wheel.
-Turning the wheel back and forth yourself does not lose force: reModel lets the centring go
-for about a second now and then to see that it is you. If reModel is not allowed to write to the wheel, a notice says so:
-log in at the computer itself and plug the wheel in again.
-
-From a terminal, on Linux: `remodel-play --wheel-force-test` (`make wheel-test`) runs the same test,
-`--wheel-force off|on` overrides the wheel's setting for one run, and `--ff-log FILE` adds
-what the wheel was sent to each line (attach it to a report). The settings are kept per
-wheel model in `devices.txt`: `wheel_force = on`, `wheel_strength = 0..60` (with `wheel_strength_auto = yes` when reModel chose it; percent of the
-wheel's full force; Windows reads 30 at most, and a larger number there as the default), `wheel_min = 0..20` (smallest force, percent: the test sets it to where the wheel begins to move), `wheel_centring = 0..100`,
-`wheel_stop` (the stop key or button), and `wheel_invert` and `wheel_tested`, which the
-test writes.
+- [wheels.md](wheels.md): first, setting the wheel up and measuring how far it turns.
+- [wheel-force.md](wheel-force.md): then, for players: which wheels, the first try in order,
+  the test, what you should feel, strength, stopping it, what to try when something is wrong, the terminal's options.
+- [force-feedback.md](force-feedback.md): how it works inside, its limits and its tests.
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a
 line each (`topskatr 3144 1234567890 ae`: set, game frame, bus cycle,
@@ -4940,7 +4841,8 @@ They are set up in **Settings > Controls**, on the first tab (its name goes
 by the game: "Wheel and pedals", "Light guns", ...). **Set up** on a device's
 card asks what it is, then measures it step by step; a device that is only
 buttons goes to the rows, where you select a row and then press what should do
-it. A device that is not listed shows up once a button on it is pressed. Pedals with their own plug are a
+it. [Setting up a wheel](wheels.md) goes through it step by step, and says what
+to do when a wheel is not recognised. Pedals with their own plug are a
 device of their own: skip the pedals in the wheel's steps. Leaving in the
 middle, or pulling the plug, keeps what was found. A wheel, pedals or stick is
 part of your machine, so its first set-up is for every game of the same kind
@@ -4955,7 +4857,7 @@ gamepad's own codes (the south button and both sticks). Anything else (a wheel, 
 set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
 trigger. It does nothing until something is bound to it (the player says so once
-for each model, when a menu is open and not over a running game; the Esc
+for each model [it knows](wheel-recognition.md), when a menu is open and not over a running game; the Esc
 menu's Settings row and the launcher count the devices that wait), never moves the
 menus, takes no seat, and plays for the player whose input it is bound to
 (in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
@@ -4964,7 +4866,7 @@ a wheel and a stick, the one turned further steers.
 - A device taken for the wrong kind can be set right, for its model, with
   `class = pad` or `class = device` in `devices.txt`.
 - Some wheels are offered by Windows as a Gamepad. They are then read as
-  one, and buttons a gamepad does not have can't be seen, whichever class
+  one until they are set up as a wheel, and buttons a gamepad does not have can't be seen, whichever class
   is set.
 - A mouse, keyboard or hub that shows up as a controller can be silenced
   with `ignored = yes` under its model in `devices.txt`. The player writes
@@ -4976,8 +4878,8 @@ a wheel and a stick, the one turned further steers.
   says at which end it rests. Binding one asks for it to be pressed and let
   go; it rests where it then lies. Take your feet off the pedals first.
   If the pedal was at its other end when the device was plugged in, it is
-  asked for once more. Calibrating ends with feet off the pedals too, and
-  leaves out a pedal that was held.
+  asked for once more. A step of the set-up ends with the pedal let go: where
+  it is then is its rest.
 - A wheel or pedal axis that steers, accelerates or brakes can't be a button
   as well, and binding never replaces what a calibration measured.
 - A wheel base that shows up as two devices with the same USB id looks like
@@ -5001,8 +4903,9 @@ a0 = steer min=-1.000 max=1.000 centre=0.000 noise=0.0040
 a2 = pedal rest=-1.000 full=0.960 noise=0.0060
 ```
 
-`rotation` is the degrees the wheel turns from lock to lock, as set in its
-own software; it is not measured. With it, `steer_lock` degrees of the wheel
+`rotation` is the degrees the wheel turns from lock to lock, as the quarter
+turn of the set-up measured it (then `rotation_measured = yes` follows), or as you write it
+here, which steers but does not allow wheel force. With it, `steer_lock` degrees of the wheel
 are the game's full lock; without it the wheel's whole turn is. `rest` and
 `full` can be either way round, so a pedal that rests at `+1` is no
 different from one that rests at `-1`; two pedals that share one axis are a

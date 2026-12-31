@@ -10,6 +10,7 @@
 //! writes a command byte to register 4 (`0x1C00008`) and reads a reply
 //! byte from register 3 (`0x1C00006`).
 
+use crate::wheel_board::Commands;
 use romset::DriveBoard;
 
 /// A drive board's state.
@@ -25,7 +26,7 @@ impl Drive {
     pub fn new(kind: DriveBoard) -> Self {
         match kind {
             DriveBoard::SkiPlatform => Drive::Ski(SkiPlatform::default()),
-            DriveBoard::Wheel => Drive::Wheel(Wheel::default()),
+            DriveBoard::Wheel { old_offset } => Drive::Wheel(Wheel { old_offset, ..Wheel::default() }),
             DriveBoard::MotionSlider => Drive::Slider(MotionSlider::default()),
             DriveBoard::RideLink => Drive::Ride(RideLink::default()),
         }
@@ -51,6 +52,23 @@ impl Drive {
         }
     }
 
+    /// What a steering board was last told, for a player to play.
+    pub fn wheel(&self) -> Option<&Commands> {
+        match self {
+            Drive::Wheel(b) => Some(&b.board),
+            _ => None,
+        }
+    }
+
+    /// The next state loaded is (or is not) from before a steering board
+    /// kept its [`Commands`]: they are then taken as the game leaves them in
+    /// a race, waiting for the next command.
+    pub fn expect_old(&mut self, old: bool) {
+        if let Drive::Wheel(b) = self {
+            b.loads_old = old;
+        }
+    }
+
     /// One line on the board's state, for reports.
     pub fn describe(&self) -> String {
         match self {
@@ -61,7 +79,16 @@ impl Drive {
                 b.centre.map_or("not sent".into(), |c| format!("{c:#04x}"))
             ),
             Drive::Wheel(b) => {
-                format!("wheel: last command {:#04x}, recent {:02x?}, {} commands", b.last(), b.recent(), b.count)
+                let (c, shakes) = (&b.board, if b.board.vibrates() { ", vibrating" } else { "" });
+                format!(
+                    "wheel: last command {:#04x}, recent {:02x?}, {} commands; {:?}, offset {}, centre {:#04x}{shakes}",
+                    b.last(),
+                    b.recent(),
+                    b.count,
+                    c.effect(),
+                    c.offset(),
+                    c.centre()
+                )
             }
             Drive::Ride(b) => format!("ride link: last command {:#04x}, reply {:#04x}", b.last, b.reply),
             Drive::Slider(b) => format!(
@@ -133,8 +160,8 @@ impl SkiPlatform {
     }
 }
 
-/// A force feedback wheel board (Sega Touring Car Championship's). What
-/// the game's code and runs show (docs/games/stcc.md):
+/// The steering board of Sega Touring Car Championship and Indianapolis
+/// 500. What the games' code and runs show (docs/games/stcc.md):
 ///
 /// - Each frame the I/O routine reads a reply byte from `0x1C00006` and
 ///   writes the frame's command to `0x1C00008`, as `skisuprg` does, but the
@@ -145,17 +172,21 @@ impl SkiPlatform {
 ///   then `0x30` (attract, menus), `0x34` (selection screens), `0x38`
 ///   (racing, centred) and, while racing, `0x5x`/`0x6x` (by the run with
 ///   steering and collisions, the force effects). What each does on the
-///   board is unconfirmed.
+///   board is in [`crate::wheel_board`] (second-hand, unconfirmed).
 ///
 /// The model replies `0xFF` (what the port reads with nothing attached,
-/// so runs are as without a board) and keeps the last commands, for a
-/// player to turn into rumble.
+/// so runs are as without a board), keeps the last commands for reports,
+/// and what the board was told, for a player to turn into force.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wheel {
     /// The last [`Wheel::HISTORY`] commands, oldest first.
     history: Vec<u8>,
     /// Commands received.
     pub count: u64,
+    board: Commands,
+    /// The game's `DriveBoard::Wheel::old_offset`; and [`Drive::expect_old`].
+    old_offset: u8,
+    loads_old: bool,
 }
 
 impl Wheel {
@@ -168,6 +199,7 @@ impl Wheel {
         }
         self.history.push(v);
         self.count += 1;
+        self.board.command(v);
     }
 
     /// The last command, `0x00` before any.
@@ -293,9 +325,27 @@ impl state::State for Drive {
 }
 
 state::fields!(SkiPlatform { reply, last, centre });
-state::fields!(Wheel { history, count });
 state::fields!(MotionSlider { reply, last, setting });
 state::fields!(RideLink { reply, last });
+
+/// [`Commands`] last (`STATE_FORMAT_WHEEL`): what is before them is an older
+/// state's layout.
+impl state::State for Wheel {
+    fn save(&self, w: &mut state::Writer) {
+        self.history.save(w);
+        self.count.save(w);
+        self.board.save(w);
+    }
+    fn load(&mut self, r: &mut state::Reader) -> Result<(), state::Error> {
+        self.history.load(r)?;
+        self.count.load(r)?;
+        if self.loads_old {
+            self.board = Commands::with_offset(self.old_offset);
+            return Ok(());
+        }
+        self.board.load(r)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -360,7 +410,8 @@ mod tests {
 
     #[test]
     fn wheel_keeps_recent_commands() {
-        let mut d = Drive::new(DriveBoard::Wheel);
+        let kind = DriveBoard::Wheel { old_offset: 3 };
+        let mut d = Drive::new(kind);
         assert_eq!(d.last_command(), 0);
         for v in 0..20u8 {
             d.command(v);
@@ -371,9 +422,34 @@ mod tests {
         assert_eq!(b.recent(), &[12, 13, 14, 15, 16, 17, 18, 19]);
         assert_eq!(b.count, 20);
         let bytes = state::to_bytes(&d);
-        let mut e = Drive::new(DriveBoard::Wheel);
+        let mut e = Drive::new(kind);
         state::State::load(&mut e, &mut state::Reader::new(&bytes)).unwrap();
         assert_eq!(d, e);
+    }
+
+    /// The board's settings are in a state; an older state, which ends before
+    /// them, gives the game's own offset and no effect, that one time.
+    #[test]
+    fn a_wheel_s_commands_are_kept_and_old_states_do_without() {
+        use state::State as _;
+        for old_offset in [1, 3] {
+            let kind = DriveBoard::Wheel { old_offset };
+            let mut d = Drive::new(kind);
+            [0x76, 0x98, 0xc3, 0xa3, 0xb7, 0x64].into_iter().for_each(|b| d.command(b));
+            let bytes = state::to_bytes(&d);
+            let mut e = Drive::new(kind);
+            e.load(&mut state::Reader::new(&bytes)).unwrap();
+            assert_eq!((e.wheel(), e.wheel().unwrap().offset()), (d.wheel(), 5));
+            let old = &bytes[..bytes.len() - state::to_bytes(d.wheel().unwrap()).len()];
+            e.expect_old(true);
+            let mut r = state::Reader::new(old);
+            e.load(&mut r).unwrap();
+            e.expect_old(false);
+            assert!(r.done());
+            assert_eq!(e.wheel(), Some(&Commands::with_offset(old_offset)));
+            e.load(&mut state::Reader::new(&bytes)).unwrap();
+            assert_eq!(d, e);
+        }
     }
 
     /// The network check's wire test: each walking command is answered with

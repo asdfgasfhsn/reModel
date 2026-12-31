@@ -6,6 +6,7 @@ use crate::figure::Part;
 use crate::joy::source::Id as DeviceId;
 use crate::joy::{Class, RoleRef, Setup as State};
 use crate::kit::limits::problems;
+use crate::kit::spec::StepBack;
 use crate::kit::Value;
 use romset::bindings::joy::Element;
 use romset::bindings::Capture as Pressed;
@@ -163,32 +164,55 @@ fn a_new_wheel_is_set_up_step_by_step_and_drives() {
     assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), Some(1));
     d.begin_set_up(key);
     let s = steps(&mut d);
-    assert_eq!(s.steps, ["Hands off", "Wheel", "Pedals", "Gears", "Hands off"]);
-    assert_eq!((s.at, s.prompt.as_str()), (0, "Hands off the wheel and feet off the pedals"));
-    d.turn();
+    assert_eq!(s.steps, ["Straight", "Both ends", "Range", "Pedals", "Buttons"]);
+    assert_eq!((s.at, s.prompt.as_str()), (0, "Hold the wheel straight, feet off the pedals"));
+    d.ends();
     let s = steps(&mut d);
-    assert_eq!((s.at, s.prompt.as_str()), (2, "Press the gas to the floor, then let go"));
+    assert_eq!((s.at, s.back), (2, StepBack::PreviousStep));
+    // A quarter turn of a wheel that turns 900 degrees.
+    d.go(WHEEL, 0, 0.0, -0.2);
+    d.run(400);
+    d.choose("Next");
+    d.go(WHEEL, 0, -0.2, 0.0);
+    assert_eq!(d.rig.j.devices(None)[0].rotation, None, "nothing is kept yet");
+    // Further than the cabinets': two ways, neither called better.
+    let s = steps(&mut d);
+    assert_eq!((s.at, s.prompt.as_str()), (2, "Your wheel turns about 900 degrees"));
+    assert_eq!(s.buttons, ["Use the middle 270", "Set to 270, measure again"]);
+    assert!(s.lead.contains("past the car's limit the wheel turns on"), "{}", s.lead);
+    d.choose("Use the middle 270");
+    let s = steps(&mut d);
+    assert_eq!((s.at, s.prompt.as_str()), (3, "Press the gas all the way, let go, then Next"));
     d.gas();
     d.brake();
-    assert_eq!(steps(&mut d).at, 3);
+    assert_eq!(steps(&mut d).at, 4);
     d.gears();
-    let s = steps(&mut d);
-    assert_eq!((s.at, s.prompt.as_str()), (4, "Hands and feet off once more"));
-    d.run(1200);
     let s = steps(&mut d);
     assert_eq!(
         (s.prompt.as_str(), &s.buttons[..]),
-        ("Measured and set", &["Done".to_string(), "Start again".into()][..])
+        (
+            "Try it: turn the wheel, press each pedal",
+            &["Done".to_string(), "Change something".into(), "Measure again".into()][..]
+        )
     );
     assert!(d.said.contains(&Outcome::KeepBindings));
     assert_eq!(s.lead, "Saved for every driving game. Paddles and buttons: set them in the rows below.");
+    assert!(!s.lead.contains("Wheel force"), "none for this one: {}", s.lead);
+    assert_eq!(d.rig.j.devices(None)[0].rotation, Some(900));
+    // What is still to try is said until it was.
+    assert_eq!(s.note, "Still to try: left, right, gas, brake.");
+    d.go(WHEEL, 0, 0.0, -1.0);
+    d.go(WHEEL, 1, -1.0, 1.0);
+    d.go(WHEEL, 1, 1.0, -1.0);
+    d.go(WHEEL, 0, -1.0, 0.0);
+    assert_eq!(steps(&mut d).note, "Still to try: right, brake.");
     // And there the first of them has focus.
     assert_eq!(d.act(Event::Button(0)), [Outcome::Focus("device.shiftup".into())]);
     // Measured again, it is back where it was started.
     let again = format!("calibrate-{}", devices::id(key));
     d.act(Event::Activate(again.clone()));
     assert_eq!(d.act(Event::Back), [Outcome::Focus(again)]);
-    assert_eq!(cards(&mut d), [DeviceState::Ready("Ready".into())]);
+    assert_eq!(cards(&mut d), [DeviceState::Ready("Ready · turns 900°".into())]);
     assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), None);
     assert_eq!(input(&mut d, "device.gas.axis"), "Axis 2 · Sample wheel");
     assert!(input(&mut d, "device.gear3").starts_with("Button"));
@@ -210,8 +234,7 @@ fn leaving_keeps_what_was_found_and_the_rest_goes_on_from_there() {
     assert_eq!(cards(&mut d), [DeviceState::Partly("Brake: not found yet".into())]);
     // Only the pedals are asked for (both: they may share an axis).
     d.begin_set_up(key);
-    assert_eq!(steps(&mut d).steps, ["Hands off", "Pedals", "Gears", "Hands off"]);
-    d.run(1100);
+    assert_eq!(steps(&mut d).steps, ["Pedals", "Buttons"]);
     d.gas();
     d.brake();
     d.gears();
@@ -245,9 +268,7 @@ fn a_part_passed_over_by_the_player_is_not_missed() {
     d.begin_set_up(key);
     d.turn();
     d.gas();
-    d.act(Event::Button(0));
-    d.act(Event::Button(0));
-    d.run(1200);
+    while d.choose("Skip this") {}
     let s = steps(&mut d);
     assert!(s.lead.contains("Not set: Brake"), "{}", s.lead);
     d.act(Event::Button(0));
@@ -1026,12 +1047,9 @@ fn separate_pedals_are_their_own_device() {
     d.begin_set_up(wheel);
     d.turn();
     let s = steps(&mut d);
-    assert_eq!(s.lead, "Pedals with their own plug are set up after this. Skip this.");
-    // Both pedals, then the gears.
-    for _ in 0..3 {
-        d.act(Event::Button(0));
-    }
-    d.run(1200);
+    assert!(s.lead.contains("Pedals with their own plug are set up after this: skip this."), "{}", s.lead);
+    // Both pedals, then the buttons and gears.
+    while d.choose("Skip this") {}
     assert!(steps(&mut d).lead.contains("Not set: Gas, Brake"), "{}", steps(&mut d).lead);
     d.act(Event::Button(0));
     // Two axes, and nothing to say what it is: it is asked.
@@ -1041,16 +1059,13 @@ fn separate_pedals_are_their_own_device() {
     assert_eq!(page(&mut d).sub_page.as_deref(), Some("What is it?"));
     d.act(Event::Activate("is-pedals".into()));
     let measure = |d: &mut Desk| {
-        assert_eq!(steps(d).steps, ["Hands off", "Pedals", "Hands off"]);
-        assert_eq!(steps(d).prompt, "Hands and feet off it");
-        d.run(1100);
+        assert_eq!(steps(d).steps, ["Pedals"]);
         for n in [0, 1] {
             assert!(!steps(d).lead.contains("own plug"));
             d.go(PEDALS, n, -1.0, 1.0);
             d.go(PEDALS, n, 1.0, -1.0);
-            d.run(20);
+            d.choose("Next");
         }
-        d.run(1200);
         assert!(!steps(d).lead.contains("Not set"), "{}", steps(d).lead);
         d.act(Event::Button(0));
     };
@@ -1060,11 +1075,10 @@ fn separate_pedals_are_their_own_device() {
     d.act(Event::Activate(format!("calibrate-{}", devices::id(pedals))));
     measure(&mut d);
     d.act(Event::Activate(format!("calibrate-{}", devices::id(wheel))));
-    assert_eq!(steps(&mut d).steps, ["Hands off", "Wheel", "Hands off"]);
+    assert_eq!(steps(&mut d).steps, ["Straight", "Both ends", "Range"]);
     // Skipped, it is set all the same.
-    d.run(1100);
-    d.act(Event::Button(0));
-    d.run(20);
+    d.choose("Next");
+    d.choose("Skip this");
     assert!(!steps(&mut d).lead.contains("Not set"));
     d.act(Event::Button(0));
     assert_eq!(input(&mut d, "device.wheel.axis"), "Axis 1 · Sample wheel");
@@ -1309,28 +1323,25 @@ fn pedals_set_up_before_the_wheel_are_never_asked_to_steer() {
     let pedals = d.rig.plug(PEDALS, 2, "Sample pedals", Class::Named, &[(A(0), -1.0), (A(1), -1.0)]);
     d.card(pedals, 0);
     d.act(Event::Activate("is-pedals".into()));
-    d.run(1100);
     // The gas only; the brake is still to be found.
     d.go(PEDALS, 0, -1.0, 1.0);
     d.go(PEDALS, 0, 1.0, -1.0);
-    d.run(20);
+    d.choose("Next");
     d.act(Event::Back);
     assert_eq!(cards(&mut d), [DeviceState::Partly("Brake: not found yet".into())]);
     d.card(pedals, 0);
-    assert_eq!(steps(&mut d).steps, ["Hands off", "Pedals", "Hands off"]);
-    d.run(1100);
+    assert_eq!(steps(&mut d).steps, ["Pedals"]);
     for n in [0, 1] {
         d.go(PEDALS, n, -1.0, 1.0);
         d.go(PEDALS, n, 1.0, -1.0);
-        d.run(20);
+        d.choose("Next");
     }
-    d.run(1200);
     let out = d.act(Event::Button(0));
     assert_eq!(out, [Outcome::Focus("device.shiftup".into())], "not the wheel's row");
     // Done, though there is no wheel.
     assert_eq!(cards(&mut d), [DeviceState::Ready("Ready".into())]);
     d.act(Event::Activate(format!("calibrate-{}", devices::id(pedals))));
-    assert_eq!(steps(&mut d).steps, ["Hands off", "Pedals", "Hands off"]);
+    assert_eq!(steps(&mut d).steps, ["Pedals"]);
 }
 
 /// A wrong answer does not quietly take the gas from the pedals that work.
@@ -1348,10 +1359,8 @@ fn a_step_says_what_it_would_replace() {
     let brake = d.rig.plug(40, 50, "Sample handbrake", Class::Named, &[(A(0), -1.0)]);
     d.card(brake, 0);
     d.act(Event::Activate("is-pedals".into()));
-    assert!(!steps(&mut d).lead.contains("replaces"), "hands off yet");
-    d.run(1100);
     assert_eq!(steps(&mut d).lead, "This replaces: Axis 2 on Sample wheel. Skip this to keep it.");
-    d.act(Event::Button(0));
+    d.choose("Skip this");
     d.act(Event::Back);
     assert_eq!(input(&mut d, "device.gas.axis"), was);
 }
