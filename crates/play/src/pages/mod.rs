@@ -25,6 +25,7 @@ mod save;
 #[cfg(test)]
 mod save_tests;
 mod screen;
+pub mod sight;
 pub use beside::Opened;
 mod sound;
 mod speed;
@@ -211,6 +212,8 @@ struct Target<'a, 'p> {
     goto: Option<menu::Page>,
     /// Open Picture's Fine tuning.
     fine: bool,
+    /// Open the crosshairs' settings.
+    sight: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
     /// A cabinet setting was chosen: its row and choice.
@@ -575,6 +578,8 @@ pub struct Pages {
     last_kind: Option<romset::Cabinet>,
     /// Picture's Fine tuning is open, on this tab.
     fine: Option<usize>,
+    /// The section the crosshairs' page was opened from.
+    sight_from: Option<Section>,
     /// The screen filters' list is up.
     filters: bool,
     /// The screen filters turned off for this run as too slow.
@@ -980,24 +985,9 @@ impl Pages {
         }
     }
 
-    /// The page is one with the game's picture: Picture, and Controls while a
-    /// light gun's crosshair is set.
-    fn on_picture(&self) -> bool {
-        match self.section {
-            Section::Picture => true,
-            Section::Controls => self.controls.shows_sights(self.focused.as_deref()),
-            _ => false,
-        }
-    }
-
     /// The page shown has the game's picture on it, so it is to be drawn.
     pub fn shows_picture(&self) -> bool {
-        self.live.is_some() && self.on_picture() && self.room
-    }
-
-    /// The page with it is a sheet, with the game round it as well.
-    pub fn picture_on_sheet(&self) -> bool {
-        self.section == Section::Controls
+        self.live.is_some() && self.section == Section::Picture && self.room
     }
 
     /// A preview is up for the game's picture, so there is to be a texture.
@@ -1012,7 +1002,7 @@ impl Pages {
 
     /// The picture shown is the style's close-up: beside the arcade original.
     pub fn closeup(&self) -> bool {
-        self.section == Section::Picture && self.shows_picture() && self.on_style()
+        self.shows_picture() && self.on_style()
     }
 
     /// Every key is the screen's: the caller acts on none.
@@ -1062,6 +1052,20 @@ impl Pages {
         self.tune = Some(tune);
         if !on.is_empty() {
             self.kit.focus(on);
+        }
+    }
+
+    /// The crosshairs over the game while the dock's tab sets them, above the
+    /// dock.
+    fn show_sights(&self, ctx: &egui::Context, settings: &GameSettings, view: &View) {
+        let Some([x, y, w, h]) = view.picture.filter(|_| self.tune.as_ref().is_some_and(|t| t.tab == tune::SIGHT))
+        else {
+            return;
+        };
+        if let Some(sights) = sight::sample(settings, view) {
+            let k = ctx.pixels_per_point();
+            let r = egui::Rect::from_min_size(egui::pos2(x, y) / k, egui::vec2(w, h * 0.7) / k);
+            sights.sample(&ctx.layer_painter(egui::LayerId::background()), r);
         }
     }
 
@@ -1131,7 +1135,7 @@ impl Pages {
             cabinet: &self.cabinet,
         };
         let mut rows = Vec::new();
-        for tab in 0..tune::TAB_COUNT {
+        for tab in 0..tune::tab_count(view) {
             for r in tune::cells(&cx, tab, &mut Out::default()) {
                 let place = format!("Over the game · {}", tune::tab_name(tab));
                 let (section, fine, controls, dock) = (self.section, self.fine, None, true);
@@ -1311,7 +1315,8 @@ impl Pages {
                 }
             }
         }
-        let on_controls = self.panel.is_none() && self.section == Section::Controls;
+        // (The dock may be up from a row of Controls.)
+        let on_controls = self.panel.is_none() && self.section == Section::Controls && self.tune.is_none();
         let base = (on_controls || self.held.is_some()).then(|| settings.clone());
         if let Some(h) = &self.held {
             controls::lend(&h.values, settings);
@@ -1491,6 +1496,7 @@ impl Pages {
                 }
             }
         }
+        self.show_sights(ctx, settings, view);
         self.ghost = self.below.then(|| screen.clone());
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown =
@@ -1506,12 +1512,7 @@ impl Pages {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
         };
         let had = (self.room, close);
-        // (Settings shows the crosshairs of Controls on greys, with no game.)
-        let asked = match &screen.layout {
-            Layout::Page(p) => p.preview.as_ref().is_some_and(|p| p.picture == Some(LIVE)),
-            _ => false,
-        };
-        self.room = self.kit.has_picture_box() && self.on_picture() && (asked || self.section == Section::Picture);
+        self.room = self.kit.has_picture_box() && self.section == Section::Picture;
         // The first frame with room for the picture: the next one draws it.
         if (self.room, self.on_style()) != had {
             ctx.request_repaint();
@@ -1570,6 +1571,7 @@ impl Pages {
         if !self.controls.listens() {
             self.back = None;
         }
+        let mut to_sight = false;
         let mut keep = Vec::new();
         let dropping = outcomes.iter().any(|o| matches!(o, Outcome::Drop(..)));
         if outcomes.iter().any(|o| matches!(o, Outcome::Keep(_) | Outcome::KeepBindings | Outcome::SaveDevices)) {
@@ -1606,6 +1608,7 @@ impl Pages {
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
                 Outcome::Check => leave = Some(Leave::Check),
+                Outcome::Crosshair => to_sight = true,
                 Outcome::Leave => leave = Some(Leave::Back),
                 Outcome::Pass(e) => events.push(e),
             }
@@ -1645,10 +1648,12 @@ impl Pages {
                     }
                     for s in sections.iter().filter(|s| **s != Section::Controls) {
                         // (Fine tuning is Settings'.)
-                        let tabs: &[Option<usize>] = if *s == Section::Picture && view.system.is_some() {
-                            &[None, Some(0), Some(1), Some(2), Some(3), Some(4)]
-                        } else {
-                            &[None]
+                        let tabs: &[Option<usize>] = match *s {
+                            Section::Picture if view.system.is_some() => {
+                                &[None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(sight::PAGE)]
+                            }
+                            Section::Picture if sight::applies(view) => &[None, Some(sight::PAGE)],
+                            _ => &[None],
                         };
                         for tab in tabs {
                             (self.section, self.fine) = (*s, *tab);
@@ -1755,6 +1760,7 @@ impl Pages {
             game,
             goto: None,
             fine: false,
+            sight: false,
             ask_factory: false,
             cab: None,
             filters: false,
@@ -1790,6 +1796,13 @@ impl Pages {
                         self.cabinet.agreed = true;
                         target.actions.push(Action::Cabinet(id, n));
                     }
+                    continue;
+                }
+                Event::Back if self.fine == Some(sight::PAGE) => {
+                    self.fine = None;
+                    self.section = self.sight_from.take().unwrap_or(Section::Picture);
+                    self.stale = true;
+                    self.kit.focus(sight::LINK);
                     continue;
                 }
                 Event::Back if self.fine.is_some() => {
@@ -1933,6 +1946,18 @@ impl Pages {
         if target.fine {
             self.fine = Some(0);
         }
+        // Over a game its own are set on its picture; elsewhere on a page.
+        let mut open = target.tune.take();
+        if to_sight || target.sight {
+            if view.system.is_none() && view.playing.is_some() && view.picture.is_some() {
+                open = Some((tune::SIGHT, "crosshair".into(), sight::LINK.into()));
+            } else {
+                self.sight_from = Some(self.section);
+                (self.section, self.fine) = (Section::Picture, Some(sight::PAGE));
+                self.kit.focus("crosshair");
+            }
+            ctx.request_repaint();
+        }
         if let Some(f) = target.chose {
             self.slow.retain(|s| s.filter != f);
         }
@@ -1940,7 +1965,6 @@ impl Pages {
             self.filters = true;
             ctx.request_repaint();
         }
-        let open = target.tune.take();
         if let Some(panel) = target.panel {
             self.panel = Some(panel);
         }
@@ -2091,6 +2115,9 @@ fn sheet_note(section: Section, view: &View, waits: bool) -> String {
     match own {
         _ if cabinet && waits => "The changes are used when the game starts again.".into(),
         _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
+        _ if cabinet && sight::applies(view) => {
+            "The cabinet's own settings, used from its next start. The crosshair changes at once.".into()
+        }
         _ if cabinet => {
             "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
         }

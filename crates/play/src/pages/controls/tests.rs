@@ -515,47 +515,23 @@ fn stick_aim_is_for_guns_a_stick_aims() {
     assert!(find(&mut d, "stick_dead").unavailable.is_some());
 }
 
-/// The crosshair's rows show how it looks while one has focus, over the
-/// game's picture where there is a game; off, there is nothing to choose.
+/// The row that opens the crosshairs' settings is the first of the tabs for
+/// guns and pads, for the games that have them.
 #[test]
-fn the_crosshairs_rows_show_it() {
-    let mut d = Desk::new("hotd");
-    d.act(Event::SubTab(PAD));
-    d.act(Event::Activate("response".into()));
-    d.focused = Some("stick_aim".into());
-    assert!(page(&mut d).preview.is_none());
-    d.focused = Some("crosshair_1".into());
-    let keep = vec![Outcome::Keep(vec!["crosshair_1"])];
-    assert_eq!(d.act(Event::Set("crosshair_1".into(), Value::Index(1))), keep);
-    let p = page(&mut d);
-    let shown = p.preview.expect("a sample");
-    assert_eq!(shown.sights.expect("crosshairs").colours[0], crate::sight::Colour::Cyan);
-    assert!(shown.picture.is_none() && !shown.foot && p.meters_folded, "no game runs");
-    d.running = true;
-    assert!(page(&mut d).preview.expect("a sample").picture.is_some());
-    assert_eq!(find(&mut d, "crosshair_1").swatch, Some(crate::sight::Colour::Cyan.ink()));
-    d.act(Event::Set("crosshair".into(), Value::Index(0)));
-    assert!(page(&mut d).preview.expect("the picture").sights.is_none());
-    assert!(find(&mut d, "crosshair_size").unavailable.is_some());
-}
-
-/// With players set, a game that draws its own crosshairs has no use for
-/// ours: every row says so and nothing is shown. The others keep theirs.
-#[test]
-fn a_games_own_crosshairs_leave_nothing_to_set() {
-    for (id, own) in [("bel", true), ("gunblade", true), ("hotd", false), ("vcop", false), ("vcop2", false)] {
-        for set in [false, true] {
+fn the_crosshairs_row_is_first() {
+    for tab in [DEVICES, PAD] {
+        for (id, there) in [("hotd", true), ("vcop", true), ("bel", true), ("rchase2", false), ("daytona", false)] {
             let mut d = Desk::new(id);
-            d.players_set = set;
-            d.act(Event::SubTab(PAD));
-            d.act(Event::Activate("response".into()));
-            d.focused = Some("crosshair".into());
-            assert_eq!(page(&mut d).preview.is_none(), own && set, "{id} {set}");
-            for row in ["crosshair", "crosshair_size", "crosshair_1", "crosshair_2"] {
-                assert_eq!(find(&mut d, row).unavailable.is_some(), own && set, "{id} {set} {row}");
-            }
-            assert!(find(&mut d, "stick_aim").unavailable.is_none(), "{id}");
+            d.act(Event::SubTab(tab));
+            let first = match page(&mut d).groups.remove(0).entries.remove(0) {
+                Entry::Row(r) => r.id,
+                _ => String::new(),
+            };
+            assert_eq!(first == "crosshairs", there, "{id} {tab}");
         }
+        let mut d = Desk::new("hotd");
+        d.act(Event::SubTab(tab));
+        assert_eq!(d.act(Event::Activate("crosshairs".into())), vec![Outcome::Crosshair]);
     }
 }
 
@@ -741,10 +717,6 @@ fn lending_the_tuning_lends_all_of_it() {
         ("stick_sens", "110"),
         ("stick_curve", "quick"),
         ("stick_aim", "point"),
-        ("crosshair", "false"),
-        ("crosshair_size", "150"),
-        ("crosshair_1", "cyan"),
-        ("crosshair_2", "pink"),
         ("force_feedback", "rumble"),
         ("ff_gain", "40"),
     ];

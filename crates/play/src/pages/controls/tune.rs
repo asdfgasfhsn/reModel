@@ -6,10 +6,9 @@ use super::{devices, setup, toast, Controls, Outcome, Rumble, Sub, Try, View};
 use crate::controls::{is_stick, Curve, PadStyle, Response};
 use crate::ff;
 use crate::joy::{Class, ClassSel, WheelTuning};
-use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Meter, Meters, Page, Preview, Row, Slider};
+use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Meter, Meters, Page, Row, Slider};
 use crate::kit::Value;
 use crate::settings::GameSettings;
-use crate::sight::{Colour, Sights, SIZES};
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use romset::controls::RoleKind as K;
 use romset::scopes::Scope;
@@ -17,7 +16,7 @@ use romset::{Cabinet, PadAxis, PadButton as P};
 use std::time::Instant;
 
 /// Every setting on the page.
-pub const KEYS: [&str; 24] = [
+pub const KEYS: [&str; 20] = [
     "steer_lock",
     "wheel_dead",
     "wheel_curve",
@@ -36,10 +35,6 @@ pub const KEYS: [&str; 24] = [
     "stick_sens",
     "stick_curve",
     "stick_aim",
-    "crosshair",
-    "crosshair_size",
-    "crosshair_1",
-    "crosshair_2",
     "force_feedback",
     "ff_gain",
 ];
@@ -47,7 +42,7 @@ pub const KEYS: [&str; 24] = [
 /// Give `to` all of `from`'s [`KEYS`].
 pub fn lend(from: &GameSettings, to: &mut GameSettings) {
     (to.wheel, to.gear_gate, to.tuning) = (from.wheel, from.gear_gate, from.tuning);
-    (to.stick_point, to.sights) = (from.stick_point, from.sights);
+    to.stick_point = from.stick_point;
     (to.force_feedback, to.ff_gain) = (from.force_feedback, from.ff_gain);
 }
 
@@ -127,42 +122,12 @@ fn text(id: &str, value: &Value) -> Option<String> {
         ("steer_smooth", Value::Index(i)) => Smoothing::ALL.get(*i).map(|s| s.name().into()),
         ("gear_lever", Value::Index(i)) => name(&["latch", "gate"], *i),
         ("stick_aim", Value::Index(i)) => name(&["move", "point"], *i),
-        ("crosshair", Value::Index(i)) => name(&["false", "true"], *i),
-        ("crosshair_1" | "crosshair_2", Value::Index(i)) => Colour::ALL.get(*i).map(|c| c.name().into()),
         ("force_feedback", Value::Index(i)) => name(&[ff::Mode::Off.name(), ff::Mode::Rumble.name()], *i),
         ("ff_gain", Value::Number(n)) if *n < 1.0 => Some("auto".into()),
         (id, Value::Index(i)) if id.ends_with("_curve") => Curve::ALL.get(*i).map(|c| c.name().into()),
         (_, Value::Number(n)) => Some(format!("{}", n.round() as i32)),
         _ => None,
     }
-}
-
-/// The crosshairs' settings.
-const SIGHTS: [&str; 4] = ["crosshair", "crosshair_size", "crosshair_1", "crosshair_2"];
-
-/// The rows of the crosshairs sticks aim. `own`: the game's own stand in for
-/// them ([`own_sights`]).
-fn sight_rows(s: &Sights, own: bool) -> Vec<Row> {
-    let (from, to) = (f32::from(*SIZES.start()), f32::from(*SIZES.end()));
-    let names = Colour::ALL.map(Colour::label);
-    let colour = |id: &str, n: usize| {
-        let at = Colour::ALL.iter().position(|c| *c == s.colours[n]).unwrap_or(0);
-        let help = format!("The colour of player {}'s crosshair. The black outline stays.", n + 1);
-        let row = Row::stepper(id, &format!("Player {} colour", n + 1), &names, at);
-        row.swatch(s.colours[n].ink()).help(&help)
-    };
-    let size = Row::new("crosshair_size", "Crosshair size", slider(from, to, 25.0, f32::from(s.size), "%", None))
-        .help("Shown here as large as it is in a game.");
-    let look = [size, colour("crosshair_1", 0), colour("crosshair_2", 1)];
-    let look = look.map(|r| if s.on { r } else { r.unavailable("Crosshair is off") });
-    let on = Row::switch("crosshair", "Crosshair", ["Off", "On"], s.on as usize).help(
-        "Drawn where a stick aims. Turn it off to aim down the gun itself. A crosshair the game draws is not changed.",
-    );
-    let rows = [vec![on], look.to_vec()].concat();
-    if !own {
-        return rows;
-    }
-    rows.into_iter().map(|r| r.unavailable("With players set, this game's own crosshairs are used")).collect()
 }
 
 /// With players set, a game that draws its own crosshairs gets no others.
@@ -309,10 +274,16 @@ impl Controls {
         out
     }
 
-    /// The crosshairs' rows are on the page and one has focus: it shows how
-    /// they look, over the game's picture if a game's settings are open.
-    pub fn shows_sights(&self, focused: Option<&str>) -> bool {
-        self.sub == Some(Sub::Response) && focused.is_some_and(|f| SIGHTS.contains(&f))
+    /// The row that opens the crosshairs' settings, first on the tabs of what aims them.
+    pub(super) fn add_crosshair(v: &View, p: &mut Page) {
+        if !stick_gun(v) {
+            return;
+        }
+        let row = crate::pages::sight::link("Crosshair", &v.settings.sights, own_sights(v));
+        match p.groups.first_mut() {
+            Some(g) if g.title.is_none() => g.entries.insert(0, Entry::Row(row)),
+            _ => p.groups.insert(0, Group::new("", vec![Entry::Row(row)])),
+        }
     }
 
     /// The page under a link.
@@ -429,17 +400,7 @@ impl Controls {
                          crosshair goes where the stick points, for a light gun that shows up as a gamepad. No dead \
                          zone or curve.",
                     );
-                    let own = own_sights(v);
-                    p.groups.push(group("Light gun", [vec![row], sight_rows(&s.sights, own)].concat()));
-                    // (On greys with no game running. None at 4:3, where
-                    // the list would move as the focus does.)
-                    if !own && self.shows_sights(v.focused) {
-                        let picture = v.game.filter(|_| v.running).map(|_| crate::pages::LIVE);
-                        let sights = Some(s.sights).filter(|x| x.on);
-                        if picture.is_some() || sights.is_some() {
-                            p.preview = Some(Preview { picture, sights, ..Preview::default() });
-                        }
-                    }
+                    p.groups.push(group("Light gun", vec![row]));
                 }
                 if sticks {
                     let mut rows = response("stick", "Stick", t.stick, help);
@@ -450,7 +411,6 @@ impl Controls {
                 }
                 self.try_pad(v, p);
                 p.meters = self.pad_meters(v, Some(false));
-                p.meters_folded = p.preview.is_some() && self.trying.is_none();
                 "Triggers and sticks"
             }
             Sub::Force => {

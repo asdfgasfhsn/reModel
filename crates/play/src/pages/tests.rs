@@ -121,7 +121,7 @@ fn scenes() -> Vec<Scene> {
 fn places() -> Vec<(Section, Option<usize>)> {
     let mut out: Vec<_> = Section::SETTINGS.iter().map(|s| (*s, None)).collect();
     out.extend([Section::Cabinet, Section::Cheats, Section::Players].map(|s| (s, None)));
-    out.extend((0..5).map(|t| (Section::Picture, Some(t))));
+    out.extend((0..=sight::PAGE).map(|t| (Section::Picture, Some(t))));
     out
 }
 
@@ -131,8 +131,9 @@ fn build(pages: &mut Pages, scene: &Scene, place: (Section, Option<usize>)) -> (
     let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
     with_view(scene, |view| {
         // (A section not shown here has no page: nor has a tab past the last.)
-        // (Fine tuning is Settings'.)
-        if !Section::shown(view).contains(&place.0) || view.system.is_none() && place.1.is_some() {
+        // (Fine tuning is Settings'; a gun game has the crosshairs' page.)
+        let sights = place.1 == Some(sight::PAGE) && sight::applies(view);
+        if !Section::shown(view).contains(&place.0) || view.system.is_none() && place.1.is_some() && !sights {
             let layout = Layout::Page(Page::default());
             return (Screen { layout, over: None }, Vec::new());
         }
@@ -222,10 +223,6 @@ const ELSEWHERE: &[(&str, &str)] = &[
     ("steer_lock", "Controls' pages"),
     ("gear_lever", "Controls' pages"),
     ("stick_aim", "Controls' pages"),
-    ("crosshair", "Controls' pages"),
-    ("crosshair_size", "Controls' pages"),
-    ("crosshair_1", "Controls' pages"),
-    ("crosshair_2", "Controls' pages"),
     ("stick_dead", "Controls' pages"),
     ("stick_sens", "Controls' pages"),
     ("stick_curve", "Controls' pages"),
@@ -423,13 +420,12 @@ fn all_of_its_own() -> Settings {
     s
 }
 
-pub(super) fn inherit_of(s: &mut Settings) -> Inherit {
-    let system = s.system_for("daytona");
+pub(super) fn inherit_of(s: &mut Settings, set: &str) -> Inherit {
+    let system = s.system_for(set);
     let plain = s.system_for("");
-    let origins = s.resolve("daytona").1;
-    let own =
-        std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes("daytona", KEYS[i]));
-    let scopes = romset::scopes::chain(romset::games::find("daytona").unwrap());
+    let origins = s.resolve(set).1;
+    let own = std::array::from_fn(|i| origins[i] == crate::settings::Source::Game && s.removal_changes(set, KEYS[i]));
+    let scopes = romset::scopes::chain(romset::games::find(set).unwrap());
     let wider = std::array::from_fn(|i| {
         use crate::settings::Source;
         use romset::scopes::Scope;
@@ -463,7 +459,7 @@ fn remove_takes_back_one_rows_value() {
         let mut s = all_of_its_own();
         let scene = |s: &mut Settings| {
             let values = s.resolve("daytona").0;
-            let inherit = Some(inherit_of(s));
+            let inherit = Some(inherit_of(s, "daytona"));
             Scene { from: From::Game, game, s: values, own: [true; KEYS.len()], inherit }
         };
         let screen = build(&mut Pages::default(), &scene(&mut s), place).0;
@@ -1353,16 +1349,9 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
         let drawn = beside::dress(Section::Picture, &mut page, view, &opened, None, "note".into());
         assert!(drawn.is_some());
     });
-    let from = page.from_game.take().expect("the game's header");
+    let from = page.from_game.expect("the game's header");
     assert_eq!((from.home, from.stage, from.caption.as_str()), ("Games", true, "note"));
     assert!(page.sheet.is_none() && page.preview.is_none());
-    // The crosshairs' sample on greys stays.
-    let sights = Some(crate::sight::Sights::default());
-    page.preview = Some(crate::kit::spec::Preview { sights, ..Default::default() });
-    with_view(&scene, |view| {
-        beside::dress(Section::Controls, &mut page, view, &opened, None, String::new());
-    });
-    assert!(page.preview.is_some());
     assert!(page.groups.iter().any(|g| g.title.as_deref() == Some("Sound")), "the sheet's names for them");
     let over = Scene { from: From::Game, ..scene };
     with_view(&over, |view| assert!(!beside::applies(view)));
@@ -1420,4 +1409,43 @@ fn the_trigger_flash_row_is_only_for_games_with_a_flash() {
         assert!(!shown(id, From::Game), "{id}");
     }
     assert!(!shown("hotd", From::Launcher));
+}
+
+/// The crosshairs' row is in the settings of the games a crosshair of ours is
+/// aimed in, once on Cabinet and once on Picture, and in Settings' Picture for
+/// them all; so is the dock's tab. Where the game's own are used it says so.
+#[test]
+fn the_crosshairs_row_is_only_for_games_they_are_in() {
+    let shown = |id: &str, from: From, section| {
+        let game = romset::games::playable(id).unwrap();
+        let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        let count =
+            build(&mut Pages::default(), &scene, (section, None)).1.iter().filter(|w| w.id == sight::LINK).count();
+        (count, with_view(&scene, super::tune::tab_count))
+    };
+    for section in [Section::Cabinet, Section::Picture] {
+        for id in ["vcop", "vcop2", "hotd", "bel", "gunblade"] {
+            assert_eq!(shown(id, From::Game, section), (1, 6), "{id}");
+            assert_eq!(shown(id, From::GamePage, section).0, 1, "{id}");
+        }
+        for id in ["rchase2", "daytona"] {
+            assert_eq!(shown(id, From::Game, section), (0, 5), "{id}");
+        }
+    }
+    assert_eq!(shown("daytona", From::Launcher, Section::Picture).0, 1);
+    let sights = crate::sight::Sights::default();
+    let value = |own| match sight::link("Crosshair", &sights, own).control {
+        Control::Link { value, .. } => value,
+        _ => String::new(),
+    };
+    assert_eq!((value(false).as_str(), value(true).as_str()), ("100%", "The game's own"));
+    for (id, set, own) in [("bel", true, true), ("bel", false, false), ("hotd", true, false)] {
+        let game = romset::games::playable(id).unwrap();
+        let s = GameSettings::default();
+        let scene = Scene { from: From::Game, game, s: s.clone(), own: [false; KEYS.len()], inherit: None };
+        with_view(&scene, |view| {
+            let view = View { players_set: set, rumble: Default::default(), ..*view };
+            assert_eq!(sight::sample(&s, &view).is_none(), own, "{id} {set}");
+        });
+    }
 }

@@ -124,7 +124,7 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{CursorIcon, Fullscreen, Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 const USAGE: &str = "\
 usage: remodel-play [options] [FILE]
@@ -2557,6 +2557,8 @@ struct Play {
     /// and right buttons), and whether it has been over the window.
     mouse: Option<(f64, f64)>,
     mouse_there: bool,
+    /// The mouse's pointer, a crosshair over gun games.
+    pointer: sight::Shown,
     mouse_buttons: [bool; 2],
     /// Who plays (`players`), and what each player's controls keep between
     /// frames (`cabinet`).
@@ -3402,9 +3404,7 @@ impl Play {
         // Left from the pad: the launcher's hints say its buttons.
         self.launcher.pad_used |= self.menu.pad_used;
         self.set_menu(false);
-        if let Some(g) = &self.gpu {
-            g.window.set_cursor(CursorIcon::Default);
-        }
+        self.pointer.set(None, self.gpu.as_ref().map(|g| &*g.window), sight::Pointer::Arrow);
     }
 
     fn reduced_motion(&self) -> bool {
@@ -3971,10 +3971,7 @@ impl Play {
         match started {
             Ok(mut s) => {
                 self.reset_cost();
-                // A crosshair pointer over gun games.
                 if let Some(g) = &mut self.gpu {
-                    let gun = !s.game.controls.guns.is_empty();
-                    g.window.set_cursor(if gun { CursorIcon::Crosshair } else { CursorIcon::Default });
                     let core = g.drawer.core();
                     core.forget_frame();
                 }
@@ -4795,10 +4792,6 @@ impl Play {
                 match &live {
                     // The page covers the window: the game is drawn for its
                     // preview alone.
-                    Some(texture) if self.menu.pages.picture_on_sheet() => {
-                        r.present_bus(&mut s.shown().bus, None, &lview, texture, format, lorigin);
-                        r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
-                    }
                     Some(texture) => {
                         r.clear(&target);
                         if close {
@@ -6451,6 +6444,24 @@ impl Play {
         self.values.sights.shown(self.cabinet.sights(c, &aims), c.guns, players)
     }
 
+    /// What the mouse's pointer is over the game now: in a gun game the
+    /// crosshair of the player it aims for.
+    fn pointer_now(&self) -> sight::Pointer {
+        let aside = self.menu.visible() || self.launcher.open || self.players.is_some() || self.photo.is_some();
+        let Some(s) = self.session.as_ref().filter(|s| !s.preview && !aside) else { return sight::Pointer::Arrow };
+        let c = &s.game.controls;
+        let seating = self.seating();
+        let ctx = seating.ctx();
+        let player = self.who.plays(players::Who::Desk, &ctx);
+        self.values.sights.pointer(c, player.unwrap_or(0), self.who.is_set(&ctx))
+    }
+
+    /// (After egui has had the frame: it sets the pointer too.)
+    fn show_pointer(&mut self, el: &ActiveEventLoop) {
+        let want = self.pointer_now();
+        self.pointer.set(Some(el), self.gpu.as_ref().map(|g| &*g.window), want);
+    }
+
     /// [`Self::stick_sights`] in window pixels.
     fn stick_crosshairs(&self) -> Vec<((f32, f32), (usize, bool))> {
         let Some(g) = self.gpu.as_ref() else { return Vec::new() };
@@ -7734,6 +7745,7 @@ impl Play {
         // `--photo`: a scripted photo session once its frame is reached.
         self.photo_script();
         if self.photo.is_some() {
+            self.show_pointer(el);
             return self.photo_frame();
         }
         self.overlay_sample(ran, emulate_time);
@@ -8148,6 +8160,7 @@ impl Play {
             }
         }
         self.menu_cue(cue);
+        self.show_pointer(el);
         let overhead = t_capture.elapsed();
         self.stats.capturing += overhead;
         // Draw it: on the draw thread, while the next redraw emulates, or
@@ -8156,7 +8169,6 @@ impl Play {
         let g = self.gpu.as_mut().unwrap();
         let mut game = game;
         let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
-        let window_too = self.menu.pages.picture_on_sheet();
         if !self.menu.on_pages() && g.live.is_some() {
             let (view, origin) = (g.view, g.origin);
             live_picture(g, None, &view, origin, None);
@@ -8164,7 +8176,7 @@ impl Play {
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
             if let (true, Some(t), Some((view, origin, close))) = (shows, &g.live, live_at) {
-                gj.live = Some(draw::Live { texture: t.view.clone(), view, origin, window_too });
+                gj.live = Some(draw::Live { texture: t.view.clone(), view, origin });
                 if close {
                     closeup(gj, &self.values, self.temporal_supported);
                 }
@@ -11448,6 +11460,7 @@ impl Play {
             mouse_there: false,
             mouse_buttons: [false; 2],
             who,
+            pointer: Default::default(),
             cabinet: cabinet::Cabinet::default(),
             shoulders: Default::default(),
             players: None,

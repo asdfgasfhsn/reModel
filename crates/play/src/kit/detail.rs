@@ -216,6 +216,9 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
             if let Some(draw) = &cx.st.figure {
                 draw(ui.painter(), at, s);
             }
+            if let Some(sights) = &game.sights {
+                sights.sample(ui.painter(), at.shrink(mount));
+            }
             // (The player composes the screen, and its loading picture, at
             // the box's size.)
             if game.screen {

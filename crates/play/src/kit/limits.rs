@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 /// Rows and groups on a settings page, rows in a group.
 pub const PAGE_ROWS: usize = 12;
+/// The one row a page may have over that: a gun game's.
+pub const PAGE_EXTRA: &str = "crosshairs";
 pub const PAGE_GROUPS: usize = 4;
 pub const GROUP_ROWS: usize = 6;
 /// The side panel.
@@ -114,7 +116,7 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                 // Game inputs are one row each, however many: the limits are
                 // for the rows and groups beside them.
                 let binding = |r: &&Row| matches!(r.control, Control::Binding { .. });
-                let other = |r: &&Row| !binding(r);
+                let other = |r: &&Row| !binding(r) && r.id != PAGE_EXTRA;
                 many(&mut out, &at, "rows", rows.iter().filter(|r| other(r)).count(), PAGE_ROWS);
                 let groups = p.groups.iter().filter(|g| {
                     let mut rows = g.entries.iter().filter_map(super::row_of).peekable();

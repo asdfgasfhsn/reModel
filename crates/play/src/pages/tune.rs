@@ -3,17 +3,19 @@
 //! changing, marking and "Undo" work as they do there; Edge smoothing is
 //! one cell for the two keys only one of which can be on.
 
-use super::{picture, screen, Cx, Did, Keys, Out};
+use super::{picture, screen, sight, Cx, Did, Keys, Out};
 use crate::kit::spec::{self, Control, Entry, Row};
 use crate::kit::Value;
+use crate::menu::View;
 
 /// Each tab and its cells.
-const TABS: [(&str, &[&str]); 5] = [
+const TABS: [(&str, &[&str]); 6] = [
     ("Look", &["preset", "shader", "scanlines", "mask", "curve", "screen_glow"]),
     ("Light", &["brightness", "gamma", "black_level"]),
     ("Shape", &["wide", "hud_edges"]),
     ("Bezel", &["frame", "lighting", "edge_glow", "bezel_wide", "bezel_fill"]),
     ("Rendering", &["render", SMOOTHING, "shading", "bloom", "depth"]),
+    ("Crosshair", &["crosshair", "crosshair_size", "crosshair_1", "crosshair_2"]),
 ];
 
 /// The cell that carries `aa` and `temporal`.
@@ -25,6 +27,8 @@ const SMOOTHING_KEYS: Keys = &["aa", "temporal"];
 pub(super) const OVER: &str = "tune-over";
 /// The Rendering tab's place.
 pub(super) const RENDERING: usize = 4;
+/// The Crosshair tab's: the last, there in light-gun games.
+pub(super) const SIGHT: usize = 5;
 
 /// A change the dock made, for View to take back.
 pub(super) struct Undo {
@@ -71,7 +75,14 @@ pub(super) fn tab_name(tab: usize) -> &'static str {
     TABS[tab].0
 }
 
-pub(super) const TAB_COUNT: usize = TABS.len();
+/// How many tabs the game shown has.
+pub(super) fn tab_count(view: &View) -> usize {
+    if sight::applies(view) {
+        TABS.len()
+    } else {
+        SIGHT
+    }
+}
 
 /// The rows of a page's groups.
 fn take_rows(out: &mut Out) -> Vec<Row> {
@@ -178,6 +189,11 @@ pub(super) fn cells(cx: &Cx, tab: usize, out: &mut Out) -> Vec<Row> {
             picture::build(&Cx { fine: None, ..*cx }, out);
             take_rows(out)
         }
+        "Crosshair" => {
+            let rows = sight::rows(cx, out);
+            out.group("", rows);
+            take_rows(out)
+        }
         "Rendering" => {
             picture::build(&Cx { fine: Some(0), ..*cx }, out);
             let mut rows = take_rows(out);
@@ -212,7 +228,7 @@ pub(super) fn dock(cx: &Cx, tune: &Tune, out: &mut Out) -> spec::Dock {
         scope: format!("Only for {game}"),
         scope_narrow: "Only for this game".into(),
         undo: tune.undo.as_ref().map(|u| u.name.clone()),
-        tabs: TABS.iter().map(|t| t.0.to_string()).collect(),
+        tabs: TABS[..tab_count(cx.view)].iter().map(|t| t.0.to_string()).collect(),
         tab: tune.tab,
         cells,
         pattern: (TABS[tune.tab].0 == "Light")

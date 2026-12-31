@@ -177,28 +177,39 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, colour: egui::Color32) -> (Dra
 /// The square of a colour beside its name, design points.
 const SWATCH: f32 = 16.0;
 
+/// How wide `colours` are before a value, with the space after them.
+pub(super) fn swatches_width(pen: &Pen, colours: &[egui::Color32]) -> f32 {
+    colours.len() as f32 * pen.px(SWATCH + 8.0)
+}
+
+/// `colours` as squares from `x`, their middles at `cy`.
+pub(super) fn draw_swatches(pen: &mut Pen, colours: &[egui::Color32], x: f32, cy: f32) {
+    let side = pen.px(SWATCH);
+    for (n, c) in colours.iter().enumerate() {
+        let at = egui::pos2(x + n as f32 * pen.px(SWATCH + 8.0) + side / 2.0, cy);
+        let r = Rect::from_center_size(at, egui::Vec2::splat(side));
+        pen.p.rect_filled(r, 0.0, *c);
+        pen.outline(r, 0.0, 1.0, pen::line());
+    }
+}
+
 /// The value, ending on the edge. The chosen row has an arrow on each side
 /// of it, the right one in the slot.
 fn stepper(
     pen: &mut Pen,
     at: &Place,
     text: &str,
-    swatch: Option<egui::Color32>,
+    swatches: &[egui::Color32],
     focused: bool,
     colour: egui::Color32,
 ) -> Drawn {
     let s = &at.slots;
     let (cy, w) = (at.rect.center().y, pen.px(10.0));
-    let side = pen.px(SWATCH);
-    let beside = if swatch.is_some() { side + pen.px(8.0) } else { 0.0 };
+    let beside = swatches_width(pen, swatches);
     let room = s.value_right - s.value_left - w - pen.px(8.0) - beside;
     let l = look(grid::TEXT, Face::Regular, colour);
     let (start, _) = pen.text(text, l, At::Right, s.value_right, s.baseline, Some(room), Role::Value, at.rect);
-    if let Some(c) = swatch {
-        let r = Rect::from_center_size(egui::pos2(start - beside + side / 2.0, cy), egui::Vec2::splat(side));
-        pen.p.rect_filled(r, 0.0, c);
-        pen.outline(r, 0.0, 1.0, pen::line());
-    }
+    draw_swatches(pen, swatches, start - beside, cy);
     let left = start - beside - pen.px(8.0) - w;
     if focused {
         pen.arrow(left, cy, -1.0, pal().text);
@@ -321,7 +332,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
         match &row.control {
             Control::Stepper { choices, at: i } => {
                 let text = choices.get(*i).map_or("", String::as_str);
-                (stepper(&mut pen, &at, text, row.swatch, focused, colour), "stepper")
+                (stepper(&mut pen, &at, text, &row.swatches, focused, colour), "stepper")
             }
             Control::Switch { names, at: i } => {
                 let (d, h) = switch(&mut pen, &at, names, *i);
@@ -349,6 +360,10 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
                     pen.chevron(slots.slot_right, rect.center().y, pal().text_dim);
                 }
                 let mut d = plain(&mut pen, &at, value, pal().text_dim, end, Role::Value);
+                if !row.swatches.is_empty() {
+                    d.start -= swatches_width(&pen, &row.swatches);
+                    draw_swatches(&mut pen, &row.swatches, d.start, rect.center().y);
+                }
                 if let Some(n) = attention {
                     let w = pen.attention_width(*n);
                     let x = if value.is_empty() { end - w } else { d.start - pen.px(8.0) - w };

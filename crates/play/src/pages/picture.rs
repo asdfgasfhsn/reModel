@@ -30,11 +30,23 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         });
         // (Game settings over the game has the game itself beside it.)
         let foot = !cx.game();
-        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption, close, foot, sights: None });
+        let sights = super::sight::sample(cx.s, cx.view).filter(|_| cx.fine == Some(super::sight::PAGE));
+        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption, close, foot, sights });
     }
     // (A game's chapter has no link to Fine tuning; the dock takes its rows.)
     match cx.fine {
         None => top(cx, out),
+        Some(super::sight::PAGE) => {
+            out.page.sub_page = Some("Crosshair".into());
+            let rows = super::sight::rows(cx, out);
+            out.group("", rows);
+            // (With no picture here they are shown on greys, or on the box
+            // beside a game's settings.)
+            let sights = super::sight::sample(cx.s, cx.view);
+            if out.page.preview.is_none() && sights.is_some() {
+                out.page.preview = Some(Preview { sights, ..Preview::default() });
+            }
+        }
         Some(tab) => {
             out.page.sub_page = Some("Fine tuning".into());
             // The comic look's values are a running game's.
@@ -294,6 +306,9 @@ fn top(cx: &Cx, out: &mut Out) {
     // opens the dock over it.
     if over && cx.game() && !cx.docked {
         rows = vec![light_link(cx, out)];
+    }
+    if super::sight::applies(cx.view) {
+        rows.push(super::sight::row(cx, out));
     }
     if cx.game() && game.is_some_and(|g| romset::games::trigger_flash::trigger_flash(g.id).is_some()) {
         let id = ("trigger_flash", "Trigger flash");

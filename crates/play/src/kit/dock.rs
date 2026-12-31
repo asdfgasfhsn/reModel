@@ -275,7 +275,10 @@ fn cell(cx: &mut Cx, ui: &mut Ui, dock: &Dock, row: &Row, r: Rect) {
     let ink = if off { pal().text_dim } else { pal().text };
     let face = if off { Face::Regular } else { Face::Semi };
     let room = Some(r.right() - x - if low { ARROWS_W } else { 8.0 } * s);
-    pen.text(&value, look(grid::TEXT + 1.0, face, ink), At::Left, x, value_base, room, Role::Value, r);
+    let beside = super::rows::swatches_width(&pen, &row.swatches);
+    super::rows::draw_swatches(&mut pen, &row.swatches, x, value_base - 6.0 * s);
+    let room = room.map(|w| w - beside);
+    pen.text(&value, look(grid::TEXT + 1.0, face, ink), At::Left, x + beside, value_base, room, Role::Value, r);
     let cell = log::Row {
         id: row.id.clone(),
         kind: "cell",

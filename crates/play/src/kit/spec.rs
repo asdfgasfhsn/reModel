@@ -270,6 +270,8 @@ pub struct FromGame {
     pub caption: String,
     /// The box shows the game's screen.
     pub screen: bool,
+    /// The crosshairs shown on it.
+    pub sights: Option<crate::sight::Sights>,
 }
 
 /// Whose settings a page's sheet holds.
@@ -329,7 +331,7 @@ pub struct Row {
     pub control: Control,
     pub scope: Scope,
     /// A Stepper's choice is a colour: this one, shown beside its name.
-    pub swatch: Option<egui::Color32>,
+    pub swatches: Vec<egui::Color32>,
     /// Changed here: the place being edited ("This game").
     pub changed: Option<String>,
     /// In a game's sheet, beside the name: whether the value is the game's
@@ -506,8 +508,8 @@ impl Row {
         self
     }
 
-    pub fn swatch(mut self, colour: egui::Color32) -> Row {
-        self.swatch = Some(colour);
+    pub fn swatches(mut self, colours: Vec<egui::Color32>) -> Row {
+        self.swatches = colours;
         self
     }
 

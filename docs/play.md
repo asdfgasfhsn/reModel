@@ -4646,7 +4646,7 @@ game has a use for it (B comes back):
   ("Rumble", above). On macOS the page only says there is no rumble there.
 
 The first two have live meters: what the pad sends, and what the game gets
-of it (a crosshair's row has its sample there instead). A wheel's own tuning is on the first tab ([below](#wheels)).
+of it. A wheel's own tuning is on the first tab ([below](#wheels)).
 
 **Aiming a gun with a stick.** For a light gun (or a Wii Remote through a
 driver) that shows up as a gamepad and reports where it points as a stick.
@@ -4683,16 +4683,24 @@ each has one, numbered 1 and 2; Behind Enemy Lines and Gunblade NY draw
 their own, so set players' guns get none from the player there. `rchase2`, whose gun is itself a stick, has no such row, and the
 browser build only moves the crosshair.
 
-Under Stick aim are the rows for how it looks, for every gun game or one:
+How it looks is set by the **Crosshair** row, which is in a gun game's
+settings on **Cabinet**, **Picture and sound** and **Controls** (the Light guns
+and Pad tabs); in Settings, **Picture** > **Crosshair in gun games** is for all
+of them. Over a game it opens the **Crosshair** tab of Tune the picture, with
+both crosshairs at their real size on the game; elsewhere a page with the same
+settings beside the game's picture. Back returns to the row. They are
 **Crosshair** (`crosshair`, on by default; off suits aiming down the gun
 itself), **Crosshair size** (`crosshair_size`, 75 to 300%, 100 by default) and
 **Player 1 colour** and **Player 2 colour** (`crosshair_1`, `crosshair_2`:
 `white`, the default, `cyan`, `yellow`, `pink`, `green` or `red`). The black
-outline stays whatever the colour. While one of the rows has focus both
-crosshairs are shown at their real size, over the picture of a running game
-or on greys (not in a 4:3 window, which has no room). They change neither the
-crosshairs a game draws itself nor the mouse's pointer; with players set in
-Behind Enemy Lines or Gunblade NY they have nothing to change, and say so.
+outline stays whatever the colour.
+
+The mouse's pointer over a gun game is the same crosshair, without a number: in
+the colour of the player the mouse aims for, and hidden with Crosshair off. In
+the menus it is the usual pointer. These settings don't change the crosshairs
+a game draws itself: with players set in Behind Enemy Lines or Gunblade NY
+those are used, the settings say so, and the mouse has the system's crosshair,
+as it always has in `rchase2`.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and

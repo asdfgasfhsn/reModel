@@ -112,6 +112,8 @@ pub enum Outcome {
     /// every game of the kind is kept already.)
     KeepBindings,
     TestRumble,
+    /// Open the crosshairs' settings.
+    Crosshair,
     /// Open the controller check.
     Check,
     /// Back, from the page's top.
@@ -672,6 +674,7 @@ impl Controls {
                 KEYS => p.groups = self.bind_groups(ClassSel::Keyboard, v),
                 PAD => {
                     p.groups = self.bind_groups(ClassSel::Pad, v);
+                    Controls::add_crosshair(v, &mut p);
                     let mut links = self.pad_links(v);
                     if v.pad.connected {
                         links.insert(0, Entry::Row(self.try_row(ClassSel::Pad, v)));
@@ -688,6 +691,7 @@ impl Controls {
                     self.waiting_group(v, &mut p);
                     sticks::add_top(v, &mut p);
                     p.groups.extend(self.bind_groups(ClassSel::Named, v));
+                    Controls::add_crosshair(v, &mut p);
                     self.try_device(v, &mut p);
                     self.device_groups(v, &mut p);
                     p.meters = self.device_meters(v);
@@ -934,6 +938,7 @@ impl Controls {
             "tuning" => self.sub = Some(Sub::Wheel),
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
+            "crosshairs" => return vec![Outcome::Crosshair],
             "rumble" => self.sub = Some(Sub::Rumble),
             force::ROW => {
                 v.force.look_again();

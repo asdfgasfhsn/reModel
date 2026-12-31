@@ -3,7 +3,9 @@
 //! each player's colour.
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
-use romset::Gun;
+use romset::{Controls, Gun};
+use winit::event_loop::ActiveEventLoop;
+use winit::window::{CursorIcon, CustomCursor, Window};
 
 /// Its sizes in percent.
 pub const SIZES: std::ops::RangeInclusive<u16> = 75..=300;
@@ -144,6 +146,97 @@ impl Sights {
     }
 }
 
+/// What the mouse's pointer looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    Arrow,
+    /// The system's own crosshair.
+    System,
+    /// One as sticks' guns have: its size in percent.
+    Ours(u16, Colour),
+    Hidden,
+}
+
+impl Sights {
+    /// The pointer over a game with `controls` where the mouse aims
+    /// `player`'s gun. `set`: players are set for the game.
+    pub fn pointer(&self, controls: &Controls, player: usize, set: bool) -> Pointer {
+        let Some(gun) = controls.guns.get(player).or(controls.guns.first()) else { return Pointer::Arrow };
+        // (The settings are not offered for a gun that is itself a stick, nor
+        // where the game's own crosshairs are used.)
+        match () {
+            _ if !controls.stick_aims_gun() || set && gun.own_sight => Pointer::System,
+            _ if !self.on => Pointer::Hidden,
+            _ => Pointer::Ours(self.size, self.colours[player.min(1)]),
+        }
+    }
+}
+
+/// The crosshair as a picture: RGBA rows, its side and its middle. `scale`:
+/// pixels to a point.
+fn image(size: u16, colour: Colour, scale: f32) -> (Vec<u8>, u16, u16) {
+    let k = f32::from(size) / 100.0 * scale;
+    // (The arms' ends and a pixel of soft edge.)
+    let middle = (16.0 * k).ceil() as u16 + 1;
+    let side = 2 * middle + 1;
+    // How much of a pixel is within `w` / 2 of the ring or an arm.
+    let covered = |x: f32, y: f32, w: f32| {
+        let ring = ((x * x + y * y).sqrt() - 10.0 * k).abs() - w * k / 2.0;
+        let arm = |along: f32, off: f32| (off.abs() - w * k / 2.0).max((along.abs() - 10.5 * k).abs() - 5.5 * k);
+        (0.5 - ring.min(arm(x, y)).min(arm(y, x))).clamp(0.0, 1.0)
+    };
+    let ink = colour.ink();
+    let mut out = Vec::with_capacity(usize::from(side).pow(2) * 4);
+    for y in 0..side {
+        for x in 0..side {
+            let (x, y) = (f32::from(x) - f32::from(middle), f32::from(y) - f32::from(middle));
+            let (outline, inner) = (covered(x, y, 4.0), covered(x, y, 2.0));
+            let share = if outline > 0.0 { (inner / outline).min(1.0) } else { 0.0 };
+            out.extend([ink.r(), ink.g(), ink.b()].map(|c| (f32::from(c) * share).round() as u8));
+            out.push((outline * 255.0).round() as u8);
+        }
+    }
+    (out, side, middle)
+}
+
+/// The window's pointer, set when it is to change.
+#[derive(Default)]
+pub struct Shown {
+    /// What it was last set to, and the window's scale then.
+    now: Option<(Pointer, f64)>,
+}
+
+impl Shown {
+    /// Show `want`. With no `el` a crosshair of ours is the system's.
+    pub fn set(&mut self, el: Option<&ActiveEventLoop>, window: Option<&Window>, want: Pointer) {
+        let Some(window) = window else { return };
+        let scale = window.scale_factor();
+        // (Over the menus egui sets it: it is set again after them.)
+        if self.now == Some((want, scale)) && want != Pointer::Arrow {
+            return;
+        }
+        if want == Pointer::Arrow && self.now.is_none_or(|n| n.0 == Pointer::Arrow) {
+            return;
+        }
+        self.now = Some((want, scale));
+        window.set_cursor_visible(want != Pointer::Hidden);
+        let icon = match want {
+            Pointer::Arrow | Pointer::Hidden => CursorIcon::Default,
+            Pointer::System => CursorIcon::Crosshair,
+            Pointer::Ours(size, colour) => {
+                // (macOS takes a pointer's pixels for points.)
+                let scale = if cfg!(target_os = "macos") { 1.0 } else { scale as f32 };
+                let (rgba, side, middle) = image(size, colour, scale);
+                match (el, CustomCursor::from_rgba(rgba, side, side, middle, middle)) {
+                    (Some(el), Ok(source)) => return window.set_cursor(el.create_custom_cursor(source)),
+                    _ => CursorIcon::Crosshair,
+                }
+            }
+        };
+        window.set_cursor(icon);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +294,36 @@ mod tests {
         assert!(on.shown(both(), guns("bel"), Some(2)).is_empty());
         let mixed = [guns("bel")[0], guns("hotd")[1]];
         assert_eq!(on.shown(both(), &mixed, Some(2)), [('b', (1, true))]);
+    }
+
+    /// The mouse aims with the crosshair as set, its player's; off, with none.
+    #[test]
+    fn the_mouse_has_the_same_crosshair() {
+        let game = |id: &str| &romset::games::find(id).unwrap().controls;
+        let s = Sights { size: 150, colours: [Colour::Cyan, Colour::Pink], ..Sights::default() };
+        assert_eq!(s.pointer(game("hotd"), 0, false), Pointer::Ours(150, Colour::Cyan));
+        assert_eq!(s.pointer(game("hotd"), 1, true), Pointer::Ours(150, Colour::Pink));
+        assert_eq!(Sights { on: false, ..s }.pointer(game("hotd"), 0, false), Pointer::Hidden);
+        assert_eq!(s.pointer(game("bel"), 0, false), Pointer::Ours(150, Colour::Cyan));
+        assert_eq!(s.pointer(game("bel"), 0, true), Pointer::System, "the game draws its own");
+        assert_eq!(s.pointer(game("rchase2"), 0, false), Pointer::System, "not set there");
+        assert_eq!(s.pointer(game("daytona"), 0, false), Pointer::Arrow);
+    }
+
+    #[test]
+    fn the_pointers_picture_is_the_crosshair() {
+        for (size, scale) in [(75, 1.0), (100, 1.0), (150, 1.25), (300, 2.0)] {
+            let (rgba, side, middle) = image(size, Colour::Cyan, scale);
+            assert_eq!((rgba.len(), side), (usize::from(side).pow(2) * 4, 2 * middle + 1));
+            let k = f32::from(size) / 100.0 * scale;
+            let at = |x: f32| {
+                let i = (usize::from(middle) * usize::from(side) + usize::from(middle) + (x * k).round() as usize) * 4;
+                [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+            };
+            assert_eq!(at(0.0)[3], 0, "open in the middle");
+            assert_eq!(at(10.0), [0x22, 0xe5, 0xff, 255], "{size}% at {scale}");
+            assert_eq!(rgba[3], 0, "clear at the corner");
+        }
     }
 
     /// Unset, it is drawn as it always was.

@@ -59,6 +59,7 @@ struct Player {
     s: Settings,
     joy: Joy,
     from: From,
+    game: &'static str,
     time: f64,
     /// The text drawn in the last frame.
     texts: Vec<String>,
@@ -70,18 +71,27 @@ impl Player {
         crate::theme::install(&ctx);
         let mut joy = Joy::load(dir.join("no-devices"));
         joy.no_write = true;
-        Player { ctx, pages: Pages::default(), s: Settings::for_test_in(dir), joy, from, time: 1.0, texts: Vec::new() }
+        Player {
+            ctx,
+            pages: Pages::default(),
+            s: Settings::for_test_in(dir),
+            joy,
+            from,
+            game: "daytona",
+            time: 1.0,
+            texts: Vec::new(),
+        }
     }
 
     /// The game whose settings the screen is about.
     fn set(&self) -> Option<&'static str> {
-        (self.from != From::Launcher).then_some("daytona")
+        (self.from != From::Launcher).then_some(self.game)
     }
 
     fn scene(&mut self) -> Scene {
-        let game = romset::games::playable("daytona").unwrap();
+        let game = romset::games::playable(self.game).unwrap();
         let (s, inherit) = match self.set() {
-            Some(set) => (self.s.resolve(set).0, Some(inherit_of(&mut self.s))),
+            Some(set) => (self.s.resolve(set).0, Some(inherit_of(&mut self.s, set))),
             None => {
                 let mut s = self.s.system_for("");
                 controls::lend(&self.s.kind_values(controls::STAND_IN), &mut s);
@@ -404,4 +414,54 @@ fn search_opens_the_dock_without_compare_and_finds_the_crt_controls() {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+/// The crosshairs' settings open from every place that has their row: over a
+/// game in the live dock, from the launcher as a page. What is set there is
+/// this game's, and Back returns to the row.
+#[test]
+fn the_crosshairs_are_set_from_each_place_and_back_returns_there() {
+    let dir = folder("crosshairs");
+    for from in [From::Game, From::GamePage] {
+        for section in [Section::Cabinet, Section::Picture, Section::Controls] {
+            seed(&dir);
+            let mut p = Player::new(&dir, from);
+            p.game = "hotd";
+            p.pages.kinds.0 = vec![romset::games::find("hotd").unwrap()];
+            p.pages.section = section;
+            p.pages.stale = true;
+            p.idle();
+            p.pages.kit.focus(sight::LINK);
+            p.idle();
+            p.idle();
+            assert_eq!(p.pages.focused.as_deref(), Some(sight::LINK), "{from:?} {section:?}");
+            p.send(Event::Activate(sight::LINK.into()));
+            p.idle();
+            p.idle();
+            let dock = p.pages.tune.as_ref().map(|t| t.tab);
+            assert_eq!(dock, (from == From::Game).then_some(tune::SIGHT), "{section:?}");
+            assert_eq!(p.pages.fine, (from == From::GamePage).then_some(sight::PAGE), "{section:?}");
+            assert_eq!(p.pages.focused.as_deref(), Some("crosshair"), "{from:?} {section:?}");
+            p.send(Event::Set("crosshair_size".into(), Value::Number(150.0)));
+            p.send(Event::Set("crosshair_2".into(), Value::Index(2)));
+            if from == From::GamePage {
+                // (As the page is before it is set beside the launcher's box.)
+                let (scene, mut full) = (p.scene(), false);
+                let prefs = Prefs { fullscreen: &mut full, overlay: None, vrr: None };
+                let screen = with_view(&scene, |view| p.pages.build(&scene.s, &prefs, view).0);
+                let Layout::Page(page) = screen.layout else { panic!("a page") };
+                assert!(page.preview.is_some_and(|v| v.sights.is_some()), "{section:?}");
+            }
+            let sights = |p: &mut Player, id: &str| p.s.resolve(id).0.sights;
+            let set = sights(&mut p, "hotd");
+            assert_eq!((set.size, set.colours[1]), (150, crate::sight::Colour::Yellow), "{from:?} {section:?}");
+            assert_eq!(sights(&mut p, "vcop"), Default::default());
+            p.send(Event::Back);
+            p.idle();
+            p.idle();
+            assert!(p.pages.tune.is_none() && p.pages.fine.is_none());
+            assert_eq!((p.pages.section, p.pages.focused.as_deref()), (section, Some(sight::LINK)), "{from:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

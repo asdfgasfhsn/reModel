@@ -66,6 +66,9 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
             }),
         );
     }
+    if cx.game() && super::sight::applies(view) {
+        rows.push(super::sight::row(cx, out));
+    }
     if !view.running {
         let (id, help) = (("operator", "Test menu"), "The arcade's own test menu. It ends the game in progress.");
         rows.push(match () {
