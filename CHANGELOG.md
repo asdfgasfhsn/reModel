@@ -28,7 +28,7 @@ A test build of the new Players page, with the light gun options from rc1 and th
 
 Players and the rumble controller chosen in earlier versions aren't carried over, so set them again on the Players page. A button press no longer joins a split screen game; join on the Players page.
 
-Not tried yet: a real light gun, two identical controllers over Bluetooth on a Mac, and set players in a network game.
+One light gun with a stick has been tried with **Stick aim** and points well (#58). Not tried yet: two guns together, a camera gun with the border, two identical controllers over Bluetooth on a Mac, and set players in a network game.
 
 ## 0.31.0-rc1 (2026-12-30): light guns
 
