@@ -15,6 +15,17 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+## 0.31.0 (2026-12-31): who plays, and light guns
+
+- **You're player 1 with whatever you pick up.** On your own, the mouse, keyboard and every controller all play player 1, and the one you last used is in charge.
+- **A new Players page** for playing together. Each player joins in turn, and you can swap players, take one out, or keep a setup for next time. It's in the pause menu and on every game's page.
+- **A lost controller pauses the game** when players are set. Turn it back on, use another, or play on without that player.
+- **Stick aim**, for light guns that show up as a gamepad: set it to **Points** and the crosshair goes where the gun points. (#58)
+- **Gun border**, a white border round the picture for camera guns such as the Sinden. (#59)
+- With a PlayStation controller, button hints show its own symbols.
+
+Players and the rumble controller chosen in earlier versions aren't carried over, so set them again on the Players page. Both light gun settings are off unless you turn them on. Two guns together and the Gun border haven't been tried on real hardware yet, so please tell us how they go.
+
 ## 0.31.0-rc2 (2026-12-31): who plays
 
 A test build of the new Players page, with the light gun options from rc1 and the sound fixes from 0.30.2.
