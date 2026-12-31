@@ -13,7 +13,7 @@ use crate::{Board, Controls, Game, Gun, GunSource, PadButton, Reload, Role};
 /// board is daytona's: `epr-17170.7` its 68000 program, the first
 /// MultiPCM `.32` then `.33` (1 MB chips, each in a 2 MB socket), the
 /// second `.4` then `.5`; `.8` unknown. The zip's `epr-17166a`/`17167a`
-/// are `vcopa`'s and the ramps `16310`-`16312` are unused.
+/// are `vcopa`'s; the reciprocal table `16310`-`16312` is unused.
 pub static VCOP: Game = Game {
     id: "vcop",
     title: "Virtua Cop",
@@ -75,6 +75,8 @@ pub static VCOP: Game = Game {
         rom("opr-14746.62", 0x20000, "34e047a93459406c22acf4c25089d1a4955f94ca", Role::CoproData),
         rom("opr-14747.63", 0x20000, "7d7ec300eeb9a8de1590011e37108688c092f329", Role::CoproData),
         rom("epr-17170.7", 0x20000, "a2c3d14d9266449ebfc6d976a956e0a8a602cfb0", Role::AudioCpu),
+        // Unknown here: the sound board's second program chip, fixed on the
+        // branch second-sound-chip (issue #60).
         rom("epr-17171.8", 0x20000, "1da3cb52d64f52d03a8de9954afffbc6e1549a5b", Role::Unknown),
         rom("mpr-17172.32", 0x100000, "0e872158faeb8c0404b10cdf0a3fa36f89a5093e", Role::MultiPcmA),
         rom("mpr-17173.33", 0x100000, "a56f436ea6dfe0968b73ae7bc92bb2f4c612460d", Role::MultiPcmA),

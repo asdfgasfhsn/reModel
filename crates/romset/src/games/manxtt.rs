@@ -89,6 +89,8 @@ pub static MANXTT: Game = Game {
         rom("opr-14746.62", 0x20000, "34e047a93459406c22acf4c25089d1a4955f94ca", Role::CoproData),
         rom("opr-14747.63", 0x20000, "7d7ec300eeb9a8de1590011e37108688c092f329", Role::CoproData),
         rom("epr-18824a.30", 0x40000, "27aa0477dc325162766d459ffe95b61ee65dd28f", Role::AudioCpu),
+        // Unknown here: the deluxe cabinet's second sound board (program and
+        // samples), being built on the branch manxtt-second-board.
         rom("epr-18742.7", 0x20000, "939b0f2413ae3c11fac11b49ab8b0de2c5e35e61", Role::Unknown),
         rom("mpr-18743.32", 0x200000, "8437cddc4c4d729e886a5ab076885a54bb7a30d0", Role::Unknown),
     ],

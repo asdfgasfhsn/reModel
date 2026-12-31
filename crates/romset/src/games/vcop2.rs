@@ -9,8 +9,8 @@ use crate::{Board, Controls, Game, Gun, GunSource, PadButton, Reload, Role};
 /// packed from `0x2000000`; one polygon pair `.16/.20`; one texture pair
 /// `.25/.24`; the TGP's tables as every 2A set, no TGP data ROM; the sound
 /// program `.30` and the samples `.31 .32 .36 .37` back to back (the order
-/// the sound program's sample table gives). The ramps `16310`-`16312` are
-/// unused. Two light guns on hotd's gun interface (docs/games/vcop2.md).
+/// the sound program's sample table gives). The reciprocal table `16310`-`16312`
+/// is unused. Two light guns on hotd's gun interface (docs/games/vcop2.md).
 pub static VCOP2: Game = Game {
     id: "vcop2",
     title: "Virtua Cop 2",

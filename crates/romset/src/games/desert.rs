@@ -14,7 +14,7 @@ use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifte
 /// ROM the 512 KB EPROMs `.28/.29`, `.28` the low half (it begins with an
 /// identity matrix, as daytona's). The sound board is daytona's:
 /// `epr-16985.7` its 68000 program, the first MultiPCM `.32` alone, the
-/// second `.4` then `.5`. The ramps `16310`-`16312` are unused.
+/// second `.4` then `.5`. The reciprocal table `16310`-`16312` is unused.
 pub static DESERT: Game = Game {
     id: "desert",
     title: "Desert Tank",

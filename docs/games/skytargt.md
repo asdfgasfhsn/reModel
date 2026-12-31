@@ -86,6 +86,13 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
   frames 2207, 2507 and 2707 of a coin-start run), the machine gun a frame
   later (from frame 2507), so `input_lag` and `run_ahead_max` are 1.
 
+## The second polygon pair (2026-12-31)
+
+- *Confirmed (by running it):* `mpr-18414.17`/`18410.21` are read in the
+  later stages: a 60,000-frame run with continues reached them (4.3% of
+  the pair), and the pictures are right. Runs that stay in the first
+  stages never read them.
+
 ## Frame rate (30 Hz mode)
 
 - *Confirmed (the game's writes):* `skytargt` writes `1` to the video control register `0x98000C` (bit 0 = 30 Hz) and `0` to the render mode (bit 2 clear), as `vstriker` does (`docs/games/vstriker.md`, "Frame rate"). Before 2026-12-10 the model applied the mode on the 2B only, so the game stepped on every vblank, 57.5 times a second, twice its rate (issue #8: "almost double the speed"). Now the frame bit toggles, and the geometrizer starts, on every second vblank: 28.76 steps a second.

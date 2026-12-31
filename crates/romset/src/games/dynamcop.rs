@@ -15,8 +15,8 @@ use crate::{Board, Controls, Game, PadButton, Protection, ProtectionInterface, P
 /// floats); textures `.25/.24` and `.27/.26`, the second in its own 8 MB
 /// slot as `vf2`'s; the TGP's maths tables as every 2A set, no TGP data
 /// ROM; the sound program `.30` and the samples `.31 .32 .36 .37` back to
-/// back (the order the sound program's sample table gives). The ramps
-/// `16310`-`16312` and the clones' program chips in the zip are unused
+/// back (the order the sound program's sample table gives). The reciprocal
+/// table `16310`-`16312` and the clones' program chips in the zip are unused
 /// (docs/games/dynamcop.md).
 pub static DYNAMCOP: Game = Game {
     id: "dynamcop",

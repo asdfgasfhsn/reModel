@@ -20,7 +20,7 @@ use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Rol
 /// pair's first chip holds the sample header table; the banked samples
 /// were matched to their MB by the loops, `docs/hw/multipcm.md`). `.8` is
 /// not referenced by the sound program (unknown). The zip's other chips belong to the
-/// clones and the ramps `16310`-`16312` (as on 2A) are unused.
+/// clones and the reciprocal table `16310`-`16312` (as on 2A) is unused.
 pub static DAYTONA: Game = Game {
     id: "daytona",
     title: "Daytona USA",
@@ -114,6 +114,8 @@ pub static DAYTONA: Game = Game {
         rom("opr-14746.62", 0x20000, "34e047a93459406c22acf4c25089d1a4955f94ca", Role::CoproData),
         rom("opr-14747.63", 0x20000, "7d7ec300eeb9a8de1590011e37108688c092f329", Role::CoproData),
         rom("epr-16720.7", 0x20000, "9933ccc0757e8c86e0adb938d1c89210b26841ea", Role::AudioCpu),
+        // Unknown here: the sound board's second program chip, fixed on the
+        // branch second-sound-chip (issue #60).
         rom("epr-16721.8", 0x20000, "ee2fd1480e535fc37e9932e6fe4e31344559fc87", Role::Unknown),
         rom("mpr-16491.32", 0x200000, "06d1d55470ae99f8de0f8c88c694f34c4eb13668", Role::MultiPcmA),
         rom("mpr-16492.33", 0x200000, "2054f69cecad677eb00c6a3051f5b5d90885e19b", Role::MultiPcmA),

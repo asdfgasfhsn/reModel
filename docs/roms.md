@@ -156,10 +156,11 @@ the same). The geometry hardware is what changes:
 Two ROM clues sort the boards (the chips are ROM evidence; what they are is gk): every Model 2 and 2A
 set carries the same nine shared chips, `opr-14742a.45` to `opr-14747.63`
 (6 x 128 KB) and `mpr-16310.15`, `mpr-16311.16`, `mpr-16312.14`
-(3 x 512 KB); no 2B or 2C set does. The 128 KB pairs are maths tables for
-the TGP (confirmed numerically: sine, reciprocal and inverse square root,
-`docs/hw/model2a.md`); the 512 KB three hold 8-bit lookup tables, probably for the
-rasteriser (unconfirmed). The 2B/2C zips that contain them (`doa`,
+(3 x 512 KB); no 2B or 2C set does. The 128 KB pairs are maths tables
+(confirmed numerically: sine, reciprocal and inverse square root; the
+TGP reads `.45`/`.46`, nothing we run reads the other four,
+`docs/hw/model2a.md`); the 512 KB three are one 20-bit reciprocal table,
+probably the video board's (contents confirmed, reader not). The 2B/2C zips that contain them (`doa`,
 `dynamcop`, `pltkids`, `zerogun`) only do so because of a 2A clone merged
 in.
 

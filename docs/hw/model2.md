@@ -122,7 +122,7 @@ this board (not the SRAM, which the game overwrites from it).
 | `epr-16721.8` | sound board, *unknown* (not 68000 code at its start; the sound program never addresses it) | |
 | `mpr-16491.32` then `-16492.33` | MultiPCM 1's samples, 4 MB | `.32` starts with the 12-byte header table; its banked samples' loops match `.32`'s second MB and `.33`'s two ([`multipcm.md`](multipcm.md)) |
 | `mpr-16493.4` then `-16494.5` | MultiPCM 2's samples, 4 MB | likewise |
-| `mpr-16310.15`, `-16311.16`, `-16312.14` | ramps, as on 2A: not used | |
+| `mpr-16310.15`, `-16311.16`, `-16312.14` | a 20-bit reciprocal table, presumably the video board's: not used ([`model2a.md`](model2a.md)) | |
 
 The zip also holds the clones' chips (`dayton93`, `daytonas`, `daytonase`,
 `daytonat`, `daytonata`, `daytonagtx`, `daytonam`); none is used.
