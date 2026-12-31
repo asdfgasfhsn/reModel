@@ -433,22 +433,18 @@ impl Launcher {
                 out.push(Entry { press: Nav::Down, ..moving(Cap::UpDown, "Version") });
             }
         }
-        // What A does with this version: go on, start it, or (a place that
-        // can't be loaded) open the panel, which X then needn't say again.
+        // What A does with this version: start it, or (a place that can't be
+        // loaded) open the panel, which X then needn't say again.
         let place = self.place();
         let blocked = place.is_some_and(|p| p.why_not.is_some() || view.no_preview.and_then(broken_file).is_some());
-        let a = match place {
-            _ if blocked => "Game page",
-            Some(_) => "Continue",
-            None => "Play",
-        };
+        let a = if blocked { "Game page" } else { "Play" };
         out.push(entry(either(Cap::A, "Enter"), a, Nav::Accept));
         if !blocked {
             out.push(entry(either(Cap::X, "S"), "Game page", Nav::Saves));
         }
-        // (Not "Continue" twice.)
-        let twice = |c: &Continue| place.is_some() && self.version().is_some_and(|g| g.id == c.game.id);
-        if let Some(c) = view.cont.filter(|c| !twice(c)) {
+        // (Not where it would only open the panel, as A does.)
+        let no_use = |c: &Continue| blocked && self.version().is_some_and(|g| g.id == c.game.id);
+        if let Some(c) = view.cont.filter(|c| !no_use(c)) {
             // (Another version of this title: by its own name.)
             let here = self.cur.is_some_and(|card| library::is_version_of(c.game.id, card));
             let other = here && self.version().is_some_and(|g| g.id != c.game.id);
@@ -1423,7 +1419,7 @@ mod tests {
     }
 
     #[test]
-    fn a_continues_where_the_hint_says_continue() {
+    fn a_starts_afresh_and_y_continues() {
         // Where the frame the tests use keeps its saves: two games with a
         // place, a third with only another version's.
         let dir = std::env::temp_dir().join(format!("remodel-places-{}", std::process::id()));
@@ -1445,14 +1441,22 @@ mod tests {
                 r.frame(&[], Vec::new());
                 r.actions.clear();
             };
-            // A place: Continue, and A goes there, by pad or Enter.
+            // A place to go back to, and A still starts afresh, as with none.
             go_to(&mut r, "stcc");
-            assert!(has(&bar(&mut r), "Continue") && !has(&bar(&mut r), "Play"), "{view:?}");
+            assert!(has(&bar(&mut r), "Play") && !has(&bar(&mut r), "Continue"), "{view:?}");
             r.press(1, Nav::Accept);
-            assert_eq!(r.played(), [("stcc".to_string(), Start::Slot(0))], "{view:?}");
-            // Y would say it a second time; for another game it stays.
+            assert_eq!(r.played(), [("stcc".to_string(), Start::New)], "{view:?}");
+            // The last game played: Y says so, on that game too, and goes there.
             r.cont = continuing("stcc", Start::Slot(0));
-            assert!(!has(&bar(&mut r), "Continue Sega Touring Car Championship"), "{:?}", bar(&mut r));
+            assert!(has(&bar(&mut r), "Continue Sega Touring Car Championship"), "{:?}", bar(&mut r));
+            r.actions.clear();
+            r.press(1, Nav::Continue);
+            assert_eq!(r.played(), [("stcc".to_string(), Start::Slot(0))], "{view:?}");
+            // The game's page has its place first.
+            go_to(&mut r, "stcc");
+            r.press(1, Nav::Saves).press(1, Nav::Accept);
+            assert_eq!(r.played(), [("stcc".to_string(), Start::Slot(0))], "{view:?}");
+            r.l.page = None;
             go_to(&mut r, "hotd");
             assert!(has(&bar(&mut r), "Play") && bar(&mut r).iter().any(|w| w.starts_with("Continue ")));
             r.press(1, Nav::Accept);
@@ -1464,9 +1468,9 @@ mod tests {
             r.press(1, Nav::Accept);
             assert_eq!(r.played(), [("daytona".to_string(), Start::New)], "{view:?}");
             go_to(&mut r, "daytonase");
-            assert!(has(&bar(&mut r), "Continue"));
+            assert!(has(&bar(&mut r), "Play"));
             r.press(1, Nav::Accept);
-            assert_eq!(r.played(), [("daytonase".to_string(), Start::Resume)], "{view:?}");
+            assert_eq!(r.played(), [("daytonase".to_string(), Start::New)], "{view:?}");
 
             // One that can't be loaded: A says why, and a second A neither
             // starts over it.
@@ -1494,6 +1498,7 @@ mod tests {
             r.l.page = None;
             // Y does not load it either.
             r.cont = continuing("vf2", Start::Resume);
+            assert!(!bar(&mut r).iter().any(|w| w.starts_with("Continue")), "{:?}", bar(&mut r));
             r.press(1, Nav::Continue);
             assert!(r.played().is_empty() && r.l.page.is_some(), "{view:?}");
         }

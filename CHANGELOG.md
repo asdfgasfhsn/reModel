@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Pressing Enter (A) on a game in the launcher now always starts it from the beginning. To pick up where you left off, open the game's page and choose **Continue**, or press C (Y) for the last game you played.
+
 ## 0.31.0 (2026-12-31): who plays, and light guns
 
 - **You're player 1 with whatever you pick up.** On your own, the mouse, keyboard and every controller all play player 1, and the one you last used is in charge.

@@ -716,10 +716,22 @@ impl Launcher {
         self.places.get(self.version()?.id).copied()
     }
 
-    /// A on a channel or a tile: go on from where this version was, or start
-    /// it. A place this build can't load is never started over unasked: the
-    /// panel says why.
+    /// A on a channel or a tile: start this version from power-on (going on
+    /// from its place is on the game's page, and Y for the last game played).
+    /// A place this build can't load is never started over unasked: the panel
+    /// says why.
     fn play_card(&mut self, card: &'static romset::Game, no_preview: Option<&str>, actions: &mut Vec<Action>) {
+        self.start_card(card, false, no_preview, actions);
+    }
+
+    /// Start `card`'s chosen version, from its place if it has one and `go_on`.
+    fn start_card(
+        &mut self,
+        card: &'static romset::Game,
+        go_on: bool,
+        no_preview: Option<&str>,
+        actions: &mut Vec<Action>,
+    ) {
         let set = library::chosen_version(card, &self.versions_of(card), &self.chosen).id;
         self.stood_in = None;
         // (What was found wrong is the chosen game's.)
@@ -730,8 +742,8 @@ impl Launcher {
                 self.select(card);
                 return self.open_page(page::Level::Main);
             }
-            Some(p) => p.from,
-            None => Start::New,
+            Some(p) if go_on => p.from,
+            _ => Start::New,
         };
         actions.push(Action::Play { set: set.to_string(), from });
     }
@@ -1203,7 +1215,7 @@ impl Launcher {
             }
             Click::Resume => {
                 if let Some(card) = self.cur {
-                    self.play_card(card, view.no_preview, actions);
+                    self.start_card(card, true, view.no_preview, actions);
                 }
             }
             Click::OpenCard(card) => {

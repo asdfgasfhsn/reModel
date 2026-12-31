@@ -2159,7 +2159,7 @@ the header says which; go back without moving and Showcase has yours again.
 | | Showcase | Library | Keys | Mouse |
 |---|---|---|---|---|
 | Move | left, right: the game; up, down: the version | D-pad: the tile | arrows | click a tile or a poster; wheel; the version's arrows |
-| Continue, or play | A | A | Enter | double-click the picture; click the chosen tile |
+| Play from the start | A | A | Enter | double-click the picture; click the chosen tile |
 | The game's page | X | X | S | the hint bar |
 | Continue the last game played | Y | Y | C | the hint bar |
 | Places | LB, RB | LB, RB | Q, E | the plates |
@@ -2175,14 +2175,13 @@ Controls and game pages (sticks side by side), follow the pad used last.
 Steam Input shows a PlayStation pad as an Xbox one, so under it they stay
 Xbox's.
 
-A goes on from where the **chosen version** was: the newest of where you
-left off, the quick save and the slots, and the hint bar says **Continue**.
-With none of them it says **Play** and starts from power-on. Another
-version's saves are not taken. Starting over is on the game's page, **Play
-from the start**, and still keeps the old place as "Before that". A place this
+A always starts the **chosen version** from power-on (**Play** in the hint
+bar), and keeps the place you had left as "Before that". To go on from it,
+open the game's page (X, then A on **Continue**): the newest of where you left
+off, the quick save and the slots of that version. A place this
 version cannot load is never started over unasked: A opens the game's page
 with the reason (the hint says **Game page**), on that save. Y continues the last game
-played, from anywhere; its hint is left out when A would do the same.
+played, from anywhere; its hint names the game.
 
 The page is described below ("The game page"); from it, B
 returns to the view, filter and game you came from. A game hosted on your
