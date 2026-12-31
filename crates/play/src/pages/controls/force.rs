@@ -37,7 +37,7 @@ const CRASH: &str = " If reModel crashes mid-push, the push should end within a 
 const LEAVING_PASSED: &str = "Start again tests anew, and clears this pass.";
 
 fn title() -> &'static str {
-    romset::games::find(GAME).map_or("Indianapolis 500", |g| g.title)
+    romset::catalogue::find(GAME).map_or("Indianapolis 500", |g| g.title)
 }
 
 fn scope(os: &str) -> String {

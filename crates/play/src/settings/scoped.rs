@@ -186,14 +186,14 @@ fn place(scope: Scope) -> Place {
 }
 
 /// What picture style `p` sets.
-fn style(p: Preset, game: Option<&Game>) -> GameSettings {
+fn style(p: Preset, game: Option<&'static Game>) -> GameSettings {
     let mut v = GameSettings::default();
-    v.apply_preset(p, game);
+    v.apply_preset(p, game.map(romset::catalogue::of));
     v
 }
 
 /// What a layer says of `key`: by a line of its own, or by its picture style.
-fn says(layer: &Layer, key: &str, game: Option<&Game>) -> Option<(String, Option<Preset>)> {
+fn says(layer: &Layer, key: &str, game: Option<&'static Game>) -> Option<(String, Option<Preset>)> {
     if let Some(v) = layer.get(key) {
         return Some((v.clone(), None));
     }
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn a_picture_style_replaces_the_rows_beside_the_old_one() {
         let mut s = Settings { no_write: true, ..Settings::default() };
-        let game = romset::games::find("daytona").ok();
+        let game = romset::catalogue::find("daytona");
         let mut v = GameSettings::default();
         v.apply_preset(Preset::Comic, game);
         let crt = v.clone();
@@ -1072,7 +1072,7 @@ mod tests {
             let mut s = kept_in(&d);
             let at = (Some(set), Scope::Game(set));
             let mut v = GameSettings::default();
-            v.apply_preset(Preset::Enhanced, romset::games::find(set).ok());
+            v.apply_preset(Preset::Enhanced, romset::catalogue::find(set));
             s.save_at(at.0, Scope::Default, &all_picture(), &v, true).unwrap();
             // What a player who chose it for every game has.
             let want: Vec<_> =

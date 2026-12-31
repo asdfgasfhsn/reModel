@@ -72,11 +72,16 @@ fn kind_name(kind: Kind) -> &'static str {
 }
 
 fn setting(game: &Game) -> Setting {
+    setting_of(game.id, game.parent, game.title, game.kind)
+}
+
+/// [`setting`] of the set `id` (a clone of `parent`), titled `title`, of `kind`.
+fn setting_of(id: &str, parent: Option<&str>, title: &'static str, kind: Kind) -> Setting {
     static READ: OnceLock<serde_json::Value> = OnceLock::new();
     let table = READ.get_or_init(|| serde_json::from_str(TABLE).unwrap_or_default());
     // A version of a title is that title.
-    let title = romset::games::find(romset::variants::title_of(game.id)).map_or(game.title, |g| g.title);
-    let of = [Some(game.id), game.parent, Some(romset::variants::title_of(game.id))]
+    let title = romset::catalogue::find(romset::variants::title_of(id)).map_or(title, |g| g.title);
+    let of = [Some(id), parent, Some(romset::variants::title_of(id))]
         .into_iter()
         .flatten()
         .find_map(|set| table["games"].get(set));
@@ -85,15 +90,15 @@ fn setting(game: &Game) -> Setting {
         .map(|l| l.iter().filter_map(|l| l.as_str().map(String::from)).collect::<Vec<_>>())
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| broken(title));
-    let tracking = table["cuts"][kind_name(game.kind)]["tracking"].as_str();
+    let tracking = table["cuts"][kind_name(kind)]["tracking"].as_str();
     let tracking = tracking.and_then(|t| t.trim_end_matches("em").parse().ok()).unwrap_or(0.0);
     let accent = of.and_then(|g| g["accent"].as_str()).and_then(colour);
-    Setting { lines, kind: game.kind, tracking, accent: accent.unwrap_or(INK) }
+    Setting { lines, kind, tracking, accent: accent.unwrap_or(INK) }
 }
 
 /// The game's own colour: the bar over its title.
-pub fn accent(game: &Game) -> egui::Color32 {
-    let [r, g, b] = setting(game).accent;
+pub fn accent(game: &romset::catalogue::Entry) -> egui::Color32 {
+    let [r, g, b] = setting_of(game.id, game.parent, game.title, game.kind).accent;
     egui::Color32::from_rgb(r, g, b)
 }
 

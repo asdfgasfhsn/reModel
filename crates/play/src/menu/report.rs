@@ -70,7 +70,11 @@ fn clip(text: &str) -> String {
 }
 
 /// The game's settings as lines, each marked if the game has its own.
-fn settings_text(settings: &GameSettings, inherit: Option<&Inherit>, game: Option<&'static romset::Game>) -> String {
+fn settings_text(
+    settings: &GameSettings,
+    inherit: Option<&Inherit>,
+    game: Option<&romset::catalogue::Entry>,
+) -> String {
     use crate::settings::Source;
     let mut s = String::new();
     for key in KEYS {

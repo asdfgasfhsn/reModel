@@ -225,7 +225,7 @@ mod tests {
             let Some(action) = s.due(i as f64 * 0.02) else { continue };
             let before = run.clone();
             match &action {
-                Action::Preset(p) => run.apply_preset(*p, Some(game)),
+                Action::Preset(p) => run.apply_preset(*p, Some(romset::catalogue::of(game))),
                 Action::Set(c) => c.iter().for_each(|(k, v)| {
                     run.set(k, v);
                 }),

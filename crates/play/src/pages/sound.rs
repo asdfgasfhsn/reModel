@@ -15,8 +15,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     };
     // One level, unless the game on screen has a music board; with no
     // game, the second stands apart under the games that have one.
-    let has = |g: &romset::Game| g.has_music_board();
-    if view.game.is_some_and(has) {
+    if view.game.is_some_and(|g| g.music_board) {
         let help = "The level of the sound board: effects and announcer.";
         let effects = level(("sfx_db", "Effects"), &["sfx_db"], s.sfx_db, (-20.0, 20.0), help, |s, v| s.sfx_db = v);
         let help = "The level of the music board.";

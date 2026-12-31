@@ -67,8 +67,8 @@ const FILTER_HELP: &str = "How the screen shows the finished picture: a tube's l
                            pixels. It works with any picture style.";
 
 /// A light-gun game: a curve would take the picture from under the aim.
-pub(super) fn gun(game: Option<&romset::Game>) -> bool {
-    game.is_some_and(crate::settings::light_guns)
+pub(super) fn gun(game: Option<&romset::catalogue::Entry>) -> bool {
+    game.is_some_and(romset::catalogue::Entry::light_guns)
 }
 
 /// The filter's name, said to be off where it was too slow, and its help.
@@ -87,7 +87,7 @@ fn filter_words(cx: &Cx, f: gpu::Filter) -> (String, String) {
 }
 
 /// The list the Screen filter row opens.
-pub(super) fn filter_list(now: gpu::Filter, game: Option<&romset::Game>) -> List {
+pub(super) fn filter_list(now: gpu::Filter, game: Option<&romset::catalogue::Entry>) -> List {
     let items = gpu::Filter::ALL.map(|f| {
         let note = match f {
             gpu::Filter::Off => "",

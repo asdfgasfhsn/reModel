@@ -118,7 +118,7 @@ fn about(c: Option<&Count>) -> String {
         };
     }
     let titles: Vec<&str> =
-        c.games.iter().take(5).filter_map(|id| romset::games::find(id).ok()).map(|g| g.title).collect();
+        c.games.iter().take(5).filter_map(|id| romset::catalogue::find(id)).map(|g| g.title).collect();
     let rest = c.games.len() - titles.len();
     let rest = if rest > 0 { format!(" and {rest} more") } else { String::new() };
     format!("Looks like {}: {}{rest}.", counted(c.games.len(), c.more, "game"), titles.join(", "))

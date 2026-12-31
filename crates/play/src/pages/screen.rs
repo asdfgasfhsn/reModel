@@ -124,7 +124,7 @@ fn bezel(cx: &Cx, out: &mut Out) -> Vec<Entry> {
     let would = view.playing.is_none() || view.frame_loading || !s.bezel;
     let file = would.then(|| would_take(view.bezel_files)).flatten();
     let stand_in = || {
-        let key = romset::scopes::GameKey::of(view.game.filter(|_| would)?);
+        let key = view.game.filter(|_| would)?.key();
         Some(format!("{}{}", crate::bezel_frame::BUILT_IN, crate::bezel_frame::stand_in(&key, crate::look::chosen())?))
     };
     let file = file.or_else(stand_in);

@@ -25,7 +25,7 @@ const GAMES: [&str; 4] = ["daytona", "hotd", "vf2", "srallyc"];
 
 pub(super) struct Scene {
     pub from: From,
-    pub game: &'static romset::Game,
+    pub game: &'static romset::catalogue::Entry,
     pub s: GameSettings,
     /// Which settings the game has its own value for.
     pub own: [bool; KEYS.len()],
@@ -106,7 +106,7 @@ fn settings() -> [GameSettings; 3] {
 fn scenes() -> Vec<Scene> {
     let mut out = Vec::new();
     for id in GAMES {
-        let game = romset::games::playable(id).unwrap();
+        let game = romset::catalogue::find(id).unwrap();
         for from in [From::Launcher, From::GamePage, From::Game, From::Link(2), From::Link(4), From::Network] {
             for s in settings() {
                 out.push(Scene { from, game, s, own: [true; KEYS.len()], inherit: None });
@@ -143,7 +143,7 @@ fn build(pages: &mut Pages, scene: &Scene, place: (Section, Option<usize>)) -> (
 fn a_section_shows_only_where_it_has_a_job() {
     use Section::*;
     let tried = |from, id: &str| {
-        let game = romset::games::playable(id).unwrap();
+        let game = romset::catalogue::find(id).unwrap();
         with_view(
             &Scene { from, game, s: GameSettings::default(), own: [true; KEYS.len()], inherit: None },
             Section::shown,
@@ -284,7 +284,7 @@ fn every_setting_has_exactly_one_home() {
 /// The real pages for `make kit-gallery`, by name: the launcher's, and a
 /// driving game's with everything on.
 pub fn stopped_panel() -> Screen {
-    let game = romset::games::playable("indy500").unwrap();
+    let game = romset::catalogue::find("indy500").unwrap();
     let mut pages = Pages::default();
     pages.wheel.stop_key();
     pages.panel = Some(Panel::Esc);
@@ -293,7 +293,7 @@ pub fn stopped_panel() -> Screen {
 }
 
 pub fn gallery_screens() -> Vec<(String, Screen)> {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let [plain, all, _] = settings();
     let scenes = [("launcher", From::Launcher, plain.clone()), ("game", From::Game, plain), ("all", From::Game, all)];
     let mut out = Vec::new();
@@ -449,7 +449,7 @@ fn press(key: egui::Key) -> [egui::Event; 2] {
 /// section's rows, through to what the game then plays with.
 #[test]
 fn remove_takes_back_one_rows_value() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
     let mut time = 0.0;
@@ -537,7 +537,7 @@ fn remove_takes_back_one_rows_value() {
 fn a_styles_value_is_not_marked_as_one_to_remove() {
     let mut s = Settings::for_test();
     let mut v = s.system_for("daytona");
-    v.apply_preset(Preset::Enhanced, romset::games::find("daytona").ok());
+    v.apply_preset(Preset::Enhanced, romset::catalogue::find("daytona"));
     s.edit("daytona", &v);
     assert!(s.removal_changes("daytona", "preset"));
     for key in PRESET_KEYS {
@@ -575,7 +575,7 @@ fn one_frame(
 
 #[test]
 fn back_closes_the_factory_question_and_a_quiet_page_rests() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let ctx = egui::Context::default();
     crate::theme::install(&ctx);
@@ -601,7 +601,7 @@ fn back_closes_the_factory_question_and_a_quiet_page_rests() {
 fn a_sections_note_names_its_own_keepers() {
     use crate::menu::page_keys;
     assert!(page_keys(1).contains(&"wide") && !page_keys(0).contains(&"wide"));
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene =
         Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     // (The shape and the bezel are on Picture, with its own.)
@@ -622,7 +622,7 @@ fn a_sections_note_names_its_own_keepers() {
 /// measures the devices.)
 #[test]
 fn a_quiet_section_asks_for_no_frames() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene =
         Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     for section in [Section::Picture, Section::Display, Section::Sound, Section::System] {
@@ -640,7 +640,7 @@ fn a_quiet_section_asks_for_no_frames() {
 /// A page that had the game's picture and is closed wants none.
 #[test]
 fn a_closed_page_wants_no_picture() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene =
         Scene { from: From::Launcher, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let ctx = egui::Context::default();
@@ -663,7 +663,7 @@ fn a_closed_page_wants_no_picture() {
 /// A style's value is said to be the style's, not "not changed".
 #[test]
 fn a_styles_value_is_said_to_be_the_styles() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let preset = KEYS.iter().position(|k| *k == "preset").unwrap();
     let mut inherit = Inherit {
         system: GameSettings::default(),
@@ -695,7 +695,7 @@ fn a_styles_value_is_said_to_be_the_styles() {
 fn removing_the_style_keeps_smooth_motion_set_by_hand() {
     let mut s = Settings::for_test();
     let mut v = s.system_for("daytona");
-    v.apply_preset(Preset::Comic, romset::games::find("daytona").ok());
+    v.apply_preset(Preset::Comic, romset::catalogue::find("daytona"));
     s.edit("daytona", &v);
     let mut v = s.resolve("daytona").0;
     let hand = !v.smooth;
@@ -740,7 +740,7 @@ impl Player {
             events,
             ..Default::default()
         };
-        let game = romset::games::playable("indy500").unwrap();
+        let game = romset::catalogue::find("indy500").unwrap();
         // (Wheel force is in Settings, which names no game.)
         let scene =
             Scene { from: From::Launcher, game, s: self.settings.clone(), own: [false; KEYS.len()], inherit: None };
@@ -937,7 +937,7 @@ fn leaving_by_esc_or_stop_here_leaves_it_off() {
 #[test]
 fn the_pause_menu_turns_a_stopped_force_on_again() {
     let row = |p: &Pages| {
-        let game = romset::games::playable("indy500").unwrap();
+        let game = romset::catalogue::find("indy500").unwrap();
         let own = [false; KEYS.len()];
         let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
         let screen = with_view(&scene, |view| {
@@ -953,7 +953,7 @@ fn the_pause_menu_turns_a_stopped_force_on_again() {
     assert!(!row(&pages), "not while it is not stopped");
     pages.wheel.stop_key();
     assert!(row(&pages));
-    let game = romset::games::playable("indy500").unwrap();
+    let game = romset::catalogue::find("indy500").unwrap();
     let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     with_view(&scene, |view| {
         let on = Event::Set("wheel-force".into(), Value::Index(1));
@@ -966,7 +966,7 @@ fn the_pause_menu_turns_a_stopped_force_on_again() {
 /// builds it: nothing to scroll for at 720 high, or at 4:3.
 #[test]
 fn the_fullest_pause_menu_needs_no_scrolling() {
-    let game = romset::games::playable("indy500").unwrap();
+    let game = romset::catalogue::find("indy500").unwrap();
     let mut pages = Pages::default();
     pages.show_panel(true, false);
     pages.wheel.stop_key();
@@ -996,7 +996,7 @@ fn the_fullest_pause_menu_needs_no_scrolling() {
 /// can't load.
 #[test]
 fn the_pause_menu_says_why_a_slot_cannot_be_loaded() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let slot = |loads, made_by: Option<&str>| {
         Some(crate::saves::SlotInfo {
             time: std::time::SystemTime::now(),
@@ -1207,7 +1207,7 @@ fn game_rows(scene: &Scene) -> Vec<Row> {
 /// game's own value is said to be for that game only.
 #[test]
 fn a_games_rows_say_whose_their_value_is() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene = |own| Scene { from: From::GamePage, game, s: GameSettings::default(), own, inherit: None };
     let rows = game_rows(&scene([false; KEYS.len()]));
     assert!(rows.iter().any(|r| r.scope_line.as_deref() == Some("Follows Settings.")));
@@ -1224,7 +1224,7 @@ fn a_games_rows_say_whose_their_value_is() {
 /// The one question a cabinet setting asks says what it costs in its title.
 #[test]
 fn a_cabinet_change_asks_about_the_place_it_costs() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene = Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let mut pages = Pages { cab_ask: Some(("cab-difficulty", 1)), ..Pages::default() };
     let screen = build(&mut pages, &scene, (Section::Cabinet, None)).0;
@@ -1237,7 +1237,7 @@ fn a_cabinet_change_asks_about_the_place_it_costs() {
 /// is one.
 #[test]
 fn custom_is_a_style_once_there_is_one() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let styles = |preset, mixed| {
         let s = GameSettings { preset, ..GameSettings::default() };
         let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
@@ -1256,7 +1256,7 @@ fn custom_is_a_style_once_there_is_one() {
 /// the whole picture.
 #[test]
 fn the_style_is_shown_close_up_beside_the_original() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let close = |preset, focused: &str, drawn: bool| {
         let s = GameSettings { preset, ..GameSettings::default() };
         let scene = Scene { from: From::Launcher, game, s, own: [false; KEYS.len()], inherit: None };
@@ -1288,7 +1288,7 @@ fn panel_rows(screen: &Screen) -> Vec<Row> {
 #[test]
 fn players_is_second_in_the_pause_panel_and_nowhere_in_game_settings() {
     for name in ["daytona", "vf2", "topskatr"] {
-        let game = romset::games::playable(name).unwrap();
+        let game = romset::catalogue::find(name).unwrap();
         for from in [From::Game, From::Network] {
             let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
             let mut pages = Pages { panel: Some(Panel::Esc), ..Pages::default() };
@@ -1311,7 +1311,7 @@ fn players_is_second_in_the_pause_panel_and_nowhere_in_game_settings() {
 #[test]
 fn the_fullest_pause_panel_holds_thirteen_rows() {
     let mut most = 0;
-    for game in romset::games::ALL.iter().copied() {
+    for game in romset::games::ALL.iter().map(|g| romset::catalogue::of(g)) {
         let mut pages = Pages { panel: Some(Panel::Esc), ..Pages::default() };
         pages.wheel.stop_key();
         let scene =
@@ -1325,7 +1325,7 @@ fn the_fullest_pause_panel_holds_thirteen_rows() {
 /// that page's header; over the running game they stay a sheet.
 #[test]
 fn from_the_games_page_the_settings_are_a_page_of_their_own() {
-    let game = romset::games::playable("daytona").unwrap();
+    let game = romset::catalogue::find("daytona").unwrap();
     let scene =
         Scene { from: From::GamePage, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
     let mut pages = Pages::default();
@@ -1357,7 +1357,7 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
 #[test]
 fn the_side_panels_row_is_only_for_games_with_panels() {
     let shown = |id: &str, from: From, on: bool| {
-        let game = romset::games::playable(id).unwrap();
+        let game = romset::catalogue::find(id).unwrap();
         let mut s = GameSettings { side_panels: on, ..Default::default() };
         s.set("wide", if on { "true" } else { "false" });
         let scene = Scene { from, game, s, own: [false; KEYS.len()], inherit: None };
@@ -1373,7 +1373,7 @@ fn the_side_panels_row_is_only_for_games_with_panels() {
 #[test]
 fn the_gun_border_rows_are_only_for_light_gun_games() {
     let shown = |id: &str, from: From, on: bool| {
-        let game = romset::games::playable(id).unwrap();
+        let game = romset::catalogue::find(id).unwrap();
         let s = GameSettings { gun_border: on, ..GameSettings::default() };
         let scene = Scene { from, game, s, own: [false; KEYS.len()], inherit: None };
         let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
@@ -1392,7 +1392,7 @@ fn the_gun_border_rows_are_only_for_light_gun_games() {
 #[test]
 fn the_trigger_flash_row_is_only_for_games_with_a_flash() {
     let shown = |id: &str, from: From| {
-        let game = romset::games::playable(id).unwrap();
+        let game = romset::catalogue::find(id).unwrap();
         let scene = Scene { from, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
         let wired = build(&mut Pages::default(), &scene, (Section::Picture, None)).1;
         wired.iter().any(|w| w.id == "trigger_flash")
@@ -1404,4 +1404,110 @@ fn the_trigger_flash_row_is_only_for_games_with_a_flash() {
         assert!(!shown(id, From::Game), "{id}");
     }
     assert!(!shown("hotd", From::Launcher));
+}
+
+/// Every row a scene's pages have, by id (each section built, those a
+/// game's chapters leave out too), with the Players chapter's presence:
+/// what a game's rules decide.
+fn rows_of(scene: &Scene) -> (BTreeMap<String, Row>, bool) {
+    let mut pages = Pages::default();
+    let mut rows = BTreeMap::new();
+    let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
+    let sections = Section::SETTINGS.into_iter().chain(Section::GAME);
+    for section in sections {
+        (pages.section, pages.fine) = (section, None);
+        let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
+        let (screen, _) = with_view(scene, |view| pages.build(&scene.s, &prefs, view));
+        let Layout::Page(page) = &screen.layout else { continue };
+        for e in page.groups.iter().flat_map(|g| &g.entries) {
+            if let Entry::Row(r) = e {
+                rows.insert(r.id.clone(), r.clone());
+            }
+        }
+    }
+    (rows, with_view(scene, |v| Section::shown(v).contains(&Section::Players)))
+}
+
+/// The run-ahead row's choices.
+fn run_ahead_choices(rows: &BTreeMap<String, Row>) -> Option<usize> {
+    match &rows.get("run_ahead")?.control {
+        Control::Stepper { choices, .. } | Control::List { choices, .. } => Some(choices.len()),
+        Control::Switch { .. } => Some(2),
+        _ => panic!("run-ahead lists its choices"),
+    }
+}
+
+/// The menus read each game's catalogue entry: every game's per-game rows
+/// are the ones its manifest says it has (run-ahead and its choices and
+/// help, a music level, side panels, the light-gun rows, the Players chapter).
+#[test]
+fn a_games_rows_follow_its_manifest_through_its_entry() {
+    let ids = romset::games::ALL.iter().map(|g| g.id).chain(romset::variants::all().iter().map(|v| v.id));
+    for id in ids {
+        let Some(g) = romset::games::playable(id) else { continue };
+        let game = romset::catalogue::find(id).unwrap();
+        assert!(std::ptr::eq(game.game.unwrap(), g), "{id}");
+        let scene =
+            Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+        let (rows, players) = rows_of(&scene);
+        let has = |row: &str| rows.contains_key(row);
+        assert_eq!(has("run_ahead"), g.run_ahead_max > 0, "{id}");
+        if has("run_ahead") {
+            assert_eq!(run_ahead_choices(&rows), Some(g.run_ahead_max as usize + 1), "{id}");
+            let help = &rows["run_ahead"].help;
+            assert!(help.to_lowercase().contains(&format!("about {}x", g.run_ahead_max + 1)), "{id}: {help}");
+        }
+        assert_eq!(has("music_db"), g.has_music_board(), "{id}");
+        assert!(has("sfx_db"), "{id}");
+        assert_eq!(has("side_panels"), model2::panels::has(id), "{id}");
+        assert_eq!(has("gun_border"), !g.controls.guns.is_empty(), "{id}");
+        let flash = romset::games::trigger_flash::trigger_flash(id).is_some();
+        assert_eq!(has("trigger_flash"), flash, "{id}");
+        assert_eq!(players, crate::link::play_for(id).is_some(), "{id}");
+    }
+}
+
+/// A catalogue entry with no game behind it still has every generic row,
+/// and the rows its own entry data asks for.
+#[test]
+fn an_entry_with_no_game_behind_it_has_every_generic_row() {
+    use romset::catalogue::{Entry as Listed, Lag};
+    // (vf2: a game with no per-game rows of the kinds below, nor link play.)
+    let vf2 = romset::catalogue::find("vf2").unwrap();
+    let hotd = romset::games::find("hotd").unwrap();
+    let plain: &'static Listed = Box::leak(Box::new(Listed::new(
+        "plainset",
+        "Plain",
+        romset::Cabinet::Driving,
+        &romset::games::DAYTONA.controls,
+    )));
+    let own: &'static Listed = Box::leak(Box::new(Listed {
+        lag: Some(Lag { input_lag: 2, run_ahead_max: 2 }),
+        music_board: true,
+        ..Listed::new("gunset", "Gun", romset::Cabinet::Gun, &hotd.controls)
+    }));
+    assert!(plain.game.is_none() && own.game.is_none());
+    let scene =
+        |game| Scene { from: From::Game, game, s: GameSettings::default(), own: [false; KEYS.len()], inherit: None };
+    let (reference, linked) = rows_of(&scene(vf2));
+    assert!(!linked);
+    let per_game = ["run_ahead", "music_db", "side_panels", "hud_edges", "gun_border", "trigger_flash", "free_play"];
+    let generic: Vec<&String> = reference.keys().filter(|k| !per_game.contains(&k.as_str())).collect();
+    for e in [plain, own] {
+        let (rows, players) = rows_of(&scene(e));
+        for id in &generic {
+            assert!(rows.contains_key(*id), "{}: no {id}", e.id);
+        }
+        assert!(!players && !rows.contains_key("trigger_flash") && !rows.contains_key("side_panels"), "{}", e.id);
+    }
+    // No lag measured: run-ahead as with no game, every choice and the plain help.
+    let (rows, _) = rows_of(&scene(plain));
+    assert_eq!(run_ahead_choices(&rows), Some(crate::hints::RUN_AHEAD.len()));
+    assert_eq!(rows["run_ahead"].help, crate::hints::run_ahead_help(None));
+    assert!(!rows.contains_key("music_db") && !rows.contains_key("gun_border"));
+    // Its own data: two frames of lag, a music board, light guns.
+    let (rows, _) = rows_of(&scene(own));
+    assert_eq!(run_ahead_choices(&rows), Some(3));
+    assert!(rows["run_ahead"].help.contains("Hides 2 frames of this game's 2 frames"), "{}", rows["run_ahead"].help);
+    assert!(rows.contains_key("music_db") && rows.contains_key("gun_border"));
 }

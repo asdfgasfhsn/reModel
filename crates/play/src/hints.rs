@@ -3,6 +3,8 @@
 //! preset's help line, the run-ahead row's choices and help line, and
 //! whether this computer has time for run-ahead.
 
+use romset::catalogue::Entry;
+
 use crate::settings::{GameSettings, Preset, MAX_RUN_AHEAD};
 
 /// A strength row's choices, with the one set by flag or file that isn't
@@ -17,7 +19,7 @@ pub fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
 
 /// A style's one plain sentence in the picture menu, for `game` (what
 /// Smooth modern turns on is the game's: `GameSettings::apply_preset`).
-pub fn style_line(p: Preset, game: Option<&romset::Game>) -> String {
+pub fn style_line(p: Preset, game: Option<&Entry>) -> String {
     match p {
         Preset::Original => "The picture as the arcade board draws it, with nothing added.".into(),
         Preset::Sharp => "The arcade picture with smoother edges and cleaner textures.".into(),
@@ -51,15 +53,15 @@ pub const BLOOM_HELP: &str = "Bright parts of the 3D picture glow. The HUD is le
 /// `run_ahead_max + 1`.
 pub const RUN_AHEAD: [(u32, &str); 4] = [(0, "Off"), (1, "1 frame"), (2, "2 frames"), (3, "3 frames")];
 
-/// The frames of run-ahead worth offering for `game` (none: the most any
-/// game takes), and the most the row lists.
-pub fn run_ahead_max(game: Option<&romset::Game>) -> u32 {
-    game.map_or(MAX_RUN_AHEAD, |g| g.run_ahead_max as u32)
+/// The frames of run-ahead worth offering for `game` (none, or a game whose
+/// lag is not measured: the most any game takes), and the most the row lists.
+pub fn run_ahead_max(game: Option<&Entry>) -> u32 {
+    game.and_then(|g| g.lag).map_or(MAX_RUN_AHEAD, |l| l.run_ahead_max as u32)
 }
 
 /// Whether the run-ahead row is worth showing: the game has some to offer
 /// (a setting above that is not used: the player runs the game's most).
-pub fn run_ahead_shown(game: Option<&romset::Game>) -> bool {
+pub fn run_ahead_shown(game: Option<&Entry>) -> bool {
     run_ahead_max(game) > 0
 }
 
@@ -122,8 +124,8 @@ pub fn run_ahead_note(room: Option<u32>, max: u32, chosen: u32) -> Option<String
 }
 
 /// The help line of the run-ahead row: what it does for `game`.
-pub fn run_ahead_help(game: Option<&romset::Game>) -> String {
-    match game {
+pub fn run_ahead_help(game: Option<&Entry>) -> String {
+    match game.and_then(|g| g.lag) {
         None => "Hides input lag at the cost of CPU time.".to_string(),
         Some(g) if g.run_ahead_max > g.input_lag => format!(
             "Hides a frame of lag from the punches; the stick has none, so it judders. About {}x the CPU time.",
@@ -207,7 +209,7 @@ mod tests {
 
     #[test]
     fn run_ahead_help_says_what_it_does_for_the_game() {
-        let help = |id: &str| run_ahead_help(romset::games::playable(id));
+        let help = |id: &str| run_ahead_help(romset::catalogue::find(id));
         let h = help("sgt24h");
         assert!(h.contains("3 frames") && h.contains("4 frames"), "{h}");
         let h = help("stcc");
@@ -217,9 +219,9 @@ mod tests {
             assert!(h.contains("punches") && h.contains("judder"), "{id}: {h}");
         }
         assert!(run_ahead_help(None).contains("input lag"));
-        assert_eq!(run_ahead_max(romset::games::playable("sgt24h")), 3);
-        assert_eq!(run_ahead_max(romset::games::playable("hotd")), 0);
-        assert!(!run_ahead_shown(romset::games::playable("hotd")));
-        assert!(run_ahead_shown(romset::games::playable("sgt24h")));
+        assert_eq!(run_ahead_max(romset::catalogue::find("sgt24h")), 3);
+        assert_eq!(run_ahead_max(romset::catalogue::find("hotd")), 0);
+        assert!(!run_ahead_shown(romset::catalogue::find("hotd")));
+        assert!(run_ahead_shown(romset::catalogue::find("sgt24h")));
     }
 }

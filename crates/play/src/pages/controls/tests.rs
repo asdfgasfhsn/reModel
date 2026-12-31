@@ -875,7 +875,8 @@ fn a_first_set_up_over_a_game_is_for_the_kind_and_the_next_is_the_games() {
 /// limits, with devices plugged in and set up.
 #[test]
 fn every_kinds_page_in_settings_keeps_the_kits_limits_with_the_chooser() {
-    let kinds = super::kinds_of(romset::games::ALL);
+    let entries: Vec<_> = romset::games::ALL.iter().map(|g| romset::catalogue::of(g)).collect();
+    let kinds = super::kinds_of(&entries);
     let offered: Vec<Cabinet> = kinds.iter().map(|g| g.cabinet).collect();
     for g in kinds {
         let mut d = Desk::new(g.id);
@@ -898,7 +899,7 @@ fn every_kinds_page_in_settings_keeps_the_kits_limits_with_the_chooser() {
 /// Settings > Controls chooses the kind of cabinet, among those there are.
 #[test]
 fn settings_controls_chooses_the_kind() {
-    let games: Vec<_> = ["daytona", "srallyc", "hotd"].iter().map(|id| romset::games::find(id).unwrap()).collect();
+    let games: Vec<_> = ["daytona", "srallyc", "hotd"].iter().map(|id| romset::catalogue::find(id).unwrap()).collect();
     let kinds: Vec<Cabinet> = super::kinds_of(&games).iter().map(|g| g.cabinet).collect();
     assert_eq!(kinds, [Cabinet::Driving, Cabinet::Gun]);
     let mut d = Desk::new("daytona");

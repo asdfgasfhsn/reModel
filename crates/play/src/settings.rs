@@ -907,7 +907,7 @@ impl GameSettings {
     /// Choose preset `p`: set the rows it describes (all of them, smooth
     /// motion and run-ahead too) for `game` (Enhanced is per game). Custom
     /// keeps the rows as they are.
-    pub fn apply_preset(&mut self, p: Preset, game: Option<&romset::Game>) {
+    pub fn apply_preset(&mut self, p: Preset, game: Option<&romset::catalogue::Entry>) {
         self.preset = p;
         if p == Preset::Custom {
             return;
@@ -932,12 +932,12 @@ impl GameSettings {
             self.depth = rec.depth;
             self.shading = if rec.shading { gpu::Shading::Vertex } else { gpu::Shading::Flat };
             self.smooth = true;
-            self.run_ahead = game.map_or(0, |g| g.run_ahead_recommended() as u32);
+            self.run_ahead = game.and_then(|g| g.lag).map_or(0, |l| l.recommended() as u32);
         }
     }
 
     /// Whether the picture rows are what preset `p` sets for `game`.
-    pub fn picture_is(&self, p: Preset, game: Option<&romset::Game>) -> bool {
+    pub fn picture_is(&self, p: Preset, game: Option<&romset::catalogue::Entry>) -> bool {
         let mut want = self.clone();
         want.apply_preset(p, game);
         PICTURE_KEYS.iter().all(|k| want.get(k) == self.get(k))
@@ -945,7 +945,7 @@ impl GameSettings {
 
     /// These settings, with a preset whose rows no longer all match
     /// changed to Custom (the rows win).
-    pub fn settled(mut self, game: Option<&romset::Game>) -> GameSettings {
+    pub fn settled(mut self, game: Option<&romset::catalogue::Entry>) -> GameSettings {
         if self.preset != Preset::Custom && !self.picture_is(self.preset, game) {
             self.preset = Preset::Custom;
         }
@@ -1078,15 +1078,17 @@ impl Source {
     /// The scope's name for `game` (`built-in`, `default`, `board-model2`,
     /// `board-model2a`, `kind-driving`, the set's id, `command line`): what
     /// the log line and the report say a value came from.
-    pub fn scope_name(self, game: Option<&'static romset::Game>) -> String {
+    pub fn scope_name(self, game: Option<&romset::catalogue::Entry>) -> String {
         use romset::scopes::Scope;
-        let of = |f: fn(&'static romset::Game) -> Scope| game.map_or_else(|| "?".to_string(), |g| f(g).name());
+        let of = |f: fn(&romset::catalogue::Entry) -> Option<Scope>| {
+            game.and_then(f).map_or_else(|| "?".to_string(), Scope::name)
+        };
         match self {
             Source::Default => "built-in".into(),
             Source::AllGames => Scope::Default.name(),
-            Source::BoardFamily => of(|g| Scope::BoardFamily(g.board.family())),
-            Source::BoardRevision => of(|g| Scope::BoardRevision(g.board)),
-            Source::Cabinet => of(|g| Scope::Cabinet(g.cabinet)),
+            Source::BoardFamily => of(|g| Some(Scope::BoardFamily(g.family))),
+            Source::BoardRevision => of(|g| g.board.map(Scope::BoardRevision)),
+            Source::Cabinet => of(|g| Some(Scope::Cabinet(g.cabinet))),
             Source::Game => game.map_or_else(|| "this game".to_string(), |g| g.id.to_string()),
             Source::CommandLine => "command line".into(),
         }
@@ -1397,7 +1399,7 @@ pub fn photos_root() -> Option<PathBuf> {
 /// For the log: the settings `set` plays with that aren't the built-in
 /// defaults, each with where it came from, and the files read.
 pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> String {
-    let game = romset::games::find(set).ok();
+    let game = romset::catalogue::find(set);
     let from = |src: Source| match src {
         Source::AllGames => "all games".to_string(),
         Source::Game => "this game".to_string(),
@@ -1415,7 +1417,7 @@ pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> 
     // The scope files besides the two always named: only those that exist.
     let extra: Vec<String> = game
         .map(|g| {
-            romset::scopes::chain(g)
+            g.scopes()
                 .into_iter()
                 .filter(|sc| matches!(sc, Scope::BoardFamily(_) | Scope::BoardRevision(_) | Scope::Cabinet(_)))
                 .map(|sc| scope_path(&sc.name()))
@@ -1441,7 +1443,7 @@ fn game_path(set: &str) -> PathBuf {
 /// The set a variant inherits its settings and controls from: its parent
 /// title (None for a title, or an unknown set).
 fn parent_of(set: &str) -> Option<&'static str> {
-    romset::games::find(set).ok().and_then(|g| g.parent)
+    romset::catalogue::find(set).and_then(|g| g.parent)
 }
 
 /// `<root>/<set>/<file>`, or the parent's while the set's own doesn't exist.
@@ -1929,8 +1931,8 @@ impl Settings {
     /// game with a border of its own whose side panels are off.
     fn inherited_layers(&mut self, set: &str) -> Vec<(Layer, Source)> {
         let mut out = vec![(self.defaults.clone(), Source::AllGames)];
-        let Ok(game) = romset::games::find(set) else { return out };
-        for sc in romset::scopes::chain(game).into_iter().rev() {
+        let Some(scopes) = romset::scopes::chain_of(set) else { return out };
+        for sc in scopes.into_iter().rev() {
             let src = match sc {
                 Scope::BoardFamily(_) => Source::BoardFamily,
                 Scope::BoardRevision(_) => Source::BoardRevision,
@@ -1973,7 +1975,7 @@ impl Settings {
     /// apply, so a row given beside it wins; a preset whose rows then
     /// don't all match becomes Custom.
     fn stack(layers: &[(&Layer, Source)], set: &str) -> (GameSettings, [Source; KEYS.len()]) {
-        let game = romset::games::find(set).ok();
+        let game = romset::catalogue::find(set);
         let mut v = GameSettings::default();
         let mut source = [Source::Default; KEYS.len()];
         let mut old = false;
@@ -2093,7 +2095,7 @@ impl Settings {
     /// run-ahead changed after choosing it). Custom keeps its rows, each
     /// where it differs from the layers below.
     fn apply_edit(&mut self, set: &str, new: &GameSettings, for_all: bool) -> (bool, bool) {
-        let game = romset::games::find(set).ok();
+        let game = romset::catalogue::find(set);
         let new = new.clone().settled(game);
         let old = if set.is_empty() { self.system_for(set) } else { self.resolve(set).0 };
         let under = if for_all { GameSettings::default() } else { self.system_for(set) };
@@ -2192,7 +2194,7 @@ impl Settings {
     /// Before keys of `set`'s go: what else its file says by now. (One that
     /// can't be read can't be saved either, which says why.)
     fn reread(&mut self, set: &str) {
-        if let Ok(g) = romset::games::find(set) {
+        if let Some(g) = romset::catalogue::find(set) {
             let _ = self.refresh(Scope::Game(g.id));
         }
     }
@@ -2276,7 +2278,7 @@ impl Settings {
             Scope::Cabinet(_) => (self.scope_file(&name), Some(Source::Cabinet)),
         };
         if let Scope::Game(id) = scope {
-            if let Some(p) = romset::games::find(id).ok().and_then(|g| g.parent).filter(|_| !file.exists()) {
+            if let Some(p) = romset::catalogue::find(id).and_then(|g| g.parent).filter(|_| !file.exists()) {
                 self.refresh(Scope::Game(p))?;
                 let l = self.game_layer(p).clone();
                 self.games.insert(id.to_string(), l);
@@ -3409,7 +3411,7 @@ mod tests {
     fn editing_a_preset_keeps_the_preset_not_its_rows() {
         let mut s = with_game(Settings::default(), "topskatr", &[]);
         let (mut v, _) = s.resolve("topskatr");
-        v.apply_preset(Preset::Enhanced, romset::games::find("topskatr").ok());
+        v.apply_preset(Preset::Enhanced, romset::catalogue::find("topskatr"));
         edit_quietly(&mut s, "topskatr", &v, false);
         assert_eq!(s.games["topskatr"].get("preset").map(String::as_str), Some("enhanced"));
         assert_eq!(s.games["topskatr"].len(), 1, "{:?}", s.games["topskatr"]);
@@ -3424,7 +3426,7 @@ mod tests {
         assert_eq!((back.preset, back.smooth, back.depth), (Preset::Enhanced, false, true));
         // Back to Original: nothing stored at all.
         let mut o = back.clone();
-        o.apply_preset(Preset::Original, romset::games::find("topskatr").ok());
+        o.apply_preset(Preset::Original, romset::catalogue::find("topskatr"));
         edit_quietly(&mut s, "topskatr", &o, false);
         assert!(s.games["topskatr"].is_empty(), "{:?}", s.games["topskatr"]);
         assert_eq!(s.resolve("topskatr").0, GameSettings::default());
@@ -3440,7 +3442,7 @@ mod tests {
         let mut s = with_game(Settings::default(), "vstriker", &[]);
         s.games.insert("topskatr".into(), Layer::new());
         let (mut v, _) = s.resolve("topskatr");
-        v.apply_preset(Preset::Enhanced, romset::games::find("topskatr").ok());
+        v.apply_preset(Preset::Enhanced, romset::catalogue::find("topskatr"));
         edit_quietly(&mut s, "topskatr", &v, true);
         assert_eq!(s.defaults.len(), 1, "{:?}", s.defaults);
         let (other, _) = s.resolve("vstriker");
@@ -3463,7 +3465,7 @@ mod tests {
     /// no style turns one on or takes it off.
     #[test]
     fn the_screen_filter_is_a_setting_and_no_style() {
-        let topskatr = romset::games::find("topskatr").ok();
+        let topskatr = romset::catalogue::find("topskatr");
         let mut v = GameSettings::default();
         assert!(v.set("shader", "arcade-crt") && v.set("shader.arcade-crt.curve", "20"));
         assert!(v.set("shader.studio-crt.mask", "dots") && v.set("shader.arcade-crt.glow", "auto"));
@@ -3576,7 +3578,7 @@ mod tests {
         for (set, was) in [("srallyc", ArcadeCrt), ("daytona", Off)] {
             let mut s = kept_in(&d);
             let mut v = s.resolve(set).0;
-            v.apply_preset(Preset::Sharp, romset::games::find(set).ok());
+            v.apply_preset(Preset::Sharp, romset::catalogue::find(set));
             s.edit(set, &v);
             assert_eq!(shader(set), was, "{set}");
         }
@@ -4139,7 +4141,7 @@ mod tests {
 
     #[test]
     fn origins_have_scope_names() {
-        let h = romset::games::find("hotd").ok();
+        let h = romset::catalogue::find("hotd");
         let name = |s: Source| s.scope_name(h);
         assert_eq!(name(Source::Default), "built-in");
         assert_eq!(name(Source::AllGames), "default");

@@ -57,6 +57,12 @@ pub fn chain(game: &'static Game) -> Vec<Scope> {
     out
 }
 
+/// The scopes of the set `id` as the menus know it
+/// ([`crate::catalogue::Entry::scopes`]); None for a set no game list holds.
+pub fn chain_of(id: &str) -> Option<Vec<Scope>> {
+    crate::catalogue::find(id).map(|e| e.scopes())
+}
+
 /// [`chain`] as names, most specific first
 /// (`["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]`).
 pub fn chain_names(game: &'static Game) -> Vec<String> {
@@ -91,6 +97,12 @@ impl GameKey {
             board_family: game.board.family().slug(),
             board_revision: game.board.slug(),
         }
+    }
+
+    /// The key of the set `id` as the menus know it
+    /// ([`crate::catalogue::Entry::key`]).
+    pub fn of_set(id: &str) -> Option<GameKey> {
+        crate::catalogue::find(id).map(|e| e.key())
     }
 
     /// The scope names, most specific first (the same order as [`chain_names`]).

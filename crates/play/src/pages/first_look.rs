@@ -76,7 +76,7 @@ pub struct Facts<'a> {
     /// Said while it is on the way.
     pub busy: Option<&'a str>,
     /// The games it could be, by title, and the one it is.
-    pub games: &'a [&'static romset::Game],
+    pub games: &'a [&'static romset::catalogue::Entry],
     pub game: Option<&'static str>,
 }
 
@@ -84,7 +84,7 @@ pub struct FirstLook {
     pub kit: Kit,
     pub choices: Choices,
     /// Another game chosen to stand behind the questions: the caller takes it.
-    pub show: Option<&'static romset::Game>,
+    pub show: Option<&'static romset::catalogue::Entry>,
     step: Step,
     /// The list of games is open.
     listing: bool,
@@ -222,7 +222,7 @@ impl FirstLook {
             ..Steps::default()
         };
         let over = self.listing.then(|| {
-            let item = |g: &&romset::Game| ListItem::choice(g.title, "", Some(g.id) == facts.game);
+            let item = |g: &&romset::catalogue::Entry| ListItem::choice(g.title, "", Some(g.id) == facts.game);
             Over::List(List {
                 title: "Show it on".into(),
                 lead: "What you choose still goes for every game.".into(),
@@ -259,7 +259,7 @@ mod tests {
         ctx: egui::Context,
         size: egui::Vec2,
         shapes: bool,
-        games: Vec<&'static romset::Game>,
+        games: Vec<&'static romset::catalogue::Entry>,
         frames: usize,
     }
 
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn another_game_can_stand_behind_the_questions() {
-        let game = |id| romset::games::find(id).unwrap();
+        let game = |id| romset::catalogue::find(id).unwrap();
         let mut r = Rig::new(true);
         r.games = vec![game("daytona")];
         r.wait();

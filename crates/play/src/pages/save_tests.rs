@@ -79,7 +79,7 @@ impl Player {
     }
 
     fn scene(&mut self) -> Scene {
-        let game = romset::games::playable("daytona").unwrap();
+        let game = romset::catalogue::find("daytona").unwrap();
         let (s, inherit) = match self.set() {
             Some(set) => (self.s.resolve(set).0, Some(inherit_of(&mut self.s))),
             None => {

@@ -2484,6 +2484,8 @@ struct Play {
     session: Option<Session>,
     /// Playable games in the ROM folder.
     games: Vec<&'static romset::Game>,
+    /// The same games as the catalogue describes them, for the menus.
+    entries: Vec<&'static romset::catalogue::Entry>,
     /// The start page, the folder chooser and the scan in flight.
     start: pages::start::Start,
     menu: menu::Menu,
@@ -2954,6 +2956,7 @@ impl Play {
             self.settings.save();
         }
         self.games = found.sets.iter().filter_map(|s| romset::games::playable(s)).collect();
+        self.entries = self.games.iter().map(|g| romset::catalogue::of(g)).collect();
         // What could not be previewed may have been repaired; and what was
         // read or being read may no longer be what is there.
         self.preview.failed.clear();
@@ -3046,7 +3049,7 @@ impl Play {
         }
         self.ask_first_look = false;
         let failed = |id: &str| self.preview.failed.why(id).is_some();
-        let game = first_walk::preview_game(&self.games, failed);
+        let game = first_walk::preview_game(&self.entries, failed);
         let values = self.settings.system_for(game.map_or("", |g| g.id));
         let mut walk = first_walk::Walk::new(game, &values);
         walk.page.kit.set_source(self.start.kit.source());
@@ -3062,7 +3065,7 @@ impl Play {
         let Some(walk) = &mut self.walk else { return };
         // (One that can't be previewed: another, or the background.)
         if walk.game.is_some_and(|g| failed(g.id)) {
-            let next = first_walk::preview_game(&self.games, failed);
+            let next = first_walk::preview_game(&self.entries, failed);
             let values = self.settings.system_for(next.map_or("", |g| g.id));
             walk.show(next, &values);
         }
@@ -3121,7 +3124,7 @@ impl Play {
         let b = match own {
             Some(b) => b,
             None => {
-                stand_in = pages::controls::stand_in_for(&self.joy, self.menu.pages.controls_game());
+                stand_in = pages::controls::stand_in_for(&self.joy, self.menu.pages.controls_entry());
                 &stand_in
             }
         };
@@ -3231,10 +3234,10 @@ impl Play {
     /// Tell the pages what Settings > Controls chooses from: the games found,
     /// starting on the kind of the one running, else the last one played.
     fn offer_kinds(&mut self) {
-        let running = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game);
-        let recent = self.settings.recent.first().and_then(|id| romset::games::playable(id));
-        let last = running.or(recent).map(|g| g.cabinet);
-        self.menu.pages.offer_kinds(&self.games, last);
+        let running = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game.cabinet);
+        let recent = self.settings.recent.first().and_then(|id| romset::catalogue::find(id));
+        let last = running.or(recent.map(|e| e.cabinet));
+        self.menu.pages.offer_kinds(&self.entries, last);
     }
 
     /// Keep what the launcher's Settings changed from `before`, the defaults
@@ -3278,7 +3281,7 @@ impl Play {
         let own =
             |k: &str| KEYS.iter().position(|x| *x == k).is_some_and(|i| self.sources[i] == settings::Source::Game);
         keys.retain(|k| !own(k));
-        if let (Ok(game), false) = (romset::games::find(set), keys.is_empty()) {
+        if let (Some(game), false) = (romset::catalogue::find(set), keys.is_empty()) {
             let kind = romset::scopes::Scope::Cabinet(game.cabinet);
             match self.settings.save_at(Some(set), kind, &keys, &v, false) {
                 Ok(saved) => {
@@ -3322,7 +3325,7 @@ impl Play {
         let own = std::array::from_fn(|i| {
             self.sources[i] == settings::Source::Game && self.settings.removal_changes(set, KEYS[i])
         });
-        let scopes = romset::games::find(set).map(romset::scopes::chain).unwrap_or_default();
+        let scopes = romset::scopes::chain_of(set).unwrap_or_default();
         let wider = std::array::from_fn(|i| {
             use romset::scopes::Scope;
             let at = *scopes.iter().find(|s| match s {
@@ -3344,7 +3347,7 @@ impl Play {
         let keepers = std::array::from_fn(|page| {
             let kept = self.settings.games_keeping(&ids, &menu::page_keys(page));
             let mut named: Vec<String> =
-                kept.iter().filter_map(|id| romset::games::find(id).ok()).map(|g| g.title.to_string()).collect();
+                kept.iter().filter_map(|id| romset::catalogue::find(id)).map(|g| g.title.to_string()).collect();
             named.sort();
             named.dedup();
             named
@@ -4821,7 +4824,7 @@ impl Play {
             let menu_view = menu::View {
                 playing: Some(s.game.title),
                 saves: &slots,
-                game: system_view.is_none().then_some(s.game),
+                game: system_view.is_none().then(|| romset::catalogue::of(s.game)),
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
                 bezel_files: &bezel_files,
@@ -5272,7 +5275,7 @@ impl Play {
                 };
                 self.use_values(game.id);
                 let mut v = self.values.clone();
-                v.apply_preset(p, Some(game));
+                v.apply_preset(p, Some(romset::catalogue::of(game)));
                 self.edit_values(game.id, v);
             }
             stress::Action::Set(changes) => {
@@ -7855,7 +7858,7 @@ impl Play {
             let view = menu::View {
                 playing: self.session.as_ref().map(|s| s.game.title),
                 saves: &slots,
-                game: self.session.as_ref().map(|s| s.game),
+                game: self.session.as_ref().map(|s| romset::catalogue::of(s.game)),
                 picture,
                 keeps,
                 bezel_files: &bezel_files,
@@ -8412,7 +8415,8 @@ impl Play {
     /// been selected for `launcher::SETTLE`, and start it when it is.
     fn manage_preview(&mut self, now: Instant) {
         let selected = match &self.walk {
-            Some(walk) => walk.game,
+            // (A preview runs the game: the entry's, where it has one.)
+            Some(walk) => walk.game.and_then(|e| e.game),
             None => self.launcher.selected().filter(|_| self.launcher.wants_preview() || self.wants_sample()),
         };
         let wanted = selected.map(|g| g.id.to_string());
@@ -9129,10 +9133,10 @@ impl Play {
         let system_view = (system_mode && self.menu.open).then(|| self.system_view());
         let pad_live = self.pad_live();
         let rumble = self.rumble_view(selected);
-        let game = selected.filter(|_| !system_mode);
+        let game = selected.filter(|_| !system_mode).map(romset::catalogue::of);
         // (The frames the game would take, so its settings name the same one.)
         let shown = self.menu.visible();
-        let bezel_files = self.surround.files(game.map(romset::scopes::GameKey::of), shown);
+        let bezel_files = self.surround.files(game.map(romset::catalogue::Entry::key), shown);
         let menu_view = menu::View {
             playing: None,
             game,
@@ -9171,11 +9175,13 @@ impl Play {
             Some(g) => self.menu.pages.cabinet.open(&settings::data_dir(), g.id),
             None => self.menu.pages.cabinet.close(),
         }
-        self.menu.pages.sheet_art = match (&self.gpu, game.filter(|_| self.menu.open)) {
+        // (The poster, the drawing and the seats are of the game that runs.)
+        let runs = game.and_then(|e| e.game).filter(|_| self.menu.open);
+        self.menu.pages.sheet_art = match (&self.gpu, runs) {
             (Some(gpu), Some(g)) => Some(self.launcher.game_poster(&gpu.overlay.ctx, g)),
             _ => None,
         };
-        self.menu.pages.opened_from = match (&self.gpu, game.filter(|_| self.menu.open)) {
+        self.menu.pages.opened_from = match (&self.gpu, runs) {
             (Some(gpu), Some(g)) => {
                 let mut opened = self.launcher.opened_from(&gpu.overlay.ctx, g);
                 opened.screen = screen_shot;
@@ -9280,7 +9286,7 @@ impl Play {
         let mut key_cue = None;
         g.overlay.stage = true;
         let walk_games = match &self.walk {
-            Some(walk) => first_walk::choices(&self.games, walk.game, |id| self.preview.failed.why(id).is_some()),
+            Some(walk) => first_walk::choices(&self.entries, walk.game, |id| self.preview.failed.why(id).is_some()),
             None => Vec::new(),
         };
         let walk = &mut self.walk;
@@ -11404,6 +11410,7 @@ impl Play {
             values_for: String::new(),
             session: None,
             games: Vec::new(),
+            entries: Vec::new(),
             start: Default::default(),
             menu: menu::Menu::default(),
             slot_cache: None,
@@ -12243,7 +12250,7 @@ mod menu_close_tests {
             let inherit = self.game.map(|g| self.play.inherit_for(g.id));
             let view = menu::View {
                 playing: None,
-                game: self.game,
+                game: self.game.map(romset::catalogue::of),
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,

@@ -123,12 +123,12 @@ pub const STAND_IN: Cabinet = Cabinet::Driving;
 /// all of them.
 #[cfg(test)]
 pub fn stand_in(joy: &Joy) -> Bindings {
-    stand_in_for(joy, &romset::games::DAYTONA)
+    stand_in_for(joy, romset::catalogue::of(&romset::games::DAYTONA))
 }
 
 /// [`stand_in`] for the kind of `game`, which stands for it.
-pub fn stand_in_for(joy: &Joy, game: &'static romset::Game) -> Bindings {
-    let mut b = Bindings::defaults(&game.controls);
+pub fn stand_in_for(joy: &Joy, game: &romset::catalogue::Entry) -> Bindings {
+    let mut b = Bindings::defaults(game.controls);
     b.set_profile(joy.profile(game.cabinet), romset::bindings::RESERVED_KEYS);
     b
 }
@@ -151,9 +151,9 @@ const KINDS: [(Cabinet, &str); 8] = [
 /// For each kind of cabinet among `games`, the game whose inputs stand for it
 /// (the one with most of the kind's: the first of equals), in the order the
 /// chooser has them.
-pub fn kinds_of(games: &[&'static romset::Game]) -> Vec<&'static romset::Game> {
-    let inputs = |g: &&'static romset::Game| {
-        let b = Bindings::defaults(&g.controls);
+pub fn kinds_of(games: &[&'static romset::catalogue::Entry]) -> Vec<&'static romset::catalogue::Entry> {
+    let inputs = |g: &&'static romset::catalogue::Entry| {
+        let b = Bindings::defaults(g.controls);
         b.slots().iter().filter(|s| b.role_slot(s.0).is_some()).count()
     };
     let of = |kind: Cabinet| {

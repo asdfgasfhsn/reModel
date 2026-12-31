@@ -157,7 +157,7 @@ impl State {
 
     /// Choose style `p` for `s`: its rows, or for Custom the last ones the
     /// player made (kept when another style was chosen over them).
-    pub(crate) fn choose_style(&mut self, s: &mut GameSettings, p: Preset, game: Option<&romset::Game>) {
+    pub(crate) fn choose_style(&mut self, s: &mut GameSettings, p: Preset, game: Option<&romset::catalogue::Entry>) {
         if p == s.preset {
             return;
         }

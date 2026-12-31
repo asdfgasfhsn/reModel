@@ -43,7 +43,10 @@ pub fn finish(settings: &mut Settings, out: Out) {
 
 /// The game to show behind the questions, of `games`, leaving out those whose
 /// preview `failed`.
-pub fn preview_game(games: &[&'static romset::Game], failed: impl Fn(&str) -> bool) -> Option<&'static romset::Game> {
+pub fn preview_game(
+    games: &[&'static romset::catalogue::Entry],
+    failed: impl Fn(&str) -> bool,
+) -> Option<&'static romset::catalogue::Entry> {
     let ready = || games.iter().copied().filter(|g| !failed(g.id));
     let preferred = PREFERRED.iter().find_map(|p| ready().find(|g| g.id == *p || g.parent == Some(*p)));
     preferred.or_else(|| ready().next())
@@ -52,10 +55,10 @@ pub fn preview_game(games: &[&'static romset::Game], failed: impl Fn(&str) -> bo
 /// The games to choose from, by title: one of each, `on` (the one shown) or else
 /// the title's main version.
 pub fn choices(
-    games: &[&'static romset::Game],
-    on: Option<&romset::Game>,
+    games: &[&'static romset::catalogue::Entry],
+    on: Option<&romset::catalogue::Entry>,
     failed: impl Fn(&str) -> bool,
-) -> Vec<&'static romset::Game> {
+) -> Vec<&'static romset::catalogue::Entry> {
     let mut games: Vec<_> = games.iter().copied().filter(|g| !failed(g.id)).collect();
     games.sort_by_key(|g| (g.title, Some(g.id) != on.map(|o| o.id), g.parent.is_some()));
     games.dedup_by_key(|g| g.title);
@@ -96,28 +99,28 @@ pub struct Walk {
     pub page: FirstLook,
     /// None: nothing can be previewed, and the questions stand on the
     /// launcher's background.
-    pub game: Option<&'static romset::Game>,
+    pub game: Option<&'static romset::catalogue::Entry>,
     frame: Option<Frame>,
     looking: Option<mpsc::Receiver<Option<Frame>>>,
 }
 
 impl Walk {
     /// Over `game`, starting on `values` (every game's).
-    pub fn new(game: Option<&'static romset::Game>, values: &GameSettings) -> Walk {
+    pub fn new(game: Option<&'static romset::catalogue::Entry>, values: &GameSettings) -> Walk {
         let mut walk = Walk { page: FirstLook::new(Choices::of(values)), game: None, frame: None, looking: None };
         walk.show(game, values);
         walk
     }
 
     /// Show `game` instead: its bezel is read on a thread.
-    pub fn show(&mut self, game: Option<&'static romset::Game>, values: &GameSettings) {
+    pub fn show(&mut self, game: Option<&'static romset::catalogue::Entry>, values: &GameSettings) {
         self.game = game;
         (self.frame, self.looking) = (None, None);
         let Some(game) = game else { return };
         let (tx, rx) = mpsc::channel();
-        let (dir, pick) = (bezel_frame::dir(), values.bezel_frame.clone());
+        let (dir, pick, key) = (bezel_frame::dir(), values.bezel_frame.clone(), game.key());
         std::thread::spawn(move || {
-            let _ = tx.send(bezel_frame::lookup(&dir, &romset::scopes::GameKey::of(game), &pick));
+            let _ = tx.send(bezel_frame::lookup(&dir, &key, &pick));
         });
         self.looking = Some(rx);
     }
@@ -140,8 +143,8 @@ impl Walk {
 mod tests {
     use super::*;
 
-    fn game(id: &str) -> &'static romset::Game {
-        romset::games::find(id).unwrap()
+    fn game(id: &str) -> &'static romset::catalogue::Entry {
+        romset::catalogue::find(id).unwrap()
     }
 
     #[test]
@@ -157,7 +160,7 @@ mod tests {
     #[test]
     fn a_title_is_listed_once() {
         let games = ["vf2", "topskatru", "topskatr", "daytona"].map(game);
-        let ids = |on: Option<&romset::Game>, no: &str| -> Vec<&str> {
+        let ids = |on: Option<&romset::catalogue::Entry>, no: &str| -> Vec<&str> {
             choices(&games, on, |id| id == no).iter().map(|g| g.id).collect()
         };
         assert_eq!(ids(None, ""), ["daytona", "topskatr", "vf2"]);
@@ -188,7 +191,7 @@ mod tests {
         }
         std::fs::write(d.join("daytona.png"), png::encode_rgba(1920, 1080, &px)).unwrap();
         std::fs::write(d.join("daytona.txt"), sidecar).unwrap();
-        let key = romset::scopes::GameKey::of(game("daytona"));
+        let key = game("daytona").key();
         let f = bezel_frame::lookup(&d, &key, "daytona.png").unwrap();
         std::fs::remove_dir_all(d).unwrap();
         f

@@ -189,9 +189,10 @@ impl Inherit {
 pub struct View<'a> {
     /// Title of the game running, if any.
     pub playing: Option<&'a str>,
-    /// The game running, for what its manifest says (input lag, the most
-    /// run-ahead worth having, the preset's choices).
-    pub game: Option<&'static romset::Game>,
+    /// The game the settings are for, as the catalogue describes it (input
+    /// lag, the most run-ahead worth having, the preset's choices): every
+    /// game a list holds has one.
+    pub game: Option<&'static romset::catalogue::Entry>,
     /// Each slot, if it has been saved: when, by what, its thumbnail.
     pub saves: &'a [Option<SlotInfo>],
     /// Anisotropic filtering the GPU has (`gpu::max_anisotropy`): the
@@ -275,9 +276,9 @@ pub struct CheatRow {
 /// A game's picture style, music level and speed in a few words each, as the
 /// pause menu and the launcher's game page list them. A game without a music
 /// board has one level (the Sound page's Volume row): that one is named.
-pub fn summary(settings: &GameSettings, game: Option<&romset::Game>) -> (&'static str, String, String) {
+pub fn summary(settings: &GameSettings, game: Option<&romset::catalogue::Entry>) -> (&'static str, String, String) {
     let (name, db) = match game {
-        Some(g) if !g.has_music_board() => ("Volume", settings.sfx_db),
+        Some(g) if !g.music_board => ("Volume", settings.sfx_db),
         _ => ("Music", settings.music_db),
     };
     let sound = format!("{name} {}{db} dB", if db > 0.0 { "+" } else { "" });
@@ -737,7 +738,7 @@ mod tests {
     #[test]
     fn the_sound_summary_names_the_games_level() {
         let s = GameSettings { sfx_db: 8.0, music_db: -8.0, ..GameSettings::default() };
-        let line = |id| summary(&s, romset::games::playable(id)).1;
+        let line = |id| summary(&s, romset::catalogue::find(id)).1;
         assert_eq!(line("daytona"), "Volume +8 dB");
         assert_eq!(line("topskatr"), "Music -8 dB");
         assert_eq!(summary(&s, None).1, "Music -8 dB");
@@ -870,7 +871,7 @@ mod tests {
         fn view_for_test(&self) -> View<'static> {
             View {
                 playing: Some(self.game.title),
-                game: Some(self.game),
+                game: Some(romset::catalogue::of(self.game)),
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -972,7 +973,7 @@ mod tests {
             let system = self.menu.system.then(crate::menu::SystemView::default);
             let view = View {
                 playing: (!self.over_launcher).then_some(self.game.title),
-                game: Some(self.game),
+                game: Some(romset::catalogue::of(self.game)),
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -2114,7 +2115,7 @@ mod tests {
 
     #[test]
     fn music_board_comes_from_the_manifest() {
-        let has = |id| romset::games::playable(id).is_some_and(|g| g.has_music_board());
+        let has = |id| romset::catalogue::find(id).is_some_and(|g| g.music_board);
         assert!(has("topskatr") && has("stcc"));
         assert!(!has("hotd") && !has("daytona") && !has("vcop"));
     }
@@ -2123,7 +2124,7 @@ mod tests {
     fn enhanced_is_per_game() {
         let preset = |id: &str| {
             let mut s = GameSettings::default();
-            s.apply_preset(Preset::Enhanced, romset::games::playable(id));
+            s.apply_preset(Preset::Enhanced, romset::catalogue::find(id));
             s
         };
         // Temporal everywhere but vstriker, which gets 4x multisampling.
@@ -2143,7 +2144,7 @@ mod tests {
     #[test]
     fn changing_a_row_makes_the_preset_custom() {
         let mut s = GameSettings::default();
-        let topskatr = romset::games::playable("topskatr");
+        let topskatr = romset::catalogue::find("topskatr");
         s.apply_preset(Preset::Enhanced, topskatr);
         assert_eq!(s.clone().settled(topskatr).preset, Preset::Enhanced);
         // Smooth motion and run-ahead don't count against a preset...
@@ -2157,7 +2158,7 @@ mod tests {
         // Another game's Enhanced isn't this one's.
         let mut s = GameSettings::default();
         s.apply_preset(Preset::Enhanced, topskatr);
-        assert_eq!(s.settled(romset::games::playable("stcc")).preset, Preset::Custom);
+        assert_eq!(s.settled(romset::catalogue::find("stcc")).preset, Preset::Custom);
     }
 
     #[test]

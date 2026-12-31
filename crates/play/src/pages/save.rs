@@ -180,5 +180,5 @@ impl Pages {
 
 /// The game's own scope.
 fn own(set: &str) -> Option<Scope> {
-    romset::games::find(set).ok().map(|g| Scope::Game(g.id))
+    romset::catalogue::find(set).map(|g| Scope::Game(g.id))
 }

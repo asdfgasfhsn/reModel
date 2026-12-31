@@ -156,7 +156,7 @@ impl Cx<'_> {
 
     /// The game shown, and whether it can be played linked.
     fn can_link(&self) -> bool {
-        self.view.game.is_none_or(|g| crate::link::play_for(g.id).is_some())
+        self.view.game.is_none_or(|g| crate::link::play_of(g).is_some())
     }
 
     /// A game is running, and it is not a link game.
@@ -206,7 +206,7 @@ struct Target<'a, 'p> {
     actions: &'a mut Vec<Action>,
     /// The style's stash, for choosing Custom again.
     picture: &'a mut PictureState,
-    game: Option<&'static romset::Game>,
+    game: Option<&'static romset::catalogue::Entry>,
     /// Leave for one of the menu's own pages; Back there returns here.
     goto: Option<menu::Page>,
     /// Open Picture's Fine tuning.
@@ -569,7 +569,7 @@ pub struct Pages {
     pub waiting: Option<u32>,
     /// The kinds of cabinet among the games found, each by the game that
     /// stands for it, and how many games that was made from.
-    kinds: (Vec<&'static romset::Game>, Vec<&'static str>),
+    kinds: (Vec<&'static romset::catalogue::Entry>, Vec<&'static str>),
     /// The kind Settings > Controls was set to, and the kind last played.
     kind: Option<romset::Cabinet>,
     last_kind: Option<romset::Cabinet>,
@@ -683,7 +683,7 @@ impl Pages {
 
     /// The games found, and the kind of the one last played: what Settings >
     /// Controls offers and starts on.
-    pub fn offer_kinds(&mut self, games: &[&'static romset::Game], last: Option<romset::Cabinet>) {
+    pub fn offer_kinds(&mut self, games: &[&'static romset::catalogue::Entry], last: Option<romset::Cabinet>) {
         if !self.kinds.1.iter().copied().eq(games.iter().map(|g| g.id)) {
             self.kinds = (controls::kinds_of(games), games.iter().map(|g| g.id).collect());
         }
@@ -691,10 +691,10 @@ impl Pages {
     }
 
     /// The game that stands for the kind Settings > Controls shows.
-    pub fn controls_game(&self) -> &'static romset::Game {
+    pub fn controls_entry(&self) -> &'static romset::catalogue::Entry {
         let want = self.kind.or(self.last_kind).unwrap_or(controls::STAND_IN);
         let found = self.kinds.0.iter().find(|g| g.cabinet == want).or(self.kinds.0.first());
-        found.copied().unwrap_or(&romset::games::DAYTONA)
+        found.copied().unwrap_or_else(|| romset::catalogue::of(&romset::games::DAYTONA))
     }
 
     /// Settings > Controls is about `kind`.
@@ -709,7 +709,7 @@ impl Pages {
 
     /// The kind Settings > Controls shows.
     pub fn controls_kind(&self) -> romset::Cabinet {
-        self.controls_game().cabinet
+        self.controls_entry().cabinet
     }
 
     /// The Esc panel is what shows: as it was left, or with `fresh` (the menu
@@ -1314,7 +1314,7 @@ impl Pages {
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
         // (Held here, so that the pages can still be built meanwhile.)
         let mut stand_in = self.stand_in.take();
-        let of_kind = self.controls_game();
+        let of_kind = self.controls_entry();
         self.controls.kinds = self.kinds.0.iter().map(|g| g.cabinet).collect();
         if let (Some(joy), None) = (&joy, &bindings) {
             if stand_in.as_ref().is_some_and(|b| b.kind() != Some(of_kind.cabinet)) {
@@ -2050,7 +2050,10 @@ fn sheet(section: Section, page: &mut Page, view: &View, art: Option<poster::Til
     let name = title(view).unwrap_or(game.title);
     page.sheet = Some(Box::new(crate::kit::spec::Sheet {
         title: name.into(),
-        facts: format!("Game settings · {} · {} · only this game", game.board.name(), game.year),
+        facts: match game.year {
+            Some(year) => format!("Game settings · {} · {year} · only this game", game.board_name()),
+            None => format!("Game settings · {} · only this game", game.board_name()),
+        },
         accent: crate::titled::accent(game),
         poster: art.unwrap_or_else(|| poster::Tile { art: None, title: Some(name.into()), note: String::new() }),
         note,
@@ -2069,7 +2072,7 @@ fn sheet_note(section: Section, view: &View, waits: bool) -> String {
     });
     match own {
         _ if cabinet && waits => "The changes are used when the game starts again.".into(),
-        _ if controls => controls::kind_line(romset::Bindings::defaults(&game.controls).kind()),
+        _ if controls => controls::kind_line(romset::Bindings::defaults(game.controls).kind()),
         _ if cabinet => {
             "The cabinet's own settings, used from its next start. Nothing here comes from Settings.".into()
         }

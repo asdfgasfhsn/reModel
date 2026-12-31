@@ -10,6 +10,7 @@
 pub mod archive;
 pub mod bindings;
 pub mod bumps;
+pub mod catalogue;
 pub mod controls;
 pub mod datadir;
 pub mod feedback;

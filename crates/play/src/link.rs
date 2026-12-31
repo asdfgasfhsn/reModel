@@ -160,6 +160,12 @@ pub fn play_for(id: &str) -> Option<&'static romset::LinkPlay> {
     SPLIT_GAMES.contains(&romset::variants::title_of(id)).then(|| romset::games::link_play(id)).flatten()
 }
 
+/// [`play_for`] from the game's catalogue entry: its link data, if the
+/// player splits the screen for its title.
+pub fn play_of(e: &romset::catalogue::Entry) -> Option<&'static romset::LinkPlay> {
+    SPLIT_GAMES.contains(&romset::variants::title_of(e.id)).then_some(e.link).flatten()
+}
+
 /// Whether the title `id` (a title's set or one of its versions) can link: it
 /// is one the player splits the screen for and has link data.
 pub fn title_links(id: &str) -> bool {

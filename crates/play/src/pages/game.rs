@@ -6,7 +6,7 @@ use crate::menu::{Action, View};
 
 /// Its free play setting is one reModel knows.
 fn coins(view: &View) -> bool {
-    view.game.and_then(|g| crate::link::play_for(g.id)).is_some_and(|p| p.free_play.is_some())
+    view.game.and_then(crate::link::play_of).is_some_and(|p| p.free_play.is_some())
 }
 
 /// The Cabinet chapter has a row.
@@ -16,7 +16,7 @@ pub(super) fn has_cabinet(view: &View) -> bool {
 
 /// The Players chapter has a row.
 pub(super) fn has_players(view: &View) -> bool {
-    view.game.and_then(|g| crate::link::play_for(g.id)).is_some()
+    view.game.and_then(crate::link::play_of).is_some()
 }
 
 /// The rows of the game's own record (`cabset`): none where the game is
@@ -103,7 +103,7 @@ pub(super) fn cabinet(cx: &Cx, out: &mut Out) {
 /// Who plays, and what a game for two or more machines takes.
 pub(super) fn players(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
-    if view.game.and_then(|g| crate::link::play_for(g.id)).is_none() {
+    if view.game.and_then(crate::link::play_of).is_none() {
         return;
     }
     let mut here = Vec::new();
