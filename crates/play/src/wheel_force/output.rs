@@ -63,6 +63,10 @@ pub struct Inbox {
     /// Test hook: the thread hangs.
     #[cfg(test)]
     pub freeze: bool,
+    /// Test hook: the ticks are evenly apart by the thread's own clock, however
+    /// late the machine runs it. For a test whose clock is made up.
+    #[cfg(test)]
+    pub steady: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,6 +400,8 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
     let mut pace = Pace::default();
     // (The pulse being followed, from when, and the writes before it.)
     let mut pushing = None::<(Pushed, Instant, u32)>;
+    #[cfg(test)]
+    let mut ticked = None::<Instant>;
     loop {
         let i = locked(inbox).clone();
         if i.quit || PANIC.load(Ordering::SeqCst) {
@@ -407,6 +413,13 @@ fn run<B: Backend>(sender: &mut Sender<B>, inbox: &Mutex<Inbox>, report: &Mutex<
             continue;
         }
         let now = Instant::now();
+        #[cfg(test)]
+        let now = match ticked {
+            Some(t) if i.steady => now.min(t + 2 * TICK),
+            _ => now,
+        };
+        #[cfg(test)]
+        ticked.replace(now);
         engine.tune = i.tune;
         engine.held = engine.held.or(i.held);
         engine.unfocused = i.unfocused;

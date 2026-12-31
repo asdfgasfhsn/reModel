@@ -584,6 +584,8 @@ fn a_push_the_wheel_was_taken_from_is_repeated_not_asked_about() {
     let fake = Fake::new(Some(true));
     let inside = fake.clone();
     let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    // (The clock below is made up: a machine that is late is no reason to stop.)
+    out.tell(|i| i.steady = true);
     let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
     LOGGED.with_borrow_mut(Vec::clear);
     let mut now = Instant::now();
@@ -620,6 +622,8 @@ fn a_wheel_never_read_is_not_said_to_have_stood_still() {
     let fake = Fake::new(Some(true));
     let inside = fake.clone();
     let out = Output::start(move || Ok(DiWheel::new(inside)), Driver::Logitech, Saved::default().tune(), None);
+    // (The clock below is made up: a machine that is late is no reason to stop.)
+    out.tell(|i| i.steady = true);
     let mut run = FirstRun::new(out, (0x046d, 0xc24f), "dinput".into(), "a wheel".into(), Saved::default());
     let mut now = Instant::now();
     let step = |run: &mut FirstRun, now: &mut Instant, ms: u64| {
