@@ -1058,14 +1058,9 @@ impl Pages {
     /// The crosshairs over the game while the dock's tab sets them, above the
     /// dock.
     fn show_sights(&self, ctx: &egui::Context, settings: &GameSettings, view: &View) {
-        let Some([x, y, w, h]) = view.picture.filter(|_| self.tune.as_ref().is_some_and(|t| t.tab == tune::SIGHT))
-        else {
-            return;
-        };
-        if let Some(sights) = sight::sample(settings, view) {
-            let k = ctx.pixels_per_point();
-            let r = egui::Rect::from_min_size(egui::pos2(x, y) / k, egui::vec2(w, h * 0.7) / k);
-            sights.sample(&ctx.layer_painter(egui::LayerId::background()), r);
+        let picture = view.picture.filter(|_| self.tune.as_ref().is_some_and(|t| t.tab == tune::SIGHT));
+        if let Some((picture, sights)) = picture.zip(sight::sample(settings, view)) {
+            sights.sample_over(ctx, picture);
         }
     }
 

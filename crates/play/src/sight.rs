@@ -144,6 +144,14 @@ impl Sights {
             self.paint(&painter, at, player, true, Some(r));
         }
     }
+
+    /// [`Self::sample`] over a running game, whose picture is at x, y, width
+    /// and height in pixels: in its upper part, clear of the dock.
+    pub fn sample_over(&self, ctx: &egui::Context, [x, y, w, h]: [f32; 4]) {
+        let k = ctx.pixels_per_point();
+        let r = Rect::from_min_size(pos2(x, y) / k, egui::vec2(w, h * 0.7) / k);
+        self.sample(&ctx.layer_painter(egui::LayerId::background()), r);
+    }
 }
 
 /// What the mouse's pointer looks like.
