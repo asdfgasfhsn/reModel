@@ -15,13 +15,20 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- With a PlayStation controller, button hints now show its own buttons: Cross, Circle, Square and Triangle, L1 R1, L2 R2 and Options. They follow the controller you used last.
-- **Who plays is worked out afresh.** reModel starts as "just you": the mouse, keyboard and every controller play player 1, and the sticks and aim follow whichever you last used. Set players on the Players screen; that lasts until reModel closes. There a controller joins with both shoulder buttons held (a light gun with its fire button), and the keyboard with Space or a click; other buttons, B included, work the screen. Seats saved by earlier versions (`seats.txt`), and the chosen rumble controller, are not carried over.
-- **A new Players page.** It shows one card while it is just you, fills a card for each player in the order they join, and lets you swap, take out and **keep** a setup for one kind of game or for every game. Devices that aren't playing are listed, and it says when a player's device isn't connected.
-- **Players is easy to get to:** a row in the pause menu and on every game's page, and Play together opens it for two player cabinets. A player's card opens that device's Buttons. Players is no longer under Game settings.
-- A new controller is named when you connect it, and a game that starts with players set or kept says who plays.
-- **A lost controller pauses the game** (not in just you or a network game): turn it back on, take its place with another, or play on without that player.
-- Nothing moves a controller to another player on its own any more: not moving the mouse, opening Players, choosing which controller rumbles or starting split screen. A button press no longer joins during a split screen game; join on the Players screen.
+## 0.31.0-rc2 (2026-12-31): who plays
+
+A test build of the new Players page, with the light gun options from rc1 and the sound fixes from 0.30.2.
+
+- **You're player 1 with whatever you pick up.** On your own, the mouse, keyboard and every controller all play player 1, and the one you last used is in charge. Nothing makes you player 2 unless you ask for it.
+- **A new Players page** for playing together. Each player joins in turn: hold both shoulder buttons on a controller, fire a light gun, or press Space or click for the keyboard and mouse. You can swap players, take one out, and keep a setup for one kind of game or for every game.
+- **Players is easy to find:** it's in the pause menu and on every game's page, and Play together opens it for two player cabinets.
+- **A lost controller pauses the game** when players are set. Turn it back on, take its place with another, or play on without that player.
+- A new controller is named when you connect it, and a game that starts with players set says who plays.
+- With a PlayStation controller, button hints show Cross, Circle, Square and Triangle, L1 R1, L2 R2 and Options.
+
+Players and the rumble controller chosen in earlier versions aren't carried over, so set them again on the Players page. A button press no longer joins a split screen game; join on the Players page.
+
+Not tried yet: a real light gun, two identical controllers over Bluetooth on a Mac, and set players in a network game.
 
 ## 0.31.0-rc1 (2026-12-30): light guns
 
