@@ -189,6 +189,8 @@ pub struct Gun {
     /// to the knee.
     pub x_knee: Option<(f32, i16)>,
     pub y_knee: Option<(f32, i16)>,
+    /// The game draws this gun's crosshair itself, as seen by running it.
+    pub own_sight: bool,
 }
 
 /// Where a board reads a gun's position.
@@ -745,6 +747,11 @@ impl Controls {
     /// stick ([`Self::gun_has_stick`]).
     pub fn stick_aims_gun(&self) -> bool {
         (0..self.guns.len()).any(|p| !self.gun_has_stick(p))
+    }
+
+    /// Whether the game draws its guns' crosshairs itself.
+    pub fn draws_own_sight(&self) -> bool {
+        self.guns.iter().any(|g| g.own_sight)
     }
 
     /// The gun called `name`, with its player index (0 for the first).

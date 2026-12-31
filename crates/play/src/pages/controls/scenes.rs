@@ -51,6 +51,7 @@ pub struct Desk {
     pub game: Option<&'static str>,
     /// A game runs under the screen.
     pub running: bool,
+    pub players_set: bool,
     pub rumble: Rumble,
     pub focused: Option<String>,
     pub said: Vec<Outcome>,
@@ -67,6 +68,7 @@ macro_rules! view {
             settings: &mut $d.settings,
             game: $d.game,
             running: $d.running,
+            players_set: $d.players_set,
             pad: $d.pad,
             rumble: $d.rumble.clone(),
             force: &mut $d.force,
@@ -92,6 +94,7 @@ impl Desk {
             pad: PadLive { connected: true, ..PadLive::default() },
             game: Some(g.title),
             running: false,
+            players_set: false,
             rumble: Rumble { pad: Some("Sample pad".into()), ..Default::default() },
             focused: None,
             said: Vec::new(),

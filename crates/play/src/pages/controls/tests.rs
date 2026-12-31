@@ -537,6 +537,26 @@ fn the_crosshairs_rows_show_it() {
     assert!(find(&mut d, "crosshair_size").unavailable.is_some());
 }
 
+/// With players set, a game that draws its own crosshairs has no use for
+/// ours: every row says so and nothing is shown. The others keep theirs.
+#[test]
+fn a_games_own_crosshairs_leave_nothing_to_set() {
+    for (id, own) in [("bel", true), ("gunblade", true), ("hotd", false), ("vcop", false), ("vcop2", false)] {
+        for set in [false, true] {
+            let mut d = Desk::new(id);
+            d.players_set = set;
+            d.act(Event::SubTab(PAD));
+            d.act(Event::Activate("response".into()));
+            d.focused = Some("crosshair".into());
+            assert_eq!(page(&mut d).preview.is_none(), own && set, "{id} {set}");
+            for row in ["crosshair", "crosshair_size", "crosshair_1", "crosshair_2"] {
+                assert_eq!(find(&mut d, row).unavailable.is_some(), own && set, "{id} {set} {row}");
+            }
+            assert!(find(&mut d, "stick_aim").unavailable.is_none(), "{id}");
+        }
+    }
+}
+
 /// Pointing a running gun game, the pad's rows say the left stick can't be
 /// bound.
 #[test]

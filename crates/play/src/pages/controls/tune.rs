@@ -140,8 +140,9 @@ fn text(id: &str, value: &Value) -> Option<String> {
 /// The crosshairs' settings.
 const SIGHTS: [&str; 4] = ["crosshair", "crosshair_size", "crosshair_1", "crosshair_2"];
 
-/// The rows of the crosshairs sticks aim.
-fn sight_rows(s: &Sights) -> Vec<Row> {
+/// The rows of the crosshairs sticks aim. `own`: the game's own stand in for
+/// them ([`own_sights`]).
+fn sight_rows(s: &Sights, own: bool) -> Vec<Row> {
     let (from, to) = (f32::from(*SIZES.start()), f32::from(*SIZES.end()));
     let names = Colour::ALL.map(Colour::label);
     let colour = |id: &str, n: usize| {
@@ -157,7 +158,16 @@ fn sight_rows(s: &Sights) -> Vec<Row> {
     let on = Row::switch("crosshair", "Crosshair", ["Off", "On"], s.on as usize).help(
         "Drawn where a stick aims. Turn it off to aim down the gun itself. A crosshair the game draws is not changed.",
     );
-    [vec![on], look.to_vec()].concat()
+    let rows = [vec![on], look.to_vec()].concat();
+    if !own {
+        return rows;
+    }
+    rows.into_iter().map(|r| r.unavailable("With players set, this game's own crosshairs are used")).collect()
+}
+
+/// With players set, a game that draws its own crosshairs gets no others.
+fn own_sights(v: &View) -> bool {
+    v.game.is_some() && v.players_set && v.b.controls().draws_own_sight()
 }
 
 /// Whether the game reads a trigger, and a stick that does not steer.
@@ -419,10 +429,11 @@ impl Controls {
                          crosshair goes where the stick points, for a light gun that shows up as a gamepad. No dead \
                          zone or curve.",
                     );
-                    p.groups.push(group("Light gun", [vec![row], sight_rows(&s.sights)].concat()));
+                    let own = own_sights(v);
+                    p.groups.push(group("Light gun", [vec![row], sight_rows(&s.sights, own)].concat()));
                     // (With no game, Settings is about them all. None at 4:3, where
                     // the list would move as the focus does.)
-                    if self.shows_sights(v.focused) {
+                    if !own && self.shows_sights(v.focused) {
                         let picture = v.game.map(|_| crate::pages::LIVE);
                         let sights = Some(s.sights).filter(|x| x.on);
                         if picture.is_some() || sights.is_some() {

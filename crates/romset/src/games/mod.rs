@@ -199,13 +199,6 @@ pub fn moves(game: &Game) -> &'static str {
     }
 }
 
-/// Whether the light-gun game `id` draws its guns' crosshairs itself (by
-/// running them: `bel` and `gunblade` do; `vcop`, `vcop2` and `hotd` show
-/// none).
-pub fn draws_own_sight(id: &str) -> bool {
-    matches!(id, "bel" | "gunblade")
-}
-
 pub static ALL: &[&Game] = &[
     &TOPSKATR, &SKISUPRG, &STCC, &SEGAWSKI, &WAVERUNR, &OVERREV, &HOTD, &BEL, &SGT24H, &DYNABB97, &DOA, &INDY500,
     &FVIPERS, &SCHAMP, &VSTRIKER, &LASTBRNX, &SRALLYC, &VF2, &DAYTONA, &VCOP, &DESERT, &VCOP2, &SKYTARGT, &MANXTT,

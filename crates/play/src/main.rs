@@ -4815,6 +4815,7 @@ impl Play {
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let seating = Seating::of(s, self.gilrs.as_ref(), &self.joy, self.hub.claimed());
             let who_plays = players::words(self.who.count_in(&seating.ctx()));
+            let players_set = self.who.is_set(&seating.ctx());
             let (menu, joy) = (&mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
             let system_mode = system_values.is_some();
@@ -4844,6 +4845,7 @@ impl Play {
                 inherit: inherit.as_ref().filter(|_| system_view.is_none()),
                 system: system_view.as_ref(),
                 players: &who_plays,
+                players_set,
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: s.run_ahead_dropped,
                 run_ahead_room: room,
@@ -6444,7 +6446,7 @@ impl Play {
         let mut sights = self.cabinet.sights(c, &aims);
         let set = self.who.is_set(&ctx);
         // A game that draws its own gets no second one at a set player's gun.
-        if set && romset::games::draws_own_sight(s.game.id) {
+        if set && c.draws_own_sight() {
             sights.clear();
         }
         // Numbered while there are two players, whichever of them shows yet.
@@ -7869,7 +7871,8 @@ impl Play {
                 self.menu.pages.refresh(&mut self.settings, set);
             }
             let cheats = self.session.as_ref().map(|s| s.cheat_rows()).unwrap_or_default();
-            let who_plays = players::words(self.who.count_in(&self.seating().ctx()));
+            let who_plays = players::words(self.who.count_in(&seating.ctx()));
+            let players_set = self.who.is_set(&seating.ctx());
             let g = self.gpu.as_mut().unwrap();
             let picture = self
                 .session
@@ -7894,6 +7897,7 @@ impl Play {
                 inherit: inherit.as_ref(),
                 system: system_view.as_ref(),
                 players: &who_plays,
+                players_set,
                 menu_sounds: self.settings.menu_sounds,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
                 run_ahead_room: room,
@@ -9175,6 +9179,7 @@ impl Play {
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             players: "Just you",
+            players_set: game.is_some_and(|g| self.who.is_set(&self.seating_for(g, None).ctx())),
             menu_sounds: self.settings.menu_sounds,
             run_ahead_dropped: game
                 .is_some_and(|g| self.session.as_ref().is_some_and(|s| s.game.id == g.id && s.run_ahead_dropped)),
@@ -12259,6 +12264,7 @@ mod menu_close_tests {
                 inherit: inherit.as_ref(),
                 system: system.as_ref(),
                 players: "Just you",
+                players_set: false,
                 menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,

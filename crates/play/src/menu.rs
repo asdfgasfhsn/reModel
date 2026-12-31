@@ -228,6 +228,8 @@ pub struct View<'a> {
     pub system: Option<&'a SystemView>,
     /// Who plays, as the Players row says it.
     pub players: &'a str,
+    /// Players are set for the game, not everything playing as player 1.
+    pub players_set: bool,
     /// Whether the launcher and menus make their sounds.
     pub menu_sounds: bool,
     /// Run-ahead was switched off because the machine could not keep up.
@@ -886,6 +888,7 @@ mod tests {
                 inherit: None,
                 system: None,
                 players: "Just you",
+                players_set: false,
                 menu_sounds: true,
                 run_ahead_dropped: false,
                 run_ahead_room: None,
@@ -988,6 +991,7 @@ mod tests {
                 inherit: self.inherit.as_ref().filter(|_| system.is_none()),
                 system: system.as_ref(),
                 players: "Just you",
+                players_set: false,
                 menu_sounds: true,
                 run_ahead_dropped: self.dropped,
                 run_ahead_room: None,

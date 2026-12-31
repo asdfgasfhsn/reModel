@@ -4690,8 +4690,9 @@ itself), **Crosshair size** (`crosshair_size`, 75 to 300%, 100 by default) and
 `white`, the default, `cyan`, `yellow`, `pink`, `green` or `red`). The black
 outline stays whatever the colour. While one of the rows has focus both
 crosshairs are shown at their real size, over the game's picture where there
-is one (not in a 4:3 window, which has no room). They change neither the crosshairs a game draws itself nor the mouse's
-pointer.
+is one (not in a 4:3 window, which has no room). They change neither the
+crosshairs a game draws itself nor the mouse's pointer; with players set in
+Behind Enemy Lines or Gunblade NY they have nothing to change, and say so.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and

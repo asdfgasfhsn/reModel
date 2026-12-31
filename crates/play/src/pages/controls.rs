@@ -63,6 +63,8 @@ pub struct View<'a> {
     /// A game is running under the screen. Settings names no game
     /// (`game` is None there) but may be open over one.
     pub running: bool,
+    /// Players are set for the game ([`crate::menu::View::players_set`]).
+    pub players_set: bool,
     pub pad: PadLive,
     pub rumble: Rumble,
     /// The wheel's force feedback.

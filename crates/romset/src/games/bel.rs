@@ -125,6 +125,7 @@ const CONTROLS: Controls = Controls {
             keys_reload: &[],
             x_knee: None,
             y_knee: None,
+            own_sight: true,
         },
         Gun {
             name: "gun2",
@@ -136,6 +137,7 @@ const CONTROLS: Controls = Controls {
             keys_reload: &[],
             x_knee: None,
             y_knee: None,
+            own_sight: true,
         },
     ],
     // One coin and start, then aim at the middle and either side in turn,

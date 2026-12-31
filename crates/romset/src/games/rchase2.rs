@@ -181,6 +181,7 @@ const CONTROLS: Controls = Controls {
             keys_reload: &[],
             x_knee: Some((0.374, 0x80)),
             y_knee: Some((0.499, 0x80)),
+            own_sight: true,
         },
         Gun {
             name: "gun2",
@@ -192,6 +193,7 @@ const CONTROLS: Controls = Controls {
             keys_reload: &[],
             x_knee: Some((0.374, 0x80)),
             y_knee: Some((0.499, 0x80)),
+            own_sight: true,
         },
     ],
     shifter: None,

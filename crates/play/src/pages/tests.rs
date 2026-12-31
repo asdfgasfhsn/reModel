@@ -72,6 +72,7 @@ fn with_saves<R>(scene: &Scene, saves: &[Option<crate::saves::SlotInfo>], f: imp
         inherit: (from == From::GamePage || playing).then_some(&inherit),
         system: (from == From::Launcher).then_some(&system),
         players: "Just you",
+        players_set: false,
         menu_sounds: true,
         run_ahead_dropped: false,
         run_ahead_room: Some(2),
