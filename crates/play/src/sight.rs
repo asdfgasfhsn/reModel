@@ -3,6 +3,7 @@
 //! each player's colour.
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
+use romset::Gun;
 
 /// Its sizes in percent.
 pub const SIZES: std::ops::RangeInclusive<u16> = 75..=300;
@@ -78,6 +79,19 @@ impl Default for Sights {
 }
 
 impl Sights {
+    /// Which of `aimed` (each a place and its player) are drawn, and whether
+    /// the player's number is said beside it. `players`: how many are set for
+    /// the game, if they are: a gun whose crosshair the game draws then gets
+    /// no second one, and two are numbered, whichever of them shows yet.
+    pub fn shown<T>(&self, aimed: Vec<(T, usize)>, guns: &[Gun], players: Option<usize>) -> Vec<(T, (usize, bool))> {
+        if !self.on {
+            return Vec::new();
+        }
+        let ours = |p: usize| players.is_none() || !guns.get(p).is_some_and(|g| g.own_sight);
+        let numbered = players.is_some_and(|n| n >= 2);
+        aimed.into_iter().filter(|(_, p)| ours(*p)).map(|(at, p)| (at, (p, numbered))).collect()
+    }
+
     /// `player`'s (0 for the first) crosshair at `at`, points. With two guns
     /// the player's number stands beside it (`numbered`), kept within
     /// `inside`; the painter's clip keeps the rest there.
@@ -169,6 +183,44 @@ mod tests {
                 .collect();
             assert_eq!(rings, [(20.0, Color32::BLACK), (20.0, colour.ink())]);
         }
+    }
+
+    /// Off, none are drawn; a game's own replace ours once players are set,
+    /// gun by gun; two players are numbered.
+    #[test]
+    fn a_crosshair_shows_where_it_is_wanted() {
+        let both = || vec![('a', 0), ('b', 1)];
+        let on = Sights::default();
+        let guns = |id: &str| romset::games::find(id).unwrap().controls.guns;
+        for id in ["hotd", "bel"] {
+            assert!(Sights { on: false, ..on }.shown(both(), guns(id), None).is_empty());
+            assert_eq!(on.shown(vec![('a', 0)], guns(id), None), [('a', (0, false))], "{id}");
+        }
+        assert_eq!(on.shown(vec![('a', 0)], guns("hotd"), Some(1)), [('a', (0, false))]);
+        assert_eq!(on.shown(both(), guns("hotd"), Some(2)), [('a', (0, true)), ('b', (1, true))]);
+        assert!(on.shown(both(), guns("bel"), Some(2)).is_empty());
+        let mixed = [guns("bel")[0], guns("hotd")[1]];
+        assert_eq!(on.shown(both(), &mixed, Some(2)), [('b', (1, true))]);
+    }
+
+    /// Unset, it is drawn as it always was.
+    #[test]
+    fn the_usual_crosshair_is_the_old_one() {
+        let ctx = egui::Context::default();
+        let at = pos2(200.0, 200.0);
+        let mut out = ctx.run_ui(Default::default(), |ui| Sights::default().paint(ui.painter(), at, 0, false, None));
+        out.textures_delta.clear();
+        let mut want = Vec::new();
+        for (w, c) in [(4.0, Color32::BLACK), (2.0, Color32::WHITE)] {
+            let stroke = Stroke::new(w, c);
+            want.push(egui::Shape::circle_stroke(at, 10.0, stroke));
+            for d in [vec2(1.0, 0.0), vec2(0.0, 1.0)] {
+                want.push(egui::Shape::line_segment([at - d * 16.0, at - d * 5.0], stroke));
+                want.push(egui::Shape::line_segment([at + d * 5.0, at + d * 16.0], stroke));
+            }
+        }
+        let drawn: Vec<_> = out.shapes.into_iter().map(|s| s.shape).collect();
+        assert_eq!(drawn, want);
     }
 
     #[test]

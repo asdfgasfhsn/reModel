@@ -49,7 +49,8 @@ pub(super) fn dress(
     let game = view.game?;
     // (The box shows the picture, and the rows' own titles stand.)
     page.sheet = None;
-    page.preview = None;
+    // (Crosshairs on greys are no picture of a game.)
+    page.preview = page.preview.take().filter(|p| p.picture.is_none() && p.sights.is_some());
     page.heading = "Game settings".into();
     page.who = "Only this game".into();
     for group in &mut page.groups {

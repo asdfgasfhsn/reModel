@@ -749,9 +749,9 @@ impl Controls {
         (0..self.guns.len()).any(|p| !self.gun_has_stick(p))
     }
 
-    /// Whether the game draws its guns' crosshairs itself.
+    /// Whether the game draws every gun's crosshair itself.
     pub fn draws_own_sight(&self) -> bool {
-        self.guns.iter().any(|g| g.own_sight)
+        !self.guns.is_empty() && self.guns.iter().all(|g| g.own_sight)
     }
 
     /// The gun called `name`, with its player index (0 for the first).

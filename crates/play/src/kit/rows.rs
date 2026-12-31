@@ -174,11 +174,11 @@ fn slider(pen: &mut Pen, at: &Place, sl: &Slider, colour: egui::Color32) -> (Dra
     (Drawn { start: track.left(), end: s.value_right, baseline: Some(s.baseline) }, track)
 }
 
-/// The value, ending on the edge. The chosen row has an arrow on each side
-/// of it, the right one in the slot.
 /// The square of a colour beside its name, design points.
 const SWATCH: f32 = 16.0;
 
+/// The value, ending on the edge. The chosen row has an arrow on each side
+/// of it, the right one in the slot.
 fn stepper(
     pen: &mut Pen,
     at: &Place,

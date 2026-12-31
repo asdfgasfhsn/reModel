@@ -431,10 +431,10 @@ impl Controls {
                     );
                     let own = own_sights(v);
                     p.groups.push(group("Light gun", [vec![row], sight_rows(&s.sights, own)].concat()));
-                    // (With no game, Settings is about them all. None at 4:3, where
+                    // (On greys with no game running. None at 4:3, where
                     // the list would move as the focus does.)
                     if !own && self.shows_sights(v.focused) {
-                        let picture = v.game.map(|_| crate::pages::LIVE);
+                        let picture = v.game.filter(|_| v.running).map(|_| crate::pages::LIVE);
                         let sights = Some(s.sights).filter(|x| x.on);
                         if picture.is_some() || sights.is_some() {
                             p.preview = Some(Preview { picture, sights, ..Preview::default() });

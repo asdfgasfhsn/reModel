@@ -4795,6 +4795,10 @@ impl Play {
                 match &live {
                     // The page covers the window: the game is drawn for its
                     // preview alone.
+                    Some(texture) if self.menu.pages.picture_on_sheet() => {
+                        r.present_bus(&mut s.shown().bus, None, &lview, texture, format, lorigin);
+                        r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
+                    }
                     Some(texture) => {
                         r.clear(&target);
                         if close {
@@ -6437,21 +6441,14 @@ impl Play {
     fn stick_sights(&self) -> Vec<((f32, f32), (usize, bool))> {
         let Some(s) = self.session.as_ref() else { return Vec::new() };
         let c = &s.game.controls;
-        if c.guns.is_empty() || s.script.is_some() || s.preview || !self.values.sights.on {
+        if c.guns.is_empty() || s.script.is_some() || s.preview {
             return Vec::new();
         }
         let seating = self.seating();
         let ctx = seating.ctx();
         let aims: Vec<_> = (0..ctx.players).map(|p| self.who.aim(p, &ctx)).collect();
-        let mut sights = self.cabinet.sights(c, &aims);
-        let set = self.who.is_set(&ctx);
-        // A game that draws its own gets no second one at a set player's gun.
-        if set && c.draws_own_sight() {
-            sights.clear();
-        }
-        // Numbered while there are two players, whichever of them shows yet.
-        let numbered = set && self.seated() >= 2;
-        sights.into_iter().map(|(at, p)| (at, (p, numbered))).collect()
+        let players = self.who.is_set(&ctx).then(|| self.seated());
+        self.values.sights.shown(self.cabinet.sights(c, &aims), c.guns, players)
     }
 
     /// [`Self::stick_sights`] in window pixels.
@@ -8159,6 +8156,7 @@ impl Play {
         let g = self.gpu.as_mut().unwrap();
         let mut game = game;
         let shows = self.menu.on_pages() && self.menu.pages.shows_picture();
+        let window_too = self.menu.pages.picture_on_sheet();
         if !self.menu.on_pages() && g.live.is_some() {
             let (view, origin) = (g.view, g.origin);
             live_picture(g, None, &view, origin, None);
@@ -8166,7 +8164,7 @@ impl Play {
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
             if let (true, Some(t), Some((view, origin, close))) = (shows, &g.live, live_at) {
-                gj.live = Some(draw::Live { texture: t.view.clone(), view, origin });
+                gj.live = Some(draw::Live { texture: t.view.clone(), view, origin, window_too });
                 if close {
                     closeup(gj, &self.values, self.temporal_supported);
                 }
@@ -10171,7 +10169,6 @@ impl Play {
     }
 }
 
-/// A crosshair at `at` (points), over everything.
 /// What link play's tags show: the cells and views, the empty quadrant, each
 /// seat's device, and the game's title.
 type LinkUi = (Vec<link::Cell>, Vec<(model2::video::View, (u32, u32))>, Option<link::Cell>, Vec<String>, &'static str);

@@ -4646,7 +4646,7 @@ game has a use for it (B comes back):
   ("Rumble", above). On macOS the page only says there is no rumble there.
 
 The first two have live meters: what the pad sends, and what the game gets
-of it. A wheel's own tuning is on the first tab ([below](#wheels)).
+of it (a crosshair's row has its sample there instead). A wheel's own tuning is on the first tab ([below](#wheels)).
 
 **Aiming a gun with a stick.** For a light gun (or a Wii Remote through a
 driver) that shows up as a gamepad and reports where it points as a stick.
@@ -4689,8 +4689,8 @@ itself), **Crosshair size** (`crosshair_size`, 75 to 300%, 100 by default) and
 **Player 1 colour** and **Player 2 colour** (`crosshair_1`, `crosshair_2`:
 `white`, the default, `cyan`, `yellow`, `pink`, `green` or `red`). The black
 outline stays whatever the colour. While one of the rows has focus both
-crosshairs are shown at their real size, over the game's picture where there
-is one (not in a 4:3 window, which has no room). They change neither the
+crosshairs are shown at their real size, over the picture of a running game
+or on greys (not in a 4:3 window, which has no room). They change neither the
 crosshairs a game draws itself nor the mouse's pointer; with players set in
 Behind Enemy Lines or Gunblade NY they have nothing to change, and say so.
 

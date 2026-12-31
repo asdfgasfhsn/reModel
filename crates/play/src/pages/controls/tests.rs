@@ -530,7 +530,9 @@ fn the_crosshairs_rows_show_it() {
     let p = page(&mut d);
     let shown = p.preview.expect("a sample");
     assert_eq!(shown.sights.expect("crosshairs").colours[0], crate::sight::Colour::Cyan);
-    assert!(shown.picture.is_some() && !shown.foot && p.meters_folded);
+    assert!(shown.picture.is_none() && !shown.foot && p.meters_folded, "no game runs");
+    d.running = true;
+    assert!(page(&mut d).preview.expect("a sample").picture.is_some());
     assert_eq!(find(&mut d, "crosshair_1").swatch, Some(crate::sight::Colour::Cyan.ink()));
     d.act(Event::Set("crosshair".into(), Value::Index(0)));
     assert!(page(&mut d).preview.expect("the picture").sights.is_none());

@@ -995,6 +995,11 @@ impl Pages {
         self.live.is_some() && self.on_picture() && self.room
     }
 
+    /// The page with it is a sheet, with the game round it as well.
+    pub fn picture_on_sheet(&self) -> bool {
+        self.section == Section::Controls
+    }
+
     /// A preview is up for the game's picture, so there is to be a texture.
     pub fn wants_picture(&self) -> bool {
         self.has_game && self.room
@@ -1501,7 +1506,12 @@ impl Pages {
             shown.dock.map(|d| shown.foot.map_or(d, |f| d.union(f)))
         };
         let had = (self.room, close);
-        self.room = self.kit.has_picture_box() && self.on_picture();
+        // (Settings shows the crosshairs of Controls on greys, with no game.)
+        let asked = match &screen.layout {
+            Layout::Page(p) => p.preview.as_ref().is_some_and(|p| p.picture == Some(LIVE)),
+            _ => false,
+        };
+        self.room = self.kit.has_picture_box() && self.on_picture() && (asked || self.section == Section::Picture);
         // The first frame with room for the picture: the next one draws it.
         if (self.room, self.on_style()) != had {
             ctx.request_repaint();

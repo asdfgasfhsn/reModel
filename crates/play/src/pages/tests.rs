@@ -1353,9 +1353,16 @@ fn from_the_games_page_the_settings_are_a_page_of_their_own() {
         let drawn = beside::dress(Section::Picture, &mut page, view, &opened, None, "note".into());
         assert!(drawn.is_some());
     });
-    let from = page.from_game.expect("the game's header");
+    let from = page.from_game.take().expect("the game's header");
     assert_eq!((from.home, from.stage, from.caption.as_str()), ("Games", true, "note"));
     assert!(page.sheet.is_none() && page.preview.is_none());
+    // The crosshairs' sample on greys stays.
+    let sights = Some(crate::sight::Sights::default());
+    page.preview = Some(crate::kit::spec::Preview { sights, ..Default::default() });
+    with_view(&scene, |view| {
+        beside::dress(Section::Controls, &mut page, view, &opened, None, String::new());
+    });
+    assert!(page.preview.is_some());
     assert!(page.groups.iter().any(|g| g.title.as_deref() == Some("Sound")), "the sheet's names for them");
     let over = Scene { from: From::Game, ..scene };
     with_view(&over, |view| assert!(!beside::applies(view)));

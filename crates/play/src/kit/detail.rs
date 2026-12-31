@@ -170,7 +170,8 @@ fn picture_box(
         pen.p.image(t, at, uv, Color32::WHITE);
     }
     if let Some(sights) = &preview.sights {
-        if preview.picture.is_none() {
+        // (Also while the game's picture is on its way.)
+        if picture.is_none() {
             grey_strip(pen, pic);
         }
         sights.sample(&pen.p, pic);

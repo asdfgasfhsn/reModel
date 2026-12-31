@@ -317,6 +317,8 @@ pub struct Live {
     pub texture: wgpu::TextureView,
     pub view: model2::video::View,
     pub origin: (u32, u32),
+    /// The window shows the game too, round a sheet over it.
+    pub window_too: bool,
 }
 
 /// A before/after comparison of the paused game's picture
@@ -437,12 +439,17 @@ fn draw_game_on(
         r.with_quality(c.before, |r| r.present_board(f, None, None, view, &before, format, origin));
     }
     if let Some(live) = &job.live {
-        // The settings screen covers the window: the game is drawn once, as
-        // the window would show it, for its preview alone.
-        r.clear(target);
+        // The settings screen covers the window (a sheet does not): the game
+        // is drawn once, as the window would show it, for its preview alone.
+        if !live.window_too {
+            r.clear(target);
+        }
         if !f.is_empty() {
             r.present_board(f, None, None, view, &live.texture, format, origin);
         }
+    }
+    if job.live.as_ref().is_some_and(|l| !l.window_too) {
+        // Drawn, for the preview alone.
     } else if f.is_empty() {
         // Nothing captured yet: the black frame present_board would draw
         // of empty memory.
@@ -690,7 +697,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     }
     // (With the picture drawn for the settings screen's preview alone, the
     // surround has none to read: it keeps its last light for the way back.)
-    let preview = job.game.as_ref().is_some_and(|g| g.live.is_some());
+    let preview = job.game.as_ref().is_some_and(|g| g.live.as_ref().is_some_and(|l| !l.window_too));
     let sj = job.surround.as_ref().filter(|_| job.photo.is_none() && !preview);
     match (&job.overlay, sj) {
         // The surround pass shares the overlay's command buffer.
