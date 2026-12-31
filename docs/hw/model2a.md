@@ -282,7 +282,16 @@ address, the first 200,000 events) and the program as `out/GAME/tgp.bin`.
 | `opr-14742a.45`/`.46`, `.58`/`.59`, `.62`/`.63` | the TGP's lookup tables (a sine table of floats, reciprocal and inverse-square-root mantissas) | numerically, see below |
 | `epr-17890.30` | 68000 sound program | the sound board runs it |
 | `mpr-17756.31`, `-17757.32`, `-17886.36`, `-17887.37` | SCSP samples, 8 MB back to back at the sound 68000's `0x800000`, in this order | the sound program's sample table (`0x609C26`) fills all four slots, and only this order puts each loop's repeat after its end and each chip's data end at its slot's last sample (docs/games/srallyc.md); `.31/.32` were once taken for a second TGP data bank, at `0x900000`, which the TGP never reads |
-| `mpr-16310.15`, `-16311.16`, `-16312.14` | ramps (`00 E0 C0 A0 80 60 40 20`...): unconfirmed what reads them; not used | |
+| `opr-14744.58`/`-14745.59`, `-14746.62`/`-14747.63` | reciprocal and inverse square root as 24-bit mantissas; never read in any run (§9, the TGP's function unit reaches the first pair only) | contents numerically; which chip on the board reads them is unconfirmed, presumably the geometry engine, which we do in float |
+| `mpr-16310.15`, `-16311.16`, `-16312.14` | a 20-bit reciprocal table, not loaded (below) | contents numerically |
+
+**The reciprocal table** (in most original Model 2 and 2A zips, in no
+manifest). *Confirmed (numerically):* three 512 KB chips make one 20-bit
+value per address `i`, 2^16 / (1 + i / 2^19): `-16312.14` is its high
+byte, `-16311.16` its low byte (mean error 0.48 over the two), and
+`-16310.15` the next four bits down. *Unconfirmed:* who reads it;
+presumably the video board's perspective divide, which we do in float, so
+nothing needs it.
 
 The main data pairs are **packed**, 4 MB each from `0x2000000`
 (`Game::packed`), where 2B's and 2C's are 8 MB slots: the 8 MB layout

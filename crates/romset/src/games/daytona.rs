@@ -21,7 +21,7 @@ use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Rol
 /// were matched to their MB by the loops, `docs/hw/multipcm.md`);
 /// `epr-16721.8` holds most music sequences from tune 09 up, in the board's
 /// second program socket at `0x80000`. The zip's other chips belong to the
-/// clones and the ramps `16310`-`16312` (as on 2A) are unused.
+/// clones; the reciprocal table `16310`-`16312` (as on 2A) is unused.
 pub static DAYTONA: Game = Game {
     id: "daytona",
     title: "Daytona USA",

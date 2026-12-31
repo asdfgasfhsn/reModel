@@ -170,6 +170,14 @@ documentation and hasn't been contradicted yet.
   into it: topskatr uploads none. That page lists the footage that would
   settle it (this scene, about 75 s after power-on).
 
+## Where the music tracks play (2026-12-31)
+
+All the MPEG ROMs are used. *Confirmed (by running it):* track 11 (in
+`mpr-19750.24s`) is the staff roll after finishing Expert; tracks 1-3
+(`mpr-19747.18s`) and 12 (`.24s`) were reached only from the test menu's
+SOUND TEST (BGM 1-12). *Unconfirmed:* whether the game plays them
+anywhere else. The race tracks are 7, 8 and 9 (table at `0xB220B`).
+
 ## Pokes (2026-11-23)
 
 Found by running the game with `remodel ram search` (docs/uplift-studio.md,

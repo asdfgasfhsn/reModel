@@ -62,6 +62,33 @@ Dynamite Baseball '97, a two-player baseball cabinet with a bat lever.
   groups). Can't tell: home plate is whole with it on and clipped by the
   dirt drawn after it with it off (0.9%).
 
+## The read of `0x15F2500` (2026-12-31)
+
+The only thing the game reads that nothing on our bus answers, apart from
+board probes. reModel gives 0.
+
+- *Confirmed (from the program):* the handler at `0x2E5D8` (case 4 of the
+  dispatch at `0x2E500` on the word at `0x510884`, called for a side no
+  player controls) takes a player index from the halfword at `0x511286`
+  and reads a 256-byte record of the table at `0x5F2600`. The index is
+  reset to `0xFFFF` at `0x42490` and picked at `0x41728`; the handler
+  does not test for `0xFFFF`, so it reads `0x5F2600 + 0xFFFF00` =
+  `0x15F2500`. If bit 14 of that word is clear it calls `0x2E390`, which
+  also loads `+0x34` and `+0x38` and discards them, then, only if the
+  byte at `0x5F4067` is 0 to 15, writes a stick direction (the bits of
+  `up`, `down`, `left`, `right`) into the computer side's input byte at
+  `0x5B9560` + 24 x (2 or 3).
+- *Confirmed (by running it):* a 30,000-frame game reads it about 2,600
+  times, and `0x5F4067` was never below 31 there, so no stick byte was
+  written. Answering `0xFFFFFFFF` instead skips the call: the run then
+  drifts from about frame 5,500 (state, picture and sound commands),
+  which by the code is the call's cycles and nothing it stores. Answering
+  with work RAM at `0x5F2500` (a 24-bit wrap) reads 0 every time.
+- *Unconfirmed:* what the hardware's bus returns, what phase 4 of
+  `0x510884` is in a game, and whether `0x5F4067` can be 0 to 15 when it
+  is read. Nothing in the code shows what its authors saw. No change: 0
+  stays.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6191 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

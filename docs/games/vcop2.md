@@ -132,6 +132,15 @@ new from the board model.
   coin-start run): the picture changes in the first frame that can read
   it, so `input_lag` and `run_ahead_max` are 0.
 
+## What the second program pair holds (2026-12-31)
+
+- *Confirmed (by running it):* `.14/.15` (`epr-18518.14`, `18519.15`, at
+  `0x100000`) hold the camera path and level data of FILE 3 (Expert).
+  A table at `0xC9D08` is indexed by the stage variable at `0x502010`
+  (FILE 1 = 0, FILE 2 = 2, FILE 3 = 1), the section within it by
+  `0x5060EC`; the chips are read section by section as the stage goes on,
+  and the pictures are right.
+
 ## Next
 
 1. Play it by hand (`make play GAME=vcop2` once listed), then listing,

@@ -115,6 +115,29 @@ Third 2C game: the first with a DSB1 music board, a wheel and a gearbox.
   halves (the game shows them whole); no generic fix. The 2026-11-10 rules
   changed only edge pixels here.
 
+## The hidden OMAKE course (2026-12-31)
+
+A seventh course, a tunnel oval, that the game calls OMAKE. It is what
+the second polygon pair `epr-19266.18`/`epr-19267.22` and the second
+texture pair `epr-19269.28`/`epr-19268.26` hold: a run of it reads
+286,484 bytes of the first and 119,372 of the second, and runs poked to
+the six other courses read nothing from the texture pair. 617 records of
+the model table (from program ROM `0x3B970`) use texture slot 2.
+
+- *Confirmed (by running it):* **the input, on the car select screen.**
+  Tap, one after the other: gear down, down, up, up, view 1, view 2,
+  view 1, view 2, brake, accelerator. The course select screen then
+  opens; one gear up wraps from NOVICE round to OMAKE, and start takes
+  it. A button held across two steps resets the code. As a script:
+  `coin-start,shiftdown@1350-1352,shiftdown@1360-1362,shiftup@1370-1372,shiftup@1380-1382,view1@1390-1392,view2@1400-1402,view1@1410-1412,view2@1420-1422,brake=0xff@1430-1432,gas=0xff@1440-1442,shiftup@1560-1562,start@1620-1624,gas=0xff@2000-99999`
+- *Confirmed (from the program):* the code table is at `0x13104`, checked
+  at `0x13130`; passing it clears the flag at `0x204348`. The course is
+  the variable at `0x204460`: 0-2 NOVICE, INTERMEDIATE, EXPERT, 3-5 their
+  SS versions, 6 OMAKE (names at `0x16C80`, a 12-byte entry per course at
+  `0x588A0`).
+- *Unconfirmed:* which of `.28` and `.26` is the even half, taken by
+  analogy with the first pair (the pictures look right).
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6209 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

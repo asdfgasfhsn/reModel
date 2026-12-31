@@ -12,8 +12,8 @@ use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 /// TGP's data ROM `.28/.29`, **`.28` the low half** as `daytona`'s (so
 /// paired its words are counts and floats); the TGP's tables as every 2A
 /// set; the sound program `.30` and the samples `.31 .32 .36 .37` back to
-/// back (the order the sound program's sample table gives). The ramps
-/// `16310`-`16312` are unused (docs/games/skytargt.md).
+/// back (the order the sound program's sample table gives). The reciprocal table
+/// `16310`-`16312` is unused (docs/games/skytargt.md).
 pub static SKYTARGT: Game = Game {
     id: "skytargt",
     title: "Sky Target",

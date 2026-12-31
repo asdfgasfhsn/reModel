@@ -14,8 +14,9 @@ use crate::{AnalogInput, Board, Controls, DriveBoard, Game, PadAxis, PadButton, 
 ///
 /// Beyond topskatr's layout it has a DSB1 music board (Z80 program `.2s`,
 /// MPEG ROMs `.57s`-`.60s`; no board model yet, and the game runs without
-/// one) and `epr-18643a.7`, a Z80 program for another cabinet board whose
-/// role is unconfirmed.
+/// one) and `epr-18643a.7`, a Z80 program for another cabinet board, most
+/// likely the link board (unconfirmed). The second polygon and texture
+/// pairs (`.18/.22`, `.28/.26`) hold the hidden OMAKE course.
 pub static STCC: Game = Game {
     id: "stcc",
     title: "Sega Touring Car Championship",
@@ -74,6 +75,8 @@ pub static STCC: Game = Game {
         rom("mpr-19263.58s", 0x200000, "a17b49050f1ecf1970477b12201cc3b58b31d89c", Role::MpegData),
         rom("mpr-19264.59s", 0x200000, "9e0969a1e49ec1462f69cd0f0f9ce630d66174ce", Role::MpegData),
         rom("mpr-19265.60s", 0x200000, "bedd37314ecab424b5b27030e1e7dc1b596303f3", Role::MpegData),
+        // Unknown role: a Z80 program (header "837-10074"), most likely the
+        // link board's; no CPU here runs it (docs/games/sgt24h.md).
         rom("epr-18643a.7", 0x20000, "8182e05a2ffebd590a936c1359c81e60caa79c2a", Role::Unknown),
     ],
 };

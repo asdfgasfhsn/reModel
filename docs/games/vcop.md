@@ -125,6 +125,12 @@ bezel). The second game on the original Model 2 board
   in the tree) got through the first areas of stage 1 and kept the game
   progressing across continues; a blind sweep of aims does not.
 
+## Sample ROM `mpr-17175.5` (2026-12-31)
+
+- *Confirmed (by running it):* the second MultiPCM's second chip is read
+  in stage 2 and stage 3 play, with the second sound program chip
+  (`epr-17171.8`, issue #60) in place. No run was listened to.
+
 ## Frame rate (30 Hz mode)
 
 - *Confirmed (the game's writes):* `vcop` writes `1` to the video control register `0x98000C` (bit 0 = 30 Hz) and `0` to the render mode (bit 2 clear), as `vstriker` does (`docs/games/vstriker.md`, "Frame rate"). Before 2026-12-10 the model applied the mode on the 2B only, so the game stepped on every vblank, 57.5 times a second, twice its rate (issue #8: "almost double the speed"). Now the frame bit toggles, and the geometrizer starts, on every second vblank: 28.76 steps a second.

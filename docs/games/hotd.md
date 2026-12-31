@@ -87,6 +87,14 @@ screen says ©SEGA 1996.
   stops at 3400, a frame later (1). From 3910 and 4510 nothing changed for
   16 frames (between scenes).
 
+## The third polygon pair (2026-12-31)
+
+`mpr-19713.19`/`19709.23`: **not reached, unconfirmed**. Scripted play
+(random aim, life and ammunition held) stops at the first chapter's boss,
+and no chapter variable has been found. What would reach it: the variable
+(a RAM comparison across a chapter change), or aimed play that beats the
+boss and goes on. That its models belong to later chapters is a guess.
+
 ## The trigger flash
 
 *Confirmed (by running it):* as `vcop`'s (`vcop.md`, "The trigger flash"): one

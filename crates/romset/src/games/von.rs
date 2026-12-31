@@ -70,6 +70,8 @@ pub static VON: Game = Game {
         rom("epr-18670.31", 0x80000, "4fd997e379a8cdb94ec3b1986b3ab443fc6fa12a", Role::AudioCpu),
         rom("mpr-18652.32", 0x400000, "e592f9e97abe0a7bc9009d8327b93da9bc43749c", Role::Samples),
         rom("mpr-18653.34", 0x400000, "197bc8adc823e93128c1cebf69361a7c7297f808", Role::Samples),
+        // Unknown role: a Z80 program (header "837-10074"), most likely the
+        // link board's; no CPU here runs it (docs/games/sgt24h.md).
         rom("epr-18643a.7", 0x20000, "8182e05a2ffebd590a936c1359c81e60caa79c2a", Role::Unknown),
     ],
 };

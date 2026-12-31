@@ -14,7 +14,7 @@ use crate::{Board, Controls, Game, Gun, GunSource, PadButton, Reload, Role};
 /// MultiPCM `.32` then `.33` (1 MB chips, each in a 2 MB socket), the
 /// second `.4` then `.5`; `epr-17171.8` the music sequences of tunes 08-10,
 /// in the board's second program socket at `0x80000`. The zip's `epr-17166a`/`17167a`
-/// are `vcopa`'s and the ramps `16310`-`16312` are unused.
+/// are `vcopa`'s; the reciprocal table `16310`-`16312` is unused.
 pub static VCOP: Game = Game {
     id: "vcop",
     title: "Virtua Cop",
